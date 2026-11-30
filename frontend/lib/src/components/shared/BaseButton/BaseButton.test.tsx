@@ -120,7 +120,7 @@ describe("Button element", () => {
       })
     })
 
-    it("leaves the size padding untouched for large", () => {
+    it("keeps the BaseButtonSize padding when controlSize is large", () => {
       const { spacing } = lightTheme.emotion
       render(
         <BaseButton

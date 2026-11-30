@@ -435,8 +435,8 @@ class FormMixin:
         size : "xsmall", "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
-            - ``None`` (default): Streamlit uses the default height, which is
-              the same as ``"large"``.
+            - ``None`` (default): The button uses the standard height, which
+              looks the same as ``"large"``.
             - ``"xsmall"``: 1.5rem.
             - ``"small"``: 1.75rem.
             - ``"medium"``: 2rem.
