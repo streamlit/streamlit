@@ -98,14 +98,11 @@ message PageProfile {
 // time that's otherwise part of user code. Times from threads that ran at the
 // same time are added together, so they can exceed wall-clock time.
 message QueryUsage {
-  reserved 1, 2, 3;
-  reserved "snowflake_connector", "sqlalchemy", "snowpark";
+  reserved 1, 2, 3, 5;
+  reserved "snowflake_connector", "sqlalchemy", "snowpark", "failed";
 
   // All queries, timed or not, including failed ones.
   int64 queries = 4;
-  // Queries that raised an error. Undercounts Snowpark, which doesn't report
-  // every failure.
-  int64 failed = 5;
   // Queries that are counted but not timed, which are the Snowpark queries.
   // Their time isn't in any of the times, so divide the times by
   // queries - untimed_queries to get a time per query.

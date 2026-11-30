@@ -26,7 +26,6 @@ def test_add_adds_every_field() -> None:
     totals = QueryTotals(queries=1, time=0.5)
     other = QueryTotals(
         queries=2,
-        failed=1,
         untimed_queries=1,
         queries_in_cache=1,
         queries_in_commands=1,
@@ -39,7 +38,6 @@ def test_add_adds_every_field() -> None:
 
     assert totals == QueryTotals(
         queries=3,
-        failed=1,
         untimed_queries=1,
         queries_in_cache=1,
         queries_in_commands=1,
@@ -49,7 +47,6 @@ def test_add_adds_every_field() -> None:
     )
     assert {field.name for field in dataclasses.fields(QueryTotals)} == {
         "queries",
-        "failed",
         "untimed_queries",
         "queries_in_cache",
         "queries_in_commands",
@@ -69,7 +66,6 @@ def test_each_thread_records_its_own_totals() -> None:
     def worker() -> None:
         stats = run_stats.current_thread_stats().query
         stats.queries = 3
-        stats.failed = 1
         stats.time = 0.25
 
     thread = threading.Thread(target=worker)
@@ -80,4 +76,4 @@ def test_each_thread_records_its_own_totals() -> None:
     for stats in run_stats.all_thread_stats():
         totals.add(stats.query)
     assert main == QueryTotals(queries=2, time=0.5)
-    assert totals == QueryTotals(queries=5, failed=1, time=0.75)
+    assert totals == QueryTotals(queries=5, time=0.75)

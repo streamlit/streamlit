@@ -105,7 +105,7 @@ class QueryTimer:
         self._in_cache = in_cache
         self._start = time.perf_counter()
 
-    def finish(self, *, failed: bool = False) -> None:
+    def finish(self) -> None:
         elapsed = time.perf_counter() - self._start
         totals = self._totals
         totals.time += elapsed
@@ -113,24 +113,16 @@ class QueryTimer:
             totals.time_in_commands += elapsed
         elif self._in_cache:
             totals.time_in_cache += elapsed
-        _count_query(
-            totals,
-            failed=failed,
-            in_command=self._in_command,
-            in_cache=self._in_cache,
-        )
+        _count_query(totals, in_command=self._in_command, in_cache=self._in_cache)
 
 
 def _count_query(
     totals: QueryTotals,
     *,
-    failed: bool,
     in_command: bool,
     in_cache: bool,
 ) -> None:
     totals.queries += 1
-    if failed:
-        totals.failed += 1
     if in_command:
         totals.queries_in_commands += 1
     elif in_cache:
@@ -180,7 +172,7 @@ def start_query() -> QueryTimer | None:
     return QueryTimer(thread_stats.query, in_command=in_command, in_cache=in_cache)
 
 
-def record_untimed_query(*, failed: bool = False) -> None:
+def record_untimed_query() -> None:
     """Count a finished query whose time isn't known, if the page profile
     records it.
 
@@ -194,7 +186,7 @@ def record_untimed_query(*, failed: bool = False) -> None:
     in_command, in_cache = _query_overlap(thread_stats)
     totals = thread_stats.query
     totals.untimed_queries += 1
-    _count_query(totals, failed=failed, in_command=in_command, in_cache=in_cache)
+    _count_query(totals, in_command=in_command, in_cache=in_cache)
 
 
 def _start_query_safely() -> QueryTimer | None:
@@ -205,9 +197,9 @@ def _start_query_safely() -> QueryTimer | None:
         return None
 
 
-def _finish_safely(timer: QueryTimer, *, failed: bool = False) -> None:
+def _finish_safely(timer: QueryTimer) -> None:
     try:
-        timer.finish(failed=failed)
+        timer.finish()
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
 
@@ -222,12 +214,9 @@ def record_query() -> Generator[None, None, None]:
     timer = _start_query_safely()
     try:
         yield
-    except Exception:
+    finally:
         if timer is not None:
-            _finish_safely(timer, failed=True)
-        raise
-    if timer is not None:
-        _finish_safely(timer)
+            _finish_safely(timer)
 
 
 def _gathers_usage_stats() -> bool:
@@ -280,7 +269,7 @@ def _handle_sqlalchemy_error(exception_context: Any) -> None:
     try:
         timer = _pop_sqlalchemy_timer(exception_context.execution_context)
         if timer is not None:
-            _finish_safely(timer, failed=True)
+            _finish_safely(timer)
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
 
@@ -304,14 +293,9 @@ def install_sqlalchemy_hooks(engine: Engine) -> None:
         _LOGGER.debug("Failed to install SQLAlchemy query telemetry", exc_info=ex)
 
 
-def _record_snowpark_query(kwargs: dict[str, Any]) -> None:
+def _record_snowpark_query() -> None:
     try:
-        record_untimed_query(
-            # Snowpark doesn't forward ``is_error`` to ``_notify``, and passes
-            # ``exception`` only from ``execute_and_notify_query_listener``, so
-            # async and batch-insert failures count as queries but not as failed.
-            failed="exception" in kwargs,
-        )
+        record_untimed_query()
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
 
@@ -338,7 +322,7 @@ def _snowpark_query_listener() -> Any:
         # Snowpark calls this without catching errors, so it accepts any
         # arguments in case a later Snowpark version passes different ones.
         def _notify(self, *args: Any, **kwargs: Any) -> None:
-            _record_snowpark_query(kwargs)
+            _record_snowpark_query()
 
     return StreamlitQueryListener()
 

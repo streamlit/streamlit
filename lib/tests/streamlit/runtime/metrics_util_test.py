@@ -1505,7 +1505,6 @@ def test_create_page_profile_message_reports_query_usage() -> None:
     totals = ctx.shared.stats.current_thread_stats().query
     # Distinct values, so that copying one field into another fails.
     totals.queries = 15
-    totals.failed = 1
     totals.untimed_queries = 3
     totals.queries_in_cache = 4
     totals.queries_in_commands = 5
@@ -1525,7 +1524,6 @@ def test_create_page_profile_message_reports_query_usage() -> None:
 
     usage = msg.page_profile.query_usage
     assert usage.queries == 17
-    assert usage.failed == 1
     assert usage.untimed_queries == 3
     assert usage.queries_in_cache == 4
     assert usage.queries_in_commands == 5

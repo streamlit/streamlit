@@ -901,7 +901,6 @@ def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
         return
     usage = page_profile.query_usage
     usage.queries = totals.queries
-    usage.failed = totals.failed
     usage.untimed_queries = totals.untimed_queries
     usage.queries_in_cache = totals.queries_in_cache
     usage.queries_in_commands = totals.queries_in_commands
