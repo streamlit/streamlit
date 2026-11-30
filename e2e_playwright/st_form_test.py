@@ -468,5 +468,5 @@ def test_form_submit_button_sizes(
 ):
     """Every size renders in the size row."""
     sizes = get_element_by_key(themed_app, "form_submit_button_sizes")
-    expect(sizes.get_by_test_id("stFormSubmitButton")).to_have_count(5)
+    expect(sizes.get_by_test_id("stFormSubmitButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_form-submit_button_sizes")

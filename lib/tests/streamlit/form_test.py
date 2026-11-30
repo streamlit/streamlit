@@ -371,17 +371,16 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
         assert button_proto.wrap is wrap_value
 
     def test_submit_button_size_default(self):
-        """By default size is "medium", the standard 2.5rem button height."""
+        """By default size is unset, so the frontend renders the standard height."""
 
         form = st.form("foo")
         form.form_submit_button()
 
         button_proto = self.get_delta_from_queue().new_element.button
-        assert button_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM
+        assert button_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
 
     @parameterized.expand(
         [
-            ("xxsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XXSMALL),
             ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
             ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
             ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
@@ -396,6 +395,18 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
 
         button_proto = self.get_delta_from_queue().new_element.button
         assert button_proto.size == proto_value
+
+    def test_submit_button_size_does_not_change_identity(self):
+        """Without a key, a submit button is identified by its form and label.
+
+        So same-label submit buttons in one form still collide when only `size`
+        differs.
+        """
+
+        form = st.form("foo")
+        form.form_submit_button("Submit", size="small")
+        with pytest.raises(StreamlitDuplicateElementKey):
+            form.form_submit_button("Submit", size="large")
 
     def test_submit_button_invalid_size(self):
         """An unknown size raises a StreamlitValueError."""

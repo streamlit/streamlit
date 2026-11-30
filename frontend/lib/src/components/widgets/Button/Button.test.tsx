@@ -71,7 +71,7 @@ describe("Button widget", () => {
       render(
         <Button
           {...getProps({
-            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XXSMALL,
+            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL,
           })}
         />
       )

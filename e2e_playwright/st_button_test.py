@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-TOTAL_BUTTONS = 48
+TOTAL_BUTTONS = 47
 
 WRAP_LABEL = "Regenerate the complete quarterly report now"
 
@@ -449,5 +449,5 @@ def test_wrap_false_keeps_icon_and_shortcut_visible(app: Page):
 def test_button_sizes(themed_app: Page, assert_snapshot: ImageCompareFunction):
     """Every size renders in the size row."""
     sizes = get_element_by_key(themed_app, "button_sizes")
-    expect(sizes.get_by_test_id("stButton")).to_have_count(5)
+    expect(sizes.get_by_test_id("stButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_button-sizes")

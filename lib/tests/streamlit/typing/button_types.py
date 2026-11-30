@@ -77,7 +77,7 @@ if TYPE_CHECKING:
     assert_type(button("Wrap", wrap=None), bool)
 
     # Button with size parameter
-    assert_type(button("Size", size="xxsmall"), bool)
+    assert_type(button("Size", size=None), bool)
     assert_type(button("Size", size="xsmall"), bool)
     assert_type(button("Size", size="small"), bool)
     assert_type(button("Size", size="medium"), bool)
@@ -183,7 +183,7 @@ if TYPE_CHECKING:
     assert_type(download_button("Download", data="content", wrap=None), bool)
 
     # Download button with size parameter
-    assert_type(download_button("Download", data="content", size="xxsmall"), bool)
+    assert_type(download_button("Download", data="content", size=None), bool)
     assert_type(download_button("Download", data="content", size="xsmall"), bool)
     assert_type(download_button("Download", data="content", size="small"), bool)
     assert_type(download_button("Download", data="content", size="medium"), bool)
@@ -285,9 +285,7 @@ if TYPE_CHECKING:
     assert_type(link_button("Link", "https://example.com", wrap=None), DeltaGenerator)
 
     # Link button with size parameter
-    assert_type(
-        link_button("Link", "https://example.com", size="xxsmall"), DeltaGenerator
-    )
+    assert_type(link_button("Link", "https://example.com", size=None), DeltaGenerator)
     assert_type(
         link_button("Link", "https://example.com", size="xsmall"), DeltaGenerator
     )
@@ -457,7 +455,7 @@ if TYPE_CHECKING:
     assert_type(form_submit_button("Submit", wrap=None), bool)
 
     # Form submit button with size parameter
-    assert_type(form_submit_button("Submit", size="xxsmall"), bool)
+    assert_type(form_submit_button("Submit", size=None), bool)
     assert_type(form_submit_button("Submit", size="xsmall"), bool)
     assert_type(form_submit_button("Submit", size="small"), bool)
     assert_type(form_submit_button("Submit", size="medium"), bool)

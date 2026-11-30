@@ -86,11 +86,10 @@ describe("Button element", () => {
 
   describe("controlSize", () => {
     const expectedMinHeight = {
-      xxsmall: lightTheme.emotion.sizes.buttonHeightXXSmall,
       xsmall: lightTheme.emotion.sizes.buttonHeightXSmall,
       small: lightTheme.emotion.sizes.buttonHeightSmall,
-      medium: lightTheme.emotion.sizes.minElementHeight,
-      large: lightTheme.emotion.sizes.buttonHeightLarge,
+      medium: lightTheme.emotion.sizes.buttonHeightMedium,
+      large: lightTheme.emotion.sizes.minElementHeight,
     } as const
 
     it.each(Object.keys(expectedMinHeight))(
@@ -114,21 +113,20 @@ describe("Button element", () => {
 
     it("has the documented heights", () => {
       expect(expectedMinHeight).toEqual({
-        xxsmall: "1.5rem",
-        xsmall: "1.75rem",
-        small: "2rem",
-        medium: "2.5rem",
-        large: "3rem",
+        xsmall: "1.5rem",
+        small: "1.75rem",
+        medium: "2rem",
+        large: "2.5rem",
       })
     })
 
-    it("leaves the size padding untouched for medium", () => {
+    it("leaves the size padding untouched for large", () => {
       const { spacing } = lightTheme.emotion
       render(
         <BaseButton
           {...getProps({
             size: BaseButtonSize.XSMALL,
-            controlSize: "medium",
+            controlSize: "large",
           })}
         >
           Hello
@@ -140,7 +138,7 @@ describe("Button element", () => {
       )
     })
 
-    it.each(["xxsmall", "xsmall"] as const)(
+    it.each(["xsmall", "small"] as const)(
       "removes vertical padding for %s",
       controlSize => {
         const { spacing } = lightTheme.emotion
@@ -166,7 +164,7 @@ describe("Button element", () => {
         <BaseButton
           {...getProps({
             kind: BaseButtonKind.TERTIARY,
-            controlSize: "small",
+            controlSize: "medium",
           })}
         >
           Hello
@@ -176,7 +174,7 @@ describe("Button element", () => {
       const button = screen.getByRole("button")
       expect(button).toHaveStyle("padding: 0")
       expect(button).toHaveStyle(
-        `min-height: ${lightTheme.emotion.sizes.buttonHeightSmall}`
+        `min-height: ${lightTheme.emotion.sizes.buttonHeightMedium}`
       )
     })
   })

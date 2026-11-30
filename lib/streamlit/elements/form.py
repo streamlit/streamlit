@@ -248,7 +248,7 @@ class FormMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
-        size: ButtonLikeSize = "medium",
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         r"""Display a form submit button.
 
@@ -432,19 +432,19 @@ class FormMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xxsmall", "xsmall", "small", "medium", or "large"
+        size : "xsmall", "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
-            - ``"xxsmall"``: 1.5rem.
-            - ``"xsmall"``: 1.75rem.
-            - ``"small"``: 2rem.
-            - ``"medium"`` (default): 2.5rem, matching text inputs and
-              select boxes.
-            - ``"large"``: 3rem.
+            - ``None`` (default): Streamlit uses the default height, which is
+              the same as ``"large"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
-            taller.
+            taller. ``size`` doesn't change the button's width.
 
         Returns
         -------
@@ -499,7 +499,7 @@ class FormMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
-        size: ButtonLikeSize = "medium",
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         form_id = current_form_id(self.dg)
         submit_button_key = to_key(key) or f"FormSubmitter:{form_id}-{label}"

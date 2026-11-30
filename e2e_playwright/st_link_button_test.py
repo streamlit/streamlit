@@ -27,7 +27,7 @@ from e2e_playwright.shared.app_utils import (
     get_expander,
 )
 
-LINK_BUTTON_ELEMENTS = 26
+LINK_BUTTON_ELEMENTS = 25
 
 
 def _click_link_and_wait_for_rerun(app: Page, link: Locator) -> None:
@@ -194,5 +194,5 @@ def test_wrap_false_truncates_and_sets_native_title(app: Page):
 def test_link_button_sizes(themed_app: Page, assert_snapshot: ImageCompareFunction):
     """Every size renders in the size row."""
     sizes = get_element_by_key(themed_app, "link_button_sizes")
-    expect(sizes.get_by_test_id("stLinkButton")).to_have_count(5)
+    expect(sizes.get_by_test_id("stLinkButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_link_button-sizes")

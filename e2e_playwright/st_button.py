@@ -226,8 +226,7 @@ with hidden_label_tab:
 
 # Keep all sizes in one keyed row so the snapshot compares their relative
 # dimensions.
-SIZES: list[Literal["xxsmall", "xsmall", "small", "medium", "large"]] = [
-    "xxsmall",
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
     "xsmall",
     "small",
     "medium",

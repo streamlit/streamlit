@@ -591,10 +591,10 @@ class ButtonTest(DeltaGeneratorTestCase):
         ]
     )
     def test_button_size_default(self, name: str, command: Callable[..., Any]):
-        """By default size is "medium", the standard 2.5rem button height."""
+        """By default size is unset, so the frontend renders the standard height."""
         command()
         el = getattr(self.get_delta_from_queue().new_element, name)
-        assert el.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM
+        assert el.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
 
     @parameterized.expand(
         [
@@ -602,7 +602,6 @@ class ButtonTest(DeltaGeneratorTestCase):
             for name, command in get_button_command_matrix()
             if name != "page_link"
             for size, proto_value in [
-                ("xxsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XXSMALL),
                 ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
                 ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
                 ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
@@ -630,7 +629,7 @@ class ButtonTest(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitValueError) as exc_info:
             command(size="huge")
         assert "size" in str(exc_info.value)
-        assert "'xxsmall'" in str(exc_info.value)
+        assert "'xsmall'" in str(exc_info.value)
 
     def test_button_invalid_size_does_not_register_element_id(self):
         """A rejected size, even an unhashable one, doesn't reserve the element ID."""
@@ -638,12 +637,30 @@ class ButtonTest(DeltaGeneratorTestCase):
             st.button("retry label", size=[])  # type: ignore[arg-type]
         st.button("retry label")
 
-    def test_button_size_excluded_from_id(self):
-        """`size` is presentation-only and does not change the element ID.
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            # st.link_button only has an ID when it reruns the script.
+            if name in {"button", "download_button"}
+        ]
+    )
+    def test_button_size_changes_id(self, name: str, command: Callable[..., Any]):
+        """`size` is part of the element ID, like `width`.
 
-        Two otherwise identical buttons that differ only in size therefore collide.
+        Otherwise identical unkeyed buttons that differ only in size don't collide.
         """
-        st.button("same label")
+        command()
+        first = getattr(self.get_delta_from_queue().new_element, name)
+        command(size="small")
+        second = getattr(self.get_delta_from_queue().new_element, name)
+        command(size="large")
+        third = getattr(self.get_delta_from_queue().new_element, name)
+        assert len({first.id, second.id, third.id}) == 3
+
+    def test_button_same_size_collides(self):
+        """Unkeyed buttons with the same label and size still collide."""
+        st.button("same label", size="small")
         with pytest.raises(StreamlitDuplicateElementId):
             st.button("same label", size="small")
 
@@ -1012,7 +1029,7 @@ def test_size_is_available_on_apptest_elements() -> None:
         st.download_button("Download", "data", size="small")
         st.link_button("Link", "https://example.com", size="large")
         with st.form("form"):
-            st.form_submit_button("Submit", size="xxsmall")
+            st.form_submit_button("Submit", size="medium")
 
     at = AppTest.from_function(script).run()
 
@@ -1022,4 +1039,4 @@ def test_size_is_available_on_apptest_elements() -> None:
     assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
     assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
     assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
-    assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_XXSMALL
+    assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM

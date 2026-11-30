@@ -284,7 +284,7 @@ describe("FormSubmitButton", () => {
         <FormSubmitButton
           {...getProps(
             {},
-            { size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL }
+            { size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL }
           )}
         />
       )

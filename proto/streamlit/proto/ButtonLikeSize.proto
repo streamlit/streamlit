@@ -21,9 +21,11 @@ package streamlit;
 // Shared control height for button-like elements. Values are prefixed because
 // GapSize already defines SMALL and MEDIUM in the streamlit package.
 enum ButtonLikeSize {
-  BUTTON_LIKE_SIZE_MEDIUM = 0;
-  BUTTON_LIKE_SIZE_SMALL = 1;
-  BUTTON_LIKE_SIZE_XSMALL = 2;
-  BUTTON_LIKE_SIZE_LARGE = 3;
-  BUTTON_LIKE_SIZE_XXSMALL = 4;
+  // The `size` parameter was not set. The frontend renders the default height,
+  // which is the same as LARGE, but a container may derive a different default.
+  BUTTON_LIKE_SIZE_UNSPECIFIED = 0;
+  BUTTON_LIKE_SIZE_XSMALL = 1;
+  BUTTON_LIKE_SIZE_SMALL = 2;
+  BUTTON_LIKE_SIZE_MEDIUM = 3;
+  BUTTON_LIKE_SIZE_LARGE = 4;
 }

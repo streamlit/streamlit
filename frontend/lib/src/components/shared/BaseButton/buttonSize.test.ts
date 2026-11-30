@@ -20,7 +20,6 @@ import { mapProtoButtonSize } from "./buttonSize"
 
 describe("mapProtoButtonSize", () => {
   it.each([
-    [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XXSMALL, "xxsmall"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "xsmall"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "small"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "medium"],
@@ -29,7 +28,11 @@ describe("mapProtoButtonSize", () => {
     expect(mapProtoButtonSize(protoSize)).toBe(expected)
   })
 
-  it.each([undefined, null])("falls back to medium for %s", protoSize => {
-    expect(mapProtoButtonSize(protoSize)).toBe("medium")
+  it.each([
+    undefined,
+    null,
+    streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_UNSPECIFIED,
+  ])("falls back to large for %s", protoSize => {
+    expect(mapProtoButtonSize(protoSize)).toBe("large")
   })
 })

@@ -114,23 +114,16 @@ function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
 }
 
 /**
- * Returns the min-height, padding, and (for "xxsmall" and "xsmall")
- * line-height for a public button size. "medium" and an unset size return no
- * overrides, so the default look is unchanged. Kind-specific padding, such as
- * tertiary's zero padding, still overrides these values.
+ * Returns the min-height, padding, and (for "xsmall" and "small") line-height
+ * for a public button size. "large" and an unset size return no overrides, so
+ * the default look is unchanged. Kind-specific padding, such as tertiary's zero
+ * padding, still overrides these values.
  */
 export function getControlSizeStyle(
   controlSize: ButtonControlSize | undefined,
   theme: EmotionTheme
 ): CSSObject {
   switch (controlSize) {
-    case "xxsmall":
-      return {
-        minHeight: theme.sizes.buttonHeightXXSmall,
-        paddingBlock: theme.spacing.none,
-        paddingInline: theme.spacing.sm,
-        lineHeight: theme.lineHeights.tight,
-      }
     case "xsmall":
       return {
         minHeight: theme.sizes.buttonHeightXSmall,
@@ -141,14 +134,15 @@ export function getControlSizeStyle(
     case "small":
       return {
         minHeight: theme.sizes.buttonHeightSmall,
+        paddingBlock: theme.spacing.none,
+        paddingInline: theme.spacing.sm,
+        lineHeight: theme.lineHeights.tight,
+      }
+    case "medium":
+      return {
+        minHeight: theme.sizes.buttonHeightMedium,
         paddingBlock: theme.spacing.threeXS,
         paddingInline: theme.spacing.md,
-      }
-    case "large":
-      return {
-        minHeight: theme.sizes.buttonHeightLarge,
-        paddingBlock: theme.spacing.sm,
-        paddingInline: theme.spacing.lg,
       }
     default:
       return {}

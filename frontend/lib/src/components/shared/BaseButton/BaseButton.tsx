@@ -97,7 +97,7 @@ const BaseButton = forwardRef(function BaseButton(
       ref={ref}
       kind={kind}
       size={size ?? BaseButtonSize.MEDIUM}
-      controlSize={controlSize ?? "medium"}
+      controlSize={controlSize ?? "large"}
       containerWidth={containerWidth ?? false}
       disabled={disabled ?? false}
       onClick={onClick ?? (() => {})}

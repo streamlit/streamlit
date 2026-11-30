@@ -70,12 +70,11 @@ _VALID_SPACE_SIZE_VALUES: Final = [
 ExpandableType: TypeAlias = Literal["default", "compact", "step"]
 
 # Public `size` values for button commands. The frontend maps each value to a minimum height and padding.
-ButtonLikeSize: TypeAlias = Literal["xxsmall", "xsmall", "small", "medium", "large"]
+ButtonLikeSize: TypeAlias = Literal["xsmall", "small", "medium", "large"]
 
 _BUTTON_LIKE_SIZE_TO_PROTO: Final[
     dict[ButtonLikeSize, ButtonLikeSizeProto.ValueType]
 ] = {
-    "xxsmall": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XXSMALL,
     "xsmall": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL,
     "small": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL,
     "medium": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM,
@@ -305,20 +304,25 @@ def validate_space_size(size: SpaceSize) -> None:
 
 
 def get_button_like_size_proto(
-    size: ButtonLikeSize,
+    size: ButtonLikeSize | None,
 ) -> ButtonLikeSizeProto.ValueType:
     """Validate a button-like ``size`` and return its proto value.
+
+    ``None`` maps to the unspecified proto value, so the frontend can tell an
+    unset ``size`` from an explicit one.
 
     Raises
     ------
     StreamlitValueError
-        If ``size`` is not ``"xxsmall"``, ``"xsmall"``, ``"small"``,
-        ``"medium"``, or ``"large"``.
+        If ``size`` is not ``None``, ``"xsmall"``, ``"small"``, ``"medium"``,
+        or ``"large"``.
     """
+    if size is None:
+        return ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
     if not isinstance(size, str) or size not in _BUTTON_LIKE_SIZE_TO_PROTO:
         raise StreamlitValueError(
             "size",
-            ["'xxsmall'", "'xsmall'", "'small'", "'medium'", "'large'"],
+            ["'xsmall'", "'small'", "'medium'", "'large'"],
             detail=f"Got {size!r}.",
         )
     return _BUTTON_LIKE_SIZE_TO_PROTO[size]
