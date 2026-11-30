@@ -42,7 +42,6 @@ from streamlit.runtime.scriptrunner_utils.cache_run_stats import RunCacheTotals
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
 from streamlit.runtime.scriptrunner_utils.query_run_stats import (
     QueryTotals,
-    ThreadQueryStats,
 )
 from streamlit.runtime.scriptrunner_utils.run_stats import read_thread_cpu_time
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -895,25 +894,20 @@ def _sum_if_all_set(values: Iterable[float | None]) -> float | None:
 
 def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
     """Copy the run's query totals onto the profile."""
-    query_stats = ThreadQueryStats.combine(
-        stats.query for stats in ctx.shared.stats.all_thread_stats()
-    )
-    query_usage = page_profile.query_usage
-    for totals, usage in (
-        (query_stats.snowflake_connector, query_usage.snowflake_connector),
-        (query_stats.sqlalchemy, query_usage.sqlalchemy),
-        (query_stats.snowpark, query_usage.snowpark),
-    ):
-        if totals.queries == 0:
-            continue
-        usage.queries = totals.queries
-        usage.failed = totals.failed
-        usage.describe_queries = totals.describe_queries
-        usage.queries_in_cache = totals.queries_in_cache
-        usage.queries_in_commands = totals.queries_in_commands
-        usage.time = to_microseconds(totals.time)
-        usage.time_in_cache = to_microseconds(totals.time_in_cache)
-        usage.time_in_commands = to_microseconds(totals.time_in_commands)
+    totals = QueryTotals()
+    for stats in ctx.shared.stats.all_thread_stats():
+        totals.add(stats.query)
+    if totals.queries == 0:
+        return
+    usage = page_profile.query_usage
+    usage.queries = totals.queries
+    usage.failed = totals.failed
+    usage.untimed_queries = totals.untimed_queries
+    usage.queries_in_cache = totals.queries_in_cache
+    usage.queries_in_commands = totals.queries_in_commands
+    usage.time = to_microseconds(totals.time)
+    usage.time_in_cache = to_microseconds(totals.time_in_cache)
+    usage.time_in_commands = to_microseconds(totals.time_in_commands)
 
 
 def _set_parallel_fragment_run_times(
@@ -967,7 +961,7 @@ def _fill_parallel_fragment_usage(
         run_cache = RunCacheTotals()
         run.stats.cache.add_to(run_cache, now)
         all_runs_cache.add(run_cache)
-        run_queries = run.stats.query.all_sources()
+        run_queries = run.stats.query
         exec_time = (run.end if run.end is not None else now) - run.start
         command_time = run.stats.command_time
         if index < _MAX_PARALLEL_FRAGMENT_RUNS:

@@ -21,7 +21,7 @@
 
 Only hooks the libraries provide are used, and the cursors, engines and
 sessions an app gets are never replaced or wrapped, so some queries aren't
-recorded. By source:
+recorded. The page profile reports one total across these sources:
 
 - ``snowflake_connector``: ``SnowflakeConnection.query()``, timed around its
   ``execute`` call. The connector has no query hook, so queries the app runs
@@ -31,7 +31,7 @@ recorded. By source:
 - ``snowpark``: sessions from ``SnowflakeConnection.session()`` and the active
   session, through Snowpark's query listener (Snowpark 1.26 or later, with
   thread-safe sessions on). It's notified only after a query finishes, so
-  these queries aren't timed.
+  these queries aren't timed, and count toward ``untimed_queries``.
 
 Queries are recorded only on threads attached to a script run that gathers
 usage stats. An instrumentation failure is logged at debug level and never
@@ -67,10 +67,7 @@ if TYPE_CHECKING:
     from snowflake.snowpark.session import Session  # type: ignore[import]
     from sqlalchemy.engine import Engine  # type: ignore[import]
 
-    from streamlit.runtime.scriptrunner_utils.query_run_stats import (
-        QuerySource,
-        QueryTotals,
-    )
+    from streamlit.runtime.scriptrunner_utils.query_run_stats import QueryTotals
     from streamlit.runtime.scriptrunner_utils.run_stats import ThreadRunStats
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
         ScriptRunContext,
@@ -119,7 +116,6 @@ class QueryTimer:
         _count_query(
             totals,
             failed=failed,
-            is_describe=False,
             in_command=self._in_command,
             in_cache=self._in_cache,
         )
@@ -129,15 +125,12 @@ def _count_query(
     totals: QueryTotals,
     *,
     failed: bool,
-    is_describe: bool,
     in_command: bool,
     in_cache: bool,
 ) -> None:
     totals.queries += 1
     if failed:
         totals.failed += 1
-    if is_describe:
-        totals.describe_queries += 1
     if in_command:
         totals.queries_in_commands += 1
     elif in_cache:
@@ -175,25 +168,19 @@ def _recording_run_ctx() -> ScriptRunContext | None:
     return ctx
 
 
-def start_query(source: QuerySource) -> QueryTimer | None:
-    """Start timing a query from ``source``, or return None if the page profile
-    doesn't record it.
+def start_query() -> QueryTimer | None:
+    """Start timing a query, or return None if the page profile doesn't record
+    it.
     """
     ctx = _recording_run_ctx()
     if ctx is None:
         return None
     thread_stats = ctx.shared.stats.current_thread_stats()
     in_command, in_cache = _query_overlap(thread_stats)
-    totals = thread_stats.query.totals_for(source)
-    return QueryTimer(totals, in_command=in_command, in_cache=in_cache)
+    return QueryTimer(thread_stats.query, in_command=in_command, in_cache=in_cache)
 
 
-def record_untimed_query(
-    source: QuerySource,
-    *,
-    failed: bool = False,
-    is_describe: bool = False,
-) -> None:
+def record_untimed_query(*, failed: bool = False) -> None:
     """Count a finished query whose time isn't known, if the page profile
     records it.
 
@@ -205,18 +192,14 @@ def record_untimed_query(
         return
     thread_stats = ctx.shared.stats.current_thread_stats()
     in_command, in_cache = _query_overlap(thread_stats)
-    _count_query(
-        thread_stats.query.totals_for(source),
-        failed=failed,
-        is_describe=is_describe,
-        in_command=in_command,
-        in_cache=in_cache,
-    )
+    totals = thread_stats.query
+    totals.untimed_queries += 1
+    _count_query(totals, failed=failed, in_command=in_command, in_cache=in_cache)
 
 
-def _start_query_safely(source: QuerySource) -> QueryTimer | None:
+def _start_query_safely() -> QueryTimer | None:
     try:
-        return start_query(source)
+        return start_query()
     except Exception as ex:
         _LOGGER.debug("Failed to start query telemetry", exc_info=ex)
         return None
@@ -230,14 +213,13 @@ def _finish_safely(timer: QueryTimer, *, failed: bool = False) -> None:
 
 
 @contextlib.contextmanager
-def record_query(source: QuerySource) -> Generator[None, None, None]:
-    """Time the block as one query from ``source``, if the page profile records
-    it.
+def record_query() -> Generator[None, None, None]:
+    """Time the block as one query, if the page profile records it.
 
     Errors while recording are swallowed, and an error raised by the block
     always propagates unchanged.
     """
-    timer = _start_query_safely(source)
+    timer = _start_query_safely()
     try:
         yield
     except Exception:
@@ -269,7 +251,7 @@ def _before_cursor_execute(
 ) -> None:
     if context is None:
         return
-    timer = _start_query_safely("sqlalchemy")
+    timer = _start_query_safely()
     if timer is None:
         return
     try:
@@ -322,16 +304,13 @@ def install_sqlalchemy_hooks(engine: Engine) -> None:
         _LOGGER.debug("Failed to install SQLAlchemy query telemetry", exc_info=ex)
 
 
-def _record_snowpark_query(args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+def _record_snowpark_query(kwargs: dict[str, Any]) -> None:
     try:
-        query_record = args[0] if args else kwargs.get("query_record")
         record_untimed_query(
-            "snowpark",
             # Snowpark doesn't forward ``is_error`` to ``_notify``, and passes
             # ``exception`` only from ``execute_and_notify_query_listener``, so
             # async and batch-insert failures count as queries but not as failed.
             failed="exception" in kwargs,
-            is_describe=bool(getattr(query_record, "is_describe", False)),
         )
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
@@ -359,7 +338,7 @@ def _snowpark_query_listener() -> Any:
         # Snowpark calls this without catching errors, so it accepts any
         # arguments in case a later Snowpark version passes different ones.
         def _notify(self, *args: Any, **kwargs: Any) -> None:
-            _record_snowpark_query(args, kwargs)
+            _record_snowpark_query(kwargs)
 
     return StreamlitQueryListener()
 
