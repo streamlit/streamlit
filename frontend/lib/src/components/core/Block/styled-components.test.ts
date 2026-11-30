@@ -90,6 +90,8 @@ describe("StyledFlexContainerBlock print layout", () => {
         `:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):has\\(> ?\\.stColumn :is`
       )
     )
+    // The fixed-height exclusion is on the row, not on the chart or table, so
+    // an outer row of fixed-height chart cards still stacks.
     expect(css).not.toContain(
       `details:not([open]) *):not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *)`
     )

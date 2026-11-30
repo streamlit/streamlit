@@ -528,14 +528,12 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
         expect(card.get_by_test_id("stVegaLiteChart")).to_be_visible()
     expect(after_fixed_cards).to_be_visible()
 
-    def fixed_height_cards_stack() -> None:
+    def outer_column_row_with_fixed_height_cards_stacks() -> None:
         row_box = fixed_cards_row.bounding_box()
         column_boxes = [fixed_card_columns.nth(i).bounding_box() for i in range(2)]
         card_boxes = [card.bounding_box() for card in fixed_cards]
         after_box = after_fixed_cards.bounding_box()
         assert row_box is not None
-        assert all(box is not None for box in column_boxes)
-        assert all(box is not None for box in card_boxes)
         assert after_box is not None
         first_column_box, second_column_box = column_boxes
         first_card_box, second_card_box = card_boxes
@@ -550,7 +548,7 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
         assert abs(second_card_box["height"] - 220) < 2
         assert second_card_box["y"] + second_card_box["height"] <= (after_box["y"] + 1)
 
-    wait_until(app, fixed_height_cards_stack)
+    wait_until(app, outer_column_row_with_fixed_height_cards_stacks)
 
     # Stretch-height charts keep a usable height when their fixed-height
     # horizontal container stacks and grows to fit its children.
