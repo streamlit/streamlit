@@ -72,7 +72,12 @@ const PRINT_STACK_TRIGGER = `:is(.${PrintLayout.FIXED_WIDTH}, .${PrintLayout.GRA
  */
 const PRINT_STACK_TRIGGER_IN_COLUMN = `> .stColumn ${PRINT_STACK_TRIGGER}`
 
-/** Condition for a column row that stacks on the printed page. */
+/**
+ * Condition for a column row that stacks in print: a direct column holds a
+ * visible chart, dataframe, or table, and the row is not inside a fixed-height
+ * vertical container. The bordered-row keep-together rule applies only when
+ * this condition does not match.
+ */
 const PRINT_STACK_COLUMNS_CONDITION = `:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):has(${PRINT_STACK_TRIGGER_IN_COLUMN})`
 
 const PRINT_STACK_COLUMNS_ROW = `&${PRINT_STACK_COLUMNS_CONDITION}`
@@ -805,10 +810,9 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
         hasDefiniteHeight !== true && {
           display: "block",
         }),
-      // A row that stacks in print outgrows the fixed height of its own
-      // horizontal container, so this wrapper follows its content's height.
-      // Rows inside a fixed-height vertical container do not stack (see
-      // PRINT_STACK_TRIGGER).
+      // Print cannot scroll, so a wrapper around a row that stacks follows its
+      // content's height. Rows inside a fixed-height vertical container do not
+      // stack (see PRINT_STACKING_ROW).
       [`&:has(${PRINT_STACKING_ROW})`]: {
         display: "block",
         flex: "0 0 auto",
