@@ -9,10 +9,10 @@ created: 2026-11-22
 
 Add a keyword-only `size` preset to `st.button`, `st.download_button`,
 `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button`. Buttons can then
-be compact in dense layouts such as toolbars, dashboards, and card headers, or prominent as
-calls to action. The values are `"xxsmall"`, `"xsmall"`, `"small"`, `"medium"`, and `"large"`.
-They set the button's minimum height and padding. When `size` is omitted, buttons look exactly
-as they do today. `st.pills`, `st.segmented_control`, and `st.page_link` follow later (see
+be compact in dense layouts such as toolbars, dashboards, and card headers. The values are
+`"xsmall"`, `"small"`, `"medium"`, and `"large"`. They set the button's minimum height and
+padding, and `"large"` is today's height. When `size` is omitted, buttons look exactly as they
+do today. `st.pills`, `st.segmented_control`, and `st.page_link` follow later (see
 [Scope](#scope-across-the-button-family)).
 
 ## Problem
@@ -22,8 +22,7 @@ as they do today. `st.pills`, `st.segmented_control`, and `st.page_link` follow 
 Every Streamlit button is 2.5rem tall. That works for form actions but is too dominant in
 places where buttons are secondary: toolbars above a chart, action rows in a card, table
 row actions, and BI-style dashboards. The issue reporter avoids `st.button` because it
-"looks too big". At the other end, a primary call to action sometimes needs more presence
-than the default.
+"looks too big".
 
 ### Current workarounds
 
@@ -35,7 +34,7 @@ than the default.
 
 ### Goals
 
-- One supported, theme-aware way to make a button shorter or taller.
+- One supported, theme-aware way to make a button shorter.
 - No change for existing apps.
 - A scale that the other button-like commands and future containers, such as a card, can
   reuse.
@@ -53,7 +52,7 @@ than the default.
 ### API
 
 ```python
-st.button(label, *, size: Literal["xxsmall", "xsmall", "small", "medium", "large"] | None = None, ...)
+st.button(label, *, size: Literal["xsmall", "small", "medium", "large"] | None = None, ...)
 st.download_button(label, data, *, size=..., ...)
 st.form_submit_button(label, *, size=..., ...)
 st.link_button(label, url, *, size=..., ...)
@@ -64,19 +63,18 @@ st.menu_button(label, options, *, size=..., ...)
 For `st.popover` and `st.menu_button`, `size` applies to the button that opens the popover or
 menu.
 
-`None` (default) means "not set" and renders as `"medium"`. A future container may derive a
-different default (see [Container defaults](#container-defaults)). An explicit value,
-including `"medium"`, always wins ($3).
+`None` (default) means "not set" and renders as `"large"`, the height buttons have today. A
+future container may derive a different default (see [Container defaults](#container-defaults)).
+An explicit value, including `"large"`, always wins ($3).
 
 | `size`      | Minimum height | Horizontal padding | Vertical padding | Line height |
 | ----------- | -------------- | ------------------ | ---------------- | ----------- |
-| `"xxsmall"` | 1.5rem         | narrower           | none             | tighter     |
-| `"xsmall"`  | 1.75rem        | narrower           | none             | tighter     |
-| `"small"`   | 2rem           | same as default    | smaller          | default     |
-| `"medium"`  | 2.5rem         | default            | default          | default     |
-| `"large"`   | 3rem           | wider              | larger           | default     |
+| `"xsmall"`  | 1.5rem         | narrower           | none             | tighter     |
+| `"small"`   | 1.75rem        | narrower           | none             | tighter     |
+| `"medium"`  | 2rem           | same as default    | smaller          | default     |
+| `"large"`   | 2.5rem         | default            | default          | default     |
 
-Padding columns are relative to the `"medium"` default. The tighter line height is what keeps
+Padding columns are relative to the `"large"` default. The tighter line height is what keeps
 a single-line label inside 1.5rem: the default line height of 1.6 on a 1rem font is already
 taller than 24px.
 
@@ -89,38 +87,37 @@ without an API change.
 # A compact toolbar above a chart.
 csv = b"a,b\n1,2\n"
 with st.container(horizontal=True, vertical_alignment="center"):
-    st.button("Refresh", icon=":material/refresh:", size="xsmall")
-    st.download_button("Export", data=csv, file_name="data.csv", size="xsmall")
-    st.link_button("Docs", "https://docs.streamlit.io", size="xsmall")
-
-# A prominent call to action.
-st.button("Get started", type="primary", size="large")
+    st.button("Refresh", icon=":material/refresh:", size="small")
+    st.download_button("Export", data=csv, file_name="data.csv", size="small")
+    st.link_button("Docs", "https://docs.streamlit.io", size="small")
 
 # A compact popover trigger next to compact buttons.
 with st.container(horizontal=True, vertical_alignment="center"):
-    st.button("Refresh", size="xsmall")
-    with st.popover("Filters", size="xsmall"):
+    st.button("Refresh", size="small")
+    with st.popover("Filters", size="small"):
         st.checkbox("Only active")
 
 # A compact submit button.
 with st.form("search"):
     q = st.text_input("Query")
-    st.form_submit_button("Search", size="small")
+    st.form_submit_button("Search", size="medium")
 ```
 
 ### Behavior
 
 - **Minimum height, not fixed height.** The values are minimum heights. A label that wraps
-  onto several lines makes the button taller. At `"xxsmall"` and `"xsmall"`, wrapped lines
-  use the tighter line height.
+  onto several lines makes the button taller. Whether a label wraps follows the existing
+  `wrap` parameter, which `size` doesn't change. A label that doesn't wrap is truncated
+  with an ellipsis and the button keeps the height of its size. At `"xsmall"` and
+  `"small"`, wrapped lines use the tighter line height.
 - **Font size is unchanged.** Only height and padding change, so text stays legible at every
   size and matches surrounding text.
 - **Button types.** `"primary"`, `"secondary"`, and `"tertiary"` all take the height.
   Tertiary buttons keep their zero padding, so only the minimum height changes for them.
 - **Icons and shortcuts.** Icons keep their default 1rem size, which fits inside the
   1.5rem minimum height, so only the padding around them changes. The `shortcut` hint keeps
-  its small font and tight line height, so it also fits at every size. At `"xxsmall"` and
-  `"xsmall"` there is no vertical padding, so the icon and label define the content height.
+  its small font and tight line height, so it also fits at every size. At `"xsmall"` and
+  `"small"` there is no vertical padding, so the icon and label define the content height.
 - **Mixed rows.** Toolbars often mix sized buttons with controls that stay at 2.5rem, such
   as a collapsed-label `st.selectbox`. Use `vertical_alignment="center"` on the horizontal
   container so they line up, as in the examples above.
@@ -136,20 +133,29 @@ with st.form("search"):
     popovers with the same label still collide and need a `key`.
 - **Other widgets' buttons.** `size` only changes the six commands above. The built-in
   buttons of the file uploader, camera input, and similar widgets keep their current look.
-  Omitting `size`, or setting it to `"medium"`, reproduces today's rendering, including
+  Omitting `size`, or setting it to `"large"`, reproduces today's rendering, including
   wrapped labels.
 - **Reruns.** None of the interaction behavior changes.
 - **Placement.** `size` behaves the same in forms, fragments, dialogs, the sidebar, columns,
   and horizontal containers. It does not change container layout beyond the button's own
   height.
+- **Width.** `size` never changes what `width` means; it sets only height and padding.
+  With `width="content"`, a button is as wide as its label plus the padding for its size, so
+  smaller sizes are narrower. With `width="stretch"`, it fills its share of the row as it does
+  today, at every size. When a label doesn't fit the available width (a narrow numeric
+  `width`, or a crowded horizontal row), the `wrap` parameter decides what happens, as at
+  any size: the label either wraps and makes the button taller, or is truncated with an
+  ellipsis at the size's height. `size` doesn't change that choice. There is no
+  size-dependent minimum width: to keep buttons in a row equal or wide enough, set `width` or
+  use `st.columns`.
 - **Failures.** An unsupported value (including a non-string) raises `StreamlitValueError`
   that lists the valid values, before the element is registered. Commands that don't
   support `size`, such as `st.page_link`, reject the keyword with the usual `TypeError`.
 - **Accessibility.** The elements, accessible names, keyboard behavior, and focus ring are
   unchanged. See [Accessibility floor](#accessibility-floor) for target size.
 - **Data exposure and cost.** The backend adds one optional enum field to the button
-  protos. It is unset when `size` is `None`, and an explicit `"medium"` is sent as a non-zero
-  enum value, with `0` reserved for unset, so the two stay distinguishable. `"medium"` and
+  protos. It is unset when `size` is `None`, and an explicit `"large"` is sent as a non-zero
+  enum value, with `0` reserved for unset, so the two stay distinguishable. `"large"` and
   unset add no CSS.
 - **Compatibility.** Existing apps are unaffected. Older frontends ignore the new field. In
   AppTest, `size` is available through the element's `proto`. The agent API treats `size`
@@ -159,14 +165,15 @@ with st.form("search"):
 
 Because `None` means "not set", a container can supply a default for the buttons inside it
 without overriding an author's explicit choice. The `st.card` spec lists a compact density
-(about 2rem) for header buttons as a follow-up. That change would apply to buttons whose `size`
-is `None` and leave explicit values, including `"medium"`, alone. This spec adds no container
-default. It only keeps the contract that makes one possible without a breaking change.
+(about 2rem, which is `"medium"`) for header buttons as a follow-up. That change would apply to
+buttons whose `size` is `None` and leave explicit values, including `"large"`, alone. This
+spec adds no container default. It only keeps the contract that makes one possible without a
+breaking change.
 
 ### Accessibility floor
 
-At the default 16px root font size, `"xxsmall"` is 24 CSS px tall, which meets WCAG 2.2
-SC 2.5.8 (Target Size, Minimum) for height. For width, `"xxsmall"` primary and secondary
+At the default 16px root font size, `"xsmall"` is 24 CSS px tall, which meets WCAG 2.2
+SC 2.5.8 (Target Size, Minimum) for height. For width, `"xsmall"` primary and secondary
 buttons have 0.5rem of horizontal padding on each side (the default is 0.75rem), so an
 icon-only button is at least 32px wide (16px of padding plus the 1rem icon). The padding
 tokens can be tuned, but not below what keeps primary and secondary buttons at or above
@@ -177,9 +184,9 @@ Exceptions and limits:
 - Tertiary buttons keep their zero padding, so an icon-only tertiary button can be narrower
   than 24px, as it already can today. The card compact-density follow-up owns the 24 by 24
   hit area for tertiary header actions.
-- A smaller `theme.baseFontSize` puts `"xxsmall"` below 24px.
-- `"xxsmall"` is the smallest size in the scale, and the scale will not go smaller.
-- The docstring should recommend `"xxsmall"` and `"xsmall"` for dense desktop toolbars,
+- A smaller `theme.baseFontSize` puts `"xsmall"` below 24px.
+- `"xsmall"` is the smallest size in the scale, and the scale will not go smaller.
+- The docstring should recommend `"xsmall"` and `"small"` for dense desktop toolbars,
   because touch targets should be larger.
 
 ### Scope across the button family
@@ -195,7 +202,7 @@ parameter, one set of values, and one set of heights.
 
 `st.pills`, `st.segmented_control`, and `st.page_link` have a different default height, so
 the same value names would not mean the same heights on them. Each needs its own decision
-about what `"medium"` means, and gets its own follow-up.
+about which value matches its default height, and gets its own follow-up.
 
 ### Why `size`, and why these names
 
@@ -211,7 +218,7 @@ $7 reserves `width` and `height` for element sizing, and those take a number, `"
 **Value names.** `st.space(size=...)` uses `"xxsmall"` through `"xxlarge"` as a spacing scale
 where `"small"` is 0.75rem, `"medium"` 2.5rem, and `"large"` 4.25rem. Gap parameters reuse the
 names with a different scale (`"small"` 1rem, `"medium"` 2rem, `"large"` 4rem). On buttons,
-`"small"` is 2rem and `"large"` is 3rem.
+`"medium"` is 2rem and `"large"` is 2.5rem.
 
 Buttons already use `type` for emphasis (`"primary"`, `"secondary"`, `"tertiary"`), and
 density is independent of emphasis, so it needs its own parameter ($46) rather than a new
@@ -225,9 +232,14 @@ name that fits, and the docstring lists the button heights explicitly so the val
 read as spacing.
 
 **Number of values.** The issue proposed three (`compact`, `default`, `large`). The scale
-has five, as confirmed with design. Buttons are used heavily in dashboards and other dense
+has four, as confirmed with design. Buttons are used heavily in dashboards and other dense
 parts of app layouts, and later in containers such as a card, so several compact steps cover
-a broader range of use cases than a single "compact" value. All five values ship at launch.
+a broader range of use cases than a single "compact" value. All four values ship at launch.
+
+**No size above the default.** `"large"` is today's height and the largest step. Larger buttons
+are not a use case for dashboards or dense layouts, and design chose not to add a step above
+today's height.
+A larger step such as `"xlarge"` could be added later without changing existing values.
 
 ## Alternatives considered
 
@@ -239,7 +251,7 @@ a broader range of use cases than a single "compact" value. All five values ship
 ### Option B: Theme option for the default button height
 
 - Pros: One setting for the whole app.
-- Cons: Can't mix sizes in one app, such as a compact toolbar and a large call to action,
+- Cons: Can't mix sizes in one app, such as a compact toolbar and regular form buttons,
   which is the main use case. It also changes every existing button for apps that set it.
   A theme option can be added later without conflicting with the parameter.
 
@@ -255,7 +267,7 @@ a broader range of use cases than a single "compact" value. All five values ship
 - Cons: Promises a fixed height that wrapping labels break, and an integer would invite
   heights below the accessibility floor. See [Why `size`](#why-size-and-why-these-names).
 
-### Option E: Fewer values (`"compact"`, `"medium"`, `"large"`)
+### Option E: Fewer values (for example `"compact"` and `"large"`)
 
 - Pros: Smaller surface, easier to teach.
 - Cons: Gives up the extra compact steps that dashboards and future card layouts need.
@@ -272,6 +284,7 @@ a broader range of use cases than a single "compact" value. All five values ship
 - A container default for `size`, such as the `st.card` compact density. See
   [Container defaults](#container-defaults).
 - Integer or `"content"`/`"stretch"` values.
+- Buttons taller than today's height.
 
 ## Checklist
 
