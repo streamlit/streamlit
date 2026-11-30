@@ -26,9 +26,6 @@ def test_add_adds_every_field() -> None:
     totals = QueryTotals(queries=1, time=0.5)
     other = QueryTotals(
         queries=2,
-        untimed_queries=1,
-        queries_in_cache=1,
-        queries_in_commands=1,
         time=0.25,
         time_in_cache=0.125,
         time_in_commands=0.0625,
@@ -38,18 +35,12 @@ def test_add_adds_every_field() -> None:
 
     assert totals == QueryTotals(
         queries=3,
-        untimed_queries=1,
-        queries_in_cache=1,
-        queries_in_commands=1,
         time=0.75,
         time_in_cache=0.125,
         time_in_commands=0.0625,
     )
     assert {field.name for field in dataclasses.fields(QueryTotals)} == {
         "queries",
-        "untimed_queries",
-        "queries_in_cache",
-        "queries_in_commands",
         "time",
         "time_in_cache",
         "time_in_commands",

@@ -31,17 +31,17 @@ recorded. The page profile reports one total across these sources:
 - ``snowpark``: sessions from ``SnowflakeConnection.session()`` and the active
   session, through Snowpark's query listener (Snowpark 1.26 or later, with
   thread-safe sessions on). It's notified only after a query finishes, so
-  these queries aren't timed, and count toward ``untimed_queries``.
+  these queries are counted but not timed.
 
 Queries are recorded only on threads attached to a script run that gathers
 usage stats. An instrumentation failure is logged at debug level and never
 changes a query's result or error.
 
-Each query also counts toward at most one overlap total:
-``queries_in_commands`` if it ran inside a listed command, otherwise
-``queries_in_cache`` if a recorded cached call was open on its thread. That
-lets analysis subtract query time from command and cache times without
-counting it twice.
+Each timed query's time also counts toward at most one overlap total:
+``time_in_commands`` if it ran inside a listed command, otherwise
+``time_in_cache`` if a recorded cached call was open on its thread. That lets
+analysis subtract query time from command and cache times without counting it
+twice.
 """
 
 from __future__ import annotations
@@ -108,25 +108,12 @@ class QueryTimer:
     def finish(self) -> None:
         elapsed = time.perf_counter() - self._start
         totals = self._totals
+        totals.queries += 1
         totals.time += elapsed
         if self._in_command:
             totals.time_in_commands += elapsed
         elif self._in_cache:
             totals.time_in_cache += elapsed
-        _count_query(totals, in_command=self._in_command, in_cache=self._in_cache)
-
-
-def _count_query(
-    totals: QueryTotals,
-    *,
-    in_command: bool,
-    in_cache: bool,
-) -> None:
-    totals.queries += 1
-    if in_command:
-        totals.queries_in_commands += 1
-    elif in_cache:
-        totals.queries_in_cache += 1
 
 
 def _query_overlap(thread_stats: ThreadRunStats) -> tuple[bool, bool]:
@@ -182,11 +169,7 @@ def record_untimed_query() -> None:
     ctx = _recording_run_ctx()
     if ctx is None:
         return
-    thread_stats = ctx.shared.stats.current_thread_stats()
-    in_command, in_cache = _query_overlap(thread_stats)
-    totals = thread_stats.query
-    totals.untimed_queries += 1
-    _count_query(totals, in_command=in_command, in_cache=in_cache)
+    ctx.shared.stats.current_thread_stats().query.queries += 1
 
 
 def _start_query_safely() -> QueryTimer | None:

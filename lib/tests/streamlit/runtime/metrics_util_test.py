@@ -1505,9 +1505,6 @@ def test_create_page_profile_message_reports_query_usage() -> None:
     totals = ctx.shared.stats.current_thread_stats().query
     # Distinct values, so that copying one field into another fails.
     totals.queries = 15
-    totals.untimed_queries = 3
-    totals.queries_in_cache = 4
-    totals.queries_in_commands = 5
     totals.time = 2.5
     totals.time_in_cache = 1.0
     totals.time_in_commands = 0.5
@@ -1524,9 +1521,6 @@ def test_create_page_profile_message_reports_query_usage() -> None:
 
     usage = msg.page_profile.query_usage
     assert usage.queries == 17
-    assert usage.untimed_queries == 3
-    assert usage.queries_in_cache == 4
-    assert usage.queries_in_commands == 5
     assert usage.time == 2_500_000
     assert usage.time_in_cache == 1_000_000
     assert usage.time_in_commands == 500_000
@@ -1572,8 +1566,6 @@ def _record_parallel_fragment_run(
         stats.cache_resource.overhead_time = 0.001
         query_stats = thread_stats.query
         query_stats.queries = 2
-        query_stats.queries_in_cache = 1
-        query_stats.queries_in_commands = 1
         query_stats.time = query_time
         query_stats.time_in_cache = query_time * 0.75
         query_stats.time_in_commands = query_time * 0.25

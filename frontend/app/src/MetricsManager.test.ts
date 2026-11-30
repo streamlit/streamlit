@@ -508,8 +508,6 @@ describe("metrics helpers", () => {
         decodedPageProfile({
           queryUsage: {
             queries: 3,
-            untimedQueries: 1,
-            queriesInCache: 2,
             time: 3000,
             timeInCache: 2500,
           },
@@ -523,8 +521,6 @@ describe("metrics helpers", () => {
     // Zero values are left out.
     expect(withUsage.queryUsage).toStrictEqual({
       queries: "3",
-      untimedQueries: "1",
-      queriesInCache: "2",
       time: "3000",
       timeInCache: "2500",
     })

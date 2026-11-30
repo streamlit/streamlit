@@ -217,14 +217,6 @@ def _totals(ctx: ScriptRunContext) -> QueryTotals:
     return _run_totals(ctx.shared.stats)
 
 
-def _counts(totals: QueryTotals) -> tuple[int, int]:
-    return (totals.queries, totals.untimed_queries)
-
-
-def _overlap_counts(totals: QueryTotals) -> tuple[int, int]:
-    return (totals.queries_in_cache, totals.queries_in_commands)
-
-
 def _timed_query(clock: FakeClock, seconds: float = 0.5) -> None:
     """Run one Snowflake connector query that takes ``seconds``."""
     with query_telemetry.record_query():
@@ -241,7 +233,7 @@ def test_record_query_records_count_and_time(
     _timed_query(clock)
 
     totals = _totals(ctx)
-    assert _counts(totals) == (1, 0)
+    assert totals.queries == 1
     assert totals.time == pytest.approx(0.5)
     assert totals.time_in_cache == totals.time_in_commands == 0
 
@@ -263,7 +255,7 @@ def test_record_query_records_failed_query_and_reraises(
 
     assert raised.value is error
     totals = _totals(ctx)
-    assert _counts(totals) == (1, 0)
+    assert totals.queries == 1
     assert totals.time == pytest.approx(0.5)
 
 
@@ -307,8 +299,7 @@ def test_connection_query_records_its_query_inside_the_cache(
     assert snowflake_connection.query("SELECT 1", show_spinner=False) == "a dataframe"
 
     totals = _totals(ctx)
-    assert _counts(totals) == (1, 0)
-    assert _overlap_counts(totals) == (1, 0)
+    assert totals.queries == 1
     assert totals.time == totals.time_in_cache == pytest.approx(0.5)
     cache_data = RunCacheTotals.combine(
         (stats.cache for stats in ctx.shared.stats.all_thread_stats()),
@@ -331,7 +322,7 @@ def test_connection_query_failure_is_recorded_and_raised(
         snowflake_connection.query("SELECT broken", show_spinner=False)
 
     assert raised.value is error
-    assert _counts(_totals(ctx)) == (1, 0)
+    assert _totals(ctx).queries == 1
 
 
 def test_connection_cursor_is_unchanged_and_not_recorded(
@@ -374,7 +365,6 @@ def test_query_in_hash_funcs_counts_in_time_in_cache(
 
     totals = _totals(ctx)
     assert totals.queries == 2
-    assert _overlap_counts(totals) == (2, 0)
     assert totals.time_in_cache == totals.time == pytest.approx(1.0)
 
 
@@ -407,7 +397,6 @@ def test_other_tasks_query_while_an_async_cached_call_awaits_counts_in_cache(
 
     totals = _totals(ctx)
     assert totals.queries == 2
-    assert _overlap_counts(totals) == (1, 0)
     assert totals.time_in_cache == pytest.approx(0.5)
 
 
@@ -431,7 +420,6 @@ def test_queries_on_a_thread_a_cached_function_attaches_are_its_own(
 
     totals = _totals(ctx)
     assert totals.queries == 1
-    assert _overlap_counts(totals) == (0, 0)
     assert totals.time_in_cache == 0
 
 
@@ -455,7 +443,6 @@ def test_query_in_listed_command_counts_in_time_in_commands(
 
     totals = _totals(ctx)
     assert totals.queries == 1
-    assert _overlap_counts(totals) == (0, 1)
     assert totals.time_in_commands == totals.time == pytest.approx(0.5)
     assert totals.time_in_cache == 0
 
@@ -478,7 +465,7 @@ def test_parallel_fragment_queries_go_to_the_fragment_run(
         _timed_query(clock)
 
     fragment = run.stats.query
-    assert (fragment.queries, fragment.queries_in_cache) == (2, 1)
+    assert fragment.queries == 2
     assert fragment.time == pytest.approx(1.0)
     assert fragment.time_in_cache == pytest.approx(0.5)
     assert _totals(ctx).queries == 3
@@ -613,7 +600,7 @@ def test_sqlalchemy_events_record_query_time(
     _sqlalchemy_execute(clock)
 
     totals = _totals(ctx)
-    assert _counts(totals) == (1, 0)
+    assert totals.queries == 1
     assert totals.time == pytest.approx(0.25)
 
 
@@ -626,7 +613,7 @@ def test_sqlalchemy_error_records_failed_query(
     query_telemetry._after_cursor_execute(None, object(), "", {}, context, False)
 
     totals = _totals(ctx)
-    assert _counts(totals) == (1, 0)
+    assert totals.queries == 1
     assert totals.time == pytest.approx(0.25)
 
 
@@ -705,7 +692,7 @@ def test_snowpark_session_queries_are_counted_without_time(
 
     assert len(session._conn.listeners) == 1
     totals = _totals(ctx)
-    assert _counts(totals) == (3, 3)
+    assert totals.queries == 3
     assert totals.time == 0
 
 
@@ -713,7 +700,7 @@ def test_queries_from_every_source_add_to_one_total(
     ctx: ScriptRunContext, clock: FakeClock, snowpark: types.ModuleType
 ) -> None:
     """Snowflake connector, SQLAlchemy and Snowpark queries add to the same
-    totals, and only the Snowpark query counts as untimed.
+    totals, and only the Snowpark query has no time.
     """
     session = FakeSnowparkSession()
     query_telemetry.watch_snowpark_session(session)  # type: ignore[arg-type]
@@ -723,34 +710,8 @@ def test_queries_from_every_source_add_to_one_total(
     session._conn.run(FakeQueryRecord())
 
     totals = _totals(ctx)
-    assert _counts(totals) == (3, 1)
-    assert totals.time == pytest.approx(0.75)
-
-
-def test_snowpark_queries_in_cached_functions_and_commands_are_counted_there(
-    ctx: ScriptRunContext, snowpark: types.ModuleType
-) -> None:
-    """Snowpark queries are attributed like timed ones, without times."""
-    session = FakeSnowparkSession()
-    query_telemetry.watch_snowpark_session(session)  # type: ignore[arg-type]
-
-    @st.cache_data(show_spinner=False)
-    def load() -> str:
-        session._conn.run(FakeQueryRecord())
-        return "rows"
-
-    @metrics_util.gather_metrics("show_rows")
-    def show_rows() -> None:
-        session._conn.run(FakeQueryRecord())
-
-    load()
-    show_rows()
-    session._conn.run(FakeQueryRecord())
-
-    totals = _totals(ctx)
     assert totals.queries == 3
-    assert _overlap_counts(totals) == (1, 1)
-    assert totals.time == totals.time_in_cache == totals.time_in_commands == 0
+    assert totals.time == pytest.approx(0.75)
 
 
 def test_snowpark_listener_errors_never_reach_snowpark(
@@ -771,7 +732,7 @@ def test_snowpark_listener_errors_never_reach_snowpark(
     listener._notify()
     listener._notify(FakeQueryRecord(is_describe=True), "extra", new_option=1)
 
-    assert _counts(_totals(ctx)) == (2, 2)
+    assert _totals(ctx).queries == 2
 
 
 def test_old_snowpark_is_not_watched(
@@ -913,7 +874,7 @@ def test_real_snowpark_notifies_the_listener(
     with pytest.raises(ProgrammingError):
         server_connection.execute_and_notify_query_listener("SELECT x")
 
-    assert _counts(_totals(ctx)) == (2, 2)
+    assert _totals(ctx).queries == 2
     query_telemetry._snowpark_query_listener.cache_clear()
 
 
@@ -963,9 +924,6 @@ def test_real_sql_connection_records_query_and_session(ctx: ScriptRunContext) ->
     conn.engine.dispose()
 
     totals = _totals(ctx)
-    # Only the session's query runs outside the cache.
-    assert totals.queries_in_cache >= 1
-    assert totals.queries - totals.queries_in_cache == 1
     assert 0 < totals.time_in_cache < totals.time
 
 

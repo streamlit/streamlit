@@ -93,32 +93,25 @@ message PageProfile {
 // lib/streamlit/connections/query_telemetry.py.
 //
 // Query time is part of user code time, except the parts in time_in_cache and
-// time_in_commands. A query is counted in at most one of queries_in_cache and
-// queries_in_commands, so time - time_in_cache - time_in_commands is the query
-// time that's otherwise part of user code. Times from threads that ran at the
+// time_in_commands. A query's time is in at most one of them, so
+// time - time_in_cache - time_in_commands is the query time that's otherwise
+// part of user code. Times from threads that ran at the
 // same time are added together, so they can exceed wall-clock time.
 message QueryUsage {
-  reserved 1, 2, 3, 5;
-  reserved "snowflake_connector", "sqlalchemy", "snowpark", "failed";
+  reserved 1, 2, 3, 5, 6, 7, 8;
+  reserved "snowflake_connector", "sqlalchemy", "snowpark", "failed", "untimed_queries", "queries_in_cache", "queries_in_commands";
 
-  // All queries, timed or not, including failed ones.
+  // All queries, including failed ones. Snowpark queries are counted but not
+  // timed, so their time isn't in any of the times.
   int64 queries = 4;
-  // Queries that are counted but not timed, which are the Snowpark queries.
-  // Their time isn't in any of the times, so divide the times by
-  // queries - untimed_queries to get a time per query.
-  int64 untimed_queries = 6;
-  // Queries during a recorded cached call, whose time cache_usage already
-  // includes.
-  int64 queries_in_cache = 7;
-  // Queries inside a listed command, whose time the command's time already
-  // includes.
-  int64 queries_in_commands = 8;
   // Time waiting for the timed queries to run, not including fetching their
   // results.
   int64 time = 9;
-  // Time of the timed queries in queries_in_cache.
+  // Time of the queries during a recorded cached call, which cache_usage
+  // already includes.
   int64 time_in_cache = 10;
-  // Time of the timed queries in queries_in_commands.
+  // Time of the queries inside a listed command, which the command's time
+  // already includes.
   int64 time_in_commands = 11;
 }
 

@@ -31,9 +31,6 @@ class QueryTotals:
     """Query counts and times (in seconds), across all query sources."""
 
     queries: int = 0
-    untimed_queries: int = 0
-    queries_in_cache: int = 0
-    queries_in_commands: int = 0
     time: float = 0.0
     time_in_cache: float = 0.0
     time_in_commands: float = 0.0
@@ -41,9 +38,6 @@ class QueryTotals:
     def add(self, other: QueryTotals) -> None:
         """Add ``other`` to these totals."""
         self.queries += other.queries
-        self.untimed_queries += other.untimed_queries
-        self.queries_in_cache += other.queries_in_cache
-        self.queries_in_commands += other.queries_in_commands
         self.time += other.time
         self.time_in_cache += other.time_in_cache
         self.time_in_commands += other.time_in_commands
