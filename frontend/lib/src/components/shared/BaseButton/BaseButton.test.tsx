@@ -111,7 +111,7 @@ describe("Button element", () => {
       }
     )
 
-    it("has the documented heights", () => {
+    it("uses the documented rem height for each size token", () => {
       expect(expectedMinHeight).toEqual({
         xsmall: "1.5rem",
         small: "1.75rem",
@@ -158,6 +158,24 @@ describe("Button element", () => {
         expect(button).toHaveStyle(`padding-inline: ${spacing.sm}`)
       }
     )
+
+    it("uses compact vertical padding for medium", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.SMALL,
+            controlSize: "medium",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle(`padding-block: ${spacing.threeXS}`)
+      expect(button).toHaveStyle(`padding-inline: ${spacing.md}`)
+    })
 
     it("keeps tertiary buttons padding-free while applying the height", () => {
       render(

@@ -368,7 +368,10 @@ class ButtonMixin:
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
-            taller. ``size`` doesn't change the button's width.
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` smaller sizes make the button narrower. Use
+            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
+            touch screens need larger targets.
 
         Returns
         -------
@@ -731,7 +734,10 @@ class ButtonMixin:
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
-            taller. ``size`` doesn't change the button's width.
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` smaller sizes make the button narrower. Use
+            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
+            touch screens need larger targets.
 
         Returns
         -------
@@ -1183,7 +1189,10 @@ class ButtonMixin:
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
-            taller. ``size`` doesn't change the button's width.
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` smaller sizes make the button narrower. Use
+            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
+            touch screens need larger targets.
 
         Returns
         -------

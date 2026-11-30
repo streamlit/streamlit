@@ -185,7 +185,7 @@ with st.container(horizontal=True, wrap=False):
     st.button("Delete")
 ```
 
-For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, and `st.link_button` accept `size` (`"xsmall"` to `"large"`; `"large"`, 2.5rem, is the default height). It changes the button's height and padding, not its font size.
+For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, and `st.link_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
 
 ## Aligning elements
 

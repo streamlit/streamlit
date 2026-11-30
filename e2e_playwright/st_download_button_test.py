@@ -362,7 +362,7 @@ def test_wrap_false_truncates_and_sets_native_title(app: Page):
 
 
 def test_download_button_sizes(themed_app: Page, assert_snapshot: ImageCompareFunction):
-    """Every size renders in the size row."""
+    """All four sizes render side by side so the snapshot compares their heights."""
     sizes = get_element_by_key(themed_app, "download_button_sizes")
     expect(sizes.get_by_test_id("stDownloadButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_download_button-sizes")

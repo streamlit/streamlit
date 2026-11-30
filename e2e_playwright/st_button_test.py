@@ -447,7 +447,7 @@ def test_wrap_false_keeps_icon_and_shortcut_visible(app: Page):
 
 
 def test_button_sizes(themed_app: Page, assert_snapshot: ImageCompareFunction):
-    """Every size renders in the size row."""
+    """All four sizes render side by side so the snapshot compares their heights."""
     sizes = get_element_by_key(themed_app, "button_sizes")
     expect(sizes.get_by_test_id("stButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_button-sizes")
