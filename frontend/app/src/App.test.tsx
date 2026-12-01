@@ -783,7 +783,6 @@ describe("App", () => {
       expect.objectContaining({
         receivedMessages: {
           bytes: 2_100,
-          cachedMessages: 1,
           cachedBytes: 30_000,
         },
       })
@@ -804,7 +803,6 @@ describe("App", () => {
       expect.objectContaining({
         receivedMessages: {
           bytes: 1_550,
-          cachedMessages: 0,
           cachedBytes: 0,
         },
       })

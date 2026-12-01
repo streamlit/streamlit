@@ -20,7 +20,6 @@ import type { ForwardMsg } from "@streamlit/protobuf"
 /** Totals reported as MetricsEvent.received_messages. */
 interface ReceivedMessagesTotals {
   bytes: number
-  cachedMessages: number
   cachedBytes: number
 }
 
@@ -47,10 +46,7 @@ export class ReceivedMessagesTracker {
     }
 
     this.totals.bytes += size?.byteLength ?? 0
-    if (size?.cachedByteLength !== undefined) {
-      this.totals.cachedMessages += 1
-      this.totals.cachedBytes += size.cachedByteLength
-    }
+    this.totals.cachedBytes += size?.cachedByteLength ?? 0
   }
 
   /** The current run's totals so far. */
@@ -60,5 +56,5 @@ export class ReceivedMessagesTracker {
 }
 
 function emptyTotals(): ReceivedMessagesTotals {
-  return { bytes: 0, cachedMessages: 0, cachedBytes: 0 }
+  return { bytes: 0, cachedBytes: 0 }
 }
