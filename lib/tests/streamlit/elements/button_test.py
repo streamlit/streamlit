@@ -590,11 +590,13 @@ class ButtonTest(DeltaGeneratorTestCase):
             if name != "page_link"
         ]
     )
-    def test_button_size_default(self, name: str, command: Callable[..., Any]):
-        """By default size is unset, so the frontend renders the standard height."""
+    def test_button_default_size_is_unspecified_in_proto(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
         command()
-        el = getattr(self.get_delta_from_queue().new_element, name)
-        assert el.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
 
     @parameterized.expand(
         [
@@ -609,13 +611,13 @@ class ButtonTest(DeltaGeneratorTestCase):
             ]
         ]
     )
-    def test_button_size(
+    def test_button_size_is_forwarded_to_proto(
         self, name: str, command: Callable[..., Any], size: str, proto_value: int
     ):
-        """The size parameter is forwarded to the button proto."""
+        """Each public size maps to its own proto value, including "large"."""
         command(size=size)
-        el = getattr(self.get_delta_from_queue().new_element, name)
-        assert el.size == proto_value
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == proto_value
 
     @parameterized.expand(
         [
@@ -624,41 +626,78 @@ class ButtonTest(DeltaGeneratorTestCase):
             if name != "page_link"
         ]
     )
-    def test_button_invalid_size(self, name: str, command: Callable[..., Any]):
-        """An unknown size raises a StreamlitValueError listing the options."""
+    def test_button_invalid_size_error_lists_all_options(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """An unknown size raises a StreamlitValueError that lists every option."""
         with pytest.raises(StreamlitValueError) as exc_info:
             command(size="huge")
-        assert "size" in str(exc_info.value)
-        assert "'xsmall'" in str(exc_info.value)
-
-    def test_button_invalid_size_does_not_register_element_id(self):
-        """A rejected size, even an unhashable one, doesn't reserve the element ID."""
-        with pytest.raises(StreamlitValueError):
-            st.button("retry label", size=[])  # type: ignore[arg-type]
-        st.button("retry label")
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
 
     @parameterized.expand(
         [
-            (name, command)
-            for name, command in get_button_command_matrix()
-            # st.link_button only has an ID when it reruns the script.
-            if name in {"button", "download_button"}
+            ("button", lambda **kwargs: st.button("retry label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("retry label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "retry label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
         ]
     )
-    def test_button_size_changes_id(self, name: str, command: Callable[..., Any]):
+    def test_button_invalid_size_does_not_register_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed command after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            command(size=[])
+        command()
+
+    @parameterized.expand(
+        [
+            ("button", lambda **kwargs: st.button("same label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("same label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "same label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
+        ]
+    )
+    def test_button_size_changes_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
         """`size` is part of the element ID, like `width`.
 
         Otherwise identical unkeyed buttons that differ only in size don't collide.
         """
         command()
-        first = getattr(self.get_delta_from_queue().new_element, name)
+        unset_id = getattr(self.get_delta_from_queue().new_element, name).id
         command(size="small")
-        second = getattr(self.get_delta_from_queue().new_element, name)
+        small_id = getattr(self.get_delta_from_queue().new_element, name).id
         command(size="large")
-        third = getattr(self.get_delta_from_queue().new_element, name)
-        assert len({first.id, second.id, third.id}) == 3
+        large_id = getattr(self.get_delta_from_queue().new_element, name).id
+        assert unset_id
+        assert len({unset_id, small_id, large_id}) == 3
 
-    def test_button_same_size_collides(self):
+    def test_unkeyed_buttons_with_same_label_and_size_raise_duplicate_id(self):
         """Unkeyed buttons with the same label and size still collide."""
         st.button("same label", size="small")
         with pytest.raises(StreamlitDuplicateElementId):

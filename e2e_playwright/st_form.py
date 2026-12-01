@@ -314,8 +314,7 @@ with st.form("wrap_submit_form"):
         key="wrap_false_submit_button",
     )
 
-# Keep all sizes in one keyed row so the snapshot compares their relative
-# dimensions.
+# Render all sizes in one row so a single snapshot compares their dimensions.
 SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
     "xsmall",
     "small",

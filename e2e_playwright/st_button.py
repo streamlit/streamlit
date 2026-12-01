@@ -224,8 +224,7 @@ with hidden_label_tab:
         key="wrap_false_hidden_tab_button",
     )
 
-# Keep all sizes in one keyed row so the snapshot compares their relative
-# dimensions.
+# Render all sizes in one row so a single snapshot compares their dimensions.
 SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
     "xsmall",
     "small",
@@ -242,3 +241,9 @@ with st.container(horizontal=True, vertical_alignment="center", key="compact_row
     st.button("plain", size="xsmall", key="compact_plain")
     st.button("icon", icon=":material/refresh:", size="xsmall", key="compact_icon")
     st.button("help", help="Help text", size="xsmall", key="compact_help")
+
+# A fixed-width compact button whose label wraps onto several lines.
+COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
+st.button(
+    COMPACT_WRAPPED_LABEL, size="xsmall", width=150, wrap=True, key="compact_wrapped"
+)

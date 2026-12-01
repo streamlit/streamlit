@@ -55,7 +55,7 @@ export enum BaseButtonSize {
 export interface BaseButtonProps {
   kind: BaseButtonKind
   size?: BaseButtonSize
-  /** Minimum height and padding from the public `size` parameter. Separate from `size`, which picks the internal padding preset. */
+  /** Public size preset. `size` selects the internal style preset. */
   controlSize?: ButtonControlSize
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void
   disabled?: boolean
@@ -70,8 +70,9 @@ export interface BaseButtonProps {
   "aria-controls"?: string
 }
 
-// Most props become required via defaults in BaseButton, but ARIA attributes
-// stay optional so they only appear in the DOM when explicitly set.
+// BaseButton supplies defaults for most props. ARIA attributes remain optional
+// so unset values are omitted from the DOM; controlSize remains optional for
+// direct users that want the default sizing.
 type RequiredBaseButtonProps = Required<
   Omit<
     BaseButtonProps,
@@ -114,14 +115,16 @@ function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
 }
 
 /**
- * Returns the min-height, padding, and (for "xsmall" and "small") line-height
- * for a public button size. "large" and an unset size return no overrides, so
- * the default look is unchanged. Kind-specific padding, such as tertiary's zero
- * padding, still overrides these values.
+ * Returns overrides for the public size preset. `"large"` and `undefined` use
+ * the default button styles, and button variants can override the returned
+ * padding.
  *
- * "xsmall" and "small" are shorter than the parent's line box, so they render
- * as a block-level flex box instead of inline-flex. Otherwise the line box
- * would make the wrapper taller than the button and misalign buttons in rows.
+ * Compact buttons use block-level flex because `inline-flex` participates in
+ * the parent wrapper's inline formatting context. Baseline alignment can add
+ * space below the button, increasing the wrapper height and misaligning
+ * neighboring controls in horizontal layouts. Block-level flex would otherwise
+ * stretch to the available width, so content-width buttons use `fit-content`
+ * while stretched buttons retain `100%`.
  */
 export function getControlSizeStyle(
   controlSize: ButtonControlSize | undefined,

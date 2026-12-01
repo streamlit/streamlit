@@ -22,8 +22,8 @@ package streamlit;
 // Values are prefixed because protobuf enum values share the package scope,
 // and GapSize already defines SMALL and MEDIUM.
 enum ButtonLikeSize {
-  // The `size` parameter was not set. The frontend renders the default height,
-  // which is the same as LARGE, but a container may derive a different default.
+  // The caller omitted `size`. The frontend currently renders this like LARGE.
+  // Keeping it distinct lets a containing component supply a contextual default.
   BUTTON_LIKE_SIZE_UNSPECIFIED = 0;
   BUTTON_LIKE_SIZE_XSMALL = 1;
   BUTTON_LIKE_SIZE_SMALL = 2;

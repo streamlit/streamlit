@@ -370,8 +370,8 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
         button_proto = self.get_delta_from_queue().new_element.button
         assert button_proto.wrap is wrap_value
 
-    def test_submit_button_size_default(self):
-        """By default size is unset, so the frontend renders the standard height."""
+    def test_submit_button_default_size_is_unspecified_in_proto(self):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
 
         form = st.form("foo")
         form.form_submit_button()
@@ -387,8 +387,10 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
             ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
         ]
     )
-    def test_submit_button_size(self, size: str, proto_value: int):
-        """Test that the size parameter is forwarded to the submit button proto."""
+    def test_submit_button_size_is_forwarded_to_proto(
+        self, size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
 
         form = st.form("foo")
         form.form_submit_button(size=size)

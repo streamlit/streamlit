@@ -463,10 +463,10 @@ def test_wrap_false_submit_button_truncates_and_sets_native_title(app: Page):
     ).to_be_visible()
 
 
-def test_form_submit_button_sizes(
+def test_form_submit_button_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """All four sizes render side by side so the snapshot compares their heights."""
-    sizes = get_element_by_key(themed_app, "form_submit_button_sizes")
-    expect(sizes.get_by_test_id("stFormSubmitButton")).to_have_count(4)
-    assert_snapshot(sizes, name="st_form-submit_button_sizes")
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "form_submit_button_sizes")
+    expect(size_row.get_by_test_id("stFormSubmitButton")).to_have_count(4)
+    assert_snapshot(size_row, name="st_form-submit_button_sizes")

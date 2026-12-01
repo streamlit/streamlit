@@ -46,7 +46,7 @@ export const sizes = {
   smallElementHeight: "1.5rem",
   // min height used for most input widgets
   minElementHeight,
-  // Min heights of the public button `size` scale. "large" is minElementHeight.
+  // Minimum heights for public button sizes; "large" reuses minElementHeight.
   buttonHeightXSmall: "1.5rem",
   buttonHeightSmall: "1.75rem",
   buttonHeightMedium: "2rem",

@@ -16,11 +16,12 @@
 
 import { streamlit } from "@streamlit/protobuf"
 
+/** Public button size preset after protobuf default resolution. */
 export type ButtonControlSize = "xsmall" | "small" | "medium" | "large"
 
 /**
- * Converts the button proto's `size` field to a `controlSize` value.
- * Unspecified and "large" both use the standard 2.5rem height.
+ * Maps the protobuf size to the public preset used by BaseButton.
+ * `UNSPECIFIED` and `LARGE` both resolve to `"large"`.
  */
 export function mapProtoButtonSize(
   size: streamlit.ButtonLikeSize | null | undefined
