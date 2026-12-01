@@ -218,7 +218,7 @@ def _totals(ctx: ScriptRunContext) -> QueryTotals:
 
 
 def _timed_query(clock: FakeClock, seconds: float = 0.5) -> None:
-    """Run one Snowflake connector query that takes ``seconds``."""
+    """Record one timed query that takes ``seconds``."""
     with query_telemetry.record_query():
         clock.advance(seconds)
 

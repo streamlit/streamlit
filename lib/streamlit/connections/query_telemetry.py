@@ -23,12 +23,12 @@ Only hooks the libraries provide are used, and the cursors, engines and
 sessions an app gets are never replaced or wrapped, so some queries aren't
 recorded. The page profile reports one total across these sources:
 
-- ``snowflake_connector``: ``SnowflakeConnection.query()``, timed around its
+- Snowflake connector: ``SnowflakeConnection.query()``, timed around its
   ``execute`` call. The connector has no query hook, so queries the app runs
   on its own cursors aren't recorded.
-- ``sqlalchemy``: the ``SQLConnection`` engine, through its cursor execute
+- SQLAlchemy: the ``SQLConnection`` engine, through its cursor execute
   events.
-- ``snowpark``: sessions from ``SnowflakeConnection.session()`` and the active
+- Snowpark: sessions from ``SnowflakeConnection.session()`` and the active
   session, through Snowpark's query listener (Snowpark 1.26 or later, with
   thread-safe sessions on). It's notified only after a query finishes, so
   these queries are counted but not timed.
@@ -108,12 +108,12 @@ class QueryTimer:
     def finish(self) -> None:
         elapsed = time.perf_counter() - self._start
         totals = self._totals
-        totals.queries += 1
         totals.time += elapsed
         if self._in_command:
             totals.time_in_commands += elapsed
         elif self._in_cache:
             totals.time_in_cache += elapsed
+        totals.queries += 1
 
 
 def _query_overlap(thread_stats: ThreadRunStats) -> tuple[bool, bool]:

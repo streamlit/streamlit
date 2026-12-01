@@ -510,6 +510,7 @@ describe("metrics helpers", () => {
             queries: 3,
             time: 3000,
             timeInCache: 2500,
+            timeInCommands: 500,
           },
         })
       )
@@ -523,6 +524,7 @@ describe("metrics helpers", () => {
       queries: "3",
       time: "3000",
       timeInCache: "2500",
+      timeInCommands: "500",
     })
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })

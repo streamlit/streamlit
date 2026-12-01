@@ -39,6 +39,8 @@ def test_add_adds_every_field() -> None:
         time_in_cache=0.125,
         time_in_commands=0.0625,
     )
+    # Fails when QueryTotals gains a field, so add() and this test get updated
+    # with it.
     assert {field.name for field in dataclasses.fields(QueryTotals)} == {
         "queries",
         "time",

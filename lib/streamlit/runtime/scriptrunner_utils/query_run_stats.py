@@ -28,7 +28,9 @@ from dataclasses import dataclass
 
 @dataclass(slots=True)
 class QueryTotals:
-    """Query counts and times (in seconds), across all query sources."""
+    """The query count and query times (in seconds), summed across all query
+    sources.
+    """
 
     queries: int = 0
     time: float = 0.0
