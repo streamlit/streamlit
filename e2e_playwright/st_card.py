@@ -117,6 +117,11 @@ with grid.card("Data", key="grid_data", background=True):
         height="stretch",
     )
 
+st.header("Filled contents")
+with st.card("Table and code", key="filled_contents", background=True, border=False):
+    st.dataframe(df, height=150)
+    st.code("revenue = sum(df.revenue)", language="python")
+
 st.header("Nested")
 with st.card("Outer", key="nested_outer"):
     with st.card("Inner", border=False, background=True, key="nested_inner"):

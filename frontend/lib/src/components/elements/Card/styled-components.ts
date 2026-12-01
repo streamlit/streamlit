@@ -58,20 +58,6 @@ export const StyledCard = styled.div<StyledCardProps>(
         ...(hasBorder && { borderColor: theme.colors.borderColorLight }),
         transition: `border ${STALE_TRANSITION_PARAMS}`,
       }),
-      // Print often gives the card less width than on screen, so the label and
-      // caption wrap instead of ending in an ellipsis.
-      "@media print": {
-        [`& ${ELLIPSIS_SELECTOR}, & ${ELLIPSIS_SELECTOR} p`]: {
-          overflow: "visible",
-          textOverflow: "clip",
-          whiteSpace: "normal",
-          overflowWrap: "anywhere",
-        },
-        [`& [data-testid="stCardCaption"]`]: {
-          display: "block",
-          overflow: "visible",
-        },
-      },
     }
   }
 )
@@ -127,7 +113,22 @@ export const StyledCardLabel = styled.div(({ theme }) => ({
   color: theme.colors.bodyText,
   minWidth: 0,
   flex: "0 1 auto",
+  // Print often gives the card less width than on screen, so the label wraps
+  // instead of ending in an ellipsis.
+  "@media print": {
+    [`& ${ELLIPSIS_SELECTOR}, & ${ELLIPSIS_SELECTOR} p`]: {
+      overflow: "visible",
+      textOverflow: "clip",
+      whiteSpace: "normal",
+      overflowWrap: "anywhere",
+    },
+  },
 }))
+
+/** Wraps label or caption text without adding a box, so it can be measured. */
+export const StyledCardTextWrapper = styled.span({
+  display: "contents",
+})
 
 export const StyledCardHelp = styled.span({
   display: "inline-flex",
@@ -147,6 +148,12 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   WebkitBoxOrient: "vertical",
   WebkitLineClamp: 2,
   overflow: "hidden",
+  // Print shows the whole caption, since it often gets less width than on
+  // screen.
+  "@media print": {
+    display: "block",
+    overflow: "visible",
+  },
 }))
 
 /** Right column that holds `actions`. It scrolls instead of widening the page. */

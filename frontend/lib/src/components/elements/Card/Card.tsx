@@ -53,6 +53,7 @@ import {
   StyledCardLabel,
   StyledCardLabelRow,
   StyledCardScrollBody,
+  StyledCardTextWrapper,
   StyledCardTitleCluster,
 } from "./styled-components"
 
@@ -60,6 +61,7 @@ export interface CardProps {
   element: BlockProto.Card
   /** Whether the card has an integer height, which scrolls only the body. */
   hasFixedHeight: boolean
+  /** Whether the card has height="stretch", so stretch-height body elements can fill it. */
   hasStretchHeight: boolean
   isStale: boolean
   /** Rendered `header_extras` slot, or null when it is empty. */
@@ -77,6 +79,11 @@ export interface CardProps {
  * Its children swap the background and secondary background, so elements that
  * normally sit on the background stay distinguishable on the card. A nested
  * filled card swaps again.
+ *
+ * The dataframe header and code block backgrounds sit one step from the page
+ * background in the main theme, which is the card's fill. They take the
+ * swapped secondary background instead, so they stay distinguishable from the
+ * card, even when a theme sets them explicitly.
  */
 function createCardBackgroundTheme(theme: EmotionTheme): EmotionTheme {
   const colors = {
@@ -86,7 +93,12 @@ function createCardBackgroundTheme(theme: EmotionTheme): EmotionTheme {
   }
   return {
     ...theme,
-    colors: { ...colors, ...computeDerivedColors(colors) },
+    colors: {
+      ...colors,
+      ...computeDerivedColors(colors),
+      dataframeHeaderBackgroundColor: colors.secondaryBg,
+      codeBackgroundColor: colors.secondaryBg,
+    },
   }
 }
 
@@ -148,16 +160,15 @@ const Card = ({
               ref={labelRef}
               data-testid="stCardLabel"
             >
-              <span ref={labelTextRef} style={{ display: "contents" }}>
+              <StyledCardTextWrapper ref={labelTextRef}>
                 <StreamlitMarkdown
                   source={label}
                   allowHTML={false}
                   isLabel
                   inheritFont
-                  inheritLineHeight
                   truncate
                 />
-              </span>
+              </StyledCardTextWrapper>
             </StyledCardLabel>
             {!isNullOrEmptyString(help) && (
               <StyledCardHelp>
@@ -176,14 +187,13 @@ const Card = ({
               ref={captionRef}
               data-testid="stCardCaption"
             >
-              <span ref={captionTextRef} style={{ display: "contents" }}>
+              <StyledCardTextWrapper ref={captionTextRef}>
                 <StreamlitMarkdown
                   source={caption}
                   allowHTML={false}
                   isLabel
-                  inheritLineHeight
                 />
-              </span>
+              </StyledCardTextWrapper>
             </StyledCardCaption>
           )}
         </StyledCardTitleCluster>

@@ -16,6 +16,7 @@ from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
+from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
 from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
@@ -190,3 +191,9 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
     assert_snapshot(
         get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
     )
+
+    # The table header and code block stay distinguishable on the card fill.
+    filled = _card(themed_app, "filled_contents")
+    expect_canvas_to_be_visible(filled.get_by_test_id("stDataFrame"))
+    expect(filled.get_by_test_id("stCode")).to_be_visible()
+    assert_snapshot(filled, name="st_card-filled_contents")

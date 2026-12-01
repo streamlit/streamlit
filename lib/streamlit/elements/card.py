@@ -47,15 +47,10 @@ if TYPE_CHECKING:
 _LOGGER: Final = logger.get_logger(__name__)
 
 
-def _slot_proto(
-    *,
-    horizontal: bool,
-    justify: Literal["left", "right", "top"],
-    width: Width,
-) -> BlockProto:
-    """Build a card child block: a header slot (``horizontal``) or the body.
+def _header_slot_proto(*, justify: Literal["left", "right"]) -> BlockProto:
+    """Build a horizontal header slot that packs its content to ``justify``.
 
-    Every child is a plain flex container, so the frontend lays out slot
+    Every card child is a plain flex container, so the frontend lays out slot
     and body content like any other container. A child with no content isn't
     rendered.
     """
@@ -63,21 +58,29 @@ def _slot_proto(
     block_proto.allow_empty = False
     flex = block_proto.flex_container
     flex.border = False
-    flex.gap_config.CopyFrom(get_gap_config("xsmall" if horizontal else "small"))
-    if horizontal:
-        flex.direction = BlockProto.FlexContainer.Direction.HORIZONTAL
-        flex.wrap = True
-        flex.justify = get_justify(justify)
-        flex.align = get_align("center")
-    else:
-        flex.direction = BlockProto.FlexContainer.Direction.VERTICAL
-        flex.wrap = False
-        flex.justify = get_justify("top")
-        flex.align = get_align("left")
-    block_proto.width_config.CopyFrom(get_width_config(width))
-    block_proto.height_config.CopyFrom(
-        get_height_config("content" if horizontal else "stretch")
-    )
+    flex.gap_config.CopyFrom(get_gap_config("xsmall"))
+    flex.direction = BlockProto.FlexContainer.Direction.HORIZONTAL
+    flex.wrap = True
+    flex.justify = get_justify(justify)
+    flex.align = get_align("center")
+    block_proto.width_config.CopyFrom(get_width_config("content"))
+    block_proto.height_config.CopyFrom(get_height_config("content"))
+    return block_proto
+
+
+def _body_proto() -> BlockProto:
+    """Build the vertical body block, which fills the card below its header."""
+    block_proto = BlockProto()
+    block_proto.allow_empty = False
+    flex = block_proto.flex_container
+    flex.border = False
+    flex.gap_config.CopyFrom(get_gap_config("small"))
+    flex.direction = BlockProto.FlexContainer.Direction.VERTICAL
+    flex.wrap = False
+    flex.justify = get_justify("top")
+    flex.align = get_align("left")
+    block_proto.width_config.CopyFrom(get_width_config("stretch"))
+    block_proto.height_config.CopyFrom(get_height_config("stretch"))
     return block_proto
 
 
@@ -101,7 +104,8 @@ class CardMixin:
         A card is a panel for dashboards. It has a header with a title, an
         optional icon, caption, and help tooltip, and a body that can hold any
         elements. Cards fill the height of their row by default, so cards
-        placed side by side line up.
+        placed side by side line up. For a tile that shows a single number, use
+        ``st.metric`` instead.
 
         To add elements to the card, use the ``with`` notation (preferred) or
         call commands directly on the returned object.
@@ -109,7 +113,22 @@ class CardMixin:
         Parameters
         ----------
         label : str
-            The card title. This supports inline Markdown, like other labels.
+            The title of the card. The label can optionally contain
+            GitHub-flavored Markdown of the following types: Bold, Italics,
+            Strikethroughs, Inline Code, Links, and Images. Images display like
+            icons, with a max height equal to the font height.
+
+            Unsupported Markdown elements are unwrapped so only their children
+            (text contents) render. Common block-level Markdown (headings,
+            lists, blockquotes) is automatically escaped and displays as
+            literal text in labels.
+
+            See the ``body`` parameter of |st.markdown|_ for additional,
+            supported Markdown directives.
+
+            .. |st.markdown| replace:: ``st.markdown``
+            .. _st.markdown: https://docs.streamlit.io/develop/api-reference/text/st.markdown
+
             The label is one line and ends in an ellipsis when it doesn't fit.
             A label of about 30 characters or fewer works best. Use ``caption``
             or ``help`` for longer text.
@@ -138,13 +157,22 @@ class CardMixin:
             exception for ``st.card``.
 
         caption : str or None
-            A short line below the label. This supports inline Markdown. It
-            shows up to two lines and then ends in an ellipsis. Use it for
-            units, a time window, or a short hint.
+            A short line of text below the label. If this is ``None``
+            (default), no caption is displayed. Use it for units, a time
+            window, or a short hint.
+
+            The caption can optionally contain GitHub-flavored Markdown of the
+            same types as ``label``, and follows the same rules for
+            unsupported and block-level Markdown. It shows up to two lines and
+            then ends in an ellipsis.
 
         help : str or None
             A tooltip that appears when the user hovers over a help icon beside
-            the label. This supports GitHub-flavored Markdown.
+            the label. If this is ``None`` (default), no tooltip is displayed.
+
+            The tooltip can optionally contain GitHub-flavored Markdown,
+            including the Markdown directives described in the ``body``
+            parameter of ``st.markdown``.
 
         key : str or int or None
             An optional string or integer to give this element a stable
@@ -159,7 +187,9 @@ class CardMixin:
             Whether to draw an outline around the card. This defaults to
             ``True``. With ``border=False`` and ``background=False``, the card
             is a titled section with no frame and no padding, for use inside
-            something that is already framed.
+            something that is already framed. Set ``border=False`` for a card
+            nested inside another card or inside ``st.grid(border=True)``, so
+            the frames don't stack.
 
         background : bool
             Whether to fill the card with the theme's secondary background
@@ -212,11 +242,20 @@ class CardMixin:
         --------
         **Example 1: A titled card**
 
-        >>> import numpy as np
-        >>> import streamlit as st
-        >>>
-        >>> with st.card("Revenue", caption="Last 12 months"):
-        ...     st.line_chart(np.random.randn(12, 2))
+        .. code-block:: python
+            :filename: streamlit_app.py
+
+            import streamlit as st
+            from numpy.random import default_rng as rng
+
+            df = rng(0).standard_normal((12, 2))
+
+            with st.card("Revenue", caption="Last 12 months"):
+                st.line_chart(df)
+
+        .. output::
+            https://doc-card1.streamlit.app/
+            height: 420px
 
         **Example 2: Cards that line up in a row**
 
@@ -224,24 +263,40 @@ class CardMixin:
         in a row the same header fields so their charts start at the same
         height.
 
-        >>> import numpy as np
-        >>> import streamlit as st
-        >>>
-        >>> left, right = st.columns(2)
-        >>> with left.card("Signups", caption="Per day"):
-        ...     st.bar_chart(np.random.randn(30, 1))
-        >>> with right.card("Churn", caption="Per day"):
-        ...     st.write("Churn is flat this month.")
+        .. code-block:: python
+            :filename: streamlit_app.py
 
-        **Example 3: A filled card on a tinted page**
+            import streamlit as st
+            from numpy.random import default_rng as rng
+
+            df = rng(0).standard_normal((30, 1))
+
+            left, right = st.columns(2)
+            with left.card("Signups", caption="Per day"):
+                st.bar_chart(df)
+            with right.card("Churn", caption="Per day"):
+                st.write("Churn is flat this month.")
+
+        .. output::
+            https://doc-card2.streamlit.app/
+            height: 420px
+
+        **Example 3: A filled card without an outline**
 
         Set ``background=True`` for a card that is filled with the theme's
         secondary background color.
 
-        >>> import streamlit as st
-        >>>
-        >>> with st.card("Summary", background=True, border=False):
-        ...     st.metric("Active users", "1,204", "+8%")
+        .. code-block:: python
+            :filename: streamlit_app.py
+
+            import streamlit as st
+
+            with st.card("Summary", background=True, border=False):
+                st.metric("Active users", "1,204", "+8%")
+
+        .. output::
+            https://doc-card3.streamlit.app/
+            height: 250px
 
         """
         if label is None:
@@ -313,17 +368,17 @@ class CardMixin:
         # body's content as the card's own.
         slot_agent_props = agent_spec.block("container", transparent=True)
         header_extras = card_dg._block(
-            _slot_proto(horizontal=True, justify="left", width="content"),
+            _header_slot_proto(justify="left"),
             agent_props=slot_agent_props,
         )
         actions = card_dg._block(
-            _slot_proto(horizontal=True, justify="right", width="content"),
+            _header_slot_proto(justify="right"),
             agent_props=slot_agent_props,
         )
         body = cast(
             "CardContainer",
             card_dg._block(
-                _slot_proto(horizontal=False, justify="top", width="stretch"),
+                _body_proto(),
                 dg_type=get_dg_singleton_instance().card_container_cls,
                 agent_props=slot_agent_props,
             ),

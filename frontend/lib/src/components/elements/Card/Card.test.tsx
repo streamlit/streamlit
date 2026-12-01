@@ -170,7 +170,9 @@ describe("Card", () => {
         const theme = useEmotionTheme()
         return (
           <div data-testid="probe">
-            {theme.colors.bgColor}|{theme.colors.secondaryBg}
+            {theme.colors.bgColor}|{theme.colors.secondaryBg}|
+            {theme.colors.dataframeHeaderBackgroundColor}|
+            {theme.colors.codeBackgroundColor}
           </div>
         )
       }
@@ -183,8 +185,10 @@ describe("Card", () => {
       expect(screen.getByTestId("stCard")).toHaveStyle({
         backgroundColor: secondaryBg,
       })
+      // The table header and code backgrounds take the swapped secondary
+      // background, so they differ from the card fill.
       expect(screen.getByTestId("probe")).toHaveTextContent(
-        `${secondaryBg}|${bgColor}`
+        `${secondaryBg}|${bgColor}|${bgColor}|${bgColor}`
       )
     })
 
