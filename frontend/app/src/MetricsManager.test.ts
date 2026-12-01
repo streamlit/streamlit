@@ -507,13 +507,10 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           queryUsage: {
-            snowflakeConnector: {
-              queries: 3,
-              failed: 1,
-              queriesInCache: 2,
-              time: 3000,
-              timeInCache: 2500,
-            },
+            queries: 3,
+            time: 3000,
+            timeInCache: 2500,
+            timeInCommands: 500,
           },
         })
       )
@@ -522,15 +519,12 @@ describe("metrics helpers", () => {
       .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
       .toJSON()
 
-    // Unset sources and zero values are left out.
+    // Zero values are left out.
     expect(withUsage.queryUsage).toStrictEqual({
-      snowflakeConnector: {
-        queries: "3",
-        failed: "1",
-        queriesInCache: "2",
-        time: "3000",
-        timeInCache: "2500",
-      },
+      queries: "3",
+      time: "3000",
+      timeInCache: "2500",
+      timeInCommands: "500",
     })
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })
