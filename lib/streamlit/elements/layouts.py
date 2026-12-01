@@ -2510,21 +2510,23 @@ class LayoutsMixin:
             chevron remain visible.
 
         size : "xsmall", "small", "medium", "large", or None
-            The minimum height of the popover button. This can be one of the following:
+            The minimum height of the popover button. This can be one of
+            the following:
 
-            - ``None`` (default): The popover button uses the standard height, which
-              looks the same as ``"large"``.
+            - ``None`` (default): The popover button uses the standard
+              height, which looks the same as ``"large"``.
             - ``"xsmall"``: 1.5rem.
             - ``"small"``: 1.75rem.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
-            change, and a label that wraps onto several lines makes the popover button
-            taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the popover button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            change, and a label that wraps onto several lines makes the
+            popover button taller. ``size`` doesn't change what ``width``
+            means, but with ``width="content"`` smaller sizes make the
+            popover button narrower. Use ``"xsmall"`` and ``"small"`` for
+            dense desktop toolbars, because touch screens need larger
+            targets.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for

@@ -280,21 +280,22 @@ class MenuButtonMixin:
             trigger label; menu option labels are unaffected.
 
         size : "xsmall", "small", "medium", "large", or None
-            The minimum height of the menu button. This can be one of the following:
+            The minimum height of the menu button. This can be one of the
+            following:
 
-            - ``None`` (default): The menu button uses the standard height, which
-              looks the same as ``"large"``.
+            - ``None`` (default): The menu button uses the standard height,
+              which looks the same as ``"large"``.
             - ``"xsmall"``: 1.5rem.
             - ``"small"``: 1.75rem.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
-            change, and a label that wraps onto several lines makes the menu button
-            taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the menu button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            change, and a label that wraps onto several lines makes the menu
+            button taller. ``size`` doesn't change what ``width`` means, but
+            with ``width="content"`` smaller sizes make the menu button
+            narrower. Use ``"xsmall"`` and ``"small"`` for dense desktop
+            toolbars, because touch screens need larger targets.
 
         Returns
         -------

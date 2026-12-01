@@ -1267,10 +1267,9 @@ class PopoverContainerTest(DeltaGeneratorTestCase):
             pass
 
     def test_popover_size_excluded_from_id(self):
-        """size is presentation-only and must not change the popover element id.
+        """A size change keeps the open state, so ``size`` is left out of the element ID.
 
-        Two otherwise-identical stateful popovers that differ only in size collide
-        on the same auto-generated id, so a size change preserves the open state.
+        Two unkeyed stateful popovers that differ only in size therefore collide.
         """
         with st.popover("same label", on_change="rerun"):
             pass
