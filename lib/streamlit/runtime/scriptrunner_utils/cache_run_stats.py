@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 class CacheTotals:
     """Cached-call counts and times (in seconds) for one cache type."""
 
-    # Not sent: the page profile leaves out a cache type with no calls.
+    # Not in the page profile. Only used to leave out a cache type with no calls.
     calls: int = 0
     hits: int = 0
     misses: int = 0
@@ -64,8 +64,9 @@ class RunCacheTotals:
 
     @property
     def time(self) -> float:
-        """The compute, wait and overhead times of both cache types, counting
-        time that overlapping async calls shared only once.
+        """The cache time sent as ``CacheUsage.time``, in seconds: the compute,
+        wait and overhead times of both cache types, counting time that
+        overlapping async calls shared only once.
         """
         return (
             sum(

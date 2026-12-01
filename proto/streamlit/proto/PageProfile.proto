@@ -124,8 +124,8 @@ message QueryUsage {
 // from user code time leaves the time spent outside the cache. Like command
 // times, times from threads that ran at the same time are added together and
 // can exceed wall-clock time; ParallelFragmentUsage reports the share of
-// parallel fragments. lib/streamlit/runtime/caching/cache_call_timer.py lists which calls are
-// recorded.
+// parallel fragments. lib/streamlit/runtime/caching/cache_call_timer.py lists
+// which calls are recorded.
 message CacheUsage {
   // Unset when no st.cache_data call was recorded.
   CacheTypeUsage cache_data = 1;
@@ -133,10 +133,10 @@ message CacheUsage {
   CacheTypeUsage cache_resource = 2;
   reserved 3;
   reserved "async_overlap_time";
-  // Time in the recorded calls of both cache types. On one thread, async
-  // cached calls awaited at the same time each count the time they share in
-  // their own compute, wait and overhead times, but this counts it once, so it
-  // can be less than the sum of those times.
+  // The compute, wait and overhead times of both cache types added together,
+  // except that time shared by async cached calls awaited at the same time on
+  // one thread counts once. Each of those calls counts the shared time in its
+  // own times, so this can be less than their sum.
   int64 time = 4;
 }
 
@@ -152,9 +152,9 @@ message CacheTypeUsage {
   int64 hits = 2;
   // Calls that ran the cached function, including ones where it raised.
   int64 misses = 3;
-  // Hits that returned an expired value (past the decorator's ttl) at once
-  // while refresh_mode="background" replaces it, each one a miss that the
-  // background refresh avoided.
+  // Hits that immediately returned an expired value (past the decorator's ttl)
+  // while refresh_mode="background" replaces it. Each stale hit is a miss that
+  // the background refresh avoided.
   int64 stale_hits = 4;
   // Time running the cached function on misses, excluding time recorded in
   // commands.
@@ -218,7 +218,7 @@ message ParallelFragmentRun {
   int64 query_time_in_commands = 9;
   // CPU time of the run's worker thread. Unset when it couldn't be measured.
   optional int64 cpu_time = 10;
-  // The run's CacheUsage.time.
+  // This run's cache time, computed the same way as CacheUsage.time.
   int64 cache_time = 12;
 }
 
