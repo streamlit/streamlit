@@ -267,7 +267,7 @@ describe("SidebarNavLink", () => {
       // Visually hidden but accessible to screen readers
       expect(srText).toHaveStyle({
         position: "absolute",
-        clip: "rect(0, 0, 0, 0)",
+        clipPath: "inset(50%)",
       })
     })
 
