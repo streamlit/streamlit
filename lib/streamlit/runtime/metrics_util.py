@@ -854,22 +854,22 @@ def gather_metrics(
 
 
 def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> None:
+    recorded = False
     for totals, usage in (
         (run_totals.cache_data, cache_usage.cache_data),
         (run_totals.cache_resource, cache_usage.cache_resource),
     ):
         if totals.calls == 0:
             continue
-        usage.calls = totals.calls
+        recorded = True
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
-        usage.waits = totals.waits
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
-    if run_totals.async_overlap_time > 0:
-        cache_usage.async_overlap_time = to_microseconds(run_totals.async_overlap_time)
+    if recorded:
+        cache_usage.time = to_microseconds(run_totals.time)
 
 
 def _fill_cache_usage(
@@ -914,19 +914,11 @@ def _set_parallel_fragment_run_times(
     cache: RunCacheTotals,
     queries: QueryTotals,
 ) -> None:
-    data, resource = cache.cache_data, cache.cache_resource
     entry.exec_time = to_microseconds(exec_time)
     entry.command_time = to_microseconds(command_time)
     if cpu_time is not None:
         entry.cpu_time = to_microseconds(cpu_time)
-    entry.cache_compute_time = to_microseconds(
-        data.compute_time + resource.compute_time
-    )
-    entry.cache_wait_time = to_microseconds(data.wait_time + resource.wait_time)
-    entry.cache_overhead_time = to_microseconds(
-        data.overhead_time + resource.overhead_time
-    )
-    entry.cache_async_overlap_time = to_microseconds(cache.async_overlap_time)
+    entry.cache_time = to_microseconds(cache.time)
     entry.query_time = to_microseconds(queries.time)
     entry.query_time_in_cache = to_microseconds(queries.time_in_cache)
     entry.query_time_in_commands = to_microseconds(queries.time_in_commands)
