@@ -16,6 +16,7 @@ from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
+from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
 LONG_CAPTION = (
@@ -171,8 +172,11 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
     for surface in SURFACES:
         expect(_card(themed_app, f"surface_{surface}")).to_be_visible()
         expect(_card(themed_app, f"sidebar_{surface}")).to_be_visible()
+    # The chart is part of the header snapshot, so wait for Vega to finish drawing.
     expect(
-        _card(themed_app, "header_full_header").get_by_test_id("stVegaLiteChart")
+        get_vega_graphics_document(
+            _card(themed_app, "header_full_header").get_by_test_id("stVegaLiteChart")
+        )
     ).to_be_visible()
 
     for key, name in (
