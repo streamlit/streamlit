@@ -56,7 +56,9 @@ def select_menu_option(page: Page, label: str, option: str):
     wait_for_app_run(page)
 
 
-TOTAL_MENU_BUTTONS = 29  # Including sidebar, fragment, and menu-style icons
+TOTAL_MENU_BUTTONS = (
+    29  # Including sidebar, fragment, menu-style icon, and size examples
+)
 
 
 def test_menu_button_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
