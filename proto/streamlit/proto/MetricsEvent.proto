@@ -117,9 +117,9 @@ message ReceivedMessages {
   // Total size of the messages received. A reference to a cached message
   // counts at the reference's size.
   int64 bytes = 1;
-  // How many of those messages were references to a cached message.
-  int64 cached_messages = 2;
-  // Total size of the cached messages those references resolved to.
+  reserved 2;
+  reserved "cached_messages";
+  // Total size of the cached messages that references in bytes resolved to.
   int64 cached_bytes = 3;
 }
 

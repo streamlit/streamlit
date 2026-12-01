@@ -37,20 +37,7 @@ describe("ReceivedMessagesTracker", () => {
 
     const totals = tracker.getRunTotals()
     expect(totals.bytes).toBe(1_360)
-    expect(totals.cachedMessages).toBe(1)
     expect(totals.cachedBytes).toBe(50_000)
-  })
-
-  it("counts a cached message whose size is 0 as cached", () => {
-    const tracker = new ReceivedMessagesTracker()
-    tracker.recordMessage(newSessionMsg())
-    tracker.recordMessage(deltaMsg(), { byteLength: 60, cachedByteLength: 0 })
-
-    expect(tracker.getRunTotals()).toEqual({
-      bytes: 60,
-      cachedMessages: 1,
-      cachedBytes: 0,
-    })
   })
 
   it("counts nothing for a run with usage stats turned off", () => {
@@ -64,7 +51,6 @@ describe("ReceivedMessagesTracker", () => {
 
     expect(tracker.getRunTotals()).toEqual({
       bytes: 0,
-      cachedMessages: 0,
       cachedBytes: 0,
     })
 
@@ -95,7 +81,6 @@ describe("ReceivedMessagesTracker", () => {
 
     expect(tracker.getRunTotals()).toEqual({
       bytes: 1_000,
-      cachedMessages: 0,
       cachedBytes: 0,
     })
   })
