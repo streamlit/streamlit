@@ -84,6 +84,152 @@ describe("Button element", () => {
     })
   })
 
+  describe("controlSize", () => {
+    const expectedMinHeights = {
+      xsmall: lightTheme.emotion.sizes.buttonHeightXSmall,
+      small: lightTheme.emotion.sizes.buttonHeightSmall,
+      medium: lightTheme.emotion.sizes.buttonHeightMedium,
+      large: lightTheme.emotion.sizes.minElementHeight,
+    } as const
+
+    it.each(Object.keys(expectedMinHeights))(
+      "applies the %s min-height",
+      controlSize => {
+        render(
+          <BaseButton
+            {...getProps({
+              controlSize: controlSize as keyof typeof expectedMinHeights,
+            })}
+          >
+            Hello
+          </BaseButton>
+        )
+
+        expect(screen.getByRole("button")).toHaveStyle(
+          `min-height: ${expectedMinHeights[controlSize as keyof typeof expectedMinHeights]}`
+        )
+      }
+    )
+
+    it("matches the public rem height for each control size", () => {
+      expect(expectedMinHeights).toEqual({
+        xsmall: "1.5rem",
+        small: "1.75rem",
+        medium: "2rem",
+        large: "2.5rem",
+      })
+    })
+
+    it("keeps the BaseButtonSize padding when controlSize is large", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.XSMALL,
+            controlSize: "large",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle(
+        `padding: ${spacing.twoXS} ${spacing.sm}`
+      )
+    })
+
+    it.each(["xsmall", "small"] as const)(
+      "removes vertical padding for %s",
+      controlSize => {
+        const { spacing } = lightTheme.emotion
+        render(
+          <BaseButton
+            {...getProps({
+              size: BaseButtonSize.SMALL,
+              controlSize,
+            })}
+          >
+            Hello
+          </BaseButton>
+        )
+
+        const button = screen.getByRole("button")
+        expect(button).toHaveStyle(`padding-block: ${spacing.none}`)
+        expect(button).toHaveStyle(`padding-inline: ${spacing.sm}`)
+      }
+    )
+
+    it.each(["xsmall", "small"] as const)(
+      "uses block-level flex for %s to avoid extra wrapper height",
+      controlSize => {
+        render(<BaseButton {...getProps({ controlSize })}>Hello</BaseButton>)
+
+        const button = screen.getByRole("button")
+        expect(button).toHaveStyle("display: flex")
+        expect(button).toHaveStyle("width: fit-content")
+      }
+    )
+
+    it.each(["xsmall", "small"] as const)(
+      "keeps the full container width for %s",
+      controlSize => {
+        render(
+          <BaseButton {...getProps({ controlSize, containerWidth: true })}>
+            Hello
+          </BaseButton>
+        )
+
+        expect(screen.getByRole("button")).toHaveStyle("width: 100%")
+      }
+    )
+
+    it.each(["medium", "large"] as const)(
+      "keeps the inline-flex display for %s",
+      controlSize => {
+        render(<BaseButton {...getProps({ controlSize })}>Hello</BaseButton>)
+
+        expect(screen.getByRole("button")).toHaveStyle("display: inline-flex")
+      }
+    )
+
+    it("uses compact vertical padding for medium", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.SMALL,
+            controlSize: "medium",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle(`padding-block: ${spacing.threeXS}`)
+      expect(button).toHaveStyle(`padding-inline: ${spacing.md}`)
+    })
+
+    it("keeps tertiary buttons padding-free while applying the height", () => {
+      render(
+        <BaseButton
+          {...getProps({
+            kind: BaseButtonKind.TERTIARY,
+            controlSize: "medium",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle("padding: 0")
+      expect(button).toHaveStyle(
+        `min-height: ${lightTheme.emotion.sizes.buttonHeightMedium}`
+      )
+    })
+  })
+
   it("renders disabled buttons correctly", () => {
     render(<BaseButton {...getProps({ disabled: true })}>Hello</BaseButton>)
 

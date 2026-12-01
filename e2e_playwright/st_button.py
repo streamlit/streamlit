@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Literal
+
 import streamlit as st
 from streamlit import runtime
 
@@ -221,3 +223,27 @@ with hidden_label_tab:
         wrap=False,
         key="wrap_false_hidden_tab_button",
     )
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="button_sizes"):
+    for size in SIZES:
+        st.button(size, size=size, key=f"button_size_{size}")
+
+# Compact buttons with and without an icon or help text share one centered row,
+# so any difference in their wrapper heights shows up as misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.button("plain", size="xsmall", key="compact_plain")
+    st.button("icon", icon=":material/refresh:", size="xsmall", key="compact_icon")
+    st.button("help", help="Help text", size="xsmall", key="compact_help")
+
+# A fixed-width compact button whose label wraps onto several lines.
+COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
+st.button(
+    COMPACT_WRAPPED_LABEL, size="xsmall", width=150, wrap=True, key="compact_wrapped"
+)

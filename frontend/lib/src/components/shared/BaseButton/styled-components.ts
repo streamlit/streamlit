@@ -20,6 +20,7 @@ import styled, { type CSSObject } from "@emotion/styled"
 import { darken, getContrast, lighten, transparentize } from "color2k"
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components"
 
+import type { ButtonControlSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { getHorizontalOverflowFadeStyles } from "~lib/components/shared/horizontalOverflowFade"
 import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 import type { EmotionTheme } from "~lib/theme/types"
@@ -54,6 +55,8 @@ export enum BaseButtonSize {
 export interface BaseButtonProps {
   kind: BaseButtonKind
   size?: BaseButtonSize
+  /** Public size preset. `size` selects the internal style preset. */
+  controlSize?: ButtonControlSize
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void
   disabled?: boolean
   // If true, the button should take up container's full width
@@ -67,17 +70,26 @@ export interface BaseButtonProps {
   "aria-controls"?: string
 }
 
-// Most props become required via defaults in BaseButton, but ARIA attributes
-// stay optional so they only appear in the DOM when explicitly set.
+// BaseButton supplies defaults for most props. ARIA attributes remain optional
+// so unset values are omitted from the DOM; controlSize remains optional for
+// direct users that want the default sizing.
 type RequiredBaseButtonProps = Required<
   Omit<
     BaseButtonProps,
-    "aria-haspopup" | "aria-expanded" | "aria-controls" | "aria-label"
+    | "aria-haspopup"
+    | "aria-expanded"
+    | "aria-controls"
+    | "aria-label"
+    | "controlSize"
   >
 > &
   Pick<
     BaseButtonProps,
-    "aria-haspopup" | "aria-expanded" | "aria-controls" | "aria-label"
+    | "aria-haspopup"
+    | "aria-expanded"
+    | "aria-controls"
+    | "aria-label"
+    | "controlSize"
   >
 
 function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
@@ -102,8 +114,48 @@ function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
   }
 }
 
+/**
+ * Returns overrides for the public size preset. `"large"` and `undefined` use
+ * the default button styles, and button variants can override the returned
+ * padding.
+ *
+ * Compact buttons use block-level flex because `inline-flex` participates in
+ * the parent wrapper's inline formatting context. Baseline alignment can add
+ * space below the button, increasing the wrapper height and misaligning
+ * neighboring controls in horizontal layouts. Block-level flex would otherwise
+ * stretch to the available width, so content-width buttons use `fit-content`
+ * while stretched buttons retain `100%`.
+ */
+export function getControlSizeStyle(
+  controlSize: ButtonControlSize | undefined,
+  theme: EmotionTheme,
+  containerWidth: boolean
+): CSSObject {
+  const compactStyle: CSSObject = {
+    display: "flex",
+    width: containerWidth ? "100%" : "fit-content",
+    paddingBlock: theme.spacing.none,
+    paddingInline: theme.spacing.sm,
+    lineHeight: theme.lineHeights.tight,
+  }
+  switch (controlSize) {
+    case "xsmall":
+      return { ...compactStyle, minHeight: theme.sizes.buttonHeightXSmall }
+    case "small":
+      return { ...compactStyle, minHeight: theme.sizes.buttonHeightSmall }
+    case "medium":
+      return {
+        minHeight: theme.sizes.buttonHeightMedium,
+        paddingBlock: theme.spacing.threeXS,
+        paddingInline: theme.spacing.md,
+      }
+    default:
+      return {}
+  }
+}
+
 const StyledBaseButton = styled.button<RequiredBaseButtonProps>(
-  ({ containerWidth, size, theme }) => {
+  ({ containerWidth, size, controlSize, theme }) => {
     return {
       display: "inline-flex",
       alignItems: "center",
@@ -131,6 +183,7 @@ const StyledBaseButton = styled.button<RequiredBaseButtonProps>(
         boxShadow: theme.shadows.focusRing,
       },
       ...getSizeStyle(size, theme),
+      ...getControlSizeStyle(controlSize, theme, containerWidth),
     }
   }
 )

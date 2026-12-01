@@ -32,6 +32,7 @@ from streamlit.errors import (
 from streamlit.proto.ButtonLikeIconPosition_pb2 import (
     ButtonLikeIconPosition as ProtoButtonLikeIconPosition,
 )
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.runtime.state.session_state import RegisterWidgetResult
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
@@ -368,6 +369,53 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
 
         button_proto = self.get_delta_from_queue().new_element.button
         assert button_proto.wrap is wrap_value
+
+    def test_submit_button_default_size_is_unspecified_in_proto(self):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+
+        form = st.form("foo")
+        form.form_submit_button()
+
+        button_proto = self.get_delta_from_queue().new_element.button
+        assert button_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+            ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+            ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+            ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+        ]
+    )
+    def test_submit_button_size_is_forwarded_to_proto(
+        self, size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+
+        form = st.form("foo")
+        form.form_submit_button(size=size)
+
+        button_proto = self.get_delta_from_queue().new_element.button
+        assert button_proto.size == proto_value
+
+    def test_submit_button_size_does_not_change_identity(self):
+        """Without a key, a submit button is identified by its form and label.
+
+        So same-label submit buttons in one form still collide when only `size`
+        differs.
+        """
+
+        form = st.form("foo")
+        form.form_submit_button("Submit", size="small")
+        with pytest.raises(StreamlitDuplicateElementKey):
+            form.form_submit_button("Submit", size="large")
+
+    def test_submit_button_invalid_size(self):
+        """An unknown size raises a StreamlitValueError."""
+
+        form = st.form("foo")
+        with pytest.raises(StreamlitValueError):
+            form.form_submit_button(size="huge")
 
     def test_submit_button_with_key(self):
         """Test that a submit button can have a custom key."""
