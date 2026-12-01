@@ -63,6 +63,12 @@ export interface CardProps {
   hasFixedHeight: boolean
   /** Whether the card has height="stretch", so stretch-height body elements can fill it. */
   hasStretchHeight: boolean
+  /** The card's pixel width, if it has one. Children size against it. */
+  parentWidth?: number
+  /** Whether the card has width="content". */
+  hasContentWidth: boolean
+  /** Whether the card has an integer width. */
+  hasFixedWidth: boolean
   isStale: boolean
   /** Rendered `header_extras` slot, or null when it is empty. */
   headerExtras: ReactNode
@@ -106,6 +112,9 @@ const Card = ({
   element,
   hasFixedHeight,
   hasStretchHeight,
+  parentWidth,
+  hasContentWidth,
+  hasFixedWidth,
   isStale,
   headerExtras,
   actions,
@@ -136,6 +145,9 @@ const Card = ({
       direction={Direction.VERTICAL}
       hasFixedHeight={hasFixedHeight}
       hasStretchHeight={hasStretchHeight}
+      parentWidth={parentWidth}
+      hasContentWidth={hasContentWidth}
+      hasFixedWidth={hasFixedWidth}
       parentContext={parentContext}
     >
       {body}
@@ -146,6 +158,9 @@ const Card = ({
     <StyledCardHeader data-testid="stCardHeader">
       <FlexContextProvider
         direction={Direction.HORIZONTAL}
+        parentWidth={parentWidth}
+        hasContentWidth={hasContentWidth}
+        hasFixedWidth={hasFixedWidth}
         parentContext={parentContext}
       >
         <StyledCardTitleCluster>

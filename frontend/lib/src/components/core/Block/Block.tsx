@@ -173,6 +173,21 @@ const getHeightContextProps = (
   hasStretchHeight: heightConfig?.useStretch ?? false,
 })
 
+/** Derives a block's FlexContextProvider width props from its width config. */
+const getWidthContextProps = (
+  widthConfig: streamlit.WidthConfig.$Properties | null | undefined
+): {
+  parentWidth: number | undefined
+  hasContentWidth: boolean
+  hasFixedWidth: boolean
+} => ({
+  // The pixel width, if the container has a fixed width.
+  parentWidth: widthConfig?.pixelWidth ?? undefined,
+  hasContentWidth: widthConfig?.useContent ?? false,
+  hasFixedWidth:
+    (widthConfig?.pixelWidth ?? 0) > 0 || (widthConfig?.remWidth ?? 0) > 0,
+})
+
 interface ContainerContentsWrapperProps extends BaseBlockProps {
   node: BlockNode
   height: React.CSSProperties["height"]
@@ -339,16 +354,9 @@ export const FlexBoxContainer = (
 
   const userKey = getKeyFromId(props.node.deltaBlock.id)
 
-  // Extract pixel width if the container has a fixed width
-  const parentWidth =
-    props.node.deltaBlock.widthConfig?.pixelWidth ?? undefined
-
-  // Determine width configuration for FlexContext
-  const hasContentWidth =
-    props.node.deltaBlock.widthConfig?.useContent ?? false
-  const hasFixedWidth =
-    (props.node.deltaBlock.widthConfig?.pixelWidth ?? 0) > 0 ||
-    (props.node.deltaBlock.widthConfig?.remWidth ?? 0) > 0
+  const { parentWidth, hasContentWidth, hasFixedWidth } = getWidthContextProps(
+    props.node.deltaBlock.widthConfig
+  )
   const heightContextProps = getHeightContextProps(
     props.node.deltaBlock.heightConfig
   )
@@ -621,6 +629,7 @@ export const BlockNodeRenderer = (
       <Card
         element={node.deltaBlock.card as BlockProto.Card}
         {...getHeightContextProps(node.deltaBlock.heightConfig)}
+        {...getWidthContextProps(node.deltaBlock.widthConfig)}
         isStale={isStale}
         headerExtras={renderCardSlot(0)}
         actions={renderCardSlot(1)}

@@ -14,10 +14,16 @@
  * limitations under the License.
  */
 
+import { useContext } from "react"
+
 import { screen } from "@testing-library/react"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
@@ -36,6 +42,8 @@ const getProps = (
   }),
   hasFixedHeight: false,
   hasStretchHeight: true,
+  hasContentWidth: false,
+  hasFixedWidth: false,
   isStale: false,
   headerExtras: null,
   actions: null,
@@ -211,6 +219,43 @@ describe("Card", () => {
       expect(screen.getByTestId("probe")).toHaveTextContent(
         `${bgColor}|${secondaryBg}`
       )
+    })
+
+    it("sets the width context for its contents", () => {
+      const ContextProbe = (): React.ReactElement => {
+        const context = useContext(FlexContext)
+        return (
+          <div data-testid="probe">
+            {String(context?.parentWidth)}|
+            {String(context?.isInContentWidthContainer)}
+          </div>
+        )
+      }
+      const outer = {
+        parentWidth: undefined,
+        isInContentWidthContainer: true,
+      } as IFlexContext
+
+      const { unmount } = render(
+        <FlexContext.Provider value={outer}>
+          <Card
+            {...getProps(
+              {},
+              { hasFixedWidth: true, parentWidth: 150, body: <ContextProbe /> }
+            )}
+          />
+        </FlexContext.Provider>
+      )
+      // A fixed-width card overrides a content-width ancestor.
+      expect(screen.getByTestId("probe")).toHaveTextContent("150|false")
+      unmount()
+
+      render(
+        <Card
+          {...getProps({}, { hasContentWidth: true, body: <ContextProbe /> })}
+        />
+      )
+      expect(screen.getByTestId("probe")).toHaveTextContent("undefined|true")
     })
 
     it("keeps the theme for the contents without a background", () => {
