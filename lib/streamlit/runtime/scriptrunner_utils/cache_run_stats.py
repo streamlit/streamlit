@@ -33,11 +33,11 @@ if TYPE_CHECKING:
 class CacheTotals:
     """Cached-call counts and times (in seconds) for one cache type."""
 
+    # Not in the page profile. Only used to leave out a cache type with no calls.
     calls: int = 0
     hits: int = 0
     misses: int = 0
     stale_hits: int = 0
-    waits: int = 0
     compute_time: float = 0.0
     wait_time: float = 0.0
     overhead_time: float = 0.0
@@ -47,7 +47,6 @@ class CacheTotals:
         self.hits += other.hits
         self.misses += other.misses
         self.stale_hits += other.stale_hits
-        self.waits += other.waits
         self.compute_time += other.compute_time
         self.wait_time += other.wait_time
         self.overhead_time += other.overhead_time
@@ -59,9 +58,23 @@ class RunCacheTotals:
 
     cache_data: CacheTotals = field(default_factory=CacheTotals)
     cache_resource: CacheTotals = field(default_factory=CacheTotals)
-    # Time that overlapping async calls counted more than once, which analysis
-    # subtracts from the cache times.
+    # Time that overlapping async calls counted more than once, which ``time``
+    # subtracts.
     async_overlap_time: float = 0.0
+
+    @property
+    def time(self) -> float:
+        """The cache time sent as ``CacheUsage.time``, in seconds: the compute,
+        wait and overhead times of both cache types, counting time that
+        overlapping async calls shared only once.
+        """
+        return (
+            sum(
+                totals.compute_time + totals.wait_time + totals.overhead_time
+                for totals in (self.cache_data, self.cache_resource)
+            )
+            - self.async_overlap_time
+        )
 
     def add(self, other: RunCacheTotals) -> None:
         self.cache_data.add(other.cache_data)

@@ -40,20 +40,24 @@ def test_combine_adds_totals_from_all_threads() -> None:
     """
     first = ThreadCacheStats()
     first.open_call(0.0)
-    first.cache_data.waits = 1
+    first.cache_data.wait_time = 0.5
     _record_call(first, 3.0, compute_time=1.0)
     first.async_overlap_time = 0.25
 
     second = ThreadCacheStats()
     second.open_call(0.0)
-    second.cache_data.waits = 1
+    second.cache_data.wait_time = 0.5
     second.cache_resource.calls = 1
     second.cache_resource.overhead_time = 0.5
     _record_call(second, 3.0)
 
     totals = RunCacheTotals.combine((first, second), 3.0)
     cache_data, cache_resource = totals.cache_data, totals.cache_resource
-    assert (cache_data.calls, cache_data.waits, cache_data.compute_time) == (2, 2, 1.0)
+    assert (cache_data.calls, cache_data.wait_time, cache_data.compute_time) == (
+        2,
+        1.0,
+        1.0,
+    )
     assert (cache_resource.calls, cache_resource.overhead_time) == (1, 0.5)
     assert totals.async_overlap_time == 0.25
 
@@ -206,7 +210,7 @@ def test_totals_add_every_count_and_time() -> None:
     """Adding run totals sums every count and time, and the overlap."""
     totals = RunCacheTotals()
     other = RunCacheTotals(
-        cache_data=CacheTotals(calls=4, hits=3, misses=1, stale_hits=1, waits=2),
+        cache_data=CacheTotals(calls=4, hits=3, misses=1, stale_hits=1),
         cache_resource=CacheTotals(
             calls=1, compute_time=2.0, wait_time=1.0, overhead_time=0.5
         ),
@@ -216,10 +220,23 @@ def test_totals_add_every_count_and_time() -> None:
     totals.add(other)
     totals.add(other)
 
-    assert totals.cache_data == CacheTotals(
-        calls=8, hits=6, misses=2, stale_hits=2, waits=4
-    )
+    assert totals.cache_data == CacheTotals(calls=8, hits=6, misses=2, stale_hits=2)
     assert totals.cache_resource == CacheTotals(
         calls=2, compute_time=4.0, wait_time=2.0, overhead_time=1.0
     )
     assert totals.async_overlap_time == 0.5
+
+
+def test_time_counts_overlapping_async_time_once() -> None:
+    """``time`` adds the compute, wait and overhead times of both cache types
+    and subtracts the overlap.
+    """
+    totals = RunCacheTotals(
+        cache_data=CacheTotals(compute_time=2.0, wait_time=1.0, overhead_time=0.5),
+        cache_resource=CacheTotals(
+            compute_time=0.25, wait_time=0.125, overhead_time=0.0625
+        ),
+        async_overlap_time=0.75,
+    )
+
+    assert totals.time == 3.1875

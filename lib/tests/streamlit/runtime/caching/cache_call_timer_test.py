@@ -261,7 +261,7 @@ def test_waiter_on_compute_lock_counts_as_hit(
     owner.join(5)
 
     totals = _cache_totals_for(ctx, name)
-    assert (totals.calls, totals.hits, totals.misses, totals.waits) == (1, 1, 0, 1)
+    assert (totals.calls, totals.hits, totals.misses) == (1, 1, 0)
     assert totals.wait_time >= 0.05
     assert totals.compute_time == 0
     # The waiting time is not overhead.
@@ -269,17 +269,17 @@ def test_waiter_on_compute_lock_counts_as_hit(
     other_totals = _cache_totals_for(other_ctx, name)
     assert (other_totals.calls, other_totals.hits, other_totals.misses) == (1, 0, 1)
     # Taking a compute lock no one else holds is not waiting.
-    assert (other_totals.waits, other_totals.wait_time) == (0, 0)
+    assert other_totals.wait_time == 0
     # The server's metrics count both sessions' calls the same way.
     assert _server_counts(load) == (1, 1, 1, 1)
 
 
-def test_async_waiter_counts_as_hit_and_reports_the_overlap(
+def test_async_waiter_counts_as_hit_and_counts_shared_time_once(
     ctx: ScriptRunContext,
 ) -> None:
     """Concurrent same-key async callers on one event loop split into one miss and
-    one waiting hit, and their summed times minus the overlap never exceed the
-    time they ran.
+    one waiting hit, and the run's cache time, which counts the time they shared
+    once, never exceeds the time they ran.
     """
 
     @st.cache_data(show_spinner=False)
@@ -296,13 +296,13 @@ def test_async_waiter_counts_as_hit_and_reports_the_overlap(
 
     run_totals = _run_cache_totals(ctx.shared.stats)
     totals = run_totals.cache_data
-    assert (totals.calls, totals.hits, totals.misses, totals.waits) == (2, 1, 1, 1)
+    assert (totals.calls, totals.hits, totals.misses) == (2, 1, 1)
     assert totals.wait_time > 0
     assert totals.compute_time > 0
     # Compute (0.1s) plus the waiter's wait (0.1s) is about twice the elapsed
-    # time, and the overlap reports the excess.
-    assert run_totals.async_overlap_time > 0
-    assert _cache_time(totals) - run_totals.async_overlap_time <= elapsed
+    # time, and the run's cache time leaves out the excess.
+    assert run_totals.time < _cache_time(totals)
+    assert run_totals.time <= elapsed
     assert _server_counts(load) == (1, 1, 1, 1)
 
 
@@ -363,7 +363,8 @@ def test_call_started_while_another_async_call_waits_is_recorded(
     assert asyncio.run(main()) == [1, 1, 2]
 
     data = _cache_totals_for(ctx, "cache_data")
-    assert (data.calls, data.misses, data.waits) == (2, 1, 1)
+    assert (data.calls, data.misses) == (2, 1)
+    assert data.wait_time > 0
     assert _cache_totals_for(ctx, "cache_resource").calls == 1
 
 
@@ -406,7 +407,8 @@ def test_async_cache_code_never_yields_the_event_loop(
 
     assert asyncio.run(main()) == [1, 1, 1, "boom"]
     totals = _cache_totals_for(ctx, cache_name)
-    assert (totals.calls, totals.hits, totals.misses, totals.waits) == (4, 2, 2, 1)
+    assert (totals.calls, totals.hits, totals.misses) == (4, 2, 2)
+    assert totals.wait_time > 0
     # The observer ran while calls were open, but never during cache code.
     assert any(in_call for in_call, _ in seen)
     assert not any(in_cache_code for _, in_cache_code in seen)
@@ -437,7 +439,7 @@ def test_async_waiter_that_retries_after_owner_fails_is_a_miss(
     assert second == 1
 
     totals = _cache_totals_for(ctx, "cache_data")
-    assert (totals.calls, totals.hits, totals.misses, totals.waits) == (2, 0, 2, 1)
+    assert (totals.calls, totals.hits, totals.misses) == (2, 0, 2)
     assert totals.wait_time > 0
     assert _server_counts(load) == (0, 2, 2, 1)
 
@@ -474,7 +476,7 @@ def test_stop_while_waiting_counts_call_and_wait_only(
     owner.join(5)
 
     totals = _cache_totals_for(ctx, "cache_data")
-    assert (totals.calls, totals.hits, totals.misses, totals.waits) == (1, 0, 0, 1)
+    assert (totals.calls, totals.hits, totals.misses) == (1, 0, 0)
     assert totals.wait_time > 0
     # Only the owner's computation is a lookup, but the stopped wait still counts.
     assert _server_counts(load) == (0, 1, 1, 1)

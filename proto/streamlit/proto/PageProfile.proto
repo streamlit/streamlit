@@ -124,36 +124,37 @@ message QueryUsage {
 // from user code time leaves the time spent outside the cache. Like command
 // times, times from threads that ran at the same time are added together and
 // can exceed wall-clock time; ParallelFragmentUsage reports the share of
-// parallel fragments. On one thread, async cached calls awaited at the same
-// time each count the time they share, which async_overlap_time reports, so
-// the cache time is compute + wait + overhead time minus async_overlap_time.
-// lib/streamlit/runtime/caching/cache_call_timer.py lists which calls are
-// recorded.
+// parallel fragments. lib/streamlit/runtime/caching/cache_call_timer.py lists
+// which calls are recorded.
 message CacheUsage {
   // Unset when no st.cache_data call was recorded.
   CacheTypeUsage cache_data = 1;
   // Unset when no st.cache_resource call was recorded.
   CacheTypeUsage cache_resource = 2;
-  // How much async cached calls awaited at the same time on one thread counted
-  // more than once, across both cache types: the sum of their compute, wait
-  // and overhead times minus the wall-clock time they spanned, less command
-  // times. 0 when no calls overlapped.
-  int64 async_overlap_time = 3;
+  reserved 3;
+  reserved "async_overlap_time";
+  // The compute, wait and overhead times of both cache types added together,
+  // except that time shared by async cached calls awaited at the same time on
+  // one thread counts once. Each of those calls counts the shared time in its
+  // own times, so this can be less than their sum.
+  int64 time = 4;
 }
 
 // Recorded calls for one cache type, with times in microseconds. stale_hits
-// are also counted in hits. hits + misses can be less than calls
-// when a call fails or stops before reading or computing a value, for example
-// on an unhashable argument or a rerun while waiting for another caller.
+// are also counted in hits. Calls that fail or stop before reading or
+// computing a value, for example on an unhashable argument or a rerun while
+// waiting for another caller, are neither hits nor misses.
 message CacheTypeUsage {
-  int64 calls = 1;
+  reserved 1, 8;
+  reserved "calls", "waits";
   // Calls that returned a cached value, including callers that waited for
   // another caller to compute it.
   int64 hits = 2;
   // Calls that ran the cached function, including ones where it raised.
   int64 misses = 3;
-  // Hits that returned an expired value (past the decorator's ttl) while
-  // refresh_mode="background" replaces it.
+  // Hits that immediately returned an expired value (past the decorator's ttl)
+  // while refresh_mode="background" replaces it. Each stale hit is a miss that
+  // the background refresh avoided.
   int64 stale_hits = 4;
   // Time running the cached function on misses, excluding time recorded in
   // commands.
@@ -161,8 +162,6 @@ message CacheTypeUsage {
   // Time blocked while another session, thread or background refresh
   // computes the same value.
   int64 wait_time = 6;
-  // Calls that waited, counted once each even if a call waited more than once.
-  int64 waits = 8;
   // All other cache time: hashing the arguments, reading the result (and for
   // st.cache_data, unpickling it), and replaying cached elements. Includes
   // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
@@ -198,11 +197,12 @@ message ParallelFragmentUsage {
 }
 
 // One parallel fragment run on its worker thread, with times in microseconds.
-// Its user code time is exec_time minus command_time and the cache time:
-// compute, wait and overhead time minus cache_async_overlap_time. Of that,
+// Its user code time is exec_time minus command_time and cache_time. Of that,
 // query_time minus query_time_in_cache and query_time_in_commands was spent in
 // queries.
 message ParallelFragmentRun {
+  reserved 4, 5, 6, 11;
+  reserved "cache_compute_time", "cache_wait_time", "cache_overhead_time", "cache_async_overlap_time";
   // When the run started, measured from the start of the script run.
   int64 start_time = 1;
   // Wall-clock time from the run's start until it finished, or until the
@@ -211,11 +211,6 @@ message ParallelFragmentRun {
   // Total time of the run's commands in PageProfile.commands, from the worker
   // thread only.
   int64 command_time = 3;
-  // The run's cache compute, wait and overhead times, as defined in
-  // CacheTypeUsage, summed across cache_data and cache_resource.
-  int64 cache_compute_time = 4;
-  int64 cache_wait_time = 5;
-  int64 cache_overhead_time = 6;
   // The run's query time and its parts inside recorded cached calls and listed
   // commands, as defined in QueryUsage.
   int64 query_time = 7;
@@ -223,8 +218,8 @@ message ParallelFragmentRun {
   int64 query_time_in_commands = 9;
   // CPU time of the run's worker thread. Unset when it couldn't be measured.
   optional int64 cpu_time = 10;
-  // The run's CacheUsage.async_overlap_time.
-  int64 cache_async_overlap_time = 11;
+  // This run's cache time, computed the same way as CacheUsage.time.
+  int64 cache_time = 12;
 }
 
 // Agent API activity in one server process. Cumulative since this process
