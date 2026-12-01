@@ -2151,12 +2151,12 @@ class ScriptRunnerTest(unittest.TestCase):
         usage = page_profile.parallel_fragment_usage
         assert usage.run_count == 2
         assert not usage.HasField("overflow")
-        slow, fast = sorted(usage.runs, key=lambda run: -run.cache_compute_time)
+        slow, fast = sorted(usage.runs, key=lambda run: -run.cache_time)
 
         # The slow fragment computes the cached value for 0.1s, then sleeps 0.1s.
-        assert slow.cache_compute_time >= 100_000
+        assert slow.cache_time >= 100_000
         assert slow.exec_time >= 200_000
-        assert fast.cache_compute_time == 0
+        assert fast.cache_time == 0
         for run in (slow, fast):
             assert 0 < run.command_time <= run.exec_time
             assert 0 <= run.start_time <= page_profile.exec_time
@@ -2164,8 +2164,8 @@ class ScriptRunnerTest(unittest.TestCase):
         assert usage.wait_time >= 100_000
         assert slow.start_time + slow.exec_time <= page_profile.exec_time
 
-        assert usage.cache_usage.cache_resource.calls == 1
-        assert page_profile.cache_usage.cache_resource.calls == 1
+        assert usage.cache_usage.cache_resource.misses == 1
+        assert page_profile.cache_usage.cache_resource.misses == 1
         assert sum(command.time for command in page_profile.commands) >= (
             slow.command_time + fast.command_time
         )

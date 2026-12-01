@@ -52,8 +52,8 @@ call, such as ``st.*`` calls inside the cached function or the cache write, are
 left out of all three.
 
 Async cached calls awaited at the same time on one event loop each count the
-time they share. Their times aren't changed; the run's ``async_overlap_time``
-reports how much they counted more than once.
+time they share. Their times aren't changed; the run's cache time
+(``RunCacheTotals.time``) counts that shared time once.
 """
 
 from __future__ import annotations
@@ -233,8 +233,6 @@ class CacheCallTimer:
                 totals.stale_hits += 1
         if self._is_miss:
             totals.misses += 1
-        if self._waited:
-            totals.waits += 1
         command_time = thread_stats.tracked_command_time - self._command_time_at_start
         compute_time = max(self._compute_time - self._command_time_in_compute, 0)
         # Command time during the compute is already excluded from compute_time,

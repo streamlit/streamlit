@@ -1474,7 +1474,6 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     stats.cache_data.hits = 2
     stats.cache_data.misses = 1
     stats.cache_data.stale_hits = 1
-    stats.cache_data.waits = 1
     stats.cache_data.compute_time = 1.5
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
@@ -1486,15 +1485,14 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
 
     usage = msg.page_profile.cache_usage
     assert not usage.HasField("cache_resource")
-    assert usage.cache_data.calls == 3
     assert usage.cache_data.hits == 2
     assert usage.cache_data.misses == 1
     assert usage.cache_data.stale_hits == 1
-    assert usage.cache_data.waits == 1
     assert usage.cache_data.compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
-    assert usage.async_overlap_time == 125_000
+    # The compute, wait and overhead times minus the async overlap.
+    assert usage.time == pytest.approx(1_626_000, abs=1)
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:
@@ -1601,20 +1599,15 @@ def test_create_page_profile_message_reports_parallel_fragments() -> None:
     assert first_entry.exec_time == metrics_util.to_microseconds(
         first.end - first.start
     )
-    assert (first_entry.command_time, first_entry.cache_compute_time) == (
-        250_000,
-        1_500_000,
-    )
-    assert first_entry.cache_async_overlap_time == 125_000
-    assert second_entry.cache_wait_time == 500_000
-    assert second_entry.cache_async_overlap_time == 0
-    # Both cache types are combined.
-    assert second_entry.cache_overhead_time == 2_000
-    assert usage.cache_usage.cache_data.calls == 2
-    assert usage.cache_usage.cache_resource.calls == 2
-    assert usage.cache_usage.async_overlap_time == 125_000
-    assert msg.page_profile.cache_usage.cache_data.calls == 2
-    assert msg.page_profile.cache_usage.async_overlap_time == 125_000
+    # Both cache types are combined, and the async overlap is subtracted.
+    assert first_entry.command_time == 250_000
+    # Truncating to microseconds can round a time down by one.
+    assert first_entry.cache_time == pytest.approx(1_377_000, abs=1)
+    assert second_entry.cache_time == pytest.approx(502_000, abs=1)
+    assert usage.cache_usage.cache_data.compute_time == 1_500_000
+    assert usage.cache_usage.cache_resource.wait_time == 500_000
+    assert usage.cache_usage.time == pytest.approx(1_879_000, abs=1)
+    assert msg.page_profile.cache_usage.time == pytest.approx(1_879_000, abs=1)
     # The run totals still include the fragments' queries.
     assert (
         first_entry.query_time,
@@ -1635,6 +1628,7 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
         _record_parallel_fragment_run(
             ctx,
             command_time=command_time,
+            compute_time=command_time,
             async_overlap_time=command_time / 2,
             query_time=command_time,
         )
@@ -1649,13 +1643,13 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
     assert usage.run_count == 3
     assert [entry.command_time for entry in usage.runs] == [250_000]
     assert usage.overflow.command_time == 1_500_000
-    assert usage.overflow.cache_overhead_time == 4_000
-    assert usage.overflow.cache_async_overlap_time == 750_000
+    # Compute (0.5s and 1s) plus overhead, minus the overlap (0.25s and 0.5s).
+    assert usage.overflow.cache_time == pytest.approx(754_000, abs=1)
     assert usage.overflow.query_time == 1_500_000
     assert usage.overflow.query_time_in_cache == 1_125_000
     assert usage.overflow.query_time_in_commands == 375_000
     assert usage.overflow.start_time == 0
-    assert usage.cache_usage.cache_data.calls == 3
+    assert usage.cache_usage.cache_data.compute_time == 1_750_000
 
 
 def test_create_page_profile_message_reports_unfinished_parallel_fragment() -> None:

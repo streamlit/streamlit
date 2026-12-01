@@ -392,12 +392,12 @@ describe("metrics helpers", () => {
           serverUptimeSeconds: 12,
           cacheUsage: {
             cacheData: {
-              calls: 3,
               hits: 2,
               misses: 1,
               computeTime: 1500,
               overheadTime: 40,
             },
+            time: 1540,
           },
         })
       )
@@ -415,12 +415,12 @@ describe("metrics helpers", () => {
     // Unset cache types and zero values are left out.
     expect(withUsage.cacheUsage).toStrictEqual({
       cacheData: {
-        calls: "3",
         hits: "2",
         misses: "1",
         computeTime: "1500",
         overheadTime: "40",
       },
+      time: "1540",
     })
     expect(withUsage.serverUptimeSeconds).toBe("12")
     expect(withoutUsage).not.toHaveProperty("cacheUsage")
@@ -438,9 +438,9 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           parallelFragmentUsage: {
-            runs: [{ startTime: 10, execTime: 900, cacheComputeTime: 600 }],
+            runs: [{ startTime: 10, execTime: 900, cacheTime: 600 }],
             runCount: 1,
-            cacheUsage: { cacheData: { calls: 1, misses: 1 } },
+            cacheUsage: { cacheData: { misses: 1 }, time: 600 },
             waitTime: 700,
           },
         })
@@ -451,9 +451,9 @@ describe("metrics helpers", () => {
       .toJSON()
 
     expect(withUsage.parallelFragmentUsage).toStrictEqual({
-      runs: [{ startTime: "10", execTime: "900", cacheComputeTime: "600" }],
+      runs: [{ startTime: "10", execTime: "900", cacheTime: "600" }],
       runCount: "1",
-      cacheUsage: { cacheData: { calls: "1", misses: "1" } },
+      cacheUsage: { cacheData: { misses: "1" }, time: "600" },
       waitTime: "700",
     })
     expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
