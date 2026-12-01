@@ -55,7 +55,7 @@ def header_cards(prefix: str, slots: list[Any], with_chart: bool) -> None:
     with slots[0]:
         with st.card(
             "Revenue",
-            icon=":material/payments:",
+            icon=":material/monetization_on:",
             caption="Monthly recurring revenue",
             help="Revenue **per month**",
             key=f"{prefix}_full_header",

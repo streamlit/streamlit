@@ -135,7 +135,7 @@ describe("Card", () => {
       render(<Card {...getProps({ border, background })} />)
 
       expect(screen.getByTestId("stCard")).toHaveStyle({
-        borderRadius: mockTheme.emotion.radii.default,
+        borderRadius: mockTheme.emotion.radii.xxl,
       })
     })
 
@@ -159,7 +159,7 @@ describe("Card", () => {
 
       const card = screen.getByTestId("stCard")
       expect(card).not.toHaveStyle({
-        borderRadius: mockTheme.emotion.radii.default,
+        borderRadius: mockTheme.emotion.radii.xxl,
       })
       expect(getComputedStyle(card).padding).toBe("")
       expect(getComputedStyle(card).borderStyle).toBe("")

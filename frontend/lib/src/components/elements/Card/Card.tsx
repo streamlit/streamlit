@@ -35,7 +35,9 @@ import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
-import { WidgetLabelHelpIconInline } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIconInline"
+import TooltipIcon, {
+  getHelpTooltipAriaLabel,
+} from "~lib/components/shared/TooltipIcon/TooltipIcon"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
 import { computeDerivedColors } from "~lib/theme/getColors"
@@ -138,7 +140,7 @@ const Card = ({
           <StyledCardLabelRow>
             {!isNullOrEmptyString(icon) && (
               <StyledCardIcon aria-hidden="true">
-                <DynamicIcon iconValue={icon} size="xl" />
+                <DynamicIcon iconValue={icon} size="lg" />
               </StyledCardIcon>
             )}
             <StyledCardLabel
@@ -159,9 +161,9 @@ const Card = ({
             </StyledCardLabel>
             {!isNullOrEmptyString(help) && (
               <StyledCardHelp>
-                <WidgetLabelHelpIconInline
+                <TooltipIcon
                   content={help}
-                  label={label}
+                  ariaLabel={getHelpTooltipAriaLabel(label)}
                   placement={Placement.TOP_RIGHT}
                 />
               </StyledCardHelp>
@@ -179,7 +181,6 @@ const Card = ({
                   source={caption}
                   allowHTML={false}
                   isLabel
-                  isCaption
                   inheritLineHeight
                 />
               </span>

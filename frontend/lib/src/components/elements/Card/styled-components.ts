@@ -39,14 +39,14 @@ export const StyledCard = styled.div<StyledCardProps>(
       boxSizing: "border-box",
       display: "flex",
       flexDirection: "column",
-      gap: theme.spacing.md,
+      gap: theme.spacing.lg,
       // Fills the layout wrapper, which owns the card's width and height.
       flex: "1 1 auto",
       width: "100%",
       minWidth: 0,
       minHeight: 0,
       ...(hasSurface && {
-        borderRadius: theme.radii.default,
+        borderRadius: theme.radii.xxl,
         // Matches the padding of st.container(border=True).
         padding: `calc(${theme.spacing.lg} - ${theme.sizes.borderWidth})`,
         border: `${theme.sizes.borderWidth} solid ${
@@ -76,16 +76,12 @@ export const StyledCard = styled.div<StyledCardProps>(
   }
 )
 
-/**
- * Title cluster on the left, `actions` on the right. The header is at least a
- * standard widget height, so adding a control doesn't make it taller.
- */
+/** Title cluster on the left, `actions` on the right. */
 export const StyledCardHeader = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "space-between",
   gap: theme.spacing.sm,
-  minHeight: theme.sizes.minElementHeight,
   // The header keeps its height when the card has a fixed height.
   flexShrink: 0,
   minWidth: 0,
@@ -103,7 +99,7 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   alignItems: "center",
   alignContent: "flex-start",
   columnGap: theme.spacing.sm,
-  rowGap: theme.spacing.twoXS,
+  rowGap: theme.spacing.sm,
   flex: "1 1 0",
   minWidth: 0,
 }))
@@ -111,10 +107,7 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
 export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
-  gap: theme.spacing.sm,
-  // A standard widget height, so the label centers on a control in `actions`
-  // and the header is never shorter than one.
-  minHeight: theme.sizes.minElementHeight,
+  gap: theme.spacing.twoXS,
   // Shrinks with the card down to a minimum width, then the extras wrap.
   flex: "0 1 auto",
   minWidth: "min(8rem, 100%)",
@@ -128,9 +121,9 @@ export const StyledCardIcon = styled.span({
 })
 
 export const StyledCardLabel = styled.div(({ theme }) => ({
-  fontSize: theme.fontSizes.xl,
-  fontWeight: theme.fontWeights.semiBold,
-  lineHeight: theme.lineHeights.headings,
+  fontSize: theme.fontSizes.lg,
+  fontWeight: theme.fontWeights.extrabold,
+  lineHeight: theme.lineHeights.none,
   color: theme.colors.bodyText,
   minWidth: 0,
   flex: "0 1 auto",

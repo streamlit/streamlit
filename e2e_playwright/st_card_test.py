@@ -87,13 +87,14 @@ def test_header_variants_in_main_and_sidebar(app: Page):
         offsets = [_label_offset(c) for c in (full, truncated, label_only)]
         assert max(offsets) - min(offsets) < 1, (prefix, offsets)
 
-    # Label: 24px with a 1.2 line height. Caption: 14px with a 1.2 line height.
+    # Label: 20px, extra bold, no extra line height. Caption: 14px with a 1.2 line
+    # height.
     full = _card(app, "header_full_header")
     label = full.get_by_test_id("stCardLabel")
     caption = full.get_by_test_id("stCardCaption").locator("p").first
-    expect(label).to_have_css("font-size", "24px")
+    expect(label).to_have_css("font-size", "20px")
     expect(caption).to_have_css("font-size", "14px")
-    assert abs(_css_px(label, "lineHeight") - 28.8) < 0.1
+    assert abs(_css_px(label, "lineHeight") - 20) < 0.1
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
 
 
