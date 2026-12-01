@@ -538,7 +538,6 @@ describe("metrics helpers", () => {
         ...decodedPageProfile({ arrowBytes: 5_000 }),
         receivedMessages: {
           bytes: 6_000,
-          cachedMessages: 1,
           cachedBytes: 3_000,
         },
       })
@@ -550,7 +549,6 @@ describe("metrics helpers", () => {
     expect(withData.arrowBytes).toBe("5000")
     expect(withData.receivedMessages).toStrictEqual({
       bytes: "6000",
-      cachedMessages: "1",
       cachedBytes: "3000",
     })
     // The field is optional, so a run without data still sends 0.
