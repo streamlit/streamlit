@@ -17,7 +17,7 @@
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
-import { Block as BlockProto } from "@streamlit/protobuf"
+import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
@@ -89,6 +89,37 @@ describe("Popover container", () => {
       )
     }
   )
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the height for size %s from the proto", (size, minHeight) => {
+      render(
+        <Popover {...getProps({ size })}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
+  })
 
   describe("wrap=false", () => {
     mockEllipsizedLabels()

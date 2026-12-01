@@ -18,7 +18,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { vi } from "vitest"
 
-import { MenuButton as MenuButtonProto } from "@streamlit/protobuf"
+import { MenuButton as MenuButtonProto, streamlit } from "@streamlit/protobuf"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import { BaseButtonKind } from "~lib/components/shared/BaseButton/styled-components"
@@ -334,6 +334,29 @@ describe("MenuButton widget", () => {
       expect(screen.getByRole("menu", { name: expectedName })).toBeVisible()
     }
   )
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(<MenuButton {...getProps()} />)
+
+      expect(screen.getByTestId("stMenuButtonButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the height for size %s from the proto", (size, minHeight) => {
+      render(<MenuButton {...getProps({ size })} />)
+
+      expect(screen.getByTestId("stMenuButtonButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
+  })
 
   describe("wrap=false", () => {
     mockEllipsizedLabels()

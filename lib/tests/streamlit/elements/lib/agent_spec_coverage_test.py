@@ -151,6 +151,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     },
     "link_button": {"size": _PRESENTATION},
     "markdown": {"anchors": _BROWSER_AFFORDANCE},
+    "menu_button": {"size": _PRESENTATION},
     "multiselect": {"select_all": _BROWSER_AFFORDANCE},
     "number_input": {"value": _STARTING_VALUE},
     "pagination": {"max_visible_pages": _PRESENTATION},
@@ -159,6 +160,7 @@ _OMITTED: dict[str, dict[str, str]] = {
         "config": _PRESENTATION,
         "theme": _PRESENTATION,
     },
+    "popover": {"size": _PRESENTATION},
     "pydeck_chart": {"pydeck_obj": _CONTENT},
     "pyplot": {
         "fig": _CONTENT,

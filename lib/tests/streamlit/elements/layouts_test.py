@@ -34,12 +34,14 @@ from streamlit.errors import (
     StreamlitValueOutOfRangeError,
 )
 from streamlit.proto.Block_pb2 import Block as BlockProto
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.GapSize_pb2 import GapSize
 from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
 from streamlit.runtime.state import get_session_state
 from streamlit.runtime.state.session_state import get_script_run_ctx
+from streamlit.testing.v1 import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -1217,6 +1219,63 @@ class PopoverContainerTest(DeltaGeneratorTestCase):
             pass
         with pytest.raises(StreamlitDuplicateElementId):
             with st.popover("same label", on_change="rerun", wrap=False):
+                pass
+
+    def test_popover_default_size_is_unspecified_in_proto(self):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+        with st.popover("label"):
+            pass
+
+        popover = self.get_delta_from_queue().add_block.popover
+        assert popover.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+            ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+            ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+            ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+        ]
+    )
+    def test_popover_size_is_forwarded_to_proto(self, size: str, proto_value: int):
+        """Each public size maps to its own proto value, including "large"."""
+        with st.popover("label", size=size):
+            pass
+
+        popover = self.get_delta_from_queue().add_block.popover
+        assert popover.size == proto_value
+
+    def test_popover_invalid_size_error_lists_all_options(self):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.popover("label", size="huge")  # type: ignore[arg-type]
+
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    def test_popover_invalid_size_does_not_register_element_id(self):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed stateful popover after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            st.popover("retry label", on_change="rerun", size=[])  # type: ignore[arg-type]
+        with st.popover("retry label", on_change="rerun"):
+            pass
+
+    def test_popover_size_excluded_from_id(self):
+        """size is presentation-only and must not change the popover element id.
+
+        Two otherwise-identical stateful popovers that differ only in size collide
+        on the same auto-generated id, so a size change preserves the open state.
+        """
+        with st.popover("same label", on_change="rerun"):
+            pass
+        with pytest.raises(StreamlitDuplicateElementId):
+            with st.popover("same label", on_change="rerun", size="small"):
                 pass
 
     def test_use_container_width_true(self):
@@ -3312,3 +3371,21 @@ class CellTest(DeltaGeneratorTestCase):
         grid = st.grid()
         with pytest.raises(StreamlitValueOutOfRangeError):
             grid.cell(row_span=2**32)
+
+
+def test_popover_size_is_available_on_apptest_block() -> None:
+    """AppTest exposes the size of a popover on the block proto."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.popover("Popover", size="small"):
+            st.write("content")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    popover_block = at.main.children[0]
+    assert (
+        popover_block.proto.popover.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+    )

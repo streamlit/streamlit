@@ -23,6 +23,7 @@ from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import (
     EXPANDABLE_TYPE_TO_PROTO_MAPPING,
+    ButtonLikeSize,
     ExpandableType,
     Gap,
     Height,
@@ -31,6 +32,7 @@ from streamlit.elements.lib.layout_utils import (
     Width,
     WidthWithoutContent,
     get_align,
+    get_button_like_size_proto,
     get_gap_config,
     get_height_config,
     get_justify,
@@ -2362,6 +2364,7 @@ class LayoutsMixin:
         use_container_width: bool | None = None,
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         key: Key | None = None,
         on_change: Literal["ignore", "rerun"] | WidgetCallback = "ignore",
         args: WidgetArgs | None = None,
@@ -2506,6 +2509,23 @@ class LayoutsMixin:
             ``help`` is set, hovering reveals the full label. The icon and
             chevron remain visible.
 
+        size : "xsmall", "small", "medium", "large", or None
+            The minimum height of the popover button. This can be one of the following:
+
+            - ``None`` (default): The popover button uses the standard height, which
+              looks the same as ``"large"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the popover button
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` smaller sizes make the popover button narrower. Use
+            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
+            touch screens need larger targets.
+
         key : str, int, or None
             An optional string or integer to use as the unique key for
             the widget. If this is ``None`` (default), a key will be
@@ -2647,6 +2667,8 @@ class LayoutsMixin:
                 "type", ["'primary'", "'secondary'", "'tertiary'"]
             )
 
+        size_proto = get_button_like_size_proto(size)
+
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -2673,6 +2695,7 @@ class LayoutsMixin:
 
             ctx = get_script_run_ctx()
 
+            # `size` stays out of the ID so the open state survives a size change.
             element_id = compute_and_register_element_id(
                 "popover",
                 user_key=key,
@@ -2715,6 +2738,7 @@ class LayoutsMixin:
         popover_proto.disabled = disabled
         popover_proto.type = type
         popover_proto.open = current_open
+        popover_proto.size = size_proto
         if wrap is not None:
             popover_proto.wrap = wrap
         if help:

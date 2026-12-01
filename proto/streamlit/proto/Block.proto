@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/GapSize.proto";
 import "streamlit/proto/HeightConfig.proto";
 import "streamlit/proto/WidthConfig.proto";
@@ -222,6 +223,9 @@ message Block {
     // If false, the trigger label ellipsizes on one line instead of wrapping.
     // Absent means the frontend decides the optimal wrapping behavior based on the layout.
     optional bool wrap = 9;
+    // Public `size` preset (minimum height and padding). UNSPECIFIED means `size`
+    // was not set and renders as large.
+    streamlit.ButtonLikeSize size = 10;
 
     reserved 2;
   }
