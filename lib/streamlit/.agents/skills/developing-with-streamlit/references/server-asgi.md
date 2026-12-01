@@ -90,6 +90,8 @@ if __name__ == "__main__":
     app.run(config={"server.port": 8502, "server.address": "0.0.0.0"})
 ```
 
+Like `streamlit run`, `App.run()` and ASGI servers also read `config.toml` and `STREAMLIT_*` environment variables; `config` values override both.
+
 This pairs well with inline script dependencies when launched with `uv run app.py`:
 the wrapper can declare `streamlit` and any launcher-only dependencies in a PEP 723
 `script` metadata block at the top of the file.
