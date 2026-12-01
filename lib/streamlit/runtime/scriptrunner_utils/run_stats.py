@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Final
 
 from streamlit.logger import get_logger
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import ThreadCacheStats
-from streamlit.runtime.scriptrunner_utils.query_run_stats import ThreadQueryStats
+from streamlit.runtime.scriptrunner_utils.query_run_stats import QueryTotals
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -87,7 +87,7 @@ class ThreadRunStats:
         # clock read failed, which leaves the run's CPU fields unset.
         self.command_cpu_time: float | None = 0.0
         self.cache = ThreadCacheStats()
-        self.query = ThreadQueryStats()
+        self.query = QueryTotals()
         # Total size in bytes of the Arrow payloads this thread serialized.
         self.arrow_bytes = 0
 
