@@ -111,7 +111,7 @@ const StyledBaseLinkButton = styled.a<RequiredBaseLinkButtonProps>(
         textDecoration: "none",
       },
       ...getSizeStyle(size, theme),
-      ...getControlSizeStyle(controlSize, theme),
+      ...getControlSizeStyle(controlSize, theme, containerWidth),
     }
   }
 )

@@ -159,6 +159,37 @@ describe("Button element", () => {
       }
     )
 
+    it.each(["xsmall", "small"] as const)(
+      "renders %s as a block-level box so it has no line box around it",
+      controlSize => {
+        render(<BaseButton {...getProps({ controlSize })}>Hello</BaseButton>)
+
+        const button = screen.getByRole("button")
+        expect(button).toHaveStyle("display: flex")
+        expect(button).toHaveStyle("width: fit-content")
+      }
+    )
+
+    it("keeps the full container width for xsmall", () => {
+      render(
+        <BaseButton
+          {...getProps({ controlSize: "xsmall", containerWidth: true })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("width: 100%")
+    })
+
+    it("keeps the inline-flex display for medium and large", () => {
+      render(
+        <BaseButton {...getProps({ controlSize: "medium" })}>Hello</BaseButton>
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("display: inline-flex")
+    })
+
     it("uses compact vertical padding for medium", () => {
       const { spacing } = lightTheme.emotion
       render(

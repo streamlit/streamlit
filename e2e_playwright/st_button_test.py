@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-TOTAL_BUTTONS = 47
+TOTAL_BUTTONS = 50
 
 WRAP_LABEL = "Regenerate the complete quarterly report now"
 
@@ -451,3 +451,14 @@ def test_button_sizes(themed_app: Page, assert_snapshot: ImageCompareFunction):
     sizes = get_element_by_key(themed_app, "button_sizes")
     expect(sizes.get_by_test_id("stButton")).to_have_count(4)
     assert_snapshot(sizes, name="st_button-sizes")
+
+
+def test_compact_buttons_fill_their_element_container(app: Page):
+    """The element container is as tall as the button, so rows stay aligned."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        container = get_element_by_key(app, key)
+        container_box = container.bounding_box()
+        button_box = container.get_by_role("button").bounding_box()
+        assert container_box is not None
+        assert button_box is not None
+        assert container_box["height"] == pytest.approx(button_box["height"], abs=0.5)

@@ -235,3 +235,10 @@ SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
 with st.container(horizontal=True, key="button_sizes"):
     for size in SIZES:
         st.button(size, size=size, key=f"button_size_{size}")
+
+# Compact buttons with and without an icon or help text share one centered row,
+# so any difference in their wrapper heights shows up as misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.button("plain", size="xsmall", key="compact_plain")
+    st.button("icon", icon=":material/refresh:", size="xsmall", key="compact_icon")
+    st.button("help", help="Help text", size="xsmall", key="compact_help")

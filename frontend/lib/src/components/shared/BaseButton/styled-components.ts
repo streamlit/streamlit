@@ -118,26 +118,28 @@ function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
  * for a public button size. "large" and an unset size return no overrides, so
  * the default look is unchanged. Kind-specific padding, such as tertiary's zero
  * padding, still overrides these values.
+ *
+ * "xsmall" and "small" are shorter than the parent's line box, so they render
+ * as a block-level flex box instead of inline-flex. Otherwise the line box
+ * would make the wrapper taller than the button and misalign buttons in rows.
  */
 export function getControlSizeStyle(
   controlSize: ButtonControlSize | undefined,
-  theme: EmotionTheme
+  theme: EmotionTheme,
+  containerWidth: boolean
 ): CSSObject {
+  const compactStyle: CSSObject = {
+    display: "flex",
+    width: containerWidth ? "100%" : "fit-content",
+    paddingBlock: theme.spacing.none,
+    paddingInline: theme.spacing.sm,
+    lineHeight: theme.lineHeights.tight,
+  }
   switch (controlSize) {
     case "xsmall":
-      return {
-        minHeight: theme.sizes.buttonHeightXSmall,
-        paddingBlock: theme.spacing.none,
-        paddingInline: theme.spacing.sm,
-        lineHeight: theme.lineHeights.tight,
-      }
+      return { ...compactStyle, minHeight: theme.sizes.buttonHeightXSmall }
     case "small":
-      return {
-        minHeight: theme.sizes.buttonHeightSmall,
-        paddingBlock: theme.spacing.none,
-        paddingInline: theme.spacing.sm,
-        lineHeight: theme.lineHeights.tight,
-      }
+      return { ...compactStyle, minHeight: theme.sizes.buttonHeightSmall }
     case "medium":
       return {
         minHeight: theme.sizes.buttonHeightMedium,
@@ -178,7 +180,7 @@ const StyledBaseButton = styled.button<RequiredBaseButtonProps>(
         boxShadow: theme.shadows.focusRing,
       },
       ...getSizeStyle(size, theme),
-      ...getControlSizeStyle(controlSize, theme),
+      ...getControlSizeStyle(controlSize, theme, containerWidth),
     }
   }
 )
