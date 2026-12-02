@@ -290,6 +290,28 @@ class PyplotTest(DeltaGeneratorTestCase):
         assert savefig_kwargs["bbox_inches"] == "tight"
         assert savefig_kwargs["format"] == "png"
 
+    @parameterized.expand([("eps", "eps"), ("ps", "ps")])
+    @patch("streamlit.elements.pyplot.show_deprecation_warning")
+    def test_st_pyplot_rejects_postscript_format(
+        self, _, fmt: str, show_warning_mock: Mock
+    ):
+        """PostScript output from the deprecated ``format`` kwarg is rejected.
+
+        Pillow would hand the PostScript to Ghostscript to render it, so
+        Streamlit must raise before that happens.
+        """
+        fig, ax = plt.subplots()
+        ax.plot([1, 2, 3], [1, 2, 3])
+
+        with (
+            patch("PIL.EpsImagePlugin.Ghostscript") as ghostscript,
+            pytest.raises(StreamlitAPIException, match="EPS images are not supported"),
+        ):
+            st.pyplot(fig, format=fmt)
+
+        show_warning_mock.assert_called_once()
+        ghostscript.assert_not_called()
+
     @parameterized.expand([("lowercase", "svg"), ("uppercase", "SVG")])
     @patch("streamlit.elements.pyplot.show_deprecation_warning")
     def test_st_pyplot_svg_format(self, _, fmt: str, show_warning_mock: Mock):
