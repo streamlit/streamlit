@@ -75,6 +75,18 @@ describe("visibleRowsFromRegion", () => {
       visibleRowsFromRegion({ x: 0, y: 8, width: 2, height: 10 }, 10)
     ).toEqual({ startRow: 8, rowCount: 2 })
   })
+
+  it("prints no rows for an empty frame, even with a viewport", () => {
+    expect(
+      visibleRowsFromRegion({ x: 0, y: 0, width: 4, height: 5 }, 0)
+    ).toEqual({ startRow: 0, rowCount: 0 })
+  })
+
+  it("falls back to the first rows when the viewport has no height", () => {
+    expect(
+      visibleRowsFromRegion({ x: 0, y: 3, width: 4, height: 0 }, 5)
+    ).toEqual({ startRow: 0, rowCount: 5 })
+  })
 })
 
 describe("fillDataFramePrintSlot", () => {
@@ -130,6 +142,24 @@ describe("fillDataFramePrintSlot", () => {
 
     expect(slot.querySelector("th")?.textContent).toBe("")
   })
+
+  it.each([
+    { title: "Q1", group: "Revenue", expected: "Revenue / Q1" },
+    { title: "", group: "Revenue", expected: "Revenue" },
+    { title: "Q1", group: "  ", expected: "Q1" },
+  ])(
+    "prints header '$expected' for title '$title' in group '$group'",
+    ({ title, group, expected }) => {
+      fillDataFramePrintSlot(
+        slot,
+        [column(title, { group })],
+        () => textCell("1"),
+        { startRow: 0, rowCount: 1 }
+      )
+
+      expect(slot.querySelector("th")?.textContent).toBe(expected)
+    }
+  )
 
   it("prints the URL for a link cell that shows a Material icon", () => {
     fillDataFramePrintSlot(
@@ -297,6 +327,74 @@ describe("fillDataFramePrintSlot", () => {
     ).toEqual(["Small", "Alpha, b"])
   })
 
+  it("prints the display text of chart, JSON, progress, and list cells", () => {
+    const cells: GridCell[] = [
+      {
+        kind: GridCellKind.Custom,
+        allowOverlay: false,
+        copyData: "",
+        data: {
+          kind: "sparkline-cell",
+          values: [1, 2.5],
+          displayValues: ["1", "2.5"],
+        },
+      },
+      {
+        kind: GridCellKind.Custom,
+        allowOverlay: false,
+        copyData: "",
+        data: { kind: "json-cell", value: { a: 1 }, displayValue: '{"a":1}' },
+      },
+      {
+        kind: GridCellKind.Custom,
+        allowOverlay: false,
+        copyData: "0.42",
+        data: { kind: "range-cell", value: 0.42, label: "42%" },
+      },
+      {
+        kind: GridCellKind.Custom,
+        allowOverlay: false,
+        copyData: "",
+        data: {
+          kind: "multi-select-cell",
+          values: ["x", "y"],
+          options: undefined,
+        },
+      },
+    ]
+
+    fillDataFramePrintSlot(
+      slot,
+      [
+        column("Trend", { kind: "line_chart" }),
+        column("Payload", { kind: "json" }),
+        column("Done", { kind: "progress" }),
+        column("Items", { kind: "list" }),
+      ],
+      ([col]) => cells[col],
+      { startRow: 0, rowCount: 1 }
+    )
+
+    expect(
+      [...slot.querySelectorAll("td")].map(cell => cell.textContent)
+    ).toEqual(["1, 2.5", '{"a":1}', "42%", "x, y"])
+  })
+
+  it("prints the raw value of a cell without display text", () => {
+    fillDataFramePrintSlot(
+      slot,
+      [column("Notes")],
+      () => ({
+        kind: GridCellKind.Markdown,
+        data: "**bold**",
+        allowOverlay: false,
+      }),
+      { startRow: 0, rowCount: 1 }
+    )
+
+    expect(slot.querySelector("td")?.textContent).toBe("**bold**")
+  })
+
   it("falls back to copyData for custom cells without display text", () => {
     fillDataFramePrintSlot(
       slot,
@@ -372,6 +470,10 @@ describe("fillDataFramePrintSlot", () => {
 })
 
 describe("isHiddenFromPrint", () => {
+  afterEach(() => {
+    document.body.replaceChildren()
+  })
+
   it("hides a dataframe inside a closed tab", () => {
     const host = document.createElement("div")
     host.setAttribute("data-st-inactive", "")
@@ -380,7 +482,6 @@ describe("isHiddenFromPrint", () => {
     document.body.append(host)
 
     expect(isHiddenFromPrint(frame)).toBe(true)
-    host.remove()
   })
 
   it("hides a dataframe inside a collapsed expander", () => {
@@ -390,6 +491,33 @@ describe("isHiddenFromPrint", () => {
     document.body.append(details)
 
     expect(isHiddenFromPrint(frame)).toBe(true)
-    details.remove()
+  })
+
+  it.each([
+    { isVisible: false, description: "hides", expected: true },
+    { isVisible: true, description: "does not hide", expected: false },
+  ])(
+    "$description a dataframe when checkVisibility() returns $isVisible",
+    ({ isVisible, expected }) => {
+      const frame = document.createElement("div")
+      const checkVisibility = vi.fn(() => isVisible)
+      Object.defineProperty(frame, "checkVisibility", {
+        value: checkVisibility,
+      })
+      document.body.append(frame)
+
+      expect(isHiddenFromPrint(frame)).toBe(expected)
+      expect(checkVisibility).toHaveBeenCalledWith({
+        visibilityProperty: true,
+      })
+    }
+  )
+
+  it("does not hide a dataframe when the browser cannot check visibility", () => {
+    const frame = document.createElement("div")
+    Object.defineProperty(frame, "checkVisibility", { value: undefined })
+    document.body.append(frame)
+
+    expect(isHiddenFromPrint(frame)).toBe(false)
   })
 })
