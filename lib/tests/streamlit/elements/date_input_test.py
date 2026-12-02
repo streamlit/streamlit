@@ -15,6 +15,7 @@
 """date_input unit test."""
 
 import json
+import re
 from datetime import date, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -1295,35 +1296,35 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert c.availability_mode == DateInputProto.AvailabilityMode.BLOCK
         assert list(c.filter_weekdays) == [6, 7]
 
-    def test_range_unavailable_start_raises(self) -> None:
-        """An unavailable range start raises, and the message names ``disabled_dates``."""
+    @parameterized.expand(
+        [
+            (
+                (date(2026, 8, 22), date(2026, 8, 28)),  # Sat-Fri
+                date(2026, 8, 22),
+            ),
+            (
+                (date(2026, 8, 24), date(2026, 8, 29)),  # Mon-Sat
+                date(2026, 8, 29),
+            ),
+        ]
+    )
+    def test_range_unavailable_endpoint_raises(
+        self,
+        value: tuple[date, date],
+        expected_endpoint: date,
+    ) -> None:
+        """Unavailable range endpoints raise and name the blocked date."""
         with pytest.raises(
             StreamlitAPIException,
             match=(
-                r"The range `value` endpoint .* is not selectable because of "
-                r"`disabled_dates`\. "
+                rf"The range `value` endpoint {re.escape(str(expected_endpoint))} "
+                r"is not selectable because of `disabled_dates`\. "
                 r"Pass a range whose start and end are both selectable\."
             ),
         ):
             st.date_input(
                 "period",
-                value=(date(2026, 8, 22), date(2026, 8, 28)),  # Sat-Fri
-                disabled_dates=["saturday", "sunday"],
-            )
-
-    def test_range_unavailable_end_raises(self) -> None:
-        """An unavailable range end raises with a range-aware remedy."""
-        with pytest.raises(
-            StreamlitAPIException,
-            match=(
-                r"The range `value` endpoint .* is not selectable because of "
-                r"`disabled_dates`\. "
-                r"Pass a range whose start and end are both selectable\."
-            ),
-        ):
-            st.date_input(
-                "period",
-                value=(date(2026, 8, 24), date(2026, 8, 29)),  # Mon-Sat
+                value=value,
                 disabled_dates=["saturday", "sunday"],
             )
 
@@ -1624,12 +1625,17 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 11))
 
     def test_keyed_range_keeps_selectable_list_session_state(self) -> None:
-        """List-valued Session State ranges stay when endpoints remain selectable."""
+        """List-valued Session State ranges stay when endpoints remain selectable.
+
+        Explicit bounds exercise the list-valued branch in ``_validate_date_value``.
+        """
         st.session_state.period = [date(2024, 3, 12), date(2024, 3, 13)]
         result = st.date_input(
             "period",
             key="period",
             value=(date(2024, 3, 8), date(2024, 3, 11)),
+            min_value=date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
             disabled_dates=["saturday", "sunday"],
         )
         assert result == [date(2024, 3, 12), date(2024, 3, 13)]
@@ -1717,7 +1723,7 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert c.is_range is True
 
     def test_range_serde_unavailable_endpoint_reverts_to_default(self) -> None:
-        """Serde returns the default range for a wire value with an unavailable endpoint."""
+        """Serde rejects unavailable endpoints and preserves other selectable ranges."""
         values = _DateInputValues(
             value=(date(2024, 3, 8), date(2024, 3, 11)),
             is_range=True,
@@ -1733,9 +1739,10 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
             date(2024, 3, 8),
             date(2024, 3, 11),
         )
-        assert serde.deserialize(["2024-03-08", "2024-03-11"]) == (
-            date(2024, 3, 8),
-            date(2024, 3, 11),
+        # Tuesday-Wednesday is selectable and distinct from the default.
+        assert serde.deserialize(["2024-03-12", "2024-03-13"]) == (
+            date(2024, 3, 12),
+            date(2024, 3, 13),
         )
 
     def test_today_empty_allowlist_resolves_to_empty_range_when_range_mode(

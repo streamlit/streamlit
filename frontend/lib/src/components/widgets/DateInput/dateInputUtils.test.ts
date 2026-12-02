@@ -635,6 +635,33 @@ describe("quick-select availability snapping", () => {
     ).toBeNull()
   })
 
+  it("clamps the preset end to maxDate when it overshoots", () => {
+    const tightMax = new CalendarDate(2024, 3, 14)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 14),
+    })
+  })
+
+  it("drops a preset whose start is after maxDate", () => {
+    const tightMax = new CalendarDate(2024, 3, 1)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toBeNull()
+  })
+
   it("filterQuickSelectPresets keeps labels and hides empty results", () => {
     const presets = [
       {
