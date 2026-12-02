@@ -1054,16 +1054,22 @@ def _validate_date_value(
         and isinstance(current_value, tuple)
         and len(current_value) > 0
     ):
-        # For range mode, check if any date in the tuple is outside bounds.
-        # Cast to tuple[date, ...] to satisfy the type checker after the length check.
-        non_empty_value = cast("tuple[date, ...]", current_value)
-        start_date = non_empty_value[0]
-        end_date = non_empty_value[-1] if len(non_empty_value) > 1 else start_date
-        if (
-            _to_date(start_date) < parsed_values.min
-            or _to_date(end_date) > parsed_values.max
-        ):
+        # Non-date endpoints (e.g. ISO strings) can't be compared to min/max;
+        # reset before bound checks so we never raise TypeError. ``datetime`` /
+        # Timestamp are date subclasses and still go through ``_to_date``.
+        if not all(isinstance(d, date) for d in current_value):
             value_needs_reset = True
+        else:
+            # For range mode, check if any date in the tuple is outside bounds.
+            # Cast to tuple[date, ...] to satisfy the type checker after the length check.
+            non_empty_value = cast("tuple[date, ...]", current_value)
+            start_date = non_empty_value[0]
+            end_date = non_empty_value[-1] if len(non_empty_value) > 1 else start_date
+            if (
+                _to_date(start_date) < parsed_values.min
+                or _to_date(end_date) > parsed_values.max
+            ):
+                value_needs_reset = True
     elif not parsed_values.is_range and isinstance(current_value, date):
         # For single date mode. Use _to_date to handle datetime values from session_state.
         if (

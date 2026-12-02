@@ -1662,12 +1662,18 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 12))
 
     def test_keyed_range_resets_non_date_string_endpoints(self) -> None:
-        """ISO-string Session State endpoints reset instead of crashing."""
+        """ISO-string Session State endpoints reset instead of crashing.
+
+        Explicit min/max matter: bounds validation runs before availability and
+        must not compare strings to ``date`` bounds.
+        """
         st.session_state.period = ("2024-03-08", "2024-03-11")
         result = st.date_input(
             "period",
             key="period",
             value=(date(2024, 3, 8), date(2024, 3, 11)),
+            min_value=date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
             disabled_dates=["saturday", "sunday"],
         )
         assert result == (date(2024, 3, 8), date(2024, 3, 11))
