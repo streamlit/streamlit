@@ -301,10 +301,18 @@ class DateInputTest(DeltaGeneratorTestCase):
     @parameterized.expand(["min_value", "max_value"])
     def test_today_bound_resolves_to_current_date(self, bound_param: str) -> None:
         """Test that a ``"today"`` min/max bound is set to the current date."""
-        st.date_input("the label", **{bound_param: "today"})
+        frozen_now = datetime(2026, 6, 11, 12, 0, 0)
+
+        class _FrozenDatetime(datetime):
+            @classmethod
+            def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+                return frozen_now
+
+        with patch("streamlit.elements.widgets.time_widgets.datetime", _FrozenDatetime):
+            st.date_input("the label", **{bound_param: "today"})
 
         c = self.get_delta_from_queue().new_element.date_input
-        today = date.today().strftime("%Y-%m-%d")
+        today = frozen_now.strftime("%Y-%m-%d")
         assert getattr(c, bound_param.removesuffix("_value")) == today
         assert c.default == [today]
 

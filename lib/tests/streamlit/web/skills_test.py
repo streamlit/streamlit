@@ -2108,7 +2108,10 @@ class TestInstallSkillSymlinkEdgeCases:
             )
 
         assert success
-        assert ".agents/skills/developing-with-streamlit" in result.installed
+        assert (
+            str(Path(".agents", "skills", "developing-with-streamlit"))
+            in result.installed
+        )
         assert not result.up_to_date
         assert (
             target.resolve()
