@@ -1623,6 +1623,18 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert result == (date(2024, 3, 8), date(2024, 3, 11))
         assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 11))
 
+    def test_keyed_range_keeps_selectable_list_session_state(self) -> None:
+        """List-valued Session State ranges stay when endpoints remain selectable."""
+        st.session_state.period = [date(2024, 3, 12), date(2024, 3, 13)]
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            disabled_dates=["saturday", "sunday"],
+        )
+        assert result == [date(2024, 3, 12), date(2024, 3, 13)]
+        assert st.session_state.period == [date(2024, 3, 12), date(2024, 3, 13)]
+
     def test_keyed_range_keeps_datetime_endpoints_on_exact_allowlist(self) -> None:
         """Datetime Session State endpoints still match exact enabled_dates."""
         st.session_state.period = (

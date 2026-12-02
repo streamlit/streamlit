@@ -1014,6 +1014,11 @@ def _to_date(v: date) -> date:
     return v.date() if isinstance(v, datetime) else v
 
 
+def _is_date_range_session_value(value: object) -> bool:
+    """True for list/tuple range values from Session State (not strings)."""
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+
+
 def _validate_date_value(
     current_value: DateWidgetReturn,
     parsed_values: _DateInputValues,
@@ -1048,23 +1053,23 @@ def _validate_date_value(
     if current_value is None or not has_explicit_bounds:
         return current_value, value_needs_reset
 
-    # For range inputs, current_value is a tuple; for single inputs, it's a date
+    # Range Session State may be a list or tuple; single inputs are a date.
     if (
         parsed_values.is_range
-        and isinstance(current_value, tuple)
-        and len(current_value) > 0
+        and _is_date_range_session_value(current_value)
+        and len(cast("Sequence[object]", current_value)) > 0
     ):
+        range_value = cast("Sequence[object]", current_value)
         # Non-date endpoints (e.g. ISO strings) can't be compared to min/max;
         # reset before bound checks so we never raise TypeError. ``datetime`` /
         # Timestamp are date subclasses and still go through ``_to_date``.
-        if not all(isinstance(d, date) for d in current_value):
+        if not all(isinstance(d, date) for d in range_value):
             value_needs_reset = True
         else:
-            # For range mode, check if any date in the tuple is outside bounds.
-            # Cast to tuple[date, ...] to satisfy the type checker after the length check.
-            non_empty_value = cast("tuple[date, ...]", current_value)
-            start_date = non_empty_value[0]
-            end_date = non_empty_value[-1] if len(non_empty_value) > 1 else start_date
+            # For range mode, check if any date in the range is outside bounds.
+            date_endpoints = cast("Sequence[date]", range_value)
+            start_date = date_endpoints[0]
+            end_date = date_endpoints[-1] if len(date_endpoints) > 1 else start_date
             if (
                 _to_date(start_date) < parsed_values.min
                 or _to_date(end_date) > parsed_values.max
@@ -1109,16 +1114,17 @@ def _validate_date_availability(
         return current_value, False
 
     dates_to_check: tuple[date, ...]
-    if parsed_values.is_range and isinstance(current_value, tuple):
-        if len(current_value) == 0:
+    if parsed_values.is_range and _is_date_range_session_value(current_value):
+        range_value = cast("Sequence[object]", current_value)
+        if len(range_value) == 0:
             return current_value, False
         # Non-date endpoints (e.g. ISO strings) can't be checked; reset like
         # the single-date type-mismatch branch. ``datetime`` / Timestamp are
         # subclasses of ``date``, so they pass this guard and still need
         # ``_to_date`` for exact_dates membership.
-        if not all(isinstance(d, date) for d in current_value):
+        if not all(isinstance(d, date) for d in range_value):
             return _default_date_widget_return(parsed_values), True
-        dates_to_check = tuple(_to_date(d) for d in current_value)
+        dates_to_check = tuple(_to_date(cast("date", d)) for d in range_value)
     elif not parsed_values.is_range and isinstance(current_value, date):
         dates_to_check = (_to_date(current_value),)
     else:
