@@ -2164,9 +2164,10 @@ def test_convert_anything_to_arrow_bytes_lazyframe_fallback_no_recollect() -> No
     """A failing LazyFrame ``to_arrow`` path converts the already collected rows
     without collecting or captioning the LazyFrame again.
     """
+    max_rows = 5
     lazy = _FakePolarsLazyFrame(n=8)
     collected = _FakePolarsDataFrame(
-        pd.DataFrame({"a": list(range(6))}), fail_arrow=True
+        pd.DataFrame({"a": list(range(max_rows + 1))}), fail_arrow=True
     )
     with (
         patch.object(dataframe_util, "is_polars_lazyframe", lambda o: o is lazy),
@@ -2180,10 +2181,11 @@ def test_convert_anything_to_arrow_bytes_lazyframe_fallback_no_recollect() -> No
         patch.object(dataframe_util, "_show_data_information") as mock_info,
     ):
         result = dataframe_util.convert_anything_to_arrow_bytes(
-            lazy, max_unevaluated_rows=5
+            lazy, max_unevaluated_rows=max_rows
         )
     table = pa.RecordBatchStreamReader(result).read_all()
     assert table.column("a").to_pylist() == [0, 1, 2, 3, 4]
-    mock_limit.assert_called_once_with(6)
+    # One extra row is fetched to detect truncation.
+    mock_limit.assert_called_once_with(max_rows + 1)
     mock_collect.assert_called_once()
     mock_info.assert_called_once()

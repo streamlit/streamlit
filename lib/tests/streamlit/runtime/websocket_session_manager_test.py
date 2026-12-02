@@ -439,6 +439,7 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         original_session_info = self.session_mgr._active_session_info_by_id[session_id]
         original_session = original_session_info.session
 
+        # Pre-check allows the handoff; the re-check under the lock sees the logout.
         with patch.object(
             self.session_mgr, "_session_resume_forbidden", side_effect=[False, True]
         ):

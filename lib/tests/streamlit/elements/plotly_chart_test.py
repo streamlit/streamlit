@@ -882,7 +882,9 @@ def test_plotly_data_without_a_readable_spec_is_none(spec_json: str) -> None:
     ids=["template_without_layout", "non_dict_template"],
 )
 def test_plotly_data_drops_template_without_layout_content(template: object) -> None:
-    """A template without layout content is dropped entirely and named once."""
+    """``_plotly_data`` drops a template without layout content and lists
+    ``layout.template`` once in ``spec_omitted``.
+    """
     spec = json.dumps({"data": [], "layout": {"title": "T", "template": template}})
 
     data = _plotly_data(spec)

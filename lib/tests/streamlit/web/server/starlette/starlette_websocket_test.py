@@ -871,6 +871,7 @@ class TestWebsocketHandlerMessageLoop:
         self, mock_client: MagicMock, mock_runtime: MagicMock
     ) -> None:
         """Test that a text frame closes the socket and still cleans up the session."""
+        # Starlette's receive_bytes() raises RuntimeError for text frames.
         mock_websocket = _make_message_loop_websocket([RuntimeError("text frame")])
 
         handler = create_websocket_handler(mock_runtime)

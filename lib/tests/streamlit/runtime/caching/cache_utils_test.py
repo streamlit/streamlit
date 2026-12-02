@@ -360,7 +360,9 @@ class _StubCache(Cache[Any]):
 
 @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER", return_value=100.0)
 def test_base_cache_reports_present_entries_as_fresh(_timer: MagicMock) -> None:
-    """A cache without a freshness override never reports an entry as stale."""
+    """A cache that doesn't override ``_is_stale`` reports even an old entry as
+    fresh, regardless of ``fresh_ttl_seconds``.
+    """
     read = _StubCache(fresh_ttl_seconds=1).read_result_and_freshness("vk")
 
     assert read.result.value == "vk"
@@ -395,9 +397,7 @@ def test_complete_async_compute_ignores_superseded_future() -> None:
     assert not current.done()
 
 
-def test_unpicklable_unevaluated_data_object_raises_unevaluated_dataframe_error() -> (
-    None
-):
+def test_unpicklable_unevaluated_data_raises_unevaluated_dataframe_error() -> None:
     """An unpicklable unevaluated data object gets a dedicated error message."""
 
     @st.cache_data
@@ -414,7 +414,9 @@ def test_unpicklable_unevaluated_data_object_raises_unevaluated_dataframe_error(
 def test_async_owner_returns_result_stored_before_its_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An async owner serves a result stored after its first read instead of recomputing."""
+    """An async caller that wins the compute claim returns a result another
+    caller stored between its cache miss and its claim, instead of recomputing.
+    """
     calls: list[int] = []
     original_claim = cache_utils.Cache.claim_async_compute
 

@@ -1962,12 +1962,13 @@ def test_app_static_files_served_only_when_static_serving_enabled(
         client = TestClient(create_starlette_app(runtime))
         response = client.get("/app/static/data.txt")
 
+    assert response.status_code == 200
     if static_serving_enabled:
-        assert response.status_code == 200
         assert response.text == "app static payload"
         assert response.headers["Access-Control-Allow-Origin"] == "*"
     else:
-        assert response.status_code == 200
+        # With static serving off, /app/static/... falls through to the
+        # frontend's SPA fallback, which serves index.html.
         assert response.text == "<html>frontend</html>"
 
 
