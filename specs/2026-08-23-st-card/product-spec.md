@@ -194,8 +194,8 @@ top-aligned with the label. It must work in a card about `12.5rem` wide (200 pix
 the default font size), the default minimum column width of `st.grid`.
 
 - **Label:** one line, ending in an ellipsis. The icon and help icon stay visible. The
-  label is the card's accessible name. It is 20px, bold, with a line height of 1, as in
-  the Figma design. It is not a heading, so it has no anchor and is not part of the
+  label is the card's accessible name. It is 20px with font-weight 700 (the `extrabold`
+  theme token) and a line height of 1, as in the Figma design. It is not a heading, so it has no anchor and is not part of the
   page's heading outline.
 - **Caption:** up to two lines, then an ellipsis. It is 14px with a 1.2 line height, in
   the full text color rather than the muted `st.caption` style, as in the Figma design.

@@ -106,6 +106,7 @@ export const StyledCardIcon = styled.span({
   flexShrink: 0,
 })
 
+/** Card title from the card design: 20px and weight 700, not the 14px label size. */
 export const StyledCardLabel = styled.div(({ theme }) => ({
   fontSize: theme.fontSizes.lg,
   fontWeight: theme.fontWeights.extrabold,

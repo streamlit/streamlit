@@ -69,6 +69,7 @@ export interface CardProps {
   hasContentWidth: boolean
   /** Whether the card has an integer width. */
   hasFixedWidth: boolean
+  /** Whether this card is retained from a stale script run. */
   isStale: boolean
   /** Rendered `header_extras` slot, or null when it is empty. */
   headerExtras: ReactNode
@@ -86,10 +87,9 @@ export interface CardProps {
  * normally sit on the background stay distinguishable on the card. A nested
  * filled card swaps again.
  *
- * The dataframe header and code block backgrounds sit one step from the page
- * background in the main theme, which is the card's fill. They take the
- * swapped secondary background instead, so they stay distinguishable from the
- * card, even when a theme sets them explicitly.
+ * The dataframe header and code block backgrounds are close to the secondary
+ * background, which is the card's fill. They use the swapped secondary
+ * background so they stay visible on the card, even when a theme sets them.
  */
 function createCardBackgroundTheme(theme: EmotionTheme): EmotionTheme {
   const colors = {

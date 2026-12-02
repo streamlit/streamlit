@@ -39,8 +39,8 @@ class CardContainer(DeltaGenerator):
         block_type: str | None,
     ) -> None:
         super().__init__(root_container, cursor, parent, block_type)
-        # The card's `header_extras` and `actions` slot containers, which
-        # `st.card` creates before the body and sets here.
+        # `st.card` creates the header slot containers before the body and
+        # assigns them here.
         self._header_extras: DeltaGenerator | None = None
         self._actions: DeltaGenerator | None = None
 

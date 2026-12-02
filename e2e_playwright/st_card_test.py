@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
+
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
@@ -82,7 +84,7 @@ def test_header_variants_in_main_and_sidebar(app: Page):
         )
         # Text that fits has no title.
         expect(full.get_by_test_id("stCardLabel")).not_to_have_attribute(
-            "title", "Revenue"
+            "title", re.compile(r".*")
         )
 
         # The label stays at the same place whether or not there is a caption.

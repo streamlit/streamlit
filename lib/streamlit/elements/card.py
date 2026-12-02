@@ -363,8 +363,8 @@ class CardMixin:
         )
 
         # The slots and the body are always created, in this order, so the
-        # body keeps its place whether or not a slot is written. They are an
-        # implementation detail of the card, so a non-visual client reads the
+        # body keeps its place whether or not a slot is written. The agent API
+        # treats the slots and the body as transparent, so it reports the
         # body's content as the card's own.
         slot_agent_props = agent_spec.block("container", transparent=True)
         header_extras = card_dg._block(
