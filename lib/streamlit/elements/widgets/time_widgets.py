@@ -2934,10 +2934,11 @@ class TimeWidgetsMixin:
                     # unavailable stored range does not collapse to a
                     # single-date control. For implicit bounds, also keep the
                     # stored-value window so a historical Session State date
-                    # stays selectable near itself.
+                    # or range stays selectable near itself (otherwise
+                    # bounds_filtered can drop allowlisted endpoints).
                     if stored_is_range:
                         parsed_values = replace(parsed_values, is_range=True)
-                    elif not has_explicit_bounds:
+                    if not has_explicit_bounds:
                         try:
                             stored_values = _DateInputValues.from_raw_values(
                                 value=state_value,

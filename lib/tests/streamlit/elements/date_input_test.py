@@ -1722,6 +1722,33 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         c = self.get_delta_from_queue().new_element.date_input
         assert c.is_range is True
 
+    def test_keyed_today_keeps_historical_range_with_enabled_dates(self) -> None:
+        """Historical allowlisted ranges keep stored endpoints under value='today'."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)
+
+        stored = (date(2000, 3, 8), date(2000, 3, 9))
+        st.session_state.period = stored
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "period",
+                key="period",
+                enabled_dates=[date(2000, 3, 8), date(2000, 3, 9)],
+            )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result == stored
+        assert st.session_state.period == stored
+        assert c.is_range is True
+        assert list(c.filter_dates) == ["2000-03-08", "2000-03-09"]
+        assert c.min <= "2000-03-08"
+        assert c.max >= "2000-03-09"
+
     def test_range_serde_unavailable_endpoint_reverts_to_default(self) -> None:
         """Serde rejects unavailable endpoints and preserves other selectable ranges."""
         values = _DateInputValues(
