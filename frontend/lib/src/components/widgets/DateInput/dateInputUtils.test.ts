@@ -793,9 +793,10 @@ describe("createIsDateUnavailable", () => {
   })
 
   it("allows only matching dates and weekdays in ALLOW mode", () => {
+    // Exact date is a Tuesday so it is not also covered by filterWeekdays [1].
     const element = DateInputProto.create({
       availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
-      filterDates: ["2024-03-11"],
+      filterDates: ["2024-03-12"],
       filterWeekdays: [1],
     })
     const isUnavailable = createIsDateUnavailable(element)
@@ -803,9 +804,9 @@ describe("createIsDateUnavailable", () => {
     if (isUnavailable === null) {
       throw new Error("expected ALLOW predicate")
     }
-    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false) // listed
-    expect(isUnavailable(new CalendarDate(2024, 3, 18))).toBe(false) // Monday
-    expect(isUnavailable(new CalendarDate(2024, 3, 12))).toBe(true) // Tuesday
+    expect(isUnavailable(new CalendarDate(2024, 3, 12))).toBe(false) // listed Tuesday
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false) // Monday weekday
+    expect(isUnavailable(new CalendarDate(2024, 3, 13))).toBe(true) // Wednesday
   })
 
   it("returns ISO weekdays with Monday as 1 and Sunday as 7", () => {
@@ -816,9 +817,10 @@ describe("createIsDateUnavailable", () => {
   it("matches exact dates from non-Gregorian CalendarDate values", () => {
     // React Aria passes Buddhist/Persian dates in those locales; toString()
     // still yields Gregorian ISO that matches backend filter_dates.
+    // Exact date is a Monday so it is not also covered by filterWeekdays [6].
     const element = DateInputProto.create({
       availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
-      filterDates: ["2024-03-09"],
+      filterDates: ["2024-03-11"],
       filterWeekdays: [6],
     })
     const isUnavailable = createIsDateUnavailable(element)
@@ -826,19 +828,16 @@ describe("createIsDateUnavailable", () => {
     if (isUnavailable === null) {
       throw new Error("expected BLOCK predicate")
     }
-    const gregorianSaturday = new CalendarDate(2024, 3, 9)
-    const buddhistSaturday = toCalendar(
-      gregorianSaturday,
+    const gregorianMonday = new CalendarDate(2024, 3, 11)
+    const buddhistMonday = toCalendar(gregorianMonday, new BuddhistCalendar())
+    expect(buddhistMonday.year).toBe(2567)
+    expect(calendarDateToIso(buddhistMonday)).toBe("2024-03-11")
+    expect(isUnavailable(buddhistMonday)).toBe(true)
+    const buddhistTuesday = toCalendar(
+      new CalendarDate(2024, 3, 12),
       new BuddhistCalendar()
     )
-    expect(buddhistSaturday.year).toBe(2567)
-    expect(calendarDateToIso(buddhistSaturday)).toBe("2024-03-09")
-    expect(isUnavailable(buddhistSaturday)).toBe(true)
-    const buddhistMonday = toCalendar(
-      new CalendarDate(2024, 3, 11),
-      new BuddhistCalendar()
-    )
-    expect(isUnavailable(buddhistMonday)).toBe(false)
+    expect(isUnavailable(buddhistTuesday)).toBe(false)
   })
 })
 

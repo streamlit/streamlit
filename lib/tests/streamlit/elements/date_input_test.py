@@ -1350,6 +1350,38 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         id2 = self.get_delta_from_queue().new_element.date_input.id
         assert id1 != id2
 
+    def test_availability_id_stable_for_equivalent_filters(self) -> None:
+        """Semantically equivalent filters keep a stable unkeyed ID and proto."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input(
+                "day",
+                value=date(2026, 8, 25),
+                enabled_dates=[
+                    date(2026, 8, 25),
+                    "monday",
+                    "2026-08-24",
+                    date(2026, 8, 25),
+                    "monday",
+                ],
+            )
+            first = self.get_delta_from_queue().new_element.date_input
+
+            st.date_input(
+                "day",
+                value=date(2026, 8, 25),
+                enabled_dates=["monday", "2026-08-25", date(2026, 8, 24)],
+            )
+            second = self.get_delta_from_queue().new_element.date_input
+
+        assert first.id == second.id
+        assert list(first.filter_dates) == ["2026-08-24", "2026-08-25"]
+        assert list(second.filter_dates) == ["2026-08-24", "2026-08-25"]
+        assert list(first.filter_weekdays) == [1]
+        assert list(second.filter_weekdays) == [1]
+
     def test_availability_not_in_keyed_id(self) -> None:
         """Keyed widgets keep a stable ID when only availability changes."""
         with patch(
@@ -1522,8 +1554,40 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert st.session_state.day == date(2024, 3, 8)
         assert "day" not in st.query_params
 
+    @parameterized.expand(
+        [
+            (
+                {
+                    "enabled_dates": [
+                        date(2026, 8, 25),
+                        date(2020, 1, 1),
+                        "monday",
+                    ]
+                },
+                "enabled_dates",
+                "disabled_dates",
+                ["monday", "2026-08-25"],
+            ),
+            (
+                {
+                    "disabled_dates": [
+                        date(2026, 8, 25),
+                        date(2020, 1, 1),
+                        "saturday",
+                    ]
+                },
+                "disabled_dates",
+                "enabled_dates",
+                ["saturday", "2026-08-25"],
+            ),
+        ]
+    )
     def test_agent_props_report_availability_without_out_of_window_dates(
         self,
+        kwargs: dict[str, object],
+        present: str,
+        absent: str,
+        expected: list[str],
     ) -> None:
         """Agent descriptions report availability and omit out-of-window dates."""
 
@@ -1531,17 +1595,17 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         try:
             st.date_input(
                 "day",
-                value=date(2026, 8, 25),
+                value=date(2026, 8, 24),
                 min_value=date(2026, 8, 1),
                 max_value=date(2026, 8, 31),
-                enabled_dates=[date(2026, 8, 25), date(2020, 1, 1), "monday"],
+                **kwargs,  # type: ignore[arg-type]
             )
             props = json.loads(self.get_message_from_queue().metadata.agent_props)
         finally:
             agent_spec.forget_agent_session(self.script_run_ctx.session_id)
 
-        assert props["props"]["enabled_dates"] == ["monday", "2026-08-25"]
-        assert "disabled_dates" not in props["props"]
+        assert props["props"][present] == expected
+        assert absent not in props["props"]
 
 
 class DateInputKeyedTodayBoundsTest(DeltaGeneratorTestCase):
@@ -1628,6 +1692,20 @@ def test_resolve_today_snaps_forward() -> None:
         date(2024, 12, 31),
         availability,
     ) == date(2024, 3, 11)
+
+
+def test_resolve_today_snaps_forward_for_weekday_allowlist() -> None:
+    """ALLOW with weekdays walks day-by-day instead of treating the list as empty."""
+    availability = _parse_date_availability(
+        enabled_dates=["monday"],
+        disabled_dates=None,
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 9),  # Saturday
+        date(2024, 1, 1),
+        date(2024, 12, 31),
+        availability,
+    ) == date(2024, 3, 11)  # Monday
 
 
 def test_resolve_today_snaps_backward_when_forward_exhausted() -> None:
@@ -1800,20 +1878,39 @@ def test_dynamic_min_value_pushes_set_value_to_frontend() -> None:
     assert at.date_input[0].proto.set_value is False
 
 
-def test_apptest_exposes_availability() -> None:
+@pytest.mark.parametrize(
+    ("script_kwargs", "enabled", "disabled"),
+    [
+        (
+            {
+                "value": date(2026, 8, 25),
+                "enabled_dates": [date(2026, 8, 25), "monday"],
+            },
+            ["monday", "2026-08-25"],
+            None,
+        ),
+        (
+            {
+                "value": date(2026, 8, 26),
+                "disabled_dates": [date(2026, 8, 25), "saturday"],
+            },
+            None,
+            ["saturday", "2026-08-25"],
+        ),
+    ],
+)
+def test_apptest_exposes_availability(
+    script_kwargs: dict[str, object],
+    enabled: list[str] | None,
+    disabled: list[str] | None,
+) -> None:
     """AppTest surfaces enabled_dates / disabled_dates from the proto."""
 
-    def script() -> None:
-        from datetime import date
-
+    def script(**widget_kwargs: object) -> None:
         import streamlit as st
 
-        st.date_input(
-            "day",
-            value=date(2026, 8, 25),
-            enabled_dates=[date(2026, 8, 25), "monday"],
-        )
+        st.date_input("day", **widget_kwargs)
 
-    at = AppTest.from_function(script).run()
-    assert at.date_input[0].enabled_dates == ["monday", "2026-08-25"]
-    assert at.date_input[0].disabled_dates is None
+    at = AppTest.from_function(script, kwargs=script_kwargs).run()
+    assert at.date_input[0].enabled_dates == enabled
+    assert at.date_input[0].disabled_dates == disabled

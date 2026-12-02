@@ -1377,8 +1377,11 @@ def test_unavailable_weekend_not_selectable(app: Page):
     expect(calendar).to_be_visible()
     expect_markdown(app, "Value weekdays only: 2024-03-08")
 
-    # Keyboard path: focus Saturday and press Enter; value must stay Friday.
-    saturday.focus()
+    # Keyboard path: arrow from Friday onto Saturday, then Enter; value stays.
+    friday = calendar.get_by_role("button", name=re.compile(r"Friday, March 8"))
+    friday.focus()
+    app.keyboard.press("ArrowRight")
+    expect(saturday).to_be_focused()
     app.keyboard.press("Enter")
     expect(calendar).to_be_visible()
     expect_markdown(app, "Value weekdays only: 2024-03-08")

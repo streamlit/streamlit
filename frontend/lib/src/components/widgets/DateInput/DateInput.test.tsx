@@ -7306,6 +7306,83 @@ describe("DateInput no-op interactions", () => {
     )
   })
 
+  it("keeps strike-through and skips underline when today is unavailable", async () => {
+    vi.setSystemTime(new Date(2024, 2, 9)) // Saturday, March 9, 2024
+    try {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+            filterWeekdays: [6, 7],
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      const todayUnavailable = await screen.findByLabelText(
+        /Saturday, March 9, 2024/
+      )
+      expect(todayUnavailable).toHaveAttribute("data-today")
+      expect(todayUnavailable).toHaveAttribute("data-unavailable", "true")
+      const decoration = getComputedStyle(todayUnavailable).textDecoration
+      expect(decoration).toMatch(/line-through/)
+      expect(decoration).not.toMatch(/underline/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      name: "NONE",
+      elementProps: {},
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
+      name: "BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close. Some dates are unavailable and cannot be selected.",
+    },
+  ])(
+    "active calendar accessible description for $name availability",
+    async ({ elementProps, description }) => {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            ...elementProps,
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      await screen.findByTestId("stDateInputCalendar")
+      await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+      await waitFor(() => {
+        expect(screen.getByTestId("stDateInputCalendar")).toHaveAttribute(
+          "role",
+          "dialog"
+        )
+      })
+      expect(
+        screen.getByTestId("stDateInputCalendar")
+      ).toHaveAccessibleDescription(description)
+    }
+  )
+
   it("does not commit a typed unavailable date and shows an error", async () => {
     const user = userEvent.setup()
     const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
