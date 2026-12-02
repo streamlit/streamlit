@@ -27,6 +27,8 @@ from streamlit.elements.plotly_chart import (
     PlotlyMixin,
     PlotlySelectionState,
     PlotlyState,
+    _expand_typed_arrays,
+    _plotly_data,
     _resolve_content_height,
     _resolve_content_width,
 )
@@ -866,3 +868,36 @@ def test_plotly_state_wraps_plain_selection_dict_and_other_keys() -> None:
     assert isinstance(selection, PlotlySelectionState)
     assert state["selection"] is selection
     assert state["other"] == 3
+
+
+@pytest.mark.parametrize("spec_json", ["", "{not json"], ids=["empty", "malformed"])
+def test_plotly_data_without_a_readable_spec_is_none(spec_json: str) -> None:
+    """An empty or malformed specification reports no agent data."""
+    assert _plotly_data(spec_json) is None
+
+
+@pytest.mark.parametrize(
+    "template",
+    [{"data": {"bar": []}}, "plotly_dark"],
+    ids=["template_without_layout", "non_dict_template"],
+)
+def test_plotly_data_drops_template_without_layout_content(template: object) -> None:
+    """A template without layout content is dropped entirely and named once."""
+    spec = json.dumps({"data": [], "layout": {"title": "T", "template": template}})
+
+    data = _plotly_data(spec)
+
+    assert data is not None
+    assert data["spec"]["layout"] == {"title": "T"}
+    assert data["spec_omitted"] == ["layout.template"]
+
+
+def test_expand_typed_arrays_keeps_undecodable_array_as_is() -> None:
+    """A typed array that cannot be decoded is reported unchanged."""
+    undecodable = {"dtype": "not-a-dtype", "bdata": "AAAA"}
+    decodable = {"dtype": "i1", "bdata": "AQI="}
+
+    assert _expand_typed_arrays({"x": undecodable, "y": decodable}) == {
+        "x": undecodable,
+        "y": [1, 2],
+    }

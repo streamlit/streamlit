@@ -2031,6 +2031,7 @@ def test_convert_xarray_to_pandas(
         ("is_polars_lazyframe", dataframe_util.DataFormat.POLARS_LAZYFRAME),
         ("is_xarray_dataset", dataframe_util.DataFormat.XARRAY_DATASET),
         ("is_xarray_data_array", dataframe_util.DataFormat.XARRAY_DATA_ARRAY),
+        ("is_duckdb_relation", dataframe_util.DataFormat.DUCKDB_RELATION),
     ],
     ids=[
         "polars_series",
@@ -2038,6 +2039,7 @@ def test_convert_xarray_to_pandas(
         "polars_lazyframe",
         "xarray_dataset",
         "xarray_data_array",
+        "duckdb_relation",
     ],
 )
 def test_determine_data_format_optional_dataframe_types(
@@ -2131,3 +2133,57 @@ def test_convert_pandas_df_to_polars_and_xarray_formats_with_mocked_backends(
         (arg,) = fake_xr.DataArray.from_series.call_args.args
         assert isinstance(arg, pd.Series)
         pd.testing.assert_series_equal(arg, pdf.iloc[:, 0])
+
+
+def test_show_data_information_writes_caption_to_main_container() -> None:
+    """The data information message is shown as a caption in the main container."""
+    with patch(
+        "streamlit.delta_generator_singletons.get_dg_singleton_instance"
+    ) as mock_get_instance:
+        dataframe_util._show_data_information("Showing only 10 rows.")
+
+    mock_get_instance.return_value.main_dg.caption.assert_called_once_with(
+        "Showing only 10 rows."
+    )
+
+
+def test_convert_anything_to_arrow_bytes_polars_series_arrow_fallback() -> None:
+    """A failing Polars Series ``to_arrow`` path falls back to pandas conversion."""
+    series = _FakePolarsSeries([5, 6])
+    failing_frame = _FakePolarsDataFrame(pd.DataFrame({"s": [5, 6]}), fail_arrow=True)
+    with (
+        _as_polars(series=True),
+        patch.object(series, "to_frame", return_value=failing_frame),
+    ):
+        result = dataframe_util.convert_anything_to_arrow_bytes(series)
+    table = pa.RecordBatchStreamReader(result).read_all()
+    assert table.column("s").to_pylist() == [5, 6]
+
+
+def test_convert_anything_to_arrow_bytes_lazyframe_fallback_no_recollect() -> None:
+    """A failing LazyFrame ``to_arrow`` path converts the already collected rows
+    without collecting or captioning the LazyFrame again.
+    """
+    lazy = _FakePolarsLazyFrame(n=8)
+    collected = _FakePolarsDataFrame(
+        pd.DataFrame({"a": list(range(6))}), fail_arrow=True
+    )
+    with (
+        patch.object(dataframe_util, "is_polars_lazyframe", lambda o: o is lazy),
+        patch.object(
+            dataframe_util,
+            "is_polars_dataframe",
+            lambda o: isinstance(o, _FakePolarsDataFrame),
+        ),
+        patch.object(lazy, "limit", return_value=lazy) as mock_limit,
+        patch.object(lazy, "collect", return_value=collected) as mock_collect,
+        patch.object(dataframe_util, "_show_data_information") as mock_info,
+    ):
+        result = dataframe_util.convert_anything_to_arrow_bytes(
+            lazy, max_unevaluated_rows=5
+        )
+    table = pa.RecordBatchStreamReader(result).read_all()
+    assert table.column("a").to_pylist() == [0, 1, 2, 3, 4]
+    mock_limit.assert_called_once_with(6)
+    mock_collect.assert_called_once()
+    mock_info.assert_called_once()

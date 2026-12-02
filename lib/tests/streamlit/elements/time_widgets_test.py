@@ -28,6 +28,7 @@ from streamlit.elements.widgets.time_widgets import (
     _DateTimeInputValues,
     _parse_max_date,
     _parse_min_date,
+    _validate_date_value,
 )
 from streamlit.errors import (
     StreamlitAPIException,
@@ -128,6 +129,39 @@ def test_datetime_input_bounds_clamp_at_year_limits(
     )
     assert values.min == expected_min
     assert values.max == expected_max
+
+
+@pytest.mark.parametrize(
+    ("default", "is_range", "current_value", "expected"),
+    [
+        (
+            [date(2024, 3, 1), date(2024, 3, 5)],
+            True,
+            date(2024, 3, 2),
+            (date(2024, 3, 1), date(2024, 3, 5)),
+        ),
+        ([date(2024, 3, 1)], False, (date(2024, 3, 2),), date(2024, 3, 1)),
+        ([], True, date(2024, 3, 2), ()),
+        (None, False, (date(2024, 3, 2), date(2024, 3, 3)), None),
+    ],
+    ids=["range_gets_single", "single_gets_tuple", "empty_range", "none_default"],
+)
+def test_validate_date_value_resets_on_mode_mismatch(
+    default: list[date] | None,
+    is_range: bool,
+    current_value: date | tuple[date, ...],
+    expected: date | tuple[date, ...] | None,
+) -> None:
+    """Test that an in-bounds value whose shape doesn't match the mode resets to the default."""
+    parsed_values = _DateInputValues(
+        value=default,
+        is_range=is_range,
+        min=date(2024, 1, 1),
+        max=date(2024, 12, 31),
+    )
+    assert _validate_date_value(
+        current_value, parsed_values, has_explicit_bounds=True
+    ) == (expected, True)
 
 
 @pytest.mark.parametrize(

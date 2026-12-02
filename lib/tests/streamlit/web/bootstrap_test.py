@@ -825,6 +825,61 @@ class BootstrapUvloopTest(TestCase):
 
         mock_warning.assert_not_called()
 
+    def test_try_install_uvloop_skips_on_windows(self) -> None:
+        """uvloop.install() is never called on Windows."""
+        fake_uvloop = types.ModuleType("uvloop")
+        fake_uvloop.install = Mock(name="install")
+
+        with (
+            patch.object(bootstrap.env_util, "IS_WINDOWS", True),
+            patch.dict("sys.modules", {"uvloop": fake_uvloop}),
+        ):
+            bootstrap._try_install_uvloop()
+
+        fake_uvloop.install.assert_not_called()
+
+    def test_try_install_uvloop_skips_when_uvloop_missing(self) -> None:
+        """A missing uvloop module is ignored without warning."""
+        with (
+            patch.object(bootstrap.env_util, "IS_WINDOWS", False),
+            patch.dict("sys.modules", {"uvloop": None}),
+            patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+        ):
+            bootstrap._try_install_uvloop()
+
+        mock_warning.assert_not_called()
+
+    def test_try_install_uvloop_calls_install(self) -> None:
+        """uvloop.install() is called when available."""
+        fake_uvloop = types.ModuleType("uvloop")
+        fake_uvloop.install = Mock(name="install")
+
+        with (
+            patch.object(bootstrap.env_util, "IS_WINDOWS", False),
+            patch.dict("sys.modules", {"uvloop": fake_uvloop}),
+            patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+        ):
+            bootstrap._try_install_uvloop()
+
+        fake_uvloop.install.assert_called_once_with()
+        mock_warning.assert_not_called()
+
+    def test_try_install_uvloop_warns_when_install_fails(self) -> None:
+        """A failing uvloop.install() logs a warning instead of raising."""
+        fake_uvloop = types.ModuleType("uvloop")
+        fake_uvloop.install = Mock(name="install", side_effect=RuntimeError("boom"))
+
+        with (
+            patch.object(bootstrap.env_util, "IS_WINDOWS", False),
+            patch.dict("sys.modules", {"uvloop": fake_uvloop}),
+            patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+        ):
+            bootstrap._try_install_uvloop()
+
+        fake_uvloop.install.assert_called_once_with()
+        mock_warning.assert_called_once()
+        assert mock_warning.call_args.kwargs["exc_info"] is True
+
 
 class BootstrapAsgiTest(IsolatedAsyncioTestCase):
     """Test bootstrap functions for ASGI app mode."""
@@ -1004,6 +1059,34 @@ class BootstrapOnServerStartBrowserTest(IsolatedAsyncioTestCase):
             await self._run_on_server_start()
 
         mock_open_browser.assert_not_called()
+
+    async def test_opens_browser_for_manually_set_browser_server_address(
+        self, mock_open_browser: Mock
+    ) -> None:
+        """browser.serverAddress takes precedence over server.address."""
+        mock_is_manually_set = testutil.build_mock_config_is_manually_set(
+            {"browser.serverAddress": True, "server.address": True}
+        )
+        mock_get_option = testutil.build_mock_config_get_option(
+            {
+                "server.headless": False,
+                "browser.serverAddress": "my-public-host.example",
+                "server.address": "10.0.0.5",
+                "server.port": 8501,
+                "global.developmentMode": False,
+            }
+        )
+
+        with (
+            patch.object(config, "get_option", new=mock_get_option),
+            patch.object(config, "is_manually_set", new=mock_is_manually_set),
+        ):
+            await self._run_on_server_start()
+
+        mock_open_browser.assert_called_once()
+        url = mock_open_browser.call_args.args[0]
+        assert "my-public-host.example" in url
+        assert "10.0.0.5" not in url
 
     async def test_opens_browser_for_manually_set_server_address(
         self, mock_open_browser

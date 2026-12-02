@@ -463,6 +463,37 @@ def test_convert_col_names_to_str_in_place_alias_avoids_collision() -> None:
     assert len(y_list) == len(set(y_list))
 
 
+def test_generate_chart_aliased_columns_use_original_names_as_titles() -> None:
+    """Aliased x, y, color, and size columns show the user's names in titles (#7714)."""
+    df = pd.DataFrame(
+        {
+            "x.pos": [1, 2, 3],
+            "y[val]": [4, 5, 6],
+            "group.name": ["a", "b", "a"],
+            "s.z": [1, 2, 3],
+        }
+    )
+    chart = chart_utils.generate_chart(
+        chart_utils.ChartType.SCATTER,
+        df,
+        x_from_user="x.pos",
+        y_from_user="y[val]",
+        color_from_user="group.name",
+        size_from_user="s.z",
+    )
+
+    encoding = chart.to_dict()["encoding"]
+    assert [t["title"] for t in encoding["tooltip"]] == [
+        "x.pos",
+        "y[val]",
+        "group.name",
+        "s.z",
+    ]
+    assert encoding["color"]["title"] == "group.name"
+    assert encoding["size"]["title"] == "s.z"
+    assert all(t["field"] not in df.columns for t in encoding["tooltip"])
+
+
 @pytest.mark.parametrize(
     "color_value",
     [["#ff0000"], ["primary"], "primary"],

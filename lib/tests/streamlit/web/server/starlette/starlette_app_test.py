@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from starlette.applications import Starlette
@@ -668,6 +668,63 @@ async def test_metrics_expensive_cache_ttl_expiry() -> None:
     assert mgr.expensive_call_count == 2, (
         f"Expected 2 get_stats calls after TTL expiry, got {mgr.expensive_call_count}"
     )
+
+
+@pytest.mark.anyio
+async def test_metrics_expensive_cache_logs_and_does_not_cache_failures() -> None:
+    """A failed computation is logged, surfaced to the waiter, and not cached."""
+    mgr = MagicMock()
+    mgr.get_stats.side_effect = [
+        ValueError("boom"),
+        {"cache_memory_bytes": [CacheStat("test_cache", "", 42)]},
+    ]
+    cache = _ExpensiveStatsCache(mgr)
+
+    with (
+        patch("streamlit.web.server.starlette.starlette_routes._LOGGER") as mock_logger,
+        pytest.raises(ValueError, match="boom"),
+    ):
+        await cache.get()
+
+    mock_logger.error.assert_called_once()
+    assert mock_logger.error.call_args[0][1] == "cache_memory_bytes"
+    assert cache._inflight is None
+
+    result = await cache.get()
+
+    assert "cache_memory_bytes" in result
+    assert mgr.get_stats.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_metrics_expensive_cache_cancelled_computation_is_not_cached() -> None:
+    """Cancelling the shared computation clears it without caching or logging."""
+    computation_started = asyncio.Event()
+
+    async def _never_finishing_threadpool(*_args: Any, **_kwargs: Any) -> Any:
+        computation_started.set()
+        await asyncio.sleep(3600)
+
+    cache = _ExpensiveStatsCache(MagicMock())
+
+    with (
+        patch(
+            "starlette.concurrency.run_in_threadpool", new=_never_finishing_threadpool
+        ),
+        patch("streamlit.web.server.starlette.starlette_routes._LOGGER") as mock_logger,
+    ):
+        waiter = asyncio.create_task(cache.get())
+        await asyncio.wait_for(computation_started.wait(), timeout=5)
+        inflight = cache._inflight
+        assert inflight is not None
+        inflight.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+    assert cache._inflight is None
+    assert cache._result is None
+    mock_logger.error.assert_not_called()
 
 
 def test_metrics_cheap_families_stay_live(
@@ -1873,6 +1930,47 @@ def test_websocket_closes_on_malformed_backmsg(
     assert runtime.deserialization_exceptions == []
 
 
+@pytest.mark.parametrize("static_serving_enabled", [True, False])
+def test_app_static_files_served_only_when_static_serving_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, static_serving_enabled: bool
+) -> None:
+    """Test that files next to the main script are served under /app/static/
+    only when server.enableStaticServing is on.
+    """
+    frontend_dir = tmp_path / "frontend"
+    frontend_dir.mkdir()
+    (frontend_dir / "index.html").write_text("<html>frontend</html>")
+    monkeypatch.setattr(file_util, "get_static_dir", lambda: str(frontend_dir))
+    component_dir = tmp_path / "component"
+    component_dir.mkdir()
+    (component_dir / "index.html").write_text("component")
+    app_static_dir = tmp_path / "static"
+    app_static_dir.mkdir()
+    (app_static_dir / "data.txt").write_text("app static payload")
+
+    runtime = _DummyRuntime(component_dir)
+    runtime._main_script_path = str(tmp_path / "app.py")  # type: ignore[attr-defined]
+
+    with patch_config_options(
+        {
+            "server.baseUrlPath": "",
+            "global.developmentMode": False,
+            "server.enableXsrfProtection": False,
+            "server.enableStaticServing": static_serving_enabled,
+        }
+    ):
+        client = TestClient(create_starlette_app(runtime))
+        response = client.get("/app/static/data.txt")
+
+    if static_serving_enabled:
+        assert response.status_code == 200
+        assert response.text == "app static payload"
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
+    else:
+        assert response.status_code == 200
+        assert response.text == "<html>frontend</html>"
+
+
 # ---------------------------------------------------------------------------
 # Tests for the App class (st.App ASGI entry point)
 # ---------------------------------------------------------------------------
@@ -2403,6 +2501,24 @@ class TestAppLifespan:
         with pytest.raises(RuntimeError, match="Cannot use App as standalone"):
             # Trigger __call__ which builds the starlette app
             asyncio.run(app({"type": "http"}, None, None))
+
+    def test_combined_lifespan_raises_without_runtime(self) -> None:
+        """Test that entering the lifespan before the runtime exists raises."""
+        app = App("main.py")
+
+        async def enter_lifespan() -> None:
+            async with app._combined_lifespan(Starlette()):
+                pass
+
+        with (
+            patch(
+                "streamlit.web.bootstrap.prepare_streamlit_environment"
+            ) as prepare_env,
+            pytest.raises(RuntimeError, match="Runtime not initialized"),
+        ):
+            asyncio.run(enter_lifespan())
+
+        prepare_env.assert_not_called()
 
 
 class TestAppServerModeTracking:
@@ -3247,6 +3363,55 @@ class TestAppAutoStart:
         assert auto_start_call_count == 1
         assert app._auto_started is True
         assert config._server_mode == "asgi-mounted"
+
+    def test_auto_start_is_noop_without_runtime(self) -> None:
+        """Test that auto-start does nothing when no runtime has been created."""
+        app = App("main.py")
+
+        with (
+            patch(
+                "streamlit.web.bootstrap.prepare_streamlit_environment"
+            ) as prepare_env,
+            patch("atexit.register") as atexit_register,
+        ):
+            asyncio.run(app._auto_start_runtime())
+
+        assert app._auto_started is False
+        prepare_env.assert_not_called()
+        atexit_register.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "stop_side_effect", [None, RuntimeError("Event loop is closed")]
+    )
+    def test_auto_start_registers_atexit_cleanup_that_stops_runtime(
+        self, stop_side_effect: Exception | None
+    ) -> None:
+        """Test that the atexit cleanup stops an auto-started runtime and
+        tolerates a closed event loop during interpreter shutdown.
+        """
+        app = App("main.py")
+        runtime = MagicMock()
+        runtime.start = AsyncMock()
+        runtime.stop.side_effect = stop_side_effect
+        app._runtime = runtime
+
+        with (
+            patch("streamlit.web.bootstrap.prepare_streamlit_environment"),
+            patch(
+                "streamlit.web.server.starlette.starlette_app._set_anyio_thread_limiter"
+            ),
+            patch("atexit.register") as atexit_register,
+        ):
+            asyncio.run(app._auto_start_runtime())
+
+        runtime.start.assert_awaited_once()
+        runtime.stop.assert_not_called()
+        atexit_register.assert_called_once()
+
+        cleanup = atexit_register.call_args[0][0]
+        cleanup()
+
+        runtime.stop.assert_called_once()
 
 
 # --- Tests for App secrets parameter ---

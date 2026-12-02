@@ -388,6 +388,53 @@ def test_missing_bundled_meta_skill_is_a_silent_no_op(
 
 
 @pytest.mark.usefixtures("bundled")
+def test_copy_with_a_folder_where_a_bundled_file_goes_is_left_untouched(
+    home: Path,
+) -> None:
+    """A folder in place of a bundled file stops the update instead of
+    replacing the folder.
+    """
+    copy = _write_skill_folder(home, ".claude/skills", {"SKILL.md": _OLD_SKILL_MD})
+    (copy / "scripts" / "discover.py").mkdir(parents=True)
+
+    skills.update_global_skills()
+
+    assert _files(copy) == {"SKILL.md": _OLD_SKILL_MD}
+    assert (copy / "scripts" / "discover.py").is_dir()
+
+
+def test_bundled_meta_skill_without_skill_md_is_a_silent_no_op(
+    bundled: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bundled meta-skill missing its SKILL.md updates no copy."""
+    (bundled / "SKILL.md").unlink()
+    copy = _write_skill_folder(home, ".claude/skills", _OLD_FILES)
+
+    skills.update_global_skills()
+
+    assert _files(copy) == _OLD_FILES
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.usefixtures("bundled")
+def test_failure_to_report_the_update_is_logged_not_raised(home: Path) -> None:
+    """An error printing the update line is logged, and the update stands."""
+    copy = _write_skill_folder(home, ".claude/skills", _OLD_FILES)
+
+    with (
+        patch.object(skills, "_safe_echo", side_effect=RuntimeError("no stdout")),
+        patch.object(skills._LOGGER, "debug") as mock_debug,
+    ):
+        skills.update_global_skills()
+
+    assert _files(copy) == _NEW_FILES
+    mock_debug.assert_called_once()
+    assert mock_debug.call_args.args[0] == (
+        "Could not report the updated Streamlit skills"
+    )
+
+
+@pytest.mark.usefixtures("bundled")
 def test_unresolvable_home_directory_is_a_silent_no_op(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

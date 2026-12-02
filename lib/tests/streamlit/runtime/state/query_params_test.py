@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from unittest.mock import patch
 
 import pytest
 from parameterized import parameterized
@@ -79,6 +80,17 @@ class QueryParamsMethodTests(DeltaGeneratorTestCase):
         assert self.query_params["baz"] == "1"
         message = self.get_message_from_queue(0)
         assert "baz=1" in message.page_info_changed.query_string
+
+    def test__setitem__without_script_run_ctx_sends_no_message(self) -> None:
+        """Test that setting a param outside a script run updates it without a message."""
+        with patch(
+            "streamlit.runtime.state.query_params.get_script_run_ctx",
+            return_value=None,
+        ):
+            self.query_params["baz"] = "qux"
+
+        assert self.query_params["baz"] == "qux"
+        assert len(self.forward_msg_queue) == 0
 
     def test__setitem__converts_float_value_to_string(self):
         self.query_params["corge"] = 1.23
@@ -420,6 +432,11 @@ class ProcessQueryParamsTest(DeltaGeneratorTestCase):
                 [("foo", "bar"), ("baz", "1"), ("baz", "2")],
                 "foo=bar&baz=1&baz=2",
             ),
+            (
+                "iterable_accumulates_duplicate_key_list_values",
+                [("foo", "a"), ("foo", ["b", "c"])],
+                "foo=a&foo=b&foo=c",
+            ),
         ]
     )
     def test_process_query_params(
@@ -438,10 +455,11 @@ class ProcessQueryParamsTest(DeltaGeneratorTestCase):
             ("embed_key_mixed_case", {"Embed": "true"}),
             ("embed_options_key_uppercase", {"EMBED_OPTIONS": "show_toolbar"}),
             ("embed_options_key_mixed_case", {"Embed_Options": "show_toolbar"}),
+            ("duplicate_key_dict_value", [("foo", "a"), ("foo", {"bar": "baz"})]),
         ]
     )
     def test_process_query_params_raises_on_invalid_input(
-        self, _name: str, params: dict
+        self, _name: str, params: dict | list
     ) -> None:
         """Test process_query_params raises exception on invalid input."""
         with pytest.raises(StreamlitAPIException):

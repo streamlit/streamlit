@@ -25,12 +25,13 @@ from unittest.mock import MagicMock, call, mock_open, patch
 
 import pytest
 import requests_mock
-from testfixtures import tempdir
+from testfixtures import TempDirectory, tempdir
 
 from streamlit import file_util
 from streamlit.runtime.credentials import (
     Credentials,
     _Activation,
+    _check_credential_file_exists,
     _parse_metrics_destinations,
     _verify_email,
     email_prompt,
@@ -177,6 +178,50 @@ class CredentialsClassTest(unittest.TestCase):
             )
             with pytest.raises(RuntimeError, match=re.escape(expected_msg)):
                 c.load()
+
+    @patch(
+        "streamlit.runtime.credentials.file_util.get_streamlit_file_path", mock_get_path
+    )
+    def test_Credentials_load_without_general_section(self) -> None:
+        """Test Credentials.load() with a file that has no [general] section."""
+        m = mock_open(read_data=b'[other]\nemail = "user@domain.com"\n')
+        with patch("streamlit.runtime.credentials.open", m, create=True):
+            c = Credentials.get_current()
+            with pytest.raises(
+                RuntimeError,
+                match=re.escape(f"Unable to load credentials from {MOCK_PATH}."),
+            ):
+                c.load()
+            assert c.activation is None
+
+    @patch(
+        "streamlit.runtime.credentials.file_util.get_streamlit_file_path", mock_get_path
+    )
+    def test_Credentials_load_file_not_found_auto_resolve(self) -> None:
+        """Test Credentials.load(auto_resolve=True) activates when there's no file."""
+        c = Credentials.get_current()
+        with (
+            patch("streamlit.runtime.credentials.open", side_effect=FileNotFoundError),
+            patch.object(c, "activate") as patched_activate,
+            patch.object(c, "reset") as patched_reset,
+        ):
+            c.load(auto_resolve=True)
+
+        patched_activate.assert_called_once_with(show_instructions=False)
+        patched_reset.assert_not_called()
+
+    @patch(
+        "streamlit.runtime.credentials.file_util.get_streamlit_file_path", mock_get_path
+    )
+    def test_Credentials_repr(self) -> None:
+        """Test Credentials.__repr__ includes the class name and set fields."""
+        c = Credentials.get_current()
+        c.activation = _Activation("user@domain.com", True)
+
+        text = repr(c)
+        assert text.startswith("Credentials(")
+        assert MOCK_PATH in text
+        assert "user@domain.com" in text
 
     @patch(
         "streamlit.runtime.credentials.file_util.get_streamlit_file_path", mock_get_path
@@ -423,6 +468,30 @@ class CredentialsClassTest(unittest.TestCase):
                 assert "Failed to fetch metrics config" in mock_logger.output[0]
 
     @tempdir()
+    def test_email_not_sent_without_https_destinations(
+        self, temp_dir: TempDirectory
+    ) -> None:
+        """Saving credentials posts nothing when metrics.json has no HTTPS URL."""
+        with requests_mock.mock() as m:
+            m.get(
+                "https://data.streamlit.io/metrics.json",
+                status_code=200,
+                json={"urls": ["http://insecure.example.com"]},
+            )
+            creds: Credentials = Credentials.get_current()
+            creds._conf_file = str(Path(temp_dir.path) / "config.toml")
+            creds.activation = _verify_email("email@example.com")
+            with patch("streamlit.runtime.credentials._LOGGER") as p:
+                creds.save()
+
+            assert [req.method for req in m.request_history] == ["GET"]
+            p.debug.assert_called_once_with(
+                "metrics.json lists no HTTPS destinations; skipping email metrics"
+            )
+            p.error.assert_not_called()
+            assert Path(creds._conf_file).exists()
+
+    @tempdir()
     def test_email_not_send(self, temp_dir):
         """
         Test that saving a new Credential does not send an email if the email is invalid
@@ -522,3 +591,19 @@ class CredentialsModulesTest(unittest.TestCase):
     @patch.dict(os.environ, {"WT_SESSION": ""}, clear=False)
     def test_show_emojis_windows(self):
         assert "👋" not in email_prompt()
+
+
+@pytest.mark.parametrize("file_exists", [True, False])
+def test_check_credential_file_exists(tmp_path: Path, file_exists: bool) -> None:
+    """``_check_credential_file_exists`` reports whether the credentials file is
+    on disk.
+    """
+    credentials_path = tmp_path / "credentials.toml"
+    if file_exists:
+        credentials_path.write_text('[general]\nemail = ""\n')
+
+    with patch(
+        "streamlit.runtime.credentials.file_util.get_streamlit_file_path",
+        return_value=str(credentials_path),
+    ):
+        assert _check_credential_file_exists() is file_exists

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import errno
 import select
 import socket
@@ -1311,6 +1312,16 @@ class TestUvicornRunner:
     """Tests for UvicornRunner class (sync blocking runner for st.App mode)."""
 
     @pytest.fixture(autouse=True)
+    def _isolate_config_options(self) -> Iterator[None]:
+        """Keep port updates made by run() out of the global config."""
+        with patch.object(
+            config,
+            "_config_options",
+            new=copy.deepcopy(config.get_config_options()),
+        ):
+            yield
+
+    @pytest.fixture(autouse=True)
     def _mock_print_url(self) -> Iterator[mock.MagicMock]:
         """Avoid real URL/network probing in runner unit tests."""
         with patch("streamlit.web.bootstrap._print_url") as print_url:
@@ -1497,6 +1508,97 @@ class TestUvicornRunner:
         ):
             runner = UvicornRunner("myapp:app")
             runner.run()
+
+    def test_run_resolves_os_assigned_port_when_port_is_zero(
+        self, _mock_print_url: mock.MagicMock
+    ) -> None:
+        """Test that run() reads back the ephemeral port and updates config."""
+        mock_socket = mock.MagicMock(spec=socket.socket)
+        mock_socket.getsockname.return_value = ("127.0.0.1", 54321)
+        ports_at_print_time: list[int] = []
+        _mock_print_url.side_effect = lambda **_: ports_at_print_time.append(
+            config.get_option("server.port")
+        )
+        config.set_option("server.port", 0)
+
+        with (
+            patch_config_options({"server.address": "127.0.0.1"}),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
+                return_value={},
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._bind_socket",
+                return_value=mock_socket,
+            ),
+            patch("uvicorn.Server") as uvicorn_server_cls,
+        ):
+            uvicorn_instance = mock.MagicMock()
+            uvicorn_server_cls.return_value = uvicorn_instance
+
+            runner = UvicornRunner("myapp:app")
+            runner.run()
+
+        assert config.get_option("server.port") == 54321
+        assert ports_at_print_time == [54321]
+        uvicorn_config = uvicorn_server_cls.call_args[0][0]
+        assert uvicorn_config.port == 54321
+        uvicorn_instance.run.assert_called_once_with(sockets=[mock_socket])
+
+    def test_run_exits_after_exhausting_port_retries(self) -> None:
+        """Test that run() logs an error and exits when no free port is found."""
+        with (
+            patch_config_options({"server.address": "127.0.0.1", "server.port": 8501}),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
+                return_value={},
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._is_port_manually_set",
+                return_value=False,
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server.MAX_PORT_SEARCH_RETRIES",
+                2,
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._bind_socket",
+                side_effect=OSError(errno.EADDRINUSE, "Address already in use"),
+            ) as bind_socket,
+            patch(
+                "streamlit.web.server.starlette.starlette_server._LOGGER"
+            ) as mock_logger,
+            patch("uvicorn.Server") as uvicorn_server_cls,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            runner = UvicornRunner("myapp:app")
+            runner.run()
+
+        assert exc_info.value.code == 1
+        assert [c[0][1] for c in bind_socket.call_args_list] == [8501, 8502, 8503]
+        mock_logger.error.assert_called_once()
+        assert "unable to find a free port" in mock_logger.error.call_args[0][0]
+        uvicorn_server_cls.assert_not_called()
+
+    def test_run_propagates_non_retryable_os_errors(self) -> None:
+        """Test that run() re-raises OSErrors unrelated to port availability."""
+        with (
+            patch_config_options({"server.address": "127.0.0.1", "server.port": 8501}),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
+                return_value={},
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._bind_socket",
+                side_effect=OSError(errno.ENOENT, "no such file"),
+            ) as bind_socket,
+            pytest.raises(OSError, match="no such file") as exc_info,
+        ):
+            runner = UvicornRunner("myapp:app")
+            runner.run()
+
+        assert exc_info.value.errno == errno.ENOENT
+        bind_socket.assert_called_once()
 
     def test_run_rejects_unix_sockets(self) -> None:
         """Test that run() raises for Unix socket addresses."""

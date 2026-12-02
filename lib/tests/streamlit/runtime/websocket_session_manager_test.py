@@ -426,6 +426,94 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         "streamlit.runtime.app_session.AppSession.register_file_watchers",
         new=MagicMock(),
     )
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER.warning")
+    def test_logout_during_same_user_handoff_keeps_original_connected(
+        self, patched_warning: MagicMock
+    ) -> None:
+        """A logout that lands between the two resume checks of an active
+        same-user reconnect leaves the original session connected.
+        """
+        alice = {"email": "alice@example.com"}
+        original_client = MagicMock()
+        session_id = self.connect_session(client=original_client, user_info=alice)
+        original_session_info = self.session_mgr._active_session_info_by_id[session_id]
+        original_session = original_session_info.session
+
+        with patch.object(
+            self.session_mgr, "_session_resume_forbidden", side_effect=[False, True]
+        ):
+            new_session_id = self.connect_session(
+                existing_session_id=session_id,
+                client=MagicMock(),
+                user_info=alice,
+            )
+
+        assert new_session_id != session_id
+        assert (
+            self.session_mgr._active_session_info_by_id[session_id]
+            is original_session_info
+        )
+        assert original_session_info.client is original_client
+        original_session.request_script_stop.assert_not_called()
+        assert self.session_mgr._disconnect_count == 0
+        patched_warning.assert_called_with(
+            "Ignoring reconnect to logged-out session id %s. "
+            "Connecting to a new session instead.",
+            session_id,
+        )
+
+    @patch(
+        "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.request_script_stop",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.register_file_watchers",
+        new=MagicMock(),
+    )
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER.warning")
+    def test_logout_before_stored_resume_creates_new_session(
+        self, patched_warning: MagicMock
+    ) -> None:
+        """A logout that lands after the first resume check still stops the
+        stored session from being resumed.
+        """
+        alice = {"email": "alice@example.com"}
+        session_id = self.connect_session(user_info=alice)
+        self.session_mgr.disconnect_session(session_id)
+        self.session_mgr.mark_session_nonresumable(session_id)
+
+        with patch.object(
+            self.session_mgr, "_session_resume_forbidden", return_value=False
+        ):
+            new_session_id = self.connect_session(
+                existing_session_id=session_id, user_info=alice
+            )
+
+        assert new_session_id != session_id
+        assert self.session_mgr._session_storage.get(session_id) is not None
+        assert self.session_mgr._reconnect_count == 0
+        patched_warning.assert_called_with(
+            "Ignoring reconnect to logged-out session id %s. "
+            "Connecting to a new session instead.",
+            session_id,
+        )
+
+    @patch(
+        "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.request_script_stop",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.register_file_watchers",
+        new=MagicMock(),
+    )
     def test_logged_out_id_is_not_reused_as_session_id_override(self) -> None:
         """A logged-out id is not assigned to a newly created session."""
         alice = {"email": "alice@example.com"}
@@ -1254,6 +1342,34 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
             # No event was recorded since label resolution failed.
             stats = self.session_mgr.get_stats()
         assert self._user_event_series(stats) == {}
+
+    def test_fail_open_on_cached_identity_lookup_error(self) -> None:
+        """An error reading the cached identity must not break disconnect."""
+
+        class FailingPopDict(dict[str, tuple[tuple[str, str], ...]]):
+            def pop(self, *args: object, **kwargs: object) -> object:
+                raise RuntimeError("boom")
+
+        with patch_config_options(_USER_ATTRS):
+            session_id = self.connect_session(user_info={"email": "alice@example.com"})
+            self.session_mgr._session_user_labels = FailingPopDict(
+                self.session_mgr._session_user_labels
+            )
+            with patch(
+                "streamlit.runtime.websocket_session_manager._LOGGER.debug"
+            ) as patched_debug:
+                self.session_mgr.disconnect_session(session_id)
+            stats = self.session_mgr.get_stats()
+
+        patched_debug.assert_called_once_with(
+            "Failed to record per-user %s event", "disconnect", exc_info=True
+        )
+        assert self.session_mgr._disconnect_count == 1
+        assert not self.session_mgr.is_active_session(session_id)
+        email = ("email", "alice@example.com")
+        assert self._user_event_series(stats) == {
+            frozenset({email, ("type", "connect")}): 1
+        }
 
     def test_disconnect_does_not_leak_identity_cache(self) -> None:
         """A disconnect without reconnect/close must drop the cached identity.

@@ -32,11 +32,13 @@ from starlette.testclient import TestClient
 from streamlit.runtime.media_file_storage import MediaFileKind
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
+from streamlit.runtime.stats import CACHE_MEMORY_FAMILY, CacheStat, GaugeStat
 from streamlit.web.server.starlette.starlette_routes import (
     _ensure_xsrf_cookie,
     _set_cors_headers,
     _set_unquoted_cookie,
     _stats_to_proto,
+    _stats_to_text,
     _with_base,
     create_app_static_serving_routes,
     create_bidi_component_routes,
@@ -682,6 +684,45 @@ def test_stats_to_proto_skips_empty_families() -> None:
     metric_set = _stats_to_proto({"empty_family": []})
 
     assert len(metric_set.metric_families) == 0
+
+
+def test_stats_to_text_skips_empty_families() -> None:
+    """Families without any stats emit no OpenMetrics header lines."""
+    text = _stats_to_text(
+        {
+            "empty_family": [],
+            "active_sessions": [
+                GaugeStat(family_name="active_sessions", value=3, help="Active.")
+            ],
+        }
+    )
+
+    assert "empty_family" not in text
+    assert "# TYPE active_sessions gauge" in text
+    assert text.endswith("# EOF\n")
+
+
+def test_metrics_endpoint_skips_cheap_fetch_when_only_cache_memory_requested() -> None:
+    """Requesting only cache_memory_bytes computes just that family once."""
+    runtime = MagicMock()
+    runtime.stats_mgr.registered_families.return_value = [
+        CACHE_MEMORY_FAMILY,
+        "active_sessions",
+    ]
+    runtime.stats_mgr.get_stats.return_value = {
+        CACHE_MEMORY_FAMILY: [CacheStat("test_cache", "", 42)]
+    }
+    routes = create_metrics_routes(runtime, "")
+
+    response = _client_for(routes).get(
+        f"/_stcore/metrics?families={CACHE_MEMORY_FAMILY}"
+    )
+
+    assert response.status_code == 200
+    assert CACHE_MEMORY_FAMILY in response.text
+    runtime.stats_mgr.get_stats.assert_called_once_with(
+        family_names=[CACHE_MEMORY_FAMILY]
+    )
 
 
 def test_health_options_returns_no_content() -> None:

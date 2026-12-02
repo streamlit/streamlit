@@ -809,6 +809,38 @@ def test_dynamic_bounds_preserves_user_set_valid_value():
     assert at.datetime_input[0].value != datetime(2024, 5, 15, 12, 0)
 
 
+def test_bind_query_params_out_of_bounds_reset_removes_url_param() -> None:
+    """Test that a URL value invalidated by new bounds resets and is removed from the URL."""
+
+    def script():
+        from datetime import datetime
+
+        import streamlit as st
+
+        tighten = st.session_state.get("tighten", False)
+        st.datetime_input(
+            "datetime",
+            value=datetime(2024, 7, 15, 12, 0),
+            min_value=datetime(2024, 6, 1, 0, 0)
+            if tighten
+            else datetime(2024, 1, 1, 0, 0),
+            max_value=datetime(2024, 12, 31, 23, 59),
+            key="dt",
+            bind="query-params",
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["dt"] = "2024-03-01T10:00"
+    at.run()
+    assert at.datetime_input[0].value == datetime(2024, 3, 1, 10, 0)
+    assert at.query_params["dt"] == "2024-03-01T10:00"
+
+    at.session_state["tighten"] = True
+    at.run()
+    assert at.datetime_input[0].value == datetime(2024, 7, 15, 12, 0)
+    assert "dt" not in at.query_params
+
+
 class DateTimeInputBindQueryParamsTest(DeltaGeneratorTestCase):
     """Test query param binding for st.datetime_input."""
 
