@@ -1514,6 +1514,27 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert serde.deserialize(["2024-03-09"]) == date(2024, 3, 8)
         assert serde.deserialize(["2024-03-11"]) == date(2024, 3, 11)
 
+    def test_keyed_today_keeps_stored_bounds_with_empty_disabled_dates(
+        self,
+    ) -> None:
+        """Empty disabled_dates keeps historical Session State bounds around the stored date."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)
+
+        st.session_state.day = date(1970, 1, 2)
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input("day", key="day", disabled_dates=[])
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result == date(1970, 1, 2)
+        assert c.min == "1960-01-02"
+        assert c.max == "1980-01-02"
+
     def test_keyed_default_today_resets_unavailable_session_state(self) -> None:
         """Keyed value='today' resets an unavailable stored date instead of raising."""
 
@@ -1706,6 +1727,31 @@ def test_resolve_today_snaps_forward_for_weekday_allowlist() -> None:
         date(2024, 12, 31),
         availability,
     ) == date(2024, 3, 11)  # Monday
+
+
+def test_resolve_today_returns_none_when_all_weekdays_blocked() -> None:
+    """Blocking every weekday returns None without walking the full calendar."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=[
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ],
+    )
+    assert (
+        _resolve_today_to_selectable(
+            date(2024, 3, 9),
+            date.min,
+            date.max,
+            availability,
+        )
+        is None
+    )
 
 
 def test_resolve_today_snaps_backward_when_forward_exhausted() -> None:

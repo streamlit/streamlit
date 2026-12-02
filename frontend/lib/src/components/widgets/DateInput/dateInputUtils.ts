@@ -249,6 +249,16 @@ export function createIsDateUnavailable(
   const exactDates = new Set(element.filterDates)
   const weekdays = new Set(element.filterWeekdays)
 
+  // Empty disabled_dates disables nothing: skip the predicate so the calendar
+  // does not announce unavailable dates when every day remains selectable.
+  if (
+    mode === DateInputProto.AvailabilityMode.BLOCK &&
+    exactDates.size === 0 &&
+    weekdays.size === 0
+  ) {
+    return null
+  }
+
   // React Aria types the prop as `(DateValue) => boolean`; convert so we can
   // reuse CalendarDate helpers for ISO and weekday checks.
   return (date: DateValue): boolean => {

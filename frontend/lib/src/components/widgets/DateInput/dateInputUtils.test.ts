@@ -777,6 +777,14 @@ describe("createIsDateUnavailable", () => {
     expect(createIsDateUnavailable(element)).toBeNull()
   })
 
+  it("returns null for empty BLOCK filters", () => {
+    // disabled_dates=[] disables nothing; no predicate means no SR hint.
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
   it("blocks matching weekdays in BLOCK mode", () => {
     const element = DateInputProto.create({
       availabilityMode: DateInputProto.AvailabilityMode.BLOCK,

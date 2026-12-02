@@ -578,6 +578,15 @@ def _resolve_today_to_selectable(
             return max(earlier)
         return None
 
+    # Blocking every weekday makes the whole calendar empty; do not walk the
+    # min/max window day by day (date.min..date.max is millions of checks).
+    if (
+        availability is not None
+        and availability.mode == DateInputProto.AvailabilityMode.BLOCK
+        and availability.weekdays >= frozenset(range(1, 8))
+    ):
+        return None
+
     candidate = _step_calendar_date(today, 1)
     while candidate is not None and candidate <= max_value:
         if _is_date_selectable(candidate, min_value, max_value, availability):
@@ -2872,9 +2881,42 @@ class TimeWidgetsMixin:
                     # Keep the snapped today value as the reset target. A
                     # stored date that is still selectable is returned from
                     # widget state. Carry range mode so the range-unsupported
-                    # guard still runs.
+                    # guard still runs. For implicit bounds, also keep the
+                    # stored-value window so a historical Session State date
+                    # stays selectable near itself.
                     if stored_is_range:
                         parsed_values = replace(parsed_values, is_range=True)
+                    elif not has_explicit_bounds:
+                        try:
+                            stored_values = _DateInputValues.from_raw_values(
+                                value=state_value,
+                                min_value=min_value,
+                                max_value=max_value,
+                            )
+                        except (
+                            StreamlitValueBelowMinError,
+                            StreamlitValueAboveMaxError,
+                        ):
+                            pass
+                        else:
+                            # Empty disabled_dates disables nothing — same
+                            # Session State / bounds path as omitting the filter.
+                            if (
+                                availability.mode
+                                == DateInputProto.AvailabilityMode.BLOCK
+                                and not availability.exact_dates
+                                and not availability.weekdays
+                            ):
+                                parsed_values = stored_values
+                                value_was_today = False
+                            else:
+                                # Widen so today remains a valid reset target
+                                # while historical nearby dates stay in range.
+                                parsed_values = replace(
+                                    parsed_values,
+                                    min=min(parsed_values.min, stored_values.min),
+                                    max=max(parsed_values.max, stored_values.max),
+                                )
                 else:
                     try:
                         stored_values = _DateInputValues.from_raw_values(

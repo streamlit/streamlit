@@ -7344,6 +7344,14 @@ describe("DateInput no-op interactions", () => {
         "Use arrow keys to navigate dates. Enter to select. Escape to close.",
     },
     {
+      name: "empty BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
       name: "BLOCK",
       elementProps: {
         availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
