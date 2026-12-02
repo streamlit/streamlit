@@ -315,8 +315,8 @@ describe("SingleDateTimeInput", () => {
 
       const minute = getFieldSegment("minute")
       await user.click(minute)
-      // The first ArrowUp fills the placeholder with 00 (React Aria's
-      // midnight placeholder), so the second shows the step: 01, not 15.
+      // With no date yet, step-snapping does not run. The first ArrowUp fills
+      // the empty minute with 00; the second increments it to 01, not 15.
       await user.keyboard("{ArrowUp}{ArrowUp}")
 
       expect(minute).toHaveTextContent("01")

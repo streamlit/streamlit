@@ -1182,7 +1182,7 @@ describe("ChatInput widget", () => {
       }
     )
 
-    it("offers multi-file upload, a character count, and mic errors in the toolbar layout", async () => {
+    it("shows file chips, the character count, and mic errors when a pixel height moves the buttons to a toolbar", async () => {
       const user = userEvent.setup()
       render(
         <ChatInput
@@ -2667,14 +2667,21 @@ describe("ChatInput widget", () => {
     render(<ChatInput {...getProps()} />)
 
     const chatInput = screen.getByTestId("stChatInputTextArea")
-    const inputRow = chatInput.parentElement?.parentElement
+    // The textarea sits in StyledTextareaWrapper inside StyledInputRow, which
+    // have no test IDs. Stacking wraps the row and widens the textarea to a
+    // full line so the buttons move below it.
+    const textareaWrapper = chatInput.parentElement
+    const inputRow = textareaWrapper?.parentElement
     await user.type(chatInput, "short")
     expect(inputRow).toHaveStyle({ flexWrap: "nowrap" })
+    expect(textareaWrapper).not.toHaveStyle({ width: "100%" })
 
     await user.type(chatInput, " but now long enough to wrap")
     expect(inputRow).toHaveStyle({ flexWrap: "wrap" })
+    expect(textareaWrapper).toHaveStyle({ width: "100%" })
 
     await user.clear(chatInput)
     expect(inputRow).toHaveStyle({ flexWrap: "nowrap" })
+    expect(textareaWrapper).not.toHaveStyle({ width: "100%" })
   })
 })

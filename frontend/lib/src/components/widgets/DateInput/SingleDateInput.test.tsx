@@ -106,6 +106,8 @@ const enterActiveCalendar = async (
   return screen.getByTestId("stDateInputCalendar")
 }
 
+/** Single-mode tests run through DateInput so commits go through the real
+ * WidgetStateManager. */
 describe("SingleDateInput", () => {
   describe("calendar popover", () => {
     it("still opens and commits a date when rendered in the sidebar", async () => {
