@@ -1434,4 +1434,20 @@ describe("on_change='ignore' mode", () => {
 
     expect(setStringArrayValueSpy).toHaveBeenCalledTimes(1)
   })
+
+  describe("ButtonGroup disabled options", () => {
+    it("renders disabled option when option.disabled is true", () => {
+      const props = getProps({
+        options: [
+          { content: "Option 1" },
+          { content: "Option 2", disabled: true },
+        ],
+      })
+      render(<ButtonGroup {...props} />)
+
+      const buttons = getButtonGroupButtons()
+      expect(buttons[0]).toBeEnabled()
+      expect(buttons[1]).toBeDisabled()
+    })
+  })
 })
