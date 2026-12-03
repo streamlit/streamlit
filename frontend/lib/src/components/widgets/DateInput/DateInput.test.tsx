@@ -4953,14 +4953,6 @@ describe("DateInput year picker with a constrained range", () => {
       expectedYear: "2025",
       expectedOptions: ["2024", "2025"],
     },
-    {
-      name: "range within a single year",
-      min: "2024-08-03",
-      max: "2024-11-03",
-      value: "2024-09-01",
-      expectedYear: "2024",
-      expectedOptions: ["2024"],
-    },
   ])(
     "lists every in-range year and shows the focused one — $name",
     async ({ min, max, value, expectedYear, expectedOptions }) => {
@@ -4982,6 +4974,147 @@ describe("DateInput year picker with a constrained range", () => {
       )
     }
   )
+
+  it("collapses the year picker to a static label when only one year is in range", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2024-11-03",
+          default: ["2024-09-01"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "year" })
+    ).not.toBeInTheDocument()
+    const yearLabel = within(calendar).getByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+    expect(yearLabel).toHaveTextContent("2024")
+    expect(screen.getByRole("grid")).toHaveAccessibleName(/2024/)
+
+    // Months still span Aug–Nov, so the month picker stays a dropdown.
+    const monthTrigger = within(calendar).getByRole("button", {
+      name: "month",
+    })
+    await user.click(monthTrigger)
+    expect(
+      await screen.findByTestId("stDateInputHeaderPickerPopover")
+    ).toBeVisible()
+  })
+
+  it("collapses the month picker while the year dropdown stays openable", async () => {
+    const user = userEvent.setup()
+    // Dec 2024–Jan 2025: December is the only reachable month in 2024, but
+    // both years remain selectable.
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-12-15",
+          max: "2025-01-10",
+          default: ["2024-12-20"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "month" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(calendar).getByTestId("stDateInputHeaderPickerStatic")
+    ).toHaveTextContent(/December/)
+
+    const yearTrigger = within(calendar).getByRole("button", { name: "year" })
+    await user.click(yearTrigger)
+    const years = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    )
+    expect(years).toEqual(["2024", "2025"])
+  })
+
+  it("collapses month and year pickers when min and max fall in the same month", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-03-01",
+          max: "2024-03-31",
+          default: ["2024-03-15"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "month" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(calendar).queryByRole("button", { name: "year" })
+    ).not.toBeInTheDocument()
+
+    const staticLabels = within(calendar).getAllByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+    expect(staticLabels).toHaveLength(2)
+    expect(staticLabels[0]).toHaveTextContent(/March/)
+    expect(staticLabels[1]).toHaveTextContent("2024")
+    expect(screen.getByRole("grid")).toHaveAccessibleName(/March.*2024/)
+  })
+
+  it("keeps the month picker openable when several months are in range and others are disabled", async () => {
+    const user = userEvent.setup()
+    // Feb 1–Mar 15 2025 is one year, so the year is static text. January is
+    // disabled; February and March stay selectable, so the month picker stays open.
+    render(
+      <DateInput
+        {...getProps({
+          min: "2025-02-01",
+          max: "2025-03-15",
+          default: ["2025-02-10"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).getByTestId("stDateInputHeaderPickerStatic")
+    ).toHaveTextContent("2025")
+
+    const monthTrigger = within(calendar).getByRole("button", {
+      name: "month",
+    })
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(2)
+    expect(
+      monthOptions.find(option => option.textContent?.includes("January"))
+    ).toHaveAttribute("aria-disabled", "true")
+  })
 
   // Range mode reads RangeCalendarStateContext instead of CalendarStateContext,
   // so it needs its own coverage even though the header component is shared.
@@ -5013,76 +5146,116 @@ describe("DateInput year picker with a constrained range", () => {
     expect(years).toEqual(["2024", "2025"])
   })
 
-  // The visitor's locale chooses the calendar system, so `focusedDate` may be
-  // Buddhist or Persian while the min/max props stay Gregorian. Reading years
-  // off both without converting left the trigger blank. See #16686.
-  it.each([
-    // Buddhist months align with Gregorian ones, so only January and February
-    // 2568 (= 2025) hold a selectable day, exactly as in the Gregorian case.
-    { locale: "th", enabledMonths: 2 },
-    // Persian months straddle Gregorian ones: the bounds fall inside Solar
-    // Hijri 1403, spanning its months 5-11. A different count from `th` is what
-    // proves the month bounds are evaluated in the visitor's calendar.
-    { locale: "fa-IR", enabledMonths: 7 },
-  ])(
-    "shows the focused year and reachable months in a non-Gregorian calendar — $locale",
-    async ({ locale, enabledMonths }) => {
-      const user = userEvent.setup()
-      renderWithContexts(
-        <DateInput
-          {...getProps({
-            min: "2024-08-03",
-            max: "2025-02-03",
-            default: ["2025-02-01"],
-          })}
-        />,
-        { libConfigContext: { locale } }
-      )
+  // The app viewer's locale chooses the calendar, while min/max stay Gregorian.
+  // See #16686.
+  //
+  // Buddhist months align with Gregorian ones, so only January and February
+  // 2568 (= 2025) hold a selectable day, exactly as in the Gregorian case.
+  // Aug 2024–Feb 2025 spans two Buddhist years, so the year picker stays open.
+  it("shows the focused year and reachable months in a Buddhist calendar", async () => {
+    const user = userEvent.setup()
+    renderWithContexts(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2025-02-03",
+          default: ["2025-02-01"],
+        })}
+      />,
+      { libConfigContext: { locale: "th" } }
+    )
 
-      const region = screen.getByTestId("stDateInput")
-      // Segment and picker aria-labels are localized, so locate positionally:
-      // month is the first picker trigger, year the second.
-      await user.click(within(region).getAllByRole("spinbutton")[0])
-      const calendar = await screen.findByTestId("stDateInputCalendar")
-      const [monthTrigger, yearTrigger] = within(calendar)
-        .getAllByRole("button")
-        .filter(button => button.getAttribute("aria-haspopup") === "listbox")
+    const region = screen.getByTestId("stDateInput")
+    // Segment and picker aria-labels are localized, so locate positionally:
+    // month is the first picker trigger, year the second.
+    await user.click(within(region).getAllByRole("spinbutton")[0])
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    const [monthTrigger, yearTrigger] = within(calendar)
+      .getAllByRole("button")
+      .filter(button => button.getAttribute("aria-haspopup") === "listbox")
 
-      // Localized year strings vary with browser locale data, so compare the
-      // numeric year in the trigger against the grid's accessible name — React
-      // Aria formats that from `focusedDate` independently of this hook, so it
-      // witnesses the year actually on screen.
-      const triggerText = yearTrigger.textContent
-      const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
-      expect(triggerYear).toBeTruthy()
-      expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
-        new RegExp(String(triggerYear))
-      )
+    // Localized year strings vary with browser locale data, so compare the
+    // numeric year in the trigger against the grid's accessible name — React
+    // Aria formats that from `focusedDate` independently of this hook, so it
+    // witnesses the year actually on screen.
+    const triggerText = yearTrigger.textContent
+    const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
+    expect(triggerYear).toBeTruthy()
+    expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
+      new RegExp(String(triggerYear))
+    )
 
-      // Month availability is compared on absolute days rather than converted
-      // year numbers, so it needs its own non-Gregorian coverage: a month-off
-      // result would otherwise be silent. Counts rather than localized month
-      // names, which shift with locale data.
-      await user.click(monthTrigger)
-      const monthOptions = await screen.findAllByRole("option")
-      const reachable = monthOptions.filter(
-        option => option.getAttribute("aria-disabled") !== "true"
-      )
-      expect(monthOptions).toHaveLength(12)
-      expect(reachable).toHaveLength(enabledMonths)
-      // The month on screen must be one the user can still choose.
-      expect(reachable.map(option => option.textContent)).toContain(
-        monthTrigger.textContent
-      )
-      await user.keyboard("{Escape}")
+    // Month availability is compared on absolute days rather than converted
+    // year numbers, so it needs its own non-Gregorian coverage: a month-off
+    // result would otherwise be silent. Counts rather than localized month
+    // names, which shift with locale data.
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(2)
+    // The month on screen must be one the user can still choose.
+    expect(reachable.map(option => option.textContent)).toContain(
+      monthTrigger.textContent
+    )
+    await user.keyboard("{Escape}")
 
-      await user.click(yearTrigger)
-      const options = (await screen.findAllByRole("option")).map(
-        option => option.textContent
-      )
-      expect(options).toContain(triggerText)
-    }
-  )
+    await user.click(yearTrigger)
+    const options = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    )
+    expect(options).toContain(triggerText)
+  })
+
+  // Persian months straddle Gregorian ones. These bounds fall in Solar Hijri
+  // 1403 and span months 5–11. That count differs from the Buddhist test,
+  // which shows the month bounds use the locale's calendar. One Persian year
+  // means the year picker is static text.
+  it("shows reachable months and a collapsed year in a Persian calendar", async () => {
+    const user = userEvent.setup()
+    renderWithContexts(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2025-02-03",
+          default: ["2025-02-01"],
+        })}
+      />,
+      { libConfigContext: { locale: "fa-IR" } }
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(within(region).getAllByRole("spinbutton")[0])
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    const listboxTriggers = within(calendar)
+      .getAllByRole("button")
+      .filter(button => button.getAttribute("aria-haspopup") === "listbox")
+    const monthTrigger = listboxTriggers[0]
+    const yearLabel = within(calendar).getByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+
+    const triggerText = yearLabel.textContent
+    const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
+    expect(triggerYear).toBeTruthy()
+    expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
+      new RegExp(String(triggerYear))
+    )
+    expect(listboxTriggers).toHaveLength(1)
+
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(7)
+    expect(reachable.map(option => option.textContent)).toContain(
+      monthTrigger.textContent
+    )
+  })
 
   it("caps a wide range at the visible-year window around the focused year", async () => {
     const user = userEvent.setup()
