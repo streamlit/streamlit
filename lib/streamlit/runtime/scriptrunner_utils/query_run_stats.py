@@ -69,35 +69,42 @@ class SnowflakeQueryRecord:
 
 class SnowflakeQueryLog:
     """The first ``MAX_SNOWFLAKE_QUERIES`` Snowflake queries of one script run,
-    and a count of the queries after them.
+    in the order they finished, and a count of the queries after them.
+
+    A finished query reserves its place before its record is built, because
+    building it walks the stack and can read files. Otherwise a query that
+    finished first could be listed after a later one, or dropped in its favor.
     """
 
     def __init__(self) -> None:
         # Guards both fields, which any thread of the run can update.
         self._lock = threading.Lock()
-        self._queries: list[SnowflakeQueryRecord] = []
+        # None for a reserved place whose record isn't set yet.
+        self._queries: list[SnowflakeQueryRecord | None] = []
         self._dropped = 0
 
-    @property
-    def is_full(self) -> bool:
-        """Whether ``add`` would drop the next query, so callers can skip
-        building its record.
+    def reserve(self) -> int | None:
+        """Reserve the next place for a query that just finished, and return
+        its index for ``set``. Return None, and count the query as dropped, if
+        the log is full.
         """
-        return len(self._queries) >= MAX_SNOWFLAKE_QUERIES
-
-    def add(self, query: SnowflakeQueryRecord) -> None:
         with self._lock:
-            if len(self._queries) < MAX_SNOWFLAKE_QUERIES:
-                self._queries.append(query)
-            else:
+            if len(self._queries) >= MAX_SNOWFLAKE_QUERIES:
                 self._dropped += 1
+                return None
+            self._queries.append(None)
+            return len(self._queries) - 1
 
-    def count_dropped(self) -> None:
-        """Count a query that was dropped without a record."""
+    def set(self, index: int, query: SnowflakeQueryRecord) -> None:
+        """Fill in the place that ``reserve`` returned ``index`` for."""
         with self._lock:
-            self._dropped += 1
+            self._queries[index] = query
 
     def snapshot(self) -> tuple[tuple[SnowflakeQueryRecord, ...], int]:
-        """Return the listed queries and the dropped count."""
+        """Return the listed queries and the dropped count. A place whose
+        record isn't set, because building it is still running or failed, is
+        left out.
+        """
         with self._lock:
-            return tuple(self._queries), self._dropped
+            queries = tuple(query for query in self._queries if query is not None)
+            return queries, self._dropped

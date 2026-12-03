@@ -911,7 +911,8 @@ def test_failed_queries_are_listed(
     snowflake_connection: SnowflakeConnection,
 ) -> None:
     """Failed connector and SQLAlchemy queries are listed with the query ID
-    from their cursor or error.
+    from their cursor or error, and a SQLAlchemy error without one is only
+    counted.
     """
     snowflake_connection._raw_instance.error = FakeSnowflakeError()  # type: ignore[attr-defined]
     with pytest.raises(FakeSnowflakeError):
@@ -919,8 +920,10 @@ def test_failed_queries_are_listed(
     error = FakeSnowflakeError()
     error.sfqid = "sqlalchemy-failed"  # type: ignore[attr-defined]
     _sqlalchemy_execute(clock, error=error)
+    _sqlalchemy_execute(clock, error=FakeSnowflakeError())
 
     assert _query_ids(app_ctx.shared.stats) == ["query-1", "sqlalchemy-failed"]
+    assert _totals(app_ctx).queries == 3
 
 
 def test_sqlalchemy_queries_are_listed_only_with_a_query_id(
@@ -1070,6 +1073,9 @@ def test_app_frames_are_innermost_first_up_to_the_limit() -> None:
 def test_only_files_in_the_app_directory_outside_packages_are_app_files(
     tmp_path: Path, relative_path: str, is_app_file: bool
 ) -> None:
+    """Files under the app's directory are app files, except those in an
+    installed-package directory, and files outside it aren't.
+    """
     app_dir = os.path.realpath(tmp_path / "app")
 
     path = query_telemetry._app_file_path(os.path.join(app_dir, relative_path), app_dir)
@@ -1077,35 +1083,49 @@ def test_only_files_in_the_app_directory_outside_packages_are_app_files(
     assert (path is not None) is is_app_file
 
 
-def test_app_files_depend_only_on_directories_inside_the_app(tmp_path: Path) -> None:
-    """An app under site-packages still has app files, and Streamlit's files
-    aren't app files even inside the app's directory, as in an editable
-    install.
+def test_app_inside_a_site_packages_directory_has_app_files(tmp_path: Path) -> None:
+    """Only package directories below the app's directory exclude files, so an
+    app that itself lives under site-packages still has app files.
     """
     app_dir = os.path.realpath(tmp_path / "site-packages" / "app")
-    streamlit_parent = os.path.dirname(query_telemetry._STREAMLIT_DIR)
 
     assert query_telemetry._app_file_path(os.path.join(app_dir, "app.py"), app_dir)
+
+
+def test_streamlit_files_are_never_app_files() -> None:
+    """Streamlit's own files aren't app files even inside the app's directory,
+    as in an editable install.
+    """
+    streamlit_parent = os.path.dirname(query_telemetry._STREAMLIT_DIR)
+
     assert (
         query_telemetry._app_file_path(query_telemetry.__file__, streamlit_parent)
         is None
     )
 
 
-def test_listing_failure_still_counts_the_query(
+def test_listing_failures_still_count_the_query(
     app_ctx: ScriptRunContext, clock: FakeClock
 ) -> None:
-    """A failure while listing a query leaves it counted and timed, and out of
-    the list.
+    """A failure while reading a query's ID or listing the query leaves it
+    counted and timed, and out of the list.
     """
+
+    class BrokenCursor:
+        @property
+        def sfqid(self) -> str:
+            raise RuntimeError("cursor broke")
+
+    with query_telemetry.record_query(BrokenCursor()):
+        clock.advance(0.5)
     with patch.object(
         query_telemetry, "_app_frames", side_effect=RuntimeError("telemetry broke")
     ):
         _snowflake_query(clock, "query")
 
     totals = _totals(app_ctx)
-    assert totals.queries == 1
-    assert totals.time == pytest.approx(0.5)
+    assert totals.queries == 2
+    assert totals.time == pytest.approx(1.0)
     assert _query_ids(app_ctx.shared.stats) == []
 
 

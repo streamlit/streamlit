@@ -66,7 +66,7 @@ from streamlit.runtime.scriptrunner import (
     get_script_run_ctx,
     magic_funcs,
 )
-from streamlit.runtime.scriptrunner_utils import run_stats
+from streamlit.runtime.scriptrunner_utils import query_run_stats, run_stats
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
 from streamlit.runtime.scriptrunner_utils.query_run_stats import SnowflakeQueryRecord
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -1536,25 +1536,28 @@ def test_create_page_profile_message_reports_snowflake_queries() -> None:
     """
     ctx = create_mock_script_run_ctx()
     log = ctx.shared.stats.snowflake_queries
-    log.add(
+    records = [
         SnowflakeQueryRecord(
             query_id="query-1",
             run_location=SnowflakeQuery.FRAGMENT,
             in_cache=True,
             in_command=False,
             app_frames=(("0123456789ab", 12), ("ba9876543210", 3)),
-        )
-    )
-    log.add(
+        ),
         SnowflakeQueryRecord(
             query_id="query-2",
             run_location=SnowflakeQuery.MAIN_SCRIPT,
             in_cache=False,
             in_command=True,
             app_frames=(),
-        )
-    )
-    log.count_dropped()
+        ),
+    ]
+    with patch.object(query_run_stats, "MAX_SNOWFLAKE_QUERIES", 2):
+        for record in records:
+            index = log.reserve()
+            assert index is not None
+            log.set(index, record)
+        assert log.reserve() is None
 
     with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
         msg = metrics_util.create_page_profile_message([], 0, 0)

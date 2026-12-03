@@ -131,8 +131,8 @@ message SnowflakeQuery {
 
 // A line in one of the app's files.
 message SourceLocation {
-  // The first 12 hex characters of the SHA-256 digest of the file's bytes,
-  // when the page profile recorded the location.
+  // The first 12 hex characters of the SHA-256 digest of the file's bytes
+  // when the query finished.
   string file_hash = 1;
   // 1-based line number, or 0 when Python didn't report one.
   int32 line = 2;

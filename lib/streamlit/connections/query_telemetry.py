@@ -17,7 +17,8 @@
 # the packages are available.
 # mypy: no-warn-unused-ignores
 
-"""Records database queries for the page profile's per-run query totals.
+"""Records database queries for the page profile's per-run query totals and
+its list of Snowflake queries.
 
 Only hooks the libraries provide are used, and the cursors, engines and
 sessions an app gets are never replaced or wrapped, so some queries aren't
@@ -49,8 +50,8 @@ Snowflake's dialect, failed ones included, and Snowpark queries other than its
 describe queries. Each lists the app frames that led to it, so that a tool
 with the app's source, such as Cortex Code, can find where the query came
 from. An app frame is in a file under the main script's directory, outside
-Streamlit and installed packages. Its file is identified by a hash of its
-contents rather than its path.
+Streamlit and the installed packages there. Its file is identified by a hash
+of its contents rather than its path.
 """
 
 from __future__ import annotations
@@ -103,6 +104,8 @@ _FILE_HASH_LENGTH: Final = 12
 # Directories of installed packages, which aren't app code even inside the
 # app's directory, for example in a virtual environment there.
 _PACKAGE_DIR_NAMES: Final = frozenset({"site-packages", "dist-packages"})
+# Streamlit's own package, whose frames are never app frames, even in an
+# editable install inside the app's directory.
 _STREAMLIT_DIR: Final = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # Maps an app file's real path to its modification time, size and hash when it
 # was last hashed.
@@ -227,7 +230,11 @@ def _app_frames(app_dir: str) -> tuple[tuple[str, int], ...]:
 
 
 def _run_location() -> SnowflakeQuery.RunLocation.ValueType:
-    """Return where the calling thread is in the script run."""
+    """Return where the calling thread is in the script run.
+
+    A widget callback is CALLBACK even when its widget is in a fragment, and a
+    parallel fragment's worker is PARALLEL_FRAGMENT rather than FRAGMENT.
+    """
     try:
         state = ThreadState.get()
     except RuntimeError:
@@ -250,17 +257,18 @@ def _add_snowflake_query(
     in_cache: bool,
 ) -> None:
     """Add a query that finished on the calling thread to ``snowflake_queries``."""
-    if snowflake_queries.is_full:
-        snowflake_queries.count_dropped()
+    index = snowflake_queries.reserve()
+    if index is None:
         return
-    snowflake_queries.add(
+    snowflake_queries.set(
+        index,
         SnowflakeQueryRecord(
             query_id=query_id,
             run_location=_run_location(),
             in_cache=in_cache,
             in_command=in_command,
             app_frames=_app_frames(app_dir) if app_dir is not None else (),
-        )
+        ),
     )
 
 
@@ -270,9 +278,9 @@ def _query_id(value: Any) -> str | None:
 
 
 def _query_overlap(thread_stats: ThreadRunStats) -> tuple[bool, bool]:
-    """Return ``(in_command, in_cache)`` for a query on the calling thread, from
-    when it starts if it's timed, or when it finishes if not. ``in_cache`` is
-    True only if the query isn't in a listed command.
+    """Return ``(in_command, in_cache)`` for a query on the calling thread.
+    Timed queries call this when they start, and untimed ones when they
+    finish. ``in_cache`` is True only if the query isn't in a listed command.
 
     A cached call's times leave out the listed commands it runs, while a
     command's time includes everything it runs, so a query inside both counts
@@ -353,11 +361,15 @@ def _start_query_safely() -> QueryTimer | None:
 
 
 def _finish_safely(timer: QueryTimer, query_id_source: Any = None) -> None:
-    """Finish ``timer``, with the Snowflake query ID in the ``sfqid``
-    attribute of ``query_id_source``, if it has one.
-    """
+    """Finish ``timer`` with the query ID in ``query_id_source.sfqid``, if any."""
     try:
-        timer.finish(_query_id(getattr(query_id_source, "sfqid", None)))
+        query_id = _query_id(getattr(query_id_source, "sfqid", None))
+    except Exception as ex:
+        # The query still counts toward the totals, without being listed.
+        _LOGGER.debug("Failed to read a query ID", exc_info=ex)
+        query_id = None
+    try:
+        timer.finish(query_id)
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
 
@@ -367,7 +379,8 @@ def record_query(cursor: Any = None) -> Generator[None, None, None]:
     """Time the block as one query, if the page profile records it.
 
     ``cursor`` is the Snowflake connector cursor that runs the query, whose
-    query ID is read when the block exits.
+    query ID is read when the block exits. Without a ``cursor``, the query is
+    counted and timed but not listed.
 
     Errors while recording are swallowed, and an error raised by the block
     always propagates unchanged.
@@ -459,6 +472,8 @@ def install_sqlalchemy_hooks(engine: Engine) -> None:
 def _record_snowpark_query(query_record: Any) -> None:
     try:
         query_id = None
+        # Snowpark runs describe queries itself to learn result schemas, so
+        # they don't point at app code worth optimizing.
         if not getattr(query_record, "is_describe", False):
             query_id = _query_id(getattr(query_record, "query_id", None))
         record_untimed_query(query_id)
