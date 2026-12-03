@@ -529,6 +529,58 @@ describe("metrics helpers", () => {
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })
 
+  const pageProfileWithSnowflakeQueries = (): ReturnType<
+    typeof PageProfile.toObject
+  > =>
+    decodedPageProfile({
+      execTime: 5,
+      snowflakeQueries: {
+        queries: [
+          {
+            queryId: "01b2c3d4-0000-1111-0000-000000000001",
+            inCache: true,
+            appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+          },
+        ],
+        dropped: 2,
+      },
+    })
+
+  it("buildEventProto forwards snowflakeQueries for postMessage - pageProfile", async () => {
+    const mm = getMetricsManager(undefined, "postMessage")
+    await mm.initialize({ gatherUsageStats: true })
+
+    const event = mm
+      .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+      .toJSON()
+
+    expect(event.snowflakeQueries).toStrictEqual({
+      queries: [
+        {
+          queryId: "01b2c3d4-0000-1111-0000-000000000001",
+          inCache: true,
+          appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+        },
+      ],
+      dropped: "2",
+    })
+  })
+
+  it.each(["", "https://metrics.example.com/events"])(
+    "buildEventProto drops snowflakeQueries for HTTP destinations - metricsUrl %s",
+    async metricsUrl => {
+      const mm = getMetricsManager(undefined, metricsUrl)
+      await mm.initialize({ gatherUsageStats: true })
+
+      const event = mm
+        .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+        .toJSON()
+
+      expect(event.execTime).toBe("5")
+      expect(event).not.toHaveProperty("snowflakeQueries")
+    }
+  )
+
   it("buildEventProto forwards arrowBytes and receivedMessages through toJSON - pageProfile", async () => {
     const mm = getMetricsManager()
     await mm.initialize({ gatherUsageStats: true })

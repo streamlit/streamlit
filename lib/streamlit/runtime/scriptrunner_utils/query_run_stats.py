@@ -12,18 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Per-run database query totals reported in the page profile.
+"""Per-run database query totals and Snowflake queries reported in the page
+profile.
 
 Each thread records its queries in the ``QueryTotals`` of its own
 ``ThreadRunStats`` (see ``run_stats.py``), written only by that thread, so
 concurrent queries (for example from parallel fragments) never contend on a
 lock for their counts. The totals are combined when the run's page profile is
-built.
+built. The run's Snowflake queries go to one ``SnowflakeQueryLog``, shared by
+every thread, so that they stay in the order they finished.
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from streamlit.proto.PageProfile_pb2 import SnowflakeQuery
+
+# The most Snowflake queries one page profile lists.
+MAX_SNOWFLAKE_QUERIES: Final = 50
 
 
 @dataclass(slots=True)
@@ -43,3 +53,51 @@ class QueryTotals:
         self.time += other.time
         self.time_in_cache += other.time_in_cache
         self.time_in_commands += other.time_in_commands
+
+
+@dataclass(frozen=True, slots=True)
+class SnowflakeQueryRecord:
+    """One Snowflake query, as listed in ``PageProfile.snowflake_queries``."""
+
+    query_id: str
+    run_location: SnowflakeQuery.RunLocation.ValueType
+    in_cache: bool
+    in_command: bool
+    # (file hash, line) pairs, innermost first.
+    app_frames: tuple[tuple[str, int], ...]
+
+
+class SnowflakeQueryLog:
+    """The first ``MAX_SNOWFLAKE_QUERIES`` Snowflake queries of one script run,
+    and a count of the queries after them.
+    """
+
+    def __init__(self) -> None:
+        # Guards both fields, which any thread of the run can update.
+        self._lock = threading.Lock()
+        self._queries: list[SnowflakeQueryRecord] = []
+        self._dropped = 0
+
+    @property
+    def is_full(self) -> bool:
+        """Whether ``add`` would drop the next query, so callers can skip
+        building its record.
+        """
+        return len(self._queries) >= MAX_SNOWFLAKE_QUERIES
+
+    def add(self, query: SnowflakeQueryRecord) -> None:
+        with self._lock:
+            if len(self._queries) < MAX_SNOWFLAKE_QUERIES:
+                self._queries.append(query)
+            else:
+                self._dropped += 1
+
+    def count_dropped(self) -> None:
+        """Count a query that was dropped without a record."""
+        with self._lock:
+            self._dropped += 1
+
+    def snapshot(self) -> tuple[tuple[SnowflakeQueryRecord, ...], int]:
+        """Return the listed queries and the dropped count."""
+        with self._lock:
+            return tuple(self._queries), self._dropped
