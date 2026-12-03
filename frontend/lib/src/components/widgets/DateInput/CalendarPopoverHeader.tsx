@@ -111,7 +111,7 @@ function HeaderPickerSelect({
 }): ReactElement {
   const theme = useEmotionTheme()
   const selectedLabel = items.find(item => item.id === value)?.formatted ?? ""
-  const selectableCount = items.filter(item => !item.isDisabled).length
+  const selectableCount = items.filter(item => item.isDisabled !== true).length
 
   const [isOpen, setIsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
