@@ -57,6 +57,7 @@ import {
   StyledCalendarHeaderSelect,
   StyledCalendarHeaderSelectChevron,
   StyledCalendarHeaderSelectTrigger,
+  StyledCalendarHeaderStaticLabel,
   StyledCalendarHeadingFallback,
   StyledDropdownListBox,
   StyledDropdownListBoxItem,
@@ -91,6 +92,11 @@ const renderPickerItem = (item: unknown): ReactElement => {
  * RAC marks the rest of the page (including the outer calendar) as inert.
  * `useOverlayDismissal` provides the outside-click dismissal that isNonModal
  * disables.
+ *
+ * When min/max leave at most one reachable option, render a static label
+ * instead of a Select — a chevron would imply choices that do not exist.
+ * Out-of-bounds months stay listed-but-disabled when other months remain
+ * reachable; availability gaps do not collapse or disable months here.
  */
 function HeaderPickerSelect({
   ariaLabel,
@@ -105,6 +111,7 @@ function HeaderPickerSelect({
 }): ReactElement {
   const theme = useEmotionTheme()
   const selectedLabel = items.find(item => item.id === value)?.formatted ?? ""
+  const selectableCount = items.filter(item => !item.isDisabled).length
 
   const [isOpen, setIsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -137,6 +144,14 @@ function HeaderPickerSelect({
     },
     [onChange]
   )
+
+  if (selectableCount <= 1) {
+    return (
+      <StyledCalendarHeaderStaticLabel data-testid="stDateInputHeaderPickerStatic">
+        {selectedLabel}
+      </StyledCalendarHeaderStaticLabel>
+    )
+  }
 
   return (
     <StyledCalendarHeaderSelect
