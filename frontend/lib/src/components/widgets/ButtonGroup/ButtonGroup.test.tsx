@@ -1136,6 +1136,32 @@ describe("ButtonGroup wrap", () => {
     expect(setScrollLeft).toHaveBeenCalledTimes(2)
   })
 
+  it("scrolls the selected option into view when size changes", () => {
+    mockSelectedOptionOutOfView()
+    const setScrollLeft = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set")
+
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      default: [2],
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    expect(setScrollLeft).toHaveBeenCalledTimes(1)
+
+    // Wider options can push the selected one out of view.
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    expect(setScrollLeft).toHaveBeenCalledTimes(2)
+  })
+
   it("scrolls the focused selected option in multi-select, not the leftmost", async () => {
     const user = userEvent.setup()
     mockSelectedOptionOutOfView()

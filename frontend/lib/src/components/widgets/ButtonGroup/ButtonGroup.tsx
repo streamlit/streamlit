@@ -234,6 +234,9 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
     }
   }, [required])
 
+  // Pills and segmented controls are 2rem tall by default, which is "medium".
+  const controlSize = mapProtoButtonSize(element.size, "medium")
+
   // Keep a selected option visible when wrap is false.
   // Defaults are never focused, so native focus scrolling is not enough.
   // Assign scrollLeft instead of scrollIntoView so ancestors like stMain do not pan.
@@ -244,6 +247,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   //   selections do not yank the viewport.
   // - Depend on overflowLayoutKey (not the options array reference) so a
   //   reorder still scrolls, but unrelated reruns do not.
+  // - Depend on controlSize because compact sizes use less padding, which
+  //   changes the option widths.
   useEffect(() => {
     if (wrap || !groupRef.current || value.length === 0) return
     const group = groupRef.current
@@ -255,7 +260,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
       : group.querySelector("[data-selected]")
     if (!selectedOption) return
     scrollOptionIntoGroup(group, selectedOption)
-  }, [wrap, value, overflowLayoutKey])
+  }, [wrap, value, overflowLayoutKey, controlSize])
 
   // When options change and the currently stored value no longer matches any
   // option (e.g. because format_func changed dynamically due to a language
@@ -328,8 +333,6 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   )
 
   const isPills = style === ButtonGroupProto.Style.PILLS
-  // Pills and segmented controls are 2rem tall by default, which is "medium".
-  const controlSize = mapProtoButtonSize(element.size, "medium")
 
   const optionElements = useMemo(() => {
     const ButtonEl = isPills
