@@ -320,9 +320,8 @@ def _build_proto(
         if help is not None:
             proto.help = to_help_str(help)
 
-    # wrap and size are layout-only and intentionally excluded from the element
-    # id (they are not passed to compute_and_register_element_id), so changing
-    # them never resets the widget's value.
+    # Leave wrap and size out of the element ID: they only change layout, so
+    # changing them must not reset the widget's value.
     if wrap is not None:
         proto.wrap = wrap
     proto.size = size

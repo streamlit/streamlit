@@ -1251,9 +1251,10 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
         command(["a", "b", "c"])
 
     def test_button_group_size_excluded_from_id(self):
-        """A size change keeps the selection, so ``size`` is left out of the element ID.
+        """``size`` is left out of the element ID.
 
-        Two unkeyed pills that differ only in size therefore collide.
+        Two unkeyed pills that differ only in size therefore collide. The AppTest
+        ``test_size_change_keeps_selection`` covers the selection surviving a rerun.
         """
         st.pills("same label", ["a", "b", "c"])
         with pytest.raises(StreamlitDuplicateElementId):
@@ -1638,9 +1639,36 @@ class TestButtonGroupAppTest:
         at = AppTest.from_function(script).run()
 
         assert not at.exception
-        sizes = ButtonLikeSizeProto
-        assert at.button_group("pills").proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
-        assert at.button_group("segments").proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+        assert (
+            at.button_group("pills").proto.size
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL
+        )
+        assert (
+            at.button_group("segments").proto.size
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+        )
+
+    def test_size_change_keeps_selection(self):
+        """Changing only ``size`` on an unkeyed pills keeps the selected option."""
+
+        def script():
+            import streamlit as st
+
+            size = "small" if st.session_state.get("compact") else None
+            st.pills("Pills", ["a", "b", "c"], size=size)
+
+        at = AppTest.from_function(script).run()
+        at.button_group[0].select("b").run()
+        assert at.button_group[0].value == "b"
+
+        at.session_state["compact"] = True
+        at.run()
+
+        assert not at.exception
+        assert at.button_group[0].value == "b"
+        assert (
+            at.button_group[0].proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+        )
 
 
 class TestDynamicFormatFuncCallback:

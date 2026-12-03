@@ -792,8 +792,9 @@ def test_segmented_control_size_presets_match_snapshot(
     assert_snapshot(size_row, name="st_segmented_control-sizes")
 
 
-def test_segmented_control_size_presets_set_option_height(app: Page):
-    """Each size sets its own option height in rem at the default root font size."""
+def test_segmented_control_size_layout(app: Page):
+    """Options keep their preset height, stay aligned and truncate long labels."""
+    # Each size sets its own option height in rem at the default root font size.
     expected_heights = {"xsmall": 24, "small": 28, "medium": 32, "large": 40}
     for size, expected_height in expected_heights.items():
         option = (
@@ -801,13 +802,12 @@ def test_segmented_control_size_presets_set_option_height(app: Page):
             .locator("button")
             .first
         )
+        expect(option).to_be_visible()
         box = option.bounding_box()
         assert box is not None
         assert box["height"] == pytest.approx(expected_height, abs=0.5)
 
-
-def test_compact_segmented_control_are_vertically_aligned_in_centered_row(app: Page):
-    """Compact groups must not add wrapper height that misaligns horizontal rows."""
+    # Compact groups must not add wrapper height that misaligns horizontal rows.
     centers = []
     for key in ["compact_text", "compact_icon", "compact_multi"]:
         option = get_button_group(app, key).locator("button").first
@@ -817,11 +817,8 @@ def test_compact_segmented_control_are_vertically_aligned_in_centered_row(app: P
         centers.append(box["y"] + box["height"] / 2)
     assert max(centers) - min(centers) < 0.5
 
-
-def test_compact_segmented_control_option_keeps_height_with_long_label(app: Page):
-    """A compact option truncates a long label instead of growing taller."""
+    # A compact option truncates a long label instead of growing taller.
     option = get_button_group(app, "compact_long_label").locator("button").first
-    expect(option).to_be_visible()
     box = option.bounding_box()
     assert box is not None
     assert box["height"] == pytest.approx(24, abs=0.5)

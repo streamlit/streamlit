@@ -795,12 +795,11 @@ const StyledBaseToggleButton = styled(ToggleButton)(({ theme }) => ({
 }))
 
 /**
- * Returns the height and, for the compact sizes, the padding and line height
- * of a pills or segmented control option for a public size. Options have a
- * fixed height and truncate long labels, so `height` is set along with
- * `minHeight`. `"medium"` and `"large"` keep the default padding.
- * `compactPaddingInline` is the horizontal padding of the compact sizes, one
- * step below the default padding of the option.
+ * Returns the fixed height of a pills or segmented control option for a
+ * public size. Options truncate long labels instead of growing, so `height`
+ * and `minHeight` are both set. `"xsmall"` and `"small"` also drop the
+ * vertical padding, use `compactPaddingInline` horizontally, and tighten the
+ * line height.
  */
 function getToggleSizeStyle(
   controlSize: ButtonControlSize,
