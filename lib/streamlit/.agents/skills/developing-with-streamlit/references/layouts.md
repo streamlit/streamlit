@@ -187,6 +187,8 @@ with st.container(horizontal=True, wrap=False):
 
 For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, and `st.link_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
 
+`st.pills` and `st.segmented_control` accept the same `size` values. Their standard height is 2rem, which is `"medium"`, so pass `size="large"` to match a standard-height button next to them.
+
 ## Aligning elements
 
 Use `horizontal_alignment` on containers to position elements:

@@ -37,6 +37,7 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.ButtonGroup_pb2 import ButtonGroup as ButtonGroupProto
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.runtime.state.session_state import get_script_run_ctx
 from streamlit.testing.v1.app_test import AppTest
@@ -1192,6 +1193,72 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitDuplicateElementId):
             st.pills("same label", ["a", "b", "c"], wrap=False)
 
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_default_size_is_unspecified_in_proto(
+        self, command: Callable[..., None]
+    ):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as medium."""
+        command(["a", "b", "c"])
+
+        element_proto = self.get_delta_from_queue().new_element.button_group
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            (command, size, proto_value)
+            for (command,) in get_command_matrix([])
+            for size, proto_value in (
+                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+                ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+                ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+                ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+            )
+        ]
+    )
+    def test_button_group_size_is_forwarded_to_proto(
+        self, command: Callable[..., None], size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+        command(["a", "b", "c"], size=size)
+
+        element_proto = self.get_delta_from_queue().new_element.button_group
+        assert element_proto.size == proto_value
+
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_invalid_size_error_lists_all_options(
+        self, command: Callable[..., None]
+    ):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            command(["a", "b", "c"], size="huge")
+
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_invalid_size_does_not_register_element_id(
+        self, command: Callable[..., None]
+    ):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed widget after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            command(["a", "b", "c"], size=[])
+        command(["a", "b", "c"])
+
+    def test_button_group_size_excluded_from_id(self):
+        """A size change keeps the selection, so ``size`` is left out of the element ID.
+
+        Two unkeyed pills that differ only in size therefore collide.
+        """
+        st.pills("same label", ["a", "b", "c"])
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.pills("same label", ["a", "b", "c"], size="small")
+
     def test_invalid_style(self):
         """Test internal button_group command does not accept invalid style."""
 
@@ -1558,6 +1625,22 @@ class TestButtonGroupAppTest:
         at.button_group("sc").select("y").run()
         assert at.button_group("sc").value == "y"
         assert not at.exception
+
+    def test_size_is_available_on_apptest_elements(self):
+        """AppTest exposes the size of pills and segmented controls on the proto."""
+
+        def script():
+            import streamlit as st
+
+            st.pills("Pills", ["a", "b"], size="xsmall", key="pills")
+            st.segmented_control("Segments", ["a", "b"], size="small", key="segments")
+
+        at = AppTest.from_function(script).run()
+
+        assert not at.exception
+        sizes = ButtonLikeSizeProto
+        assert at.button_group("pills").proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
+        assert at.button_group("segments").proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
 
 
 class TestDynamicFormatFuncCallback:

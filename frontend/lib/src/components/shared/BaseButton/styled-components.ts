@@ -763,8 +763,6 @@ const StyledBaseToggleButton = styled(ToggleButton)(({ theme }) => ({
   color: theme.colors.bodyText,
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.base,
-  height: theme.sizes.largeLogoHeight,
-  minHeight: theme.sizes.largeLogoHeight,
   maxWidth: theme.sizes.contentMaxWidth,
   cursor: "pointer",
   userSelect: "none" as const,
@@ -796,12 +794,48 @@ const StyledBaseToggleButton = styled(ToggleButton)(({ theme }) => ({
   },
 }))
 
+/**
+ * Returns the height and, for the compact sizes, the padding and line height
+ * of a pills or segmented control option for a public size. Options have a
+ * fixed height and truncate long labels, so `height` is set along with
+ * `minHeight`. `"medium"` and `"large"` keep the default padding.
+ * `compactPaddingInline` is the horizontal padding of the compact sizes, one
+ * step below the default padding of the option.
+ */
+function getToggleSizeStyle(
+  controlSize: ButtonControlSize,
+  theme: EmotionTheme,
+  compactPaddingInline: string
+): CSSObject {
+  const heights: Record<ButtonControlSize, string> = {
+    xsmall: theme.sizes.buttonHeightXSmall,
+    small: theme.sizes.buttonHeightSmall,
+    medium: theme.sizes.buttonHeightMedium,
+    large: theme.sizes.minElementHeight,
+  }
+  const sizeStyle: CSSObject = {
+    height: heights[controlSize],
+    minHeight: heights[controlSize],
+  }
+  if (controlSize === "xsmall" || controlSize === "small") {
+    return {
+      ...sizeStyle,
+      paddingBlock: theme.spacing.none,
+      paddingInline: compactPaddingInline,
+      lineHeight: theme.lineHeights.tight,
+    }
+  }
+  return sizeStyle
+}
+
 export const StyledPillsToggleButton = styled(StyledBaseToggleButton)<{
   $containerWidth: boolean
   $wrap: boolean
-}>(({ theme, $containerWidth, $wrap }) => ({
+  $controlSize: ButtonControlSize
+}>(({ theme, $containerWidth, $wrap, $controlSize }) => ({
   borderRadius: theme.radii.full,
   padding: `${theme.spacing.twoXS} ${theme.spacing.md}`,
+  ...getToggleSizeStyle($controlSize, theme, theme.spacing.sm),
   ...getToggleOptionFlex($wrap, $containerWidth),
   "&[data-selected]:not([data-disabled])": {
     backgroundColor: transparentize(theme.colors.primary, 0.9),
@@ -858,9 +892,11 @@ export const StyledSegmentedControlToggleButton = styled(
 )<{
   $containerWidth: boolean
   $wrap: boolean
-}>(({ theme, $containerWidth, $wrap }) => ({
+  $controlSize: ButtonControlSize
+}>(({ theme, $containerWidth, $wrap, $controlSize }) => ({
   padding: `${theme.spacing.twoXS} ${theme.spacing.lg}`,
   borderRadius: "0",
+  ...getToggleSizeStyle($controlSize, theme, theme.spacing.md),
   ...getToggleOptionFlex($wrap, $containerWidth),
   // Cap segment width only when wrapping; scroll mode keeps natural widths.
   maxWidth: $wrap ? "100%" : undefined,

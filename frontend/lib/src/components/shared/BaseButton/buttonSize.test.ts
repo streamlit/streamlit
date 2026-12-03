@@ -35,4 +35,21 @@ describe("mapProtoButtonSize", () => {
   ])("falls back to large for %s", protoSize => {
     expect(mapProtoButtonSize(protoSize)).toBe("large")
   })
+
+  it.each([
+    undefined,
+    null,
+    streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_UNSPECIFIED,
+  ])("falls back to the given default for %s", protoSize => {
+    expect(mapProtoButtonSize(protoSize, "medium")).toBe("medium")
+  })
+
+  it("keeps an explicit large when the default is medium", () => {
+    expect(
+      mapProtoButtonSize(
+        streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE,
+        "medium"
+      )
+    ).toBe("large")
+  })
 })

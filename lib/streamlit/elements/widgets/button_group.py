@@ -30,8 +30,10 @@ from streamlit.dataframe_util import convert_anything_to_list
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     Width,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.options_selector_utils import (
     convert_to_sequence_and_check_comparable,
@@ -60,6 +62,7 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.ButtonGroup_pb2 import ButtonGroup as ButtonGroupProto
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.runtime.state import (
@@ -294,6 +297,9 @@ def _build_proto(
     help: str | None = None,
     required: bool = False,
     wrap: bool | None = None,
+    size: ButtonLikeSizeProto.ValueType = (
+        ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+    ),
 ) -> ButtonGroupProto:
     proto = ButtonGroupProto()
 
@@ -314,11 +320,12 @@ def _build_proto(
         if help is not None:
             proto.help = to_help_str(help)
 
-    # wrap is layout-only and intentionally excluded from the element id
-    # (it is not passed to compute_and_register_element_id), so toggling it
-    # never resets the widget's value.
+    # wrap and size are layout-only and intentionally excluded from the element
+    # id (they are not passed to compute_and_register_element_id), so changing
+    # them never resets the widget's value.
     if wrap is not None:
         proto.wrap = wrap
+    proto.size = size
 
     for formatted_option in formatted_options:
         proto.options.append(formatted_option)
@@ -353,6 +360,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V: ...
@@ -376,6 +384,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V | None: ...
@@ -399,6 +408,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V | None: ...
@@ -431,6 +441,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V]: ...
@@ -454,6 +465,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V]: ...
@@ -476,6 +488,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V] | V | None:
@@ -643,6 +656,24 @@ class ButtonGroupMixin:
               wide for the available space, the option group scrolls
               horizontally.
 
+        size : "xsmall", "small", "medium", "large", or None
+            The height of each option. This can be one of the following:
+
+            - ``None`` (default): The options use the standard height, which
+              looks the same as ``"medium"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching buttons, text inputs, and select
+              boxes.
+
+            The label font size doesn't change, and a label that is too wide
+            for its option is truncated with an ellipsis. ``"xsmall"`` and
+            ``"small"`` also use less padding, so with ``width="content"``
+            the options get narrower. ``size`` doesn't change what ``width``
+            means. Use ``"xsmall"`` and ``"small"`` for dense desktop
+            toolbars, because touch screens need larger targets.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -755,6 +786,7 @@ class ButtonGroupMixin:
             label_visibility=label_visibility,
             width=width,
             wrap=wrap,
+            size=size,
             bind=bind,
             persist_state=persist_state,
         )
@@ -780,6 +812,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V: ...
@@ -803,6 +836,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V | None: ...
@@ -826,6 +860,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> V | None: ...
@@ -858,6 +893,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V]: ...
@@ -881,6 +917,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V]: ...
@@ -904,6 +941,7 @@ class ButtonGroupMixin:
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V] | V | None:
@@ -1071,6 +1109,24 @@ class ButtonGroupMixin:
               wide for the available space, the option group scrolls
               horizontally.
 
+        size : "xsmall", "small", "medium", "large", or None
+            The height of each option. This can be one of the following:
+
+            - ``None`` (default): The options use the standard height, which
+              looks the same as ``"medium"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching buttons, text inputs, and select
+              boxes.
+
+            The label font size doesn't change, and a label that is too wide
+            for its option is truncated with an ellipsis. ``"xsmall"`` and
+            ``"small"`` also use less padding, so with ``width="content"``
+            the options get narrower. ``size`` doesn't change what ``width``
+            means. Use ``"xsmall"`` and ``"small"`` for dense desktop
+            toolbars, because touch screens need larger targets.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -1186,6 +1242,7 @@ class ButtonGroupMixin:
             label_visibility=label_visibility,
             width=width,
             wrap=wrap,
+            size=size,
             bind=bind,
             persist_state=persist_state,
         )
@@ -1210,6 +1267,7 @@ class ButtonGroupMixin:
         help: str | None = None,
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> list[V] | V | None:
@@ -1346,6 +1404,7 @@ class ButtonGroupMixin:
             label_visibility=label_visibility,
             width=width,
             wrap=wrap,
+            size=size,
             options_format_func=actual_format_func,
             bind=bind,
             persist_state=persist_state,
@@ -1385,6 +1444,7 @@ class ButtonGroupMixin:
         help: str | None = None,
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         options_format_func: Callable[[Any], str] | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
@@ -1414,6 +1474,8 @@ class ButtonGroupMixin:
 
         if style not in {"pills", "segmented_control"}:
             raise StreamlitValueError("style", ["'pills'", "'segmented_control'"])
+
+        size_proto = get_button_like_size_proto(size)
 
         key = to_key(key)
         on_change_callback = validate_on_change_mode(
@@ -1467,6 +1529,7 @@ class ButtonGroupMixin:
             help=help,
             required=required,
             wrap=wrap,
+            size=size_proto,
         )
 
         if bind == "query-params" and key is not None:

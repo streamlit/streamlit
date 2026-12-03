@@ -20,6 +20,7 @@ import { userEvent } from "@testing-library/user-event"
 import {
   ButtonGroup as ButtonGroupProto,
   LabelVisibility as LabelVisibilityProto,
+  streamlit,
 } from "@streamlit/protobuf"
 
 import {
@@ -756,6 +757,68 @@ describe("ButtonGroup required parameter", () => {
     const buttonGroup = screen.getByRole("radiogroup")
     expect(buttonGroup).toBeInTheDocument()
     expect(buttonGroup).toHaveAttribute("aria-required", "true")
+  })
+})
+
+describe("ButtonGroup size", () => {
+  describe.each([
+    ["pills", ButtonGroupProto.Style.PILLS, "0.75rem", "0.5rem"],
+    [
+      "segmented control",
+      ButtonGroupProto.Style.SEGMENTED_CONTROL,
+      "1rem",
+      "0.75rem",
+    ],
+  ])("%s", (_name, style, defaultPaddingInline, compactPaddingInline) => {
+    it("keeps the 2rem height when size is unset", () => {
+      render(<ButtonGroup {...getProps({ style })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("height: 2rem")
+        expect(button).toHaveStyle("min-height: 2rem")
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_size, size, height) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle(`height: ${height}`)
+        expect(button).toHaveStyle(`min-height: ${height}`)
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL],
+    ])("uses compact padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-block: 0")
+        expect(button).toHaveStyle(`padding-inline: ${compactPaddingInline}`)
+      }
+    })
+
+    it.each([
+      ["unset", undefined],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE],
+    ])("keeps the default padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-top: 0.25rem")
+        expect(button).toHaveStyle("padding-bottom: 0.25rem")
+        expect(button).toHaveStyle(`padding-left: ${defaultPaddingInline}`)
+        expect(button).toHaveStyle(`padding-right: ${defaultPaddingInline}`)
+      }
+    })
   })
 })
 

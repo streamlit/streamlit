@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import time
+from typing import Literal
 
 import streamlit as st
 
@@ -492,3 +493,59 @@ st.text(f"ignore_pills_multi: {ignore_multi}")
 if st.button("Apply ignore pills", key="apply_ignore_pills"):
     st.text(f"Applied ignore pills: {ignore_single}")
     st.text(f"Applied ignore multi pills: {ignore_multi}")
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="pills_sizes"):
+    for size in SIZES:
+        st.pills(
+            f"{size} pills",
+            [size, "Other"],
+            default=size,
+            size=size,
+            label_visibility="collapsed",
+            key=f"pills_size_{size}",
+        )
+
+# Compact groups with text, an icon only, and a multi selection share one
+# centered row, so any difference in their wrapper heights shows up as
+# misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.pills(
+        "Compact text",
+        ["Alpha", "Beta"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_text",
+    )
+    st.pills(
+        "Compact icon",
+        [":material/star:", ":material/home:"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_icon",
+    )
+    st.pills(
+        "Compact multi",
+        ["Alpha", "Beta"],
+        selection_mode="multi",
+        default=["Alpha"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_multi",
+    )
+
+# A fixed-width compact group whose option label is too long to fit.
+st.pills(
+    "Compact long label",
+    ["A long option label that is too wide for the available space"],
+    size="xsmall",
+    width=150,
+    label_visibility="collapsed",
+    key="compact_long_label",
+)

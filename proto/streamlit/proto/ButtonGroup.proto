@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message ButtonGroup {
@@ -75,6 +76,11 @@ message ButtonGroup {
   // values until submit.
   bool ignore_rerun = 18;
 
+  // Public `size` preset (height and padding). UNSPECIFIED means `size` was not
+  // set and renders as medium, the standard height of pills and segmented
+  // controls.
+  streamlit.ButtonLikeSize size = 19;
+
   reserved 7, 9;
-  // next id: 19
+  // next id: 20
 }

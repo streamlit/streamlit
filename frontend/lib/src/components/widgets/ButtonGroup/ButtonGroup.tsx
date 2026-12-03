@@ -33,6 +33,7 @@ import {
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { shouldWidthStretch } from "~lib/components/core/Layout/utils"
+import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import {
   StyledButtonGroup,
@@ -327,6 +328,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   )
 
   const isPills = style === ButtonGroupProto.Style.PILLS
+  // Pills and segmented controls are 2rem tall by default, which is "medium".
+  const controlSize = mapProtoButtonSize(element.size, "medium")
 
   const optionElements = useMemo(() => {
     const ButtonEl = isPills
@@ -341,6 +344,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         data-variant={dataVariant}
         $containerWidth={containerWidth}
         $wrap={wrap}
+        $controlSize={controlSize}
       >
         <DynamicButtonLabel
           icon={option.contentIcon ?? undefined}
@@ -349,7 +353,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         />
       </ButtonEl>
     ))
-  }, [options, isPills, containerWidth, wrap, buttonId])
+  }, [options, isPills, containerWidth, wrap, controlSize, buttonId])
 
   return (
     <StyledButtonGroup
