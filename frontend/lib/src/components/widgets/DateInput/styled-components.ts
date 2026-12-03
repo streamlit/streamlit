@@ -465,8 +465,9 @@ export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
 
 /**
  * Non-interactive stand-in for the month/year Select when only one option is
- * reachable under min/max. Matches the trigger's type so the header does not
- * jump when a constrained range collapses the chevron away.
+ * reachable under min/max. Matches StyledCalendarHeaderSelectTrigger's
+ * typography and padding so the header does not shift when the chevron is
+ * removed.
  */
 export const StyledCalendarHeaderStaticLabel = styled.span(({ theme }) => ({
   display: "inline-flex",

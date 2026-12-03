@@ -5045,7 +5045,7 @@ describe("DateInput year picker with a constrained range", () => {
     expect(screen.getByRole("grid")).toHaveAccessibleName(/March.*2024/)
   })
 
-  it("keeps the month picker openable when other months in the year are only disabled", async () => {
+  it("keeps the month picker openable when several months are in range and others are disabled", async () => {
     const user = userEvent.setup()
     // Feb–Mar 2025: year collapses (single year); January is listed but
     // disabled. Two reachable months keep the month dropdown (disabled rows,
@@ -5078,14 +5078,10 @@ describe("DateInput year picker with a constrained range", () => {
       option => option.getAttribute("aria-disabled") !== "true"
     )
     expect(monthOptions).toHaveLength(12)
-    expect(reachable.length).toBeGreaterThan(1)
+    expect(reachable).toHaveLength(2)
     expect(
-      monthOptions.some(
-        option =>
-          option.textContent?.includes("January") &&
-          option.getAttribute("aria-disabled") === "true"
-      )
-    ).toBe(true)
+      monthOptions.find(option => option.textContent?.includes("January"))
+    ).toHaveAttribute("aria-disabled", "true")
   })
 
   // Range mode reads RangeCalendarStateContext instead of CalendarStateContext,

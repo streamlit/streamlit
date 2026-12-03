@@ -93,10 +93,11 @@ const renderPickerItem = (item: unknown): ReactElement => {
  * `useOverlayDismissal` provides the outside-click dismissal that isNonModal
  * disables.
  *
- * When min/max leave at most one reachable option, render a static label
- * instead of a Select — a chevron would imply choices that do not exist.
- * Out-of-bounds months stay listed-but-disabled when other months remain
- * reachable; availability gaps do not collapse or disable months here.
+ * Renders a static label instead of a Select when min/max leave at most one
+ * enabled option, so no chevron suggests choices that do not exist. Counts
+ * enabled items rather than `items.length` because month items keep all 12
+ * months and mark out-of-bounds ones `isDisabled`. `enabled_dates` /
+ * `disabled_dates` never collapse or disable a month here.
  */
 function HeaderPickerSelect({
   ariaLabel,
@@ -381,9 +382,9 @@ export function CalendarPopoverHeader(): ReactElement {
             />
           )}
         </CalendarYearPicker>
-        {/* Visually-hidden Heading kept for the accessible name RAC otherwise
-            derives from it (screen readers still announce month/year via the
-            selects above); avoids two duplicate announcements. */}
+        {/* Visually hidden Heading keeps the grid's accessible name, which React
+            Aria derives from it. The month/year pickers or static labels above
+            supply the visible text. */}
         <StyledCalendarHeadingFallback>
           <Heading />
         </StyledCalendarHeadingFallback>
