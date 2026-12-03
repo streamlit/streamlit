@@ -7244,6 +7244,390 @@ describe("DateInput no-op interactions", () => {
     return { sendRerunBackMsg, setStringArrayValueSpy, props }
   }
 
+  it("does not commit an unavailable calendar date", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    const sat = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    expect(sat).toHaveAttribute("aria-disabled", "true")
+    expect(sat).toHaveAttribute("data-unavailable", "true")
+    await user.click(sat)
+    await flushScheduledRerun()
+
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+    await user.click(await screen.findByLabelText(/Monday, March 11, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalled()
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+
+  it("does not strike through out-of-range unavailable cells", async () => {
+    // ALLOW mode marks every out-of-range day unavailable; those cells also
+    // get data-disabled. Strike-through must not override the faded style.
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          default: ["2024-03-15"],
+          min: "2024-03-01",
+          max: "2024-03-31",
+          availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
+          filterWeekdays: [1],
+        })}
+      />
+    )
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    const inRangeUnavailable = await screen.findByLabelText(
+      /Saturday, March 9, 2024/
+    )
+    expect(inRangeUnavailable).toHaveAttribute("data-unavailable", "true")
+    expect(inRangeUnavailable).not.toHaveAttribute("data-disabled")
+    expect(getComputedStyle(inRangeUnavailable).textDecoration).toMatch(
+      /line-through/
+    )
+
+    const outOfRange = await screen.findByLabelText(
+      /Thursday, February 29, 2024/
+    )
+    expect(outOfRange).toHaveAttribute("data-disabled", "true")
+    expect(outOfRange).toHaveAttribute("data-unavailable", "true")
+    expect(getComputedStyle(outOfRange).textDecoration).not.toMatch(
+      /line-through/
+    )
+  })
+
+  it("keeps strike-through and skips underline when today is unavailable", async () => {
+    vi.setSystemTime(new Date(2024, 2, 9)) // Saturday, March 9, 2024
+    try {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+            filterWeekdays: [6, 7],
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      const todayUnavailable = await screen.findByLabelText(
+        /Saturday, March 9, 2024/
+      )
+      expect(todayUnavailable).toHaveAttribute("data-today")
+      expect(todayUnavailable).toHaveAttribute("data-unavailable", "true")
+      const decoration = getComputedStyle(todayUnavailable).textDecoration
+      expect(decoration).toMatch(/line-through/)
+      expect(decoration).not.toMatch(/underline/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      name: "NONE",
+      elementProps: {},
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
+      name: "empty BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
+      name: "BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close. Some dates are unavailable and cannot be selected.",
+    },
+  ])(
+    "active calendar accessible description for $name availability",
+    async ({ elementProps, description }) => {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            ...elementProps,
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      await screen.findByTestId("stDateInputCalendar")
+      await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+      await waitFor(() => {
+        expect(screen.getByTestId("stDateInputCalendar")).toHaveAttribute(
+          "role",
+          "dialog"
+        )
+      })
+      expect(
+        screen.getByTestId("stDateInputCalendar")
+      ).toHaveAccessibleDescription(description)
+    }
+  )
+
+  it("does not commit a typed unavailable date and shows an error", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      format: "YYYY/MM/DD",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    const { year, month, day } = getSingleDateSegments(region)
+    await typeIntoSegment(user, year, "2024")
+    await typeIntoSegment(user, month, "03")
+    await typeIntoSegment(user, day, "09")
+
+    const errorIcon = await screen.findByTestId("stTooltipErrorHoverTarget")
+    expect(errorIcon).toBeVisible()
+    act(() => setInteractionModality("pointer"))
+    await user.hover(errorIcon)
+    expect(
+      await screen.findByTestId("stTooltipErrorContent")
+    ).toHaveTextContent(
+      "Error: Date is unavailable. Choose an available date."
+    )
+
+    await user.keyboard("{Escape}")
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("does not commit a pasted unavailable date", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      format: "YYYY/MM/DD",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    await user.paste("2024/03/09")
+    await flushScheduledRerun()
+
+    expect(
+      await screen.findByTestId("stTooltipErrorHoverTarget")
+    ).toBeVisible()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("allows a non-contiguous range across unavailable weekends", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      isRange: true,
+      default: ["2024-03-08", "2024-03-11"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getRangeDateSegments(region, "start").year)
+
+    const saturday = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    expect(saturday).toHaveAttribute("data-unavailable", "true")
+    expect(saturday).toHaveAttribute("aria-disabled", "true")
+
+    await user.click(await screen.findByLabelText(/Friday, March 8, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      ["2024-03-08"],
+      expect.objectContaining({ fromUser: true })
+    )
+    setStringArrayValueSpy.mockClear()
+    sendRerunBackMsg.mockClear()
+
+    await user.click(await screen.findByLabelText(/Monday, March 11, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      ["2024-03-08", "2024-03-11"],
+      expect.objectContaining({ fromUser: true })
+    )
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+
+  it("does not commit an unavailable range endpoint from the calendar", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      isRange: true,
+      default: ["2024-03-08", "2024-03-11"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getRangeDateSegments(region, "start").year)
+    const saturday = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    await user.click(saturday)
+    await flushScheduledRerun()
+
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
+  it.each([
+    ["whole-range", "2024/03/09 – 2024/03/11"],
+    ["single-date", "2024/03/09"],
+  ])(
+    "blocks required form submit after pasting an unavailable %s endpoint",
+    async (_label, pasteText) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+      widgetMgr.setFormSubmitBehaviors("form", true)
+      const props = getProps(
+        {
+          isRange: true,
+          formId: "form",
+          required: true,
+          default: ["2024-03-08", "2024-03-11"],
+          min: "2024-01-01",
+          format: "YYYY/MM/DD",
+          availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+          filterWeekdays: [6, 7],
+        },
+        { widgetMgr }
+      )
+      const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getRangeDateSegments(region, "start").year)
+      await user.paste(pasteText)
+
+      expect(
+        await screen.findByTestId("stTooltipErrorHoverTarget")
+      ).toBeVisible()
+
+      act(() => {
+        widgetMgr.submitForm("form", undefined)
+      })
+
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+      expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+        props.element.id,
+        expect.arrayContaining(["2024-03-09"]),
+        expect.anything()
+      )
+    }
+  )
+
+  it("blocks required form submit after pasting an unavailable day segment", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const props = getProps(
+      {
+        isRange: true,
+        formId: "form",
+        required: true,
+        default: ["2024-03-08", "2024-03-11"],
+        min: "2024-01-01",
+        format: "YYYY/MM/DD",
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      },
+      { widgetMgr }
+    )
+    const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    setStringArrayValueSpy.mockClear()
+
+    const region = screen.getByTestId("stDateInput")
+    const { day } = getRangeDateSegments(region, "start")
+    await user.click(day)
+    await user.paste("09")
+
+    expect(
+      await screen.findByTestId("stTooltipErrorHoverTarget")
+    ).toBeVisible()
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+      props.element.id,
+      expect.arrayContaining(["2024-03-09"]),
+      expect.anything()
+    )
+  })
+
+  it("snaps the Past Week preset to Monday through Friday when today is a Saturday and weekends are unavailable", async () => {
+    const user = userEvent.setup()
+    // On Saturday 2024-03-16, Past Week spans Saturday to Saturday and snaps
+    // to Monday through Friday.
+    vi.setSystemTime(new Date(2024, 2, 16))
+    try {
+      const { setStringArrayValueSpy, props } = renderWithRerunSpy({
+        isRange: true,
+        default: ["2024-03-08", "2024-03-15"],
+        min: "2020-01-01",
+        max: "2024-12-31",
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      })
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getRangeDateSegments(region, "start").year)
+      const quickSelect = await screen.findByRole("button", {
+        name: /quick select/i,
+      })
+      await user.click(quickSelect)
+      await user.click(
+        await screen.findByRole("option", { name: "Past Week" })
+      )
+      await flushScheduledRerun()
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        props.element.id,
+        ["2024-03-11", "2024-03-15"],
+        expect.objectContaining({ fromUser: true })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("does not commit or rerun when re-picking the selected calendar date", async () => {
     const user = userEvent.setup()
     const { sendRerunBackMsg, setStringArrayValueSpy, props } =

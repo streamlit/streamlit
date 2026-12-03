@@ -288,6 +288,32 @@ def test_image_to_url_rejects_eps_without_rendering(
     ghostscript.assert_not_called()
 
 
+# The check looks at the file's content, so neither the extension nor a
+# misleading one lets an EPS file reach Ghostscript.
+@pytest.mark.parametrize("filename", ["figure.eps", "figure.png"])
+def test_image_to_url_rejects_eps_file_path_without_rendering(
+    tmp_path: Path, filename: str
+) -> None:
+    """``image_to_url`` raises for a local EPS file instead of rendering it."""
+    eps_path = tmp_path / filename
+    eps_path.write_bytes(_EPS_BYTES)
+
+    with (
+        mock.patch("PIL.EpsImagePlugin.Ghostscript") as ghostscript,
+        pytest.raises(StreamlitAPIException, match="EPS images are not supported"),
+    ):
+        image_to_url(
+            str(eps_path),
+            layout_config=_DEFAULT_LAYOUT,
+            clamp=False,
+            channels="RGB",
+            output_format="auto",
+            image_id="test-eps-path",
+        )
+
+    ghostscript.assert_not_called()
+
+
 def test_image_to_url_rejects_wmf() -> None:
     """``image_to_url`` raises a clear error for WMF data, which only renders on Windows."""
     with pytest.raises(

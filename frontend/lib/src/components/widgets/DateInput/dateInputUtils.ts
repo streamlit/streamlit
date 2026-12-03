@@ -16,13 +16,15 @@
 
 import {
   CalendarDate,
+  type DateValue,
   getLocalTimeZone,
   parseDate,
+  toCalendarDate,
   today,
 } from "@internationalized/date"
 import type { DateSegment as IDateSegment } from "react-stately"
 
-import type { DateInput as DateInputProto } from "@streamlit/protobuf"
+import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
 /**
  * Date utilities using `@internationalized/date`. Wire format is always
@@ -220,16 +222,191 @@ export function getQuickSelectPresets(): QuickSelectPreset[] {
   ].map(({ id, label, start }) => ({ id, label, start, end }))
 }
 
-export type DateValidationErrorType = "beforeMin" | "afterMax" | null
+function isOutsideMinMax(
+  date: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined
+): boolean {
+  return (
+    date.compare(minDate) < 0 ||
+    (maxDate !== undefined && date.compare(maxDate) > 0)
+  )
+}
+
+/** Nearest selectable date at or after `from`, within min/max. */
+export function findAvailableOnOrAfter(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  // Cap the walk so an empty allowlist cannot loop forever.
+  const limit = maxDate ?? from.add({ years: 200 })
+  while (candidate.compare(limit) <= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const next = candidate.add({ days: 1 })
+    if (next.compare(candidate) <= 0) {
+      return null
+    }
+    candidate = next
+  }
+  return null
+}
+
+/** Nearest selectable date at or before `from`, within min/max. */
+export function findAvailableOnOrBefore(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  while (candidate.compare(minDate) >= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const prev = candidate.subtract({ days: 1 })
+    if (prev.compare(candidate) >= 0) {
+      return null
+    }
+    candidate = prev
+  }
+  return null
+}
+
+/**
+ * Clamp a quick-select preset to min/max and snap endpoints around
+ * unavailable days. Returns null when the preset cannot yield a valid range.
+ * Keeps the original label/id so the UI still reads "Past Week" after a snap.
+ */
+export function snapQuickSelectPreset(
+  preset: QuickSelectPreset,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset | null {
+  const start = preset.start.compare(minDate) < 0 ? minDate : preset.start
+  const end =
+    maxDate !== undefined && preset.end.compare(maxDate) > 0
+      ? maxDate
+      : preset.end
+
+  if (maxDate !== undefined && start.compare(maxDate) > 0) {
+    return null
+  }
+  if (end.compare(minDate) < 0) {
+    return null
+  }
+  if (start.compare(end) > 0) {
+    return null
+  }
+
+  // Search only inside the preset window. The start search stops at `end` and
+  // the end search stops at the snapped start, so any found start has an end.
+  const snappedStart = findAvailableOnOrAfter(
+    start,
+    minDate,
+    end,
+    isDateUnavailable
+  )
+  if (!snappedStart) {
+    return null
+  }
+  const snappedEnd = findAvailableOnOrBefore(
+    end,
+    snappedStart,
+    maxDate,
+    isDateUnavailable
+  )
+  if (!snappedEnd) {
+    return null
+  }
+
+  return { ...preset, start: snappedStart, end: snappedEnd }
+}
+
+/** Clamps and snaps every preset to selectable dates, dropping presets that have no selectable range. */
+export function filterQuickSelectPresets(
+  presets: QuickSelectPreset[],
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset[] {
+  return presets
+    .map(preset =>
+      snapQuickSelectPreset(preset, minDate, maxDate, isDateUnavailable)
+    )
+    .filter((preset): preset is QuickSelectPreset => preset !== null)
+}
+
+export type DateValidationErrorType =
+  | "beforeMin"
+  | "afterMax"
+  | "unavailable"
+  | null
+
+/** ISO-8601 weekday (Monday=1 … Sunday=7), independent of locale week start. */
+export function getIsoWeekday(date: CalendarDate): number {
+  const jsDay = date.toDate("UTC").getUTCDay()
+  return jsDay === 0 ? 7 : jsDay
+}
+
+/**
+ * Build a shared availability predicate from the DateInput proto.
+ * Returns null when availability is not configured (NONE).
+ */
+export function createIsDateUnavailable(
+  element: DateInputProto
+): ((date: DateValue) => boolean) | null {
+  const mode = element.availabilityMode
+  if (mode === DateInputProto.AvailabilityMode.NONE) {
+    return null
+  }
+
+  const exactDates = new Set(element.filterDates)
+  const weekdays = new Set(element.filterWeekdays)
+
+  // Empty disabled_dates disables nothing: skip the predicate so the calendar
+  // does not announce unavailable dates when every day remains selectable.
+  if (
+    mode === DateInputProto.AvailabilityMode.BLOCK &&
+    exactDates.size === 0 &&
+    weekdays.size === 0
+  ) {
+    return null
+  }
+
+  // React Aria types the prop as `(DateValue) => boolean`; convert so we can
+  // reuse CalendarDate helpers for ISO and weekday checks.
+  return (date: DateValue): boolean => {
+    const calendarDate = toCalendarDate(date)
+    const iso = calendarDateToIso(calendarDate)
+    const matches =
+      exactDates.has(iso) || weekdays.has(getIsoWeekday(calendarDate))
+    return mode === DateInputProto.AvailabilityMode.ALLOW ? !matches : matches
+  }
+}
 
 export function validateDate(
   date: CalendarDate | null,
   minDate: CalendarDate,
-  maxDate: CalendarDate | undefined
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
 ): DateValidationErrorType {
   if (!date) return null
+  // Bounds take precedence over availability when both apply.
   if (maxDate && date.compare(maxDate) > 0) return "afterMax"
   if (date.compare(minDate) < 0) return "beforeMin"
+  if (isDateUnavailable?.(date) === true) return "unavailable"
   return null
 }
 
@@ -252,8 +429,8 @@ export function formatCalendarDate(
 }
 
 /**
- * Builds the out-of-range tooltip. In range mode, the message identifies the
- * violated bound rather than the edited field because either endpoint can
+ * Builds the date-validation tooltip. In range mode, a bounds error identifies
+ * the violated bound rather than the edited field because either endpoint can
  * violate either bound.
  */
 export function createDateErrorMessage(
@@ -263,6 +440,10 @@ export function createDateErrorMessage(
   maxDateString: string
 ): string | null {
   if (!errorType) return null
+
+  if (errorType === "unavailable") {
+    return "**Error**: Date is unavailable. Choose an available date."
+  }
 
   if (errorType === "afterMax") {
     return `**Error**: Date set outside allowed range. Please select a date on or before ${maxDateString}.`

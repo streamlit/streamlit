@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 
-import { CalendarDate } from "@internationalized/date"
+import {
+  BuddhistCalendar,
+  CalendarDate,
+  type DateValue,
+  toCalendar,
+  toCalendarDate,
+} from "@internationalized/date"
 import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
@@ -24,9 +30,14 @@ import {
   calendarDateFromSegments,
   calendarDateToIso,
   createDateErrorMessage,
+  createIsDateUnavailable,
+  filterQuickSelectPresets,
+  findAvailableOnOrAfter,
+  findAvailableOnOrBefore,
   formatCalendarDate,
   getFocusedDateFallback,
   getInitialFocusedDate,
+  getIsoWeekday,
   getMaxDate,
   getMinDate,
   getQuickSelectPresets,
@@ -42,6 +53,7 @@ import {
   parsePastedDateRange,
   readCalendarDateFromField,
   reorderSegments,
+  snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
 
@@ -581,6 +593,141 @@ describe("getQuickSelectPresets", () => {
   })
 })
 
+describe("quick-select availability snapping", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2024, 12, 31)
+  const weekendsUnavailable = (date: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(date))
+    return day === 6 || day === 7
+  }
+
+  it("snaps a Saturday-to-Saturday Past Week preset to Monday through Friday", () => {
+    // On Saturday 2024-03-16, Past Week spans Saturday 03-09 to Saturday 03-16.
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 16),
+    }
+    const snapped = snapQuickSelectPreset(
+      preset,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(snapped).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 11),
+      end: new CalendarDate(2024, 3, 15),
+    })
+  })
+
+  it("drops a preset when no available snap exists inside the window", () => {
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 10),
+    }
+    expect(
+      snapQuickSelectPreset(preset, minDate, maxDate, () => true)
+    ).toBeNull()
+  })
+
+  it("clamps the preset end to maxDate when it overshoots", () => {
+    const tightMax = new CalendarDate(2024, 3, 14)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 14),
+    })
+  })
+
+  it("drops a preset whose start is after maxDate", () => {
+    const tightMax = new CalendarDate(2024, 3, 1)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toBeNull()
+  })
+
+  it("filterQuickSelectPresets keeps labels and hides empty results", () => {
+    const presets = [
+      {
+        id: "pastWeek",
+        label: "Past Week",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 16),
+      },
+      {
+        id: "blocked",
+        label: "Blocked",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 10),
+      },
+    ]
+    const filtered = filterQuickSelectPresets(
+      presets,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(filtered).toHaveLength(1)
+    expect(filtered[0].label).toBe("Past Week")
+    expect(filtered[0].start).toEqual(new CalendarDate(2024, 3, 11))
+    expect(filtered[0].end).toEqual(new CalendarDate(2024, 3, 15))
+  })
+
+  it("findAvailable helpers walk within min/max", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 11))
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 8))
+  })
+
+  it("findAvailable helpers return null when nothing is selectable", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+  })
+})
+
 describe("isValidSegmentValue", () => {
   it("validates month range 1-12", () => {
     expect(isValidSegmentValue("month", 1)).toBe(true)
@@ -758,5 +905,124 @@ describe("calendarDateFromSegments", () => {
         makeSegment("day", "10"),
       ])
     ).toBeNull()
+  })
+})
+
+describe("createIsDateUnavailable", () => {
+  it("returns null when availability is NONE", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.NONE,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("returns null for empty BLOCK filters", () => {
+    // disabled_dates=[] disables nothing; no predicate means no SR hint.
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("blocks matching weekdays in BLOCK mode", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    // 2024-03-09 is Saturday, 2024-03-11 is Monday
+    expect(isUnavailable(new CalendarDate(2024, 3, 9))).toBe(true)
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false)
+  })
+
+  it("allows only matching dates and weekdays in ALLOW mode", () => {
+    // Exact date is a Tuesday so it is not also covered by filterWeekdays [1].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
+      filterDates: ["2024-03-12"],
+      filterWeekdays: [1],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected ALLOW predicate")
+    }
+    expect(isUnavailable(new CalendarDate(2024, 3, 12))).toBe(false) // listed Tuesday
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false) // Monday weekday
+    expect(isUnavailable(new CalendarDate(2024, 3, 13))).toBe(true) // Wednesday
+  })
+
+  it("returns ISO weekdays with Monday as 1 and Sunday as 7", () => {
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 11))).toBe(1)
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 10))).toBe(7)
+  })
+
+  it("matches exact dates from non-Gregorian CalendarDate values", () => {
+    // React Aria passes Buddhist/Persian dates in those locales; toString()
+    // still yields Gregorian ISO that matches backend filter_dates.
+    // Exact date is a Monday so it is not also covered by filterWeekdays [6].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterDates: ["2024-03-11"],
+      filterWeekdays: [6],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    const gregorianMonday = new CalendarDate(2024, 3, 11)
+    const buddhistMonday = toCalendar(gregorianMonday, new BuddhistCalendar())
+    expect(buddhistMonday.year).toBe(2567)
+    expect(calendarDateToIso(buddhistMonday)).toBe("2024-03-11")
+    expect(isUnavailable(buddhistMonday)).toBe(true)
+    const buddhistTuesday = toCalendar(
+      new CalendarDate(2024, 3, 12),
+      new BuddhistCalendar()
+    )
+    expect(isUnavailable(buddhistTuesday)).toBe(false)
+  })
+})
+
+describe("validateDate with availability", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2030, 12, 31)
+  const weekendsUnavailable = (d: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(d))
+    return day === 6 || day === 7
+  }
+
+  it("returns unavailable for blocked dates inside bounds", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("unavailable")
+  })
+
+  it("prefers bounds errors over unavailable", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2019, 1, 1),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("beforeMin")
+  })
+})
+
+describe("createDateErrorMessage unavailable", () => {
+  it("returns the unavailable message", () => {
+    expect(createDateErrorMessage("unavailable", false, "", "")).toBe(
+      "**Error**: Date is unavailable. Choose an available date."
+    )
   })
 })
