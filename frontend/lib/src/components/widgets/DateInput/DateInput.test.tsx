@@ -4992,7 +4992,6 @@ describe("DateInput year picker with a constrained range", () => {
     await user.click(year)
 
     const calendar = await screen.findByTestId("stDateInputCalendar")
-    // Year has no choices — static label, not a listbox trigger.
     expect(
       within(calendar).queryByRole("button", { name: "year" })
     ).not.toBeInTheDocument()
@@ -5010,6 +5009,40 @@ describe("DateInput year picker with a constrained range", () => {
     expect(
       await screen.findByTestId("stDateInputHeaderPickerPopover")
     ).toBeVisible()
+  })
+
+  it("collapses the month picker while the year dropdown stays openable", async () => {
+    const user = userEvent.setup()
+    // Dec 2024–Jan 2025: December is the only reachable month in 2024, but
+    // both years remain selectable.
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-12-15",
+          max: "2025-01-10",
+          default: ["2024-12-20"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "month" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(calendar).getByTestId("stDateInputHeaderPickerStatic")
+    ).toHaveTextContent(/December/)
+
+    const yearTrigger = within(calendar).getByRole("button", { name: "year" })
+    await user.click(yearTrigger)
+    const years = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    )
+    expect(years).toEqual(["2024", "2025"])
   })
 
   it("collapses month and year pickers when min and max fall in the same month", async () => {
@@ -5047,9 +5080,8 @@ describe("DateInput year picker with a constrained range", () => {
 
   it("keeps the month picker openable when several months are in range and others are disabled", async () => {
     const user = userEvent.setup()
-    // Feb–Mar 2025: year collapses (single year); January is listed but
-    // disabled. Two reachable months keep the month dropdown (disabled rows,
-    // not collapse).
+    // Feb 1–Mar 15 2025 is one year, so the year is static text. January is
+    // disabled; February and March stay selectable, so the month picker stays open.
     render(
       <DateInput
         {...getProps({
@@ -5114,9 +5146,8 @@ describe("DateInput year picker with a constrained range", () => {
     expect(years).toEqual(["2024", "2025"])
   })
 
-  // The visitor's locale chooses the calendar system, so `focusedDate` may be
-  // Buddhist or Persian while the min/max props stay Gregorian. Reading years
-  // off both without converting left the trigger blank. See #16686.
+  // The app viewer's locale chooses the calendar, while min/max stay Gregorian.
+  // See #16686.
   //
   // Buddhist months align with Gregorian ones, so only January and February
   // 2568 (= 2025) hold a selectable day, exactly as in the Gregorian case.
@@ -5178,10 +5209,10 @@ describe("DateInput year picker with a constrained range", () => {
     expect(options).toContain(triggerText)
   })
 
-  // Persian months straddle Gregorian ones: the bounds fall inside Solar
-  // Hijri 1403, spanning its months 5-11. A different count from `th` is what
-  // proves the month bounds are evaluated in the visitor's calendar. One
-  // Persian year means the year picker collapses to a static label.
+  // Persian months straddle Gregorian ones. These bounds fall in Solar Hijri
+  // 1403 and span months 5–11. That count differs from the Buddhist test,
+  // which shows the month bounds use the locale's calendar. One Persian year
+  // means the year picker is static text.
   it("shows reachable months and a collapsed year in a Persian calendar", async () => {
     const user = userEvent.setup()
     renderWithContexts(

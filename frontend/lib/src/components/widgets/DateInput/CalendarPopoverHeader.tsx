@@ -148,7 +148,12 @@ function HeaderPickerSelect({
 
   if (selectableCount <= 1) {
     return (
-      <StyledCalendarHeaderStaticLabel data-testid="stDateInputHeaderPickerStatic">
+      // Visible text only — the visually hidden Heading below names the grid
+      // for assistive tech, so hide this label to avoid a duplicate announcement.
+      <StyledCalendarHeaderStaticLabel
+        aria-hidden="true"
+        data-testid="stDateInputHeaderPickerStatic"
+      >
         {selectedLabel}
       </StyledCalendarHeaderStaticLabel>
     )
@@ -382,9 +387,8 @@ export function CalendarPopoverHeader(): ReactElement {
             />
           )}
         </CalendarYearPicker>
-        {/* Visually hidden Heading keeps the grid's accessible name, which React
-            Aria derives from it. The month/year pickers or static labels above
-            supply the visible text. */}
+        {/* React Aria names the grid from this visually hidden Heading.
+            The month and year controls above are the visible text. */}
         <StyledCalendarHeadingFallback>
           <Heading />
         </StyledCalendarHeadingFallback>
