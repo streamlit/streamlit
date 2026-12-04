@@ -63,7 +63,7 @@
     "@loaders.gl/core": "^5.0.1",
     "@loaders.gl/csv": "^4.5.5",
     "@loaders.gl/gltf": "^4.5.5",
-    "@luma.gl/core": "^9.4.2",
+    "@luma.gl/core": "^10.0.0",
     "@luma.gl/engine": "^9.4.2",
     "@luma.gl/shadertools": "^9.4.2",
     "@microlink/react-json-view": "^1.31.50",
