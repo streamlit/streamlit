@@ -2327,7 +2327,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/core@npm:5.0.4, @math.gl/core@npm:^5.0.4":
+"@math.gl/core@npm:5.0.4":
   version: 5.0.4
   resolution: "@math.gl/core@npm:5.0.4"
   dependencies:
@@ -2350,7 +2350,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/core@npm:^5.0.5":
+"@math.gl/core@npm:^5.0.4, @math.gl/core@npm:^5.0.5":
   version: 5.0.5
   resolution: "@math.gl/core@npm:5.0.5"
   dependencies:
@@ -2453,14 +2453,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/tasks@npm:5.0.4, @math.gl/tasks@npm:^5.0.4":
+"@math.gl/tasks@npm:5.0.4":
   version: 5.0.4
   resolution: "@math.gl/tasks@npm:5.0.4"
   checksum: 10c0/fb71f3564e838b4a575fb0dfde55ad3a1113724ef9bd27c662083ebaab3e9031e51dbb85a2cdab873358b7b4a68b00e5f2c6cefadbcabfe0679b0cb277a45696
   languageName: node
   linkType: hard
 
-"@math.gl/tasks@npm:5.0.5":
+"@math.gl/tasks@npm:5.0.5, @math.gl/tasks@npm:^5.0.4":
   version: 5.0.5
   resolution: "@math.gl/tasks@npm:5.0.5"
   checksum: 10c0/60c83d5a95dc75983536aab8f66255beb8e5618823458b7accdc9130afeba93f36f6a258acfece0640dd2203918944eef90f4cd78f11cdd99572a8ac9ac8f5ce
