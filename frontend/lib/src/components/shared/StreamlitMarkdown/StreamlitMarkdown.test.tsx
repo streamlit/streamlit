@@ -39,6 +39,7 @@ import StreamlitMarkdown, {
   LinkWithTargetBlank,
 } from "./StreamlitMarkdown"
 import { StyledStreamlitMarkdown } from "./styled-components"
+import { loadKatexPlugin } from "./utils"
 
 // Mock StreamlitConfig using global mock state (see vitest.setup.ts)
 vi.mock("@streamlit/utils", async () => {
@@ -658,7 +659,7 @@ describe("StreamlitMarkdown", () => {
   let bgColors: ReturnType<typeof getThemeBackgroundColors>
   let backgroundColorMapping: Map<string, string>
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // Use the actual implementation to get background colors
     bgColors = getThemeBackgroundColors(mockTheme.emotion)
 
@@ -672,7 +673,11 @@ describe("StreamlitMarkdown", () => {
       ["gray", bgColors.graybg],
       ["grey", bgColors.graybg],
     ])
-  })
+
+    // The first cold import of the lazy-loaded KaTeX plugin can take several
+    // seconds in CI, so load it here instead of inside a test's timeout.
+    await loadKatexPlugin()
+  }, 30_000)
 
   it("renders header anchors when isInSidebar is false", () => {
     const source = "# header"
