@@ -213,6 +213,9 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   /** The option group scrollport: overflow tracking, scroll-into-view, and aria-required. */
   const groupRef = useRef<HTMLDivElement>(null)
 
+  // Pills and segmented controls are 2rem tall by default, which is "medium".
+  const controlSize = mapProtoButtonSize(element.size, "medium")
+
   const overflowLayoutKey = useMemo(
     () => options.map(getOptionBaseContent).join("\0"),
     [options]
@@ -220,7 +223,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   const { canScrollLeft, canScrollRight } = useHorizontalScrollOverflow({
     elementRef: groupRef,
     enabled: !wrap,
-    layoutKey: overflowLayoutKey,
+    // Compact sizes use less padding, so a size change alters the overflow.
+    layoutKey: `${overflowLayoutKey}\0${controlSize}`,
   })
   // React Aria's ToggleButtonGroup does not forward aria-required to the DOM
   // element. Imperatively set it on the group root so screen readers can
@@ -233,9 +237,6 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
       groupRef.current.removeAttribute("aria-required")
     }
   }, [required])
-
-  // Pills and segmented controls are 2rem tall by default, which is "medium".
-  const controlSize = mapProtoButtonSize(element.size, "medium")
 
   // Keep a selected option visible when wrap is false.
   // Defaults are never focused, so native focus scrolling is not enough.

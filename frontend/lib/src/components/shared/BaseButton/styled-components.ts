@@ -796,10 +796,10 @@ const StyledBaseToggleButton = styled(ToggleButton)(({ theme }) => ({
 
 /**
  * Returns the fixed height of a pills or segmented control option for a
- * public size. Options truncate long labels instead of growing, so `height`
- * and `minHeight` are both set. `"xsmall"` and `"small"` also drop the
- * vertical padding, use `compactPaddingInline` horizontally, and tighten the
- * line height.
+ * public size. `height` keeps a long label from growing the option (the
+ * label truncates instead), and the matching `minHeight` keeps flex layouts
+ * from shrinking it. `"xsmall"` and `"small"` also drop the vertical padding,
+ * use `compactPaddingInline` horizontally, and tighten the line height.
  */
 function getToggleSizeStyle(
   controlSize: ButtonControlSize,

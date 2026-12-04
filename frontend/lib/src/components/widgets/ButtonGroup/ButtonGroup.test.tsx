@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
@@ -1160,6 +1160,41 @@ describe("ButtonGroup wrap", () => {
       />
     )
     expect(setScrollLeft).toHaveBeenCalledTimes(2)
+  })
+
+  it("updates the overflow fade when size changes", async () => {
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    const group = screen.getByRole("radiogroup")
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 200, clientWidth: 200 })
+    // Let the hook's initial post-layout measurement run against these metrics.
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => {
+          resolve()
+        })
+      })
+    })
+    expect(group).not.toHaveAttribute("data-can-scroll-end")
+
+    // Wider options make the row overflow without resizing the group box.
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 800, clientWidth: 200 })
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    await waitFor(() => {
+      expect(group).toHaveAttribute("data-can-scroll-end")
+    })
   })
 
   it("scrolls the focused selected option in multi-select, not the leftmost", async () => {

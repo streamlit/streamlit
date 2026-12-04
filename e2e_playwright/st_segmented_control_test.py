@@ -794,7 +794,7 @@ def test_segmented_control_size_presets_match_snapshot(
 
 def test_segmented_control_size_layout(app: Page):
     """Options keep their preset height, stay aligned and truncate long labels."""
-    # Each size sets its own option height in rem at the default root font size.
+    # Expected option heights in px at the default 16px root font size.
     expected_heights = {"xsmall": 24, "small": 28, "medium": 32, "large": 40}
     for size, expected_height in expected_heights.items():
         option = (

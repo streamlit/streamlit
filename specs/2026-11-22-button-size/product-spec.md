@@ -132,10 +132,11 @@ with st.form("search"):
   - `st.popover` leaves `size` out of its ID so its open state survives a size change. Only
     stateful popovers (`on_change` other than `"ignore"`) have an ID, so unkeyed stateful
     popovers with the same label still collide and need a `key`.
-- **Other widgets' buttons.** `size` only changes the six commands above. The built-in
+- **Other widgets' buttons.** `size` only changes the eight commands above. The built-in
   buttons of the file uploader, camera input, and similar widgets keep their current look.
-  Omitting `size`, or setting it to `"large"`, reproduces today's rendering, including
-  wrapped labels.
+  Omitting `size` reproduces today's rendering on every command, including wrapped
+  labels. So does `"large"` on the button commands, `st.popover`, and `st.menu_button`, but
+  not on pills and segmented control, where `"large"` is taller than today.
 - **Reruns.** None of the interaction behavior changes.
 - **Placement.** `size` behaves the same in forms, fragments, dialogs, the sidebar, columns,
   and horizontal containers. It does not change container layout beyond the button's own
