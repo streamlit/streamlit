@@ -176,11 +176,16 @@ def test_audio_uses_unified_height(
     """Check that the audio component uses our default element height."""
     audio_element = themed_app.get_by_test_id("stAudio").first
 
-    # To prevent flakiness, we wait for the audio to finish loading:
+    # To prevent flakiness, we wait for the audio to be fully buffered. Firefox
+    # paints the buffered range on its scrubber, which can't be hidden via CSS,
+    # and readyState === 4 doesn't guarantee the whole file has been buffered.
     wait_until(
         themed_app,
         lambda: audio_element.evaluate(
-            "el => el.readyState === 4 && Number.isFinite(el.duration) && el.duration > 0"
+            """el => el.readyState === 4
+                && Number.isFinite(el.duration) && el.duration > 0
+                && el.buffered.length > 0
+                && el.buffered.end(el.buffered.length - 1) >= el.duration"""
         ),
         timeout=15000,
     )
