@@ -176,9 +176,9 @@ def test_audio_uses_unified_height(
     """Check that the audio component uses our default element height."""
     audio_element = themed_app.get_by_test_id("stAudio").first
 
-    # To prevent flakiness, we wait for the audio to be fully buffered. Firefox
-    # paints the buffered range on its scrubber, which can't be hidden via CSS,
-    # and readyState === 4 doesn't guarantee the whole file has been buffered.
+    # Firefox paints the buffered range on its native scrubber, which the
+    # timeline-hiding style below can't hide. Wait until the buffered range
+    # reaches the end of the track; readyState === 4 doesn't guarantee that.
     wait_until(
         themed_app,
         lambda: audio_element.evaluate(
@@ -192,9 +192,9 @@ def test_audio_uses_unified_height(
 
     expect(audio_element).to_have_css("height", "40px")
 
-    # Hide the timeline to prevent flakiness in screenshots (same approach as
-    # test_audio_width_configurations). Native media controls can still paint
-    # the scrubber inconsistently even after readyState === 4.
+    # Hide the timeline on Chromium and WebKit (same approach as
+    # test_audio_width_configurations) so the playhead doesn't affect the
+    # snapshot. Firefox ignores this style; see the buffering wait above.
     hide_timeline_style = """
     audio::-webkit-media-controls-timeline { display: none; }
     """
