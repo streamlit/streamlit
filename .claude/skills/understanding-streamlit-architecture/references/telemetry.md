@@ -43,7 +43,7 @@ The proto field comments are the source of truth for each field's meaning. The f
 - **IDs**: the anonymous ID cookie, machine IDs, `reportHash` (a hash of the installation ID and main script path), `appId` and `sessionId`.
 - **Versions and environment**: `source` (`"browser"`), the Streamlit and Python versions, the server OS, `isHello`, `hasDisplay`, `isWebdriver` and `dev`.
 - **Host metadata**, when the host provides it: `hostedAt`, `owner`, `repo`, `branch`, `mainModule` and `creatorId`.
-- **Page context**: URL, title, path, referrer, query string, locale and user agent.
+- **Page context**: URL, title, path, referrer, query string, locale and user agent. The URL, referrer and query string are capped at `MAX_CONTEXT_URL_LENGTH` and the title at `MAX_CONTEXT_TITLE_LENGTH`. An oversized same-origin URL or referrer drops its query string before it's truncated.
 
 The event schema is `proto/streamlit/proto/MetricsEvent.proto`. Each page profile field is mirrored there under the same name ("Same as PageProfile.x"), because the event is built by spreading the page profile.
 
