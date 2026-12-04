@@ -88,7 +88,8 @@ def test_shows_export_and_copy_controls(app: Page):
     plotly.scroll_into_view_if_needed()
     expect(plotly.locator(".main-svg, canvas").first).to_be_visible()
     plotly.hover()
-    expect(plotly.get_by_role("button", name="Download plot as a PNG")).to_be_visible()
+    # Plotly modebar buttons are anchors with a `data-title`, not role=button.
+    expect(plotly.locator('[data-title="Download plot as a PNG"]')).to_be_visible()
 
     echarts_container = _get_echarts_container(app)
     echarts = echarts_container.get_by_test_id("stEChartsChart")
