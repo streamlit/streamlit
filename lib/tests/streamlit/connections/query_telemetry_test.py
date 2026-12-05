@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
+import os
 import sys
 import threading
 import time
@@ -25,13 +27,15 @@ import timeit
 import types
 import weakref
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import streamlit as st
 from streamlit.connections import SnowflakeConnection, query_telemetry
+from streamlit.proto.PageProfile_pb2 import SnowflakeQuery
 from streamlit.runtime import Runtime, metrics_util
 from streamlit.runtime.caching import cache_background_refresh, cache_metrics
 from streamlit.runtime.caching.cache_metrics import CacheMetrics
@@ -41,7 +45,15 @@ from streamlit.runtime.caching.storage.dummy_cache_storage import (
 from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
 from streamlit.runtime.scriptrunner import add_script_run_ctx
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import RunCacheTotals
-from streamlit.runtime.scriptrunner_utils.query_run_stats import QueryTotals
+from streamlit.runtime.scriptrunner_utils.query_run_stats import (
+    MAX_SNOWFLAKE_QUERIES,
+    QueryTotals,
+    SnowflakeQueryRecord,
+)
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    RunLocation,
+    ThreadState,
+)
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
 )
@@ -52,6 +64,8 @@ if TYPE_CHECKING:
 
     from streamlit.runtime.scriptrunner import ScriptRunContext
     from streamlit.runtime.scriptrunner_utils.run_stats import RunStats
+
+_THIS_FILE_HASH: Final = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 
 
 class FakeClock:
@@ -80,10 +94,13 @@ class FakeSnowflakeCursor:
         self.clock = clock
         self.error = error
         self.executed = 0
+        self.sfqid: str | None = None
 
     def execute(self, command: str, params: Any = None, **kwargs: Any) -> Any:
         self.clock.advance(0.5)
         self.executed += 1
+        # The connector sets the query ID before raising a query's error.
+        self.sfqid = f"query-{self.executed}"
         if self.error is not None:
             raise self.error
         return self
@@ -108,6 +125,7 @@ class FakeSnowflakeConnection:
 
 @dataclass
 class FakeQueryRecord:
+    query_id: str = "snowpark-query"
     is_describe: bool = False
 
 
@@ -221,6 +239,21 @@ def _timed_query(clock: FakeClock, seconds: float = 0.5) -> None:
     """Record one timed query that takes ``seconds``."""
     with query_telemetry.record_query():
         clock.advance(seconds)
+
+
+def _snowflake_query(clock: FakeClock, query_id: str) -> None:
+    """Record one timed query whose cursor has the query ID ``query_id``."""
+    with query_telemetry.record_query(types.SimpleNamespace(sfqid=query_id)):
+        clock.advance(0.5)
+
+
+def _snowflake_queries(run_stats: RunStats) -> tuple[SnowflakeQueryRecord, ...]:
+    queries, _ = run_stats.snowflake_queries.snapshot()
+    return queries
+
+
+def _query_ids(run_stats: RunStats) -> list[str]:
+    return [query.query_id for query in _snowflake_queries(run_stats)]
 
 
 # Timing a query
@@ -530,23 +563,25 @@ def test_nothing_is_recorded_without_usage_stats(
     """A run that doesn't gather usage stats records nothing."""
     ctx.gather_usage_stats = False
 
-    _timed_query(clock)
-    query_telemetry.record_untimed_query()
+    _snowflake_query(clock, "timed")
+    query_telemetry.record_untimed_query("untimed")
 
     assert _totals(ctx) == QueryTotals()
+    assert _query_ids(ctx.shared.stats) == []
 
 
 def test_previous_and_new_run_record_queries_into_their_own_totals_at_the_same_time(
     ctx: ScriptRunContext, clock: FakeClock
 ) -> None:
     """A query left running from the previous run keeps adding to that run's
-    totals while the new run's queries add to the new run's.
+    totals and Snowflake queries while the new run's queries add to the new
+    run's.
     """
     started = threading.Event()
     release = threading.Event()
 
     def query_in_previous_run() -> None:
-        with query_telemetry.record_query():
+        with query_telemetry.record_query(types.SimpleNamespace(sfqid="previous")):
             started.set()
             release.wait(5)
 
@@ -555,7 +590,7 @@ def test_previous_and_new_run_record_queries_into_their_own_totals_at_the_same_t
     thread.start()
     assert started.wait(5)
     ctx.shared.reset()
-    _timed_query(clock)
+    _snowflake_query(clock, "new")
     clock.advance(1.0)
     release.set()
     thread.join(5)
@@ -564,9 +599,11 @@ def test_previous_and_new_run_record_queries_into_their_own_totals_at_the_same_t
     previous = _run_totals(previous_stats)
     assert previous.queries == 1
     assert previous.time == pytest.approx(1.5)
+    assert _query_ids(previous_stats) == ["previous"]
     new = _totals(ctx)
     assert new.queries == 1
     assert new.time == pytest.approx(0.5)
+    assert _query_ids(ctx.shared.stats) == ["new"]
 
 
 # SQLAlchemy
@@ -837,6 +874,278 @@ def test_connection_session_is_watched(
     assert len(session._conn.listeners) == 1
 
 
+# Snowflake queries
+
+
+@pytest.fixture
+def app_ctx(ctx: ScriptRunContext) -> ScriptRunContext:
+    """Make this file the app's main script, so its frames are app frames."""
+    ctx.main_script_path = __file__
+    return ctx
+
+
+def test_connection_query_lists_its_snowflake_query(
+    app_ctx: ScriptRunContext, snowflake_connection: SnowflakeConnection
+) -> None:
+    """``SnowflakeConnection.query()`` lists its query on a miss, inside the
+    cache, with the app frame that called it, and a hit lists nothing.
+    """
+    line = sys._getframe().f_lineno + 1
+    snowflake_connection.query("SELECT 1", show_spinner=False)
+    snowflake_connection.query("SELECT 1", show_spinner=False)
+
+    assert _snowflake_queries(app_ctx.shared.stats) == (
+        SnowflakeQueryRecord(
+            query_id="query-1",
+            run_location=SnowflakeQuery.MAIN_SCRIPT,
+            in_cache=True,
+            in_command=False,
+            app_frames=((_THIS_FILE_HASH, line),),
+        ),
+    )
+
+
+def test_failed_queries_are_listed(
+    app_ctx: ScriptRunContext,
+    clock: FakeClock,
+    snowflake_connection: SnowflakeConnection,
+) -> None:
+    """Failed connector and SQLAlchemy queries are listed with the query ID
+    from their cursor or error, and a SQLAlchemy error without one is only
+    counted.
+    """
+    snowflake_connection._raw_instance.error = FakeSnowflakeError()  # type: ignore[attr-defined]
+    with pytest.raises(FakeSnowflakeError):
+        snowflake_connection.query("SELECT broken", show_spinner=False)
+    error = FakeSnowflakeError()
+    error.sfqid = "sqlalchemy-failed"  # type: ignore[attr-defined]
+    _sqlalchemy_execute(clock, error=error)
+    _sqlalchemy_execute(clock, error=FakeSnowflakeError())
+
+    assert _query_ids(app_ctx.shared.stats) == ["query-1", "sqlalchemy-failed"]
+    assert _totals(app_ctx).queries == 3
+
+
+def test_sqlalchemy_queries_are_listed_only_with_a_query_id(
+    app_ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """A SQLAlchemy query is listed when its cursor has a Snowflake query ID,
+    and only counted otherwise, as with other databases.
+    """
+    _sqlalchemy_execute(clock, cursor=types.SimpleNamespace(sfqid="sqlalchemy"))
+    _sqlalchemy_execute(clock, cursor=types.SimpleNamespace(sfqid=None))
+    _sqlalchemy_execute(clock)
+
+    assert _query_ids(app_ctx.shared.stats) == ["sqlalchemy"]
+    assert _totals(app_ctx).queries == 3
+
+
+def test_snowpark_queries_are_listed_except_describe_queries(
+    app_ctx: ScriptRunContext, snowpark: types.ModuleType
+) -> None:
+    """Snowpark's finished and failed queries are listed, and its describe
+    queries are only counted.
+    """
+    session = FakeSnowparkSession()
+    query_telemetry.watch_snowpark_session(session)  # type: ignore[arg-type]
+
+    session._conn.run(FakeQueryRecord(query_id="finished"))
+    session._conn.run(FakeQueryRecord(query_id="describe", is_describe=True))
+    session._conn.run(FakeQueryRecord(query_id="failed"), failed=True)
+
+    assert _query_ids(app_ctx.shared.stats) == ["finished", "failed"]
+    assert _totals(app_ctx).queries == 3
+
+
+def test_listed_queries_record_command_and_cache_overlap(
+    app_ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """A listed query records whether it ran in a listed command or in a
+    recorded cached call, as its time is attributed.
+    """
+
+    @st.cache_data(show_spinner=False)
+    def load(query_id: str) -> str:
+        _snowflake_query(clock, query_id)
+        return "rows"
+
+    @metrics_util.gather_metrics("show_rows")
+    def show_rows() -> str:
+        return load("in_command")
+
+    _snowflake_query(clock, "outside")
+    load("in_cache")
+    show_rows()
+
+    overlaps = {
+        query.query_id: (query.in_command, query.in_cache)
+        for query in _snowflake_queries(app_ctx.shared.stats)
+    }
+    assert overlaps == {
+        "outside": (False, False),
+        "in_cache": (False, True),
+        "in_command": (True, False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ({}, SnowflakeQuery.MAIN_SCRIPT),
+        ({"run_location": RunLocation.FRAGMENT}, SnowflakeQuery.FRAGMENT),
+        (
+            {"run_location": RunLocation.FRAGMENT, "is_parallel_worker": True},
+            SnowflakeQuery.PARALLEL_FRAGMENT,
+        ),
+        (
+            {"run_location": RunLocation.CALLBACK, "fragment_id": "fragment"},
+            SnowflakeQuery.CALLBACK,
+        ),
+    ],
+)
+def test_listed_queries_record_where_they_ran(
+    app_ctx: ScriptRunContext,
+    clock: FakeClock,
+    state: dict[str, Any],
+    expected: SnowflakeQuery.RunLocation.ValueType,
+) -> None:
+    """A listed query records whether it ran in the main script, a fragment, a
+    parallel fragment or a callback.
+    """
+    with ThreadState.scoped(**state):
+        _snowflake_query(clock, "query")
+
+    (query,) = _snowflake_queries(app_ctx.shared.stats)
+    assert query.run_location == expected
+
+
+def test_queries_past_the_limit_are_counted_as_dropped(
+    app_ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """Only the first MAX_SNOWFLAKE_QUERIES queries are listed, in the order
+    they finished, and the rest are counted.
+    """
+    for index in range(MAX_SNOWFLAKE_QUERIES + 2):
+        _snowflake_query(clock, f"query-{index}")
+
+    queries, dropped = app_ctx.shared.stats.snowflake_queries.snapshot()
+    assert [query.query_id for query in queries] == [
+        f"query-{index}" for index in range(MAX_SNOWFLAKE_QUERIES)
+    ]
+    assert dropped == 2
+    assert _totals(app_ctx).queries == MAX_SNOWFLAKE_QUERIES + 2
+
+
+def _nested_app_frames(
+    app_dir: str, depth: int
+) -> tuple[tuple[tuple[str, int], ...], list[int]]:
+    """Return the app frames from ``depth`` nested calls, and the line of each
+    call, innermost first.
+    """
+    line = sys._getframe().f_lineno + 2
+    if depth == 0:
+        return query_telemetry._app_frames(app_dir), [line]
+    frames, lines = _nested_app_frames(app_dir, depth - 1)
+    return frames, [*lines, line + 1]
+
+
+def test_app_frames_are_innermost_first_up_to_the_limit() -> None:
+    """The innermost MAX_APP_FRAMES app frames are kept, with their lines."""
+    app_dir = os.path.dirname(os.path.realpath(__file__))
+
+    frames, lines = _nested_app_frames(app_dir, 4)
+
+    assert frames == tuple(
+        (_THIS_FILE_HASH, line) for line in lines[: query_telemetry.MAX_APP_FRAMES]
+    )
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "is_app_file"),
+    [
+        ("app.py", True),
+        ("pages/page.py", True),
+        (".venv/lib/python3.12/site-packages/package/module.py", False),
+        ("env/lib/python3/dist-packages/package/module.py", False),
+        ("../outside.py", False),
+    ],
+)
+def test_only_files_in_the_app_directory_outside_packages_are_app_files(
+    tmp_path: Path, relative_path: str, is_app_file: bool
+) -> None:
+    """Files under the app's directory are app files, except those in an
+    installed-package directory, and files outside it aren't.
+    """
+    app_dir = os.path.realpath(tmp_path / "app")
+
+    path = query_telemetry._app_file_path(os.path.join(app_dir, relative_path), app_dir)
+
+    assert (path is not None) is is_app_file
+
+
+def test_app_inside_a_site_packages_directory_has_app_files(tmp_path: Path) -> None:
+    """Only package directories below the app's directory exclude files, so an
+    app that itself lives under site-packages still has app files.
+    """
+    app_dir = os.path.realpath(tmp_path / "site-packages" / "app")
+
+    assert query_telemetry._app_file_path(os.path.join(app_dir, "app.py"), app_dir)
+
+
+def test_streamlit_files_are_never_app_files() -> None:
+    """Streamlit's own files aren't app files even inside the app's directory,
+    as in an editable install.
+    """
+    streamlit_parent = os.path.dirname(query_telemetry._STREAMLIT_DIR)
+
+    assert (
+        query_telemetry._app_file_path(query_telemetry.__file__, streamlit_parent)
+        is None
+    )
+
+
+def test_listing_failures_still_count_the_query(
+    app_ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """A failure while reading a query's ID or listing the query leaves it
+    counted and timed, and out of the list.
+    """
+
+    class BrokenCursor:
+        @property
+        def sfqid(self) -> str:
+            raise RuntimeError("cursor broke")
+
+    with query_telemetry.record_query(BrokenCursor()):
+        clock.advance(0.5)
+    with patch.object(
+        query_telemetry, "_app_frames", side_effect=RuntimeError("telemetry broke")
+    ):
+        _snowflake_query(clock, "query")
+
+    totals = _totals(app_ctx)
+    assert totals.queries == 2
+    assert totals.time == pytest.approx(1.0)
+    assert _query_ids(app_ctx.shared.stats) == []
+
+
+def test_file_hash_follows_the_file_contents(tmp_path: Path) -> None:
+    """The hash is the start of the file's SHA-256 digest, and is recomputed
+    after the file changes.
+    """
+    original = b"import streamlit as st\n"
+    edited = b"import streamlit as st\nst.write('hi')\n"
+    path = tmp_path / "app.py"
+    path.write_bytes(original)
+    first = query_telemetry._file_hash(str(path))
+    path.write_bytes(edited)
+    second = query_telemetry._file_hash(str(path))
+
+    assert first == hashlib.sha256(original).hexdigest()[:12]
+    assert second == hashlib.sha256(edited).hexdigest()[:12]
+    assert query_telemetry._file_hash(str(tmp_path / "missing.py")) is None
+
+
 # Integration tests against the real libraries
 
 
@@ -845,7 +1154,7 @@ def test_real_snowpark_notifies_the_listener(
     ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Snowpark's execute path notifies the listener of finished and failed
-    queries.
+    queries, with their query IDs.
     """
     from snowflake.connector.errors import ProgrammingError
     from snowflake.snowpark._internal.server_connection import ServerConnection
@@ -859,6 +1168,7 @@ def test_real_snowpark_notifies_the_listener(
     server_connection._lock = threading.RLock()
     server_connection._query_listeners = set()
     results_cursor = MagicMock()
+    results_cursor.sfqid = "finished"
     # Snowpark keeps one connector cursor per thread.
     server_connection._thread_store = threading.local()
     server_connection._thread_store.cursor = MagicMock()
@@ -869,12 +1179,13 @@ def test_real_snowpark_notifies_the_listener(
     )
     server_connection.execute_and_notify_query_listener("SELECT 1")
     server_connection._thread_store.cursor.execute.side_effect = ProgrammingError(
-        "bad query"
+        "bad query", sfqid="failed"
     )
     with pytest.raises(ProgrammingError):
         server_connection.execute_and_notify_query_listener("SELECT x")
 
     assert _totals(ctx).queries == 2
+    assert _query_ids(ctx.shared.stats) == ["finished", "failed"]
     query_telemetry._snowpark_query_listener.cache_clear()
 
 

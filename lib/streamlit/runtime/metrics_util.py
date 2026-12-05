@@ -906,6 +906,24 @@ def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
     usage.time_in_commands = to_microseconds(totals.time_in_commands)
 
 
+def _fill_snowflake_queries(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
+    """Copy the run's Snowflake queries onto the profile."""
+    queries, dropped = ctx.shared.stats.snowflake_queries.snapshot()
+    if not queries and not dropped:
+        return
+    snowflake_queries = page_profile.snowflake_queries
+    for query in queries:
+        entry = snowflake_queries.queries.add(
+            query_id=query.query_id,
+            run_location=query.run_location,
+            in_cache=query.in_cache,
+            in_command=query.in_command,
+        )
+        for file_hash, line in query.app_frames:
+            entry.app_frames.add(file_hash=file_hash, line=line)
+    snowflake_queries.dropped = dropped
+
+
 def _set_parallel_fragment_run_times(
     entry: ParallelFragmentRun,
     exec_time: float,
@@ -1089,6 +1107,7 @@ def create_page_profile_message(
         )
         _fill_cache_usage(page_profile, ctx, now)
         _fill_query_usage(page_profile, ctx)
+        _fill_snowflake_queries(page_profile, ctx)
         if run_start is not None:
             _fill_parallel_fragment_usage(page_profile, ctx, run_start, now)
         if cpu_start is not None:

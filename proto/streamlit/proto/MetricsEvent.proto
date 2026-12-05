@@ -107,8 +107,11 @@ message MetricsEvent {
   // Messages the browser received for this script run. Not in PageProfile,
   // because only the browser measures it.
   ReceivedMessages received_messages = 63;
+  // Same as PageProfile.snowflake_queries. Sent only when metrics are posted
+  // to the host app.
+  SnowflakeQueries snowflake_queries = 64;
 
-  // Next ID: 64
+  // Next ID: 65
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession
