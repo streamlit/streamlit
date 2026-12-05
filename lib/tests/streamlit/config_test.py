@@ -17,12 +17,15 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import os
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
@@ -37,6 +40,7 @@ from streamlit.errors import (
     StreamlitInvalidThemeError,
     StreamlitInvalidThemeSectionError,
 )
+from streamlit.logger import DEFAULT_LOG_MESSAGE
 
 SECTION_DESCRIPTIONS = copy.deepcopy(config._section_descriptions)
 CONFIG_OPTIONS = copy.deepcopy(config._config_options)
@@ -45,6 +49,13 @@ CONFIG_OPTIONS = copy.deepcopy(config._config_options)
 def _warning_text(mock_logger: MagicMock) -> str:
     """Join every `warning` call on a mock logger into one searchable string."""
     return " ".join(str(call) for call in mock_logger.warning.call_args_list)
+
+
+def _compute_enable_rich_default() -> bool:
+    """Evaluate the ``logger.enableRich`` default, bypassing its memoization."""
+    get_val_func = config._config_options["logger.enableRich"]._get_val_func
+    assert get_val_func is not None
+    return inspect.unwrap(get_val_func)()
 
 
 class ConfigTest(unittest.TestCase):
@@ -1708,6 +1719,50 @@ class ConfigTest(unittest.TestCase):
     def test_global_log_level(self):
         config.set_option("global.developmentMode", False)
         assert config.get_option("logger.level") == "info"
+
+    @parameterized.expand(
+        [
+            ("outside_dev_mode", False, "%(asctime)s %(message)s"),
+            ("in_dev_mode", True, DEFAULT_LOG_MESSAGE),
+        ]
+    )
+    def test_logger_message_format_depends_on_dev_mode(
+        self, _name: str, development_mode: bool, expected_format: str
+    ) -> None:
+        """Development mode uses the detailed log format; otherwise only time and
+        message are shown.
+        """
+        config.set_option("global.developmentMode", development_mode)
+        assert config.get_option("logger.messageFormat") == expected_format
+
+    @parameterized.expand(
+        [
+            ("importable", types.ModuleType("rich"), True),
+            ("missing", None, False),
+        ]
+    )
+    def test_logger_enable_rich_default(
+        self, _name: str, rich_module: types.ModuleType | None, expected: bool
+    ) -> None:
+        """Rich logging defaults on only when the rich package imports cleanly."""
+        with patch.dict(sys.modules, {"rich": rich_module}):
+            assert _compute_enable_rich_default() is expected
+
+    def test_logger_enable_rich_default_when_import_raises(self) -> None:
+        """An unexpected error while importing rich disables rich logging."""
+        real_import = __import__
+
+        def failing_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "rich":
+                raise RuntimeError("broken rich install")
+            return real_import(name, *args, **kwargs)
+
+        with (
+            patch.dict(sys.modules),
+            patch("builtins.__import__", side_effect=failing_import),
+        ):
+            sys.modules.pop("rich", None)
+            assert _compute_enable_rich_default() is False
 
     @parameterized.expand(
         [

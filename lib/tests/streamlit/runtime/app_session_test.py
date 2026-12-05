@@ -3608,6 +3608,39 @@ def test_handle_backmsg_dispatches_file_urls_request() -> None:
     handler.assert_called_once()
 
 
+def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
+    """Test that a rerun_script BackMsg requests a rerun with its client state."""
+    session = _create_test_session()
+    msg = BackMsg()
+    msg.rerun_script.query_string = "foo=bar"
+    msg.rerun_script.page_script_hash = "page_hash"
+
+    with patch.object(session, "request_rerun") as request_rerun:
+        session.handle_backmsg(msg)
+
+    request_rerun.assert_called_once_with(msg.rerun_script)
+
+
+def test_create_exception_message_logs_marshalling_failure() -> None:
+    """A failure to marshall an exception is logged instead of raised."""
+    session = _create_test_session()
+
+    with (
+        patch.object(
+            app_session.exception_utils,
+            "marshall",
+            side_effect=RuntimeError("marshall failed"),
+        ),
+        patch.object(app_session._LOGGER, "exception") as mock_exception,
+    ):
+        msg = session._create_exception_message(ValueError("original error"))
+
+    mock_exception.assert_called_once_with(
+        "Failed to marshall exception for the frontend"
+    )
+    assert isinstance(msg, ForwardMsg)
+
+
 def test_handle_backmsg_unknown_type_logs_warning() -> None:
     """Test that an unrecognized BackMsg type logs a warning instead of raising."""
     session = _create_test_session()
@@ -3742,6 +3775,59 @@ def test_close_script_event_loop_propagates_unrelated_runtime_error() -> None:
         pytest.raises(RuntimeError, match="unrelated close failure"),
     ):
         _close_script_event_loop(script_loop)
+
+
+def test_close_script_event_loop_ignores_closed_loop() -> None:
+    """An already closed loop is neither inspected nor closed again."""
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = True
+
+    _close_script_event_loop(script_loop)
+
+    script_loop.is_running.assert_not_called()
+    script_loop.close.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("is_running_results", "close_side_effect", "expected_warning"),
+    [
+        pytest.param(
+            [False, True],
+            None,
+            "Deferring script event loop closure because the loop is still running",
+            id="started_before_close",
+        ),
+        pytest.param(
+            [False, False, True],
+            RuntimeError("Cannot close a running event loop"),
+            "Deferring script event loop closure because the loop started running",
+            id="started_during_close",
+        ),
+    ],
+)
+def test_close_script_event_loop_defers_when_loop_starts_running(
+    is_running_results: list[bool],
+    close_side_effect: BaseException | None,
+    expected_warning: str,
+) -> None:
+    """A loop that another thread starts running is left open with a warning."""
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.side_effect = is_running_results
+    script_loop.close.side_effect = close_side_effect
+
+    with (
+        patch("streamlit.runtime.app_session.asyncio.all_tasks", return_value=set()),
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(spec=asyncio.AbstractEventLoop),
+        ),
+        patch.object(app_session._LOGGER, "warning") as mock_warning,
+    ):
+        _close_script_event_loop(script_loop)
+
+    mock_warning.assert_called_once_with(expected_warning)
+    assert script_loop.close.call_count == (0 if close_side_effect is None else 1)
 
 
 def test_close_script_event_loop_cancels_pending_tasks() -> None:

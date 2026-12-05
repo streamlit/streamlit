@@ -284,6 +284,72 @@ class CacheDataTest(unittest.TestCase):
         second_close.assert_called_once()
         assert budget.total_bytes == 0
 
+    def test_session_clear_reraises_first_storage_close_error(self) -> None:
+        """A failed storage close in a session clear still closes later caches.
+
+        The first error is re-raised once every session cache was processed.
+        """
+        common = {
+            "persist": None,
+            "max_entries": None,
+            "ttl": None,
+            "display_name": "session_close",
+            "scope": "session",
+        }
+
+        with patch(
+            "streamlit.runtime.caching.cache_data_api.get_session_id_or_throw",
+            return_value="session",
+        ):
+            first = _data_caches.get_cache(key="first", **common)
+            second = _data_caches.get_cache(key="second", **common)
+
+        with (
+            patch.object(
+                first.storage, "close", side_effect=RuntimeError("first close failed")
+            ),
+            patch.object(
+                second.storage,
+                "close",
+                side_effect=RuntimeError("second close failed"),
+            ) as second_close,
+            pytest.raises(RuntimeError, match="first close failed"),
+        ):
+            clear_session_cache("session")
+
+        second_close.assert_called_once()
+        assert first.is_active is False
+        assert second.is_active is False
+
+    def test_clear_all_individual_clear_error_does_not_skip_other_caches(
+        self,
+    ) -> None:
+        """Without a bulk clear, a failed cache clear still clears other caches.
+
+        The first error is re-raised after every cache was cleared and closed.
+        """
+        common = {
+            "persist": None,
+            "max_entries": None,
+            "ttl": None,
+            "display_name": "individual_clear",
+        }
+        first = _data_caches.get_cache(key="first", **common)
+        second = _data_caches.get_cache(key="second", **common)
+
+        with (
+            patch.object(first, "clear", side_effect=RuntimeError("clear failed")),
+            patch.object(second, "clear", wraps=second.clear) as second_clear,
+            patch.object(
+                first.storage, "close", wraps=first.storage.close
+            ) as first_close,
+            pytest.raises(RuntimeError, match="clear failed"),
+        ):
+            _data_caches.clear_all()
+
+        second_clear.assert_called_once()
+        first_close.assert_called_once()
+
     @patch.object(st, "exception")
     def test_mutate_return(self, exception):
         """Mutating a memoized return value is legal, and *won't* affect
@@ -904,6 +970,20 @@ class CacheDataStatsProviderTest(unittest.TestCase):
         assert family_stats
         assert all(stat.byte_length > 0 for stat in family_stats)
 
+    def test_data_cache_get_stats_empty_for_non_stats_provider_storage(self) -> None:
+        """DataCache.get_stats returns no stats when storage can't provide them."""
+        storage = MagicMock(spec=CacheStorage)
+        cache: DataCache[Any] = DataCache(
+            key="no_stats_key",
+            storage=storage,
+            persist=None,
+            max_entries=None,
+            ttl_seconds=None,
+            display_name="no_stats_fn",
+        )
+
+        assert cache.get_stats() == {}
+
 
 class CacheDataValidateParamsTest(DeltaGeneratorTestCase):
     """st.cache_data disk persistence tests"""
@@ -1431,6 +1511,31 @@ class CacheDataBackgroundRefreshTest(unittest.TestCase):
                 cache.write_result_if_current("vk", 1, [], invalidation_token=token)
                 is False
             )
+
+    def test_write_result_if_current_skips_write_if_invalidated_after_pickle(
+        self,
+    ) -> None:
+        """A clear that lands while serializing discards a successfully pickled result."""
+        cache = self._cache("pickled_then_invalidated")
+        token = cache.capture_invalidation_token("vk")
+        original_pickle = cache._pickle_result
+
+        def _pickle_then_clear(
+            value_key: str, value: object, messages: list[Any]
+        ) -> bytes:
+            pickled = original_pickle(value_key, value, messages)
+            cache.clear()
+            return pickled
+
+        with (
+            patch.object(cache, "_pickle_result", side_effect=_pickle_then_clear),
+            patch.object(cache.storage, "set") as mock_set,
+        ):
+            assert (
+                cache.write_result_if_current("vk", 1, [], invalidation_token=token)
+                is False
+            )
+        mock_set.assert_not_called()
 
     def test_background_writeback_raises_on_unpicklable_value(self) -> None:
         """Unpicklable background refresh results surface as CacheError."""

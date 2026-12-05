@@ -630,6 +630,66 @@ def test_sqlalchemy_events_without_context_record_nothing(
     assert _totals(ctx) == QueryTotals()
 
 
+def test_sqlalchemy_execute_without_usage_stats_leaves_context_untouched(
+    ctx: ScriptRunContext,
+) -> None:
+    """A run that doesn't gather usage stats sets no timer on the context."""
+    ctx.gather_usage_stats = False
+    context = types.SimpleNamespace()
+
+    query_telemetry._before_cursor_execute(None, object(), "", {}, context, False)
+
+    assert not hasattr(context, query_telemetry._SQLALCHEMY_TIMER_ATTR)
+
+
+def test_sqlalchemy_timer_attach_failure_is_swallowed(
+    ctx: ScriptRunContext,
+) -> None:
+    """An execution context that rejects the timer attribute doesn't raise, and
+    the failure is logged at debug level.
+    """
+    with patch.object(query_telemetry, "_LOGGER") as logger:
+        query_telemetry._before_cursor_execute(None, object(), "", {}, object(), False)
+
+    logger.debug.assert_called_once()
+    assert logger.debug.call_args.args[0] == "Failed to start query telemetry"
+    assert _totals(ctx) == QueryTotals()
+
+
+def test_sqlalchemy_after_execute_failure_is_swallowed(
+    ctx: ScriptRunContext,
+) -> None:
+    """An error reading the timer after an execute doesn't raise, and the
+    failure is logged at debug level.
+    """
+    context = types.SimpleNamespace()
+    query_telemetry._before_cursor_execute(None, object(), "", {}, context, False)
+
+    with (
+        patch.object(
+            query_telemetry, "_pop_sqlalchemy_timer", side_effect=RuntimeError("broke")
+        ),
+        patch.object(query_telemetry, "_LOGGER") as logger,
+    ):
+        query_telemetry._after_cursor_execute(None, object(), "", {}, context, False)
+
+    logger.debug.assert_called_once()
+    assert logger.debug.call_args.args[0] == "Failed to record query telemetry"
+    assert _totals(ctx).queries == 0
+
+
+def test_sqlalchemy_error_hook_failure_is_swallowed(ctx: ScriptRunContext) -> None:
+    """An exception context without an execution context doesn't raise, and the
+    failure is logged at debug level.
+    """
+    with patch.object(query_telemetry, "_LOGGER") as logger:
+        query_telemetry._handle_sqlalchemy_error(object())
+
+    logger.debug.assert_called_once()
+    assert logger.debug.call_args.args[0] == "Failed to record query telemetry"
+    assert _totals(ctx) == QueryTotals()
+
+
 @pytest.fixture
 def fake_sqlalchemy(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Install a fake ``sqlalchemy`` and return its ``event`` module."""
@@ -806,6 +866,41 @@ def test_run_start_skips_snowpark_if_the_app_hasnt_imported_it(
     query_telemetry.install_hooks_for_run()
 
     watch_active_session.assert_not_called()
+
+
+def test_run_start_with_old_snowpark_doesnt_look_up_the_active_session(
+    ctx: ScriptRunContext, snowpark: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Snowpark before 1.26 has no QueryListener, so run start doesn't get the
+    active session.
+    """
+    monkeypatch.delattr(
+        sys.modules["snowflake.snowpark.query_history"], "QueryListener"
+    )
+
+    query_telemetry.install_hooks_for_run()
+
+    snowpark.get_active_session.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_run_start_failure_is_swallowed(
+    ctx: ScriptRunContext, snowpark: types.ModuleType
+) -> None:
+    """An error watching the active session at run start doesn't raise, and the
+    failure is logged at debug level.
+    """
+    with (
+        patch.object(
+            query_telemetry,
+            "_watch_active_snowpark_session",
+            side_effect=RuntimeError("broke"),
+        ),
+        patch.object(query_telemetry, "_LOGGER") as logger,
+    ):
+        query_telemetry.install_hooks_for_run()
+
+    logger.debug.assert_called_once()
+    assert logger.debug.call_args.args[0] == "Failed to install query telemetry"
 
 
 def test_snowpark_watch_failure_is_swallowed(

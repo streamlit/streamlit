@@ -36,6 +36,7 @@ from streamlit.elements.echarts_chart import (
     EChartsMixin,
     EChartsSelectionState,
     EChartsState,
+    _author_aria_label_description,
     _normalize_spec,
     _resolve_content_height,
     _resolve_content_width,
@@ -1716,6 +1717,51 @@ def test_deserialize_returns_read_only_state() -> None:
         state.selection["selected"] = [  # type: ignore[index]
             {"series_index": 0}
         ]
+
+
+def test_echarts_state_wraps_plain_selection_and_returns_other_keys() -> None:
+    """A plain selection dict is wrapped once; other keys are returned as stored."""
+    state = EChartsState({"selection": {"selected": [], "areas": []}, "extra": 1})
+
+    selection = state["selection"]
+    assert isinstance(selection, EChartsSelectionState)
+    assert state.selection is selection
+    assert state["extra"] == 1
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ({"aria": {"label": "not a dict"}}, None),
+        (
+            {
+                "aria": {"label": True},
+                "baseOption": {"aria": {"label": {"description": "Base"}}},
+            },
+            "Base",
+        ),
+        ({"aria": {"label": {"description": "   "}}}, None),
+    ],
+    ids=["non_dict_label", "skips_to_base_option", "blank_description"],
+)
+def test_author_aria_label_description(
+    option: dict[str, Any], expected: str | None
+) -> None:
+    """Non-dict labels and blank descriptions are skipped while walking variants."""
+    assert _author_aria_label_description(option) == expected
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [(640, 640), (512.7, 512), (0, 700), (True, 700)],
+    ids=["int", "float", "zero", "bool"],
+)
+def test_resolve_content_width_numeric_pyecharts_width(
+    width: float, expected: int
+) -> None:
+    """Positive numeric pyecharts widths are used; zero and booleans are ignored."""
+    chart = _FakeEChart(_BASIC_SPEC, width=width)  # type: ignore[arg-type]
+    assert _resolve_content_width("content", spec=chart) == expected
 
 
 def test_resolve_content_width_passthrough() -> None:

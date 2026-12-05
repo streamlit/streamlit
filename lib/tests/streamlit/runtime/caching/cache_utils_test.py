@@ -14,7 +14,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import sys
+import threading
 from typing import TYPE_CHECKING, Any
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
@@ -23,7 +26,8 @@ import pytest
 
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
-from streamlit.runtime.caching import cache_utils
+from streamlit.runtime.caching import cache_background_refresh, cache_utils
+from streamlit.runtime.caching.cache_errors import UnevaluatedDataFrameError
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     BoundCachedFunc,
@@ -33,11 +37,12 @@ from streamlit.runtime.caching.cache_utils import (
     _get_positional_arg_name,
     get_session_id_or_throw,
 )
+from streamlit.runtime.caching.cached_message_replay import CachedResult
 from streamlit.runtime.scriptrunner_utils import script_run_context
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from types import FrameType
 
 
@@ -47,6 +52,13 @@ def _reset_multiplier_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         cache_utils, "_warned_background_refresh_ttl_multipliers", set()
     )
+
+
+@pytest.fixture(autouse=True)
+def _clear_data_caches() -> Iterator[None]:
+    """Drop ``st.cache_data`` entries created by a test."""
+    yield
+    st.cache_data.clear()
 
 
 def test_background_refresh_ttl_multiplier_defaults_to_two() -> None:
@@ -330,3 +342,135 @@ def test_cached_call_frame_count_on_miss(cache_decorator: Any) -> None:
     # Each extra frame lowers the recursion depth that memoized recursion
     # reaches before hitting `sys.getrecursionlimit()`.
     assert depths[1] - depths[0] <= 4
+
+
+class _StubCache(Cache[Any]):
+    """A minimal concrete ``Cache`` whose reads return an entry stored at time 0."""
+
+    def __init__(self, fresh_ttl_seconds: float | None = None) -> None:
+        super().__init__()
+        self.fresh_ttl_seconds = fresh_ttl_seconds
+
+    def read_result(self, value_key: str) -> CachedResult[Any]:
+        return CachedResult(value_key, [], "main_id", "sidebar_id", stored_at=0.0)
+
+    def _clear(self, key: str | None = None) -> None:
+        pass
+
+
+@patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER", return_value=100.0)
+def test_base_cache_reports_present_entries_as_fresh(_timer: MagicMock) -> None:
+    """A cache that doesn't override ``_is_stale`` reports even an old entry as
+    fresh, regardless of ``fresh_ttl_seconds``.
+    """
+    read = _StubCache(fresh_ttl_seconds=1).read_result_and_freshness("vk")
+
+    assert read.result.value == "vk"
+    assert read.is_stale is False
+
+
+@patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+def test_record_refresh_written_keeps_records_without_freshness_limit(
+    timer_patch: MagicMock,
+) -> None:
+    """Without a fresh TTL, refresh records are never pruned by age."""
+    cache = _StubCache(fresh_ttl_seconds=None)
+
+    timer_patch.return_value = 0
+    cache.record_refresh_written("old", 0)
+    timer_patch.return_value = 1e9
+    cache.record_refresh_written("new", 1e9)
+
+    assert list(cache._refresh_written) == ["old", "new"]
+    assert cache.refreshed_since("old", -1)
+
+
+def test_complete_async_compute_ignores_superseded_future() -> None:
+    """Completing a future that no longer owns the key leaves the current claim."""
+    cache = _StubCache()
+    current, is_owner, _ = cache.claim_async_compute("vk")
+    assert is_owner
+
+    cache.complete_async_compute("vk", concurrent.futures.Future())
+
+    assert cache._async_compute_futures["vk"] is current
+    assert not current.done()
+
+
+def test_unpicklable_unevaluated_data_raises_unevaluated_dataframe_error() -> None:
+    """An unpicklable unevaluated data object gets a dedicated error message."""
+
+    @st.cache_data
+    def load() -> threading.Lock:
+        return threading.Lock()
+
+    with (
+        patch.object(cache_utils, "is_unevaluated_data_object", return_value=True),
+        pytest.raises(UnevaluatedDataFrameError),
+    ):
+        load()
+
+
+def test_async_owner_returns_result_stored_before_its_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An async caller that wins the compute claim returns a result another
+    caller stored between its cache miss and its claim, instead of recomputing.
+    """
+    calls: list[int] = []
+    original_claim = cache_utils.Cache.claim_async_compute
+
+    def claim_after_concurrent_write(
+        cache: cache_utils.Cache[Any], value_key: str
+    ) -> cache_utils.AsyncComputeClaim:
+        cache.write_result(value_key, 99, [])
+        return original_claim(cache, value_key)
+
+    monkeypatch.setattr(
+        cache_utils.Cache, "claim_async_compute", claim_after_concurrent_write
+    )
+
+    @st.cache_data
+    async def load() -> int:
+        calls.append(1)
+        return 1
+
+    assert asyncio.run(load()) == 99
+    assert calls == []
+
+
+@patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+def test_background_refresh_trigger_failure_serves_stale_value(
+    timer_patch: MagicMock,
+) -> None:
+    """A failure to schedule a refresh is logged, and the key can refresh later."""
+    calls: list[int] = []
+
+    @st.cache_data(ttl=10, refresh_mode="background", show_spinner=False)
+    def load() -> int:
+        calls.append(1)
+        return len(calls)
+
+    timer_patch.return_value = 0
+    assert load() == 1
+
+    timer_patch.return_value = 15
+    manager = cache_background_refresh.get_background_refresh_manager()
+    with (
+        patch.object(manager, "submit", side_effect=RuntimeError("no scheduler")),
+        patch.object(cache_utils._LOGGER, "warning") as mock_warning,
+    ):
+        assert load() == 1
+    mock_warning.assert_called_once_with(
+        "Failed to trigger background cache refresh.", exc_info=True
+    )
+
+    with patch.object(manager, "submit", return_value=True) as mock_submit:
+        assert load() == 1
+    mock_submit.assert_called_once()
+    assert calls == [1]
+
+    mock_submit.call_args.args[0]()
+
+    assert calls == [1, 1]
+    assert load() == 2

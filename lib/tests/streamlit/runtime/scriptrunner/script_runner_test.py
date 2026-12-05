@@ -1463,6 +1463,32 @@ class ScriptRunnerTest(unittest.TestCase):
             uptime_seconds.assert_not_called()
             patched_create_page_profile_message.assert_not_called()
 
+    @patch(
+        "streamlit.runtime.scriptrunner.script_runner.create_page_profile_message",
+        side_effect=RuntimeError("profile failed"),
+    )
+    def test_page_profile_failure_does_not_affect_script_run(
+        self, patched_create_page_profile_message: MagicMock
+    ) -> None:
+        """A failure while building the page profile doesn't fail the script run."""
+        with testutil.patch_config_options({"browser.gatherUsageStats": True}):
+            scriptrunner = TestScriptRunner("good_script.py")
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        patched_create_page_profile_message.assert_called_once()
+        self._assert_no_exceptions(scriptrunner)
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        self._assert_text_deltas(scriptrunner, [text_utf])
+
     def _run_and_get_page_profile(self, script_name: str) -> PageProfile:
         """Run the script with usage stats on and return its page profile."""
         with testutil.patch_config_options({"browser.gatherUsageStats": True}):
@@ -1757,6 +1783,30 @@ class ScriptRunnerTest(unittest.TestCase):
         shutdown_data = scriptrunner.event_data[-1]
         assert shutdown_data["client_state"].query_string == "foo=bar"
         assert shutdown_data["client_state"].page_script_hash == "hash1"
+
+    def test_client_state_build_failure_is_logged_in_shutdown(self) -> None:
+        """A failure to build the client state still emits SHUTDOWN without it."""
+        scriptrunner = TestScriptRunner("good_script.py")
+        scriptrunner.request_rerun(RerunData(query_string="foo=bar"))
+
+        with (
+            patch.object(
+                script_runner_module,
+                "ClientState",
+                side_effect=RuntimeError("client state failed"),
+            ),
+            patch.object(script_runner_module._LOGGER, "exception") as mock_exception,
+        ):
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        assert scriptrunner.events.count(ScriptRunnerEvent.SHUTDOWN) == 1
+        assert scriptrunner.events[-1] == ScriptRunnerEvent.SHUTDOWN
+        assert scriptrunner.event_data[-1]["client_state"] is None
+        mock_exception.assert_called_once_with(
+            "Failed to build client state during ScriptRunner shutdown"
+        )
 
     def test_context_info_saved_in_shutdown(self):
         """Test that context_info is preserved in the SHUTDOWN event."""
@@ -2367,6 +2417,36 @@ class ScriptRunnerTest(unittest.TestCase):
         assert (
             shutdown_data["client_state"].page_script_hash
             == "74c2683ab3d8427292ef911e1e05a630"
+        )
+
+    def test_unresolved_page_enqueues_page_not_found_and_runs_main_script(
+        self,
+    ) -> None:
+        """A request for a page without a script runs the main script instead.
+
+        A page_not_found message naming the requested page is sent first.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        scriptrunner.request_rerun(RerunData(page_name="missing_page"))
+
+        with patch.object(
+            scriptrunner._pages_manager,
+            "get_initial_active_script",
+            return_value=None,
+        ):
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        page_not_found_msgs = [
+            msg for msg in scriptrunner.forward_msgs() if msg.HasField("page_not_found")
+        ]
+        assert len(page_not_found_msgs) == 1
+        assert page_not_found_msgs[0].page_not_found.page_name == "missing_page"
+        self._assert_text_deltas(scriptrunner, [text_utf])
+        assert (
+            scriptrunner.event_data[-1]["client_state"].page_script_hash
+            == scriptrunner._pages_manager.main_script_hash
         )
 
     def test_event_loop_installed_on_script_thread(self):

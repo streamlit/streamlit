@@ -311,6 +311,24 @@ class DateInputTest(DeltaGeneratorTestCase):
         c = self.get_delta_from_queue().new_element.date_input
         assert datetime.strptime(c.default[0], "%Y-%m-%d").date() == max_date
 
+    @parameterized.expand(["min_value", "max_value"])
+    def test_today_bound_resolves_to_current_date(self, bound_param: str) -> None:
+        """Test that a ``"today"`` min/max bound is set to the current date."""
+        frozen_now = datetime(2026, 6, 11, 12, 0, 0)
+
+        class _FrozenDatetime(datetime):
+            @classmethod
+            def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+                return frozen_now
+
+        with patch("streamlit.elements.widgets.time_widgets.datetime", _FrozenDatetime):
+            st.date_input("the label", **{bound_param: "today"})
+
+        c = self.get_delta_from_queue().new_element.date_input
+        today = frozen_now.strftime("%Y-%m-%d")
+        assert getattr(c, bound_param.removesuffix("_value")) == today
+        assert c.default == [today]
+
     def test_range_session_state(self):
         """Test a range set by session state."""
         date_range_input = [date(2024, 1, 15), date(2024, 1, 15) + timedelta(2)]
@@ -935,6 +953,36 @@ def test_session_state_value_out_of_range_resets_to_default():
         value=date(2024, 3, 15),
     )
     assert result == date(2024, 3, 15)  # Reset to default value
+
+
+def test_bind_query_params_out_of_bounds_reset_removes_url_param() -> None:
+    """Test that a URL value invalidated by new bounds resets and is removed from the URL."""
+
+    def script():
+        from datetime import date
+
+        import streamlit as st
+
+        tighten = st.session_state.get("tighten", False)
+        st.date_input(
+            "date",
+            value=date(2024, 7, 15),
+            min_value=date(2024, 6, 1) if tighten else date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
+            key="d",
+            bind="query-params",
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["d"] = "2024-03-01"
+    at.run()
+    assert at.date_input[0].value == date(2024, 3, 1)
+    assert at.query_params["d"] == "2024-03-01"
+
+    at.session_state["tighten"] = True
+    at.run()
+    assert at.date_input[0].value == date(2024, 7, 15)
+    assert "d" not in at.query_params
 
 
 class DateInputBindQueryParamsTest(DeltaGeneratorTestCase):

@@ -33,6 +33,7 @@ from streamlit.dataframe_util import (
     convert_arrow_bytes_to_pandas_df,
     is_pandas_version_less_than,
 )
+from streamlit.elements import arrow
 from streamlit.elements.arrow import (
     DataframeSelectionSerde,
     DataframeSelectionState,
@@ -50,6 +51,7 @@ from streamlit.errors import (
     StreamlitIncompatibleParametersError,
     StreamlitValueError,
 )
+from streamlit.proto.ArrowData_pb2 import ArrowData as ArrowDataProto
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
 from streamlit.proto.Dataframe_pb2 import LazyDataframe as LazyDataframeProto
 from streamlit.testing.v1 import AppTest
@@ -1721,3 +1723,45 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
         assert proto.HasField("lazy_data")
         assert list(proto.column_order) == ["b", "a"]
         assert proto.columns != ""
+
+    def test_lazy_true_without_runtime_falls_back_to_eager(self) -> None:
+        """Without a running runtime, lazy=True renders the full data eagerly."""
+        df = pd.DataFrame({"a": np.arange(5_000)})
+        with patch("streamlit.runtime.exists", return_value=False):
+            st.dataframe(df, lazy=True)
+
+        proto = self._last_dataframe_proto()
+        assert not proto.HasField("lazy_data")
+        assert len(convert_arrow_bytes_to_pandas_df(proto.arrow_data.data)) == 5_000
+
+
+def test_lazy_dataframe_data_without_initial_chunk_is_none() -> None:
+    """Test that a lazy dataframe with an empty initial chunk reports no agent data."""
+    assert arrow._lazy_dataframe_data(LazyDataframeProto()) is None
+
+
+def test_dataframe_state_returns_non_selection_keys_unwrapped() -> None:
+    """Test that keys other than ``selection`` are returned as stored."""
+    state = DataframeState({"selection": {"rows": []}, "extra": [1, 2]})
+
+    assert state["extra"] == [1, 2]
+    assert isinstance(state["selection"], DataframeSelectionState)
+    with pytest.raises(KeyError):
+        state["missing"]
+
+
+def test_marshall_styler_requires_string_default_uuid() -> None:
+    """Test that marshalling a Styler without a string default UUID raises."""
+    styler = pd.DataFrame({"a": [1, 2]}).style
+
+    with pytest.raises(StreamlitAPIException, match="Default UUID must be a string"):
+        arrow.marshall(ArrowDataProto(), styler, default_uuid=None)
+
+
+def test_marshall_styler_with_default_uuid_sets_styler_and_data() -> None:
+    """Test that marshalling a Styler populates both the styler and data fields."""
+    proto = ArrowDataProto()
+    arrow.marshall(proto, pd.DataFrame({"a": [1, 2]}).style, default_uuid="uuid")
+
+    assert proto.HasField("styler")
+    assert convert_arrow_bytes_to_pandas_df(proto.data)["a"].tolist() == [1, 2]
