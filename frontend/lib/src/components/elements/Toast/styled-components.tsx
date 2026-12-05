@@ -161,6 +161,7 @@ export const StyledClampedText = styled.div<StyledClampedTextProps>(
     ...(clamped && {
       display: "-webkit-box",
       WebkitLineClamp: 3,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required for -webkit-line-clamp to work
       WebkitBoxOrient: "vertical",
       overflow: "hidden",
     }),

@@ -339,6 +339,7 @@ export const StyledVegaLiteChartTooltips = (
           // https://caniuse.com/?search=-webkit-line-clamp
           display: "-webkit-box",
           WebkitLineClamp: "5",
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- required for -webkit-line-clamp to work
           WebkitBoxOrient: "vertical",
           lineClamp: "5",
           wordWrap: "break-word",
