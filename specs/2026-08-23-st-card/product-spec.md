@@ -197,8 +197,8 @@ the default font size), the default minimum column width of `st.grid`.
   label is the card's accessible name. It is 20px with font-weight 700 (the `extrabold`
   theme token) and a line height of 1, as in the Figma design. It is not a heading, so it has no anchor and is not part of the
   page's heading outline.
-- **Caption:** up to two lines, then an ellipsis. It is 14px with a 1.2 line height, in
-  the full text color rather than the muted `st.caption` style, as in the Figma design.
+- **Caption:** up to two lines, then an ellipsis. It looks like `st.caption`: 14px at
+  the secondary text opacity, with a 1.2 line height.
 - **`header_extras`:** `st.badge`, icon buttons such as a favorite, and short inline
   text, in the title cluster after the label. Not for body-changing controls (use
   `actions`) or a second row of details (use `caption` or the body). An empty extras slot

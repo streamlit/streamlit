@@ -207,6 +207,7 @@ const Card = ({
                   source={caption}
                   allowHTML={false}
                   isLabel
+                  isCaption
                 />
               </StyledCardTextWrapper>
             </StyledCardCaption>

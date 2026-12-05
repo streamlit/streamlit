@@ -46,7 +46,7 @@ export const StyledCard = styled.div<StyledCardProps>(
       minWidth: 0,
       minHeight: 0,
       ...(hasSurface && {
-        borderRadius: theme.radii.xxl,
+        borderRadius: theme.radii.default,
         // Matches the padding of st.container(border=True).
         padding: `calc(${theme.spacing.lg} - ${theme.sizes.borderWidth})`,
         border: `${theme.sizes.borderWidth} solid ${
@@ -85,7 +85,8 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   alignItems: "center",
   alignContent: "flex-start",
   columnGap: theme.spacing.sm,
-  rowGap: theme.spacing.sm,
+  // The caption sits directly under the label row, with no gap.
+  rowGap: theme.spacing.none,
   flex: "1 1 0",
   minWidth: 0,
 }))
