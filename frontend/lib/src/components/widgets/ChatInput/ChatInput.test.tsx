@@ -1181,6 +1181,44 @@ describe("ChatInput widget", () => {
         expect(screen.getByTestId("stChatInputMicButton")).toBeVisible()
       }
     )
+
+    it("shows file chips, the character count, and mic errors when a pixel height moves the buttons to a toolbar", async () => {
+      const user = userEvent.setup()
+      render(
+        <ChatInput
+          {...getProps(
+            {
+              acceptFile: ChatInputProto.AcceptFile.MULTIPLE,
+              acceptAudio: true,
+              maxChars: 10,
+              maxUploadSizeMb: 50,
+            },
+            { heightConfig: { pixelHeight: 200 } }
+          )}
+        />
+      )
+
+      const fileUploadInput = screen
+        .getByTestId("stChatInputFileUploadButton")
+        .querySelector("input") as HTMLInputElement
+      await user.upload(fileUploadInput, [
+        createTestFile("first.txt"),
+        createTestFile("second.txt"),
+      ])
+      expect(await screen.findAllByTestId("stFileChip")).toHaveLength(2)
+
+      await user.type(screen.getByTestId("stChatInputTextArea"), "abc")
+      expect(screen.getByText("3/10")).toBeVisible()
+
+      expect(
+        screen.queryByTestId("stTooltipErrorHoverTarget")
+      ).not.toBeInTheDocument()
+      act(() => {
+        getWaveformEvents().onError(new Error("device failed"))
+      })
+      await user.hover(screen.getByTestId("stChatInputMicButton"))
+      expect(await screen.findByText("Recording failed")).toBeVisible()
+    })
   })
 
   describe("submit_mode behavior", () => {
@@ -1387,43 +1425,46 @@ describe("ChatInput widget", () => {
       expect(stopScriptMock).toHaveBeenCalledTimes(1)
     })
 
-    it("defers a stop click until the triggered run starts", async () => {
-      const user = userEvent.setup()
-      const stopScriptMock = vi.fn()
-      const props = getProps({
-        submitMode: ChatInputProto.SubmitMode.SUBMIT_MODE_STOP,
-      })
+    it.each([ScriptRunState.RUNNING, ScriptRunState.RERUN_REQUESTED])(
+      "defers a stop click until the triggered run reaches %s",
+      async runStartedState => {
+        const user = userEvent.setup()
+        const stopScriptMock = vi.fn()
+        const props = getProps({
+          submitMode: ChatInputProto.SubmitMode.SUBMIT_MODE_STOP,
+        })
 
-      const { rerenderWithContexts } = renderWithContexts(
-        <ChatInput {...props} />,
-        {
+        const { rerenderWithContexts } = renderWithContexts(
+          <ChatInput {...props} />,
+          {
+            scriptRunContext: {
+              scriptRunState: ScriptRunState.NOT_RUNNING,
+              stopScript: stopScriptMock,
+            },
+          }
+        )
+
+        // Submit. The stop button appears immediately, while the app is still
+        // NOT_RUNNING (the submission sends the rerun request directly).
+        const chatInput = screen.getByTestId("stChatInputTextArea")
+        await user.type(chatInput, "Hello{enter}")
+
+        // Click stop before the server reports the run as running. stopScript is a
+        // no-op while NOT_RUNNING, so the request must be deferred, not dropped.
+        const stopButton = screen.getByTestId("stChatInputStopButton")
+        await user.click(stopButton)
+        expect(stopScriptMock).not.toHaveBeenCalled()
+
+        // Once the run starts, the deferred stop is flushed exactly once.
+        rerenderWithContexts(<ChatInput {...props} />, {
           scriptRunContext: {
-            scriptRunState: ScriptRunState.NOT_RUNNING,
+            scriptRunState: runStartedState,
             stopScript: stopScriptMock,
           },
-        }
-      )
-
-      // Submit. The stop button appears immediately, while the app is still
-      // NOT_RUNNING (the submission sends the rerun request directly).
-      const chatInput = screen.getByTestId("stChatInputTextArea")
-      await user.type(chatInput, "Hello{enter}")
-
-      // Click stop before the server reports the run as running. stopScript is a
-      // no-op while NOT_RUNNING, so the request must be deferred, not dropped.
-      const stopButton = screen.getByTestId("stChatInputStopButton")
-      await user.click(stopButton)
-      expect(stopScriptMock).not.toHaveBeenCalled()
-
-      // Once the run starts, the deferred stop is flushed exactly once.
-      rerenderWithContexts(<ChatInput {...props} />, {
-        scriptRunContext: {
-          scriptRunState: ScriptRunState.RUNNING,
-          stopScript: stopScriptMock,
-        },
-      })
-      expect(stopScriptMock).toHaveBeenCalledTimes(1)
-    })
+        })
+        expect(stopScriptMock).toHaveBeenCalledTimes(1)
+      }
+    )
 
     it("reverts to a disabled submit button once a stop has been requested", async () => {
       const user = userEvent.setup()
@@ -2246,6 +2287,25 @@ describe("ChatInput widget", () => {
     expect(screen.getByText("Drag and drop a file here")).toBeVisible()
   })
 
+  it("does not show the drop overlay when non-file content is dragged", () => {
+    renderChatInputWithFileDrop()
+
+    dispatchWindowEvent("dragover", {
+      dataTransfer: { types: ["text/plain"] },
+    })
+    expect(
+      screen.queryByText("Drag and drop a file here")
+    ).not.toBeInTheDocument()
+
+    dispatchWindowEvent("dragleave", { clientX: 0, clientY: 0 })
+    dispatchWindowEvent("drop")
+
+    expect(
+      screen.queryByText("Drag and drop a file here")
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId("stChatInputTextArea")).toBeVisible()
+  })
+
   describe("file upload lifecycle", () => {
     const getUploadProps = (): Props =>
       getProps({
@@ -2505,5 +2565,123 @@ describe("ChatInput widget", () => {
     await user.click(screen.getByText("3/10"))
 
     expect(chatInput).toHaveFocus()
+  })
+
+  it("submits the recorded audio once its upload finishes", async () => {
+    const props = getProps({ acceptAudio: true })
+    const spy = vi.spyOn(props.widgetMgr, "setChatInputValue")
+    render(<ChatInput {...props} />)
+
+    await act(async () => {
+      await getWaveformEvents().onApprove?.(
+        new Blob(["audio data"], { type: "audio/wav" })
+      )
+    })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith(
+      props.element.id,
+      expect.objectContaining({
+        data: "",
+        audioFileInfo: expect.objectContaining({
+          name: expect.stringMatching(/^audio-.+\.wav$/),
+        }),
+      }),
+      { formId: undefined, fragmentId: undefined, fromUser: true }
+    )
+    expect(
+      screen.queryByTestId("stTooltipErrorHoverTarget")
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows a spinner on the submit-recording button while the audio uploads", async () => {
+    const props = getProps({ acceptAudio: true })
+    let finishUpload: () => void = () => {}
+    vi.mocked(props.uploadClient.uploadFile).mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          finishUpload = resolve
+        })
+    )
+    useWaveformControllerMock.mockReturnValue(createRecordingController())
+    render(<ChatInput {...props} />)
+
+    const approveButton = screen.getByRole("button", {
+      name: "Submit recording",
+    })
+    expect(approveButton).toBeEnabled()
+    expect(screen.queryByTestId("stSpinnerIcon")).not.toBeInTheDocument()
+
+    let approvePromise: Promise<void> | undefined
+    await act(async () => {
+      approvePromise = getWaveformEvents().onApprove?.(
+        new Blob(["audio data"], { type: "audio/wav" })
+      )
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByTestId("stSpinnerIcon")).toBeVisible()
+    expect(approveButton).toBeDisabled()
+    expect(
+      screen.getByRole("button", { name: "Cancel recording" })
+    ).toBeEnabled()
+
+    await waitFor(() => {
+      expect(props.uploadClient.uploadFile).toHaveBeenCalled()
+    })
+    await act(async () => {
+      finishUpload()
+      await approvePromise
+    })
+
+    expect(screen.queryByTestId("stSpinnerIcon")).not.toBeInTheDocument()
+    expect(approveButton).toBeEnabled()
+  })
+
+  it("clears typed text when the backend sets an empty value", async () => {
+    const user = userEvent.setup()
+    const props = getProps()
+    const { rerender } = render(<ChatInput {...props} />)
+
+    const chatInput = screen.getByTestId("stChatInputTextArea")
+    await user.type(chatInput, "draft")
+    expect(chatInput).toHaveValue("draft")
+
+    rerender(
+      <ChatInput
+        {...props}
+        element={getProps({ setValue: true, value: "" }).element}
+      />
+    )
+
+    expect(chatInput).toHaveValue("")
+  })
+
+  it("moves the buttons below the text once it fills the input width", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as CanvasRenderingContext2D)
+    render(<ChatInput {...getProps()} />)
+
+    const chatInput = screen.getByTestId("stChatInputTextArea")
+    // The textarea sits in StyledTextareaWrapper inside StyledInputRow, which
+    // have no test IDs. Stacking wraps the row and widens the textarea to a
+    // full line so the buttons move below it.
+    const textareaWrapper = chatInput.parentElement
+    const inputRow = textareaWrapper?.parentElement
+    await user.type(chatInput, "short")
+    expect(inputRow).toHaveStyle({ flexWrap: "nowrap" })
+    expect(textareaWrapper).not.toHaveStyle({ width: "100%" })
+
+    await user.type(chatInput, " but now long enough to wrap")
+    expect(inputRow).toHaveStyle({ flexWrap: "wrap" })
+    expect(textareaWrapper).toHaveStyle({ width: "100%" })
+
+    await user.clear(chatInput)
+    expect(inputRow).toHaveStyle({ flexWrap: "nowrap" })
+    expect(textareaWrapper).not.toHaveStyle({ width: "100%" })
   })
 })

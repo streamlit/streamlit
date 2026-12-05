@@ -965,6 +965,214 @@ describe("Multiselect widget", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("blocks pasting text when filterMode is none", async () => {
+    const user = userEvent.setup()
+    const props = getProps({
+      default: [],
+      options: ["yes", "no", "maybe"],
+      filterMode: streamlit.SelectWidgetFilterMode.FILTER_MODE_NONE,
+    })
+    render(<Multiselect {...props} />)
+    const input = screen.getByRole("combobox")
+
+    await user.click(input)
+    await user.paste("maybe")
+
+    expect(input).toHaveValue("")
+    expect(screen.getByRole("option", { name: "yes" })).toBeVisible()
+    expect(screen.getByRole("option", { name: "no" })).toBeVisible()
+  })
+
+  it("allows pasting text to filter when filterMode is not none", async () => {
+    const user = userEvent.setup()
+    const props = getProps({
+      default: [],
+      options: ["yes", "no", "maybe"],
+    })
+    render(<Multiselect {...props} />)
+    const input = screen.getByRole("combobox")
+
+    await user.click(input)
+    await user.paste("may")
+
+    expect(input).toHaveValue("may")
+    expect(screen.getByRole("option", { name: "maybe" })).toBeVisible()
+    expect(
+      screen.queryByRole("option", { name: "yes" })
+    ).not.toBeInTheDocument()
+  })
+
+  describe("input keyboard interactions", () => {
+    it("clears the filter on the first Escape and closes on the second", async () => {
+      const user = userEvent.setup()
+      const props = getProps({
+        default: [],
+        options: ["apple", "apricot", "banana"],
+      })
+      vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<Multiselect {...props} />)
+      const input = screen.getByRole("combobox")
+
+      await user.type(input, "ap")
+      expect(
+        screen.queryByRole("option", { name: "banana" })
+      ).not.toBeInTheDocument()
+
+      await user.keyboard("{Escape}")
+      expect(input).toHaveValue("")
+      expect(screen.getByRole("listbox")).toBeVisible()
+      expect(screen.getByRole("option", { name: "banana" })).toBeVisible()
+
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(props.widgetMgr.setStringArrayValue).not.toHaveBeenCalledWith(
+        props.element.id,
+        expect.anything(),
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "opens the closed dropdown with %s",
+      async key => {
+        const user = userEvent.setup()
+        const props = getProps({ default: [] })
+        render(<Multiselect {...props} />)
+
+        await user.tab()
+        expect(screen.getByRole("combobox")).toHaveFocus()
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+
+        await user.keyboard(`{${key}}`)
+
+        expect(screen.getByRole("listbox")).toBeVisible()
+      }
+    )
+
+    it("ignores Enter while the dropdown is closed", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: [] })
+      vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<Multiselect {...props} />)
+
+      await user.tab()
+      await user.keyboard("{Enter}")
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(props.widgetMgr.setStringArrayValue).not.toHaveBeenCalledWith(
+        props.element.id,
+        expect.anything(),
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+
+    it("reopens the dropdown when typing after it was closed", async () => {
+      const user = userEvent.setup()
+      const props = getProps({
+        default: [],
+        options: ["apple", "apricot", "banana"],
+      })
+      render(<Multiselect {...props} />)
+
+      await user.click(screen.getByRole("combobox"))
+      expect(screen.getByRole("listbox")).toBeVisible()
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+
+      await user.keyboard("ban")
+
+      expect(screen.getByRole("listbox")).toBeVisible()
+      expect(screen.getByRole("option", { name: "banana" })).toBeVisible()
+      expect(
+        screen.queryByRole("option", { name: "apple" })
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  describe("control clicks", () => {
+    it("focuses the input and opens the dropdown when clicking empty space", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: [0] })
+      render(<Multiselect {...props} />)
+
+      await user.click(screen.getByTestId("stMultiSelectTagsContainer"))
+
+      expect(screen.getByRole("combobox")).toHaveFocus()
+      expect(screen.getByRole("listbox")).toBeVisible()
+    })
+
+    it("does not open the dropdown when clicking a selected tag", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: [0] })
+      render(<Multiselect {...props} />)
+
+      await user.click(screen.getByText("a"))
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(screen.getByRole("combobox")).not.toHaveFocus()
+    })
+
+    it("does not open the dropdown when disabled", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: [0] }, { disabled: true })
+      render(<Multiselect {...props} />)
+
+      await user.click(screen.getByTestId("stMultiSelectTagsContainer"))
+      await user.click(screen.getByRole("combobox"))
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(screen.getByRole("combobox")).not.toHaveFocus()
+    })
+  })
+
+  describe("accessible names", () => {
+    it("falls back to generic names for the combobox and listbox when the label is empty", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ label: "", default: [] })
+      render(<Multiselect {...props} />)
+
+      expect(
+        screen.getByRole("combobox", { name: "Multiselect" })
+      ).toBeVisible()
+
+      await user.click(screen.getByRole("button", { name: "Open" }))
+      expect(screen.getByRole("listbox")).toHaveAttribute(
+        "aria-label",
+        "Multiselect options"
+      )
+    })
+
+    it("uses the label for the combobox and listbox names when provided", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ label: "Fruits", default: [] })
+      render(<Multiselect {...props} />)
+
+      expect(screen.getByRole("combobox", { name: "Fruits" })).toBeVisible()
+      expect(
+        screen.queryByRole("combobox", { name: "Multiselect" })
+      ).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "Open" }))
+      expect(screen.getByRole("listbox")).toHaveAttribute(
+        "aria-label",
+        "Fruits"
+      )
+    })
+
+    it("renders a help icon only when help is provided", () => {
+      const { unmount } = render(
+        <Multiselect {...getProps({ help: "Pick some fruit" })} />
+      )
+      expect(screen.getByTestId("stTooltipHoverTarget")).toBeVisible()
+      unmount()
+
+      render(<Multiselect {...getProps({ help: "" })} />)
+      expect(
+        screen.queryByTestId("stTooltipHoverTarget")
+      ).not.toBeInTheDocument()
+    })
+  })
+
   describe("scroll position preservation", () => {
     it("preserves scroll position when removing an item", async () => {
       const user = userEvent.setup()
@@ -1862,6 +2070,55 @@ describe("Multiselect tag accessibility", () => {
 
     await user.keyboard("{Delete}")
     expect(screen.getByRole("combobox")).toHaveFocus()
+  })
+
+  it("keeps focus at the edges with Home/End and ignores Space on a tag", async () => {
+    const user = userEvent.setup()
+    const props = getProps({
+      default: [0, 1, 2],
+      options: ["a", "b", "c"],
+    })
+    vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    render(<Multiselect {...props} />)
+
+    const tags = getTags()
+    act(() => tags[0].focus())
+
+    await user.keyboard("{Home}")
+    expect(tags[0]).toHaveFocus()
+    expect(tags[0]).toHaveAttribute("tabindex", "0")
+
+    await user.keyboard(" ")
+    expect(tags[0]).toHaveFocus()
+    expect(getTags()).toHaveLength(3)
+    expect(props.widgetMgr.setStringArrayValue).not.toHaveBeenCalledWith(
+      props.element.id,
+      expect.anything(),
+      expect.objectContaining({ fromUser: true })
+    )
+
+    await user.keyboard("{End}")
+    expect(tags[2]).toHaveFocus()
+    await user.keyboard("{End}")
+    expect(tags[2]).toHaveFocus()
+    expect(tags[2]).toHaveAttribute("tabindex", "0")
+    expect(tags[0]).toHaveAttribute("tabindex", "-1")
+  })
+
+  it("makes a clicked tag the roving tab stop", async () => {
+    const user = userEvent.setup()
+    const props = getProps({
+      default: [0, 1, 2],
+      options: ["a", "b", "c"],
+    })
+    render(<Multiselect {...props} />)
+
+    const tags = getTags()
+    await user.click(screen.getByText("c"))
+
+    expect(tags[2]).toHaveAttribute("tabindex", "0")
+    expect(tags[0]).toHaveAttribute("tabindex", "-1")
+    expect(tags[1]).toHaveAttribute("tabindex", "-1")
   })
 
   describe("wrap", () => {
