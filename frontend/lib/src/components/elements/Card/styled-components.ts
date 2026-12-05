@@ -140,10 +140,13 @@ export const StyledCardHelp = styled.span({
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
- * cluster, below the label and any wrapped extras.
+ * cluster, below the label and any wrapped extras. It has the secondary
+ * opacity of `st.caption`, set here rather than on the text so the ellipsis of
+ * a clipped caption is muted too.
  */
 export const StyledCardCaption = styled.div(({ theme }) => ({
   flexBasis: "100%",
+  opacity: theme.opacities.secondary,
   lineHeight: theme.lineHeights.headings,
   minWidth: 0,
   display: "-webkit-box",

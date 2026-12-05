@@ -76,6 +76,14 @@ describe("Card", () => {
     expect(screen.queryByTestId("stCardCaption")).not.toBeInTheDocument()
   })
 
+  it("mutes the caption box so a clipped caption's ellipsis is muted too", () => {
+    render(<Card {...getProps({ caption: "Last 12 months" })} />)
+
+    expect(screen.getByTestId("stCardCaption")).toHaveStyle({
+      opacity: String(mockTheme.emotion.opacities.secondary),
+    })
+  })
+
   it("is not a heading and is not focusable", () => {
     render(<Card {...getProps()} />)
 
