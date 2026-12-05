@@ -155,6 +155,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     "multiselect": {"select_all": _BROWSER_AFFORDANCE},
     "number_input": {"value": _STARTING_VALUE},
     "pagination": {"max_visible_pages": _PRESENTATION},
+    "pills": {"size": _PRESENTATION},
     "plotly_chart": {
         "figure_or_data": _CONTENT,
         "config": _PRESENTATION,
@@ -167,6 +168,7 @@ _OMITTED: dict[str, dict[str, str]] = {
         "clear_figure": "acts on the figure after it is drawn, not on the page",
     },
     "radio": {"horizontal": _PRESENTATION},
+    "segmented_control": {"size": _PRESENTATION},
     "select_slider": {"value": _STARTING_VALUE},
     "slider": {"value": _STARTING_VALUE},
     "space": {"size": _PRESENTATION},
