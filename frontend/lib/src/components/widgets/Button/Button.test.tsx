@@ -18,24 +18,26 @@ import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { vi } from "vitest"
 
-import { Button as ButtonProto } from "@streamlit/protobuf"
+import { Button as ButtonProto, streamlit } from "@streamlit/protobuf"
 
 import {
   FlexContext,
-  IFlexContext,
+  type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
-import { render } from "~lib/test_util"
+import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
-import Button, { Props } from "./Button"
+import Button, { type Props } from "./Button"
 
 vi.mock("~lib/hooks/useRegisterShortcut", () => ({
   useRegisterShortcut: vi.fn(),
-  formatShortcutForDisplay: vi.fn(
-    (shortcut: string | null | undefined) =>
-      shortcut?.replace(/\+/g, " + ") || undefined
+  formatShortcutForDisplay: vi.fn((shortcut: string | null | undefined) =>
+    // An empty shortcut displays as nothing.
+    shortcut === null || shortcut === undefined || shortcut === ""
+      ? undefined
+      : shortcut.replaceAll("+", " + ")
   ),
 }))
 vi.mock("~lib/WidgetStateManager")
@@ -52,12 +54,32 @@ const getProps = (
     ...elementProps,
   }),
   disabled: false,
-  // @ts-expect-error
+  // @ts-expect-error - constructor expects a props object, not a callback
   widgetMgr: new WidgetStateManager(sendBackMsg),
   ...widgetProps,
 })
 
 describe("Button widget", () => {
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(<Button {...getProps()} />)
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 2.5rem")
+    })
+
+    it("applies the height of the size from the proto", () => {
+      render(
+        <Button
+          {...getProps({
+            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL,
+          })}
+        />
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 1.5rem")
+    })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -137,7 +159,6 @@ describe("Button widget", () => {
 
   it("renders with help properly", async () => {
     const user = userEvent.setup()
-    // Hover to see tooltip content
     render(<Button {...getProps({ help: "mockHelpText" })} />)
 
     // Ensure both the button and the tooltip target have the correct width.
@@ -148,7 +169,6 @@ describe("Button widget", () => {
     const tooltipTarget = screen.getByTestId("stTooltipHoverTarget")
     expect(tooltipTarget).toHaveStyle("width: 100%")
 
-    // Ensure the tooltip content is visible and has the correct text
     await user.hover(tooltipTarget)
 
     const tooltipContent = await screen.findByTestId("stTooltipContent")
@@ -202,6 +222,7 @@ describe("Button widget", () => {
   })
 
   describe("wrap", () => {
+    const layout = mockEllipsizedLabels()
     const horizontalContext: IFlexContext = {
       direction: Direction.HORIZONTAL,
       isInHorizontalLayout: true,
@@ -236,6 +257,24 @@ describe("Button widget", () => {
         <FlexContext.Provider value={horizontalContext}>
           <Button {...getProps({ wrap: true, label: "A very long label" })} />
         </FlexContext.Provider>
+      )
+      expect(screen.queryByTitle("A very long label")).not.toBeInTheDocument()
+    })
+
+    it("does not set a title inside a horizontal layout when the label fits", () => {
+      layout.setWidths(100, 100)
+      render(
+        <FlexContext.Provider value={horizontalContext}>
+          <Button {...getProps({ label: "Short label" })} />
+        </FlexContext.Provider>
+      )
+      expect(screen.queryByTitle("Short label")).not.toBeInTheDocument()
+    })
+
+    it("does not set a title when wrap is false but the label fits", () => {
+      layout.setWidths(100, 100)
+      render(
+        <Button {...getProps({ wrap: false, label: "A very long label" })} />
       )
       expect(screen.queryByTitle("A very long label")).not.toBeInTheDocument()
     })

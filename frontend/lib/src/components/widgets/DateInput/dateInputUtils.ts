@@ -16,8 +16,10 @@
 
 import {
   CalendarDate,
+  type DateValue,
   getLocalTimeZone,
   parseDate,
+  toCalendarDate,
   today,
 } from "@internationalized/date"
 import type { DateSegment as IDateSegment } from "react-stately"
@@ -30,6 +32,12 @@ import { DateInput as DateInputProto } from "@streamlit/protobuf"
  */
 
 type FormatToken = "Y" | "M" | "D"
+
+/**
+ * Editable segments. Matched on `data-type` rather than `role`, which React Aria
+ * replaces with `textbox` on iOS. Literals are the separators between segments.
+ */
+export const SEGMENT_SELECTOR = '[data-type]:not([data-type="literal"])'
 
 const TOKEN_TO_SEGMENT_TYPE: Record<FormatToken, "year" | "month" | "day"> = {
   Y: "year",
@@ -134,16 +142,43 @@ export function getMaxDate(element: DateInputProto): CalendarDate | undefined {
     : undefined
 }
 
-/** Seeds the calendar focused date so it stays controlled from mount
- * (avoids react-stately's uncontrolled→controlled warning). */
+/** Clamps to min first, then max; assumes the backend-validated min <= max. */
+function clampCalendarDateToBounds(
+  date: CalendarDate,
+  minDate: CalendarDate,
+  maxDate?: CalendarDate
+): CalendarDate {
+  let result = date.compare(minDate) < 0 ? minDate : date
+  if (maxDate && result.compare(maxDate) > 0) {
+    result = maxDate
+  }
+  return result
+}
+
+/**
+ * Today, clamped to the widget's bounds. Used as the calendar's visible month
+ * when nothing is committed yet — no value in single mode, no start date in
+ * range mode.
+ */
+export function getFocusedDateFallback(
+  minDate: CalendarDate,
+  maxDate?: CalendarDate
+): CalendarDate {
+  return clampCalendarDateToBounds(today(getLocalTimeZone()), minDate, maxDate)
+}
+
+/**
+ * Seeds calendar focus with a concrete date to keep it controlled from mount.
+ * Uses the first parsable value, or today clamped to the allowed range.
+ */
 export function getInitialFocusedDate(
   value: string[],
-  minDate: CalendarDate
+  minDate: CalendarDate,
+  maxDate?: CalendarDate
 ): CalendarDate {
   const fromValue = value[0] ? isoToCalendarDate(value[0]) : null
   if (fromValue) return fromValue
-  const now = today(getLocalTimeZone())
-  return now.compare(minDate) < 0 ? minDate : now
+  return getFocusedDateFallback(minDate, maxDate)
 }
 
 /** Gate for enabling quick-select: only when `minDate` is more than 2 years in the past. */
@@ -187,16 +222,191 @@ export function getQuickSelectPresets(): QuickSelectPreset[] {
   ].map(({ id, label, start }) => ({ id, label, start, end }))
 }
 
-export type DateValidationErrorType = "beforeMin" | "afterMax" | null
+function isOutsideMinMax(
+  date: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined
+): boolean {
+  return (
+    date.compare(minDate) < 0 ||
+    (maxDate !== undefined && date.compare(maxDate) > 0)
+  )
+}
+
+/** Nearest selectable date at or after `from`, within min/max. */
+export function findAvailableOnOrAfter(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  // Cap the walk so an empty allowlist cannot loop forever.
+  const limit = maxDate ?? from.add({ years: 200 })
+  while (candidate.compare(limit) <= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const next = candidate.add({ days: 1 })
+    if (next.compare(candidate) <= 0) {
+      return null
+    }
+    candidate = next
+  }
+  return null
+}
+
+/** Nearest selectable date at or before `from`, within min/max. */
+export function findAvailableOnOrBefore(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  while (candidate.compare(minDate) >= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const prev = candidate.subtract({ days: 1 })
+    if (prev.compare(candidate) >= 0) {
+      return null
+    }
+    candidate = prev
+  }
+  return null
+}
+
+/**
+ * Clamp a quick-select preset to min/max and snap endpoints around
+ * unavailable days. Returns null when the preset cannot yield a valid range.
+ * Keeps the original label/id so the UI still reads "Past Week" after a snap.
+ */
+export function snapQuickSelectPreset(
+  preset: QuickSelectPreset,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset | null {
+  const start = preset.start.compare(minDate) < 0 ? minDate : preset.start
+  const end =
+    maxDate !== undefined && preset.end.compare(maxDate) > 0
+      ? maxDate
+      : preset.end
+
+  if (maxDate !== undefined && start.compare(maxDate) > 0) {
+    return null
+  }
+  if (end.compare(minDate) < 0) {
+    return null
+  }
+  if (start.compare(end) > 0) {
+    return null
+  }
+
+  // Search only inside the preset window. The start search stops at `end` and
+  // the end search stops at the snapped start, so any found start has an end.
+  const snappedStart = findAvailableOnOrAfter(
+    start,
+    minDate,
+    end,
+    isDateUnavailable
+  )
+  if (!snappedStart) {
+    return null
+  }
+  const snappedEnd = findAvailableOnOrBefore(
+    end,
+    snappedStart,
+    maxDate,
+    isDateUnavailable
+  )
+  if (!snappedEnd) {
+    return null
+  }
+
+  return { ...preset, start: snappedStart, end: snappedEnd }
+}
+
+/** Clamps and snaps every preset to selectable dates, dropping presets that have no selectable range. */
+export function filterQuickSelectPresets(
+  presets: QuickSelectPreset[],
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset[] {
+  return presets
+    .map(preset =>
+      snapQuickSelectPreset(preset, minDate, maxDate, isDateUnavailable)
+    )
+    .filter((preset): preset is QuickSelectPreset => preset !== null)
+}
+
+export type DateValidationErrorType =
+  | "beforeMin"
+  | "afterMax"
+  | "unavailable"
+  | null
+
+/** ISO-8601 weekday (Monday=1 … Sunday=7), independent of locale week start. */
+export function getIsoWeekday(date: CalendarDate): number {
+  const jsDay = date.toDate("UTC").getUTCDay()
+  return jsDay === 0 ? 7 : jsDay
+}
+
+/**
+ * Build a shared availability predicate from the DateInput proto.
+ * Returns null when availability is not configured (NONE).
+ */
+export function createIsDateUnavailable(
+  element: DateInputProto
+): ((date: DateValue) => boolean) | null {
+  const mode = element.availabilityMode
+  if (mode === DateInputProto.AvailabilityMode.NONE) {
+    return null
+  }
+
+  const exactDates = new Set(element.filterDates)
+  const weekdays = new Set(element.filterWeekdays)
+
+  // Empty disabled_dates disables nothing: skip the predicate so the calendar
+  // does not announce unavailable dates when every day remains selectable.
+  if (
+    mode === DateInputProto.AvailabilityMode.BLOCK &&
+    exactDates.size === 0 &&
+    weekdays.size === 0
+  ) {
+    return null
+  }
+
+  // React Aria types the prop as `(DateValue) => boolean`; convert so we can
+  // reuse CalendarDate helpers for ISO and weekday checks.
+  return (date: DateValue): boolean => {
+    const calendarDate = toCalendarDate(date)
+    const iso = calendarDateToIso(calendarDate)
+    const matches =
+      exactDates.has(iso) || weekdays.has(getIsoWeekday(calendarDate))
+    return mode === DateInputProto.AvailabilityMode.ALLOW ? !matches : matches
+  }
+}
 
 export function validateDate(
   date: CalendarDate | null,
   minDate: CalendarDate,
-  maxDate: CalendarDate | undefined
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
 ): DateValidationErrorType {
   if (!date) return null
+  // Bounds take precedence over availability when both apply.
   if (maxDate && date.compare(maxDate) > 0) return "afterMax"
   if (date.compare(minDate) < 0) return "beforeMin"
+  if (isDateUnavailable?.(date) === true) return "unavailable"
   return null
 }
 
@@ -218,7 +428,11 @@ export function formatCalendarDate(
     .join(separator)
 }
 
-/** Builds the user-facing error message for out-of-range dates. */
+/**
+ * Builds the date-validation tooltip. In range mode, a bounds error identifies
+ * the violated bound rather than the edited field because either endpoint can
+ * violate either bound.
+ */
 export function createDateErrorMessage(
   errorType: DateValidationErrorType,
   isRange: boolean,
@@ -227,19 +441,14 @@ export function createDateErrorMessage(
 ): string | null {
   if (!errorType) return null
 
-  if (isRange) {
-    const label = errorType === "afterMax" ? "End" : "Start"
-    const messageEnding =
-      errorType === "afterMax"
-        ? `before ${maxDateString}`
-        : `after ${minDateString}`
-    return `**Error**: ${label} date set outside allowed range. Please select a date ${messageEnding}.`
+  if (errorType === "unavailable") {
+    return "**Error**: Date is unavailable. Choose an available date."
   }
 
   if (errorType === "afterMax") {
     return `**Error**: Date set outside allowed range. Please select a date on or before ${maxDateString}.`
   }
-  if (!maxDateString) {
+  if (isRange || !maxDateString) {
     return `**Error**: Date set outside allowed range. Please select a date on or after ${minDateString}.`
   }
   return `**Error**: Date set outside allowed range. Please select a date between ${minDateString} and ${maxDateString}.`
@@ -255,7 +464,7 @@ export function parsePastedDate(
   format: string
 ): CalendarDate | null {
   const { order, separator } = parseFormatOrder(format)
-  const escapedSep = separator.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const escapedSep = separator.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const re = new RegExp(
     `^(\\d{1,4})${escapedSep}(\\d{1,4})${escapedSep}(\\d{1,4})$`
   )
@@ -284,6 +493,84 @@ export function parsePastedDate(
 }
 
 export type DateSegmentType = "year" | "month" | "day"
+
+/**
+ * Delimiters for a whole-range paste:
+ * - en dash or em dash (optional surrounding whitespace)
+ * - a hyphen with spaces on both sides
+ * - the word "to"
+ *
+ * A bare hyphen is not a delimiter, so hyphenated dates (YYYY-MM-DD) stay intact.
+ */
+const RANGE_PASTE_SEPARATOR = /\s*[\u2013\u2014]\s*|\s+-\s+|\s+to\s+/i
+
+export type ParsedDateFieldPaste =
+  | { kind: "date"; date: CalendarDate }
+  | { kind: "range"; start: CalendarDate; end: CalendarDate }
+  | { kind: "partial"; segmentType: DateSegmentType; value: number }
+
+/**
+ * Parses a pasted start–end string using `format` for each half.
+ * Returns null unless the text splits into exactly two dates that both parse.
+ */
+export function parsePastedDateRange(
+  text: string,
+  format: string
+): { start: CalendarDate; end: CalendarDate } | null {
+  const parts = text.trim().split(RANGE_PASTE_SEPARATOR)
+  if (parts.length !== 2) return null
+
+  const start = parsePastedDate(parts[0].trim(), format)
+  const end = parsePastedDate(parts[1].trim(), format)
+  if (!start || !end) return null
+  return { start, end }
+}
+
+/**
+ * Parses clipboard text for a DateField. Tries, in order:
+ * - a full start–end range, when `allowRangePaste` is set
+ * - a single full date
+ * - a partial year/month/day paste, when `segmentType` is a segment token
+ */
+export function parseDateFieldPaste(
+  text: string,
+  format: string,
+  options: {
+    allowRangePaste?: boolean
+    segmentType?: string | null
+  } = {}
+): ParsedDateFieldPaste | null {
+  const trimmed = text.trim()
+
+  if (options.allowRangePaste === true) {
+    const range = parsePastedDateRange(trimmed, format)
+    if (range) return { kind: "range", ...range }
+  }
+
+  const date = parsePastedDate(trimmed, format)
+  if (date) return { kind: "date", date }
+
+  const partial = parsePartialSegmentPaste(
+    trimmed,
+    options.segmentType ?? null
+  )
+  if (!partial) return null
+  return { kind: "partial", ...partial }
+}
+
+/**
+ * Applies a partial segment paste to `base`. Returns null when the result
+ * would be invalid — `CalendarDate` clamps overflow (April 31 becomes
+ * April 30) rather than rejecting, so the round-trip is compared explicitly.
+ */
+export function applyPartialSegmentToDate(
+  base: CalendarDate,
+  partial: { segmentType: DateSegmentType; value: number }
+): CalendarDate | null {
+  const newDate = base.set({ [partial.segmentType]: partial.value })
+  if (newDate[partial.segmentType] !== partial.value) return null
+  return newDate
+}
 
 /** Parses a partial paste (pure digits, no separator) targeting a single segment. */
 export function parsePartialSegmentPaste(
@@ -335,4 +622,96 @@ export function getSafeLocale(locale: string): string {
   } catch {
     return "en-US"
   }
+}
+
+/** True when `required` treats the pending/committed ISO array as empty. */
+export function isRequiredEmptyDateValue(
+  isoValues: string[],
+  isRange: boolean
+): boolean {
+  return isRange ? isoValues.length !== 2 : isoValues.length === 0
+}
+
+/**
+ * Builds a `CalendarDate` from year/month/day segment nodes.
+ *
+ * Strict mode (default) aborts on the first non-numeric or short-year
+ * segment. Lenient mode skips those nodes so a complete painted date can
+ * still parse when extra wrappers or incomplete sibling nodes are present
+ * (range close/Escape fallback over all six spinbuttons).
+ */
+export function calendarDateFromSegments(
+  segments: Iterable<Element>,
+  { lenient = false }: { lenient?: boolean } = {}
+): CalendarDate | null {
+  let year: number | undefined
+  let month: number | undefined
+  let day: number | undefined
+  for (const segment of segments) {
+    const type = segment.getAttribute("data-type")
+    if (type !== "year" && type !== "month" && type !== "day") {
+      continue
+    }
+    const text = segment.textContent.trim()
+    if (!/^\d+$/.test(text)) {
+      if (lenient) {
+        continue
+      }
+      return null
+    }
+    const value = Number(text)
+    if (type === "year") {
+      if (text.length !== 4) {
+        if (lenient) {
+          continue
+        }
+        return null
+      }
+      year = value
+    } else if (type === "month") {
+      month = value
+    } else {
+      day = value
+    }
+  }
+  if (year === undefined || month === undefined || day === undefined) {
+    return null
+  }
+  try {
+    return new CalendarDate(year, month, day)
+  } catch {
+    return null
+  }
+}
+
+/** True when a spinbutton is an empty placeholder. Painted digits are not a
+ * clear: React Aria can leave `data-placeholder` set after the digits show. */
+export function isSegmentCleared(segment: Element): boolean {
+  const text = segment.textContent.trim()
+  return segment.matches('[data-placeholder="true"]') && !/^\d+$/.test(text)
+}
+
+/**
+ * Reads a complete `CalendarDate` from a DateField's spinbutton segments.
+ * Uses numeric text even when `data-placeholder` is still set, because React
+ * Aria can leave that attribute on while typed digits are already visible
+ * (Escape-to-commit after fast Playwright typing).
+ */
+export function readCalendarDateFromField(
+  field: Element | null
+): CalendarDate | null {
+  if (!field) {
+    return null
+  }
+  // Prefer spinbuttons: extra `[data-type]` nodes (literals, hidden copies)
+  // must not fail the parse. Unit tests pass synthetic `[data-type]` spans.
+  const spinbuttons = field.querySelectorAll('[role="spinbutton"]')
+  const segments =
+    spinbuttons.length > 0
+      ? spinbuttons
+      : field.querySelectorAll(SEGMENT_SELECTOR)
+  if (segments.length === 0) {
+    return null
+  }
+  return calendarDateFromSegments(segments)
 }

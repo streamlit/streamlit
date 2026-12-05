@@ -26,11 +26,13 @@ from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDuplicateElementKey,
     StreamlitInvalidLayoutContextError,
+    StreamlitValueAssignmentNotAllowedError,
     StreamlitValueError,
 )
 from streamlit.proto.ButtonLikeIconPosition_pb2 import (
     ButtonLikeIconPosition as ProtoButtonLikeIconPosition,
 )
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.runtime.state.session_state import RegisterWidgetResult
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
@@ -368,6 +370,53 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
         button_proto = self.get_delta_from_queue().new_element.button
         assert button_proto.wrap is wrap_value
 
+    def test_submit_button_default_size_is_unspecified_in_proto(self):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+
+        form = st.form("foo")
+        form.form_submit_button()
+
+        button_proto = self.get_delta_from_queue().new_element.button
+        assert button_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+            ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+            ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+            ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+        ]
+    )
+    def test_submit_button_size_is_forwarded_to_proto(
+        self, size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+
+        form = st.form("foo")
+        form.form_submit_button(size=size)
+
+        button_proto = self.get_delta_from_queue().new_element.button
+        assert button_proto.size == proto_value
+
+    def test_submit_button_size_does_not_change_identity(self):
+        """Without a key, a submit button is identified by its form and label.
+
+        So same-label submit buttons in one form still collide when only `size`
+        differs.
+        """
+
+        form = st.form("foo")
+        form.form_submit_button("Submit", size="small")
+        with pytest.raises(StreamlitDuplicateElementKey):
+            form.form_submit_button("Submit", size="large")
+
+    def test_submit_button_invalid_size(self):
+        """An unknown size raises a StreamlitValueError."""
+
+        form = st.form("foo")
+        with pytest.raises(StreamlitValueError):
+            form.form_submit_button(size="huge")
+
     def test_submit_button_with_key(self):
         """Test that a submit button can have a custom key."""
 
@@ -426,6 +475,12 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
         form = st.form("foo")
         with pytest.raises(StreamlitValueError, match=r"Invalid `icon_position` value"):
             form.form_submit_button(icon_position="center")  # type: ignore[arg-type]
+
+    def test_submit_button_invalid_type(self) -> None:
+        """An unknown submit-button type raises StreamlitValueError."""
+        form = st.form("foo")
+        with pytest.raises(StreamlitValueError, match=r"Invalid `type` value"):
+            form.form_submit_button(type="magic")  # type: ignore[arg-type]
 
     def test_return_false_when_not_submitted(self):
         with st.form("form1"):
@@ -531,6 +586,19 @@ class FormStateInteractionTest(DeltaGeneratorTestCase):
         with st.form("form"):
             st.radio("radio", ["a", "b", "c"], 0)
             st.form_submit_button(on_click=lambda x: x)
+
+    def test_form_rejects_session_state_assignment(self) -> None:
+        """Creating a form after assigning its key raises StreamlitValueAssignmentNotAllowedError."""
+        st.session_state["my_form"] = True
+
+        with pytest.raises(StreamlitValueAssignmentNotAllowedError) as ctx:
+            st.form(key="my_form")
+
+        message = str(ctx.value)
+        assert "`st.session_state['my_form']`" in message
+        assert "read-only" in message
+        assert "event widget" not in message.lower()
+        assert "different session state key" in message
 
 
 @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))

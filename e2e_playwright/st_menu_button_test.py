@@ -14,6 +14,7 @@
 
 import re
 
+import pytest
 from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import (
@@ -55,7 +56,9 @@ def select_menu_option(page: Page, label: str, option: str):
     wait_for_app_run(page)
 
 
-TOTAL_MENU_BUTTONS = 20  # Including sidebar, fragment, and menu-style icons
+TOTAL_MENU_BUTTONS = (
+    29  # Including sidebar, fragment, menu-style icon, and size examples
+)
 
 
 def test_menu_button_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -221,10 +224,10 @@ def test_menu_button_in_columns(app: Page, assert_snapshot: ImageCompareFunction
     expect(columns_container.get_by_test_id("stMenuButton")).to_have_count(2)
 
     # Auto no-wrap must not ellipsize a content-width trigger whose label fits.
-    content_width_label = (
-        get_element_by_key(app, "col2_menu")
-        .get_by_test_id("stMarkdownContainer")
-        .locator("p")
+    # Measure the markdown container: wrap=False inlines leftover <p> boxes,
+    # so the paragraph itself is not the overflow box.
+    content_width_label = get_element_by_key(app, "col2_menu").get_by_test_id(
+        "stMarkdownContainer"
     )
     wait_until(
         app,
@@ -305,6 +308,11 @@ def test_menu_button_menu_style_icons_hide_chevron(
     expect(more_vert_button.get_by_text("expand_more")).not_to_be_visible()
     expect(more_horiz_button.get_by_text("expand_more")).not_to_be_visible()
 
+    # A menu-style `icon` with an empty label also hides the chevron
+    icon_param_button = get_element_by_key(app, "more_vert_icon_param_button")
+    expect(icon_param_button.get_by_text("more_vert", exact=True)).to_be_visible()
+    expect(icon_param_button.get_by_text("expand_more")).not_to_be_visible()
+
     # Verify that regular buttons DO have the chevron (for contrast)
     regular_button = get_menu_button(app, "Actions")
     expect(regular_button.get_by_text("expand_more")).to_be_visible()
@@ -326,4 +334,54 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
     ).to_be_visible()
     expect(container.get_by_test_id("stMenuButtonButton")).to_contain_text(
         "expand_more"
+    )
+
+
+def test_menu_button_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "menu_button_sizes")
+    expect(size_row.get_by_test_id("stMenuButton")).to_have_count(4)
+    assert_snapshot(size_row, name="st_menu_button-sizes")
+
+
+def test_compact_menu_button_container_matches_button_height(app: Page):
+    """Compact menu buttons must not add wrapper height that misaligns rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        menu_button = get_element_by_key(app, key).get_by_test_id("stMenuButton")
+        menu_button_box = menu_button.bounding_box()
+        # A help tooltip renders a hidden mobile copy of the button too.
+        button = menu_button.get_by_test_id("stMenuButtonButton").locator(
+            "visible=true"
+        )
+        button_box = button.bounding_box()
+        assert menu_button_box is not None
+        assert button_box is not None
+        assert menu_button_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_menu_button_grows_to_fit_wrapped_label(app: Page):
+    """A compact menu button's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_test_id(
+        "stMenuButtonButton"
+    )
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_test_id(
+        "stMenuButtonButton"
+    )
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
     )

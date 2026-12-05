@@ -22,11 +22,19 @@
 
 import type { AxiosProgressEvent } from "axios"
 
-import { ForwardMsg, IAppPage } from "@streamlit/protobuf"
+import type { AppPage, ForwardMsg } from "@streamlit/protobuf"
 
-import { ConnectionState } from "./ConnectionState"
+import type { ConnectionState } from "./ConnectionState"
 
-export type OnMessage = (ForwardMsg: ForwardMsg) => void
+/** Encoded sizes of a received ForwardMsg, in bytes. */
+export interface ReceivedMessageSize {
+  /** Size of the message as it arrived. */
+  byteLength: number
+  /** For a reference to a cached message, the cached message's size. */
+  cachedByteLength?: number
+}
+
+export type OnMessage = (msg: ForwardMsg, size?: ReceivedMessageSize) => void
 
 export interface ErrorDetails {
   message: string
@@ -140,7 +148,10 @@ export interface StreamlitEndpoints {
    * @param page the page's AppPage protobuf properties
    * @param pageIndex the page's zero-based index
    */
-  buildAppPageURL(pageLinkBaseURL: string | undefined, page: IAppPage): string
+  buildAppPageURL(
+    pageLinkBaseURL: string | undefined,
+    page: AppPage.$Properties
+  ): string
 
   /**
    * Upload a file to the FileUploader endpoint.

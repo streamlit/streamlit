@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, cast
 
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import FormData, current_form_id, is_in_form
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     Height,
     Width,
     get_height_config,
@@ -213,7 +215,15 @@ class FormMixin:
         block_proto.width_config.CopyFrom(get_width_config(width))
         validate_height(height, allow_content=True)
         block_proto.height_config.CopyFrom(get_height_config(height))
-        block_dg = self.dg._block(block_proto)
+        block_dg = self.dg._block(
+            block_proto,
+            agent_props=agent_spec.block(
+                "form",
+                key=form_id,
+                clear_on_submit=clear_on_submit,
+                enter_to_submit=enter_to_submit,
+            ),
+        )
 
         # Attach the form's button info to the newly-created block's
         # DeltaGenerator.
@@ -238,6 +248,7 @@ class FormMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         r"""Display a form submit button.
 
@@ -417,9 +428,26 @@ class FormMixin:
             - ``False``: The button keeps its standard, single-row height. A
               label that is too wide is truncated with an ellipsis.
 
-            When the button keeps a single-row label and no ``help`` is set,
-            hovering reveals the full label. Icons and keyboard shortcuts
-            remain visible.
+            When a single-row label is truncated with an ellipsis and no
+            ``help`` is set, hovering reveals the full label. Icons and
+            keyboard shortcuts remain visible.
+
+        size : "xsmall", "small", "medium", "large", or None
+            The minimum height of the button. This can be one of the following:
+
+            - ``None`` (default): The button uses the standard height, which
+              looks the same as ``"large"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the button
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` smaller sizes make the button narrower. Use
+            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
+            touch screens need larger targets.
 
         Returns
         -------
@@ -454,6 +482,7 @@ class FormMixin:
             key=key,
             shortcut=shortcut,
             wrap=wrap,
+            size=size,
         )
 
     def _form_submit_button(
@@ -473,6 +502,7 @@ class FormMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         form_id = current_form_id(self.dg)
         submit_button_key = to_key(key) or f"FormSubmitter:{form_id}-{label}"
@@ -492,6 +522,7 @@ class FormMixin:
             width=width,
             shortcut=shortcut,
             wrap=wrap,
+            size=size,
         )
 
     @property

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import weakref
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 from streamlit import config, env_util, file_util
@@ -47,6 +48,20 @@ class WatchedModule(NamedTuple):
 # thus initializing config options when this file is first imported.
 PathWatcher: PathWatcherType | None = None
 
+# Module names waiting to be removed from sys.modules. Every session shares
+# this set because sys.modules is process-wide. The next session to run a
+# script evicts those modules, including a session opened after the change
+# or after every older session has closed.
+_pending_evictions: Final[set[str]] = set()
+_pending_evictions_lock: Final = threading.Lock()
+
+# Ensures each file change queues its evictions once, even though every
+# session's watcher reports it. Queuing again after one session has evicted and
+# started reimporting the modules would remove them mid-import in that
+# session's script thread. Maps path -> (modification time, queued names); a
+# new modification time replaces the entry.
+_queued_evictions_by_path: Final[dict[str, tuple[float, set[str]]]] = {}
+
 
 class LocalSourcesWatcher:
     """Watch local Python sources and pages to trigger app reruns.
@@ -74,8 +89,6 @@ class LocalSourcesWatcher:
 
         self._watched_modules: dict[str, WatchedModule] = {}
         self._watched_pages: set[str] = set()
-        self._pending_evictions: set[str] = set()
-        self._pending_evictions_lock = threading.Lock()
 
         self.update_watched_pages()
 
@@ -175,8 +188,7 @@ class LocalSourcesWatcher:
             if wm.module_name is not None and wm.module_name in sys.modules
         }
         if modules_to_evict:
-            with self._pending_evictions_lock:
-                self._pending_evictions.update(modules_to_evict)
+            _queue_evictions(norm_filepath, modules_to_evict)
 
         for cb in self._on_path_changed:
             cb(filepath)
@@ -193,33 +205,33 @@ class LocalSourcesWatcher:
     def flush_pending_evictions(self) -> None:
         """Remove pending watched modules from ``sys.modules``.
 
-        Called at the start of each script run on the script thread so that
-        ``sys.modules`` is not mutated from the file watcher thread while user
-        code (or cache serialization) is executing.
+        The script thread calls this at the start of a run, before user code,
+        so the file-watcher thread does not mutate ``sys.modules`` during user
+        code or cache serialization. Every session shares the pending names, so
+        this call also removes modules that other sessions' watchers queued. It
+        does not wait for those sessions to finish their current script.
         """
-        with self._pending_evictions_lock:
-            pending = self._pending_evictions
-            self._pending_evictions = set()
+        # Hold the lock until the modules are removed, so a concurrent flush
+        # that finds the set empty cannot return before the removal finishes.
+        with _pending_evictions_lock:
+            if not _pending_evictions:
+                return
 
-        if not pending:
-            return
+            prefixes = tuple(f"{name}." for name in _pending_evictions)
+            all_to_evict = set(_pending_evictions)
+            _pending_evictions.clear()
+            for key in list(sys.modules.keys()):
+                if key.startswith(prefixes):
+                    all_to_evict.add(key)
 
-        prefixes = tuple(f"{name}." for name in pending)
-        all_to_evict = set(pending)
-        for key in list(sys.modules.keys()):
-            if key.startswith(prefixes):
-                all_to_evict.add(key)
-
-        for name in all_to_evict:
-            sys.modules.pop(name, None)
+            for name in all_to_evict:
+                sys.modules.pop(name, None)
 
     def close(self) -> None:
         for wm in self._watched_modules.values():
             wm.watcher.close()
         self._watched_modules = {}
         self._watched_pages = set()
-        with self._pending_evictions_lock:
-            self._pending_evictions.clear()
         self._is_closed = True
 
     def _register_watcher(
@@ -266,33 +278,196 @@ class LocalSourcesWatcher:
     def _file_is_new(self, filepath: str) -> bool:
         return filepath not in self._watched_modules
 
-    def _file_should_be_watched(self, filepath: str) -> bool:
-        # Using short circuiting for performance.
-        return self._file_is_new(filepath) and (
-            file_util.file_is_in_folder_glob(filepath, self._script_folder)
-            or file_util.file_in_pythonpath(filepath)
-        )
-
     def update_watched_modules(self) -> None:
         if self._is_closed:
             return
 
-        if set(sys.modules) != self._cached_sys_modules:
-            modules_paths = {
-                name: self._exclude_blacklisted_paths(get_module_paths(module))
-                for name, module in dict(sys.modules).items()
-            }
-            self._cached_sys_modules = set(sys.modules)
-            self._register_necessary_watchers(modules_paths)
+        modules = dict(sys.modules)
+        if modules.keys() != self._cached_sys_modules:
+            settings = _WatchablePathSettings(
+                script_folder=self._script_folder,
+                folder_blacklist=self._folder_black_list.patterns,
+                pythonpath=os.environ.get("PYTHONPATH", ""),
+            )
+            module_paths = _watchable_module_paths.get(
+                modules, settings, self._folder_black_list
+            )
+            self._cached_sys_modules = set(modules)
+            self._register_necessary_watchers(module_paths)
 
-    def _register_necessary_watchers(self, module_paths: dict[str, set[str]]) -> None:
+    def _register_necessary_watchers(
+        self, module_paths: dict[str, frozenset[str]]
+    ) -> None:
         for name, paths in module_paths.items():
             for path in paths:
-                if self._file_should_be_watched(path):
-                    self._register_watcher(os.path.realpath(path), name)
+                # Cached paths can outlive their files, so skip files that no
+                # longer exist.
+                if self._file_is_new(path) and _is_valid_path(path):
+                    self._register_watcher(path, name)
 
-    def _exclude_blacklisted_paths(self, paths: set[str]) -> set[str]:
-        return {p for p in paths if not self._folder_black_list.is_blacklisted(p)}
+
+class _WatchablePathSettings(NamedTuple):
+    script_folder: str
+    folder_blacklist: tuple[str, ...]
+    pythonpath: str
+
+
+class _CachedModulePaths(NamedTuple):
+    module_ref: weakref.ref[Any]
+    paths: frozenset[str]
+
+
+class _WatchableModulePaths:
+    """Process-wide cache of the source paths each loaded module could be watched at.
+
+    Finding these paths (resolving and globbing every path of every loaded
+    module) is expensive, and every session needs the same result. New
+    sessions look them up here instead of rescanning ``sys.modules``; each
+    session still registers its own watchers.
+
+    An entry belongs to the module object it was computed for, so a module
+    that is evicted and re-imported under the same name is examined again.
+    These are rescanned on every lookup instead of cached: namespace packages,
+    whose ``__path__`` can grow as ``sys.path`` changes; modules whose source
+    file is missing, which may be mid-save; and ``sys.modules`` entries that
+    can't be weakly referenced.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._settings: _WatchablePathSettings | None = None
+        self._entries: dict[str, _CachedModulePaths] = {}
+
+    def get(
+        self,
+        modules: dict[str, Any],
+        settings: _WatchablePathSettings,
+        folder_black_list: FolderBlackList,
+    ) -> dict[str, frozenset[str]]:
+        """Return the watchable paths of each module that has any, by module name."""
+        with self._lock:
+            if settings != self._settings:
+                self._settings = settings
+                self._entries = {}
+
+            module_paths: dict[str, frozenset[str]] = {}
+            for name, module in modules.items():
+                entry = self._entries.get(name)
+                if entry is not None and entry.module_ref() is module:
+                    paths = entry.paths
+                else:
+                    paths = _find_watchable_paths(module, settings, folder_black_list)
+                    self._remember(name, module, paths)
+                if paths:
+                    module_paths[name] = paths
+
+            for name in self._entries.keys() - modules.keys():
+                del self._entries[name]
+            return module_paths
+
+    def clear(self) -> None:
+        with self._lock:
+            self._settings = None
+            self._entries = {}
+
+    def _remember(self, name: str, module: Any, paths: frozenset[str]) -> None:
+        """Cache ``paths`` for ``module`` unless they can't be safely reused."""
+        try:
+            module_ref = weakref.ref(module)
+        except TypeError:
+            module_ref = None
+        if (
+            module_ref is None
+            or _has_namespace_path(module)
+            or _has_missing_source(module)
+        ):
+            self._entries.pop(name, None)
+        else:
+            self._entries[name] = _CachedModulePaths(module_ref, paths)
+
+
+_watchable_module_paths: Final = _WatchableModulePaths()
+
+
+def _find_watchable_paths(
+    module: ModuleType,
+    settings: _WatchablePathSettings,
+    folder_black_list: FolderBlackList,
+) -> frozenset[str]:
+    return frozenset(
+        path
+        for path in get_module_paths(module)
+        if not folder_black_list.is_blacklisted(path)
+        and (
+            file_util.file_is_in_folder_glob(path, settings.script_folder)
+            or file_util.file_in_pythonpath(path)
+        )
+    )
+
+
+def _is_namespace_path(path: object) -> bool:
+    # The type is _NamespacePath through Python 3.14 and NamespacePath on 3.15+.
+    return type(path).__name__ in {"_NamespacePath", "NamespacePath"}
+
+
+def _has_namespace_path(module: Any) -> bool:
+    try:
+        return _is_namespace_path(module.__path__)
+    except Exception:
+        # Arbitrary sys.modules entries can raise anything on attribute access;
+        # those aren't namespace packages.
+        return False
+
+
+def _has_missing_source(module: Any) -> bool:
+    """Whether a file or directory the module says it was loaded from is missing.
+
+    This happens briefly while an editor saves by deleting and recreating a file.
+    """
+    try:
+        declared = [getattr(module, "__file__", None)]
+        spec = getattr(module, "__spec__", None)
+        if spec is not None and getattr(spec, "has_location", False):
+            declared.append(spec.origin)
+    except Exception:
+        return False
+    return any(isinstance(path, str) and not _is_valid_path(path) for path in declared)
+
+
+def _queue_evictions(changed_path: str, module_names: set[str]) -> None:
+    """Queue module evictions for one file change.
+
+    Skip names that an earlier report of this change (same modification time)
+    already queued, including children of a queued package, which the flush
+    also evicts. Changes without a usable modification time always queue.
+    """
+    with _pending_evictions_lock:
+        # Read the time under the lock, so a delayed report can't replace a
+        # newer record that another session has already queued and flushed.
+        try:
+            modification_time = os.stat(changed_path).st_mtime
+        except OSError:
+            modification_time = 0.0
+
+        # Always queue a 0.0 time: s3fs/fuse always report 0.0, and a missing
+        # file is stored as 0.0 above, so those changes can't be told apart.
+        if modification_time > 0.0:
+            queued_time, queued_names = _queued_evictions_by_path.get(
+                changed_path, (0.0, set())
+            )
+            if queued_time != modification_time:
+                queued_names = set()
+            queued_prefixes = tuple(f"{name}." for name in queued_names)
+            module_names = {
+                name
+                for name in module_names
+                if name not in queued_names and not name.startswith(queued_prefixes)
+            }
+            _queued_evictions_by_path[changed_path] = (
+                modification_time,
+                queued_names | module_names,
+            )
+        _pending_evictions.update(module_names)
 
 
 def get_module_paths(module: ModuleType) -> set[str]:
@@ -301,9 +476,7 @@ def get_module_paths(module: ModuleType) -> set[str]:
         # __file__ is the pathname of the file from which the module was loaded
         # if it was loaded from a file.
         # The __file__ attribute may be missing for certain types of modules
-        lambda m: (
-            [m.__file__] if hasattr(m, "__file__") else cast("list[str | None]", [])
-        ),
+        lambda m: [m.__file__] if hasattr(m, "__file__") else list[str | None](),
         # https://docs.python.org/3/reference/import.html#__spec__
         # The __spec__ attribute is set to the module spec that was used
         # when importing the module. one exception is __main__,
@@ -316,20 +489,19 @@ def get_module_paths(module: ModuleType) -> set[str]:
         lambda m: (
             [m.__spec__.origin]
             if hasattr(m, "__spec__") and m.__spec__ is not None
-            else cast("list[str | None]", [])
+            else list[str | None]()
         ),
         # https://www.python.org/dev/peps/pep-0420/
-        # Handling of "namespace packages" in which the __path__ attribute
-        # is a _NamespacePath object with a _path attribute containing
-        # the various paths of the package.
+        # Namespace packages expose a path object whose _path lists the
+        # package locations.
         lambda m: (
             cast("list[str | None]", list(m.__path__._path))  # ty: ignore[invalid-argument-type]
             if hasattr(m, "__path__")
             # This check prevents issues with torch classes:
             # https://github.com/streamlit/streamlit/issues/10992
-            and type(m.__path__).__name__ == "_NamespacePath"
+            and _is_namespace_path(m.__path__)
             and hasattr(m.__path__, "_path")
-            else cast("list[str | None]", [])
+            else list[str | None]()
         ),
     ]
 

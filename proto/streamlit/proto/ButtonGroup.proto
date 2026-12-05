@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message ButtonGroup {
@@ -69,6 +70,17 @@ message ButtonGroup {
   // containers; wrap otherwise).
   optional bool wrap = 17;
 
+  // Set by on_change="ignore": do not schedule a rerun; buffer the value until
+  // the next rerun. Bound widgets still update the URL when the value is
+  // committed. Inside a form, this flag has no effect because the form batches
+  // values until submit.
+  bool ignore_rerun = 18;
+
+  // Public `size` preset (height and padding). UNSPECIFIED means `size` was not
+  // set and renders as medium, the standard height of pills and segmented
+  // controls.
+  streamlit.ButtonLikeSize size = 19;
+
   reserved 7, 9;
-  // next id: 18
+  // next id: 20
 }

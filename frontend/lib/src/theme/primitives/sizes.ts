@@ -26,6 +26,14 @@ export const sizes = {
   // Old header height to avoid addtl cascading visual/snapshot changes
   fullScreenHeaderHeight: "2.875rem",
   sidebarTopSpace: "6rem",
+  // Sidebar width bounds and default (200px / 300px / 600px at a 16px root).
+  // These rem tokens scale with theme.baseFontSize by design.
+  // minSidebarWidth is also the drag floor for st.dialog left/right drawers.
+  minSidebarWidth: "12.5rem",
+  // Preferred st.grid cell floor (~200px at a 16px root).
+  gridMinColumnWidth: "12.5rem",
+  defaultSidebarWidth: "18.75rem",
+  maxSidebarWidth: "37.5rem",
   toastWidth: "21rem",
   // Use px here since we want to keep the width the same
   // regardless of the root font size.
@@ -38,6 +46,10 @@ export const sizes = {
   smallElementHeight: "1.5rem",
   // min height used for most input widgets
   minElementHeight,
+  // Minimum heights for public button sizes; "large" reuses minElementHeight.
+  buttonHeightXSmall: "1.5rem",
+  buttonHeightSmall: "1.75rem",
+  buttonHeightMedium: "2rem",
   // Height for hover/focus highlights inside input widgets (e.g., dropdown items)
   // Calculated as: minElementHeight - 2 * spacing.xs (vertical padding)
   elementHighlightHeight: `calc(${minElementHeight} - 2 * ${spacing.xs})`,

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Literal
+
 import streamlit as st
 from streamlit import runtime
 
@@ -178,6 +180,13 @@ with st.container(key="wrap_buttons"):
 with st.container(horizontal=True, width=200, key="wrap_auto_horizontal"):
     st.button(_WRAP_LABEL, key="wrap_auto_button")
 
+# A short label in a horizontal container resolves to no-wrap but is fully
+# visible, so it must not get a native title. The same applies to an explicit
+# wrap=False label that fits.
+with st.container(horizontal=True, key="wrap_auto_short_horizontal"):
+    st.button("Short label", key="wrap_auto_short_button")
+st.button("Short label", wrap=False, key="wrap_false_short_button")
+
 # Direct column children use the same compact auto default. Nesting the control
 # in another layout container (here a vertical st.container) resets that direct
 # placement, while an explicit wrap value always wins.
@@ -201,3 +210,40 @@ with st.container(key="wrap_form_in_column"):
         st.form_submit_button(
             _WRAP_LABEL, width=150, key="wrap_auto_form_submit_in_column"
         )
+
+# A button in an unselected tab mounts without a layout box. The title is
+# applied once that tab is shown and the label is actually clipped.
+_hidden_tab, hidden_label_tab = st.tabs(
+    ["Visible label", "Hidden label"], key="wrap_false_hidden_tab"
+)
+with hidden_label_tab:
+    st.button(
+        _WRAP_LABEL,
+        width=150,
+        wrap=False,
+        key="wrap_false_hidden_tab_button",
+    )
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="button_sizes"):
+    for size in SIZES:
+        st.button(size, size=size, key=f"button_size_{size}")
+
+# Compact buttons with and without an icon or help text share one centered row,
+# so any difference in their wrapper heights shows up as misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.button("plain", size="xsmall", key="compact_plain")
+    st.button("icon", icon=":material/refresh:", size="xsmall", key="compact_icon")
+    st.button("help", help="Help text", size="xsmall", key="compact_help")
+
+# A fixed-width compact button whose label wraps onto several lines.
+COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
+st.button(
+    COMPACT_WRAPPED_LABEL, size="xsmall", width=150, wrap=True, key="compact_wrapped"
+)

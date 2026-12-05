@@ -15,6 +15,7 @@
 
 import re
 
+import pytest
 from playwright.sync_api import Locator, Page, ViewportSize, expect
 
 from e2e_playwright.conftest import (
@@ -40,7 +41,7 @@ def test_popover_button_rendering(
 ):
     """Test that the popover buttons are correctly rendered via screenshot matching."""
     popover_elements = themed_app.get_by_test_id("stPopover")
-    expect(popover_elements).to_have_count(30)
+    expect(popover_elements).to_have_count(39)
 
     assert_snapshot(
         get_popover(themed_app, "popover 5 (in sidebar)"), name="st_popover-sidebar"
@@ -120,10 +121,10 @@ def test_popover_columns(app: Page, assert_snapshot: ImageCompareFunction):
     expect_markdown(columns_popover_1, "Popover in column 1")
 
     # Auto no-wrap must not ellipsize a content-width trigger whose label fits.
-    content_width_label = (
-        get_popover(app, "popover 17 (in column 2)")
-        .get_by_test_id("stMarkdownContainer")
-        .locator("p")
+    # Measure the markdown container: wrap=False inlines leftover <p> boxes,
+    # so the paragraph itself is not the overflow box.
+    content_width_label = get_popover(app, "popover 17 (in column 2)").get_by_test_id(
+        "stMarkdownContainer"
     )
     wait_until(
         app,
@@ -569,6 +570,11 @@ def test_popover_menu_style_icons_hide_chevron(
     expect(more_vert_popover.get_by_text("expand_more")).not_to_be_visible()
     expect(more_horiz_popover.get_by_text("expand_more")).not_to_be_visible()
 
+    # A menu-style `icon` with an empty label also hides the chevron
+    icon_param_popover = get_element_by_key(app, "more_vert_icon_param_popover")
+    expect(icon_param_popover.get_by_text("more_vert", exact=True)).to_be_visible()
+    expect(icon_param_popover.get_by_text("expand_more")).not_to_be_visible()
+
     # Verify that regular popovers DO have the chevron (for contrast)
     regular_popover = get_popover(app, "popover 3 (with widgets)")
     expect(regular_popover.get_by_text("expand_more")).to_be_visible()
@@ -730,3 +736,51 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
         )
     ).to_be_visible()
     expect(container.get_by_test_id("stPopoverButton")).to_contain_text("expand_more")
+
+
+def test_popover_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "popover_sizes")
+    expect(size_row.get_by_test_id("stPopover")).to_have_count(4)
+    assert_snapshot(size_row, name="st_popover-sizes")
+
+
+def test_compact_popover_container_matches_button_height(app: Page):
+    """Compact popovers must not add wrapper height that misaligns horizontal rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        popover = get_element_by_key(app, key).get_by_test_id("stPopover")
+        popover_box = popover.bounding_box()
+        # A help tooltip renders a hidden mobile copy of the button too.
+        button = popover.get_by_test_id("stPopoverButton").locator("visible=true")
+        button_box = button.bounding_box()
+        assert popover_box is not None
+        assert button_box is not None
+        assert popover_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_popover_grows_to_fit_wrapped_label(app: Page):
+    """A compact popover's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_test_id(
+        "stPopoverButton"
+    )
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_test_id(
+        "stPopoverButton"
+    )
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
+    )

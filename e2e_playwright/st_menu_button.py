@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Literal
+
 import streamlit as st
 from streamlit import runtime
 
@@ -214,3 +216,57 @@ def test_fragment():
 
 
 test_fragment()
+
+# Menu-style icon passed via `icon` with an empty label (chevron should be hidden)
+st.menu_button(
+    "",
+    options=["Option A", "Option B"],
+    icon=":material/more_vert:",
+    key="more_vert_icon_param_button",
+)
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="menu_button_sizes"):
+    for size in SIZES:
+        st.menu_button(
+            size,
+            options=["Option A", "Option B"],
+            size=size,
+            key=f"menu_button_size_{size}",
+        )
+
+# Compact menu buttons with and without an icon or help text share one centered
+# row, so any difference in their wrapper heights shows up as misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.menu_button("plain", options=["Option A"], size="xsmall", key="compact_plain")
+    st.menu_button(
+        "icon",
+        options=["Option A"],
+        icon=":material/refresh:",
+        size="xsmall",
+        key="compact_icon",
+    )
+    st.menu_button(
+        "help",
+        options=["Option A"],
+        help="Help text",
+        size="xsmall",
+        key="compact_help",
+    )
+
+# A fixed-width compact menu button whose label wraps onto several lines.
+COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
+st.menu_button(
+    COMPACT_WRAPPED_LABEL,
+    options=["Option A"],
+    size="xsmall",
+    width=150,
+    wrap=True,
+    key="compact_wrapped",
+)

@@ -14,23 +14,24 @@
  * limitations under the License.
  */
 
-import { act, screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
   ButtonGroup as ButtonGroupProto,
   LabelVisibility as LabelVisibilityProto,
+  streamlit,
 } from "@streamlit/protobuf"
 
 import {
   FlexContext,
-  IFlexContext,
+  type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import { render } from "~lib/test_util"
-import { WidgetStateManager } from "~lib/WidgetStateManager"
+import { type FormsData, WidgetStateManager } from "~lib/WidgetStateManager"
 
-import ButtonGroup, { Props } from "./ButtonGroup"
+import ButtonGroup, { type Props } from "./ButtonGroup"
 
 const materialIconNames = ["icon", "icon_2", "icon_3", "icon_4"]
 const defaultSelectedIndex = 2
@@ -159,6 +160,19 @@ describe("ButtonGroup widget", () => {
     expect(text.textContent).toContain(materialIconNames[1])
     icon = within(button).getByTestId("stIconMaterial")
     expect(icon.textContent).toContain(materialIconNames[1])
+  })
+
+  it("ignores negative and out-of-range default indexes", () => {
+    const props = getProps({ default: [-1, 99] })
+    vi.spyOn(props.widgetMgr, "setStringArrayValue")
+
+    render(<ButtonGroup {...props} />)
+
+    expect(props.widgetMgr.setStringArrayValue).toHaveBeenCalledWith(
+      props.element.id,
+      [],
+      { formId: props.element.formId, fragmentId: undefined, fromUser: false }
+    )
   })
 
   it("sets widget value on mount", () => {
@@ -746,6 +760,68 @@ describe("ButtonGroup required parameter", () => {
   })
 })
 
+describe("ButtonGroup size", () => {
+  describe.each([
+    ["pills", ButtonGroupProto.Style.PILLS, "0.75rem", "0.5rem"],
+    [
+      "segmented control",
+      ButtonGroupProto.Style.SEGMENTED_CONTROL,
+      "1rem",
+      "0.75rem",
+    ],
+  ])("%s", (_name, style, defaultPaddingInline, compactPaddingInline) => {
+    it("keeps the 2rem height when size is unset", () => {
+      render(<ButtonGroup {...getProps({ style })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("height: 2rem")
+        expect(button).toHaveStyle("min-height: 2rem")
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_size, size, height) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle(`height: ${height}`)
+        expect(button).toHaveStyle(`min-height: ${height}`)
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL],
+    ])("uses compact padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-block: 0")
+        expect(button).toHaveStyle(`padding-inline: ${compactPaddingInline}`)
+      }
+    })
+
+    it.each([
+      ["unset", undefined],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE],
+    ])("keeps the default padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-top: 0.25rem")
+        expect(button).toHaveStyle("padding-bottom: 0.25rem")
+        expect(button).toHaveStyle(`padding-left: ${defaultPaddingInline}`)
+        expect(button).toHaveStyle(`padding-right: ${defaultPaddingInline}`)
+      }
+    })
+  })
+})
+
 describe("ButtonGroup wrap", () => {
   const simpleOptions = [
     ButtonGroupProto.Option.create({ content: "apple" }),
@@ -1060,6 +1136,67 @@ describe("ButtonGroup wrap", () => {
     expect(setScrollLeft).toHaveBeenCalledTimes(2)
   })
 
+  it("scrolls the selected option into view when size changes", () => {
+    mockSelectedOptionOutOfView()
+    const setScrollLeft = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set")
+
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      default: [2],
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    expect(setScrollLeft).toHaveBeenCalledTimes(1)
+
+    // Wider options can push the selected one out of view.
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    expect(setScrollLeft).toHaveBeenCalledTimes(2)
+  })
+
+  it("updates the overflow fade when size changes", async () => {
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    const group = screen.getByRole("radiogroup")
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 200, clientWidth: 200 })
+    // Let the hook's initial post-layout measurement run against these metrics.
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => {
+          resolve()
+        })
+      })
+    })
+    expect(group).not.toHaveAttribute("data-can-scroll-end")
+
+    // Wider options make the row overflow without resizing the group box.
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 800, clientWidth: 200 })
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    await waitFor(() => {
+      expect(group).toHaveAttribute("data-can-scroll-end")
+    })
+  })
+
   it("scrolls the focused selected option in multi-select, not the leftmost", async () => {
     const user = userEvent.setup()
     mockSelectedOptionOutOfView()
@@ -1196,5 +1333,229 @@ describe("ButtonGroup wrap", () => {
     expect(group).not.toHaveAttribute("data-can-scroll-start")
     expect(group).not.toHaveAttribute("data-can-scroll-end")
     expect(group).not.toHaveStyle("overflow-x: auto")
+  })
+})
+
+describe("on_change='ignore' mode", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // Let a scheduled rerun flush before asserting whether one was sent.
+  async function flushScheduledRerun(): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+
+  const simpleOptions = [
+    ButtonGroupProto.Option.create({ content: "apple" }),
+    ButtonGroupProto.Option.create({ content: "banana" }),
+    ButtonGroupProto.Option.create({ content: "cherry" }),
+  ]
+
+  /** Render pills with spies so tests can assert whether a commit schedules a rerun. */
+  function renderWithRerunSpy(
+    elementProps: Partial<ButtonGroupProto> = {},
+    formsDataChanged: (formsData: FormsData) => void = vi.fn()
+  ): {
+    user: ReturnType<typeof userEvent.setup>
+    props: Props
+    setStringArrayValueSpy: ReturnType<typeof vi.spyOn>
+    sendRerunBackMsg: ReturnType<typeof vi.fn>
+  } {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged,
+    })
+    const props = getProps(
+      {
+        style: ButtonGroupProto.Style.PILLS,
+        options: simpleOptions,
+        ...elementProps,
+      },
+      { widgetMgr }
+    )
+    const setStringArrayValueSpy = vi.spyOn(
+      props.widgetMgr,
+      "setStringArrayValue"
+    )
+
+    render(<ButtonGroup {...props} />)
+
+    return { user, props, setStringArrayValueSpy, sendRerunBackMsg }
+  }
+
+  it.each([
+    {
+      label: "selecting a pill",
+      elementProps: {
+        clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+        default: [],
+        ignoreRerun: true,
+      },
+      buttonIndex: 0,
+      expected: ["apple"],
+    },
+    {
+      label: "deselecting a pill",
+      elementProps: {
+        clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+        default: [0],
+        required: false,
+        ignoreRerun: true,
+      },
+      buttonIndex: 0,
+      expected: [],
+    },
+    {
+      label: "adding a multi-select pill",
+      elementProps: {
+        clickMode: ButtonGroupProto.ClickMode.MULTI_SELECT,
+        default: [0],
+        ignoreRerun: true,
+      },
+      buttonIndex: 1,
+      expected: ["apple", "banana"],
+    },
+    {
+      label: "removing a multi-select pill",
+      elementProps: {
+        clickMode: ButtonGroupProto.ClickMode.MULTI_SELECT,
+        default: [0, 1],
+        ignoreRerun: true,
+      },
+      buttonIndex: 1,
+      expected: ["apple"],
+    },
+    {
+      label: "selecting a segmented control option",
+      elementProps: {
+        style: ButtonGroupProto.Style.SEGMENTED_CONTROL,
+        clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+        default: [],
+        ignoreRerun: true,
+      },
+      buttonIndex: 0,
+      expected: ["apple"],
+    },
+  ])(
+    "passes triggerRerun: false when $label",
+    async ({ elementProps, buttonIndex, expected }) => {
+      const { user, props, setStringArrayValueSpy, sendRerunBackMsg } =
+        renderWithRerunSpy(elementProps)
+      setStringArrayValueSpy.mockClear()
+      sendRerunBackMsg.mockClear()
+
+      await user.click(getButtonGroupButtons()[buttonIndex])
+
+      expect(setStringArrayValueSpy).toHaveBeenLastCalledWith(
+        props.element.id,
+        expected,
+        {
+          formId: props.element.formId,
+          fragmentId: undefined,
+          fromUser: true,
+          triggerRerun: false,
+        }
+      )
+      await flushScheduledRerun()
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ["when ignoreRerun is false", { ignoreRerun: false }],
+    ["when ignoreRerun is omitted", {}],
+  ] as const)(
+    "reruns and omits triggerRerun %s",
+    async (_label, extraProps) => {
+      const { user, props, setStringArrayValueSpy, sendRerunBackMsg } =
+        renderWithRerunSpy({
+          clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+          default: [0],
+          ...extraProps,
+        })
+      setStringArrayValueSpy.mockClear()
+      sendRerunBackMsg.mockClear()
+
+      await user.click(getButtonGroupButtons()[1])
+
+      expect(setStringArrayValueSpy).toHaveBeenLastCalledWith(
+        props.element.id,
+        ["banana"],
+        {
+          formId: props.element.formId,
+          fragmentId: undefined,
+          fromUser: true,
+        }
+      )
+      await flushScheduledRerun()
+      expect(sendRerunBackMsg).toHaveBeenCalled()
+    }
+  )
+
+  it("does not change form batching when ignoreRerun is true", async () => {
+    let pendingFormIds = new Set<string>()
+    const { user, props, setStringArrayValueSpy, sendRerunBackMsg } =
+      renderWithRerunSpy(
+        {
+          clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+          default: [],
+          ignoreRerun: true,
+          formId: "testForm",
+        },
+        newData => {
+          pendingFormIds = newData.formsWithPendingChanges
+        }
+      )
+    setStringArrayValueSpy.mockClear()
+    sendRerunBackMsg.mockClear()
+
+    await user.click(getButtonGroupButtons()[0])
+
+    expect(setStringArrayValueSpy).toHaveBeenLastCalledWith(
+      props.element.id,
+      ["apple"],
+      {
+        formId: "testForm",
+        fragmentId: undefined,
+        fromUser: true,
+        triggerRerun: false,
+      }
+    )
+    await flushScheduledRerun()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    expect(pendingFormIds).toEqual(new Set(["testForm"]))
+  })
+
+  it("does not write when required=true and the selected pill is clicked", async () => {
+    const { user, props, setStringArrayValueSpy } = renderWithRerunSpy({
+      clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+      required: true,
+      default: [0],
+      ignoreRerun: true,
+    })
+
+    // Mount syncs the required selection without a user commit.
+    expect(setStringArrayValueSpy).toHaveBeenCalledTimes(1)
+    expect(setStringArrayValueSpy).toHaveBeenLastCalledWith(
+      props.element.id,
+      ["apple"],
+      {
+        formId: props.element.formId,
+        fragmentId: undefined,
+        fromUser: false,
+        triggerRerun: false,
+      }
+    )
+
+    await user.click(getButtonGroupButtons()[0])
+
+    expect(setStringArrayValueSpy).toHaveBeenCalledTimes(1)
   })
 })

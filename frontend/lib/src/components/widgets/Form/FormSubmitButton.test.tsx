@@ -19,23 +19,25 @@ import { userEvent } from "@testing-library/user-event"
 import { enableMapSet, enablePatches } from "immer"
 import { vi } from "vitest"
 
-import { Button as ButtonProto } from "@streamlit/protobuf"
+import { Button as ButtonProto, streamlit } from "@streamlit/protobuf"
 
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import { renderWithContexts } from "~lib/test_util"
 import {
   createFormsData,
-  FormsData,
+  type FormsData,
   WidgetStateManager,
 } from "~lib/WidgetStateManager"
 
-import { FormSubmitButton, Props } from "./FormSubmitButton"
+import { FormSubmitButton, type Props } from "./FormSubmitButton"
 
 vi.mock("~lib/hooks/useRegisterShortcut", () => ({
   useRegisterShortcut: vi.fn(),
-  formatShortcutForDisplay: vi.fn(
-    (shortcut: string | null | undefined) =>
-      shortcut?.replace(/\+/g, " + ") || undefined
+  formatShortcutForDisplay: vi.fn((shortcut: string | null | undefined) =>
+    // An empty shortcut displays as nothing.
+    shortcut === null || shortcut === undefined || shortcut === ""
+      ? undefined
+      : shortcut.replaceAll("+", " + ")
   ),
 }))
 
@@ -190,7 +192,7 @@ describe("FormSubmitButton", () => {
     )
 
     expect(formsData.submitButtons.get("mockFormId")?.length).toBe(1)
-    // @ts-expect-error
+    // @ts-expect-error - submitButtons.get may be undefined
     expect(formsData.submitButtons.get("mockFormId")[0]).toEqual(props.element)
 
     const { unmount: unmountView2 } = renderWithContexts(
@@ -198,7 +200,7 @@ describe("FormSubmitButton", () => {
     )
 
     expect(formsData.submitButtons.get("mockFormId")?.length).toBe(2)
-    // @ts-expect-error
+    // @ts-expect-error - submitButtons.get may be undefined
     expect(formsData.submitButtons.get("mockFormId")[1]).toEqual(
       props2.element
     )
@@ -206,7 +208,7 @@ describe("FormSubmitButton", () => {
     unmountView1()
 
     expect(formsData.submitButtons.get("mockFormId")?.length).toBe(1)
-    // @ts-expect-error
+    // @ts-expect-error - submitButtons.get may be undefined
     expect(formsData.submitButtons.get("mockFormId")[0]).toEqual(
       props2.element
     )
@@ -268,5 +270,26 @@ describe("FormSubmitButton", () => {
     onActivate()
 
     expect(submitSpy).not.toHaveBeenCalled()
+  })
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      renderWithContexts(<FormSubmitButton {...getProps()} />)
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 2.5rem")
+    })
+
+    it("applies the height of the size from the proto", () => {
+      renderWithContexts(
+        <FormSubmitButton
+          {...getProps(
+            {},
+            { size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL }
+          )}
+        />
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 1.75rem")
+    })
   })
 })

@@ -33,9 +33,11 @@ from streamlit.elements.widgets.button_group import (
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDuplicateElementId,
+    StreamlitIncompatibleParametersError,
     StreamlitValueError,
 )
 from streamlit.proto.ButtonGroup_pb2 import ButtonGroup as ButtonGroupProto
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.runtime.state.session_state import get_script_run_ctx
 from streamlit.testing.v1.app_test import AppTest
@@ -882,9 +884,26 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
         assert c.default[:] == expected
         assert [option.content for option in c.options] == ["Coffee", "Tea", "Water"]
 
-    @parameterized.expand(get_command_matrix([]))
+    @parameterized.expand(
+        [
+            (
+                lambda *args, **kwargs: st.pills("label", *args, **kwargs),
+                "pills",
+            ),
+            (
+                lambda *args, **kwargs: st.segmented_control("label", *args, **kwargs),
+                "segmented_control",
+            ),
+            (
+                lambda *args, **kwargs: ButtonGroupMixin._internal_button_group(
+                    st._main, *args, **kwargs
+                ),
+                "segmented_control",
+            ),
+        ]
+    )
     def test_default_for_single_select_must_be_single_value(
-        self, command: Callable[..., None]
+        self, command: Callable[..., None], expected_command: str
     ):
         """Test that passing multiple values as default for single select raises an
         exception."""
@@ -894,10 +913,9 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
                 default=["Coffee", "Tea"],
                 selection_mode="single",
             )
-        assert (
-            str(exception.value)
-            == "The default argument to `st.pills` must be a single value when "
-            "`selection_mode='single'`."
+        assert str(exception.value) == (
+            f"The default argument to `st.{expected_command}` must be a single "
+            "value when `selection_mode='single'`."
         )
 
     @parameterized.expand(
@@ -1174,6 +1192,73 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
         st.pills("same label", ["a", "b", "c"])
         with pytest.raises(StreamlitDuplicateElementId):
             st.pills("same label", ["a", "b", "c"], wrap=False)
+
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_default_size_is_unspecified_in_proto(
+        self, command: Callable[..., None]
+    ):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as medium."""
+        command(["a", "b", "c"])
+
+        element_proto = self.get_delta_from_queue().new_element.button_group
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            (command, size, proto_value)
+            for (command,) in get_command_matrix([])
+            for size, proto_value in (
+                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+                ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+                ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+                ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+            )
+        ]
+    )
+    def test_button_group_size_is_forwarded_to_proto(
+        self, command: Callable[..., None], size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+        command(["a", "b", "c"], size=size)
+
+        element_proto = self.get_delta_from_queue().new_element.button_group
+        assert element_proto.size == proto_value
+
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_invalid_size_error_lists_all_options(
+        self, command: Callable[..., None]
+    ):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            command(["a", "b", "c"], size="huge")
+
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    @parameterized.expand(get_command_matrix([]))
+    def test_button_group_invalid_size_does_not_register_element_id(
+        self, command: Callable[..., None]
+    ):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed widget after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            command(["a", "b", "c"], size=[])
+        command(["a", "b", "c"])
+
+    def test_button_group_size_excluded_from_id(self):
+        """``size`` is left out of the element ID.
+
+        Two unkeyed pills that differ only in size therefore collide. The AppTest
+        ``test_size_change_keeps_selection`` covers the selection surviving a rerun.
+        """
+        st.pills("same label", ["a", "b", "c"])
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.pills("same label", ["a", "b", "c"], size="small")
 
     def test_invalid_style(self):
         """Test internal button_group command does not accept invalid style."""
@@ -1541,6 +1626,49 @@ class TestButtonGroupAppTest:
         at.button_group("sc").select("y").run()
         assert at.button_group("sc").value == "y"
         assert not at.exception
+
+    def test_size_is_available_on_apptest_elements(self):
+        """AppTest exposes the size of pills and segmented controls on the proto."""
+
+        def script():
+            import streamlit as st
+
+            st.pills("Pills", ["a", "b"], size="xsmall", key="pills")
+            st.segmented_control("Segments", ["a", "b"], size="small", key="segments")
+
+        at = AppTest.from_function(script).run()
+
+        assert not at.exception
+        assert (
+            at.button_group("pills").proto.size
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL
+        )
+        assert (
+            at.button_group("segments").proto.size
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+        )
+
+    def test_size_change_keeps_selection(self):
+        """Changing only ``size`` on an unkeyed pills keeps the selected option."""
+
+        def script():
+            import streamlit as st
+
+            size = "small" if st.session_state.get("compact") else None
+            st.pills("Pills", ["a", "b", "c"], size=size)
+
+        at = AppTest.from_function(script).run()
+        at.button_group[0].select("b").run()
+        assert at.button_group[0].value == "b"
+
+        at.session_state["compact"] = True
+        at.run()
+
+        assert not at.exception
+        assert at.button_group[0].value == "b"
+        assert (
+            at.button_group[0].proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+        )
 
 
 class TestDynamicFormatFuncCallback:
@@ -2184,8 +2312,8 @@ class RequiredParameterTest(DeltaGeneratorTestCase):
     ):
         """Test that required=True with selection_mode='multi' raises an exception."""
         with pytest.raises(
-            StreamlitAPIException,
-            match=r"cannot be used with.*selection_mode='multi'",
+            StreamlitIncompatibleParametersError,
+            match=r"`required` is only supported for single-select mode",
         ):
             command("label", ["a", "b", "c"], selection_mode="multi", required=True)
 
@@ -2279,3 +2407,113 @@ def test_multi_serde_serialize_value_matched_by_format_func(
         format_func=lambda x: f"LABEL:{x}",
     )
     assert serde.serialize(values) == expected
+
+
+class PillsOnChangeModeTest(DeltaGeneratorTestCase):
+    """Test on_change mode functionality (rerun, ignore, callable)."""
+
+    @parameterized.expand(
+        [
+            ("ignore", "ignore", True),
+            ("rerun", "rerun", False),
+            ("none", None, False),
+            ("callback", lambda: None, False),
+        ]
+    )
+    def test_on_change_mode_sets_ignore_rerun_proto_field(
+        self, _name: str, on_change: Any, expected_ignore_rerun: bool
+    ) -> None:
+        """Test that on_change modes set the ignore_rerun proto field."""
+        st.pills("the label", ["a", "b"], on_change=on_change)
+
+        c = self.get_delta_from_queue().new_element.button_group
+        assert c.ignore_rerun is expected_ignore_rerun
+
+    def test_on_change_invalid_mode_raises_exception(self) -> None:
+        """Test that invalid on_change mode raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.pills("the label", ["a", "b"], on_change="invalid")
+
+        assert "on_change" in str(exc_info.value)
+        assert "'rerun'" in str(exc_info.value)
+        assert "'ignore'" in str(exc_info.value)
+        assert "a callback function" in str(exc_info.value)
+
+    def test_on_change_non_string_value_raises_exception(self) -> None:
+        """Test that a non-string, non-callable on_change raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.pills("the label", ["a", "b"], on_change=[])  # type: ignore[arg-type]
+
+        assert "on_change" in str(exc_info.value)
+
+    @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
+    def test_on_change_ignore_allowed_inside_form(self) -> None:
+        """Test that on_change='ignore' inside a form does not raise."""
+        with st.form("form"):
+            st.pills("the label", ["a", "b"], on_change="ignore")
+
+        c = self.get_delta_from_queue(1).new_element.button_group
+        assert c.ignore_rerun is True
+
+    def test_on_change_mode_excluded_from_element_id(self) -> None:
+        """Toggling on_change mode must not change the unkeyed element id."""
+        st.pills("same label", ["a", "b"], on_change="rerun")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.pills("same label", ["a", "b"], on_change="ignore")
+
+
+class SegmentedControlOnChangeModeTest(DeltaGeneratorTestCase):
+    """Test on_change mode functionality for st.segmented_control."""
+
+    @parameterized.expand(
+        [
+            ("ignore", "ignore", True),
+            ("rerun", "rerun", False),
+            ("none", None, False),
+            ("callback", lambda: None, False),
+        ]
+    )
+    def test_on_change_mode_sets_ignore_rerun_proto_field(
+        self, _name: str, on_change: Any, expected_ignore_rerun: bool
+    ) -> None:
+        """Test that on_change modes set the ignore_rerun proto field."""
+        st.segmented_control("the label", ["a", "b"], on_change=on_change)
+
+        c = self.get_delta_from_queue().new_element.button_group
+        assert c.ignore_rerun is expected_ignore_rerun
+
+    def test_on_change_invalid_mode_raises_exception(self) -> None:
+        """Test that invalid on_change mode raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.segmented_control("the label", ["a", "b"], on_change="invalid")
+
+        assert "on_change" in str(exc_info.value)
+        assert "'rerun'" in str(exc_info.value)
+        assert "'ignore'" in str(exc_info.value)
+        assert "a callback function" in str(exc_info.value)
+
+    def test_on_change_non_string_value_raises_exception(self) -> None:
+        """Test that a non-string, non-callable on_change raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.segmented_control(
+                "the label",
+                ["a", "b"],
+                on_change=[],  # type: ignore[arg-type]
+            )
+
+        assert "on_change" in str(exc_info.value)
+
+    @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
+    def test_on_change_ignore_allowed_inside_form(self) -> None:
+        """Test that on_change='ignore' inside a form does not raise."""
+        with st.form("form"):
+            st.segmented_control("the label", ["a", "b"], on_change="ignore")
+
+        c = self.get_delta_from_queue(1).new_element.button_group
+        assert c.ignore_rerun is True
+
+    def test_on_change_mode_excluded_from_element_id(self) -> None:
+        """Toggling on_change mode must not change the unkeyed element id."""
+        st.segmented_control("same label", ["a", "b"], on_change="rerun")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.segmented_control("same label", ["a", "b"], on_change="ignore")

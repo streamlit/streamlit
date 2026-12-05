@@ -20,16 +20,30 @@ import { getLogger } from "loglevel"
 import {
   getBlue80,
   getDecreasingRed,
-  getGray30,
-  getGray70,
-  getGray90,
   getIncreasingGreen,
 } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 import { convertRemToPx } from "~lib/theme/utils"
 import { ensureError } from "~lib/util/ErrorHandling"
+import { notNullOrUndefined } from "~lib/util/utils"
 
 const LOG = getLogger("PlotlyChart:CustomTheme")
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** Plotly accepts `layout.title` as a string or `{ text, ... }`. */
+function plotlyTitleObject(title: unknown): Record<string, unknown> {
+  if (typeof title === "string") {
+    return { text: title }
+  }
+  if (isRecord(title)) {
+    return title
+  }
+  return {}
+}
+
 /**
  * This applies general layout changes to things such as x axis,
  * y axis, legends, titles, grid changes, background, etc.
@@ -41,10 +55,14 @@ export function applyStreamlitThemeTemplateLayout(
   theme: EmotionTheme
 ): void {
   const { genericFonts, colors, fontSizes } = theme
+  // Secondary text and lines derive from the theme's text color so charts
+  // follow a custom `textColor`, like other secondary text in the app.
+  const secondaryTextColor = colors.fadedText70
+  const lineColor = colors.fadedText05
 
   const streamlitTheme = {
     font: {
-      color: getGray70(theme),
+      color: secondaryTextColor,
       family: genericFonts.bodyFont,
       size: convertRemToPx(fontSizes.twoSm),
       weight: theme.fontWeights.normal,
@@ -67,7 +85,7 @@ export function applyStreamlitThemeTemplateLayout(
       title: {
         font: {
           size: convertRemToPx(fontSizes.twoSm),
-          color: getGray70(theme),
+          color: secondaryTextColor,
         },
         side: "top",
       },
@@ -76,56 +94,56 @@ export function applyStreamlitThemeTemplateLayout(
       borderwidth: 0,
       font: {
         size: convertRemToPx(fontSizes.twoSm),
-        color: getGray90(theme),
+        color: colors.bodyText,
       },
     },
     paper_bgcolor: colors.bgColor,
     plot_bgcolor: colors.bgColor,
     yaxis: {
       ticklabelposition: "outside",
-      zerolinecolor: getGray30(theme),
+      zerolinecolor: lineColor,
       title: {
         font: {
-          color: getGray70(theme),
+          color: secondaryTextColor,
           size: convertRemToPx(fontSizes.sm),
         },
         standoff: convertRemToPx(theme.spacing.twoXL),
       },
-      tickcolor: getGray30(theme),
+      tickcolor: lineColor,
       tickfont: {
-        color: getGray70(theme),
+        color: secondaryTextColor,
         size: convertRemToPx(fontSizes.twoSm),
       },
-      gridcolor: getGray30(theme),
+      gridcolor: lineColor,
       minor: {
-        gridcolor: getGray30(theme),
+        gridcolor: lineColor,
       },
       automargin: true,
     },
     xaxis: {
-      zerolinecolor: getGray30(theme),
-      gridcolor: getGray30(theme),
+      zerolinecolor: lineColor,
+      gridcolor: lineColor,
       showgrid: false,
       tickfont: {
-        color: getGray70(theme),
+        color: secondaryTextColor,
         size: convertRemToPx(fontSizes.twoSm),
       },
-      tickcolor: getGray30(theme),
+      tickcolor: lineColor,
       title: {
         font: {
-          color: getGray70(theme),
+          color: secondaryTextColor,
           size: convertRemToPx(fontSizes.sm),
         },
         standoff: convertRemToPx(theme.spacing.xl),
       },
       minor: {
-        gridcolor: getGray30(theme),
+        gridcolor: lineColor,
       },
       zeroline: false,
       automargin: true,
       rangeselector: {
         bgcolor: colors.bgColor,
-        bordercolor: getGray30(theme),
+        bordercolor: lineColor,
         // eslint-disable-next-line streamlit-custom/no-hardcoded-theme-values
         borderwidth: 1,
         x: 0,
@@ -140,7 +158,7 @@ export function applyStreamlitThemeTemplateLayout(
       bgcolor: colors.bgColor,
       bordercolor: colors.borderColor,
       font: {
-        color: getGray70(theme),
+        color: secondaryTextColor,
         family: genericFonts.bodyFont,
         size: convertRemToPx(fontSizes.twoSm),
       },
@@ -156,19 +174,20 @@ export function applyStreamlitThemeTemplateLayout(
         y: 0.5745,
         title: {
           font: {
-            color: getGray70(theme),
+            color: secondaryTextColor,
             size: convertRemToPx(fontSizes.sm),
           },
         },
         tickfont: {
-          color: getGray70(theme),
+          color: secondaryTextColor,
           size: convertRemToPx(fontSizes.twoSm),
         },
       },
     },
-    // specifically for the ternary graph
+    // Ternary plots use the secondary text color for grid and axis lines,
+    // keeping them stronger than the faint cartesian gridlines.
     ternary: {
-      gridcolor: getGray70(theme),
+      gridcolor: secondaryTextColor,
       bgcolor: colors.bgColor,
       title: {
         font: {
@@ -176,26 +195,26 @@ export function applyStreamlitThemeTemplateLayout(
           size: convertRemToPx(fontSizes.sm),
         },
       },
-      color: getGray70(theme),
+      color: secondaryTextColor,
       aaxis: {
-        gridcolor: getGray70(theme),
-        linecolor: getGray70(theme),
+        gridcolor: secondaryTextColor,
+        linecolor: secondaryTextColor,
         tickfont: {
           family: genericFonts.bodyFont,
           size: convertRemToPx(fontSizes.twoSm),
         },
       },
       baxis: {
-        linecolor: getGray70(theme),
-        gridcolor: getGray70(theme),
+        linecolor: secondaryTextColor,
+        gridcolor: secondaryTextColor,
         tickfont: {
           family: genericFonts.bodyFont,
           size: convertRemToPx(fontSizes.twoSm),
         },
       },
       caxis: {
-        linecolor: getGray70(theme),
-        gridcolor: getGray70(theme),
+        linecolor: secondaryTextColor,
+        gridcolor: secondaryTextColor,
         tickfont: {
           family: genericFonts.bodyFont,
           size: convertRemToPx(fontSizes.twoSm),
@@ -352,33 +371,53 @@ function replaceDivergingColors(
 }
 
 /**
- * Because Template.layout doesn't affect the go(plotly.graph_objects) graphs,
- * we use this method to specifically replace these graph properties.
- * */
-function replaceGOSpecificColors(spec: string, theme: EmotionTheme): string {
+ * Replaces stand-in colors on graph-object template traces (candlestick,
+ * waterfall, Sankey, table). `Template.layout` does not reach those traces.
+ * When `elementTheme` is `"streamlit"`, the app theme supplies the colors.
+ * Otherwise Plotly's light-theme colors are used.
+ */
+function replaceGOSpecificColors(
+  spec: string,
+  theme: EmotionTheme,
+  elementTheme: string
+): string {
   // All the placeholder constants defined here are matching the placeholders in the python implementation.
   const INCREASING = "#000032"
   const DECREASING = "#000033"
   const TOTAL = "#000034"
 
-  const GRAY_30 = "#000035"
-  const GRAY_70 = "#000036"
-  const GRAY_90 = "#000037"
+  const FADED_TEXT_70 = "#000036"
+  const BODY_TEXT = "#000037"
   const BG_COLOR = "#000038"
   const FADED_TEXT_05 = "#000039"
   const BG_MIX = "#000040"
 
-  spec = spec.replaceAll(INCREASING, getIncreasingGreen(theme))
-  spec = spec.replaceAll(DECREASING, getDecreasingRed(theme))
-  spec = spec.replaceAll(TOTAL, getBlue80(theme))
+  if (elementTheme === "streamlit") {
+    spec = spec.replaceAll(INCREASING, getIncreasingGreen(theme))
+    spec = spec.replaceAll(DECREASING, getDecreasingRed(theme))
+    spec = spec.replaceAll(TOTAL, getBlue80(theme))
 
-  spec = spec.replaceAll(GRAY_30, getGray30(theme))
-  spec = spec.replaceAll(GRAY_70, getGray70(theme))
-  spec = spec.replaceAll(GRAY_90, getGray90(theme))
+    spec = spec.replaceAll(FADED_TEXT_70, theme.colors.fadedText70)
+    spec = spec.replaceAll(BODY_TEXT, theme.colors.bodyText)
 
-  spec = spec.replaceAll(BG_COLOR, theme.colors.bgColor)
-  spec = spec.replaceAll(FADED_TEXT_05, theme.colors.fadedText05)
-  spec = spec.replaceAll(BG_MIX, theme.colors.bgMix)
+    spec = spec.replaceAll(BG_COLOR, theme.colors.bgColor)
+    spec = spec.replaceAll(FADED_TEXT_05, theme.colors.fadedText05)
+    spec = spec.replaceAll(BG_MIX, theme.colors.bgMix)
+  } else {
+    // Plotly light-theme colors, so theme=None stays readable on white paper.
+    // - Candlestick increasing/decreasing and waterfall totals: plotly.js supplyDefaults.
+    // - Table fills, lines, and font colors: the built-in "plotly" template.
+    spec = spec.replaceAll(INCREASING, "#3D9970")
+    spec = spec.replaceAll(DECREASING, "#FF4136")
+    spec = spec.replaceAll(TOTAL, "#4499FF")
+
+    spec = spec.replaceAll(FADED_TEXT_70, "#2a3f5f")
+    spec = spec.replaceAll(BODY_TEXT, "#2a3f5f")
+
+    spec = spec.replaceAll(BG_COLOR, "#EBF0F8")
+    spec = spec.replaceAll(FADED_TEXT_05, "white")
+    spec = spec.replaceAll(BG_MIX, "#C8D4E3")
+  }
   return spec
 }
 
@@ -387,7 +426,7 @@ export function replaceTemporaryColors(
   theme: EmotionTheme,
   elementTheme: string
 ): string {
-  spec = replaceGOSpecificColors(spec, theme)
+  spec = replaceGOSpecificColors(spec, theme, elementTheme)
   spec = replaceCategoricalColors(spec, theme, elementTheme)
   spec = replaceSequentialColors(spec, theme, elementTheme)
   spec = replaceDivergingColors(spec, theme, elementTheme)
@@ -403,27 +442,40 @@ export function applyStreamlitTheme(
   spec: Record<string, unknown>,
   theme: EmotionTheme
 ): void {
+  const layout: Record<string, unknown> = isRecord(spec.layout)
+    ? spec.layout
+    : {}
+  spec.layout = layout
+
+  // Figures sent as raw JSON (or without Python's streamlit template) have no
+  // `layout.template`. Still apply Streamlit colors so `theme="streamlit"`
+  // does not fall through to plotly.js's light defaults.
+  const template: Record<string, unknown> = isRecord(layout.template)
+    ? layout.template
+    : {}
+  layout.template = template
+
+  const templateLayout: Record<string, unknown> = isRecord(template.layout)
+    ? template.layout
+    : {}
+  template.layout = templateLayout
+
   try {
-    const layout = spec.layout as Record<string, unknown>
-    const template = layout.template as Record<string, unknown>
-    applyStreamlitThemeTemplateLayout(
-      template.layout as Record<string, unknown>,
-      theme
-    )
+    applyStreamlitThemeTemplateLayout(templateLayout, theme)
     // Ensure user-provided `layout.font` overrides Streamlit's trace-level
     // `textfont` defaults (e.g. Sankey, icicle); otherwise those template
     // defaults shadow user settings.
     // See https://github.com/streamlit/streamlit/issues/11031.
     respectUserFontOnTemplateTraces(spec, theme)
   } catch (e) {
-    const err = ensureError(e)
-    LOG.error(err)
+    LOG.error(ensureError(e))
   }
-  const layout = spec.layout as Record<string, unknown>
-  if ("title" in layout) {
-    const title = layout.title as Record<string, unknown>
-    layout.title = merge(title, {
-      text: `<b>${String(title.text)}</b>`,
+
+  if ("title" in layout && notNullOrUndefined(layout.title)) {
+    const title = plotlyTitleObject(layout.title)
+    const titleText = typeof title.text === "string" ? title.text : ""
+    layout.title = merge({}, title, {
+      text: `<b>${titleText}</b>`,
     })
   }
 }
@@ -444,7 +496,7 @@ function getStreamlitInjectedTextfontColors(
 ): ReadonlyMap<string, string> {
   return new Map([
     ["icicle", "white"],
-    ["sankey", getGray70(theme)],
+    ["sankey", theme.colors.fadedText70],
   ])
 }
 
@@ -478,45 +530,12 @@ function respectUserFontOnTemplateTraces(
       continue
     }
     for (const trace of traces) {
-      const textfont = (trace as Record<string, unknown>)?.textfont as
+      const textfont = (trace as Record<string, unknown> | null)?.textfont as
         | Record<string, unknown>
         | undefined
       if (textfont?.color === injectedColor) {
         delete textfont.color
       }
     }
-  }
-}
-
-/**
- * Apply minimum changes to graph to fit streamlit
- * @param layout - spec.layout
- * @param theme - theme from useEmotionTheme()
- * @returns modified spec.layout
- */
-export function layoutWithThemeDefaults(
-  layout: Record<string, unknown>,
-  theme: EmotionTheme
-): Record<string, unknown> {
-  const { colors, genericFonts } = theme
-
-  const themeDefaults = {
-    font: {
-      color: colors.bodyText,
-      family: genericFonts.bodyFont,
-    },
-    paper_bgcolor: colors.bgColor,
-    plot_bgcolor: colors.secondaryBg,
-  }
-
-  // Fill in theme defaults where the user didn't specify layout options.
-  return {
-    ...layout,
-    font: {
-      ...themeDefaults.font,
-      ...(layout.font as Record<string, unknown> | undefined),
-    },
-    paper_bgcolor: layout.paper_bgcolor || themeDefaults.paper_bgcolor,
-    plot_bgcolor: layout.plot_bgcolor || themeDefaults.plot_bgcolor,
   }
 }

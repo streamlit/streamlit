@@ -16,44 +16,73 @@ from __future__ import annotations
 
 import builtins
 import contextlib
-import datetime
+import contextvars
 import inspect
+import itertools
 import sys
+import threading
+import time
 import unittest
 from collections import Counter
-from typing import TYPE_CHECKING, Any
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import MagicMock, mock_open, patch
 
 import pandas as pd
+import pyarrow as pa
 import pytest
 from parameterized import parameterized
 
 import streamlit as st
 import streamlit.components.v1 as components
-from streamlit import config
+from streamlit import config, dataframe_util
 from streamlit.components.v1.custom_component import CustomComponent
 from streamlit.connections import SQLConnection
 from streamlit.errors import (
+    LocalizableStreamlitException,
+    StreamlitAPIException,
+    StreamlitIncompatibleParametersError,
     StreamlitInvalidLayoutContextError,
+    StreamlitInvalidMinMaxError,
     StreamlitInvalidParameterTypeError,
     StreamlitMissingRequiredParameterError,
+    StreamlitValueAssignmentNotAllowedError,
     StreamlitValueError,
+    StreamlitValueOutOfRangeError,
+    StreamlitWidgetAlreadyInstantiatedError,
 )
 from streamlit.navigation.page import _create_page
 from streamlit.runtime import metrics_util
+from streamlit.runtime.agent import usage as agent_usage
 from streamlit.runtime.caching import cache_data_api, cache_resource_api
 from streamlit.runtime.media_file_storage import MediaFileStorageError
-from streamlit.runtime.scriptrunner import get_script_run_ctx, magic_funcs
+from streamlit.runtime.scriptrunner import (
+    add_script_run_ctx,
+    get_script_run_ctx,
+    magic_funcs,
+)
+from streamlit.runtime.scriptrunner_utils import run_stats
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+    ScriptRunContext,
+    ThreadState,
+)
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 from streamlit.testing.v1.util import patch_config_options
 from streamlit.web import skills
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
-from tests.testutil import create_pep649_function
+from tests.streamlit.runtime.agent import usage_counts
+from tests.testutil import create_mock_script_run_ctx, create_pep649_function
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
+
+    from streamlit.proto.PageProfile_pb2 import PageProfile
+    from streamlit.runtime.scriptrunner_utils.parallel_fragment_stats import (
+        ParallelFragmentRunStats,
+    )
 
 MAC = "mac"
 UUID = "uuid"
@@ -65,10 +94,42 @@ def _mock_script_run_ctx() -> MagicMock:
     """Build a script run context for ``gather_metrics`` tests."""
     ctx = MagicMock()
     ctx.gather_usage_stats = True
-    ctx.command_tracking_deactivated = False
     ctx.shared = SharedRunState()
     ctx.fragment_ids_this_run = []
+    ThreadState.initialize()
     return ctx
+
+
+_THREAD_TIMEOUT = 5.0
+
+
+@pytest.fixture
+def tracking_ctx() -> Iterator[ScriptRunContext]:
+    """Attach a ScriptRunContext with usage-stats gathering, then restore."""
+    thread = threading.current_thread()
+    previous_ctx = getattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, None)
+    ctx = create_mock_script_run_ctx()
+    ctx.gather_usage_stats = True
+    add_script_run_ctx(thread, ctx)
+    try:
+        yield ctx
+    finally:
+        if previous_ctx is None:
+            if hasattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME):
+                delattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME)
+        else:
+            setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, previous_ctx)
+
+
+def _join_threads(threads: Sequence[threading.Thread]) -> None:
+    """Join worker threads with a timeout so a hang fails the test."""
+    for thread in threads:
+        thread.join(timeout=_THREAD_TIMEOUT)
+        assert not thread.is_alive()
+
+
+def _command_names(ctx: ScriptRunContext) -> list[str]:
+    return [command.name.split(":")[-1] for command in ctx.shared.tracked_commands]
 
 
 class MetricsUtilTest(unittest.TestCase):
@@ -199,12 +260,12 @@ class PageTelemetryTest(DeltaGeneratorTestCase):
             (["1"], "list"),
             ({"foo": "bar"}, "dict"),
             ("foo", "str"),
-            (datetime.date.today(), "datetime.date"),
-            (datetime.datetime.today().time(), "datetime.time"),
+            (date.today(), "datetime.date"),
+            (datetime.today().time(), "datetime.time"),
             (pd.DataFrame(), "DataFrame"),
             (pd.Series(dtype="float64"), "PandasSeries"),
             # Also support classes as input
-            (datetime.date, "datetime.date"),
+            (date, "datetime.date"),
             (pd.DataFrame, "DataFrame"),
             (SQLConnection, "SQLConnection"),
         ]
@@ -257,6 +318,7 @@ class PageTelemetryTest(DeltaGeneratorTestCase):
             url_path="foo",
             default=False,
             visibility="hidden",
+            help="Secret text",
         )
 
         ctx = get_script_run_ctx()
@@ -264,7 +326,7 @@ class PageTelemetryTest(DeltaGeneratorTestCase):
         assert len(ctx.shared.tracked_commands) == 1
         command = ctx.shared.tracked_commands[0]
         assert command.name == "Page"
-        assert len(command.args) == 6
+        assert len(command.args) == 7
         assert str(command.args[0]).strip() == 'k: "page"\nt: "str"\nm: "len:6"'
         # ``_positional_arg_offset=1`` must place the first real argument at
         # position 0 (like a plain function), not 1 (shifted by ``self``).
@@ -275,6 +337,9 @@ class PageTelemetryTest(DeltaGeneratorTestCase):
         assert str(command.args[3]).strip() == 'k: "url_path"\nt: "str"\nm: "len:3"'
         assert str(command.args[4]).strip() == 'k: "default"\nt: "bool"\nm: "val:False"'
         assert str(command.args[5]).strip() == 'k: "visibility"\nt: "str"\nm: "len:6"'
+        # Help is recorded by length only, never by content.
+        assert str(command.args[6]).strip() == 'k: "help"\nt: "str"\nm: "len:11"'
+        assert "Secret" not in str(command)
 
     def test_page_constructor_exception_is_tracked(self) -> None:
         """Page constructor failures retain the existing telemetry event."""
@@ -839,6 +904,296 @@ def test_gather_metrics_records_time_when_rerun_exception_raised() -> None:
     assert ctx.shared.tracked_commands[0].time == metrics_util.to_microseconds(0.25)
 
 
+def test_listed_command_time_goes_to_the_threads_stats(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """The thread's stats, which in a parallel fragment are the fragment run's,
+    get the time of its listed commands only.
+    """
+    timer_calls = iter([0.0, 0.25, 1.0, 2.0, 3.0, 3.5])
+
+    @metrics_util.gather_metrics("cmd")
+    def cmd() -> None:
+        pass
+
+    @metrics_util.gather_metrics("other_cmd")
+    def other_cmd() -> None:
+        pass
+
+    with (
+        patch.object(metrics_util, "_MAX_TRACKED_PER_COMMAND", 1),
+        patch("timeit.default_timer", side_effect=lambda: next(timer_calls)),
+    ):
+        with tracking_ctx.shared.parallel_fragments.recording_run() as run:
+            cmd()
+            # Past the per-command limit, so not listed.
+            cmd()
+        other_cmd()
+
+    assert len(tracking_ctx.shared.tracked_commands) == 2
+    assert run.stats.command_time == 0.25
+    assert tracking_ctx.shared.stats.current_thread_stats().command_time == 0.5
+
+
+def test_command_time_errors_dont_reach_the_caller(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """A failure while recording a command's time leaves its result, or its
+    RerunException, unchanged.
+    """
+
+    @metrics_util.gather_metrics("cmd")
+    def cmd() -> int:
+        return 1
+
+    @metrics_util.gather_metrics("rerun_cmd")
+    def rerun_cmd() -> None:
+        raise RerunException(None)
+
+    with patch.object(
+        tracking_ctx.shared.stats,
+        "current_thread_stats",
+        side_effect=RuntimeError("bug"),
+    ) as record:
+        assert cmd() == 1
+        with pytest.raises(RerunException):
+            rerun_cmd()
+
+    assert record.call_count == 2
+
+
+def test_nested_commands_are_suppressed_in_the_same_context(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """Nested commands in one execution context record only the outer command."""
+    ctx = tracking_ctx
+    assert ThreadState.get().command_tracking_deactivated is False
+
+    @metrics_util.gather_metrics("inner")
+    def inner() -> None:
+        pass
+
+    @metrics_util.gather_metrics("outer")
+    def outer() -> None:
+        assert ThreadState.get().command_tracking_deactivated is True
+        inner()
+
+    outer()
+
+    assert _command_names(ctx) == ["outer"]
+    assert ThreadState.get().command_tracking_deactivated is False
+
+
+def test_parallel_contexts_record_independent_top_level_commands(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """Two copied execution contexts record overlapping top-level commands."""
+    ctx = tracking_ctx
+    overlap = threading.Barrier(2, timeout=_THREAD_TIMEOUT)
+    copied_a = contextvars.copy_context()
+    copied_b = contextvars.copy_context()
+
+    @metrics_util.gather_metrics("worker_a")
+    def worker_a() -> None:
+        overlap.wait()
+        overlap.wait()
+
+    @metrics_util.gather_metrics("worker_b")
+    def worker_b() -> None:
+        overlap.wait()
+        overlap.wait()
+
+    errors: list[BaseException] = []
+
+    def run(copied: contextvars.Context, fn: Callable[[], None]) -> None:
+        try:
+            setattr(threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+            copied.run(fn)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=run, args=(copied_a, worker_a)),
+        threading.Thread(target=run, args=(copied_b, worker_b)),
+    ]
+    for thread in threads:
+        thread.start()
+    _join_threads(threads)
+    if errors:
+        raise errors[0]
+
+    assert set(_command_names(ctx)) == {"worker_a", "worker_b"}
+
+
+def test_finishing_one_context_does_not_reactivate_nested_tracking(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """One context restoring tracking must not un-suppress another context's nesting."""
+    ctx = tracking_ctx
+    both_inside = threading.Barrier(2, timeout=_THREAD_TIMEOUT)
+    a_finished = threading.Event()
+    copied_a = contextvars.copy_context()
+    copied_b = contextvars.copy_context()
+    errors: list[BaseException] = []
+
+    @metrics_util.gather_metrics("nested_b")
+    def nested_b() -> None:
+        pass
+
+    @metrics_util.gather_metrics("outer_a")
+    def outer_a() -> None:
+        both_inside.wait()
+
+    @metrics_util.gather_metrics("outer_b")
+    def outer_b() -> None:
+        both_inside.wait()
+        if not a_finished.wait(timeout=_THREAD_TIMEOUT):
+            raise TimeoutError("outer_a did not finish")
+        nested_b()
+
+    def run_a() -> None:
+        try:
+            setattr(threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+            copied_a.run(outer_a)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            a_finished.set()
+
+    def run_b() -> None:
+        try:
+            setattr(threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+            copied_b.run(outer_b)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run_a), threading.Thread(target=run_b)]
+    for thread in threads:
+        thread.start()
+    _join_threads(threads)
+    if errors:
+        raise errors[0]
+
+    assert set(_command_names(ctx)) == {"outer_a", "outer_b"}
+
+
+def test_command_tracking_flag_restored_after_exception(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """An exception in a tracked command must restore nested-command tracking."""
+    ctx = tracking_ctx
+
+    @metrics_util.gather_metrics("boom")
+    def boom() -> None:
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        boom()
+
+    assert ThreadState.get().command_tracking_deactivated is False
+    assert _command_names(ctx) == ["boom"]
+
+    @metrics_util.gather_metrics("after_boom")
+    def after_boom() -> None:
+        pass
+
+    after_boom()
+    assert _command_names(ctx) == ["boom", "after_boom"]
+
+
+def test_command_tracking_flag_restored_after_rerun_exception(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """A RerunException must restore nested-command tracking for later commands."""
+    ctx = tracking_ctx
+
+    @metrics_util.gather_metrics("rerun_cmd")
+    def rerun_cmd() -> None:
+        raise RerunException(None)
+
+    with pytest.raises(RerunException):
+        rerun_cmd()
+
+    assert ThreadState.get().command_tracking_deactivated is False
+    assert _command_names(ctx) == ["rerun_cmd"]
+
+
+def test_gather_metrics_without_script_run_context_does_not_raise() -> None:
+    """Commands without an active ScriptRunContext stay untracked without raising."""
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=None):
+
+        @metrics_util.gather_metrics("no_ctx")
+        def no_ctx() -> str:
+            return "ok"
+
+        assert no_ctx() == "ok"
+
+
+def test_helper_thread_started_inside_tracked_command_records_its_own_top_level(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """A helper attached during an outer command still records its own top-level commands."""
+    done = threading.Event()
+    errors: list[BaseException] = []
+
+    @metrics_util.gather_metrics("helper_cmd")
+    def helper_cmd() -> None:
+        pass
+
+    def helper_target() -> None:
+        try:
+            helper_cmd()
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    @metrics_util.gather_metrics("outer")
+    def outer() -> None:
+        helper = threading.Thread(target=helper_target)
+        add_script_run_ctx(helper, tracking_ctx)
+        helper.start()
+        assert done.wait(timeout=_THREAD_TIMEOUT)
+        _join_threads([helper])
+
+    outer()
+    if errors:
+        raise errors[0]
+    assert set(_command_names(tracking_ctx)) == {"outer", "helper_cmd"}
+
+
+def test_gather_metrics_without_thread_state_does_not_raise() -> None:
+    """A ScriptRunContext without ThreadState must not raise into the wrapped call."""
+    ctx = MagicMock()
+    ctx.gather_usage_stats = True
+    ctx.shared = SharedRunState()
+    result: list[int] = []
+    error: list[BaseException] = []
+
+    def run_in_fresh_thread() -> None:
+        try:
+            with patch(
+                "streamlit.runtime.metrics_util.get_script_run_ctx",
+                return_value=ctx,
+            ):
+
+                @metrics_util.gather_metrics("no_thread_state")
+                def no_thread_state() -> int:
+                    return 7
+
+                result.append(no_thread_state())
+        except BaseException as exc:
+            error.append(exc)
+
+    thread = threading.Thread(target=run_in_fresh_thread)
+    thread.start()
+    _join_threads([thread])
+    if error:
+        raise error[0]
+    assert result == [7]
+    assert ctx.shared.tracked_commands == ()
+
+
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
@@ -869,7 +1224,15 @@ def test_gather_metrics_records_time_when_rerun_exception_raised() -> None:
             "StreamlitValueError:width",
         ),
         (
-            StreamlitMissingRequiredParameterError("st.expander", "label"),
+            StreamlitValueError(
+                "scope",
+                ["'global'", "'session'"],
+                detail="Connection class Foo has an invalid scope.",
+            ),
+            "StreamlitValueError:scope",
+        ),
+        (
+            StreamlitMissingRequiredParameterError("label"),
             "StreamlitMissingRequiredParameterError:label",
         ),
         (
@@ -877,10 +1240,66 @@ def test_gather_metrics_records_time_when_rerun_exception_raised() -> None:
             "StreamlitInvalidParameterTypeError:spec",
         ),
         (
+            StreamlitInvalidMinMaxError(10, 5),
+            "StreamlitInvalidMinMaxError",
+        ),
+        (
+            StreamlitValueOutOfRangeError("index", 5, 0, 2),
+            "StreamlitValueOutOfRangeError:index",
+        ),
+        (
+            StreamlitIncompatibleParametersError(
+                "wrap=False", "unsafe_allow_html=True"
+            ),
+            "StreamlitIncompatibleParametersError",
+        ),
+        (
+            StreamlitWidgetAlreadyInstantiatedError("user_key"),
+            "StreamlitWidgetAlreadyInstantiatedError",
+        ),
+        (
+            StreamlitValueAssignmentNotAllowedError("user_key"),
+            "StreamlitValueAssignmentNotAllowedError",
+        ),
+        (
             StreamlitInvalidLayoutContextError(
                 "Forms cannot be nested in other forms."
             ),
             "StreamlitInvalidLayoutContextError",
+        ),
+        (
+            StreamlitAPIException("Failed to load secrets"),
+            "StreamlitAPIException",
+        ),
+        (
+            StreamlitAPIException(
+                "Failed to load secrets",
+                error_id="failed-loading-secrets-file",
+            ),
+            "StreamlitAPIException:failed-loading-secrets-file",
+        ),
+        (
+            StreamlitInvalidLayoutContextError(
+                "Forms cannot be nested in other forms.",
+                error_id="nested-forms-not-allowed",
+            ),
+            "StreamlitInvalidLayoutContextError:nested-forms-not-allowed",
+        ),
+        (
+            LocalizableStreamlitException(
+                "Error parsing secrets file at {path}",
+                path="secrets.toml",
+                error_id="failed-parsing-secrets-file",
+            ),
+            "LocalizableStreamlitException:failed-parsing-secrets-file",
+        ),
+        (
+            LocalizableStreamlitException(
+                "Invalid {parameter}",
+                parameter="width",
+                error_id="should-not-appear",
+            ),
+            "LocalizableStreamlitException:width",
         ),
         (
             ModuleNotFoundError("No module named 'pyarrow'"),
@@ -946,9 +1365,20 @@ def test_gather_metrics_records_time_when_rerun_exception_raised() -> None:
         "unsupported-proto-type",
         "unsupported-byteslike",
         "streamlit-value-error",
+        "streamlit-value-error-detail",
         "streamlit-missing-required-parameter",
         "invalid-parameter-type",
+        "invalid-min-max",
+        "value-out-of-range",
+        "incompatible-parameters",
+        "widget-already-instantiated-no-key-suffix",
+        "value-assignment-not-allowed-no-key-suffix",
         "invalid-context-no-command-suffix",
+        "streamlit-api-exception-plain",
+        "streamlit-api-exception-error-id",
+        "streamlit-api-exception-subclass-error-id",
+        "localizable-error-id-without-parameter",
+        "localizable-parameter-takes-precedence-over-error-id",
         "modulenotfound-message-fallback",
         "import-error-message-fallback",
         "modulenotfound-private-module",
@@ -1008,6 +1438,532 @@ def test_create_page_profile_message_sets_uncaught_exception() -> None:
         [], 0, 0, uncaught_exception=exc_text
     )
     assert msg.page_profile.uncaught_exception == exc_text
+
+
+def test_create_page_profile_message_reports_agent_api_usage() -> None:
+    """``agent_api_usage`` carries the process's agent API counts, and is unset
+    while nothing has been counted.
+    """
+    with usage_counts.fresh(), patch_config_options(usage_counts.USAGE_STATS_ON):
+        before = metrics_util.create_page_profile_message([], 0, 0)
+        agent_usage.record_interaction("http")
+        agent_usage.record("sessions")
+        after = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert not before.page_profile.HasField("agent_api_usage")
+    reported = after.page_profile.agent_api_usage
+    assert reported.http_interactions == 1
+    assert reported.mcp_interactions == 0
+    assert reported.sessions == 1
+    assert reported.instance_id
+
+
+def test_create_page_profile_message_reports_server_uptime() -> None:
+    """The page profile carries the server uptime passed in for the run."""
+    msg = metrics_util.create_page_profile_message([], 0, 0, server_uptime_seconds=42)
+
+    assert msg.page_profile.server_uptime_seconds == 42
+
+
+def test_create_page_profile_message_reports_cache_usage() -> None:
+    """``cache_usage`` carries the run's totals per cache type, in microseconds."""
+    ctx = create_mock_script_run_ctx()
+    stats = ctx.shared.stats.current_thread_stats().cache
+    stats.open_call(0.0)
+    stats.cache_data.calls = 3
+    stats.cache_data.hits = 2
+    stats.cache_data.misses = 1
+    stats.cache_data.stale_hits = 1
+    stats.cache_data.compute_time = 1.5
+    stats.cache_data.wait_time = 0.25
+    stats.cache_data.overhead_time = 0.001
+    stats.close_call(2.0, 1.751)
+    stats.async_overlap_time = 0.125
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    usage = msg.page_profile.cache_usage
+    assert not usage.HasField("cache_resource")
+    assert usage.cache_data.hits == 2
+    assert usage.cache_data.misses == 1
+    assert usage.cache_data.stale_hits == 1
+    assert usage.cache_data.compute_time == 1_500_000
+    assert usage.cache_data.wait_time == 250_000
+    assert usage.cache_data.overhead_time == 1_000
+    # The compute, wait and overhead times minus the async overlap.
+    assert usage.time == pytest.approx(1_626_000, abs=1)
+
+
+def test_create_page_profile_message_reports_query_usage() -> None:
+    """``query_usage`` carries the run's query totals across threads, with
+    times in microseconds.
+    """
+    ctx = create_mock_script_run_ctx()
+    totals = ctx.shared.stats.current_thread_stats().query
+    # Distinct values, so that copying one field into another fails.
+    totals.queries = 15
+    totals.time = 2.5
+    totals.time_in_cache = 1.0
+    totals.time_in_commands = 0.5
+
+    def worker() -> None:
+        ctx.shared.stats.current_thread_stats().query.queries = 2
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(5)
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    usage = msg.page_profile.query_usage
+    assert usage.queries == 17
+    assert usage.time == 2_500_000
+    assert usage.time_in_cache == 1_000_000
+    assert usage.time_in_commands == 500_000
+
+
+def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
+    """``cache_usage``, ``query_usage`` and ``server_uptime_seconds`` stay unset
+    without cached calls, queries or a known uptime.
+    """
+    ctx = create_mock_script_run_ctx()
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert not msg.page_profile.HasField("cache_usage")
+    assert not msg.page_profile.HasField("query_usage")
+    assert not msg.page_profile.HasField("server_uptime_seconds")
+
+
+def _record_parallel_fragment_run(
+    ctx: ScriptRunContext,
+    *,
+    command_time: float = 0.0,
+    compute_time: float = 0.0,
+    wait_time: float = 0.0,
+    async_overlap_time: float = 0.0,
+    query_time: float = 0.0,
+) -> ParallelFragmentRunStats:
+    """Record a finished parallel fragment run with one cached call of each type,
+    and two queries taking ``query_time`` between them: three quarters of it in
+    cache, and a quarter in commands.
+    """
+    with ctx.shared.parallel_fragments.recording_run() as run:
+        thread_stats = ctx.shared.stats.current_thread_stats()
+        thread_stats.command_time = command_time
+        stats = thread_stats.cache
+        stats.async_overlap_time = async_overlap_time
+        stats.cache_data.calls = 1
+        stats.cache_data.compute_time = compute_time
+        stats.cache_data.overhead_time = 0.001
+        stats.cache_resource.calls = 1
+        stats.cache_resource.wait_time = wait_time
+        stats.cache_resource.overhead_time = 0.001
+        query_stats = thread_stats.query
+        query_stats.queries = 2
+        query_stats.time = query_time
+        query_stats.time_in_cache = query_time * 0.75
+        query_stats.time_in_commands = query_time * 0.25
+    return run
+
+
+def test_create_page_profile_message_reports_parallel_fragments() -> None:
+    """Each parallel fragment run reports its own times, in microseconds."""
+    ctx = create_mock_script_run_ctx()
+    run_start = time.perf_counter()
+    first = _record_parallel_fragment_run(
+        ctx,
+        command_time=0.25,
+        compute_time=1.5,
+        async_overlap_time=0.125,
+        query_time=1.0,
+    )
+    second = _record_parallel_fragment_run(ctx, wait_time=0.5)
+    ctx.shared.parallel_fragments.add_wait_time(0.75)
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
+
+    usage = msg.page_profile.parallel_fragment_usage
+    assert usage.run_count == 2
+    assert usage.wait_time == 750_000
+    assert not usage.HasField("overflow")
+    first_entry, second_entry = usage.runs
+    assert first_entry.start_time == metrics_util.to_microseconds(
+        first.start - run_start
+    )
+    assert second_entry.start_time >= first_entry.start_time
+    assert first_entry.exec_time == metrics_util.to_microseconds(
+        first.end - first.start
+    )
+    # Both cache types are combined, and the async overlap is subtracted.
+    assert first_entry.command_time == 250_000
+    # Truncating to microseconds can round a time down by one.
+    assert first_entry.cache_time == pytest.approx(1_377_000, abs=1)
+    assert second_entry.cache_time == pytest.approx(502_000, abs=1)
+    assert usage.cache_usage.cache_data.compute_time == 1_500_000
+    assert usage.cache_usage.cache_resource.wait_time == 500_000
+    assert usage.cache_usage.time == pytest.approx(1_879_000, abs=1)
+    assert msg.page_profile.cache_usage.time == pytest.approx(1_879_000, abs=1)
+    # The run totals still include the fragments' queries.
+    assert (
+        first_entry.query_time,
+        first_entry.query_time_in_cache,
+        first_entry.query_time_in_commands,
+    ) == (1_000_000, 750_000, 250_000)
+    assert second_entry.query_time == 0
+    assert msg.page_profile.query_usage.queries == 4
+    assert msg.page_profile.query_usage.time == 1_000_000
+    assert second.end is not None
+
+
+def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() -> None:
+    """Runs past the limit are added together into ``overflow``."""
+    ctx = create_mock_script_run_ctx()
+    run_start = time.perf_counter()
+    for command_time in (0.25, 0.5, 1.0):
+        _record_parallel_fragment_run(
+            ctx,
+            command_time=command_time,
+            compute_time=command_time,
+            async_overlap_time=command_time / 2,
+            query_time=command_time,
+        )
+
+    with (
+        patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx),
+        patch.object(metrics_util, "_MAX_PARALLEL_FRAGMENT_RUNS", 1),
+    ):
+        msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
+
+    usage = msg.page_profile.parallel_fragment_usage
+    assert usage.run_count == 3
+    assert [entry.command_time for entry in usage.runs] == [250_000]
+    assert usage.overflow.command_time == 1_500_000
+    # Compute (0.5s and 1s) plus overhead, minus the overlap (0.25s and 0.5s).
+    assert usage.overflow.cache_time == pytest.approx(754_000, abs=1)
+    assert usage.overflow.query_time == 1_500_000
+    assert usage.overflow.query_time_in_cache == 1_125_000
+    assert usage.overflow.query_time_in_commands == 375_000
+    assert usage.overflow.start_time == 0
+    assert usage.cache_usage.cache_data.compute_time == 1_750_000
+
+
+def test_create_page_profile_message_reports_unfinished_parallel_fragment() -> None:
+    """A run still going when the profile is built counts up to then."""
+    ctx = create_mock_script_run_ctx()
+    run_start = time.perf_counter()
+    with (
+        ctx.shared.parallel_fragments.recording_run() as run,
+        patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx),
+    ):
+        msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
+        built = time.perf_counter()
+
+    (entry,) = msg.page_profile.parallel_fragment_usage.runs
+    assert 0 < entry.exec_time <= metrics_util.to_microseconds(built - run.start)
+    assert not entry.HasField("cpu_time")
+
+
+@pytest.mark.parametrize(
+    "run_start", [None, 0.0], ids=["without run_start", "without fragments"]
+)
+def test_create_page_profile_message_leaves_parallel_fragment_usage_unset(
+    run_start: float | None,
+) -> None:
+    """Unset when no parallel fragment ran, or without the run's start."""
+    ctx = create_mock_script_run_ctx()
+    if run_start is None:
+        _record_parallel_fragment_run(ctx)
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
+
+    assert not msg.page_profile.HasField("parallel_fragment_usage")
+
+
+def test_create_page_profile_message_sends_zero_uptime() -> None:
+    """An uptime of 0, the server's first second, is still sent."""
+    msg = metrics_util.create_page_profile_message([], 0, 0, server_uptime_seconds=0)
+
+    assert msg.page_profile.HasField("server_uptime_seconds")
+    assert msg.page_profile.server_uptime_seconds == 0
+
+
+_CPU_FIELDS: Final = (
+    "script_cpu_time",
+    "command_cpu_time",
+    "parallel_fragment_cpu_time",
+    "process_cpu_time",
+)
+
+
+def _fake_cpu_clock() -> MagicMock:
+    """A thread CPU clock that advances one second per reading."""
+    return MagicMock(side_effect=itertools.count())
+
+
+def _record_attached_thread_command_cpu_time(
+    ctx: ScriptRunContext, command_cpu_time: float | None
+) -> None:
+    """Record command CPU time on a thread outside the script thread and
+    parallel fragment runs, like one attached with ``add_script_run_ctx``.
+    """
+
+    def record() -> None:
+        ctx.shared.stats.current_thread_stats().command_cpu_time = command_cpu_time
+
+    thread = threading.Thread(target=record)
+    thread.start()
+    _join_threads([thread])
+
+
+def _create_profile_with_cpu_times(
+    ctx: ScriptRunContext, *, can_read_end_clocks: bool = True
+) -> PageProfile:
+    """Build a profile whose CPU clocks advanced by 2s on the script thread and
+    5s in the process.
+    """
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        return metrics_util.create_page_profile_message(
+            [],
+            0,
+            0,
+            run_start=time.perf_counter(),
+            cpu_start=metrics_util.CpuClocks(thread=1.0, process=2.0),
+            cpu_end=(
+                metrics_util.CpuClocks(thread=3.0, process=7.0)
+                if can_read_end_clocks
+                else None
+            ),
+        ).page_profile
+
+
+def test_create_page_profile_message_reports_cpu_times() -> None:
+    """Command CPU time adds up the script thread's and fragment runs' records,
+    leaving out attached threads, even one whose clock read failed. Each
+    fragment run reports its own CPU time.
+    """
+    ctx = create_mock_script_run_ctx()
+    ctx.shared.stats.current_thread_stats().command_cpu_time = 0.25
+    _record_attached_thread_command_cpu_time(ctx, 4.0)
+    _record_attached_thread_command_cpu_time(ctx, None)
+    with patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()):
+        with ctx.shared.parallel_fragments.recording_run():
+            ctx.shared.stats.current_thread_stats().command_cpu_time = 0.5
+        _record_parallel_fragment_run(ctx)
+
+    profile = _create_profile_with_cpu_times(ctx)
+
+    assert profile.script_cpu_time == 2_000_000
+    assert profile.command_cpu_time == 750_000
+    assert profile.parallel_fragment_cpu_time == 2_000_000
+    assert profile.process_cpu_time == 5_000_000
+    assert [run.cpu_time for run in profile.parallel_fragment_usage.runs] == [
+        1_000_000,
+        1_000_000,
+    ]
+
+
+def test_create_page_profile_message_sends_zero_cpu_times() -> None:
+    """A run without commands or parallel fragments still sends 0."""
+    profile = _create_profile_with_cpu_times(create_mock_script_run_ctx())
+
+    assert profile.HasField("command_cpu_time")
+    assert profile.command_cpu_time == 0
+    assert profile.HasField("parallel_fragment_cpu_time")
+    assert profile.parallel_fragment_cpu_time == 0
+
+
+def test_create_page_profile_message_leaves_cpu_times_unset_without_start() -> None:
+    """Without the CPU clocks from the run's start, no CPU field is set."""
+    profile = metrics_util.create_page_profile_message([], 0, 0).page_profile
+
+    for field in _CPU_FIELDS:
+        assert not profile.HasField(field)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["end clocks", "script command", "fragment run"],
+)
+def test_create_page_profile_message_leaves_cpu_times_unset_when_one_is_missing(
+    missing: str,
+) -> None:
+    """The CPU fields are set together, so one missing CPU time leaves them all
+    unset.
+    """
+    ctx = create_mock_script_run_ctx()
+    if missing == "script command":
+        ctx.shared.stats.current_thread_stats().command_cpu_time = None
+    if missing == "fragment run":
+        with patch.object(run_stats, "_thread_cpu_clock", None):
+            _record_parallel_fragment_run(ctx)
+
+    profile = _create_profile_with_cpu_times(
+        ctx, can_read_end_clocks=missing != "end clocks"
+    )
+
+    for field in _CPU_FIELDS:
+        assert not profile.HasField(field)
+
+
+def test_create_page_profile_message_adds_overflow_cpu_times() -> None:
+    """Runs past the limit add their CPU times into ``overflow``, which is
+    unset when any of them has none.
+    """
+    ctx = create_mock_script_run_ctx()
+    with patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()):
+        for _ in range(3):
+            _record_parallel_fragment_run(ctx)
+
+    with patch.object(metrics_util, "_MAX_PARALLEL_FRAGMENT_RUNS", 1):
+        profile = _create_profile_with_cpu_times(ctx)
+        with patch.object(run_stats, "_thread_cpu_clock", None):
+            _record_parallel_fragment_run(ctx)
+        profile_with_missing = _create_profile_with_cpu_times(ctx)
+
+    usage = profile.parallel_fragment_usage
+    assert [run.cpu_time for run in usage.runs] == [1_000_000]
+    assert usage.overflow.cpu_time == 2_000_000
+    assert profile.parallel_fragment_cpu_time == 3_000_000
+    usage_with_missing = profile_with_missing.parallel_fragment_usage
+    assert usage_with_missing.run_count == 4
+    assert not usage_with_missing.overflow.HasField("cpu_time")
+
+
+def test_gather_metrics_records_command_cpu_time(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """Each listed command adds the CPU time between its start and end to its
+    thread's stats, and a nested command adds nothing on top of the outer one.
+    """
+
+    @metrics_util.gather_metrics("inner")
+    def inner() -> None:
+        pass
+
+    @metrics_util.gather_metrics("outer")
+    def outer() -> None:
+        inner()
+
+    with patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()):
+        outer()
+        outer()
+
+    assert _command_names(tracking_ctx) == ["outer", "outer"]
+    assert tracking_ctx.shared.stats.current_thread_stats().command_cpu_time == 2.0
+
+
+def test_gather_metrics_records_command_cpu_time_on_rerun(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """A command stopped by a rerun still records its CPU time, like its time."""
+
+    @metrics_util.gather_metrics("raises_rerun")
+    def raises_rerun() -> None:
+        raise RerunException(None)
+
+    with (
+        patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()),
+        pytest.raises(RerunException),
+    ):
+        raises_rerun()
+
+    assert tracking_ctx.shared.stats.current_thread_stats().command_cpu_time == 1.0
+
+
+def test_gather_metrics_skips_command_cpu_time_on_other_exceptions(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """A command that raises records neither its time nor its CPU time."""
+
+    @metrics_util.gather_metrics("raises")
+    def raises() -> None:
+        raise ValueError("boom")
+
+    with (
+        patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()),
+        pytest.raises(ValueError, match="boom"),
+    ):
+        raises()
+
+    assert tracking_ctx.shared.tracked_commands[0].time == 0
+    assert tracking_ctx.shared.stats.current_thread_stats().command_cpu_time == 0.0
+
+
+def test_gather_metrics_skips_command_cpu_time_beyond_per_command_limit(
+    tracking_ctx: ScriptRunContext,
+) -> None:
+    """Calls left out of the listed commands don't read the CPU clock, so
+    command CPU time covers the same calls as the command times.
+    """
+
+    @metrics_util.gather_metrics("repeated")
+    def repeated() -> None:
+        pass
+
+    clock = _fake_cpu_clock()
+    with (
+        patch.object(metrics_util, "_MAX_TRACKED_PER_COMMAND", 2),
+        patch.object(run_stats, "_thread_cpu_clock", clock),
+    ):
+        for _ in range(5):
+            repeated()
+
+    assert _command_names(tracking_ctx) == ["repeated", "repeated"]
+    assert clock.call_count == 4
+    assert tracking_ctx.shared.stats.current_thread_stats().command_cpu_time == 2.0
+
+
+@pytest.mark.parametrize(
+    "clock_readings",
+    [
+        pytest.param([RuntimeError("clock"), 1.0], id="at start"),
+        pytest.param([0.0, RuntimeError("clock")], id="at end"),
+    ],
+)
+def test_gather_metrics_cpu_clock_failure_doesnt_reach_the_command(
+    tracking_ctx: ScriptRunContext, clock_readings: list[Any]
+) -> None:
+    """A failed CPU clock read leaves the command's result and time unchanged,
+    and marks the thread's command CPU time as missing.
+    """
+
+    @metrics_util.gather_metrics("command")
+    def command() -> str:
+        return "result"
+
+    with patch.object(
+        run_stats, "_thread_cpu_clock", MagicMock(side_effect=clock_readings)
+    ):
+        assert command() == "result"
+
+    stats = tracking_ctx.shared.stats.current_thread_stats()
+    assert stats.command_time > 0
+    assert stats.command_cpu_time is None
+
+
+def test_read_cpu_clocks_gives_none_if_either_clock_fails() -> None:
+    """A missing or failing thread or process clock gives None."""
+    with (
+        patch.object(run_stats, "_thread_cpu_clock", MagicMock(return_value=1.5)),
+        patch.object(metrics_util.time, "process_time", return_value=2.5),
+    ):
+        assert metrics_util.read_cpu_clocks() == metrics_util.CpuClocks(1.5, 2.5)
+    with patch.object(
+        run_stats, "_thread_cpu_clock", MagicMock(side_effect=RuntimeError)
+    ):
+        assert metrics_util.read_cpu_clocks() is None
+    with patch.object(
+        metrics_util.time, "process_time", side_effect=RuntimeError("clock")
+    ):
+        assert metrics_util.read_cpu_clocks() is None
+    with patch.object(run_stats, "_thread_cpu_clock", None):
+        assert metrics_util.read_cpu_clocks() is None
 
 
 def _make_skill_dir(base: Path, harness_dir: str, skill_name: str) -> Path:
@@ -1331,3 +2287,130 @@ def test_create_page_profile_message_sets_installed_agents(
     ):
         msg = metrics_util.create_page_profile_message([], 0, 0)
     assert list(msg.page_profile.installed_agents) == detected
+
+
+def _arrow_payloads(deltas: list[Any]) -> list[bytes]:
+    """Return the Arrow payloads of the dataframe, table and Vega-Lite chart
+    elements in ``deltas``, as sent to the browser.
+    """
+    payloads: list[bytes] = []
+    for delta in deltas:
+        element = delta.new_element
+        element_type = element.WhichOneof("type")
+        if element_type in {"dataframe", "table"}:
+            payloads.append(getattr(element, element_type).arrow_data.data)
+        elif element_type == "vega_lite_chart":
+            chart = element.vega_lite_chart
+            payloads.extend(dataset.data.data for dataset in chart.datasets)
+            if chart.data.data:
+                payloads.append(chart.data.data)
+    return payloads
+
+
+def _arrow_rows(payload: bytes) -> int:
+    return pa.ipc.open_stream(payload).read_all().num_rows
+
+
+class PageProfileArrowBytesTest(DeltaGeneratorTestCase):
+    """``arrow_bytes`` reports the Arrow payloads that the run's elements sent."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.reset()
+        ctx.gather_usage_stats = True
+
+    def _arrow_bytes(self) -> int:
+        return metrics_util.create_page_profile_message(
+            [], 0, 0
+        ).page_profile.arrow_bytes
+
+    def test_reports_arrow_bytes_across_elements(self) -> None:
+        """Dataframes, data editors, tables and charts all count, each payload
+        once.
+        """
+        st.dataframe(pd.DataFrame({"a": range(10)}))
+        st.data_editor(pd.DataFrame({"a": range(20), "b": range(20)}))
+        st.table(pd.DataFrame({"a": range(3)}))
+        st.line_chart(pd.DataFrame({"a": range(500), "b": range(500)}))
+
+        payloads = _arrow_payloads(self.get_all_deltas_from_queue())
+        assert len(payloads) == 4
+        assert self._arrow_bytes() == sum(len(payload) for payload in payloads)
+
+    def test_a_new_run_counts_only_its_own_payloads(self) -> None:
+        """Resetting the context for a new run drops the previous run's bytes."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        st.dataframe(pd.DataFrame({"a": range(100)}))
+        ctx.reset()
+        st.dataframe(pd.DataFrame({"a": range(3)}))
+
+        payloads = _arrow_payloads(self.get_all_deltas_from_queue())
+        assert self._arrow_bytes() == len(payloads[-1])
+
+    def test_reports_zero_for_a_run_without_data(self) -> None:
+        """A run without Arrow payloads still sends ``arrow_bytes`` as 0."""
+        st.markdown("No data here")
+
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+        assert msg.page_profile.HasField("arrow_bytes")
+        assert msg.page_profile.arrow_bytes == 0
+
+    def test_counts_nothing_while_usage_stats_are_off(self) -> None:
+        """No thread records Arrow bytes while usage stats are off."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.gather_usage_stats = False
+
+        st.dataframe(pd.DataFrame({"a": range(10)}))
+
+        stats = ctx.shared.stats.all_thread_stats()
+        assert all(thread.arrow_bytes == 0 for thread in stats)
+
+    def test_counts_payloads_from_attached_threads_toward_the_run(self) -> None:
+        """A thread attached with ``add_script_run_ctx`` records into its own
+        stats, which count toward the run's totals.
+        """
+        df = pd.DataFrame({"a": range(50)})
+        thread = threading.Thread(target=lambda: st.dataframe(df))
+        add_script_run_ctx(thread)
+        thread.start()
+        thread.join()
+
+        (payload,) = _arrow_payloads(self.get_all_deltas_from_queue())
+        assert self._arrow_bytes() == len(payload)
+
+    def test_ignores_payloads_serialized_outside_a_script_run(self) -> None:
+        """Payloads serialized on a thread without a ``ScriptRunContext``, such
+        as lazily loaded dataframe chunks, don't count toward any run.
+        """
+        df = pd.DataFrame({"a": range(10)})
+        thread = threading.Thread(
+            target=lambda: dataframe_util.convert_pandas_df_to_arrow_bytes(df)
+        )
+        with patch(
+            "streamlit.runtime.scriptrunner_utils.script_run_context._LOGGER"
+        ) as logger_mock:
+            thread.start()
+            thread.join()
+
+        assert self._arrow_bytes() == 0
+        # The missing context is expected, not a recording failure.
+        logger_mock.debug.assert_not_called()
+
+    def test_recording_failures_dont_reach_the_element(self) -> None:
+        """If recording raises, the element is still sent with its data."""
+        df = pd.DataFrame({"a": range(10)})
+        with patch(
+            "streamlit.runtime.scriptrunner_utils.run_stats.RunStats."
+            "current_thread_stats",
+            side_effect=RuntimeError("boom"),
+        ):
+            st.dataframe(df)
+
+        (payload,) = _arrow_payloads(self.get_all_deltas_from_queue())
+        assert _arrow_rows(payload) == 10
+        assert self._arrow_bytes() == 0

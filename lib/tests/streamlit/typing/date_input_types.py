@@ -14,9 +14,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from typing_extensions import assert_type
+from typing import TYPE_CHECKING, assert_type
 
 # Perform some "type checking testing"; mypy should flag any assignments that are
 # incorrect.
@@ -140,6 +138,14 @@ if TYPE_CHECKING:
         ),
         date,
     )
+    assert_type(date_input("foo", date(2024, 1, 1), on_change=None), date)
+    assert_type(date_input("foo", date(2024, 1, 1), on_change="rerun"), date)
+    assert_type(date_input("foo", date(2024, 1, 1), on_change="ignore"), date)
+    assert_type(date_input("foo", value=None, on_change="ignore"), date | None)
+    assert_type(
+        date_input("foo", (date(2024, 1, 1), date(2024, 1, 31)), on_change="ignore"),
+        DateWidgetRangeReturn,
+    )
 
     # Test with key
     assert_type(date_input("foo", date(2024, 1, 1), key="unique_key"), date)
@@ -181,3 +187,51 @@ if TYPE_CHECKING:
         DateWidgetRangeReturn,
     )
     assert_type(date_input("foo", date(2024, 1, 1), key="my_key", bind=None), date)
+
+    # Test required parameter (keyword-only). Return types do not narrow.
+    assert_type(date_input("foo", required=True), date)
+    assert_type(date_input("foo", required=False), date)
+    assert_type(date_input("foo", value=None, required=True), date | None)
+    assert_type(
+        date_input("foo", (date(2024, 1, 1), date(2024, 1, 31)), required=True),
+        DateWidgetRangeReturn,
+    )
+
+    assert_type(
+        date_input(
+            "foo",
+            date(2024, 1, 1),
+            key="required_date",
+            help="Pick a date",
+            on_change=on_change_callback,
+            disabled=False,
+            required=True,
+            label_visibility="visible",
+            width=240,
+            persist_state="page",
+        ),
+        date,
+    )
+
+    # Explicit values stay typed date; value=None opts into date | None.
+    assert_type(
+        date_input("foo", date(2024, 1, 1), disabled_dates=["saturday", "sunday"]),
+        date,
+    )
+    assert_type(
+        date_input("foo", date(2024, 1, 1), enabled_dates=[date(2024, 1, 1)]),
+        date,
+    )
+    assert_type(
+        date_input("foo", value="today", enabled_dates=["monday"]),
+        date,
+    )
+    assert_type(
+        date_input("foo", enabled_dates=["monday", "tuesday", "wednesday"]),
+        date,
+    )
+    empty_dates: list[date] = []
+    assert_type(
+        date_input("foo", value=None, enabled_dates=empty_dates),
+        date | None,
+    )

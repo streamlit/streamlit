@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-TOTAL_BUTTONS = 40
+TOTAL_BUTTONS = 51
 
 WRAP_LABEL = "Regenerate the complete quarterly report now"
 
@@ -189,13 +189,13 @@ def test_colored_text_hover(app: Page):
     expect(primary_text).to_have_class("stMarkdownColoredText")
     expect(primary_text).to_have_css(
         "color",
-        "rgb(0, 84, 163)",  # blueTextColor
+        "rgb(36, 79, 180)",  # blueTextColor
     )
     primary_button_container.locator("button").hover()
     # For primary buttons, the colored text should stay blue on hover (no color inheritance)
     expect(primary_text).to_have_css(
         "color",
-        "rgb(0, 84, 163)",  # blueTextColor
+        "rgb(36, 79, 180)",  # blueTextColor
     )
 
     # Check hover behavior for colored text in secondary button
@@ -206,13 +206,13 @@ def test_colored_text_hover(app: Page):
     expect(secondary_text).to_have_class("stMarkdownColoredText")
     expect(secondary_text).to_have_css(
         "color",
-        "rgb(0, 84, 163)",  # blueTextColor
+        "rgb(36, 79, 180)",  # blueTextColor
     )
     secondary_button_container.locator("button").hover()
     # For secondary buttons, the colored text should stay blue on hover (no color inheritance)
     expect(secondary_text).to_have_css(
         "color",
-        "rgb(0, 84, 163)",  # blueTextColor
+        "rgb(36, 79, 180)",  # blueTextColor
     )
 
     # Check hover behavior for colored text in tertiary button
@@ -223,13 +223,13 @@ def test_colored_text_hover(app: Page):
     expect(tertiary_text).to_have_class("stMarkdownColoredText")
     expect(tertiary_text).to_have_css(
         "color",
-        "rgb(0, 84, 163)",  # blueTextColor
+        "rgb(36, 79, 180)",  # blueTextColor
     )
     tertiary_button_container.locator("button").hover()
     # For tertiary buttons, the colored text should be red on hover to match the rest of the text
     expect(tertiary_text).to_have_css(
         "color",
-        "rgb(255, 75, 75)",
+        "rgb(197, 57, 72)",
     )
 
 
@@ -238,6 +238,9 @@ def test_button_hover(themed_app: Page, assert_snapshot: ImageCompareFunction):
     help_button = get_element_by_key(help_button_container, "help_button_key")
     # Prime the interaction modality to 'pointer' before hovering.
     reset_hovering(themed_app)
+    # Tooltip must not already be attached before hover. The exact 500ms
+    # delay is covered by BaseButtonTooltip unit tests.
+    expect(themed_app.get_by_test_id("stTooltipContent")).not_to_be_attached()
     help_button.hover()
     expect(themed_app.get_by_text("help text")).to_be_visible()
     assert_snapshot(help_button_container, name="st_button-help_button")
@@ -394,6 +397,34 @@ def test_wrap_auto_no_wrap_for_direct_column_children(app: Page):
     expect(auto_direct.get_by_title(WRAP_LABEL, exact=True)).to_be_visible()
 
 
+def test_hidden_tab_label_gets_title_when_shown(app: Page):
+    """A clipped no-wrap button in an unselected tab gets a title once shown."""
+    tabs = get_element_by_key(app, "wrap_false_hidden_tab")
+    button = get_element_by_key(app, "wrap_false_hidden_tab_button")
+
+    expect(button.get_by_title(WRAP_LABEL, exact=True)).to_have_count(0)
+    tabs.get_by_role("tab", name="Hidden label").click()
+    expect(button.get_by_title(WRAP_LABEL, exact=True)).to_be_visible()
+
+
+def test_short_label_has_no_native_title(app: Page):
+    """A label that fits does not get a native title, including when no-wrap is
+    the resolved default inside a horizontal container.
+    """
+    short_horizontal = get_element_by_key(app, "wrap_auto_short_button")
+    short_explicit = get_element_by_key(app, "wrap_false_short_button")
+
+    # Wait for a clipped label's title first, so a missing short-label title is
+    # not a pass that landed before the tooltip effect ran.
+    expect(
+        get_element_by_key(app, "wrap_auto_button").get_by_title(WRAP_LABEL, exact=True)
+    ).to_be_visible()
+    expect(short_horizontal.get_by_role("button", name="Short label")).to_be_visible()
+    expect(short_horizontal.get_by_title("Short label", exact=True)).to_have_count(0)
+    expect(short_explicit.get_by_role("button", name="Short label")).to_be_visible()
+    expect(short_explicit.get_by_title("Short label", exact=True)).to_have_count(0)
+
+
 def test_wrap_false_help_takes_precedence_over_title(app: Page):
     """When help is set, no native title is added (the help tooltip takes over)."""
     container = get_element_by_key(app, "wrap_help_button")
@@ -413,3 +444,45 @@ def test_wrap_false_keeps_icon_and_shortcut_visible(app: Page):
     expect(container.locator("kbd")).to_be_visible()
     # The full label is still exposed via the native title.
     expect(container.get_by_title(WRAP_LABEL, exact=True)).to_be_visible()
+
+
+def test_button_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "button_sizes")
+    expect(size_row.get_by_test_id("stButton")).to_have_count(4)
+    assert_snapshot(size_row, name="st_button-sizes")
+
+
+def test_compact_button_container_matches_button_height(app: Page):
+    """Compact buttons must not add wrapper height that misaligns horizontal rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        container = get_element_by_key(app, key)
+        container_box = container.bounding_box()
+        button_box = container.get_by_role("button").bounding_box()
+        assert container_box is not None
+        assert button_box is not None
+        assert container_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_button_grows_to_fit_wrapped_label(app: Page):
+    """A compact button's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_role("button")
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_role("button")
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
+    )

@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
-import { memo, MouseEvent, ReactElement, useCallback, useRef } from "react"
+import {
+  memo,
+  type MouseEvent,
+  type ReactElement,
+  useCallback,
+  useRef,
+} from "react"
 
-import { LinkButton as LinkButtonProto } from "@streamlit/protobuf"
+import type { LinkButton as LinkButtonProto } from "@streamlit/protobuf"
 
 import { Box } from "~lib/components/shared/Base/styled-components"
 import {
@@ -24,12 +30,13 @@ import {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
+import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { mapProtoIconPosition } from "~lib/components/shared/BaseButton/iconPosition"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import { BLOCKED_LINK_URI, isDangerousLinkUri } from "~lib/util/UriUtil"
-import { WidgetStateManager } from "~lib/WidgetStateManager"
+import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import BaseLinkButton from "./BaseLinkButton"
 
@@ -48,6 +55,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
   // When wrap resolves to no-wrap, reveal the full label on hover via a native
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
+  const controlSize = mapProtoButtonSize(element.size)
   const addTitleTooltip = !wrap && !element.help
 
   let kind = BaseButtonKind.SECONDARY
@@ -107,6 +115,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
           ref={anchorRef}
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           disabled={element.disabled}
           onClick={handleClick}
           href={href}

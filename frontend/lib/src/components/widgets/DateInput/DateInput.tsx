@@ -16,39 +16,46 @@
 
 import {
   memo,
-  ReactElement,
+  type ReactElement,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react"
 
-import { CalendarDate, getLocalTimeZone, today } from "@internationalized/date"
+import type { CalendarDate, DateValue } from "@internationalized/date"
 
-import { DateInput as DateInputProto } from "@streamlit/protobuf"
+import type { DateInput as DateInputProto } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
+import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredField"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
 import {
   useBasicWidgetState,
-  ValueWithSource,
+  type ValueWithSource,
 } from "~lib/hooks/useBasicWidgetState"
 import { isInForm, labelVisibilityProtoValueToEnum } from "~lib/util/utils"
-import { WidgetStateManager } from "~lib/WidgetStateManager"
+import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
   calendarDateToIso,
   createDateErrorMessage,
-  DateValidationErrorType,
+  createIsDateUnavailable,
+  datesEqual,
+  type DateValidationErrorType,
   formatCalendarDate,
+  getFocusedDateFallback,
   getInitialFocusedDate,
   getMaxDate as getMaxCalendarDate,
   getMinDate,
   isOlderThanTwoYears,
   isoToCalendarDate,
+  isRequiredEmptyDateValue,
   normalizeRangeOrder,
   validateDate,
 } from "./dateInputUtils"
@@ -62,6 +69,11 @@ export interface Props {
   fragmentId?: string
 }
 
+/** True when two ISO date arrays have the same length and the same values in order. */
+function isoArraysEqual(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((iso, i) => iso === b[i])
+}
+
 function DateInput({
   disabled,
   element,
@@ -70,18 +82,28 @@ function DateInput({
 }: Props): ReactElement {
   const isInSidebar = useContext(IsSidebarContext)
   const [error, setError] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [hasRequiredError, setHasRequiredError] = useState(false)
   // Incremented on form clear to signal child components to reset local
   // display state (which may have diverged from widget state due to buffering).
   const [formResetKey, setFormResetKey] = useState(0)
+  const formSubmitValidatorRef = useRef<() => boolean>(() => true)
+  const lastWrittenIsoRef = useRef<string[] | undefined>(undefined)
+  const pendingIsoRef = useRef<string[]>([])
 
   const resetError = useCallback(() => {
     setError(null)
   }, [])
 
   const handleFormCleared = useCallback(() => {
+    const defaultIso = element.default
+    lastWrittenIsoRef.current = defaultIso
+    pendingIsoRef.current = defaultIso
+    setDirty(false)
+    setHasRequiredError(false)
     resetError()
     setFormResetKey(k => k + 1)
-  }, [resetError])
+  }, [element.default, resetError])
 
   /**
    * An array with start and end date specified by the user via the UI. If the user
@@ -89,14 +111,36 @@ function DateInput({
    *
    * Canonical state is the ISO 8601 wire format directly (`string[]`).
    */
-  const queryParamBinding = element.queryParamKey
+  const queryParamBinding = !isNullOrEmptyString(element.queryParamKey)
     ? {
         paramKey: element.queryParamKey,
         valueType: "string_array_value" as const,
+        // Query-param emptiness follows the default, not requiredness.
         clearable: element.default.length === 0,
         urlFormat: element.isRange ? ("repeated" as const) : undefined,
       }
     : undefined
+
+  const { locale } = useContext(LibConfigContext)
+
+  const minDateCalendar = useMemo(() => getMinDate(element), [element])
+  const maxDateCalendar = useMemo(() => getMaxCalendarDate(element), [element])
+  const isDateUnavailable = useMemo(
+    () => createIsDateUnavailable(element),
+    [element]
+  )
+
+  const persistWidgetState = useCallback(
+    (
+      el: DateInputProto,
+      mgr: WidgetStateManager,
+      vws: ValueWithSource<string[]>,
+      fragId: string | undefined
+    ) => {
+      updateWidgetMgrState(el, mgr, vws, fragId, isDateUnavailable)
+    },
+    [isDateUnavailable]
+  )
 
   const [value, setValueWithSource] = useBasicWidgetState<
     string[],
@@ -105,7 +149,7 @@ function DateInput({
     getStateFromWidgetMgr,
     getDefaultStateFromProto,
     getCurrStateFromProto,
-    updateWidgetMgrState,
+    updateWidgetMgrState: persistWidgetState,
     element,
     widgetMgr,
     fragmentId,
@@ -114,16 +158,16 @@ function DateInput({
     onFormCleared: handleFormCleared,
   })
 
-  const { locale } = useContext(LibConfigContext)
-
-  const minDateCalendar = useMemo(() => getMinDate(element), [element])
-  const maxDateCalendar = useMemo(() => getMaxCalendarDate(element), [element])
+  if (lastWrittenIsoRef.current === undefined) {
+    lastWrittenIsoRef.current = value
+    pendingIsoRef.current = value
+  }
 
   // Lifted here so both SingleDateInput and RangeDateInput share the same
   // visible-month. Seeded with a concrete date so it stays controlled for
   // the component's entire lifetime (see getInitialFocusedDate).
   const [focusedValue, setFocusedValue] = useState<CalendarDate>(() =>
-    getInitialFocusedDate(value, minDateCalendar)
+    getInitialFocusedDate(value, minDateCalendar, maxDateCalendar)
   )
 
   const enableQuickSelect = useMemo(() => {
@@ -134,7 +178,12 @@ function DateInput({
     return isOlderThanTwoYears(minDateCalendar)
   }, [element.isRange, minDateCalendar])
 
-  const clearable = element.default.length === 0 && !disabled
+  // Hide the clear X when required. Keyboard emptying still notifies the
+  // parent when the default is empty (`allowEmptyCommit`); non-empty defaults
+  // revert locally.
+  const defaultEmpty = element.default.length === 0
+  const allowEmptyCommit = defaultEmpty && !disabled
+  const clearable = allowEmptyCommit && !element.required
 
   const minDateString = useMemo(
     () => formatCalendarDate(minDateCalendar, element.format),
@@ -160,31 +209,124 @@ function DateInput({
     [element.isRange, minDateString, maxDateString]
   )
 
-  // Single mode's change handler (fed by SingleDateInput's CalendarDate).
-  const handleSingleChange = useCallback(
-    (date: CalendarDate | null): void => {
-      resetError()
+  const inForm = isInForm({ formId: element.formId })
 
-      if (!date) {
-        setValueWithSource({ value: [], fromUser: true })
-        return
+  /**
+   * Writes a value after required-then-range checks. Returns false without
+   * writing when either check fails. `skipRequired` stages an empty in-form
+   * value so submit-time validators can still paint the required error.
+   */
+  const commitIsoValue = useCallback(
+    ({
+      isoValues,
+      fromUser,
+      skipRequired = false,
+    }: {
+      isoValues: string[]
+      fromUser: boolean
+      skipRequired?: boolean
+    }): boolean => {
+      const isEmpty = isRequiredEmptyDateValue(isoValues, element.isRange)
+      if (element.required && isEmpty && !skipRequired) {
+        setHasRequiredError(true)
+        setDirty(true)
+        setError(null)
+        return false
       }
 
-      const errorType = validateDate(date, minDateCalendar, maxDateCalendar)
+      // Incomplete required ranges stage as [] so form pending matches empty.
+      const toWrite =
+        element.isRange && isEmpty && element.required ? [] : isoValues
+
+      let errorType: DateValidationErrorType = null
+      for (const iso of toWrite) {
+        const calendarDate = isoToCalendarDate(iso)
+        // Unreachable for values produced by calendarDateToIso. Refuse the
+        // write rather than send an unparsable string or fail submit with a
+        // user-facing error that cannot be acted on.
+        if (!calendarDate) {
+          return false
+        }
+        const err = validateDate(
+          calendarDate,
+          minDateCalendar,
+          maxDateCalendar,
+          isDateUnavailable
+        )
+        if (err) {
+          errorType = err
+        }
+      }
       if (errorType) {
         setError(buildErrorMessage(errorType))
-        return
+        return false
       }
-      setValueWithSource({ value: [calendarDateToIso(date)], fromUser: true })
+
+      const written = element.isRange ? normalizeRangeOrder(toWrite) : toWrite
+      // Staging [] for an incomplete required range must not snap the visible
+      // start date. Keep dirty so children skip parent→display sync.
+      const keepIncompleteDisplay =
+        skipRequired &&
+        element.required &&
+        element.isRange &&
+        isoValues.length > 0 &&
+        isoValues.length !== 2
+
+      setHasRequiredError(false)
+      setError(null)
+      // Re-picking or retyping the committed value must not rerun. Compare
+      // `toWrite` before normalization, so a reversed range (end before
+      // start) still commits once and the rerun repaints it in order. Also
+      // compare the rendered value: a close-effect commit that has not
+      // rendered yet must be repeated by the blur, whose sync render writes
+      // WidgetStateManager before a click in the same gesture can rerun.
+      const hasChanged =
+        lastWrittenIsoRef.current === undefined ||
+        !isoArraysEqual(toWrite, lastWrittenIsoRef.current) ||
+        !isoArraysEqual(toWrite, value)
+      lastWrittenIsoRef.current = written
+      pendingIsoRef.current = keepIncompleteDisplay ? isoValues : written
+      if (hasChanged) {
+        setValueWithSource({ value: written, fromUser })
+        // Inside a form, write synchronously so submit in the same event
+        // sees the staged value. Form widget writes do not schedule a rerun.
+        if (inForm) {
+          persistWidgetState(
+            element,
+            widgetMgr,
+            { value: written, fromUser },
+            fragmentId
+          )
+        }
+      }
+      setDirty(keepIncompleteDisplay)
+      return true
     },
     [
       buildErrorMessage,
+      element,
+      fragmentId,
+      inForm,
+      isDateUnavailable,
       maxDateCalendar,
       minDateCalendar,
-      resetError,
-      setError,
+      persistWidgetState,
       setValueWithSource,
+      value,
+      widgetMgr,
     ]
+  )
+
+  // Single mode's change handler (fed by SingleDateInput's CalendarDate).
+  const handleSingleChange = useCallback(
+    (date: CalendarDate | null): void => {
+      commitIsoValue({
+        isoValues: date ? [calendarDateToIso(date)] : [],
+        fromUser: true,
+        skipRequired: inForm,
+      })
+    },
+    [commitIsoValue, inForm]
   )
 
   // Real-time validation during segment editing — shows error tooltip
@@ -193,99 +335,141 @@ function DateInput({
     (date: CalendarDate | null): void => {
       resetError()
       if (!date) return
-      const errorType = validateDate(date, minDateCalendar, maxDateCalendar)
+      const errorType = validateDate(
+        date,
+        minDateCalendar,
+        maxDateCalendar,
+        isDateUnavailable
+      )
       if (errorType) {
         setError(buildErrorMessage(errorType))
       }
     },
-    [buildErrorMessage, maxDateCalendar, minDateCalendar, resetError, setError]
+    [
+      buildErrorMessage,
+      isDateUnavailable,
+      maxDateCalendar,
+      minDateCalendar,
+      resetError,
+    ]
   )
 
   // Range mode's change handler — validates each date independently.
   const handleRangeChange = useCallback(
     (dates: CalendarDate[]): void => {
-      resetError()
-
-      if (dates.length === 0) {
-        setValueWithSource({ value: [], fromUser: true })
-        return
-      }
-
-      let errorType: DateValidationErrorType = null
-      const newIsoDates: string[] = []
-      dates.forEach(d => {
-        const err = validateDate(d, minDateCalendar, maxDateCalendar)
-        if (err) errorType = err
-        newIsoDates.push(calendarDateToIso(d))
-      })
-
-      if (errorType) {
-        setError(buildErrorMessage(errorType))
-        return
-      }
-      setValueWithSource({
-        value: normalizeRangeOrder(newIsoDates),
+      commitIsoValue({
+        isoValues: dates.map(calendarDateToIso),
         fromUser: true,
+        skipRequired: inForm,
       })
     },
-    [
-      buildErrorMessage,
-      maxDateCalendar,
-      minDateCalendar,
-      resetError,
-      setError,
-      setValueWithSource,
-    ]
+    [commitIsoValue, inForm]
   )
+
+  const handleEdit = useCallback((isoValues: string[]): void => {
+    pendingIsoRef.current = isoValues
+    setDirty(true)
+    setHasRequiredError(false)
+  }, [])
 
   // Revert to last committed value on close when segments still show
   // placeholders (partially typed, or fully cleared on a non-clearable widget).
-  // The display revert is handled by SingleDateInput/RangeDateInput locally;
-  // here we only clear the validation error. No setValueWithSource needed
-  // because the committed value never changed (edits were buffered locally).
+  // The display revert is handled by SingleDateInput/RangeDateInput locally.
+  // Drop the buffered pending edit so form submit does not commit empty or
+  // block on a required field that is already showing the restored date.
   const handleClose = useCallback(
-    (shouldClearError?: boolean): void => {
+    (shouldClearError: boolean): void => {
       if (!shouldClearError) {
         return
       }
+      pendingIsoRef.current = lastWrittenIsoRef.current ?? []
+      setDirty(false)
+      setHasRequiredError(false)
       resetError()
     },
     [resetError]
   )
 
-  // Synchronous WidgetStateManager write for form-submit races: clicking a
-  // form's Submit button causes blur before effects fire. The child's blur
-  // handler calls onChange (async state update) + formCommit (sync WM write).
-  const inForm = isInForm({ formId: element.formId })
-  const handleFormCommit = useCallback(
-    (date: CalendarDate | null): void => {
-      if (!inForm) return
-      const isoValue = date ? [calendarDateToIso(date)] : []
-      updateWidgetMgrState(
-        element,
-        widgetMgr,
-        { value: isoValue, fromUser: true },
-        fragmentId
-      )
-    },
-    [inForm, element, widgetMgr, fragmentId]
-  )
+  // Incoming setValue (session_state / script) is authoritative even when
+  // the ISO value equals the last user write: a blocked empty attempt
+  // leaves dirty display that must yield to the script.
+  const incomingSetValue = element.setValue
+  const protoValue = element.value
+  useEffect(() => {
+    if (incomingSetValue) {
+      lastWrittenIsoRef.current = protoValue
+      pendingIsoRef.current = protoValue
+      setDirty(false)
+      setHasRequiredError(false)
+      return
+    }
+    const lastWritten = lastWrittenIsoRef.current
+    if (lastWritten !== undefined && !isoArraysEqual(value, lastWritten)) {
+      lastWrittenIsoRef.current = value
+      pendingIsoRef.current = value
+      setDirty(false)
+      setHasRequiredError(false)
+    }
+  }, [incomingSetValue, protoValue, value])
 
-  const handleRangeFormCommit = useCallback(
-    (dates: CalendarDate[]): void => {
-      if (!inForm) return
-      updateWidgetMgrState(
-        element,
-        widgetMgr,
-        {
-          value: normalizeRangeOrder(dates.map(calendarDateToIso)),
-          fromUser: true,
-        },
-        fragmentId
-      )
-    },
-    [inForm, element, widgetMgr, fragmentId]
+  const requiredError = requiredFieldError(
+    element.required,
+    hasRequiredError,
+    isRequiredEmptyDateValue(pendingIsoRef.current, element.isRange)
   )
+  if (hasRequiredError && requiredError === null) {
+    setHasRequiredError(false)
+  }
+  const displayedError = requiredError ?? error
+
+  /** Returns false to abort the form submit, painting the required error. */
+  formSubmitValidatorRef.current = () => {
+    if (dirty) {
+      // Non-clearable single dates revert locally; do not commit the discarded
+      // empty pending if overlay/blur has not already dropped it. Only skip
+      // when last written is a real date — an empty last written (e.g.
+      // session_state None) must still run required validation.
+      const revertedNonClearableSingle =
+        !element.isRange &&
+        !allowEmptyCommit &&
+        isRequiredEmptyDateValue(pendingIsoRef.current, false)
+      if (revertedNonClearableSingle) {
+        const lastWritten = lastWrittenIsoRef.current ?? []
+        if (!isRequiredEmptyDateValue(lastWritten, false)) {
+          pendingIsoRef.current = lastWritten
+          setDirty(false)
+          setHasRequiredError(false)
+          resetError()
+          return true
+        }
+      }
+      const committed = commitIsoValue({
+        isoValues: pendingIsoRef.current,
+        fromUser: true,
+      })
+      // Min/max is a commit-time check only, so a non-required dirty field
+      // must not abort submit.
+      return element.required ? committed : true
+    }
+    if (element.required && isRequiredEmptyDateValue(value, element.isRange)) {
+      setHasRequiredError(true)
+      return false
+    }
+    return true
+  }
+
+  useEffect(() => {
+    if (!inForm) {
+      return undefined
+    }
+
+    const validator = (): boolean => formSubmitValidatorRef.current()
+    widgetMgr.addFormSubmitValidator(element.formId, element.id, validator)
+
+    return () => {
+      widgetMgr.removeFormSubmitValidator(element.formId, element.id)
+    }
+  }, [element.formId, element.id, inForm, widgetMgr])
 
   const singleValue = useMemo(
     () => isoToCalendarDate(value[0] ?? "") ?? null,
@@ -309,22 +493,23 @@ function DateInput({
     if (singleValue) {
       setFocusedValue(singleValue)
     } else {
-      // After clear: reset to today (clamped to minDate) so the calendar
-      // shows a sensible month instead of the stale previous value.
-      const now = today(getLocalTimeZone())
-      setFocusedValue(now.compare(minDateCalendar) < 0 ? minDateCalendar : now)
+      // No committed value (initial render or after a clear): show today,
+      // clamped to the widget's bounds, rather than a stale month.
+      const fallback = getFocusedDateFallback(minDateCalendar, maxDateCalendar)
+      setFocusedValue(prev => (datesEqual(prev, fallback) ? prev : fallback))
     }
-  }, [element.isRange, singleValue, minDateCalendar])
+  }, [element.isRange, singleValue, minDateCalendar, maxDateCalendar])
 
   useEffect(() => {
     if (!element.isRange) return
     if (rangeStartValue) {
       setFocusedValue(rangeStartValue)
     } else {
-      const now = today(getLocalTimeZone())
-      setFocusedValue(now.compare(minDateCalendar) < 0 ? minDateCalendar : now)
+      // Same fallback as single mode — see above.
+      const fallback = getFocusedDateFallback(minDateCalendar, maxDateCalendar)
+      setFocusedValue(prev => (datesEqual(prev, fallback) ? prev : fallback))
     }
-  }, [element.isRange, rangeStartValue, minDateCalendar])
+  }, [element.isRange, rangeStartValue, minDateCalendar, maxDateCalendar])
 
   return (
     <div className="stDateInput" data-testid="stDateInput">
@@ -334,6 +519,7 @@ function DateInput({
         labelVisibility={labelVisibilityProtoValueToEnum(
           element.labelVisibility?.value
         )}
+        required={element.required}
       >
         {element.help && (
           <WidgetLabelHelpIcon content={element.help} label={element.label} />
@@ -349,8 +535,11 @@ function DateInput({
           format={element.format}
           disabled={disabled}
           clearable={clearable}
+          required={element.required}
+          suppressCommittedSync={dirty}
+          onEdit={handleEdit}
           label={element.label}
-          error={error}
+          error={displayedError}
           locale={locale}
           isInSidebar={isInSidebar}
           enableQuickSelect={enableQuickSelect}
@@ -358,8 +547,9 @@ function DateInput({
           onFocusChange={setFocusedValue}
           onValidate={handleValidate}
           onClose={handleClose}
-          formCommit={inForm ? handleRangeFormCommit : undefined}
+          formCommit={inForm ? handleRangeChange : undefined}
           formResetKey={formResetKey}
+          isDateUnavailable={isDateUnavailable ?? undefined}
         />
       ) : (
         <SingleDateInput
@@ -370,16 +560,21 @@ function DateInput({
           format={element.format}
           disabled={disabled}
           clearable={clearable}
+          allowEmptyCommit={allowEmptyCommit}
+          required={element.required}
+          suppressCommittedSync={dirty}
+          onEdit={handleEdit}
           label={element.label}
-          error={error}
+          error={displayedError}
           locale={locale}
           isInSidebar={isInSidebar}
           focusedValue={focusedValue}
           onFocusChange={setFocusedValue}
           onValidate={handleValidate}
           onClose={handleClose}
-          formCommit={inForm ? handleFormCommit : undefined}
+          formCommit={inForm ? handleSingleChange : undefined}
           formResetKey={formResetKey}
+          isDateUnavailable={isDateUnavailable ?? undefined}
         />
       )}
     </div>
@@ -394,29 +589,32 @@ function getStateFromWidgetMgr(
 }
 
 function getDefaultStateFromProto(element: DateInputProto): string[] {
-  return element.default ?? []
+  return element.default
 }
 
 function getCurrStateFromProto(element: DateInputProto): string[] {
-  return element.value ?? []
+  return element.value
 }
 
 function updateWidgetMgrState(
   element: DateInputProto,
   widgetMgr: WidgetStateManager,
   vws: ValueWithSource<string[]>,
-  fragmentId: string | undefined
+  fragmentId: string | undefined,
+  isDateUnavailable: ((date: DateValue) => boolean) | null = null
 ): void {
   const minDate = getMinDate(element)
   const maxDate = getMaxCalendarDate(element)
 
   // Guard: invalid values must never reach the backend. This catches
-  // out-of-range dates and unparsable ISO strings (e.g. malformed
-  // query-param seeds). Empty arrays are valid (cleared input).
-  const isValid = (vws.value || []).every(iso => {
+  // unavailable or out-of-range dates and unparsable ISO strings (for
+  // example, malformed query-parameter seeds). Empty arrays are valid
+  // cleared input.
+  const unavailable = isDateUnavailable ?? createIsDateUnavailable(element)
+  const isValid = vws.value.every(iso => {
     const calendarDate = isoToCalendarDate(iso)
     if (!calendarDate) return false
-    return !validateDate(calendarDate, minDate, maxDate)
+    return !validateDate(calendarDate, minDate, maxDate, unavailable)
   })
 
   if (isValid) {
@@ -424,6 +622,10 @@ function updateWidgetMgrState(
       formId: element.formId,
       fragmentId,
       fromUser: vws.fromUser,
+      // on_change="ignore" buffers the value without scheduling a rerun.
+      // WidgetStateManager ignores triggerRerun inside forms (the form owns
+      // commit timing).
+      ...(element.ignoreRerun ? { triggerRerun: false } : {}),
     })
   }
 }

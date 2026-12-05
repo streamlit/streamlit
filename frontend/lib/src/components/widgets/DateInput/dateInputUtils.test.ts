@@ -14,27 +14,46 @@
  * limitations under the License.
  */
 
-import { CalendarDate } from "@internationalized/date"
+import {
+  BuddhistCalendar,
+  CalendarDate,
+  type DateValue,
+  toCalendar,
+  toCalendarDate,
+} from "@internationalized/date"
 import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
 import {
+  applyPartialSegmentToDate,
+  calendarDateFromSegments,
   calendarDateToIso,
   createDateErrorMessage,
+  createIsDateUnavailable,
+  filterQuickSelectPresets,
+  findAvailableOnOrAfter,
+  findAvailableOnOrBefore,
   formatCalendarDate,
+  getFocusedDateFallback,
   getInitialFocusedDate,
+  getIsoWeekday,
   getMaxDate,
   getMinDate,
   getQuickSelectPresets,
   isOlderThanTwoYears,
   isoToCalendarDate,
+  isRequiredEmptyDateValue,
   isValidSegmentValue,
   normalizeRangeOrder,
+  parseDateFieldPaste,
   parseFormatOrder,
   parsePartialSegmentPaste,
   parsePastedDate,
+  parsePastedDateRange,
+  readCalendarDateFromField,
   reorderSegments,
+  snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
 
@@ -180,12 +199,41 @@ describe("getInitialFocusedDate", () => {
     expect(getInitialFocusedDate([], farFuture)).toEqual(farFuture)
   })
 
+  it("falls back to maxDate when there's no value and today is after maxDate", () => {
+    const minDate = new CalendarDate(1970, 1, 1)
+    const maxDate = new CalendarDate(1980, 1, 1)
+    expect(getInitialFocusedDate([], minDate, maxDate)).toEqual(maxDate)
+  })
+
   it("never returns null, even for an unparsable value", () => {
     const result = getInitialFocusedDate(
       ["not-a-date"],
       new CalendarDate(1970, 1, 1)
     )
     expect(result).toBeInstanceOf(CalendarDate)
+  })
+})
+
+describe("getFocusedDateFallback", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("clamps today to maxDate", () => {
+    const maxDate = new CalendarDate(1980, 6, 15)
+    expect(
+      getFocusedDateFallback(new CalendarDate(1970, 1, 1), maxDate)
+    ).toEqual(maxDate)
+  })
+
+  it("returns today unchanged when it is within min and max", () => {
+    vi.setSystemTime(new Date(2024, 2, 15))
+    expect(
+      getFocusedDateFallback(
+        new CalendarDate(1970, 1, 1),
+        new CalendarDate(2999, 1, 1)
+      )
+    ).toEqual(new CalendarDate(2024, 3, 15))
   })
 })
 
@@ -280,7 +328,7 @@ describe("createDateErrorMessage", () => {
     expect(
       createDateErrorMessage("beforeMin", true, "2020/01/01", "2020/12/31")
     ).toBe(
-      "**Error**: Start date set outside allowed range. Please select a date after 2020/01/01."
+      "**Error**: Date set outside allowed range. Please select a date on or after 2020/01/01."
     )
   })
 
@@ -288,7 +336,7 @@ describe("createDateErrorMessage", () => {
     expect(
       createDateErrorMessage("afterMax", true, "2020/01/01", "2020/12/31")
     ).toBe(
-      "**Error**: End date set outside allowed range. Please select a date before 2020/12/31."
+      "**Error**: Date set outside allowed range. Please select a date on or before 2020/12/31."
     )
   })
 })
@@ -351,6 +399,145 @@ describe("parsePartialSegmentPaste", () => {
   })
 })
 
+describe("parsePastedDateRange", () => {
+  it("parses en-dash separated dates", () => {
+    expect(
+      parsePastedDateRange("2024/03/06 – 2024/03/08", "YYYY/MM/DD")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+  })
+
+  it("parses em-dash separated dates", () => {
+    expect(
+      parsePastedDateRange("2024/03/06 — 2024/03/08", "YYYY/MM/DD")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+  })
+
+  it("parses hyphen and 'to' separators", () => {
+    expect(
+      parsePastedDateRange("06/03/2024 - 08/03/2024", "DD/MM/YYYY")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+    expect(
+      parsePastedDateRange("2024/03/06 to 2024/03/08", "YYYY/MM/DD")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+  })
+
+  it("parses hyphenated date formats without splitting on date separators", () => {
+    expect(
+      parsePastedDateRange("2024-03-06 – 2024-03-08", "YYYY-MM-DD")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+    expect(
+      parsePastedDateRange("03-06-2024 - 03-08-2024", "MM-DD-YYYY")
+    ).toEqual({
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+  })
+
+  it("does not split on a bare hyphen between slash-format dates", () => {
+    expect(
+      parsePastedDateRange("2024/03/06-2024/03/08", "YYYY/MM/DD")
+    ).toBeNull()
+  })
+
+  it("returns null when either half is invalid", () => {
+    expect(
+      parsePastedDateRange("2024/03/06 – not-a-date", "YYYY/MM/DD")
+    ).toBeNull()
+    expect(parsePastedDateRange("2024/03/06", "YYYY/MM/DD")).toBeNull()
+  })
+})
+
+describe("parseDateFieldPaste", () => {
+  it("prefers range paste when allowed", () => {
+    expect(
+      parseDateFieldPaste("2024/03/06 – 2024/03/08", "YYYY/MM/DD", {
+        allowRangePaste: true,
+      })
+    ).toEqual({
+      kind: "range",
+      start: new CalendarDate(2024, 3, 6),
+      end: new CalendarDate(2024, 3, 8),
+    })
+  })
+
+  it("parses a single date when range paste is not allowed", () => {
+    expect(parseDateFieldPaste("2024/03/15", "YYYY/MM/DD")).toEqual({
+      kind: "date",
+      date: new CalendarDate(2024, 3, 15),
+    })
+  })
+
+  it("falls back to a single date when range paste is allowed but parsing fails", () => {
+    expect(
+      parseDateFieldPaste("2024/03/15", "YYYY/MM/DD", {
+        allowRangePaste: true,
+      })
+    ).toEqual({
+      kind: "date",
+      date: new CalendarDate(2024, 3, 15),
+    })
+  })
+
+  it("does not parse range paste unless allowed", () => {
+    expect(
+      parseDateFieldPaste("2024/03/06 – 2024/03/08", "YYYY/MM/DD", {
+        allowRangePaste: false,
+      })
+    ).toBeNull()
+  })
+
+  it("parses partial segment paste when segmentType is provided", () => {
+    expect(
+      parseDateFieldPaste("15", "YYYY/MM/DD", { segmentType: "day" })
+    ).toEqual({
+      kind: "partial",
+      segmentType: "day",
+      value: 15,
+    })
+  })
+
+  it("returns partial segment paste before validating segment bounds", () => {
+    expect(
+      parseDateFieldPaste("99", "YYYY/MM/DD", { segmentType: "day" })
+    ).toEqual({
+      kind: "partial",
+      segmentType: "day",
+      value: 99,
+    })
+  })
+})
+
+describe("applyPartialSegmentToDate", () => {
+  it("updates the targeted segment on a base date", () => {
+    const base = new CalendarDate(2024, 3, 1)
+    expect(
+      applyPartialSegmentToDate(base, { segmentType: "day", value: 15 })
+    ).toEqual(new CalendarDate(2024, 3, 15))
+  })
+
+  it("returns null for invalid segment values", () => {
+    const base = new CalendarDate(2024, 4, 1)
+    expect(
+      applyPartialSegmentToDate(base, { segmentType: "day", value: 31 })
+    ).toBeNull()
+  })
+})
+
 describe("getQuickSelectPresets", () => {
   const RealDate = globalThis.Date
 
@@ -406,6 +593,141 @@ describe("getQuickSelectPresets", () => {
   })
 })
 
+describe("quick-select availability snapping", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2024, 12, 31)
+  const weekendsUnavailable = (date: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(date))
+    return day === 6 || day === 7
+  }
+
+  it("snaps a Saturday-to-Saturday Past Week preset to Monday through Friday", () => {
+    // On Saturday 2024-03-16, Past Week spans Saturday 03-09 to Saturday 03-16.
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 16),
+    }
+    const snapped = snapQuickSelectPreset(
+      preset,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(snapped).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 11),
+      end: new CalendarDate(2024, 3, 15),
+    })
+  })
+
+  it("drops a preset when no available snap exists inside the window", () => {
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 10),
+    }
+    expect(
+      snapQuickSelectPreset(preset, minDate, maxDate, () => true)
+    ).toBeNull()
+  })
+
+  it("clamps the preset end to maxDate when it overshoots", () => {
+    const tightMax = new CalendarDate(2024, 3, 14)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 14),
+    })
+  })
+
+  it("drops a preset whose start is after maxDate", () => {
+    const tightMax = new CalendarDate(2024, 3, 1)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toBeNull()
+  })
+
+  it("filterQuickSelectPresets keeps labels and hides empty results", () => {
+    const presets = [
+      {
+        id: "pastWeek",
+        label: "Past Week",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 16),
+      },
+      {
+        id: "blocked",
+        label: "Blocked",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 10),
+      },
+    ]
+    const filtered = filterQuickSelectPresets(
+      presets,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(filtered).toHaveLength(1)
+    expect(filtered[0].label).toBe("Past Week")
+    expect(filtered[0].start).toEqual(new CalendarDate(2024, 3, 11))
+    expect(filtered[0].end).toEqual(new CalendarDate(2024, 3, 15))
+  })
+
+  it("findAvailable helpers walk within min/max", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 11))
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 8))
+  })
+
+  it("findAvailable helpers return null when nothing is selectable", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+  })
+})
+
 describe("isValidSegmentValue", () => {
   it("validates month range 1-12", () => {
     expect(isValidSegmentValue("month", 1)).toBe(true)
@@ -453,5 +775,254 @@ describe("normalizeRangeOrder", () => {
 
   it("no-op for empty array", () => {
     expect(normalizeRangeOrder([])).toEqual([])
+  })
+})
+
+describe("isRequiredEmptyDateValue", () => {
+  it.each([
+    ["empty single", [], false, true],
+    ["one-element single", ["2024-03-06"], false, false],
+    ["empty range", [], true, true],
+    ["one-element range", ["2024-03-06"], true, true],
+    ["two-element range", ["2024-03-06", "2024-03-08"], true, false],
+  ] as const)("%s", (_label, isoValues, isRange, expected) => {
+    expect(isRequiredEmptyDateValue([...isoValues], isRange)).toBe(expected)
+  })
+})
+
+describe("readCalendarDateFromField", () => {
+  const makeField = (
+    parts: { type: string; text: string; placeholder?: boolean }[]
+  ): HTMLElement => {
+    const field = document.createElement("div")
+    for (const part of parts) {
+      const segment = document.createElement("span")
+      segment.setAttribute("data-type", part.type)
+      if (part.placeholder === true) {
+        segment.setAttribute("data-placeholder", "true")
+      }
+      segment.textContent = part.text
+      field.appendChild(segment)
+    }
+    return field
+  }
+
+  it("reads a complete date", () => {
+    expect(
+      readCalendarDateFromField(
+        makeField([
+          { type: "year", text: "2020" },
+          { type: "month", text: "01" },
+          { type: "day", text: "10" },
+        ])
+      )?.toString()
+    ).toBe("2020-01-10")
+  })
+
+  it("reads a complete date even when data-placeholder is still set", () => {
+    expect(
+      readCalendarDateFromField(
+        makeField([
+          { type: "year", text: "2020", placeholder: true },
+          { type: "month", text: "01", placeholder: true },
+          { type: "day", text: "10", placeholder: true },
+        ])
+      )?.toString()
+    ).toBe("2020-01-10")
+  })
+
+  it("returns null when a segment is still a placeholder", () => {
+    expect(
+      readCalendarDateFromField(
+        makeField([
+          { type: "year", text: "2020" },
+          { type: "month", text: "01" },
+          { type: "day", text: "dd", placeholder: true },
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it("returns null for an incomplete year", () => {
+    expect(
+      readCalendarDateFromField(
+        makeField([
+          { type: "year", text: "20" },
+          { type: "month", text: "01" },
+          { type: "day", text: "10" },
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it("returns null for a missing field", () => {
+    expect(readCalendarDateFromField(null)).toBeNull()
+  })
+})
+
+describe("calendarDateFromSegments", () => {
+  const makeSegment = (
+    type: string,
+    text: string,
+    role = "spinbutton"
+  ): HTMLElement => {
+    const segment = document.createElement("span")
+    segment.setAttribute("data-type", type)
+    segment.setAttribute("role", role)
+    segment.textContent = text
+    return segment
+  }
+
+  it("reads a complete date in strict mode", () => {
+    expect(
+      calendarDateFromSegments([
+        makeSegment("year", "2020"),
+        makeSegment("month", "01"),
+        makeSegment("day", "10"),
+      ])?.toString()
+    ).toBe("2020-01-10")
+  })
+
+  it("skips non-numeric nodes in lenient mode so extra wrappers do not abort", () => {
+    expect(
+      calendarDateFromSegments(
+        [
+          makeSegment("year", "2020"),
+          makeSegment("literal", "/", "none"),
+          makeSegment("month", "01"),
+          makeSegment("day", "10"),
+        ],
+        { lenient: true }
+      )?.toString()
+    ).toBe("2020-01-10")
+  })
+
+  it("aborts on a non-numeric segment in strict mode", () => {
+    expect(
+      calendarDateFromSegments([
+        makeSegment("year", "2020"),
+        makeSegment("month", "mm"),
+        makeSegment("day", "10"),
+      ])
+    ).toBeNull()
+  })
+})
+
+describe("createIsDateUnavailable", () => {
+  it("returns null when availability is NONE", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.NONE,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("returns null for empty BLOCK filters", () => {
+    // disabled_dates=[] disables nothing; no predicate means no SR hint.
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("blocks matching weekdays in BLOCK mode", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    // 2024-03-09 is Saturday, 2024-03-11 is Monday
+    expect(isUnavailable(new CalendarDate(2024, 3, 9))).toBe(true)
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false)
+  })
+
+  it("allows only matching dates and weekdays in ALLOW mode", () => {
+    // Exact date is a Tuesday so it is not also covered by filterWeekdays [1].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
+      filterDates: ["2024-03-12"],
+      filterWeekdays: [1],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected ALLOW predicate")
+    }
+    expect(isUnavailable(new CalendarDate(2024, 3, 12))).toBe(false) // listed Tuesday
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false) // Monday weekday
+    expect(isUnavailable(new CalendarDate(2024, 3, 13))).toBe(true) // Wednesday
+  })
+
+  it("returns ISO weekdays with Monday as 1 and Sunday as 7", () => {
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 11))).toBe(1)
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 10))).toBe(7)
+  })
+
+  it("matches exact dates from non-Gregorian CalendarDate values", () => {
+    // React Aria passes Buddhist/Persian dates in those locales; toString()
+    // still yields Gregorian ISO that matches backend filter_dates.
+    // Exact date is a Monday so it is not also covered by filterWeekdays [6].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterDates: ["2024-03-11"],
+      filterWeekdays: [6],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    const gregorianMonday = new CalendarDate(2024, 3, 11)
+    const buddhistMonday = toCalendar(gregorianMonday, new BuddhistCalendar())
+    expect(buddhistMonday.year).toBe(2567)
+    expect(calendarDateToIso(buddhistMonday)).toBe("2024-03-11")
+    expect(isUnavailable(buddhistMonday)).toBe(true)
+    const buddhistTuesday = toCalendar(
+      new CalendarDate(2024, 3, 12),
+      new BuddhistCalendar()
+    )
+    expect(isUnavailable(buddhistTuesday)).toBe(false)
+  })
+})
+
+describe("validateDate with availability", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2030, 12, 31)
+  const weekendsUnavailable = (d: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(d))
+    return day === 6 || day === 7
+  }
+
+  it("returns unavailable for blocked dates inside bounds", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("unavailable")
+  })
+
+  it("prefers bounds errors over unavailable", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2019, 1, 1),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("beforeMin")
+  })
+})
+
+describe("createDateErrorMessage unavailable", () => {
+  it("returns the unavailable message", () => {
+    expect(createDateErrorMessage("unavailable", false, "", "")).toBe(
+      "**Error**: Date is unavailable. Choose an available date."
+    )
   })
 })

@@ -14,20 +14,38 @@
 
 """date_input unit test."""
 
+import json
+import re
 from datetime import date, datetime, timedelta
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+import pandas as pd
 import pytest
 from parameterized import parameterized
 
 import streamlit as st
-from streamlit.elements.widgets.time_widgets import DateInputSerde, _DateInputValues
+from streamlit.elements.lib import agent_spec
+from streamlit.elements.widgets.time_widgets import (
+    DateInputSerde,
+    _DateInputValues,
+    _normalize_date_filter,
+    _parse_date_availability,
+    _resolve_today_to_selectable,
+)
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitInvalidMinMaxError,
+    StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
+    StreamlitValueAboveMaxError,
+    StreamlitValueBelowMinError,
     StreamlitValueError,
 )
+from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
+from streamlit.runtime.state import get_session_state
 from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
@@ -51,6 +69,7 @@ class DateInputTest(DeltaGeneratorTestCase):
             datetime.strptime(c.default[0], "%Y-%m-%d").date() <= datetime.now().date()
         )
         assert not c.disabled
+        assert not c.required
 
     def test_just_disabled(self):
         """Test that it can be called with disabled param."""
@@ -68,6 +87,58 @@ class DateInputTest(DeltaGeneratorTestCase):
         # If a proto property is null is not determined by this value,
         # but by the check via the HasField method:
         assert c.default == []
+
+    @parameterized.expand([(True,), (False,)])
+    def test_required_sets_proto_field(self, required: bool) -> None:
+        """Test that required is marshalled to the proto field."""
+        st.date_input("the label", required=required)
+
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.required is required
+
+    def test_required_is_in_unkeyed_widget_id(self) -> None:
+        """Test that toggling required without a key changes the widget ID."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input("the label", required=False)
+            id1 = self.get_delta_from_queue().new_element.date_input.id
+            st.date_input("the label", required=True)
+            id2 = self.get_delta_from_queue().new_element.date_input.id
+            assert id1 != id2
+
+    def test_required_not_in_keyed_widget_id(self) -> None:
+        """Test that toggling required with a key keeps the widget ID.
+
+        Unlike format, required cannot make a stored date illegal, so it is
+        not on the keyed-identity allowlist.
+        """
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input("the label", key="date_input_key", required=False)
+            id1 = self.get_delta_from_queue().new_element.date_input.id
+            st.date_input("the label", key="date_input_key", required=True)
+            id2 = self.get_delta_from_queue().new_element.date_input.id
+            assert id1 == id2
+
+    def test_required_does_not_change_today_default(self) -> None:
+        """required=True does not replace the today default with an empty value."""
+        st.date_input("the label", required=True)
+
+        c = self.get_delta_from_queue().new_element.date_input
+        assert len(c.default) == 1
+        assert c.required
+
+    def test_required_with_none_value_stays_empty(self) -> None:
+        """Empty required fields still need an explicit empty value."""
+        st.date_input("the label", value=None, required=True)
+
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.default == []
+        assert c.required
 
     @parameterized.expand(
         [
@@ -153,42 +224,39 @@ class DateInputTest(DeltaGeneratorTestCase):
                 TODAY,
                 TODAY + timedelta(days=7),
                 TODAY + timedelta(days=14),
+                StreamlitValueBelowMinError,
             ),
             (
                 TODAY + timedelta(days=8),
                 TODAY,
                 TODAY + timedelta(days=7),
+                StreamlitValueAboveMaxError,
             ),
             (
                 [TODAY, TODAY + timedelta(2)],
                 TODAY + timedelta(days=7),
                 TODAY + timedelta(days=14),
+                StreamlitValueBelowMinError,
             ),
             (
                 [TODAY, TODAY + timedelta(8)],
                 TODAY + timedelta(days=7),
                 TODAY + timedelta(days=14),
+                StreamlitValueBelowMinError,
             ),
             (
                 [TODAY, TODAY + timedelta(8)],
                 TODAY,
                 TODAY + timedelta(days=7),
+                StreamlitValueAboveMaxError,
             ),
         ]
     )
-    def test_value_out_of_range(self, value, min_date, max_date):
-        with pytest.raises(StreamlitAPIException) as exc_message:
+    def test_value_out_of_range(self, value, min_date, max_date, expected_error):
+        with pytest.raises(expected_error):
             st.date_input(
                 "the label", value=value, min_value=min_date, max_value=max_date
             )
-        if isinstance(value, (date, datetime)):
-            value = [value]
-        value = [v.date() if isinstance(v, datetime) else v for v in value]
-        assert (
-            f"The default `value` of {value} must lie between the `min_value` of {min_date.date()} "
-            f"and the `max_value` of {max_date.date()}, inclusively."
-            == str(exc_message.value)
-        )
 
     @parameterized.expand(
         [
@@ -213,11 +281,21 @@ class DateInputTest(DeltaGeneratorTestCase):
                 TODAY,
                 TODAY + timedelta(days=14),
             ),
+            (TODAY, TODAY, TODAY),
         ]
     )
     def test_value_in_range(self, value, min_date, max_date):
         st.date_input("the label", value=value, min_value=min_date, max_value=max_date)
         # No need to assert anything. Testing if not throwing an error.
+
+    def test_min_max_exception(self):
+        """min_value after max_value raises StreamlitInvalidMinMaxError."""
+        with pytest.raises(StreamlitInvalidMinMaxError, match="cannot be greater than"):
+            st.date_input(
+                "the label",
+                min_value=date(2022, 1, 1),
+                max_value=date(2020, 1, 1),
+            )
 
     def test_default_min_if_today_is_before_min(self):
         min_date = date(9998, 2, 28)
@@ -323,14 +401,19 @@ class DateInputTest(DeltaGeneratorTestCase):
             ("YYYY/QQ/DD"),  # Unsupported format
             ("YYYY/Q/DD"),  # Unsupported format
             ("YYYY/MM/DD HH:mm:ss"),  # Unsupported format
+            ("YYYY/MM-DD"),  # Mixed separators are not supported
             (""),  # Empty not allowed
         ]
     )
     def test_invalid_date_format_values(self, format: str):
         """Test that it raises an exception for invalid date formats."""
-        with pytest.raises(StreamlitAPIException) as ex:
+        with pytest.raises(StreamlitValueError):
             st.date_input("the label", format=format)
-        assert str(ex.value).startswith("The provided format")
+
+    def test_invalid_date_format_type(self) -> None:
+        """Non-string format values raise StreamlitInvalidParameterTypeError."""
+        with pytest.raises(StreamlitInvalidParameterTypeError):
+            st.date_input("the label", format=123)  # type: ignore[arg-type]
 
     def test_shows_cached_widget_replay_warning(self):
         """Test that a warning is shown when this widget is used inside a cached function."""
@@ -430,6 +513,8 @@ class DateInputTest(DeltaGeneratorTestCase):
                 max_value=date(2025, 1, 1),
                 # Whitelisted kwargs:
                 format="YYYY/MM/DD",
+                # Not on the format allowlist; must not change keyed identity.
+                required=True,
             )
             c2 = self.get_delta_from_queue().new_element.date_input
             id2 = c2.id
@@ -590,7 +675,7 @@ def test_dynamic_min_value_resets_value_when_below_new_min():
     """Test that value resets to default when dynamically changing min_value makes current value invalid."""
 
     def script():
-        import datetime
+        from datetime import date
 
         import streamlit as st
 
@@ -601,18 +686,18 @@ def test_dynamic_min_value_resets_value_when_below_new_min():
             # New min_value makes the previous value invalid
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 6, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 6, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=datetime.date(2024, 7, 15),
+                value=date(2024, 7, 15),
             )
         else:
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=datetime.date(2024, 5, 15),
+                value=date(2024, 5, 15),
             )
         st.write(f"value: {value}")
 
@@ -638,7 +723,7 @@ def test_dynamic_max_value_resets_value_when_above_new_max():
     """Test that value resets to default when dynamically changing max_value makes current value invalid."""
 
     def script():
-        import datetime
+        from datetime import date
 
         import streamlit as st
 
@@ -649,18 +734,18 @@ def test_dynamic_max_value_resets_value_when_above_new_max():
             # New max_value makes the previous value invalid
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 6, 30),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 6, 30),
                 key="date",
-                value=datetime.date(2024, 3, 15),
+                value=date(2024, 3, 15),
             )
         else:
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=datetime.date(2024, 5, 15),
+                value=date(2024, 5, 15),
             )
         st.write(f"value: {value}")
 
@@ -686,7 +771,7 @@ def test_dynamic_bounds_preserves_valid_value():
     """Test that value is preserved when it remains valid after bound changes."""
 
     def script():
-        import datetime
+        from datetime import date
 
         import streamlit as st
 
@@ -697,18 +782,18 @@ def test_dynamic_bounds_preserves_valid_value():
             # Changing bounds but May 15 is still valid (between Apr 1 and Sep 30)
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 4, 1),
-                max_value=datetime.date(2024, 9, 30),
+                min_value=date(2024, 4, 1),
+                max_value=date(2024, 9, 30),
                 key="date",
-                value=datetime.date(2024, 5, 15),
+                value=date(2024, 5, 15),
             )
         else:
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=datetime.date(2024, 5, 15),
+                value=date(2024, 5, 15),
             )
         st.write(f"value: {value}")
 
@@ -730,7 +815,7 @@ def test_dynamic_bounds_with_range_resets_when_start_below_min():
     """Test that range date input resets when start date becomes invalid."""
 
     def script():
-        import datetime
+        from datetime import date
 
         import streamlit as st
 
@@ -741,18 +826,18 @@ def test_dynamic_bounds_with_range_resets_when_start_below_min():
             # New min_value makes the start date of the previous range invalid
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 6, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 6, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=(datetime.date(2024, 7, 1), datetime.date(2024, 8, 1)),
+                value=(date(2024, 7, 1), date(2024, 8, 1)),
             )
         else:
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=(datetime.date(2024, 5, 1), datetime.date(2024, 6, 1)),
+                value=(date(2024, 5, 1), date(2024, 6, 1)),
             )
         st.write(f"value: {value}")
 
@@ -778,7 +863,7 @@ def test_dynamic_bounds_with_range_resets_when_end_above_max():
     """Test that range date input resets when end date becomes invalid."""
 
     def script():
-        import datetime
+        from datetime import date
 
         import streamlit as st
 
@@ -789,18 +874,18 @@ def test_dynamic_bounds_with_range_resets_when_end_above_max():
             # New max_value makes the end date of the previous range invalid
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 6, 30),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 6, 30),
                 key="date",
-                value=(datetime.date(2024, 3, 1), datetime.date(2024, 4, 1)),
+                value=(date(2024, 3, 1), date(2024, 4, 1)),
             )
         else:
             value = st.date_input(
                 "date",
-                min_value=datetime.date(2024, 1, 1),
-                max_value=datetime.date(2024, 12, 31),
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
                 key="date",
-                value=(datetime.date(2024, 5, 1), datetime.date(2024, 6, 1)),
+                value=(date(2024, 5, 1), date(2024, 6, 1)),
             )
         st.write(f"value: {value}")
 
@@ -1007,6 +1092,45 @@ class TestDateInputSerdeISO:
             date(2025, 3, 15),
         )
 
+    def test_deserialize_reversed_range_reverts_to_default(self) -> None:
+        """A reversed range falls back to the configured default."""
+        values = _DateInputValues(
+            value=(date(2025, 3, 1), date(2025, 3, 15)),
+            is_range=True,
+            min=date(2020, 1, 1),
+            max=date(2026, 12, 31),
+        )
+        serde = DateInputSerde(values)
+        assert serde.deserialize(["2025-03-15", "2025-03-01"]) == (
+            date(2025, 3, 1),
+            date(2025, 3, 15),
+        )
+
+    def test_deserialize_equal_range_is_accepted(self) -> None:
+        """A range with equal start and end dates is accepted unchanged."""
+        values = _DateInputValues(
+            value=(date(2025, 3, 1), date(2025, 3, 15)),
+            is_range=True,
+            min=date(2020, 1, 1),
+            max=date(2026, 12, 31),
+        )
+        serde = DateInputSerde(values)
+        assert serde.deserialize(["2025-03-10", "2025-03-10"]) == (
+            date(2025, 3, 10),
+            date(2025, 3, 10),
+        )
+
+    def test_deserialize_single_mode_ignores_extra_reversed_url_value(self) -> None:
+        """Single-date mode keeps the first URL value even if a second is earlier."""
+        values = _DateInputValues(
+            value=(date(2025, 1, 15),),
+            is_range=False,
+            min=date(2020, 1, 1),
+            max=date(2026, 12, 31),
+        )
+        serde = DateInputSerde(values)
+        assert serde.deserialize(["2025-06-01", "2025-01-01"]) == date(2025, 6, 1)
+
     def test_deserialize_in_bounds_succeeds(self):
         """Test that a date within bounds is accepted."""
         values = _DateInputValues(
@@ -1048,20 +1172,20 @@ def test_datetime_session_state_value_with_date_bounds():
     from datetime import datetime as dt
 
     def script():
-        import datetime
+        from datetime import date, datetime
 
         import streamlit as st
 
         # Initialize session_state with a datetime value
         if "date" not in st.session_state:
-            st.session_state["date"] = datetime.datetime(2025, 6, 15, 12, 30, 0)
+            st.session_state["date"] = datetime(2025, 6, 15, 12, 30, 0)
 
         # Use date_input with date bounds - this should not raise TypeError
         result = st.date_input(
             "Select date",
             key="date",
-            min_value=datetime.date(2025, 1, 1),
-            max_value=datetime.date(2025, 12, 31),
+            min_value=date(2025, 1, 1),
+            max_value=date(2025, 12, 31),
         )
         st.write(f"result: {result}")
 
@@ -1070,3 +1194,1048 @@ def test_datetime_session_state_value_with_date_bounds():
     assert not at.exception
     # The widget preserves the datetime type from session_state
     assert at.date_input[0].value == dt(2025, 6, 15, 12, 30, 0)
+
+
+class DateInputOnChangeModeTest(DeltaGeneratorTestCase):
+    """Test on_change mode functionality (rerun, ignore, callable)."""
+
+    @parameterized.expand(
+        [
+            ("ignore", "ignore", True),
+            ("rerun", "rerun", False),
+            ("none", None, False),
+            ("callback", lambda: None, False),
+        ]
+    )
+    def test_on_change_mode_sets_ignore_rerun_proto_field(
+        self, _name: str, on_change: Any, expected_ignore_rerun: bool
+    ) -> None:
+        """Test that on_change modes correctly set the ignore_rerun proto field."""
+        st.date_input("the label", on_change=on_change)
+
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.ignore_rerun is expected_ignore_rerun
+
+    def test_on_change_invalid_mode_raises_exception(self) -> None:
+        """Test that invalid on_change mode raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.date_input("the label", on_change="invalid")
+
+        assert "on_change" in str(exc_info.value)
+        assert "'rerun'" in str(exc_info.value)
+        assert "'ignore'" in str(exc_info.value)
+        assert "a callback function" in str(exc_info.value)
+
+    def test_on_change_non_string_value_raises_exception(self) -> None:
+        """Test that a non-string, non-callable on_change raises StreamlitValueError."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.date_input("the label", on_change=[])  # type: ignore[arg-type]
+
+        assert "on_change" in str(exc_info.value)
+
+    @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
+    def test_on_change_ignore_allowed_inside_form(self) -> None:
+        """Test that on_change='ignore' inside a form does not raise."""
+        with st.form("form"):
+            st.date_input("the label", on_change="ignore")
+
+        c = self.get_delta_from_queue(1).new_element.date_input
+        assert c.ignore_rerun is True
+
+
+class DateInputAvailabilityTest(DeltaGeneratorTestCase):
+    """Tests for enabled_dates / disabled_dates."""
+
+    def test_disabled_weekends_proto(self) -> None:
+        """BLOCK mode serializes weekend ISO weekdays and no exact dates."""
+        st.date_input("day", disabled_dates=["saturday", "sunday"])
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.availability_mode == DateInputProto.AvailabilityMode.BLOCK
+        assert list(c.filter_weekdays) == [6, 7]
+        assert list(c.filter_dates) == []
+
+    def test_enabled_dates_proto(self) -> None:
+        """ALLOW mode serializes exact dates and weekdays into filter_* fields."""
+        st.date_input(
+            "day",
+            value=date(2026, 8, 25),
+            enabled_dates=[date(2026, 8, 24), date(2026, 8, 25), "monday"],
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.availability_mode == DateInputProto.AvailabilityMode.ALLOW
+        assert list(c.filter_weekdays) == [1]
+        assert list(c.filter_dates) == ["2026-08-24", "2026-08-25"]
+
+    def test_both_parameters_raise(self) -> None:
+        """Passing enabled_dates and disabled_dates together is an error."""
+        with pytest.raises(StreamlitAPIException, match="cannot be used together"):
+            st.date_input(
+                "day",
+                enabled_dates=["monday"],
+                disabled_dates=["saturday"],
+            )
+
+    def test_empty_enabled_with_none_value(self) -> None:
+        """An empty allowlist is valid when value is None."""
+        result = st.date_input("day", value=None, enabled_dates=[])
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result is None
+        assert c.availability_mode == DateInputProto.AvailabilityMode.ALLOW
+        assert list(c.default) == []
+
+    def test_range_available_endpoints_accepted(self) -> None:
+        """Range mode allows values whose endpoints are selectable."""
+        result = st.date_input(
+            "period",
+            value=(date(2026, 8, 24), date(2026, 8, 28)),  # Mon-Fri
+            disabled_dates=["saturday", "sunday"],
+        )
+        assert result == (date(2026, 8, 24), date(2026, 8, 28))
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert c.availability_mode == DateInputProto.AvailabilityMode.BLOCK
+        assert list(c.filter_weekdays) == [6, 7]
+
+    @parameterized.expand(
+        [
+            (
+                (date(2026, 8, 22), date(2026, 8, 28)),  # Sat-Fri
+                date(2026, 8, 22),
+            ),
+            (
+                (date(2026, 8, 24), date(2026, 8, 29)),  # Mon-Sat
+                date(2026, 8, 29),
+            ),
+        ]
+    )
+    def test_range_unavailable_endpoint_raises(
+        self,
+        value: tuple[date, date],
+        expected_endpoint: date,
+    ) -> None:
+        """Unavailable range endpoints raise and name the blocked date."""
+        with pytest.raises(
+            StreamlitAPIException,
+            match=(
+                rf"The range `value` endpoint {re.escape(str(expected_endpoint))} "
+                r"is not selectable because of `disabled_dates`\. "
+                r"Pass a range whose start and end are both selectable\."
+            ),
+        ):
+            st.date_input(
+                "period",
+                value=value,
+                disabled_dates=["saturday", "sunday"],
+            )
+
+    def test_range_partial_unavailable_start_raises(self) -> None:
+        """The start of a partial range must be selectable."""
+        with pytest.raises(StreamlitAPIException, match="not selectable"):
+            st.date_input(
+                "period",
+                value=(date(2026, 8, 22),),  # Saturday
+                disabled_dates=["saturday", "sunday"],
+            )
+
+    def test_empty_enabled_with_empty_range(self) -> None:
+        """An empty allowlist is valid with an empty range value."""
+        result = st.date_input("period", value=(), enabled_dates=[])
+        assert result == ()
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert list(c.default) == []
+
+    def test_explicit_unavailable_value_raises(self) -> None:
+        """An explicit unavailable value raises instead of snapping."""
+        with pytest.raises(StreamlitAPIException, match="not selectable"):
+            st.date_input(
+                "day",
+                value=date(2024, 3, 9),  # Saturday
+                disabled_dates=["saturday", "sunday"],
+            )
+
+    def test_out_of_window_exact_dates_dropped_from_proto(self) -> None:
+        """Proto omits out-of-window exact dates; element ID still hashes them."""
+        st.date_input(
+            "day",
+            value=date(2026, 8, 25),
+            min_value=date(2026, 8, 1),
+            max_value=date(2026, 8, 31),
+            enabled_dates=[date(2026, 8, 25), date(2020, 1, 1)],
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert list(c.filter_dates) == ["2026-08-25"]
+
+        id_with_oob = c.id
+        st.date_input(
+            "day",
+            value=date(2026, 8, 25),
+            min_value=date(2026, 8, 1),
+            max_value=date(2026, 8, 31),
+            enabled_dates=[date(2026, 8, 25)],
+        )
+        id_without_oob = self.get_delta_from_queue().new_element.date_input.id
+        assert id_with_oob != id_without_oob
+
+    def test_series_and_numpy_unique_accepted(self) -> None:
+        """Series, Index.unique(), and NumPy datetime64 arrays are accepted."""
+        series = pd.Series([date(2026, 8, 24), date(2026, 8, 25)])
+        st.date_input("day", value=date(2026, 8, 25), enabled_dates=series)
+        c = self.get_delta_from_queue().new_element.date_input
+        assert list(c.filter_dates) == ["2026-08-24", "2026-08-25"]
+
+        unique = pd.Series(
+            [pd.Timestamp("2026-08-24"), pd.Timestamp("2026-08-25")]
+        ).unique()
+        st.date_input("day2", value=date(2026, 8, 25), enabled_dates=unique)
+        c2 = self.get_delta_from_queue().new_element.date_input
+        assert list(c2.filter_dates) == ["2026-08-24", "2026-08-25"]
+
+        arr = np.array(["2026-08-24", "2026-08-25"], dtype="datetime64[D]")
+        st.date_input("day3", value=date(2026, 8, 25), enabled_dates=arr)
+        c3 = self.get_delta_from_queue().new_element.date_input
+        assert list(c3.filter_dates) == ["2026-08-24", "2026-08-25"]
+
+    def test_availability_in_unkeyed_id(self) -> None:
+        """Unkeyed widgets include availability in the element ID."""
+        st.date_input("day", disabled_dates=["saturday"])
+        id1 = self.get_delta_from_queue().new_element.date_input.id
+        st.date_input("day", disabled_dates=["sunday"])
+        id2 = self.get_delta_from_queue().new_element.date_input.id
+        assert id1 != id2
+
+    def test_availability_id_stable_for_equivalent_filters(self) -> None:
+        """Semantically equivalent filters keep a stable unkeyed ID and proto."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input(
+                "day",
+                value=date(2026, 8, 25),
+                enabled_dates=[
+                    date(2026, 8, 25),
+                    "monday",
+                    "2026-08-24",
+                    date(2026, 8, 25),
+                    "monday",
+                ],
+            )
+            first = self.get_delta_from_queue().new_element.date_input
+
+            st.date_input(
+                "day",
+                value=date(2026, 8, 25),
+                enabled_dates=["monday", "2026-08-25", date(2026, 8, 24)],
+            )
+            second = self.get_delta_from_queue().new_element.date_input
+
+        assert first.id == second.id
+        assert list(first.filter_dates) == ["2026-08-24", "2026-08-25"]
+        assert list(second.filter_dates) == ["2026-08-24", "2026-08-25"]
+        assert list(first.filter_weekdays) == [1]
+        assert list(second.filter_weekdays) == [1]
+
+    def test_availability_not_in_keyed_id(self) -> None:
+        """Keyed widgets keep a stable ID when only availability changes."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input("day", key="k", disabled_dates=["saturday"])
+            id1 = self.get_delta_from_queue().new_element.date_input.id
+            st.date_input("day", key="k", disabled_dates=["sunday"])
+            id2 = self.get_delta_from_queue().new_element.date_input.id
+            assert id1 == id2
+
+    def test_today_value_snaps_when_unavailable(self) -> None:
+        """value='today' on a weekend snaps forward to the next weekday."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)  # Saturday
+
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "day",
+                value="today",
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
+                disabled_dates=["saturday", "sunday"],
+            )
+        assert result == date(2024, 3, 11)  # Monday
+
+    def test_today_literal_in_enabled_dates(self) -> None:
+        """enabled_dates=['today'] materializes today's date in the proto."""
+        today = datetime.now().date()
+        result = st.date_input("day", value="today", enabled_dates=["today"])
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result == today
+        assert list(c.filter_dates) == [today.isoformat()]
+
+    def test_today_in_filter_keeps_symbolic_id_token(self) -> None:
+        """'today' is hashed as the literal token, not the resolved ISO date."""
+        normalized = _normalize_date_filter(
+            ["today", "monday"],
+            "enabled_dates",
+            DateInputProto.AvailabilityMode.ALLOW,
+        )
+        assert normalized.id_exact_entries == ("today",)
+        assert normalized.id_weekdays == (1,)
+        assert normalized.exact_dates == frozenset({datetime.now().date()})
+
+    def test_scalar_filter_accepted(self) -> None:
+        """A bare date or weekday string is accepted without wrapping in a list."""
+        st.date_input("day", value=date(2026, 8, 25), enabled_dates=date(2026, 8, 25))
+        c = self.get_delta_from_queue().new_element.date_input
+        assert list(c.filter_dates) == ["2026-08-25"]
+
+        st.date_input("day2", value=date(2026, 8, 25), disabled_dates="saturday")
+        c2 = self.get_delta_from_queue().new_element.date_input
+        assert list(c2.filter_weekdays) == [6]
+
+    def test_date_subclass_accepted(self) -> None:
+        """date subclasses (e.g. freezegun FakeDate) normalize to datetime.date."""
+
+        class FakeDate(date):
+            pass
+
+        st.date_input(
+            "day",
+            value=date(2026, 8, 25),
+            enabled_dates=[FakeDate(2026, 8, 25)],
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert list(c.filter_dates) == ["2026-08-25"]
+
+    def test_generator_rejected(self) -> None:
+        """Generators are rejected so availability cannot be consumed once."""
+
+        def gen():
+            yield date(2026, 8, 25)
+
+        with pytest.raises(
+            StreamlitInvalidParameterTypeError, match="Generators are not accepted"
+        ):
+            st.date_input("day", enabled_dates=gen())
+
+    def test_dataframe_rejected(self) -> None:
+        """DataFrames are rejected; pass a Series or column instead."""
+
+        df = pd.DataFrame({"d": [date(2026, 8, 25)]})
+        with pytest.raises(
+            StreamlitInvalidParameterTypeError, match="DataFrames are not accepted"
+        ):
+            st.date_input("day", enabled_dates=df)
+
+    def test_invalid_filter_entry_rejected(self) -> None:
+        """Non-date / unknown weekday entries raise a typed parameter error."""
+        with pytest.raises(StreamlitInvalidParameterTypeError, match="Could not parse"):
+            st.date_input("day", enabled_dates=[123])
+
+        with pytest.raises(
+            StreamlitInvalidParameterTypeError, match="Could not parse 'satruday'"
+        ):
+            st.date_input("day", disabled_dates=["satruday"])
+
+    def test_nat_in_filter_rejected(self) -> None:
+        """Missing pandas timestamps raise a Streamlit type error, not a native crash."""
+
+        with pytest.raises(StreamlitInvalidParameterTypeError, match="Could not parse"):
+            st.date_input(
+                "day",
+                value=date(2026, 8, 25),
+                enabled_dates=pd.Series([pd.Timestamp("2026-08-25"), pd.NaT]),
+            )
+
+    def test_serde_unavailable_date_reverts_to_default(self) -> None:
+        """Serde rejects unavailable wire values and returns the widget default."""
+        values = _DateInputValues(
+            value=(date(2024, 3, 8),),
+            is_range=False,
+            min=date(2024, 1, 1),
+            max=date(2024, 12, 31),
+        )
+        availability = _parse_date_availability(
+            enabled_dates=None,
+            disabled_dates=["saturday", "sunday"],
+        )
+        serde = DateInputSerde(values, availability=availability)
+        assert serde.deserialize(["2024-03-09"]) == date(2024, 3, 8)
+        assert serde.deserialize(["2024-03-11"]) == date(2024, 3, 11)
+
+    def test_keyed_today_keeps_stored_bounds_with_empty_disabled_dates(
+        self,
+    ) -> None:
+        """Empty disabled_dates keeps historical Session State bounds around the stored date."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)
+
+        st.session_state.day = date(1970, 1, 2)
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input("day", key="day", disabled_dates=[])
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result == date(1970, 1, 2)
+        assert c.min == "1960-01-02"
+        assert c.max == "1980-01-02"
+
+    def test_keyed_default_today_resets_unavailable_session_state(self) -> None:
+        """Keyed value='today' resets an unavailable stored date instead of raising."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)  # Saturday
+
+        st.session_state.day = date(2024, 3, 9)  # Saturday
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "day",
+                key="day",
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
+                disabled_dates=["saturday", "sunday"],
+            )
+        assert result == date(2024, 3, 11)
+        assert st.session_state.day == date(2024, 3, 11)
+
+    def test_keyed_range_resets_when_endpoint_becomes_unavailable(self) -> None:
+        """Keyed range with an unavailable endpoint resets to the default range."""
+        st.session_state.period = (date(2024, 3, 8), date(2024, 3, 9))  # Fri-Sat
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            disabled_dates=["saturday", "sunday"],
+        )
+        assert result == (date(2024, 3, 8), date(2024, 3, 11))
+        assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 11))
+
+    def test_keyed_range_keeps_selectable_list_session_state(self) -> None:
+        """List-valued Session State ranges stay when endpoints remain selectable.
+
+        Explicit bounds exercise the list-valued branch in ``_validate_date_value``.
+        """
+        st.session_state.period = [date(2024, 3, 12), date(2024, 3, 13)]
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            min_value=date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
+            disabled_dates=["saturday", "sunday"],
+        )
+        assert result == [date(2024, 3, 12), date(2024, 3, 13)]
+        assert st.session_state.period == [date(2024, 3, 12), date(2024, 3, 13)]
+
+    def test_keyed_range_keeps_datetime_endpoints_on_exact_allowlist(self) -> None:
+        """Datetime Session State endpoints still match exact enabled_dates."""
+        st.session_state.period = (
+            datetime(2024, 3, 8, 9, 30, 0),
+            datetime(2024, 3, 11, 17, 0, 0),
+        )
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            enabled_dates=[date(2024, 3, 8), date(2024, 3, 11)],
+        )
+        assert result == (
+            datetime(2024, 3, 8, 9, 30, 0),
+            datetime(2024, 3, 11, 17, 0, 0),
+        )
+        assert st.session_state.period == (
+            datetime(2024, 3, 8, 9, 30, 0),
+            datetime(2024, 3, 11, 17, 0, 0),
+        )
+
+    def test_keyed_range_resets_datetime_endpoint_on_exact_disabled_date(
+        self,
+    ) -> None:
+        """A datetime endpoint on an exact disabled holiday resets the range."""
+        st.session_state.period = (
+            datetime(2024, 3, 8, 9, 30, 0),
+            datetime(2024, 3, 11, 17, 0, 0),
+        )
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 12)),
+            disabled_dates=[date(2024, 3, 11)],
+        )
+        assert result == (date(2024, 3, 8), date(2024, 3, 12))
+        assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 12))
+
+    def test_keyed_range_resets_non_date_string_endpoints(self) -> None:
+        """ISO-string Session State endpoints reset instead of crashing.
+
+        Explicit min/max matter: bounds validation runs before availability and
+        must not compare strings to ``date`` bounds.
+        """
+        st.session_state.period = ("2024-03-08", "2024-03-11")
+        result = st.date_input(
+            "period",
+            key="period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            min_value=date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
+            disabled_dates=["saturday", "sunday"],
+        )
+        assert result == (date(2024, 3, 8), date(2024, 3, 11))
+        assert st.session_state.period == (date(2024, 3, 8), date(2024, 3, 11))
+
+    def test_keyed_today_preserves_range_mode_on_unavailable_reset(self) -> None:
+        """Unavailable stored range with value='today' stays in range mode."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)  # Saturday
+
+        st.session_state.period = (date(2024, 3, 8), date(2024, 3, 9))
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "period",
+                key="period",
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
+                disabled_dates=["saturday", "sunday"],
+            )
+        assert result == (date(2024, 3, 11),)
+        assert st.session_state.period == (date(2024, 3, 11),)
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+
+    def test_keyed_today_keeps_historical_range_with_enabled_dates(self) -> None:
+        """Historical allowlisted ranges keep stored endpoints under value='today'."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)
+
+        stored = (date(2000, 3, 8), date(2000, 3, 9))
+        st.session_state.period = stored
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "period",
+                key="period",
+                enabled_dates=[date(2000, 3, 8), date(2000, 3, 9)],
+            )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert result == stored
+        assert st.session_state.period == stored
+        assert c.is_range is True
+        assert list(c.filter_dates) == ["2000-03-08", "2000-03-09"]
+        assert c.min <= "2000-03-08"
+        assert c.max >= "2000-03-09"
+
+    def test_range_serde_unavailable_endpoint_reverts_to_default(self) -> None:
+        """Serde rejects unavailable endpoints and preserves other selectable ranges."""
+        values = _DateInputValues(
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            is_range=True,
+            min=date(2024, 1, 1),
+            max=date(2024, 12, 31),
+        )
+        availability = _parse_date_availability(
+            enabled_dates=None,
+            disabled_dates=["saturday", "sunday"],
+        )
+        serde = DateInputSerde(values, availability=availability)
+        assert serde.deserialize(["2024-03-08", "2024-03-09"]) == (
+            date(2024, 3, 8),
+            date(2024, 3, 11),
+        )
+        # Tuesday-Wednesday is selectable and distinct from the default.
+        assert serde.deserialize(["2024-03-12", "2024-03-13"]) == (
+            date(2024, 3, 12),
+            date(2024, 3, 13),
+        )
+
+    def test_today_empty_allowlist_resolves_to_empty_range_when_range_mode(
+        self,
+    ) -> None:
+        """A keyed ``value="today"`` widget with an empty allowlist resets a stored range to ``()``."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 9, 12, 0, 0)
+
+        st.session_state.period = (date(2024, 3, 8), date(2024, 3, 11))
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "period",
+                key="period",
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 12, 31),
+                enabled_dates=[],
+            )
+        assert result == ()
+        assert st.session_state.period == ()
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert list(c.default) == []
+
+    def test_query_param_unavailable_value_is_cleared(self) -> None:
+        """Unavailable URL-bound values reset and drop the query param."""
+
+        st.session_state["day"] = date(2024, 3, 9)  # Saturday
+        with get_session_state().query_params() as qp:
+            qp.set_initial_query_params("day=2024-03-09")
+        result = st.date_input(
+            "day",
+            key="day",
+            value=date(2024, 3, 8),
+            disabled_dates=["saturday", "sunday"],
+            bind="query-params",
+        )
+        assert result == date(2024, 3, 8)
+        assert st.session_state.day == date(2024, 3, 8)
+        assert "day" not in st.query_params
+
+    @parameterized.expand(
+        [
+            (
+                {
+                    "enabled_dates": [
+                        date(2026, 8, 25),
+                        date(2020, 1, 1),
+                        "monday",
+                    ]
+                },
+                "enabled_dates",
+                "disabled_dates",
+                ["monday", "2026-08-25"],
+            ),
+            (
+                {
+                    "disabled_dates": [
+                        date(2026, 8, 25),
+                        date(2020, 1, 1),
+                        "saturday",
+                    ]
+                },
+                "disabled_dates",
+                "enabled_dates",
+                ["saturday", "2026-08-25"],
+            ),
+        ]
+    )
+    def test_agent_props_report_availability_without_out_of_window_dates(
+        self,
+        kwargs: dict[str, object],
+        present: str,
+        absent: str,
+        expected: list[str],
+    ) -> None:
+        """Agent descriptions report availability and omit out-of-window dates."""
+
+        agent_spec.register_agent_session(self.script_run_ctx.session_id)
+        try:
+            st.date_input(
+                "day",
+                value=date(2026, 8, 24),
+                min_value=date(2026, 8, 1),
+                max_value=date(2026, 8, 31),
+                **kwargs,  # type: ignore[arg-type]
+            )
+            props = json.loads(self.get_message_from_queue().metadata.agent_props)
+        finally:
+            agent_spec.forget_agent_session(self.script_run_ctx.session_id)
+
+        assert props["props"][present] == expected
+        assert absent not in props["props"]
+
+
+class DateInputKeyedTodayBoundsTest(DeltaGeneratorTestCase):
+    """Keyed value='today' resets when changed bounds invalidate Session State."""
+
+    def test_keyed_default_today_resets_when_below_new_min(self) -> None:
+        """Keyed value='today' resets a stored date below a raised min_value."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 7, 15, 12, 0, 0)
+
+        st.session_state.day = date(2024, 3, 1)
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "day",
+                key="day",
+                min_value=date(2024, 6, 1),
+                max_value=date(2024, 12, 31),
+            )
+        assert result == date(2024, 7, 15)
+        assert st.session_state.day == date(2024, 7, 15)
+
+    def test_keyed_default_today_resets_when_above_new_max(self) -> None:
+        """Keyed value='today' resets a stored date above a lowered max_value."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 3, 15, 12, 0, 0)
+
+        st.session_state.day = date(2024, 9, 1)
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "day",
+                key="day",
+                min_value=date(2024, 1, 1),
+                max_value=date(2024, 6, 30),
+            )
+        assert result == date(2024, 3, 15)
+        assert st.session_state.day == date(2024, 3, 15)
+
+    def test_keyed_default_today_preserves_range_mode_when_bounds_change(
+        self,
+    ) -> None:
+        """Out-of-bounds stored range with value='today' must not collapse to single-date."""
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return datetime(2024, 7, 15, 12, 0, 0)
+
+        st.session_state.day = (date(2024, 3, 1), date(2024, 3, 15))
+        with patch(
+            "streamlit.elements.widgets.time_widgets.datetime",
+            FixedDateTime,
+        ):
+            result = st.date_input(
+                "day",
+                key="day",
+                min_value=date(2024, 6, 1),
+                max_value=date(2024, 12, 31),
+            )
+        assert result == (date(2024, 7, 15),)
+        assert st.session_state.day == (date(2024, 7, 15),)
+
+
+def test_resolve_today_snaps_forward() -> None:
+    """When today is blocked, resolve_today picks the next selectable date."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=["saturday", "sunday"],
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 9),
+        date(2024, 1, 1),
+        date(2024, 12, 31),
+        availability,
+    ) == date(2024, 3, 11)
+
+
+def test_resolve_today_snaps_forward_for_weekday_allowlist() -> None:
+    """ALLOW with weekdays walks day-by-day instead of treating the list as empty."""
+    availability = _parse_date_availability(
+        enabled_dates=["monday"],
+        disabled_dates=None,
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 9),  # Saturday
+        date(2024, 1, 1),
+        date(2024, 12, 31),
+        availability,
+    ) == date(2024, 3, 11)  # Monday
+
+
+def test_resolve_today_returns_none_when_all_weekdays_blocked() -> None:
+    """Blocking every weekday returns None without walking the full calendar."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=[
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ],
+    )
+    assert (
+        _resolve_today_to_selectable(
+            date(2024, 3, 9),
+            date.min,
+            date.max,
+            availability,
+        )
+        is None
+    )
+
+
+def test_resolve_today_snaps_backward_when_forward_exhausted() -> None:
+    """When nothing after today is selectable, resolve_today walks backward."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=[date(2024, 3, 10)],
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 10),
+        date(2024, 3, 1),
+        date(2024, 3, 10),
+        availability,
+    ) == date(2024, 3, 9)
+
+
+def test_resolve_today_returns_none_when_empty_window() -> None:
+    """An empty allowlist yields None when no selectable date exists."""
+    availability = _parse_date_availability(enabled_dates=[], disabled_dates=None)
+    assert (
+        _resolve_today_to_selectable(
+            date(2024, 3, 9),
+            date(2024, 3, 1),
+            date(2024, 3, 31),
+            availability,
+        )
+        is None
+    )
+
+
+def test_resolve_today_returns_none_at_date_max_without_overflow() -> None:
+    """Searching past date.max must not raise OverflowError."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=[date.max],
+    )
+    assert (
+        _resolve_today_to_selectable(
+            date.max,
+            date.max,
+            date.max,
+            availability,
+        )
+        is None
+    )
+
+
+def test_resolve_today_returns_none_at_date_min_without_overflow() -> None:
+    """Searching before date.min must not raise OverflowError."""
+    availability = _parse_date_availability(
+        enabled_dates=None,
+        disabled_dates=[date.min],
+    )
+    assert (
+        _resolve_today_to_selectable(
+            date.min,
+            date.min,
+            date.min,
+            availability,
+        )
+        is None
+    )
+
+
+def test_resolve_today_exact_allowlist_prefers_next_then_previous() -> None:
+    """Exact-date-only ALLOW snaps next, then previous — not nearest by distance."""
+    # Saturday: Friday is closer, but Monday is the next selectable date.
+    availability = _parse_date_availability(
+        enabled_dates=[date(2024, 3, 8), date(2024, 3, 11)],
+        disabled_dates=None,
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 9),
+        date(2024, 1, 1),
+        date(2024, 12, 31),
+        availability,
+    ) == date(2024, 3, 11)
+
+    # Only past dates remain: fall back to the latest previous allowlisted day.
+    past_only = _parse_date_availability(
+        enabled_dates=[date(2020, 1, 1), date(2020, 6, 15)],
+        disabled_dates=None,
+    )
+    assert _resolve_today_to_selectable(
+        date(2024, 3, 9),
+        date(2010, 1, 1),
+        date(2030, 12, 31),
+        past_only,
+    ) == date(2020, 6, 15)
+
+
+def test_availability_resets_session_state_without_explicit_bounds() -> None:
+    """Unavailable stored values reset even when min/max are omitted."""
+    st.session_state.trading = date(2024, 3, 9)  # Saturday
+    result = st.date_input(
+        "day",
+        key="trading",
+        value=date(2024, 3, 8),
+        disabled_dates=["saturday", "sunday"],
+    )
+    assert result == date(2024, 3, 8)
+
+
+def test_availability_change_pushes_set_value_to_frontend() -> None:
+    """Blocking a keyed browser value pushes set_value with the resolved default."""
+
+    def script() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        disabled = (
+            ["saturday", "sunday"] if st.session_state.get("block_weekends") else None
+        )
+        value = st.date_input(
+            "day",
+            value=date(2024, 3, 8),
+            key="day",
+            disabled_dates=disabled,
+        )
+        st.text(f"Value: {value}")
+
+    at = AppTest.from_function(script).run()
+    at = at.date_input[0].set_value(date(2024, 3, 9)).run()
+    assert at.date_input[0].value == date(2024, 3, 9)
+
+    at.session_state["block_weekends"] = True
+    at = at.run()
+    assert at.date_input[0].proto.set_value is True
+    assert list(at.date_input[0].proto.value) == ["2024-03-08"]
+    # Session State and the script return value are already reset on this run.
+    assert at.date_input[0].value == date(2024, 3, 8)
+    assert at.text[0].value == "Value: 2024-03-08"
+
+    at = at.run()
+    assert at.date_input[0].proto.set_value is False
+
+
+def test_range_availability_change_pushes_set_value_to_frontend() -> None:
+    """Blocking a keyed range endpoint pushes set_value with the default range."""
+
+    def script() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        disabled = (
+            ["saturday", "sunday"] if st.session_state.get("block_weekends") else None
+        )
+        value = st.date_input(
+            "period",
+            value=(date(2024, 3, 8), date(2024, 3, 11)),
+            key="period",
+            disabled_dates=disabled,
+        )
+        st.text(f"Value: {value}")
+
+    at = AppTest.from_function(script).run()
+    at = at.date_input[0].set_value((date(2024, 3, 8), date(2024, 3, 9))).run()
+    assert at.date_input[0].value == (date(2024, 3, 8), date(2024, 3, 9))
+
+    at.session_state["block_weekends"] = True
+    at = at.run()
+    assert at.date_input[0].proto.set_value is True
+    assert list(at.date_input[0].proto.value) == ["2024-03-08", "2024-03-11"]
+    assert at.date_input[0].value == (date(2024, 3, 8), date(2024, 3, 11))
+    assert (
+        at.text[0].value
+        == "Value: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))"
+    )
+
+    at = at.run()
+    assert at.date_input[0].proto.set_value is False
+
+
+def test_dynamic_min_value_pushes_set_value_to_frontend() -> None:
+    """Raising min_value past a keyed browser date pushes set_value with the default."""
+
+    def script() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        raise_min = st.session_state.get("raise_min", False)
+        value = st.date_input(
+            "day",
+            value=date(2024, 7, 15),
+            min_value=date(2024, 6, 1) if raise_min else date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
+            key="day",
+        )
+        st.text(f"Value: {value}")
+
+    at = AppTest.from_function(script).run()
+    at = at.date_input[0].set_value(date(2024, 3, 1)).run()
+    assert at.date_input[0].value == date(2024, 3, 1)
+
+    at.session_state["raise_min"] = True
+    at = at.run()
+    assert at.date_input[0].proto.set_value is True
+    assert list(at.date_input[0].proto.value) == ["2024-07-15"]
+    # Session State and the script return value are already reset on this run.
+    assert at.date_input[0].value == date(2024, 7, 15)
+    assert at.text[0].value == "Value: 2024-07-15"
+
+    at = at.run()
+    assert at.date_input[0].proto.set_value is False
+
+
+@pytest.mark.parametrize(
+    ("script_kwargs", "enabled", "disabled"),
+    [
+        (
+            {
+                "value": date(2026, 8, 25),
+                "enabled_dates": [date(2026, 8, 25), "monday"],
+            },
+            ["monday", "2026-08-25"],
+            None,
+        ),
+        (
+            {
+                "value": date(2026, 8, 26),
+                "disabled_dates": [date(2026, 8, 25), "saturday"],
+            },
+            None,
+            ["saturday", "2026-08-25"],
+        ),
+    ],
+)
+def test_apptest_exposes_availability(
+    script_kwargs: dict[str, object],
+    enabled: list[str] | None,
+    disabled: list[str] | None,
+) -> None:
+    """AppTest surfaces enabled_dates / disabled_dates from the proto."""
+
+    def script(**widget_kwargs: object) -> None:
+        import streamlit as st
+
+        st.date_input("day", **widget_kwargs)
+
+    at = AppTest.from_function(script, kwargs=script_kwargs).run()
+    assert at.date_input[0].enabled_dates == enabled
+    assert at.date_input[0].disabled_dates == disabled

@@ -51,6 +51,192 @@ message PageProfile {
   // in ``installed_skills``. Independent of whether Streamlit skills are
   // installed in any of them. Empty when no harnesses are detected.
   repeated string installed_agents = 14;
+  // Agent API activity in this server process. Unset while every count is zero.
+  AgentApiUsage agent_api_usage = 15;
+  // st.cache_data and st.cache_resource calls during this script run.
+  CacheUsage cache_usage = 16;
+  // Whole seconds since the Streamlit runtime started, taken when this run
+  // started. Low values mean this process started recently, so its in-memory
+  // caches are empty. Optional, so that 0 is still sent.
+  optional int64 server_uptime_seconds = 17;
+
+  // CPU times in microseconds, measured from the end of prep_time until
+  // exec_time ends. All four are set together, or all are unset when CPU time
+  // couldn't be measured.
+  //
+  // CPU time of the script thread.
+  optional int64 script_cpu_time = 18;
+  // CPU time of the commands in `commands` that ran on the script thread or in
+  // a parallel fragment run.
+  optional int64 command_cpu_time = 19;
+  // CPU time of all parallel fragment runs, including runs combined into
+  // ParallelFragmentUsage.overflow.
+  optional int64 parallel_fragment_cpu_time = 20;
+  // CPU time of the whole server process.
+  optional int64 process_cpu_time = 21;
+  // Parallel fragments that ran during this script run. Unset when none ran.
+  ParallelFragmentUsage parallel_fragment_usage = 22;
+  // Database queries during this script run. Unset when no query was recorded.
+  QueryUsage query_usage = 23;
+  // 24-25 are held for planned rerun-reason fields.
+  // Bytes of the Arrow payloads serialized during this script run, for
+  // dataframes, data editors, tables, Arrow-backed charts and custom component
+  // dataframe arguments, including payloads the browser already has cached.
+  // Plotly and pydeck charts send JSON and aren't included. Optional, so that
+  // 0 is still sent.
+  optional int64 arrow_bytes = 26;
+}
+
+// Database queries during one script run, summed across the Snowflake
+// connector, SQLAlchemy and Snowpark. queries is a count, and the other fields
+// are times in microseconds. Which queries are recorded is listed in
+// lib/streamlit/connections/query_telemetry.py.
+//
+// Query time is part of user code time, except the parts in time_in_cache and
+// time_in_commands. A query's time is in at most one of them, so
+// time - time_in_cache - time_in_commands is the query time that's otherwise
+// part of user code. Times from threads that ran at the same time are added
+// together, so they can exceed wall-clock time.
+message QueryUsage {
+  reserved 1, 2, 3;
+  reserved "snowflake_connector", "sqlalchemy", "snowpark";
+
+  // All queries, including failed ones. Snowpark queries are counted but not
+  // timed, so they add nothing to the time fields, and time / queries isn't an
+  // average query time in apps that use Snowpark.
+  int64 queries = 4;
+  // Time waiting for the timed queries to run, not including fetching their
+  // results.
+  int64 time = 5;
+  // Time of the queries during a recorded cached call, which cache_usage
+  // already includes.
+  int64 time_in_cache = 6;
+  // Time of the queries inside a listed command, which the command's time
+  // already includes.
+  int64 time_in_commands = 7;
+}
+
+// Cache activity during one script run: counts, and times in microseconds.
+// The times leave out time already recorded in commands, such as st.* calls
+// inside a cached function, so they are part of user code time (exec_time
+// minus prep_time minus command times). A cached call made inside another
+// cached function counts as part of the outer call, so subtracting the times
+// from user code time leaves the time spent outside the cache. Like command
+// times, times from threads that ran at the same time are added together and
+// can exceed wall-clock time; ParallelFragmentUsage reports the share of
+// parallel fragments. lib/streamlit/runtime/caching/cache_call_timer.py lists
+// which calls are recorded.
+message CacheUsage {
+  // Unset when no st.cache_data call was recorded.
+  CacheTypeUsage cache_data = 1;
+  // Unset when no st.cache_resource call was recorded.
+  CacheTypeUsage cache_resource = 2;
+  reserved 3;
+  reserved "async_overlap_time";
+  // The compute, wait and overhead times of both cache types added together,
+  // except that time shared by async cached calls awaited at the same time on
+  // one thread counts once. Each of those calls counts the shared time in its
+  // own times, so this can be less than their sum.
+  int64 time = 4;
+}
+
+// Recorded calls for one cache type, with times in microseconds. stale_hits
+// are also counted in hits. Calls that fail or stop before reading or
+// computing a value, for example on an unhashable argument or a rerun while
+// waiting for another caller, are neither hits nor misses.
+message CacheTypeUsage {
+  reserved 1, 8;
+  reserved "calls", "waits";
+  // Calls that returned a cached value, including callers that waited for
+  // another caller to compute it.
+  int64 hits = 2;
+  // Calls that ran the cached function, including ones where it raised.
+  int64 misses = 3;
+  // Hits that immediately returned an expired value (past the decorator's ttl)
+  // while refresh_mode="background" replaces it. Each stale hit is a miss that
+  // the background refresh avoided.
+  int64 stale_hits = 4;
+  // Time running the cached function on misses, excluding time recorded in
+  // commands.
+  int64 compute_time = 5;
+  // Time blocked while another session, thread or background refresh
+  // computes the same value.
+  int64 wait_time = 6;
+  // All other cache time: hashing the arguments, reading the result (and for
+  // st.cache_data, unpickling it), and replaying cached elements. Includes
+  // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
+  // and _MAX_TRACKED_PER_COMMAND in metrics_util.py) left it out of commands.
+  int64 overhead_time = 7;
+}
+
+// Times of the parallel fragments (st.fragment(parallel=True)) in one script
+// run, in microseconds, so analysis can separate them from the main script.
+// Fragment commands, cached calls and queries are also in PageProfile.commands,
+// PageProfile.cache_usage and PageProfile.query_usage; subtract the values here
+// to get the main script's share. Threads a fragment attaches with
+// add_script_run_ctx count toward the main script. Their time usually overlaps
+// wait_time, so the main script's user code time can come out negative.
+message ParallelFragmentUsage {
+  // One entry per run, in the order the runs started, for at most
+  // _MAX_PARALLEL_FRAGMENT_RUNS (in metrics_util.py) runs.
+  repeated ParallelFragmentRun runs = 1;
+  // Runs after the first _MAX_PARALLEL_FRAGMENT_RUNS, combined into one entry.
+  // Each time is the sum across those runs. start_time stays 0 because the
+  // combined entry has no single start. Unset when no run went past the limit.
+  ParallelFragmentRun overflow = 2;
+  // Number of parallel fragment runs, including those combined into overflow.
+  int64 run_count = 3;
+  // Cached calls made by all runs, including those combined into overflow.
+  // Cache counts appear only here, not per run.
+  CacheUsage cache_usage = 4;
+  // Time the main script thread spent waiting for runs to finish after the
+  // script ended, including when it ended early, for example with st.stop() or
+  // an uncaught exception. Part of exec_time, but not of the main script's user
+  // code.
+  int64 wait_time = 5;
+}
+
+// One parallel fragment run on its worker thread, with times in microseconds.
+// Its user code time is exec_time minus command_time and cache_time. Of that,
+// query_time minus query_time_in_cache and query_time_in_commands was spent in
+// queries.
+message ParallelFragmentRun {
+  reserved 4, 5, 6, 11;
+  reserved "cache_compute_time", "cache_wait_time", "cache_overhead_time", "cache_async_overlap_time";
+  // When the run started, measured from the start of the script run.
+  int64 start_time = 1;
+  // Wall-clock time from the run's start until it finished, or until the
+  // page profile was built if it had not.
+  int64 exec_time = 2;
+  // Total time of the run's commands in PageProfile.commands, from the worker
+  // thread only.
+  int64 command_time = 3;
+  // The run's query time and its parts inside recorded cached calls and listed
+  // commands, as defined in QueryUsage.
+  int64 query_time = 7;
+  int64 query_time_in_cache = 8;
+  int64 query_time_in_commands = 9;
+  // CPU time of the run's worker thread. Unset when it couldn't be measured.
+  optional int64 cpu_time = 10;
+  // This run's cache time, computed the same way as CacheUsage.time.
+  int64 cache_time = 12;
+}
+
+// Agent API activity in one server process. Cumulative since this process
+// started, so a later page profile still includes activity from when no
+// browser was connected.
+message AgentApiUsage {
+  // Random id of the server process, so that counts from different processes
+  // (restarts, replicas, forked workers) are never mixed.
+  string instance_id = 1;
+  // Calls to the interact operation over HTTP, refused ones included. With the
+  // API off, POSTs that pass the Host, Origin, and content-type checks.
+  int64 http_interactions = 2;
+  // Calls to the interact operation over MCP, refused ones included. With the
+  // API off, requests that pass the same checks as the HTTP route.
+  int64 mcp_interactions = 3;
+  // Agent sessions created.
+  int64 sessions = 4;
 }
 
 // The field names are used as part of the event json sent
