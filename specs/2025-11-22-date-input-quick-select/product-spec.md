@@ -81,7 +81,10 @@ def date_input(
 ) -> date | tuple[date, ...] | None: ...
 ```
 
-The existing overloads narrow the mapping value according to the widget mode:
+Widget mode is the same rule `st.date_input` already uses for `value`: a scalar,
+`"today"`, an omitted `value`, or `None` creates a single-date input; a list or
+tuple — including an empty or one-element one — creates a range input. The
+overloads narrow the mapping value to that mode:
 
 - A single-date input accepts `Mapping[str, DatePresetValue]`.
 - A range input accepts `Mapping[str, DateRangePresetValue]`, with exactly two values
@@ -234,15 +237,16 @@ and availability configuration the calendar uses:
 - **A preset that is not selectable is shown disabled.** It keeps its label and position, so
   the list does not change from day to day, and it cannot be chosen with the pointer or
   the keyboard. It uses the same disabled treatment as the out-of-range months in the
-  calendar header picker. If every preset is disabled, the row stays visible with all
-  items disabled.
+  calendar header picker. This includes a range whose start is after its end only after
+  resolving `"today"`. If every preset is disabled, the row stays visible with all items
+  disabled.
 - **Nothing is snapped, dropped, reordered, or clamped.** A disabled preset never becomes
   a different date, so a label always describes the dates it selects.
 - **No exception depends on the calendar day.** An unavailable endpoint, a date outside
-  `min_value` / `max_value`, and two presets that collide on some days are not errors.
-  Raising would make an app that works on Wednesday crash for viewers on Monday,
-  which the spec guide's Principle 23 (fail fast, fail helpfully) says to avoid for
-  outcomes that depend on the environment.
+  `min_value` / `max_value`, two presets that collide on some days, and a range that
+  becomes inverted only after resolving `"today"` are not errors. Raising would make
+  an app that works on Wednesday crash for viewers on Monday, which `$23` (fail fast,
+  fail helpfully) says to avoid for outcomes that depend on the environment.
 - **`None` and `False` are unchanged.** `None` keeps the built-in snapping and hiding rules.
   `False` hides the row.
 
@@ -270,16 +274,21 @@ presets are never silently dropped, reordered, or clamped.
 | Single-date mode with a sequence value | Raise; each preset must resolve to one scalar date. A `str` such as `"today"` is a scalar, not a sequence of characters. |
 | Range mode with a scalar or a sequence whose length is not two | Raise; each preset must contain exactly one start and one end date. A `str` is a scalar here too. |
 | Unsupported or unparseable date value, including `None` | Raise using the same date-conversion guidance as `value`. |
-| Start date after end date | Raise; do not normalize an author-provided preset. This is stricter than `value`, which currently accepts an inverted range. |
+| Start date after end date when neither endpoint is the `"today"` literal | Raise; do not normalize a fixed author-provided preset. This is stricter than `value`, which currently accepts an inverted range. |
 
-These conditions are not errors, because they can change from run to run. They are
-handled as described in the [previous section](#interaction-with-available-dates-and-bounds):
+Validate preset shape against the mode implied by `value`. If Session State later
+switches a keyed widget into the other mode (for example a `"today"` default whose key
+already holds a range), do not raise and do not render the presets for that run.
 
-| Condition | Behavior |
-|---|---|
-| Endpoint unavailable under `enabled_dates` / `disabled_dates` | Preset shown disabled. |
-| Endpoint outside the resolved `min_value` / `max_value` | Preset shown disabled. |
-| Two labels that normalize to the same date or range | Allowed. The trigger shows the first matching label in mapping order. |
+Unavailable or out-of-bounds endpoints, duplicate normalized presets, and a range that
+becomes inverted only after resolving `"today"` are not errors; see
+[Interaction with available dates and bounds](#interaction-with-available-dates-and-bounds).
+Those presets stay in the list and are shown disabled. When either endpoint was the
+`"today"` literal and the resolved start is after the end, show the preset disabled
+rather than raising, so a rolling window that crosses a fixed deadline does not crash
+viewers after that day. An app that passes `date.today()` as a concrete `date` cannot be
+distinguished from a fixed date, so that form still hits the inverted-range raise once
+today passes the other endpoint; pass `"today"` when the endpoint should roll.
 
 Disabled state uses the resolved `min_value` and `max_value`, including Streamlit's
 computed defaults when either argument is omitted. If those bounds or the availability
@@ -300,17 +309,19 @@ configuration change on a later rerun, the state is recomputed.
   value, so quick select cannot bypass bounds or availability.
 - If the current value exactly matches a preset, the trigger shows its label (the first
   one, if several match). Otherwise, it shows the existing placeholder.
-- On a clearable input (one created with `value=None`), selecting the active preset again
-  clears the value, matching the current range control, and `required` applies as it does
-  to any other clear. A non-clearable input keeps the preset selected.
+- On an input with an empty default (`value=None`, or `value=()` for a range) and without
+  `required=True`, selecting the active preset again clears the value, matching the
+  current range control. Otherwise the preset stays selected (`required=True` makes the
+  frontend treat the widget as non-clearable, so the listbox keeps
+  `disallowEmptySelection`).
 - The current value does not have to match a preset. On a keyed widget, replacing or
   removing options on a later rerun does not change the widget value. Without a key,
   changing options changes widget identity and resets the value, matching how
   `options` behaves for `st.selectbox`.
 
 Custom mappings can update dynamically. Apps whose preset dates move with the calendar
-(for example `date.today()` ranges) should pass an explicit `key`, or a midnight rerun
-remounts the widget and drops the selection.
+(for example `date.today()` ranges) should pass an explicit `key`, or the first rerun
+after midnight remounts the widget and resets its value.
 
 ### Design and accessibility
 
@@ -325,8 +336,8 @@ confirm the visible `Date` label, since it sits next to the field's own label.
 
 Disabled presets use React Aria's disabled item state, so keyboard navigation skips them
 and assistive technology receives them as disabled. Labels render as plain text in the
-initial release. This departs from Principle 24 (Markdown everywhere): the label is also
-the trigger text and part of the accessible name, so Markdown rendering is future work.
+initial release. This departs from `$24` (Markdown everywhere): the label is also the
+trigger text and part of the accessible name, so Markdown rendering is future work.
 
 Long option lists scroll within the existing dropdown height. The listbox popover stays on
 the shared floating-overlay host, so it keeps working inside dialogs. The feature does not
@@ -347,9 +358,11 @@ state-management blocker:
   The listbox item already supports `isDisabled`, as the calendar header picker uses it for
   out-of-range months.
 - [`SingleDateInput.tsx`](../../frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx)
-  exposes the equivalent scalar `onChange(CalendarDate)` path. Extracting the existing
-  preset row/listbox into a shared component is sufficient to support single-date
-  mappings; no React Aria limitation requires range-only behavior.
+  exposes the equivalent scalar `onChange(CalendarDate | null)` path. Extracting the
+  existing preset row/listbox into a shared component is sufficient to support single-date
+  mappings; no React Aria limitation requires range-only behavior. The shared row must
+  keep the `null` path so clearable single-date inputs can clear by reselecting the
+  active preset through the existing handler.
 - React Aria's [DatePicker](https://react-aria.adobe.com/DatePicker) and
   [DateRangePicker](https://react-aria.adobe.com/DateRangePicker) are controlled by date
   values and change handlers, while its [ListBox](https://react-aria.adobe.com/ListBox)
@@ -359,12 +372,15 @@ state-management blocker:
   validation, including `shouldDisableDate`, and keep it in the list
   ([MUI X shortcuts](https://mui.com/x/react-date-pickers/shortcuts/)).
 
-The implementation is a bounded backend/protobuf/frontend change:
+The implementation can remain limited to the date-input backend, widget protocol, and
+frontend components:
 
-1. Parse and validate the mapping's shape in `time_widgets.py`, normalize its values to
-   ordered ISO strings, and include the normalized config in keyless widget identity.
-   Python does not evaluate bounds or availability for presets; the browser does. Do not
-   reuse `_convert_datelike_to_date` unchanged, because it hardcodes `"value"` as the
+1. Parse and validate the mapping's shape in `time_widgets.py`. Resolve dates for the
+   proto payload to ordered ISO strings, but hash keyless widget identity the same way
+   `value` does: keep `"today"` symbolic via `parse_date_deterministic_for_id` so a
+   keyless widget with `{"Today": "today"}` does not remount after midnight. Python does
+   not evaluate bounds or availability for presets; the browser does. Do not reuse
+   `_convert_datelike_to_date` unchanged, because it hardcodes `"value"` as the
    parameter name; preset parsing needs its own error path naming `quick_select_options`
    and the label. Classify a value as a sequence only when
    `isinstance(v, Sequence) and not isinstance(v, str)`, matching `_parse_date_value`.
@@ -373,35 +389,45 @@ The implementation is a bounded backend/protobuf/frontend change:
    A bare `StreamlitAPIException` is needed only if neither fits, and then with a stable
    kebab-case `error_id`.
 2. Add an explicit `DEFAULT` / `HIDDEN` / `CUSTOM` mode and repeated
-   `(label, values)` entries to `DateInput.proto`. An explicit mode avoids relying on
+   `(label, values)` entries to `DateInput.proto`. Make `DEFAULT` the zero value of the
+   enum (as `AvailabilityMode.NONE = 0` is today) so an unset field means current
+   behavior for older backends and omitted messages. An explicit mode avoids relying on
    protobuf repeated-field emptiness to distinguish `None`, `False`, and an invalid empty
    mapping.
 3. Keep generating built-in presets in the frontend for `DEFAULT`; deserialize custom
    ISO values to `CalendarDate` for `CUSTOM` and mark each item disabled with the shared
-   bounds and availability checks; render no row for `HIDDEN`.
+   bounds and availability checks (including ranges inverted only after resolving
+   `"today"`); render no row for `HIDDEN`.
 4. Extract the existing quick-select UI into a shared component used by range mode and,
    for custom mappings, single-date mode. Both parents continue to own commit/close
-   behavior through their existing handlers.
+   behavior through their existing handlers. When the row moves into `SingleDateInput`,
+   add the quick-select popover class to that file's `POPOVER_EXCLUDE_SELECTORS` (as
+   `RangeDateInput` already does for `.stDateInputQuickSelectPopover`) so opening the
+   listbox does not dismiss the single-date calendar.
 5. Describe the new parameter for the agent API and AppTest:
-   - Agent API: list `quick_select_options` in `_OMITTED["date_input"]` in
-     `agent_spec_coverage_test.py`, because presets are a browser shortcut over values a
-     client can already send directly, so they change neither what a request may send nor
-     the reported `value`.
-   - AppTest: `DateInput` does not expose the presets in the first release. `set_value()`
-     is how a test chooses a value.
+   - Agent API: omit `quick_select_options` from the first-release agent description
+     (`_OMITTED["date_input"]` in `agent_spec_coverage_test.py`). Presets are author
+     shortcuts over values a client can already send; reporting the label→dates mapping
+     would help an agent act on author-provided meaning (for example "pick the last
+     business day") without recomputing dates, and can land once the value path is
+     covered.
+   - AppTest: `DateInput` exposes a read-only `quick_select_options` property (`None`,
+     `False`, or a label-to-ISO-dates mapping). `set_value()` remains how a test chooses
+     a value.
 
 Coverage should include:
 
-- Backend parsing, proto, identity, and error-type tests, including the shape errors above
-  and that no preset condition tied to the calendar day raises.
+- Backend parsing, proto, identity, and error-type tests, including the shape errors above,
+  an inverted range that resolves only after `"today"`, and that no preset condition tied
+  to the calendar day raises.
 - Overload type tests.
-- The agent API coverage test, with the `_OMITTED["date_input"]` entry, and an AppTest check
-  that `DateInput` and `set_value()` are unaffected.
+- The agent API coverage test with the `_OMITTED["date_input"]` entry, and an AppTest check
+  that `DateInput.quick_select_options` reflects the configured mode.
 - Frontend tests for each mode, and for disabled state from bounds and from availability
   (an unavailable start, an unavailable end, an unavailable interior day that stays enabled,
-  and a preset outside `min_value` / `max_value`), plus duplicate labels, built-in
-  snapping for `None`, keyboard navigation past disabled items, and clearing with
-  `required`.
+  and a preset outside `min_value` / `max_value`), plus duplicate normalized values (the
+  trigger shows the first label in mapping order), built-in snapping for `None`, keyboard
+  navigation past disabled items, and clearing with `required`.
 - E2E tests for one custom range, one custom single date, a disabled preset with
   `disabled_dates`, hiding the default control, callbacks, `on_change="ignore"`, and forms.
 
@@ -412,7 +438,7 @@ The existing range quick-select unit and E2E tests provide the baseline.
 ### Option 1: Custom presets in single and range modes ✅ Preferred
 
 - Pros: Uses the same parameter and UI for one concept; addresses both reviewed use
-  cases; takes advantage of the now-Streamlit-owned React Aria implementation; avoids a
+  cases; takes advantage of the Streamlit-owned React Aria implementation; avoids a
   future API expansion for single dates.
 - Cons: Requires extracting a shared frontend control and adding single-date tests.
 
@@ -445,7 +471,7 @@ change validity from day to day. The options considered:
   preset that is disabled on Mondays.
 - **Raise an error.** Loud, but an app that works most days crashes for viewers on others,
   such as a "Previous day" preset on Sundays and Mondays when weekends are disabled.
-  Principle 23 says not to raise for outcomes that depend on the environment.
+  `$23` says not to raise for outcomes that depend on the environment.
 - **Drop the preset and log a warning.** The app keeps working, but the option appears and
   disappears by day, and the viewer sees nothing to explain it.
 - **Snap or drop like the built-in presets.** Streamlit cannot know the intended direction
