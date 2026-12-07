@@ -141,15 +141,7 @@ How queries are counted:
 
 ## Snowflake queries
 
-`snowflake_queries` lists the run's Snowflake query IDs and where each one ran. Each recorded query with a query ID goes to the run's `SnowflakeQueryLog` (`query_run_stats.py`) when it finishes: connector queries, SQLAlchemy queries through Snowflake's dialect, and Snowpark queries except its describe queries. Failed queries are included. The log is shared by the run's threads and guarded by a lock. A query reserves its place as soon as it finishes, before its stack is walked, so queries stay in the order they finished and the first 50 to finish are the ones listed. A timed query goes to the log of the run it started in, and a Snowpark query to the run current when it finishes, as with the totals.
-
-Each query records:
-
-- **`run_location`**: the main script, a fragment, a parallel fragment run or a callback, from the thread's `ThreadState`.
-- **`in_cache` and `in_command`**: the same overlap the totals use, so a listed query can be matched to the time it's part of.
-- **`app_frames`**: the innermost three frames of the thread's stack that are in the app's own files, innermost first. A file is the app's own if it's under the main script's directory, outside Streamlit, and not in a `site-packages` or `dist-packages` directory inside the main script's directory. Each frame is the first 12 hex characters of the SHA-256 digest of its file's bytes, and a line number. The digest is SHA-256 rather than `calc_hash`, which is BLAKE2b or MD5 depending on the platform, so it can be reproduced from the file bytes. A digest that matches no current file means the file changed since the run. The frames usually include the cached function or fragment the query ran in. The command, cached function or fragment itself isn't named, because the source shows it.
-
-The log keeps the first `MAX_SNOWFLAKE_QUERIES` (50) queries and counts the rest in `dropped`. Once it's full, a query only increments `dropped`, so its stack isn't walked. Hashes are cached per file, by modification time and size, so a query calls `os.stat` on each app file in its stack and reads a file only after it changes.
+`snowflake_queries` lists the run's Snowflake query IDs and where each one ran. The recorded queries are the same ones as the totals, including failed queries, except Snowpark's describe queries. Each location is a line number and a hash of the whole file, not a path or a function name. The hash is SHA-256 of the file's bytes, not `calc_hash`, so it can be reproduced from the file. The proto comments and `query_telemetry.py` define the fields and which queries are listed.
 
 ## CPU time
 
@@ -210,11 +202,7 @@ Choose the channel first. The page profile is for understanding how apps behave 
 
 Rules for new page profile fields:
 
-- **Anonymous.** Record counts, durations, values from a small fixed set, and random IDs. Never record names, keys, labels, paths, argument values or query text, and never hashes of them, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
-- **Snowflake query exception.** `snowflake_queries` is the one field that breaks the rule above. Don't add another like it.
-  - Query IDs aren't random. They identify a query only for someone allowed to read that account's query history.
-  - The browser forwards them only when metrics go to the host window. They are still in the `PageProfile` message every viewer receives.
-  - Its file hashes cover whole file contents, so they only confirm a file to someone who already has it, unlike hashes of short names.
+- **Anonymous.** Record counts, durations, values from a small fixed set, and identifiers that carry no content, such as a random ID or a Snowflake query ID. Snowflake assigns a UUID to each query. That ID is not a name, a path, or the SQL, and it identifies the query only for someone allowed to read that account's query history. A hash of a whole file's bytes is the same kind of identifier: it is not a hash of a short name, so it matches a file only for someone who already has the file. Never record names, keys, labels, paths, argument values or query text, and never hashes of those, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
 - **Fixed size per run.** Prefer per-run totals. If a list is needed, cap it and document what happens past the cap.
 - **Only what varies between real apps.** Record values that depend on the app, its data, its hosting, the network, the device or how people use it. Costs that are fixed for a given input, such as how long one element type takes to draw, belong in the performance suite (`.github/workflows/performance.yml`).
 - **Measure where the value is already known.** Don't add a serialization pass or a lock to the hot path to get a number. Keep overhead negligible next to the work being measured, for example a cache hit's argument hashing.
