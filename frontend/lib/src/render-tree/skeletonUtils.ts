@@ -146,12 +146,10 @@ export function keepPreviousContentForSkeleton(
     existingNode instanceof TransientNode ? existingNode.anchor : existingNode
   // Only elements and flex containers render the overlay, so the skeleton
   // replaces other blocks, such as expanders or tabs.
-  if (
-    !(
-      anchor instanceof ElementNode ||
-      (anchor instanceof BlockNode && anchor.deltaBlock.flexContainer)
-    )
-  ) {
+  if (!(
+    anchor instanceof ElementNode ||
+    (anchor instanceof BlockNode && anchor.deltaBlock.flexContainer)
+  )) {
     return undefined
   }
   const waitsForContent =
