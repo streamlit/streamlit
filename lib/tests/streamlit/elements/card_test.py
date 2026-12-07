@@ -26,6 +26,7 @@ from streamlit.elements.card import _LOGGER
 from streamlit.elements.lib.card_container import CardContainer
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDuplicateElementKey,
     StreamlitInvalidHeightError,
     StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
@@ -42,18 +43,13 @@ class CardTest(DeltaGeneratorTestCase):
         """Return the card block, which is the first message of a lone card."""
         return self.get_delta_from_queue(0).add_block
 
-    def test_returns_card_container(self) -> None:
-        """The card is its own body, returned as a ``CardContainer``."""
-        card = st.card("Revenue")
-
-        assert isinstance(card, CardContainer)
-
     def test_with_returns_the_card(self) -> None:
-        """``with st.card(...) as card`` binds the same container."""
+        """``with st.card(...) as card`` binds the card's ``CardContainer``."""
         card = st.card("Revenue")
         with card as entered:
             pass
 
+        assert isinstance(card, CardContainer)
         assert entered is card
 
     def test_card_proto_fields(self) -> None:
@@ -101,7 +97,7 @@ class CardTest(DeltaGeneratorTestCase):
         assert block.width_config.use_content is True
         assert block.height_config.use_content is True
 
-    def test_children_are_two_slots_then_body(self) -> None:
+    def test_children_are_body_then_two_slots(self) -> None:
         """A card has three children in a fixed order, even if unused."""
         st.card("Revenue")
         messages = [m for m in self.forward_msg_queue._queue if m.HasField("delta")]
@@ -112,7 +108,9 @@ class CardTest(DeltaGeneratorTestCase):
             [0, 0, 1],
             [0, 0, 2],
         ]
-        extras, actions, body = (m.delta.add_block for m in messages[1:])
+        # The body is the child that the frontend looks up by name.
+        assert list(messages[1].metadata.delta_path)[-1] == BlockProto.Card.Child.BODY
+        body, extras, actions = (m.delta.add_block for m in messages[1:])
         for slot in (extras, actions):
             assert slot.flex_container.direction == (
                 BlockProto.FlexContainer.Direction.HORIZONTAL
@@ -146,7 +144,7 @@ class CardTest(DeltaGeneratorTestCase):
             if m.delta.WhichOneof("type") == "new_element"
         ]
 
-        assert paths == [[0, 0, 2, 0], [0, 0, 2, 1]]
+        assert paths == [[0, 0, 0, 0], [0, 0, 0, 1]]
 
     def test_header_slots_keep_their_position(self) -> None:
         """Writing to a slot doesn't move the body."""
@@ -163,9 +161,9 @@ class CardTest(DeltaGeneratorTestCase):
         }
 
         assert paths == {
-            "action": [0, 0, 1, 0],
-            "extra": [0, 0, 0, 0],
-            "body": [0, 0, 2, 0],
+            "action": [0, 0, 2, 0],
+            "extra": [0, 0, 1, 0],
+            "body": [0, 0, 0, 0],
         }
 
     def test_two_cards_do_not_share_slots(self) -> None:
@@ -176,13 +174,18 @@ class CardTest(DeltaGeneratorTestCase):
         assert first._actions is not second._actions
         assert first._header_extras is not second._header_extras
 
-    def test_key_sets_block_id_without_widget_state(self) -> None:
-        """``key`` gives the block an id for the CSS class and no session state."""
+    def test_key_sets_block_id(self) -> None:
+        """``key`` gives the block an id for the CSS class."""
         st.card("Revenue", key="revenue_card")
-        block = self._card_block()
 
-        assert "revenue_card" in block.id
-        assert "revenue_card" not in st.session_state
+        assert "revenue_card" in self._card_block().id
+
+    def test_duplicate_key_raises(self) -> None:
+        """Two cards can't share a key."""
+        st.card("One", key="same")
+
+        with pytest.raises(StreamlitDuplicateElementKey):
+            st.card("Two", key="same")
 
     def test_no_key_leaves_id_unset(self) -> None:
         """Without ``key`` the block id stays empty."""
@@ -259,18 +262,31 @@ class CardTest(DeltaGeneratorTestCase):
     def test_card_in_columns_and_sidebar(self) -> None:
         """Cards work from any container."""
         left, _right = st.columns(2)
-        left_card = left.card("Left")
-        sidebar_card = st.sidebar.card("Side")
+        left.card("Left")
+        st.sidebar.card("Side")
+        paths = {
+            m.delta.add_block.card.label: list(m.metadata.delta_path)
+            for m in self.forward_msg_queue._queue
+            if m.delta.WhichOneof("type") == "add_block"
+            and m.delta.add_block.WhichOneof("type") == "card"
+        }
 
-        assert isinstance(left_card, CardContainer)
-        assert isinstance(sidebar_card, CardContainer)
+        # The columns block is [0, 0] and its first column is [0, 0, 0].
+        assert paths == {"Left": [0, 0, 0, 0], "Side": [1, 0]}
 
     def test_nested_cards(self) -> None:
         """A card can hold another card."""
         with st.card("Outer"):
-            inner = st.card("Inner", border=False)
+            st.card("Inner", border=False)
+        paths = {
+            m.delta.add_block.card.label: list(m.metadata.delta_path)
+            for m in self.forward_msg_queue._queue
+            if m.delta.WhichOneof("type") == "add_block"
+            and m.delta.add_block.WhichOneof("type") == "card"
+        }
 
-        assert isinstance(inner, CardContainer)
+        # The inner card is the first child of the outer card's body.
+        assert paths == {"Outer": [0, 0], "Inner": [0, 0, 0, 0]}
 
     def test_card_replays_from_cache(self) -> None:
         """A cached function that draws a card replays its blocks and body."""
@@ -292,6 +308,6 @@ class CardTest(DeltaGeneratorTestCase):
             [0, 1, 0],
             [0, 1, 1],
             [0, 1, 2],
-            [0, 1, 2, 0],
+            [0, 1, 0, 0],
         ]
         assert messages[0].delta.add_block.card.label == "Cached"

@@ -150,9 +150,15 @@ message Block {
   }
 
   // A titled panel with a header and a body. Its children are always three
-  // blocks, in this order: the header extras slot, the actions slot, and the
-  // body. Width, height, and the key (`id`) are on the parent Block.
+  // blocks: the body, then two header slots. Width, height, and the key (`id`)
+  // are on the parent Block.
   message Card {
+    // Index of a child block that the frontend and backend both rely on. The
+    // body comes first so that other children can be added after it.
+    enum Child {
+      BODY = 0;
+    }
+
     // The card title. Inline Markdown.
     string label = 1;
     // An emoji or Material icon shown before the label.

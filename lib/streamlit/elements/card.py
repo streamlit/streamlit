@@ -362,19 +362,11 @@ class CardMixin:
             ),
         )
 
-        # The slots and the body are always created, in this order, so the
-        # body keeps its place whether or not a slot is written. The agent API
-        # treats the slots and the body as transparent, so it reports the
-        # body's content as the card's own.
+        # The body and the header slots are always created, with the body first
+        # at ``BlockProto.Card.Child.BODY``, so every child keeps its place
+        # whether or not a slot is written. The agent API treats them as
+        # transparent, so it reports the body's content as the card's own.
         slot_agent_props = agent_spec.block("container", transparent=True)
-        header_extras = card_dg._block(
-            _header_slot_proto(justify="left"),
-            agent_props=slot_agent_props,
-        )
-        actions = card_dg._block(
-            _header_slot_proto(justify="right"),
-            agent_props=slot_agent_props,
-        )
         body = cast(
             "CardContainer",
             card_dg._block(
@@ -383,8 +375,14 @@ class CardMixin:
                 agent_props=slot_agent_props,
             ),
         )
-        body._header_extras = header_extras
-        body._actions = actions
+        body._header_extras = card_dg._block(
+            _header_slot_proto(justify="left"),
+            agent_props=slot_agent_props,
+        )
+        body._actions = card_dg._block(
+            _header_slot_proto(justify="right"),
+            agent_props=slot_agent_props,
+        )
         return body
 
     @property

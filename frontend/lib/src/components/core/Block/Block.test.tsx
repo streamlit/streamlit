@@ -877,9 +877,9 @@ describe("BlockNodeRenderer card blocks", () => {
     return new BlockNode(
       FAKE_SCRIPT_HASH,
       [
+        makeSlot(slots.body ?? [], Direction.VERTICAL),
         makeSlot(slots.extras ?? [], Direction.HORIZONTAL),
         makeSlot(slots.actions ?? [], Direction.HORIZONTAL),
-        makeSlot(slots.body ?? [], Direction.VERTICAL),
       ],
       new BlockProto({
         allowEmpty: true,
@@ -917,6 +917,26 @@ describe("BlockNodeRenderer card blocks", () => {
       screen.getByText("actions child")
     )
     expect(header).not.toContainElement(screen.getByText("body child"))
+  })
+
+  it("keeps a stretching card at least a grid column wide in a row", () => {
+    const row = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [makeCard({}, {}, { id: "$$ID-abc123-row_card" })],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {
+          direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+        },
+        widthConfig: { useStretch: true },
+      })
+    )
+    renderWithContexts(makeBlockNodeComponent(row))
+
+    const cardWrapper = screen
+      .getAllByTestId("stLayoutWrapper")
+      .find(wrapper => wrapper.classList.contains("st-key-row_card"))
+    expect(cardWrapper).toHaveStyle({ flex: "1 1 12.5rem" })
   })
 
   it("places st-key-* on the layout wrapper", () => {

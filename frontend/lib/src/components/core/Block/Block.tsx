@@ -52,6 +52,7 @@ import Tabs, { type TabProps } from "~lib/components/elements/Tabs/Tabs"
 import Form from "~lib/components/widgets/Form/Form"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
+import { sizes } from "~lib/theme/primitives/sizes"
 import { notNullOrUndefined } from "~lib/util/utils"
 
 import { GridContainer } from "./GridContainer"
@@ -437,7 +438,7 @@ export const BlockNodeRenderer = (
     minStretchBehavior = "8rem"
   } else if (node.deltaBlock.type === "card") {
     // A card's header has to work down to the minimum st.grid column width.
-    minStretchBehavior = "12.5rem"
+    minStretchBehavior = sizes.gridMinColumnWidth
   } else if (node.deltaBlock.type === "chatMessage") {
     if (node.isEmpty) {
       minStretchBehavior = "8rem"
@@ -610,8 +611,8 @@ export const BlockNodeRenderer = (
 
   if (node.deltaBlock.card) {
     keyClassOnWrapper = true
-    // The card's children are its `header_extras` slot (0), `actions` slot (1),
-    // and body (2). Empty slots render nothing.
+    // The card's children are its body, then its `header_extras` slot (1) and
+    // `actions` slot (2). Empty slots render nothing.
     const renderCardSlot = (index: number): ReactNode => {
       const slot = node.children[index]
       if (!(slot instanceof BlockNode) || slot.isEmpty) {
@@ -631,9 +632,9 @@ export const BlockNodeRenderer = (
         {...getHeightContextProps(node.deltaBlock.heightConfig)}
         {...getWidthContextProps(node.deltaBlock.widthConfig)}
         isStale={isStale}
-        headerExtras={renderCardSlot(0)}
-        actions={renderCardSlot(1)}
-        body={renderCardSlot(2)}
+        headerExtras={renderCardSlot(1)}
+        actions={renderCardSlot(2)}
+        body={renderCardSlot(BlockProto.Card.Child.BODY)}
       />
     )
   }

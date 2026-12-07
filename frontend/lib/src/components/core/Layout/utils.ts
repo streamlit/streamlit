@@ -16,6 +16,8 @@
 
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
+import type { sizes } from "~lib/theme/primitives/sizes"
+
 export enum Direction {
   HORIZONTAL = "row",
   VERTICAL = "column",
@@ -24,7 +26,7 @@ export enum Direction {
 export type MinFlexElementWidth =
   | "fit-content"
   | "14rem"
-  | "12.5rem"
+  | typeof sizes.gridMinColumnWidth
   | "8rem"
   | undefined
 

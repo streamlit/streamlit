@@ -117,10 +117,17 @@ def test_surfaces_and_nested_background(app: Page):
     assert colors["outlined"] == colors["frameless"]
     assert colors["filled_with_outline"] == colors["filled_without_outline"]
     assert colors["outlined"] != colors["filled_with_outline"]
+    sidebar_background = app.get_by_test_id("stSidebar").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+    assert colors["filled_with_outline"] != sidebar_background
+    assert colors["filled_without_outline"] != sidebar_background
 
     # Only the frameless card has no frame, so it is the shortest.
     heights = {s: _box(_card(app, f"sidebar_{s}"))["height"] for s in SURFACES}
     assert heights["frameless"] < heights["outlined"]
+    # The transparent border of a card without an outline keeps its size.
+    assert abs(heights["outlined"] - heights["filled_without_outline"]) < 1
 
     # A filled card inside another card swaps the background again.
     outer = _card(app, "nested_outer")

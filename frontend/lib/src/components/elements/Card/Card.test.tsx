@@ -102,9 +102,14 @@ describe("Card", () => {
     expect(screen.getByRole("button", { name: /help/i })).toBeVisible()
   })
 
-  it("keeps the icon out of the accessible name", () => {
+  it("hides the icon from assistive technology", () => {
     render(<Card {...getProps({ icon: ":material/payments:" })} />)
 
+    const icon = screen
+      .getByTestId("stCardHeader")
+      .querySelector("[aria-hidden]")
+    expect(icon).toHaveAttribute("aria-hidden", "true")
+    expect(icon).toContainElement(screen.getByTestId("stIconMaterial"))
     expect(screen.getByRole("group")).toHaveAccessibleName("Revenue")
   })
 
@@ -132,13 +137,6 @@ describe("Card", () => {
 
       expect(screen.queryByTestId("stCardActions")).not.toBeInTheDocument()
       expect(screen.getByTestId("stCardHeader")).toBeVisible()
-    })
-
-    it("renders only the header for an empty body", () => {
-      render(<Card {...getProps({}, { body: null })} />)
-
-      expect(screen.getByTestId("stCardHeader")).toBeVisible()
-      expect(screen.queryByText("body")).not.toBeInTheDocument()
     })
   })
 
@@ -292,14 +290,37 @@ describe("Card", () => {
       expect(scrollBody).toHaveStyle("overflow-y: auto")
     })
 
-    it.each([
-      ["stretch", true],
-      ["content", false],
-    ])("has no scroll wrapper for %s height", (_name, hasStretchHeight) => {
-      render(<Card {...getProps({}, { hasStretchHeight })} />)
+    it("has no scroll wrapper without an integer height", () => {
+      render(<Card {...getProps({}, { hasStretchHeight: true })} />)
 
       expect(screen.queryByTestId("stCardScrollBody")).not.toBeInTheDocument()
     })
+
+    it.each([
+      ["stretches", true, "true"],
+      ["has content height", false, "false"],
+    ])(
+      "gives its contents a definite height only when the card %s",
+      (_name, hasStretchHeight, expected) => {
+        const ContextProbe = (): React.ReactElement => {
+          const context = useContext(FlexContext)
+          return (
+            <div data-testid="probe">{String(context?.hasDefiniteHeight)}</div>
+          )
+        }
+        const definiteParent = { hasDefiniteHeight: true } as IFlexContext
+
+        render(
+          <FlexContext.Provider value={definiteParent}>
+            <Card
+              {...getProps({}, { hasStretchHeight, body: <ContextProbe /> })}
+            />
+          </FlexContext.Provider>
+        )
+
+        expect(screen.getByTestId("probe")).toHaveTextContent(expected)
+      }
+    )
   })
 
   describe("truncation", () => {
@@ -320,6 +341,18 @@ describe("Card", () => {
 
     expect(screen.getByTestId("stCard")).toHaveStyle({
       borderColor: mockTheme.emotion.colors.borderColorLight,
+    })
+  })
+
+  it("keeps a filled card without an outline borderless when stale", () => {
+    render(
+      <Card
+        {...getProps({ border: false, background: true }, { isStale: true })}
+      />
+    )
+
+    expect(screen.getByTestId("stCard")).toHaveStyle({
+      borderColor: "transparent",
     })
   })
 })

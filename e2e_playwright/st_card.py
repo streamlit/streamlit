@@ -123,7 +123,7 @@ with st.card("Table and code", key="filled_contents", background=True, border=Fa
     st.code("revenue = sum(df.revenue)", language="python")
 
 st.header("Nested")
-with st.card("Outer", key="nested_outer"):
+with st.card("Outer", background=True, key="nested_outer"):
     with st.card("Inner", border=False, background=True, key="nested_inner"):
         st.write("Inner body")
 
