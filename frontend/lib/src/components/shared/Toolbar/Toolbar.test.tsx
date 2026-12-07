@@ -18,6 +18,7 @@ import { Info } from "@emotion-icons/material-outlined"
 import { act, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
+import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import { render } from "~lib/test_util"
 
 import { TOP_DISTANCE } from "./styled-components"
@@ -26,6 +27,7 @@ import Toolbar, {
   type ToolbarActionProps,
   type ToolbarProps,
 } from "./Toolbar"
+import { ToolbarBesideContext } from "./ToolbarBesideContext"
 
 const onExpand = vi.fn()
 const onCollapse = vi.fn()
@@ -215,6 +217,91 @@ describe("Toolbar element", () => {
         name: /^Close fullscreen: Revenue table$/,
       })
     ).toBeInTheDocument()
+  })
+})
+
+describe("Toolbar beside an element", () => {
+  beforeEach(() => {
+    document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
+    vi.clearAllMocks()
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 40,
+      right: 200,
+      bottom: 140,
+      left: 20,
+      width: 180,
+      height: 100,
+      x: 20,
+      y: 40,
+      toJSON: () => ({}),
+    })
+  })
+
+  afterEach(() => {
+    document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
+    vi.restoreAllMocks()
+  })
+
+  it("portals a vertical toolbar flush with the element top", () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })}>
+            <ToolbarAction {...getToolbarActionsProps()} />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(
+      toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)
+    ).toBeInTheDocument()
+    expect(toolbar).toHaveStyle({
+      position: "fixed",
+      top: "40px",
+      left: "204px",
+    })
+    expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
+      flexDirection: "column",
+    })
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
+  })
+
+  it("keeps the floating toolbar in fullscreen", () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ isFullScreen: true, locked: true })}
+          />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).toBeNull()
+    expect(toolbar).toHaveStyle({ position: "absolute" })
+    expect(
+      screen.queryByTestId("stElementToolbarAnchor")
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows on hover of the element when unlocked", async () => {
+    const user = userEvent.setup()
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+
+    await user.hover(screen.getByTestId("toolbar-host"))
+    expect(toolbar).toHaveStyle({ opacity: "1" })
   })
 })
 

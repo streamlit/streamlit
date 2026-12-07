@@ -16,6 +16,7 @@
 
 import styled from "@emotion/styled"
 
+import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolbar/overlayToolbarSpacing"
 import { MARKDOWN_ELLIPSIS_CLASS } from "~lib/hooks/useLabelTitleTooltip"
 import { STALE_TRANSITION_PARAMS } from "~lib/theme/consts"
 
@@ -175,12 +176,16 @@ export const StyledCardActions = styled.div({
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body.
+ * wrapper scrolls the body. The wrapper clips its edges, so the top padding
+ * leaves room for the floating toolbar of the first element, like a
+ * fixed-height `st.container`. It replaces the gap below the header.
  */
-export const StyledCardScrollBody = styled.div({
+export const StyledCardScrollBody = styled.div(({ theme }) => ({
   display: "flex",
   flexDirection: "column",
   flex: "1 1 0",
   minHeight: 0,
   overflowY: "auto",
-})
+  marginTop: `calc(-1 * ${theme.spacing.lg})`,
+  paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+}))

@@ -14,13 +14,22 @@
  * limitations under the License.
  */
 
-import type { ReactElement } from "react"
+import {
+  type ReactElement,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
+import { FloatingPortal } from "@floating-ui/react"
 
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import Button, {
   BaseButtonKind,
 } from "~lib/components/shared/BaseButton/BaseButton"
@@ -28,12 +37,14 @@ import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+import useTimeout from "~lib/hooks/useTimeout"
 
 import {
   StyledToolbar,
   StyledToolbarWrapper,
   type StyledToolbarWrapperProps,
 } from "./styled-components"
+import { ToolbarBesideContext } from "./ToolbarBesideContext"
 
 /**
  * Compose an icon-only toolbar button's accessible name.
@@ -63,6 +74,7 @@ export function ToolbarAction({
   labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
+  const vertical = useContext(ToolbarBesideContext)
 
   const displayLabel = show_label ? label : ""
   return (
@@ -75,7 +87,7 @@ export function ToolbarAction({
             style={{ fontSize: theme.fontSizes.sm }}
           />
         }
-        placement={Placement.TOP}
+        placement={vertical ? Placement.LEFT : Placement.TOP}
         // The default tooltip delay (== how fast the tooltip is triggered) of 200ms
         // is a bit too fast for the toolbar use case. Therefore, we are setting it to 1000ms.
         onMouseEnterDelay={1000}
@@ -120,6 +132,115 @@ export interface ToolbarProps {
   labelContext?: string
 }
 
+type BesideCoords = { top: number; left: number }
+
+/**
+ * Portals a vertical toolbar to the right of its element so ancestors that
+ * clip overflow (sidebar, narrow columns) cannot cut it off.
+ */
+function BesideToolbarPortal({
+  locked,
+  children,
+}: {
+  locked: boolean
+  children: React.ReactNode
+}): ReactElement {
+  const theme = useEmotionTheme()
+  const anchorRef = useRef<HTMLSpanElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const elementRef = useRef<HTMLElement | null>(null)
+  const [coords, setCoords] = useState<BesideCoords | null>(null)
+  const [hovered, setHovered] = useState(false)
+
+  const { clear: clearClose, restart: scheduleClose } = useTimeout(
+    () => setHovered(false),
+    120,
+    { autoStart: false }
+  )
+
+  useLayoutEffect(() => {
+    const element = anchorRef.current?.parentElement ?? null
+    elementRef.current = element
+    if (!element) {
+      return undefined
+    }
+
+    const update = (): void => {
+      // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Positions the portaled toolbar
+      const rect = element.getBoundingClientRect()
+      const rootFontPx = Number.parseFloat(
+        getComputedStyle(document.documentElement).fontSize
+      )
+      const gap =
+        (Number.parseFloat(theme.spacing.twoXS) || 0.25) * (rootFontPx || 16)
+      setCoords({ top: rect.top, left: rect.right + gap })
+    }
+
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    window.addEventListener("resize", update)
+    // Capture scroll from the sidebar, main view, and nested scrollers.
+    window.addEventListener("scroll", update, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", update)
+      window.removeEventListener("scroll", update, true)
+    }
+  }, [theme.spacing.twoXS])
+
+  // Document mouseover crosses the portal boundary, which element-level
+  // pointer events do not reliably do (same pattern as useHoverSubmenu).
+  useEffect(() => {
+    if (locked) {
+      return undefined
+    }
+    const handleMouseOver = (event: MouseEvent): void => {
+      const target = event.target as Element
+      if (elementRef.current?.contains(target) === true) {
+        clearClose()
+        setHovered(true)
+      } else if (toolbarRef.current?.contains(target) === true) {
+        clearClose()
+        setHovered(true)
+      } else if (hovered) {
+        scheduleClose()
+      }
+    }
+    document.addEventListener("mouseover", handleMouseOver)
+    return () => document.removeEventListener("mouseover", handleMouseOver)
+  }, [locked, hovered, clearClose, scheduleClose])
+
+  const shown = locked || hovered
+
+  return (
+    <>
+      {/* Keeps the toolbar a child of StyledToolbarElementContainer for lookup. */}
+      <span ref={anchorRef} data-testid="stElementToolbarAnchor" />
+      {coords !== null && (
+        <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
+          <StyledToolbarWrapper
+            ref={toolbarRef}
+            className="stElementToolbar"
+            data-testid="stElementToolbar"
+            locked={shown}
+            beside
+            besidePortaled
+            style={{ top: coords.top, left: coords.left }}
+          >
+            <StyledToolbar
+              vertical
+              data-testid="stElementToolbarButtonContainer"
+            >
+              {children}
+            </StyledToolbar>
+          </StyledToolbarWrapper>
+        </FloatingPortal>
+      )}
+    </>
+  )
+}
+
 const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
   onExpand,
   onCollapse,
@@ -134,6 +255,38 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
+  // Fullscreen keeps the floating bar: the element fills the viewport.
+  const placedBeside = useContext(ToolbarBesideContext) && !isFullScreen
+
+  const actions = (
+    <>
+      {children}
+      {showFullscreenButton && (
+        <ToolbarAction
+          label="Fullscreen"
+          icon={Fullscreen}
+          onClick={() => onExpand()}
+          labelContext={labelContext}
+        />
+      )}
+      {showCloseFullscreenButton && (
+        <ToolbarAction
+          label="Close fullscreen"
+          icon={FullscreenExit}
+          onClick={() => onCollapse()}
+          labelContext={labelContext}
+        />
+      )}
+    </>
+  )
+
+  if (placedBeside) {
+    return (
+      <BesideToolbarPortal locked={locked || isFullScreen}>
+        {actions}
+      </BesideToolbarPortal>
+    )
+  }
 
   return (
     <StyledToolbarWrapper
@@ -143,23 +296,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
-        {children}
-        {showFullscreenButton && (
-          <ToolbarAction
-            label="Fullscreen"
-            icon={Fullscreen}
-            onClick={() => onExpand()}
-            labelContext={labelContext}
-          />
-        )}
-        {showCloseFullscreenButton && (
-          <ToolbarAction
-            label="Close fullscreen"
-            icon={FullscreenExit}
-            onClick={() => onCollapse()}
-            labelContext={labelContext}
-          />
-        )}
+        {actions}
       </StyledToolbar>
     </StyledToolbarWrapper>
   )

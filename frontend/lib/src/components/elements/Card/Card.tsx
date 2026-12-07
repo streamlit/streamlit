@@ -34,6 +34,7 @@ import { Direction } from "~lib/components/core/Layout/utils"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/ToolbarBesideContext"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
@@ -140,18 +141,25 @@ const Card = ({
     [background, theme]
   )
 
+  // Portaled beside the element so clipping ancestors (sidebar, narrow
+  // columns) cannot cut it off. A scroll body still clips in-tree content, so
+  // a fixed-height card keeps the floating toolbar.
+  const toolbarBeside = !hasFixedHeight
+
   const bodyContent = (
-    <FlexContextProvider
-      direction={Direction.VERTICAL}
-      hasFixedHeight={hasFixedHeight}
-      hasStretchHeight={hasStretchHeight}
-      parentWidth={parentWidth}
-      hasContentWidth={hasContentWidth}
-      hasFixedWidth={hasFixedWidth}
-      parentContext={parentContext}
-    >
-      {body}
-    </FlexContextProvider>
+    <ToolbarBesideContext.Provider value={toolbarBeside}>
+      <FlexContextProvider
+        direction={Direction.VERTICAL}
+        hasFixedHeight={hasFixedHeight}
+        hasStretchHeight={hasStretchHeight}
+        parentWidth={parentWidth}
+        hasContentWidth={hasContentWidth}
+        hasFixedWidth={hasFixedWidth}
+        parentContext={parentContext}
+      >
+        {body}
+      </FlexContextProvider>
+    </ToolbarBesideContext.Provider>
   )
 
   const headerContent = (
