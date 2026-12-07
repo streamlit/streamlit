@@ -1061,6 +1061,16 @@ def _snapshot_schema() -> dict[str, Any]:
                     "or is in a closed dialog is in the tree but not here."
                 ),
             },
+            "notices": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Streamlit's own notes about this snapshot, such as that the "
+                    "user changed the app in a view the `show_view` tool showed "
+                    "since your last call. Fixed text that never includes app "
+                    "content. Normally absent."
+                ),
+            },
             "undescribed_types": {
                 "type": "array",
                 "items": {"type": "string"},

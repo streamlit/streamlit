@@ -851,6 +851,7 @@ class ConfigTest(unittest.TestCase):
                 "server.customComponentBaseUrlPath",
                 "server.disconnectedSessionTTL",
                 "server.enableAgentApi",
+                "server.enableAgentView",
                 "server.enableCORS",
                 "server.enableExpensiveMemoryStats",
                 "server.enableStaticServing",
@@ -1259,6 +1260,7 @@ class ConfigTest(unittest.TestCase):
         """The agent API options are public and default to the documented values."""
         expected_defaults = {
             "server.enableAgentApi": False,
+            "server.enableAgentView": False,
             "server.agentWaitTimeout": 30,
             "server.agentSessionTTL": 900,
             "server.agentMaxSessions": 100,

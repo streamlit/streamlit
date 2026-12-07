@@ -1434,6 +1434,26 @@ _create_option(
 )
 
 _create_option(
+    "server.enableAgentView",
+    description="""
+        Let the MCP endpoint at `/_stcore/agent/mcp` show the app to the user
+        inside chat applications that support MCP Apps.
+
+        When this is on, the endpoint also lists the `show_view` tool, which
+        the model calls to show the app as it is in an agent session, and
+        serves the view that tool renders. Everything the view exchanges with
+        the app travels as MCP tool calls, so it needs no address or
+        credentials beyond the MCP connection. It requires
+        `server.enableAgentApi`.
+
+        Note: This is an experimental feature, part of the experimental agent
+        API. See `server.enableAgentApi`.
+    """,
+    default_val=False,
+    type_=bool,
+)
+
+_create_option(
     "server.trustedUserHeaders",
     description="""
         HTTP headers to embed in st.user.

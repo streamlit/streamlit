@@ -50,6 +50,7 @@ from streamlit.runtime.agent import (
     protocol,
     snapshot,
     usage,
+    view,
 )
 from streamlit.web.server import server_util
 from streamlit.web.server.starlette import starlette_websocket
@@ -433,6 +434,9 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
     interact_path = make_url_path(base_url or "", _ROUTE_AGENT_INTERACT)
     schema_path = make_url_path(base_url or "", _ROUTE_AGENT_SCHEMA)
     mcp_path = make_url_path(base_url or "", _ROUTE_AGENT_MCP)
+    # Read once, like `enabled`: the tool list must not change during a
+    # connection.
+    view_enabled = enabled and bool(config.get_option("server.enableAgentView"))
 
     # Built on the first request so an app that never serves it pays nothing,
     # then cached: it depends only on `enabled`, read once above, and on the
@@ -455,7 +459,8 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
     @functools.cache
     def mcp_tools() -> list[dict[str, Any]]:
         session_ttl = float(config.get_option("server.agentSessionTTL"))
-        return protocol.build_mcp_tools(session_ttl=session_ttl)
+        tools = protocol.build_mcp_tools(session_ttl=session_ttl)
+        return [*tools, *view.build_tools()] if view_enabled else tools
 
     def error_response(code: errors.AgentErrorCode, message: str) -> Response:
         status, body = http_refusal(code, message)
@@ -518,6 +523,76 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             )
         return 200, body
 
+    async def call_view_tool(
+        request: Request,
+        session_registry: interaction.AgentSessionRegistry,
+        message: mcp.Message,
+        call: mcp.ToolCall,
+    ) -> Response:
+        """Answer `show_view`, `view_poll`, and `view_send`, after the identity
+        check `get_data` applies.
+
+        None of them takes the in-flight lock: `show_view` and `view_poll` run
+        no app code, and `view_send` applies its own rule.
+        """
+
+        def refusal(exc: errors.AgentRequestError) -> Response:
+            reason = exc.message
+            if exc.code == "unknown_session":
+                reason = mcp.unknown_session_message()
+            result = mcp.tool_error(exc.code, reason)
+            return _jsonrpc_response(200, mcp.jsonrpc_result(message.id, result))
+
+        def text_argument(name: str) -> str | None:
+            value = call.arguments.get(name)
+            if value is None or isinstance(value, str):
+                return value
+            raise errors.AgentRequestError(
+                "invalid_request", f"`{name}` must be a string."
+            )
+
+        def required_text(name: str) -> str:
+            value = text_argument(name)
+            if value is None:
+                raise errors.AgentRequestError(
+                    "invalid_request", f"`{name}` is required."
+                )
+            return value
+
+        try:
+            session_id = required_text("session_id")
+            cursor = text_argument("cursor") if call.name == "view_poll" else None
+            sent = required_text("message") if call.name == "view_send" else ""
+            session = session_registry.get(session_id, _user_info(request))
+            app_session = session_registry.app_session(session)
+            if call.name == "view_poll":
+                polled = await _unless_disconnected(
+                    request, view.poll(session, app_session, cursor)
+                )
+                text = view.poll_text(polled)
+            elif call.name == "view_send":
+                view.send(
+                    session,
+                    lambda back_msg: runtime.handle_backmsg(
+                        session.app_session_id, back_msg
+                    ),
+                    sent,
+                )
+                text = "{}"
+            else:
+                text = view.shown_text()
+        except _ClientGoneError:
+            # Nobody reads this: the view's poll ended with its client.
+            return _jsonrpc_response(
+                200,
+                mcp.jsonrpc_result(message.id, mcp.tool_result("{}", is_error=False)),
+            )
+        except errors.AgentRequestError as exc:
+            return refusal(exc)
+        return _jsonrpc_response(
+            200, mcp.jsonrpc_result(message.id, mcp.tool_result(text, is_error=False))
+        )
+
     async def call_tool(
         request: Request,
         session_registry: interaction.AgentSessionRegistry,
@@ -526,9 +601,14 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
         """Answer a `tools/call` request: `interact` through the interact
         route's code path, and `get_data` after the session's identity check.
         """
-        call = mcp.tool_call(message)
+        call = mcp.tool_call(
+            message, extra_names=view.VIEW_TOOL_NAMES if view_enabled else ()
+        )
         if call is None:
             return _jsonrpc_response(200, mcp.tool_call_refusal(message))
+
+        if call.name in view.VIEW_TOOL_NAMES:
+            return await call_view_tool(request, session_registry, message, call)
 
         if call.name == "interact":
             status, body = await run_interaction(
@@ -560,6 +640,28 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             mcp.render_get_data, message.id, runtime.media_file_mgr, arguments
         )
         return Response(rendered, media_type="application/json")
+
+    def list_resources(message: mcp.Message) -> dict[str, Any]:
+        """Answer `resources/list`: the MCP Apps view, when it is on."""
+        if not view_enabled:
+            return mcp.jsonrpc_error(
+                message.id, mcp.METHOD_NOT_FOUND, "This server has no resources."
+            )
+        return mcp.jsonrpc_result(message.id, view.list_resources())
+
+    def read_resource(message: mcp.Message) -> dict[str, Any]:
+        """Answer `resources/read`: the MCP Apps view, when it is on."""
+        params = message.params
+        uri = params.get("uri") if isinstance(params, dict) else None
+        if not view_enabled:
+            return mcp.jsonrpc_error(
+                message.id, mcp.METHOD_NOT_FOUND, "This server has no resources."
+            )
+        if uri != view.VIEW_RESOURCE_URI:
+            return mcp.jsonrpc_error(
+                message.id, mcp.INVALID_PARAMS, "Unknown resource `uri`."
+            )
+        return mcp.jsonrpc_result(message.id, view.read_resource())
 
     async def answer_schema(request: Request) -> Response:  # noqa: RUF029 - endpoints are async
         """Serve the OpenAPI document, whether or not the API is on.
@@ -711,10 +813,17 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
         try:
             if message.method == "tools/call":
                 return await call_tool(request, registry, message)
+            if message.method == "resources/list":
+                return _jsonrpc_response(200, list_resources(message))
+            if message.method == "resources/read":
+                return _jsonrpc_response(200, read_resource(message))
             return _jsonrpc_response(
                 200,
                 mcp.answer(
-                    message, instructions=protocol.MCP_INSTRUCTIONS, tools=mcp_tools()
+                    message,
+                    instructions=protocol.MCP_INSTRUCTIONS,
+                    tools=mcp_tools(),
+                    resources=view_enabled,
                 ),
             )
         except Exception:
