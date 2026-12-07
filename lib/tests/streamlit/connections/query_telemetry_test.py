@@ -1042,6 +1042,8 @@ def _nested_app_frames(
     """Return the app frames from ``depth`` nested calls, and the line of each
     call, innermost first.
     """
+    # The base case's call is 2 lines below, and the recursive call 3 lines
+    # below. `line + 1` is that recursive call.
     line = sys._getframe().f_lineno + 2
     if depth == 0:
         return query_telemetry._app_frames(app_dir), [line]
@@ -1107,8 +1109,8 @@ def test_streamlit_files_are_never_app_files() -> None:
 def test_listing_failures_still_count_the_query(
     app_ctx: ScriptRunContext, clock: FakeClock
 ) -> None:
-    """A failure while reading a query's ID or listing the query leaves it
-    counted and timed, and out of the list.
+    """A failure while reading a query's ID leaves it counted and timed, and
+    out of the list. A failure while finding its app frames still lists it.
     """
 
     class BrokenCursor:
@@ -1126,7 +1128,9 @@ def test_listing_failures_still_count_the_query(
     totals = _totals(app_ctx)
     assert totals.queries == 2
     assert totals.time == pytest.approx(1.0)
-    assert _query_ids(app_ctx.shared.stats) == []
+    queries = _snowflake_queries(app_ctx.shared.stats)
+    assert [query.query_id for query in queries] == ["query"]
+    assert queries[0].app_frames == ()
 
 
 def test_file_hash_follows_the_file_contents(tmp_path: Path) -> None:

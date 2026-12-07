@@ -260,19 +260,29 @@ def _add_snowflake_query(
     index = snowflake_queries.reserve()
     if index is None:
         return
-    snowflake_queries.set(
-        index,
-        SnowflakeQueryRecord(
+    try:
+        # The query ID is already known. A failure while finding where it ran
+        # still lists it, so the reserved place isn't left empty.
+        record = SnowflakeQueryRecord(
             query_id=query_id,
             run_location=_run_location(),
             in_cache=in_cache,
             in_command=in_command,
             app_frames=_app_frames(app_dir) if app_dir is not None else (),
-        ),
-    )
+        )
+    except Exception as ex:
+        _LOGGER.debug("Failed to locate a Snowflake query", exc_info=ex)
+        record = SnowflakeQueryRecord(
+            query_id=query_id,
+            run_location=SnowflakeQuery.MAIN_SCRIPT,
+            in_cache=in_cache,
+            in_command=in_command,
+            app_frames=(),
+        )
+    snowflake_queries.set(index, record)
 
 
-def _query_id(value: Any) -> str | None:
+def _valid_query_id(value: Any) -> str | None:
     """Return ``value`` if it's a non-empty query ID string, else None."""
     return value if isinstance(value, str) and value else None
 
@@ -363,7 +373,7 @@ def _start_query_safely() -> QueryTimer | None:
 def _finish_safely(timer: QueryTimer, query_id_source: Any = None) -> None:
     """Finish ``timer`` with the query ID in ``query_id_source.sfqid``, if any."""
     try:
-        query_id = _query_id(getattr(query_id_source, "sfqid", None))
+        query_id = _valid_query_id(getattr(query_id_source, "sfqid", None))
     except Exception as ex:
         # The query still counts toward the totals, without being listed.
         _LOGGER.debug("Failed to read a query ID", exc_info=ex)
@@ -475,7 +485,7 @@ def _record_snowpark_query(query_record: Any) -> None:
         # Snowpark runs describe queries itself to learn result schemas, so
         # they don't point at app code worth optimizing.
         if not getattr(query_record, "is_describe", False):
-            query_id = _query_id(getattr(query_record, "query_id", None))
+            query_id = _valid_query_id(getattr(query_record, "query_id", None))
         record_untimed_query(query_id)
     except Exception as ex:
         _LOGGER.debug("Failed to record query telemetry", exc_info=ex)
