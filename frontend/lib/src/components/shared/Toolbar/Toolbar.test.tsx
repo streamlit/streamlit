@@ -25,9 +25,9 @@ import { TOP_DISTANCE } from "./styled-components"
 import Toolbar, {
   ToolbarAction,
   type ToolbarActionProps,
+  ToolbarBesideContext,
   type ToolbarProps,
 } from "./Toolbar"
-import { ToolbarBesideContext } from "./ToolbarBesideContext"
 
 const onExpand = vi.fn()
 const onCollapse = vi.fn()

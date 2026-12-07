@@ -34,7 +34,7 @@ import { Direction } from "~lib/components/core/Layout/utils"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
-import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/ToolbarBesideContext"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,

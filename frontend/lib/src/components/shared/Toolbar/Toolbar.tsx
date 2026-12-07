@@ -15,6 +15,7 @@
  */
 
 import {
+  createContext,
   type ReactElement,
   useContext,
   useEffect,
@@ -44,7 +45,14 @@ import {
   StyledToolbarWrapper,
   type StyledToolbarWrapperProps,
 } from "./styled-components"
-import { ToolbarBesideContext } from "./ToolbarBesideContext"
+
+/**
+ * Whether element toolbars stack vertically beside their element, to the right
+ * of its edge, instead of floating above it. A container sets this where the
+ * floating toolbar would cover its own header.
+ */
+export const ToolbarBesideContext = createContext(false)
+ToolbarBesideContext.displayName = "ToolbarBesideContext"
 
 /**
  * Compose an icon-only toolbar button's accessible name.

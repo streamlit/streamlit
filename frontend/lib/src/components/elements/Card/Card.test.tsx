@@ -24,7 +24,7 @@ import {
   FlexContext,
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
-import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/ToolbarBesideContext"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
