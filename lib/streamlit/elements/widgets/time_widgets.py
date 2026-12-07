@@ -340,7 +340,7 @@ def _convert_numpy_datetime64_to_date(value: object) -> date | None:
         # Prefer pandas when available: handles datetime64[ns] and DatetimeArray entries.
         import pandas as pd
 
-        converted = pd.Timestamp(value).date()  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        converted = pd.Timestamp(cast("Any", value)).date()
         return _as_real_calendar_date(converted)
     except Exception:
         try:
