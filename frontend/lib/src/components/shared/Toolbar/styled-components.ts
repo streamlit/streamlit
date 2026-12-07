@@ -29,55 +29,27 @@ type StyledComponentSelector = ComponentSelector & { toString(): string }
 export interface StyledToolbarWrapperProps {
   locked?: boolean
   target?: StyledComponentSelector
-  /** Stacks the toolbar vertically beside the element. */
-  beside?: boolean
-  /** Portaled beside the element with fixed coordinates. */
-  besidePortaled?: boolean
+  /**
+   * Vertical bar beside its element. Position comes from Floating UI
+   * (`style={floatingStyles}`); this only owns visibility and stacking.
+   */
+  isBeside?: boolean
 }
 
 export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
-  ({
-    theme,
-    locked = false,
-    target,
-    beside = false,
-    besidePortaled = false,
-  }) => {
-    if (beside) {
-      const shownStyles = {
+  ({ theme, locked = false, target, isBeside = false }) => {
+    if (isBeside) {
+      // Popup clears dialogs, popovers, and the mobile sidebar. Portaled bars
+      // live under `document.body`, so they share that root stacking context.
+      const shownZIndex = theme.zIndices.popup
+      return {
+        // `position` / `top` / `left` come from Floating UI's `floatingStyles`.
         transition: "opacity 150ms",
         opacity: 1,
-        zIndex: theme.zIndices.priority,
-      }
-      return {
-        position: besidePortaled ? ("fixed" as const) : ("absolute" as const),
-        // Portaled bars get top/left from the element's screen box. In-tree
-        // bars (unused once portaled) keep the same gap from both edges.
-        ...(besidePortaled
-          ? {}
-          : {
-              top: theme.spacing.twoXS,
-              left: "100%",
-              paddingLeft: theme.spacing.twoXS,
-            }),
-        transition: "none",
-        // The sidebar section is `header + 1`. Portaled bars need to clear
-        // that so they can hang into the main area. In-tree bars only need to
-        // beat their own element.
-        zIndex: locked
-          ? besidePortaled
-            ? theme.zIndices.header + 2
-            : theme.zIndices.priority
-          : 0,
-        ...(!locked && {
-          opacity: 0,
-          pointerEvents: "none" as const,
-          "&:active, &:focus-within, &:hover": {
-            ...shownStyles,
-            pointerEvents: "auto" as const,
-          },
-        }),
-        ...(locked && { opacity: 1 }),
+        zIndex: shownZIndex,
+        // Locked and hover both mount the bar only while shown, so it stays
+        // interactive whenever this wrapper is in the tree.
+        pointerEvents: "auto" as const,
       }
     }
     const topDistance = getOverlayToolbarTopDistance(theme)
@@ -118,13 +90,13 @@ export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   }
 )
 
-export const StyledToolbar = styled.div<{ vertical?: boolean }>(
-  ({ theme, vertical = false }) => ({
+export const StyledToolbar = styled.div<{ isBeside?: boolean }>(
+  ({ theme, isBeside = false }) => ({
     color: hasLightBackgroundColor(theme)
       ? theme.colors.fadedText60
       : theme.colors.bodyText,
     display: "flex",
-    flexDirection: vertical ? "column" : "row",
+    flexDirection: isBeside ? "column" : "row",
     alignItems: "center",
     justifyContent: "flex-end",
     boxShadow: theme.shadows.toolbar,

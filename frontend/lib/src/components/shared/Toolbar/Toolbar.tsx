@@ -16,7 +16,10 @@
 
 import {
   createContext,
+  type FC,
+  type PropsWithChildren,
   type ReactElement,
+  type ReactNode,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -26,7 +29,14 @@ import {
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
-import { FloatingPortal } from "@floating-ui/react"
+import {
+  autoUpdate,
+  FloatingPortal,
+  hide,
+  offset,
+  shift,
+  useFloating,
+} from "@floating-ui/react"
 
 import { isNullOrEmptyString } from "@streamlit/utils"
 
@@ -39,6 +49,7 @@ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/Streamli
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import useTimeout from "~lib/hooks/useTimeout"
+import { convertRemToPx } from "~lib/theme/utils"
 
 import {
   StyledToolbar,
@@ -47,12 +58,19 @@ import {
 } from "./styled-components"
 
 /**
- * Whether element toolbars stack vertically beside their element, to the right
- * of its edge, instead of floating above it. A container sets this where the
- * floating toolbar would cover its own header.
+ * Whether element toolbars sit beside their element instead of floating above
+ * it. `Card` sets this for bodies that do not have a fixed height, so the bar
+ * cannot cover the card header.
  */
 export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"
+
+/**
+ * Delay before hiding a beside toolbar after the pointer leaves the element
+ * or the bar. Bridges the gap between them so moving onto the bar keeps it
+ * shown.
+ */
+const HOVER_CLOSE_DELAY_MS = 120
 
 /**
  * Compose an icon-only toolbar button's accessible name.
@@ -82,7 +100,8 @@ export function ToolbarAction({
   labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
-  const vertical = useContext(ToolbarBesideContext)
+  // Resolved by `Toolbar` so only the vertical beside bar gets left tooltips.
+  const isBeside = useContext(ToolbarBesideContext)
 
   const displayLabel = show_label ? label : ""
   return (
@@ -95,7 +114,7 @@ export function ToolbarAction({
             style={{ fontSize: theme.fontSizes.sm }}
           />
         }
-        placement={vertical ? Placement.LEFT : Placement.TOP}
+        placement={isBeside ? Placement.LEFT : Placement.TOP}
         // The default tooltip delay (== how fast the tooltip is triggered) of 200ms
         // is a bit too fast for the toolbar use case. Therefore, we are setting it to 1000ms.
         onMouseEnterDelay={1000}
@@ -140,8 +159,6 @@ export interface ToolbarProps {
   labelContext?: string
 }
 
-type BesideCoords = { top: number; left: number }
-
 /**
  * Portals a vertical toolbar to the right of its element so ancestors that
  * clip overflow (sidebar, narrow columns) cannot cut it off.
@@ -151,93 +168,120 @@ function BesideToolbarPortal({
   children,
 }: {
   locked: boolean
-  children: React.ReactNode
+  children: ReactNode
 }): ReactElement {
   const theme = useEmotionTheme()
   const anchorRef = useRef<HTMLSpanElement>(null)
-  const toolbarRef = useRef<HTMLDivElement>(null)
   const elementRef = useRef<HTMLElement | null>(null)
-  const [coords, setCoords] = useState<BesideCoords | null>(null)
-  const [hovered, setHovered] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+  // Gap between the element's right edge and the bar (matches `spacing.twoXS`).
+  const gapPx = convertRemToPx(theme.spacing.twoXS)
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
-    () => setHovered(false),
-    120,
+    () => setIsHovered(false),
+    HOVER_CLOSE_DELAY_MS,
     { autoStart: false }
   )
+
+  const isShown = locked || isHovered
+
+  const { refs, floatingStyles, middlewareData, update } = useFloating({
+    open: isShown,
+    placement: "right-start",
+    strategy: "fixed",
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(gapPx),
+      shift({ padding: gapPx }),
+      hide({ strategy: "referenceHidden" }),
+    ],
+  })
 
   useLayoutEffect(() => {
     const element = anchorRef.current?.parentElement ?? null
     elementRef.current = element
-    if (!element) {
-      return undefined
-    }
+    refs.setReference(element)
+  }, [refs])
 
-    const update = (): void => {
-      // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Positions the portaled toolbar
-      const rect = element.getBoundingClientRect()
-      const rootFontPx = Number.parseFloat(
-        getComputedStyle(document.documentElement).fontSize
-      )
-      const gap =
-        (Number.parseFloat(theme.spacing.twoXS) || 0.25) * (rootFontPx || 16)
-      setCoords({ top: rect.top, left: rect.right + gap })
+  // Recompute as soon as the bar opens so the first paint is not stale after
+  // a layout shift that happened while it was hidden.
+  useLayoutEffect(() => {
+    if (isShown) {
+      void update()
     }
+  }, [isShown, update])
 
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    window.addEventListener("resize", update)
-    // Capture scroll from the sidebar, main view, and nested scrollers.
-    window.addEventListener("scroll", update, true)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener("resize", update)
-      window.removeEventListener("scroll", update, true)
-    }
-  }, [theme.spacing.twoXS])
-
-  // Document mouseover crosses the portal boundary, which element-level
-  // pointer events do not reliably do (same pattern as useHoverSubmenu).
+  // Track hover on the document: the element and the portaled bar are in
+  // separate DOM subtrees, so neither CSS `:hover` nor `mouseleave` on one
+  // covers moving between them. Keep listening while locked so unlock does
+  // not freeze the last hover state.
   useEffect(() => {
-    if (locked) {
-      return undefined
-    }
     const handleMouseOver = (event: MouseEvent): void => {
-      const target = event.target as Element
-      if (elementRef.current?.contains(target) === true) {
+      const target = event.target
+      if (!(target instanceof Element)) {
+        return
+      }
+      const overElement = elementRef.current?.contains(target) === true
+      const overToolbar =
+        (refs.floating.current as HTMLElement | null)?.contains(target) ===
+        true
+      if (overElement || overToolbar) {
         clearClose()
-        setHovered(true)
-      } else if (toolbarRef.current?.contains(target) === true) {
-        clearClose()
-        setHovered(true)
-      } else if (hovered) {
+        setIsHovered(true)
+      } else if (isHovered) {
         scheduleClose()
       }
     }
     document.addEventListener("mouseover", handleMouseOver)
     return () => document.removeEventListener("mouseover", handleMouseOver)
-  }, [locked, hovered, clearClose, scheduleClose])
+  }, [isHovered, clearClose, scheduleClose, refs.floating])
 
-  const shown = locked || hovered
+  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Floating UI hide middleware
+  const referenceHidden = middlewareData.hide?.referenceHidden === true
+  // A zero-size reference (inactive tab, collapsed expander) still reports as
+  // present; treat that as hidden so a locked bar does not stick at (0, 0).
+  const [hasSize, setHasSize] = useState(true)
+  useEffect(() => {
+    const element = elementRef.current
+    if (!element) {
+      return undefined
+    }
+    const measure = (): void => {
+      // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Detects a hidden element
+      const rect = element.getBoundingClientRect()
+      setHasSize(rect.width > 0 && rect.height > 0)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  // Mount only while shown and the element has size so hidden bars are not
+  // tabbable and do not pay for `autoUpdate` scroll work. When the element is
+  // scrolled under a clip, keep the node but hide it — unmounting on
+  // `referenceHidden` alone is too aggressive in jsdom and during brief clips.
+  // `preserveTabOrder` keeps keyboard order next to the element when open.
+  const shouldRender = isShown && hasSize
 
   return (
     <>
-      {/* Keeps the toolbar a child of StyledToolbarElementContainer for lookup. */}
+      {/* In-tree marker: its parent is the element the bar is positioned beside and hovered with. */}
       <span ref={anchorRef} data-testid="stElementToolbarAnchor" />
-      {coords !== null && (
-        <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
+      {shouldRender && (
+        <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID} preserveTabOrder>
           <StyledToolbarWrapper
-            ref={toolbarRef}
+            ref={refs.setFloating}
             className="stElementToolbar"
             data-testid="stElementToolbar"
-            locked={shown}
-            beside
-            besidePortaled
-            style={{ top: coords.top, left: coords.left }}
+            isBeside
+            style={{
+              ...floatingStyles,
+              visibility: referenceHidden ? "hidden" : "visible",
+            }}
           >
             <StyledToolbar
-              vertical
+              isBeside
               data-testid="stElementToolbarButtonContainer"
             >
               {children}
@@ -249,7 +293,7 @@ function BesideToolbarPortal({
   )
 }
 
-const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
+const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   onExpand,
   onCollapse,
   isFullScreen = false,
@@ -264,7 +308,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
   // Fullscreen keeps the floating bar: the element fills the viewport.
-  const placedBeside = useContext(ToolbarBesideContext) && !isFullScreen
+  const isPlacedBeside = useContext(ToolbarBesideContext) && !isFullScreen
 
   const actions = (
     <>
@@ -288,12 +332,17 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
     </>
   )
 
-  if (placedBeside) {
-    return (
-      <BesideToolbarPortal locked={locked || isFullScreen}>
-        {actions}
-      </BesideToolbarPortal>
-    )
+  // Propagate the resolved beside value so child ToolbarActions (and any
+  // nested toolbars that read the context) only get left tooltips for the
+  // vertical bar, not for fullscreen or other horizontal toolbars in a card.
+  const content = (
+    <ToolbarBesideContext.Provider value={isPlacedBeside}>
+      {actions}
+    </ToolbarBesideContext.Provider>
+  )
+
+  if (isPlacedBeside) {
+    return <BesideToolbarPortal locked={locked}>{content}</BesideToolbarPortal>
   }
 
   return (
@@ -304,7 +353,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
-        {actions}
+        {content}
       </StyledToolbar>
     </StyledToolbarWrapper>
   )

@@ -19,6 +19,7 @@ from playwright.sync_api import FloatRect, Locator, Page, expect
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
 from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.toolbar_utils import get_element_toolbar
 from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
@@ -176,6 +177,37 @@ def test_card_sizing(app: Page):
     )
     expect(fixed.get_by_text("Row 11", exact=True)).to_be_in_viewport()
     expect(fixed.get_by_test_id("stCardLabel")).to_be_in_viewport()
+
+
+def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFunction):
+    """Hover toolbars sit beside body elements so they do not cover the header."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    # Beside bars leave an in-tree anchor (sibling of the chart) and portal the bar.
+    expect(card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_be_visible()
+    expect(toolbar).to_have_css("position", "fixed")
+    expect(toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "column"
+    )
+
+    chart_box = _box(chart)
+    toolbar_box = _box(toolbar)
+    # Flush with the element top, to the right of its content.
+    assert abs(toolbar_box["y"] - chart_box["y"]) < 4
+    assert toolbar_box["x"] >= chart_box["x"] + chart_box["width"] - 2
+
+    assert_snapshot(card, name="st_card-toolbar_beside")
+
+    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
+    # the same top padding as `st.container(height=...)`.
+    fixed = _card(app, "fixed_height")
+    padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
+    assert padding_top > 0
 
 
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):

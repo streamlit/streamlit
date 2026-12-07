@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.shared.react18_utils import (
     take_stable_snapshot,
@@ -24,6 +24,19 @@ from e2e_playwright.shared.react18_utils import (
 
 if TYPE_CHECKING:
     from e2e_playwright.conftest import ImageCompareFunction
+
+
+def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
+    """Return the toolbar for an element.
+
+    Floating toolbars are descendants of the element. Beside toolbars inside
+    cards are portaled to ``#stFloatingOverlayPortal``, so after hover (or when
+    locked) look for the visible toolbar on the page instead.
+    """
+    in_tree = widget_element.get_by_test_id("stElementToolbar")
+    if in_tree.count() > 0:
+        return in_tree
+    return app.locator("[data-testid='stElementToolbar']:visible")
 
 
 def assert_fullscreen_toolbar_button_interactions(
@@ -41,7 +54,6 @@ def assert_fullscreen_toolbar_button_interactions(
     """
 
     widget_element = app.get_by_test_id(widget_test_id).nth(nth)
-    widget_toolbar = widget_element.get_by_test_id("stElementToolbar")
     if fullscreen_wrapper_nth is not None:
         fullscreen_wrapper = app.get_by_test_id("stFullScreenFrame").nth(
             fullscreen_wrapper_nth
@@ -49,17 +61,20 @@ def assert_fullscreen_toolbar_button_interactions(
     else:
         fullscreen_wrapper = app.get_by_test_id("stFullScreenFrame").nth(nth)
 
+    # Activate toolbar (mounts a portaled beside bar, or reveals a floating one):
+    widget_element.hover()
+    widget_toolbar = get_element_toolbar(app, widget_element)
+    expect(widget_toolbar).to_be_visible()
+
     fullscreen_toolbar_button = widget_toolbar.get_by_test_id(
         "stElementToolbarButton"
     ).last
 
-    # Activate toolbar:
-    widget_element.hover()
-    # Check that it is visible
-    expect(widget_toolbar).to_have_css("opacity", "1")
-
     # Click on expand to fullscreen button:
     fullscreen_toolbar_button.click()
+
+    # Fullscreen switches back to the in-tree floating toolbar on the frame.
+    widget_toolbar = get_element_toolbar(app, fullscreen_wrapper)
 
     # Make sure that the button shows the close fullscreen button
     expect(
@@ -76,7 +91,13 @@ def assert_fullscreen_toolbar_button_interactions(
     )
 
     # Click again on fullscreen button to close fullscreen mode:
+    fullscreen_toolbar_button = widget_toolbar.get_by_test_id(
+        "stElementToolbarButton"
+    ).last
     fullscreen_toolbar_button.click()
+
+    widget_element.hover()
+    widget_toolbar = get_element_toolbar(app, widget_element)
 
     # Make sure that the button shows the open fullscreen button
     expect(widget_toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()

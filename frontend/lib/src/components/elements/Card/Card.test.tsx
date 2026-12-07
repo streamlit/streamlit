@@ -285,7 +285,7 @@ describe("Card", () => {
       return <div data-testid="probe">{String(beside)}</div>
     }
 
-    it("places toolbars beside the element", () => {
+    it("enables ToolbarBesideContext for the body", () => {
       render(<Card {...getProps({}, { body: <BesideProbe /> })} />)
 
       expect(screen.getByTestId("probe")).toHaveTextContent("true")

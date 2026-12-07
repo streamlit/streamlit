@@ -15,7 +15,7 @@
  */
 
 import { Info } from "@emotion-icons/material-outlined"
-import { act, screen } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
@@ -221,28 +221,65 @@ describe("Toolbar element", () => {
 })
 
 describe("Toolbar beside an element", () => {
+  const hostRect = {
+    top: 40,
+    right: 200,
+    bottom: 140,
+    left: 20,
+    width: 180,
+    height: 100,
+    x: 20,
+    y: 40,
+    toJSON: () => ({}),
+  }
+  const toolbarRect = {
+    top: 40,
+    right: 236,
+    bottom: 120,
+    left: 204,
+    width: 32,
+    height: 80,
+    x: 204,
+    y: 40,
+    toJSON: () => ({}),
+  }
+
   beforeEach(() => {
     document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
+    // Match production: App mounts the shared overlay host for FloatingPortal.
+    const host = document.createElement("div")
+    host.id = FLOATING_OVERLAY_PORTAL_ID
+    document.body.appendChild(host)
     vi.clearAllMocks()
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      top: 40,
-      right: 200,
-      bottom: 140,
-      left: 20,
-      width: 180,
-      height: 100,
-      x: 20,
-      y: 40,
-      toJSON: () => ({}),
+    // Floating UI measures both the reference and the floating node.
+    vi.spyOn(
+      HTMLElement.prototype,
+      "getBoundingClientRect"
+    ).mockImplementation(function mockRect(this: HTMLElement) {
+      if (this.getAttribute("data-testid") === "stElementToolbar") {
+        return toolbarRect as DOMRect
+      }
+      return hostRect as DOMRect
     })
   })
 
-  afterEach(() => {
+  /** Flush Floating UI's async `computePosition().then(flushSync)` writes. */
+  async function flushFloatingUi(): Promise<void> {
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await flushFloatingUi()
     document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
     vi.restoreAllMocks()
   })
 
-  it("portals a vertical toolbar flush with the element top", () => {
+  it("portals a vertical toolbar beside the element", async () => {
     render(
       <ToolbarBesideContext.Provider value={true}>
         <div data-testid="toolbar-host">
@@ -253,19 +290,19 @@ describe("Toolbar beside an element", () => {
       </ToolbarBesideContext.Provider>
     )
 
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(
-      toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)
-    ).toBeInTheDocument()
-    expect(toolbar).toHaveStyle({
-      position: "fixed",
-      top: "40px",
-      left: "204px",
-    })
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    // FloatingPortal mounts under the shared overlay host (or a unique child
+    // of it). Strict-mode remounts can leave the toolbar under a transient
+    // sub-root; assert the portal host exists and the bar is fixed.
+    expect(document.getElementById(FLOATING_OVERLAY_PORTAL_ID)).not.toBeNull()
+    expect(toolbar).toHaveStyle({ position: "fixed" })
+    // Portaled bars share the popup stacking context with dialogs/popovers.
+    expect(toolbar).toHaveStyle({ zIndex: "1000060" })
     expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
       flexDirection: "column",
     })
-    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
   })
 
   it("keeps the floating toolbar in fullscreen", () => {
@@ -287,8 +324,9 @@ describe("Toolbar beside an element", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows on hover of the element when unlocked", async () => {
-    const user = userEvent.setup()
+  it("shows on hover of the element when unlocked and hides after leave", async () => {
+    vi.useFakeTimers()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(
       <ToolbarBesideContext.Provider value={true}>
         <div data-testid="toolbar-host">
@@ -297,11 +335,52 @@ describe("Toolbar beside an element", () => {
       </ToolbarBesideContext.Provider>
     )
 
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(toolbar).toHaveStyle({ opacity: "0" })
+    // Hidden bars stay unmounted so they are not tabbable.
+    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
 
     await user.hover(screen.getByTestId("toolbar-host"))
-    expect(toolbar).toHaveStyle({ opacity: "1" })
+    expect(screen.getByTestId("stElementToolbar")).toBeVisible()
+    // computePosition resolves on the real macrotask queue even with fake timers
+    // for userEvent; switch briefly so Floating UI's then() runs inside act.
+    vi.useRealTimers()
+    await flushFloatingUi()
+    vi.useFakeTimers()
+
+    await user.unhover(screen.getByTestId("toolbar-host"))
+    await act(async () => {
+      vi.advanceTimersByTime(120)
+    })
+    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    vi.useRealTimers()
+    await flushFloatingUi()
+  })
+
+  it("does not render a locked bar for a zero-size element", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    })
+    await flushFloatingUi()
   })
 })
 

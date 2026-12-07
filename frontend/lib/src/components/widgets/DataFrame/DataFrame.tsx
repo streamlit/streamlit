@@ -1066,13 +1066,19 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // We also don't want to clear the selection if the user clicks on
-        // on the toolbar by checking that relatedTarget is not a children of
-        // this element. Unfortunately, this check isn't working reliably in Safari.
+        // Keep the selection when focus moves to the toolbar. The toolbar can
+        // be a child of this element, or portaled beside it inside a card
+        // (`.stElementToolbar` under `#stFloatingOverlayPortal`).
+        // Unfortunately, this check isn't working reliably in Safari.
+        const relatedTarget = event.relatedTarget
+        const focusMovedToToolbar =
+          relatedTarget instanceof Element &&
+          relatedTarget.closest(".stElementToolbar") !== null
         if (
           !isFocused &&
           !isTouchDevice &&
-          !event.currentTarget.contains(event.relatedTarget) &&
+          !event.currentTarget.contains(relatedTarget) &&
+          !focusMovedToToolbar &&
           !isCellSelectionActivated
         ) {
           // Clear cell selections, but keep row & column selections.
