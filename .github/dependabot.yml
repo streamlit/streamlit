@@ -61,12 +61,17 @@ updates:
         # the markdown-processing group below) widens its own katex range, two
         # copies come back; check `yarn why katex` when reviewing those.
         versions: [">=0.17.0"]
+      - dependency-name: "@luma.gl/*"
+        # deck.gl 9.x requires luma.gl 9.x, so a lone luma.gl 10 bump installs a
+        # second copy of @luma.gl/core. Raise this together with the deck.gl 10 upgrade.
+        versions: [">=10.0.0"]
 
     groups:
       deck-gl:
         patterns:
           - "@deck.gl/*"
           - "deck.gl"
+          - "@luma.gl/*"
           - "@loaders.gl/*"
           - "mapbox-gl"
       vega:
