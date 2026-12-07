@@ -185,7 +185,9 @@ with st.container(horizontal=True, wrap=False):
     st.button("Delete")
 ```
 
-For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, and `st.link_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
+For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
+
+`st.pills` and `st.segmented_control` accept the same `size` values. Their standard height is 2rem, which is `"medium"`, so pass `size="large"` to match a standard-height button next to them.
 
 ## Aligning elements
 
@@ -218,7 +220,7 @@ Rows look off when neighboring elements have different heights. Know the default
 
 - Buttons (`st.button`, `st.download_button`, `st.link_button`, `st.popover`, `st.menu_button`) and unlabeled input fields share one height.
 - A visible label adds the same extra height to every input field (`st.text_input`, `st.number_input`, `st.selectbox`, `st.multiselect`, date and time inputs, `st.color_picker`, sliders). `label_visibility="hidden"` keeps that space; `"collapsed"` removes it.
-- Shorter: `st.checkbox`, `st.toggle`, and `st.feedback`. `st.pills` and `st.segmented_control` are slightly shorter than input fields.
+- Shorter: `st.checkbox`, `st.toggle`, and `st.feedback`. `st.pills` and `st.segmented_control` default to 2rem (`"medium"`), slightly shorter than input fields. Pass `size="large"` to match a standard button.
 - Taller: `st.file_uploader` and `st.audio_input` share one height (the uploader grows in narrow columns). `st.text_area` defaults to three lines; at its minimum `height` with a collapsed label, it matches them.
 - `st.metric` grows with `delta`, and grows more with `chart_data`.
 
