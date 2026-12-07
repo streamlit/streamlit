@@ -463,6 +463,21 @@ export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
   color: theme.colors.fadedText60,
 }))
 
+/**
+ * Plain month or year text when min/max leave at most one choice.
+ * Uses the select trigger's type size, weight, and padding so the text
+ * lines up with a neighboring dropdown.
+ */
+export const StyledCalendarHeaderStaticLabel = styled.span(({ theme }) => ({
+  display: "inline-flex",
+  alignItems: "center",
+  padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+  fontWeight: theme.fontWeights.semiBold,
+  maxWidth: "100%",
+}))
+
 export const StyledCalendarHeadingFallback = styled.div(visuallyHiddenStyle)
 
 export const StyledCalendarGrid = styled(CalendarGrid)(({ theme }) => ({

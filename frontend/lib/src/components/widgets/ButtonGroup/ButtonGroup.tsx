@@ -33,6 +33,7 @@ import {
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { shouldWidthStretch } from "~lib/components/core/Layout/utils"
+import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import {
   StyledButtonGroup,
@@ -212,6 +213,9 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   /** The option group scrollport: overflow tracking, scroll-into-view, and aria-required. */
   const groupRef = useRef<HTMLDivElement>(null)
 
+  // Pills and segmented controls are 2rem tall by default, which is "medium".
+  const controlSize = mapProtoButtonSize(element.size, "medium")
+
   const overflowLayoutKey = useMemo(
     () => options.map(getOptionBaseContent).join("\0"),
     [options]
@@ -219,7 +223,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   const { canScrollLeft, canScrollRight } = useHorizontalScrollOverflow({
     elementRef: groupRef,
     enabled: !wrap,
-    layoutKey: overflowLayoutKey,
+    // Compact sizes use less padding, so a size change alters the overflow.
+    layoutKey: `${overflowLayoutKey}\0${controlSize}`,
   })
   // React Aria's ToggleButtonGroup does not forward aria-required to the DOM
   // element. Imperatively set it on the group root so screen readers can
@@ -243,6 +248,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   //   selections do not yank the viewport.
   // - Depend on overflowLayoutKey (not the options array reference) so a
   //   reorder still scrolls, but unrelated reruns do not.
+  // - Depend on controlSize because compact sizes use less padding, which
+  //   changes the option widths.
   useEffect(() => {
     if (wrap || !groupRef.current || value.length === 0) return
     const group = groupRef.current
@@ -254,7 +261,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
       : group.querySelector("[data-selected]")
     if (!selectedOption) return
     scrollOptionIntoGroup(group, selectedOption)
-  }, [wrap, value, overflowLayoutKey])
+  }, [wrap, value, overflowLayoutKey, controlSize])
 
   // When options change and the currently stored value no longer matches any
   // option (e.g. because format_func changed dynamically due to a language
@@ -341,6 +348,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         data-variant={dataVariant}
         $containerWidth={containerWidth}
         $wrap={wrap}
+        $controlSize={controlSize}
       >
         <DynamicButtonLabel
           icon={option.contentIcon ?? undefined}
@@ -349,7 +357,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         />
       </ButtonEl>
     ))
-  }, [options, isPills, containerWidth, wrap, buttonId])
+  }, [options, isPills, containerWidth, wrap, controlSize, buttonId])
 
   return (
     <StyledButtonGroup

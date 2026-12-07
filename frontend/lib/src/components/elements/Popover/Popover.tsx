@@ -38,6 +38,7 @@ import BaseButton, {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
+import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import {
@@ -447,6 +448,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             data-testid="stPopoverButton"
             kind={kind}
             size={BaseButtonSize.SMALL}
+            controlSize={mapProtoButtonSize(element.size)}
             disabled={
               (empty && isNullOrEmptyString(widgetId)) || element.disabled
             }
