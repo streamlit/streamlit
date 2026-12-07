@@ -7,7 +7,7 @@ not applicable to scripts and e2e tests.
 
 - Production code must remain compatible with Python/OpenSSL environments running in FIPS mode.
 - For non-security hashing, use `streamlit.util.create_fast_hasher` (incremental hashing) or `calc_hash` (one-shot string/bytes hashing) instead of calling `hashlib` directly. Those helpers are the only sanctioned non-security `hashlib` callers.
-- FIPS-approved constructors (e.g. `hashlib.sha256`) remain allowed for genuine security needs.
+- FIPS-approved constructors (e.g. `hashlib.sha256`) remain allowed for genuine security needs, and for digests that a tool outside Streamlit must reproduce, because the helpers' algorithm varies by platform.
 - Update `lib/tests/streamlit/fips_test.py` when changing hashing behavior.
 
 ## Logging
