@@ -203,7 +203,8 @@ def load_proposals() -> pd.DataFrame:
         }
     )
     frame["flags"] = [
-        [flag for flag in FLAGS if checked[flag]] for _, checked in checks.iterrows()
+        [flag for flag in FLAGS if checked[flag]]
+        for checked in checks.to_dict("records")
     ]
     frame["low_risk"] = (frame["value"] <= policy["auto_approve"]) & ~checks.any(axis=1)
     return frame

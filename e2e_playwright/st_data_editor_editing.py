@@ -60,8 +60,8 @@ def _cell_marker(value: object) -> str:
 def _frame_marker(frame: pd.DataFrame) -> str:
     """Render a frame as "<rows>|<row cells>|..." for compact assertions."""
     row_parts = [
-        ",".join(_cell_marker(row[column]) for column in frame.columns)
-        for _, row in frame.iterrows()
+        ",".join(_cell_marker(value) for value in row)
+        for row in frame.itertuples(index=False)
     ]
     return f"{len(frame)}|{'|'.join(row_parts)}"
 
