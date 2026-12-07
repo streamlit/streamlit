@@ -257,9 +257,9 @@ describe("Toolbar beside an element", () => {
       "getBoundingClientRect"
     ).mockImplementation(function mockRect(this: HTMLElement) {
       if (this.getAttribute("data-testid") === "stElementToolbar") {
-        return toolbarRect as DOMRect
+        return toolbarRect
       }
-      return hostRect as DOMRect
+      return hostRect
     })
   })
 
@@ -348,7 +348,7 @@ describe("Toolbar beside an element", () => {
     vi.useFakeTimers()
 
     await user.unhover(screen.getByTestId("toolbar-host"))
-    await act(async () => {
+    act(() => {
       vi.advanceTimersByTime(120)
     })
     expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
@@ -367,7 +367,7 @@ describe("Toolbar beside an element", () => {
       x: 0,
       y: 0,
       toJSON: () => ({}),
-    } as DOMRect)
+    })
 
     render(
       <ToolbarBesideContext.Provider value={true}>

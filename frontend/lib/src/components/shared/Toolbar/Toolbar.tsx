@@ -222,9 +222,7 @@ function BesideToolbarPortal({
         return
       }
       const overElement = elementRef.current?.contains(target) === true
-      const overToolbar =
-        (refs.floating.current as HTMLElement | null)?.contains(target) ===
-        true
+      const overToolbar = refs.floating.current?.contains(target) === true
       if (overElement || overToolbar) {
         clearClose()
         setIsHovered(true)
@@ -236,7 +234,6 @@ function BesideToolbarPortal({
     return () => document.removeEventListener("mouseover", handleMouseOver)
   }, [isHovered, clearClose, scheduleClose, refs.floating])
 
-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Floating UI hide middleware
   const referenceHidden = middlewareData.hide?.referenceHidden === true
   // A zero-size reference (inactive tab, collapsed expander) still reports as
   // present; treat that as hidden so a locked bar does not stick at (0, 0).
@@ -263,6 +260,9 @@ function BesideToolbarPortal({
   // `referenceHidden` alone is too aggressive in jsdom and during brief clips.
   // `preserveTabOrder` keeps keyboard order next to the element when open.
   const shouldRender = isShown && hasSize
+  const setFloatingRef = (node: HTMLDivElement | null): void => {
+    refs.setFloating(node)
+  }
 
   return (
     <>
@@ -271,7 +271,7 @@ function BesideToolbarPortal({
       {shouldRender && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID} preserveTabOrder>
           <StyledToolbarWrapper
-            ref={refs.setFloating}
+            ref={setFloatingRef}
             className="stElementToolbar"
             data-testid="stElementToolbar"
             isBeside
