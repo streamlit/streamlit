@@ -48,8 +48,8 @@ Recorded queries with a Snowflake query ID are also listed in the run's
 ``SnowflakeQueryLog``: connector queries and SQLAlchemy queries through
 Snowflake's dialect, failed ones included, and Snowpark queries other than its
 describe queries. Each lists the app frames that led to it, so that a tool
-with the app's source, such as Cortex Code, can find where the query came
-from. An app frame is in a file under the main script's directory, outside
+with the app's source can find where the query came from. An app frame is in
+a file under the main script's directory, outside
 Streamlit and the installed packages there. Its file is identified by a hash
 of its contents rather than its path.
 """

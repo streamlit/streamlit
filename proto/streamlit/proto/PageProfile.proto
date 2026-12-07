@@ -86,11 +86,11 @@ message PageProfile {
   // 0 is still sent.
   optional int64 arrow_bytes = 26;
   // Snowflake queries during this script run, so that tools with access to
-  // the account's query history, such as Cortex Code, can look them up and
-  // match them to the app's source. Unset when no Snowflake query ID was
-  // recorded. Like the rest of the page profile, it reaches every browser
-  // viewing the app, which forwards it only when it posts metrics to the host
-  // app (as Streamlit in Snowflake does), never when it sends them over HTTP.
+  // the account's query history can look them up and match them to the app's
+  // source. Unset when no Snowflake query ID was recorded. Like the rest of
+  // the page profile, it reaches every browser viewing the app, which
+  // forwards it only when it posts metrics to the host app, never when it
+  // sends them over HTTP.
   SnowflakeQueries snowflake_queries = 27;
 }
 
