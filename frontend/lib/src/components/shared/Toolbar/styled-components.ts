@@ -31,25 +31,25 @@ export interface StyledToolbarWrapperProps {
   target?: StyledComponentSelector
   /**
    * Vertical bar beside its element. Position comes from Floating UI
-   * (`style={floatingStyles}`); this only owns visibility and stacking.
+   * (`style={floatingStyles}`); this branch owns stacking and pointer events.
    */
   isBeside?: boolean
+  /** Whether a beside bar is revealed (hover, lock, or focus-within). */
+  isShown?: boolean
 }
 
 export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
-  ({ theme, locked = false, target, isBeside = false }) => {
+  ({ theme, locked = false, target, isBeside = false, isShown = false }) => {
     if (isBeside) {
-      // Popup clears dialogs, popovers, and the mobile sidebar. Portaled bars
-      // live under `document.body`, so they share that root stacking context.
-      const shownZIndex = theme.zIndices.popup
       return {
-        // `position` / `top` / `left` come from Floating UI's `floatingStyles`.
-        transition: "opacity 150ms",
-        opacity: 1,
-        zIndex: shownZIndex,
-        // Locked and hover both mount the bar only while shown, so it stays
-        // interactive whenever this wrapper is in the tree.
-        pointerEvents: "auto" as const,
+        // `position` / `top` / `left` / `zIndex` come from Floating UI styles
+        // and the beside portal (z-index depends on dialog/popover vs main).
+        opacity: isShown ? 1 : 0,
+        pointerEvents: isShown ? ("auto" as const) : ("none" as const),
+        // Portaled bars are not descendants of the dataframe print rule.
+        "@media print": {
+          display: "none",
+        },
       }
     }
     const topDistance = getOverlayToolbarTopDistance(theme)

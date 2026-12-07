@@ -25,18 +25,24 @@ from e2e_playwright.shared.react18_utils import (
 if TYPE_CHECKING:
     from e2e_playwright.conftest import ImageCompareFunction
 
+# Keep in sync with frontend/lib/src/components/core/Portal/constants.ts
+FLOATING_OVERLAY_PORTAL_ID = "stFloatingOverlayPortal"
+
 
 def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
     """Return the toolbar for an element.
 
     Floating toolbars are descendants of the element. Beside toolbars inside
-    cards are portaled to ``#stFloatingOverlayPortal``, so after hover (or when
-    locked) look for the visible toolbar on the page instead.
+    cards are portaled to ``#stFloatingOverlayPortal``. Callers must hover or
+    lock the element first so the bar is revealed (opacity 1); the portal
+    fallback only matches a visible portaled toolbar.
     """
     in_tree = widget_element.get_by_test_id("stElementToolbar")
     if in_tree.count() > 0:
         return in_tree
-    return app.locator("[data-testid='stElementToolbar']:visible")
+    return app.locator(
+        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']:visible"
+    )
 
 
 def assert_fullscreen_toolbar_button_interactions(
@@ -61,10 +67,12 @@ def assert_fullscreen_toolbar_button_interactions(
     else:
         fullscreen_wrapper = app.get_by_test_id("stFullScreenFrame").nth(nth)
 
-    # Activate toolbar (mounts a portaled beside bar, or reveals a floating one):
+    # Activate toolbar (reveals a floating or portaled beside bar):
     widget_element.hover()
     widget_toolbar = get_element_toolbar(app, widget_element)
-    expect(widget_toolbar).to_be_visible()
+    # Opacity catches in-tree bars that stay attached at opacity 0 when hover
+    # fails; beside bars also render at opacity 1 when shown.
+    expect(widget_toolbar).to_have_css("opacity", "1")
 
     fullscreen_toolbar_button = widget_toolbar.get_by_test_id(
         "stElementToolbarButton"

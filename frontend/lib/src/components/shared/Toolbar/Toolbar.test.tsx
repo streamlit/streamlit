@@ -297,8 +297,8 @@ describe("Toolbar beside an element", () => {
     // sub-root; assert the portal host exists and the bar is fixed.
     expect(document.getElementById(FLOATING_OVERLAY_PORTAL_ID)).not.toBeNull()
     expect(toolbar).toHaveStyle({ position: "fixed" })
-    // Portaled bars share the popup stacking context with dialogs/popovers.
-    expect(toolbar).toHaveStyle({ zIndex: "1000060" })
+    // Main-page beside bars clear the sidebar (`header + 1`) without using popup.
+    expect(toolbar).toHaveStyle({ zIndex: "999992" })
     expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
       flexDirection: "column",
     })
@@ -335,12 +335,13 @@ describe("Toolbar beside an element", () => {
       </ToolbarBesideContext.Provider>
     )
 
-    // Hidden bars stay unmounted so they are not tabbable.
-    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    // Stay mounted for keyboard access; hide until hover/focus/lock.
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
     expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
 
     await user.hover(screen.getByTestId("toolbar-host"))
-    expect(screen.getByTestId("stElementToolbar")).toBeVisible()
+    expect(toolbar).toHaveStyle({ opacity: "1" })
     // computePosition resolves on the real macrotask queue even with fake timers
     // for userEvent; switch briefly so Floating UI's then() runs inside act.
     vi.useRealTimers()
@@ -351,8 +352,30 @@ describe("Toolbar beside an element", () => {
     act(() => {
       vi.advanceTimersByTime(120)
     })
-    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    expect(toolbar).toHaveStyle({ opacity: "0" })
     vi.useRealTimers()
+    await flushFloatingUi()
+  })
+
+  it("shows when a toolbar button receives focus", async () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+
+    // Buttons stay in the tree (preserveTabOrder) so keyboard users can focus them.
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    act(() => {
+      fullscreen.focus()
+    })
+    expect(fullscreen).toHaveFocus()
+    expect(toolbar).toHaveStyle({ opacity: "1" })
     await flushFloatingUi()
   })
 

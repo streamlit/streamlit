@@ -141,13 +141,13 @@ const Card = ({
     [background, theme]
   )
 
-  // Portaled beside the element so clipping ancestors (sidebar, narrow
-  // columns) cannot cut it off. A scroll body still clips in-tree content, so
-  // a fixed-height card keeps the floating toolbar.
-  const toolbarBeside = !hasFixedHeight
+  // Body toolbars sit beside their element so they can't cover the header
+  // slots. A fixed-height card keeps the floating toolbar and reserves room for
+  // it with top padding on the scroll body instead.
+  const isToolbarBeside = !hasFixedHeight
 
   const bodyContent = (
-    <ToolbarBesideContext.Provider value={toolbarBeside}>
+    <ToolbarBesideContext.Provider value={isToolbarBeside}>
       <FlexContextProvider
         direction={Direction.VERTICAL}
         hasFixedHeight={hasFixedHeight}

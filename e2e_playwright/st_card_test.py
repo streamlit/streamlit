@@ -185,11 +185,17 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     chart = card.get_by_test_id("stVegaLiteChart")
     expect(get_vega_graphics_document(chart)).to_be_visible()
 
-    # Beside bars leave an in-tree anchor (sibling of the chart) and portal the bar.
+    # Beside bars leave an in-tree anchor and stay mounted (hidden) for keyboard.
     expect(card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    toolbar = app.locator(
+        "#stFloatingOverlayPortal [data-testid='stElementToolbar']"
+    ).first
+    expect(toolbar).to_be_attached()
+    expect(toolbar).to_have_css("opacity", "0")
+
     chart.hover()
     toolbar = get_element_toolbar(app, card)
-    expect(toolbar).to_be_visible()
+    expect(toolbar).to_have_css("opacity", "1")
     expect(toolbar).to_have_css("position", "fixed")
     expect(toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
         "flex-direction", "column"
@@ -197,11 +203,20 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
 
     chart_box = _box(chart)
     toolbar_box = _box(toolbar)
+    header_box = _box(card.get_by_test_id("stCardHeader"))
     # Flush with the element top, to the right of its content.
     assert abs(toolbar_box["y"] - chart_box["y"]) < 4
     assert toolbar_box["x"] >= chart_box["x"] + chart_box["width"] - 2
+    # Must not cover the card header (the reason for beside placement).
+    assert toolbar_box["y"] >= header_box["y"] + header_box["height"] - 1
 
     assert_snapshot(card, name="st_card-toolbar_beside")
+
+    # Keyboard users can focus a portaled action and reveal the bar.
+    fullscreen = toolbar.get_by_role("button", name="Fullscreen")
+    fullscreen.focus()
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(fullscreen).to_be_focused()
 
     # Fixed-height cards keep the floating toolbar, so the scroll body reserves
     # the same top padding as `st.container(height=...)`.

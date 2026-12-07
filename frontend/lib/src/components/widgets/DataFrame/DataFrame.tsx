@@ -1068,8 +1068,11 @@ function DataFrame({
         // the selection on those devices.
         // Keep the selection when focus moves to the toolbar. The toolbar can
         // be a child of this element, or portaled beside it inside a card
-        // (`.stElementToolbar` under `#stFloatingOverlayPortal`).
-        // Unfortunately, this check isn't working reliably in Safari.
+        // (`.stElementToolbar` under `#stFloatingOverlayPortal`). The
+        // `closest(".stElementToolbar")` check matches any element's toolbar,
+        // not only this dataframe's — harmless in practice. Safari may not
+        // provide a reliable `relatedTarget`, so the toolbar-class check is an
+        // additional fallback.
         const relatedTarget = event.relatedTarget
         const focusMovedToToolbar =
           relatedTarget instanceof Element &&

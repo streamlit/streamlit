@@ -178,7 +178,9 @@ export const StyledCardActions = styled.div({
  * Body of a card with an integer height. The header stays pinned while this
  * wrapper scrolls the body. The wrapper clips its edges, so the top padding
  * leaves room for the floating toolbar of the first element, like a
- * fixed-height `st.container`. It replaces the gap below the header.
+ * fixed-height `st.container`. The negative top margin cancels the card's gap
+ * below the header, so this padding is the only space between the header and
+ * the first element.
  */
 export const StyledCardScrollBody = styled.div(({ theme }) => ({
   display: "flex",

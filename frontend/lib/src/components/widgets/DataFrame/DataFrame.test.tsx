@@ -1230,6 +1230,32 @@ describe("DataFrame widget", () => {
     expect(currentCell()).toBeUndefined()
   })
 
+  it("keeps the cell selection when blur moves to a portaled element toolbar", () => {
+    // Inside a card the toolbar is portaled beside the dataframe, so it is not
+    // a DOM child of `stDataFrame`. Simulate that with a detached toolbar node.
+    render(<DataFrame {...props} />)
+
+    act(() => {
+      invokeDataEditorCallback("onGridSelectionChange", cellSelection())
+    })
+    act(() => {
+      invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
+    })
+
+    const portaledToolbar = document.createElement("div")
+    portaledToolbar.className = "stElementToolbar"
+    const toolbarButton = document.createElement("button")
+    portaledToolbar.appendChild(toolbarButton)
+    document.body.appendChild(portaledToolbar)
+
+    fireEvent.blur(screen.getByTestId("stDataFrame"), {
+      relatedTarget: toolbarButton,
+    })
+    expect(currentCell()).toEqual([1, 0])
+
+    portaledToolbar.remove()
+  })
+
   it("keeps the cell selection on blur while the pointer is over the grid", () => {
     render(<DataFrame {...props} />)
 
