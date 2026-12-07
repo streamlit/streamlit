@@ -102,7 +102,7 @@ class SnowflakeQueryLog:
 
     def snapshot(self) -> tuple[tuple[SnowflakeQueryRecord, ...], int]:
         """Return the listed queries and the dropped count. A place whose
-        record isn't set, because building it is still running or failed, is
+        record isn't set yet, because its query is still being located, is
         left out.
         """
         with self._lock:
