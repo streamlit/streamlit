@@ -85,22 +85,16 @@ message PageProfile {
   // Plotly and pydeck charts send JSON and aren't included. Optional, so that
   // 0 is still sent.
   optional int64 arrow_bytes = 26;
-  // Snowflake queries during this script run, so that tools with access to
-  // the account's query history can look them up and match them to the app's
-  // source. Unset when no Snowflake query ID was recorded. Like the rest of
-  // the page profile, it reaches every browser viewing the app, which
-  // forwards it only when it posts metrics to the host app, never when it
-  // sends them over HTTP.
+  // Snowflake queries during this script run. Unset when no Snowflake query
+  // ID was recorded.
   SnowflakeQueries snowflake_queries = 27;
 }
 
-// The Snowflake queries of one script run, in the order they finished. Which
-// queries are recorded is listed in
-// lib/streamlit/connections/query_telemetry.py.
+// Snowflake queries from one script run, in the order they finished.
 message SnowflakeQueries {
-  // The first MAX_SNOWFLAKE_QUERIES (in query_run_stats.py) queries.
+  // The queries included here, in the order they finished.
   repeated SnowflakeQuery queries = 1;
-  // Queries after the first MAX_SNOWFLAKE_QUERIES, which aren't listed.
+  // Queries that finished after this list was full.
   int64 dropped = 2;
 }
 
@@ -117,24 +111,19 @@ message SnowflakeQuery {
 
   string query_id = 1;
   RunLocation run_location = 2;
-  // The query ran during a recorded cached call and outside listed commands,
-  // so its time, if it was timed, is in QueryUsage.time_in_cache.
+  // True when the query ran during a cached call and outside a listed command.
   bool in_cache = 3;
-  // The query ran inside a listed command, so its time, if it was timed, is in
-  // QueryUsage.time_in_commands.
+  // True when the query ran inside a listed command.
   bool in_command = 4;
-  // The frames in the app's own files that led to the query, innermost first,
-  // for at most MAX_APP_FRAMES (in query_telemetry.py) frames. Library frames,
-  // such as Streamlit, the Snowflake connector and Snowpark, are skipped.
+  // Locations in the app's files that led to the query, innermost first.
   repeated SourceLocation app_frames = 5;
 }
 
 // A line in one of the app's files.
 message SourceLocation {
-  // The first 12 hex characters of the SHA-256 digest of the file's bytes
-  // when the query finished.
+  // The first 12 hex characters of the SHA-256 digest of the file's bytes.
   string file_hash = 1;
-  // 1-based line number, or 0 when Python didn't report one.
+  // 1-based line number, or 0 when no line was reported.
   int32 line = 2;
 }
 
