@@ -7,12 +7,11 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`:
+Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. `st.card` is bordered by default:
 
 ```python
 # Container card
 with st.container(border=True):
-    st.subheader("Sales Overview")
     st.line_chart(sales_data, alt="Sales over time")
 
 # Metric card
@@ -33,14 +32,14 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
     st.line_chart(data, alt="Monthly trends over time")
 ```
 
-- Give sibling cards the same header fields. A missing caption takes no space, so their bodies would start at different heights.
-- Keep labels to about 30 characters; longer ones end in an ellipsis. Put details in `caption` or `help`.
+- Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
+- Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 
 ## Card headers and menus
 
-The `st.card` header holds no widgets. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+The public `st.card` API has no header slots for widgets. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 def card_header(title: str, caption: str | None = None, *, certified: bool = False):
