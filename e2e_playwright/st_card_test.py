@@ -282,9 +282,12 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
     toolbar = get_element_toolbar(app, card)
     toolbar.get_by_role("button", name="Fullscreen").click()
 
-    frame = app.get_by_test_id("stFullScreenFrame")
-    expect(frame).to_be_visible()
+    # Every chart has an stFullScreenFrame wrapper; expanded mode uses position:fixed
+    # and shows Close fullscreen on the in-tree toolbar.
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
     frame_toolbar = get_element_toolbar(app, frame)
+    expect(frame_toolbar.get_by_role("button", name="Close fullscreen")).to_be_visible()
     frame_toolbar.get_by_role("button", name="Close fullscreen").click()
 
     # After collapse, the beside bar is back and clickable again.
