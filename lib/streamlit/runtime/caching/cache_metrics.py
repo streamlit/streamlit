@@ -39,6 +39,10 @@ from streamlit.runtime.stats import CounterStat, HistogramStat, StatsProvider
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from streamlit.runtime.caching.cache_miss_reason import (
+        CacheMissReason,
+        CacheMissStaleness,
+    )
     from streamlit.runtime.stats import Stat
 
 CACHE_LOOKUPS_FAMILY: Final = "cache_lookups"
@@ -164,7 +168,14 @@ class FunctionCacheMetrics:
         with self._lock:
             self._hits += 1
 
-    def record_miss(self) -> None:
+    def record_miss(
+        self,
+        reason: CacheMissReason = "new",
+        staleness: CacheMissStaleness | None = None,
+    ) -> None:
+        """Count a miss. ``reason`` and ``staleness`` are for a later metrics family."""
+        # Accepted so a later family in get_stats can count them. Not emitted yet.
+        del reason, staleness
         with self._lock:
             self._misses += 1
 

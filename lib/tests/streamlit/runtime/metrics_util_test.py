@@ -1480,6 +1480,9 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     stats.cache_data.hits = 2
     stats.cache_data.misses = 1
     stats.cache_data.stale_hits = 1
+    stats.cache_data.expired_misses = 1
+    stats.cache_data.expired_miss_compute_time = 1.5
+    stats.cache_data.expired_within_two_ttls = 1
     stats.cache_data.compute_time = 1.5
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
@@ -1494,6 +1497,14 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     assert usage.cache_data.hits == 2
     assert usage.cache_data.misses == 1
     assert usage.cache_data.stale_hits == 1
+    assert usage.cache_data.expired_misses == 1
+    assert usage.cache_data.evicted_misses == 0
+    assert usage.cache_data.new_misses == 0
+    assert usage.cache_data.expired_miss_compute_time == 1_500_000
+    assert usage.cache_data.evicted_miss_compute_time == 0
+    assert usage.cache_data.expired_within_ttl == 0
+    assert usage.cache_data.expired_within_two_ttls == 1
+    assert usage.cache_data.expired_beyond_two_ttls == 0
     assert usage.cache_data.compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000

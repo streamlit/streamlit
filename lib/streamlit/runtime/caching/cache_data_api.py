@@ -37,6 +37,7 @@ from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValu
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -951,6 +952,23 @@ class DataCache(Cache[R]):
             return entry
         except pickle.UnpicklingError as exc:
             raise CacheError(f"Failed to unpickle {value_key}") from exc
+
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the storage's removal log. Hits do not call this.
+
+        Storages without a removal log, including disk persistence, report new.
+        """
+        classify = getattr(self.storage, "classify_removed_key", None)
+        if not callable(classify):
+            return CacheMissClassification("new")
+        return cast(
+            "CacheMissClassification",
+            classify(
+                value_key,
+                storage_ttl=self.ttl_seconds,
+                fresh_ttl=self.fresh_ttl_seconds,
+            ),
+        )
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.

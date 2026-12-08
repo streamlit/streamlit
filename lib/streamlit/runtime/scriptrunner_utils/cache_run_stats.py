@@ -41,6 +41,17 @@ class CacheTotals:
     compute_time: float = 0.0
     wait_time: float = 0.0
     overhead_time: float = 0.0
+    # Misses split by why the value was missing. The three counts sum to misses.
+    expired_misses: int = 0
+    evicted_misses: int = 0
+    new_misses: int = 0
+    # Subsets of compute_time, in seconds.
+    expired_miss_compute_time: float = 0.0
+    evicted_miss_compute_time: float = 0.0
+    # Expired misses bucketed by how far past the freshness ttl they were.
+    expired_within_ttl: int = 0
+    expired_within_two_ttls: int = 0
+    expired_beyond_two_ttls: int = 0
 
     def add(self, other: CacheTotals) -> None:
         self.calls += other.calls
@@ -50,6 +61,14 @@ class CacheTotals:
         self.compute_time += other.compute_time
         self.wait_time += other.wait_time
         self.overhead_time += other.overhead_time
+        self.expired_misses += other.expired_misses
+        self.evicted_misses += other.evicted_misses
+        self.new_misses += other.new_misses
+        self.expired_miss_compute_time += other.expired_miss_compute_time
+        self.evicted_miss_compute_time += other.evicted_miss_compute_time
+        self.expired_within_ttl += other.expired_within_ttl
+        self.expired_within_two_ttls += other.expired_within_two_ttls
+        self.expired_beyond_two_ttls += other.expired_beyond_two_ttls
 
 
 @dataclass(slots=True)

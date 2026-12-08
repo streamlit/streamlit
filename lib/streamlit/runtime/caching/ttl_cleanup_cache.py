@@ -24,6 +24,7 @@ from typing_extensions import override
 from streamlit.runtime.caching.cache_utils import OnRelease
 from streamlit.runtime.caching.ttl_cache import (
     OnEvict,
+    OnRemoved,
     TTLCache,
     TTLCacheEvictionReason,
 )
@@ -47,6 +48,7 @@ class TTLCleanupCache(TTLCache[K, V]):
         timer: Callable[[], float],
         on_release: OnRelease,
         on_evict: OnEvict | None = None,
+        on_removed: OnRemoved | None = None,
     ) -> None:
         """Create a cache with the given size, TTL, and release hook.
 
@@ -64,8 +66,16 @@ class TTLCleanupCache(TTLCache[K, V]):
         on_evict : OnEvict | None
             The function to call with a reason and an entry count when the cache
             evicts entries on its own. See ``TTLCache``.
+        on_removed : OnRemoved | None
+            The function to call per automatically removed entry. See ``TTLCache``.
         """
-        super().__init__(maxsize=maxsize, ttl=ttl, timer=timer, on_evict=on_evict)
+        super().__init__(
+            maxsize=maxsize,
+            ttl=ttl,
+            timer=timer,
+            on_evict=on_evict,
+            on_removed=on_removed,
+        )
         self._on_release = on_release
 
     @override

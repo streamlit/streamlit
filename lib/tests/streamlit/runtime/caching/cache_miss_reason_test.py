@@ -1,0 +1,595 @@
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tests for classifying cache misses as expired, evicted, or new."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import streamlit as st
+from streamlit.runtime import Runtime
+from streamlit.runtime.caching import cache_metrics, cache_miss_reason
+from streamlit.runtime.caching.cache_metrics import (
+    CACHE_BACKGROUND_REFRESHES_FAMILY,
+    CACHE_COMPUTE_DURATION_FAMILY,
+    CACHE_EVICTIONS_FAMILY,
+    CACHE_LOOKUPS_FAMILY,
+    CACHE_WAIT_DURATION_FAMILY,
+    FunctionCacheMetrics,
+)
+from streamlit.runtime.caching.cache_miss_reason import (
+    REMOVAL_RECORD_CAP,
+    RemovedKeyLog,
+)
+from streamlit.runtime.caching.global_cache_budget import GlobalCacheBudget
+from streamlit.runtime.caching.storage.cache_storage_protocol import CacheStorageContext
+from streamlit.runtime.caching.storage.dummy_cache_storage import (
+    DummyCacheStorage,
+    MemoryCacheStorageManager,
+)
+from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
+    InMemoryCacheStorageWrapper,
+)
+from streamlit.runtime.metrics_util import create_page_profile_message
+from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
+    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+)
+from tests.testutil import create_mock_script_run_ctx
+
+CACHE_DECORATORS: list[tuple[str, Any]] = [
+    ("cache_data", st.cache_data),
+    ("cache_resource", st.cache_resource),
+]
+_METRIC_FAMILIES = {
+    CACHE_LOOKUPS_FAMILY,
+    CACHE_COMPUTE_DURATION_FAMILY,
+    CACHE_WAIT_DURATION_FAMILY,
+    CACHE_EVICTIONS_FAMILY,
+    CACHE_BACKGROUND_REFRESHES_FAMILY,
+}
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def ctx(monkeypatch: pytest.MonkeyPatch):
+    """Attach a script run that gathers cache stats, and empty the caches."""
+    run_ctx = create_mock_script_run_ctx()
+    run_ctx.gather_usage_stats = True
+    monkeypatch.setattr(
+        threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, run_ctx, raising=False
+    )
+    mock_runtime = MagicMock(spec=Runtime)
+    mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+    monkeypatch.setattr(Runtime, "_instance", mock_runtime)
+    monkeypatch.setattr(cache_metrics, "_cache_metrics", cache_metrics.CacheMetrics())
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    yield run_ctx
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
+
+def _totals(run_ctx, cache_name: str):
+    totals = run_ctx.shared.stats.current_thread_stats().cache
+    return totals.cache_data if cache_name == "cache_data" else totals.cache_resource
+
+
+def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
+    params = {
+        "now": 0.0,
+        "storage_ttl": 10.0,
+        "fresh_ttl": 10.0,
+        "stored_expiry": None,
+        "stored_alive": False,
+    }
+    params.update(kwargs)
+    return log.classify(key, **params)
+
+
+def test_removal_log_cap_drops_the_oldest_record() -> None:
+    """Past the cap, the oldest key is forgotten and classifies as new."""
+    assert REMOVAL_RECORD_CAP == 2048
+    log = RemovedKeyLog(max_records=2)
+    log.record("a", "evicted", 1.0)
+    log.record("b", "expired", 2.0)
+    log.record("a", "expired", 3.0)
+    log.record("c", "evicted", 4.0)
+
+    assert _classify(log, "b").reason == "new"
+    assert _classify(log, "a").reason == "expired"
+    assert _classify(log, "c").reason == "evicted"
+
+
+def test_removal_log_buckets_staleness_against_the_freshness_ttl() -> None:
+    """Staleness is how far past the freshness ttl the entry was, not the hard ttl."""
+    log = RemovedKeyLog()
+    log.record("k", "expired", 20.0)
+
+    # Hard expiry is 20 and freshness expiry is 10. Age is measured from then.
+    within = _classify(log, "k", now=20.0, storage_ttl=20.0, fresh_ttl=10.0)
+    two = _classify(log, "k", now=30.0, storage_ttl=20.0, fresh_ttl=10.0)
+    beyond = _classify(log, "k", now=31.0, storage_ttl=20.0, fresh_ttl=10.0)
+
+    assert (within.reason, within.staleness) == ("expired", "within_ttl")
+    assert two.staleness == "within_two_ttls"
+    assert beyond.staleness == "beyond_two_ttls"
+    # Equal ttls use the stored expiry. With no freshness ttl, a positive age
+    # is beyond the window rather than counted as still inside it.
+    assert (
+        _classify(log, "k", now=30.0, storage_ttl=10.0, fresh_ttl=10.0).staleness
+        == "within_ttl"
+    )
+    assert (
+        _classify(log, "k", now=30.0, storage_ttl=None, fresh_ttl=None).staleness
+        == "beyond_two_ttls"
+    )
+
+
+def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
+    """A cleared key that cleanup has not reaped yet is new, and stays new."""
+    log = RemovedKeyLog()
+    log.record("k", "expired", 10.0)
+    log.note_explicit_clear("k", expired_entry_remains=True)
+
+    assert _classify(log, "k", now=20.0, stored_expiry=10.0).reason == "new"
+    # Cleanup consumes the suppression and does not record the key. The entry
+    # is gone after that pass, so the following miss is new.
+    log.record("k", "expired", 10.0)
+    assert _classify(log, "k", now=20.0).reason == "new"
+
+    log.record("k", "evicted", 10.0)
+    log.forget("k")
+    assert _classify(log, "k").reason == "new"
+    log.record("k", "evicted", 10.0)
+    log.clear()
+    assert _classify(log, "k").reason == "new"
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+@pytest.mark.parametrize(
+    ("now", "bucket"),
+    [
+        (11, "expired_within_ttl"),
+        (21, "expired_within_two_ttls"),
+        (31, "expired_beyond_two_ttls"),
+    ],
+)
+def test_ttl_expiry_is_classified_before_cleanup(
+    ctx, name: str, decorator, now: int, bucket: str
+) -> None:
+    """A miss of an expired entry that is still stored is expired, in ttl-sized buckets."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        timer.return_value = now
+        load()
+
+    totals = _totals(ctx, name)
+    assert totals.misses == 2
+    assert totals.expired_misses == 1
+    assert totals.new_misses == 1
+    assert getattr(totals, bucket) == 1
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_reaped_expiry_is_classified_on_a_later_miss(ctx, name: str, decorator) -> None:
+    """Once cleanup removes an entry, a later miss still sees that it expired."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        timer.return_value = 25
+        load(2)
+        load(1)
+
+    totals = _totals(ctx, name)
+    assert totals.new_misses == 2
+    assert totals.expired_misses == 1
+    assert totals.expired_within_two_ttls == 1
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_max_entries_eviction_is_an_evicted_miss(ctx, name: str, decorator) -> None:
+    """A key pushed out by max_entries misses as evicted."""
+
+    @decorator(max_entries=1, show_spinner=False)
+    def load(x: int) -> int:
+        return x
+
+    load(1)
+    load(2)
+    load(1)
+
+    totals = _totals(ctx, name)
+    assert (totals.new_misses, totals.evicted_misses, totals.expired_misses) == (
+        2,
+        1,
+        0,
+    )
+
+
+def test_max_size_eviction_is_an_evicted_miss(ctx) -> None:
+    """A cache_data entry dropped for max_size misses as evicted."""
+
+    @st.cache_data(max_size=1, show_spinner=False)
+    def load(x: int) -> int:
+        return x
+
+    load(1)
+    load(2)
+    load(1)
+
+    totals = _totals(ctx, "cache_data")
+    assert totals.evicted_misses == 1
+    assert totals.new_misses == 2
+
+
+def test_global_budget_eviction_is_an_evicted_miss(ctx) -> None:
+    """A live entry dropped by the process-wide byte budget misses as evicted."""
+    budget = GlobalCacheBudget(max_bytes=1)
+    with patch(
+        "streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper."
+        "get_global_cache_budget",
+        return_value=budget,
+    ):
+
+        @st.cache_data(show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        load(2)
+        load(1)
+
+    totals = _totals(ctx, "cache_data")
+    assert totals.evicted_misses == 1
+    assert totals.new_misses == 2
+
+
+def test_expired_global_budget_victim_is_an_expired_miss(ctx) -> None:
+    """An already-expired entry removed by the global budget misses as expired."""
+    budget = GlobalCacheBudget(max_bytes=1)
+    with (
+        patch(
+            "streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper."
+            "get_global_cache_budget",
+            return_value=budget,
+        ),
+        patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+    ):
+        timer.return_value = 0
+
+        @st.cache_data(ttl=10, show_spinner=False)
+        def expiring() -> int:
+            return 1
+
+        @st.cache_data(show_spinner=False)
+        def other() -> int:
+            return 2
+
+        expiring()
+        timer.return_value = 11
+        other()
+        expiring()
+
+    totals = _totals(ctx, "cache_data")
+    assert totals.expired_misses == 1
+    assert totals.expired_within_ttl == 1
+    assert totals.evicted_misses == 0
+    assert totals.new_misses == 2
+
+
+def test_validate_failure_is_an_evicted_miss(ctx) -> None:
+    """A cache_resource value rejected by validate misses as evicted."""
+    accept = True
+
+    @st.cache_resource(validate=lambda _value: accept, show_spinner=False)
+    def load() -> int:
+        return 1
+
+    load()
+    accept = False
+    load()
+
+    totals = _totals(ctx, "cache_resource")
+    assert (totals.new_misses, totals.evicted_misses) == (1, 1)
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_clear_makes_the_next_miss_new(ctx, name: str, decorator) -> None:
+    """A miss after clear is new, including an entry that had already expired."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        timer.return_value = 11
+        load.clear()
+        load(1)
+        load(2)
+        load.clear(2)
+        load(2)
+
+    totals = _totals(ctx, name)
+    assert totals.expired_misses == 0
+    assert totals.evicted_misses == 0
+    # load(1), load(1) after clear, load(2), and load(2) after clear(2).
+    assert totals.new_misses == totals.misses == 4
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_rewrite_drops_the_removal_record(ctx, name: str, decorator) -> None:
+    """Writing a key again forgets why it was missing, so a later clear is new."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        timer.return_value = 11
+        load()
+        load.clear()
+        load()
+
+    totals = _totals(ctx, name)
+    assert totals.expired_misses == 1
+    assert totals.new_misses == 2
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_records_past_the_cap_classify_as_new(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
+    """The oldest removal is dropped, and a miss for that key is new."""
+    monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 1)
+
+    @decorator(max_entries=1, show_spinner=False)
+    def load(x: int) -> int:
+        return x
+
+    load(1)
+    load(2)
+    load(3)
+    load(2)
+    load(1)
+
+    totals = _totals(ctx, name)
+    assert totals.evicted_misses == 1
+    assert totals.new_misses == 4
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_hits_do_not_touch_removal_records(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
+    """A hit does not read or write the removal log."""
+    touched: list[str] = []
+
+    def spy(method_name: str, original: Any) -> Any:
+        def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
+            touched.append(method_name)
+            return original(self, *args, **kwargs)
+
+        return wrapped
+
+    for method_name in (
+        "record",
+        "forget",
+        "clear",
+        "note_explicit_clear",
+        "classify",
+    ):
+        monkeypatch.setattr(
+            RemovedKeyLog,
+            method_name,
+            spy(method_name, getattr(RemovedKeyLog, method_name)),
+        )
+
+    @decorator(show_spinner=False)
+    def load() -> int:
+        return 1
+
+    load()
+    touched.clear()
+    assert load() == 1
+
+    assert touched == []
+    assert _totals(ctx, name).hits == 1
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+@patch(
+    "streamlit.runtime.caching.cache_background_refresh.get_background_refresh_manager"
+)
+def test_background_stale_hit_is_not_a_miss(
+    refresh_manager: MagicMock, ctx, name: str, decorator
+) -> None:
+    """Serving a stale value does not classify a miss."""
+    refresh_manager.return_value.submit.return_value = False
+    with (
+        patch(
+            "streamlit.runtime.caching.cache_utils._get_background_refresh_hard_ttl",
+            lambda fresh: fresh * 2,
+        ),
+        patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+    ):
+        timer.return_value = 0
+
+        @decorator(ttl=10, refresh_mode="background", show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        timer.return_value = 15
+        load()
+
+    totals = _totals(ctx, name)
+    assert totals.stale_hits == 1
+    assert totals.misses == 1
+    assert totals.expired_misses == 0
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+@pytest.mark.parametrize(
+    ("now", "bucket"),
+    [
+        (20, "expired_within_ttl"),
+        (25, "expired_within_two_ttls"),
+        (31, "expired_beyond_two_ttls"),
+    ],
+)
+def test_background_hard_expiry_uses_the_freshness_ttl(
+    ctx, name: str, decorator, now: int, bucket: str
+) -> None:
+    """A miss after the hard ttl is expired relative to the decorator ttl.
+
+    The default hard ttl is two freshness ttls, so a miss at that instant is one
+    ttl past freshness: the default stale window. Later misses fall into the
+    wider buckets.
+    """
+    with (
+        patch(
+            "streamlit.runtime.caching.cache_utils._get_background_refresh_hard_ttl",
+            lambda fresh: fresh * 2,
+        ),
+        patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+    ):
+        timer.return_value = 0
+
+        @decorator(ttl=10, refresh_mode="background", show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        timer.return_value = now
+        load()
+
+    totals = _totals(ctx, name)
+    assert totals.expired_misses == 1
+    assert totals.stale_hits == 0
+    assert getattr(totals, bucket) == 1
+
+
+def test_page_profile_reports_expired_miss_compute_time(
+    ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Expired-miss compute time reaches the page profile, in microseconds."""
+    clock = _Clock()
+    monkeypatch.setattr(time, "perf_counter", clock)
+    calls = {"n": 0}
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @st.cache_data(ttl=10, show_spinner=False)
+        def load() -> int:
+            calls["n"] += 1
+            clock.advance(1.5 if calls["n"] == 1 else 2.5)
+            return 1
+
+        load()
+        timer.return_value = 11
+        load()
+
+    totals = _totals(ctx, "cache_data")
+    assert totals.new_misses == 1
+    assert totals.expired_misses == 1
+    assert totals.expired_within_ttl == 1
+    assert totals.expired_miss_compute_time == pytest.approx(2.5)
+    assert totals.compute_time == pytest.approx(4.0)
+
+    message = create_page_profile_message([], 0, 0)
+    usage = message.page_profile.cache_usage.cache_data
+    assert usage.expired_misses == 1
+    assert usage.new_misses == 1
+    assert usage.expired_within_ttl == 1
+    assert usage.expired_miss_compute_time == 2_500_000
+    assert usage.compute_time == 4_000_000
+
+
+def test_record_miss_receives_the_classification_without_new_stats(ctx) -> None:
+    """The metrics recorder receives the reason, and does not emit it yet."""
+    seen: list[tuple[Any, Any]] = []
+    original = FunctionCacheMetrics.record_miss
+
+    def wrapped(self: Any, reason: str = "new", staleness: str | None = None) -> None:
+        seen.append((reason, staleness))
+        original(self, reason, staleness)
+
+    with (
+        patch.object(FunctionCacheMetrics, "record_miss", wrapped),
+        patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+    ):
+        timer.return_value = 0
+
+        @st.cache_data(ttl=10, show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        timer.return_value = 11
+        load()
+
+    assert seen == [("new", None), ("expired", "within_ttl")]
+    assert set(load._metrics.get_stats(None)) <= _METRIC_FAMILIES
+    assert _totals(ctx, "cache_data").expired_within_ttl == 1
+
+
+def test_disk_persistence_does_not_record_memory_removals() -> None:
+    """Dropping a disk-backed entry from memory is not a classified miss."""
+    storage = InMemoryCacheStorageWrapper(
+        DummyCacheStorage(),
+        CacheStorageContext(
+            function_key="key",
+            function_display_name="module.persisted",
+            ttl_seconds=10,
+            max_entries=1,
+            persist="disk",
+        ),
+    )
+    storage.set("a", b"a")
+    storage.set("b", b"b")
+
+    assert (
+        storage.classify_removed_key("a", storage_ttl=10, fresh_ttl=10).reason == "new"
+    )

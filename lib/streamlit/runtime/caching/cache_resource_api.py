@@ -20,6 +20,7 @@ from __future__ import annotations
 import inspect
 import math
 import threading
+import weakref
 from collections.abc import Callable, Sequence
 from typing import (
     TYPE_CHECKING,
@@ -38,6 +39,10 @@ from streamlit.errors import StreamlitAPIException, StreamlitValueError
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_metrics, cache_utils
 from streamlit.runtime.caching.cache_errors import CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import (
+    CacheMissClassification,
+    RemovedKeyLog,
+)
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -69,6 +74,7 @@ if TYPE_CHECKING:
     from datetime import timedelta
 
     from streamlit.runtime.caching.hashing import HashFuncsDict
+    from streamlit.runtime.caching.ttl_cache import TTLCacheEvictionReason
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -791,6 +797,16 @@ class ResourceCache(Cache[R]):
         self._metrics = cache_metrics.get_cache_metrics().get_function_metrics(
             CacheType.RESOURCE, display_name
         )
+        self._removal_log = RemovedKeyLog()
+        # A bound method stored on the TTL cache would cycle back to this cache
+        # and keep its resources alive until cyclic GC.
+        cache_ref = weakref.ref(self)
+
+        def on_removed(key: str, reason: TTLCacheEvictionReason, expiry: float) -> None:
+            live_cache = cache_ref()
+            if live_cache is not None:
+                live_cache._record_automatic_removal(key, reason, expiry)
+
         self._mem_cache: TTLCleanupCache[str, CachedResult[R]] = TTLCleanupCache(
             maxsize=max_entries,
             # In background mode this is the configured hard-expiration bound; freshness
@@ -799,6 +815,7 @@ class ResourceCache(Cache[R]):
             timer=cache_utils.TTLCACHE_TIMER,
             on_release=wrapped_on_release,
             on_evict=self._metrics.record_evictions,
+            on_removed=on_removed,
         )
         self._mem_cache_lock = threading.Lock()
         self.validate = validate
@@ -836,6 +853,26 @@ class ResourceCache(Cache[R]):
             cache_utils.TTLCACHE_TIMER() - result.stored_at
         ) >= self.fresh_ttl_seconds
 
+    def _record_automatic_removal(
+        self, key: str, reason: TTLCacheEvictionReason, expiry: float
+    ) -> None:
+        """Record a ttl or capacity removal. Called under ``_mem_cache_lock``."""
+        self._removal_log.record(
+            key, "expired" if reason == "ttl" else "evicted", expiry
+        )
+
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the removal log. Hits do not call this."""
+        with self._mem_cache_lock:
+            return self._removal_log.classify(
+                value_key,
+                now=cache_utils.TTLCACHE_TIMER(),
+                storage_ttl=self.ttl_seconds,
+                fresh_ttl=self.fresh_ttl_seconds,
+                stored_expiry=self._mem_cache.expiration(value_key),
+                stored_alive=value_key in self._mem_cache,
+            )
+
     def read_result(self, value_key: str) -> CachedResult[R]:
         """Read a value and associated messages from the cache.
         Raise `CacheKeyNotFoundError` if the value doesn't exist.
@@ -848,9 +885,13 @@ class ResourceCache(Cache[R]):
             result = self._mem_cache[value_key]
 
             if self.validate is not None and not self.validate(result.value):
-                # Validate failed: delete the entry and raise an error.
+                # Validate failed: delete the entry and raise an error. The
+                # deletion is an eviction, so the miss that follows is evicted.
+                expiry = self._mem_cache.expiration(value_key)
                 del self._mem_cache[value_key]
                 self._metrics.record_evictions("validate")
+                if expiry is not None:
+                    self._removal_log.record(value_key, "evicted", expiry)
                 raise CacheKeyNotFoundError()
 
             return result
@@ -869,6 +910,9 @@ class ResourceCache(Cache[R]):
             self._mem_cache[value_key] = CachedResult(
                 value, messages, main_id, sidebar_id, stored_at=stored_at
             )
+            # The write may have reaped this key. Drop that record now that it
+            # is stored again.
+            self._removal_log.forget(value_key)
 
     @gather_metrics("_cache_resource_object")
     def write_result_if_current(
@@ -889,6 +933,7 @@ class ResourceCache(Cache[R]):
             self._mem_cache[value_key] = CachedResult(
                 value, messages, main_id, sidebar_id
             )
+            self._removal_log.forget(value_key)
             return True
 
     def write_background_refresh_result(
@@ -944,6 +989,7 @@ class ResourceCache(Cache[R]):
                     sidebar_id,
                     stored_at=cache_utils.TTLCACHE_TIMER(),
                 )
+                self._removal_log.forget(value_key)
 
         if discard:
             # Release the orphaned resource outside the lock (user code may block). The
@@ -997,9 +1043,16 @@ class ResourceCache(Cache[R]):
                 # unlikely.
                 for error in errors:
                     _LOGGER.warning("Error clearing resource cache: %s", error)
-            elif key in self._mem_cache:
-                # Note: This code path does not seem to be reachable through public APIs.
-                self._mem_cache.safe_del(key)
+                self._removal_log.clear()
+            else:
+                expired_remains = False
+                if key in self._mem_cache:
+                    self._mem_cache.safe_del(key)
+                elif self._mem_cache.expiration(key) is not None:
+                    expired_remains = True
+                self._removal_log.note_explicit_clear(
+                    key, expired_entry_remains=expired_remains
+                )
 
     def get_stats(
         self, _family_names: Sequence[str] | None = None
