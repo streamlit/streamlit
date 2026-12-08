@@ -915,6 +915,8 @@ describe("Toolbar beside an element", () => {
     })
     expect(outside).toHaveFocus()
 
+    // Bring "Clear selection" back on the mode switch. Without clearing stale
+    // held-focus refs, restore would reclaim focus by aria-label.
     rerender(
       <>
         <button type="button">outside</button>
@@ -931,6 +933,12 @@ describe("Toolbar beside an element", () => {
               <ToolbarAction
                 {...getToolbarActionsProps({
                   label: "Keep",
+                  onClick: vi.fn(),
+                })}
+              />
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Clear selection",
                   onClick: vi.fn(),
                 })}
               />
