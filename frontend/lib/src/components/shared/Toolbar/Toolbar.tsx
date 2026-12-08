@@ -407,10 +407,14 @@ function BesideToolbarPortal({
       if (isInFloatingToolbar(event.target)) {
         setIsFocusWithin(true)
         setIsKeyboardInToolbar(true)
-        elementRef.current?.scrollIntoView({
-          block: "nearest",
-          inline: "nearest",
-        })
+        // Scroll only for keyboard focus. Mouse focus on mousedown must not
+        // move the fixed toolbar before mouseup (dropped Download / Fullscreen).
+        if (isFocusVisibleTarget(event.target)) {
+          elementRef.current?.scrollIntoView({
+            block: "nearest",
+            inline: "nearest",
+          })
+        }
         return
       }
       if (!isFocusVisibleTarget(event.target)) {
