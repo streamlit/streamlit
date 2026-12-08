@@ -26,23 +26,21 @@ for col in st.columns(3, border=True):
 
 ## Card labels
 
-Add context to cards with headers or bold text:
+Use `st.card` for a titled card. Its header shows the label with an optional icon, caption, and help tooltip. Cards stretch to the height of their row by default, so cards side by side line up:
 
 ```python
-# With subheader
-with st.container(border=True):
-    st.subheader("Monthly Trends")
+with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 months"):
     st.line_chart(data, alt="Monthly trends over time")
-
-# With bold label
-with st.container(border=True):
-    st.markdown("**Top Products**")
-    st.dataframe(top_products, alt="Top products")
 ```
+
+- Give sibling cards the same header fields. A missing caption takes no space, so their bodies would start at different heights.
+- Keep labels to about 30 characters; longer ones end in an ellipsis. Put details in `caption` or `help`.
+- Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 
 ## Card headers and menus
 
-In BI dashboards, give every card the same header: a bold title, an optional caption, and controls aligned right. Mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+The `st.card` header holds no widgets. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 def card_header(title: str, caption: str | None = None, *, certified: bool = False):
@@ -147,19 +145,14 @@ with st.container(horizontal=True):
 
 # Charts row
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")
-        st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
+with col1.card("Revenue by region"):
+    st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
 
-with col2:
-    with st.container(border=True):
-        st.subheader("Monthly Trend")
-        st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
+with col2.card("Monthly trend"):
+    st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
 
 # Data table
-with st.container(border=True):
-    st.subheader("Recent Orders")
+with st.card("Recent orders"):
     st.dataframe(orders_df, hide_index=True, alt="Recent orders")
 ```
 
