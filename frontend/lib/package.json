@@ -148,7 +148,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.13",
+    "@testing-library/user-event": "^14.6.14",
     "@types/d3-graphviz": "^3.1.0",
     "@types/d3-selection": "~3.0.13",
     "@types/hast": "^3.0.5",
@@ -166,7 +166,7 @@
     "@vitejs/plugin-react-swc": "^4.3.3",
     "timezone-mock": "^1.4.3",
     "typesync": "^0.14.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vite-plugin-dts": "^5.1.2",
     "vitest": "^5.1.2",
     "vitest-fetch-mock": "^0.4.5"

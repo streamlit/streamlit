@@ -85,6 +85,46 @@ message PageProfile {
   // Plotly and pydeck charts send JSON and aren't included. Optional, so that
   // 0 is still sent.
   optional int64 arrow_bytes = 26;
+  // Snowflake queries during this script run. Unset when no Snowflake query
+  // ID was recorded.
+  SnowflakeQueries snowflake_queries = 27;
+}
+
+// Snowflake queries from one script run, in the order they finished.
+message SnowflakeQueries {
+  // The queries included here, in the order they finished.
+  repeated SnowflakeQuery queries = 1;
+  // Queries that finished after this list was full.
+  int64 dropped = 2;
+}
+
+message SnowflakeQuery {
+  // Where the query ran during the script run.
+  enum RunLocation {
+    MAIN_SCRIPT = 0;
+    FRAGMENT = 1;
+    // A st.fragment(parallel=True) run on its worker thread.
+    PARALLEL_FRAGMENT = 2;
+    // A widget callback, including one for a widget inside a fragment.
+    CALLBACK = 3;
+  }
+
+  string query_id = 1;
+  RunLocation run_location = 2;
+  // True when the query ran during a cached call and outside a listed command.
+  bool in_cache = 3;
+  // True when the query ran inside a listed command.
+  bool in_command = 4;
+  // Locations in the app's files that led to the query, innermost first.
+  repeated SourceLocation app_frames = 5;
+}
+
+// A line in one of the app's files.
+message SourceLocation {
+  // The first 12 hex characters of the SHA-256 digest of the file's bytes.
+  string file_hash = 1;
+  // 1-based line number, or 0 when no line was reported.
+  int32 line = 2;
 }
 
 // Database queries during one script run, summed across the Snowflake
