@@ -14,13 +14,23 @@
  * limitations under the License.
  */
 
-import type { ReactElement } from "react"
+import {
+  createContext,
+  type FC,
+  Fragment,
+  isValidElement,
+  type PropsWithChildren,
+  type ReactElement,
+  type ReactNode,
+  useContext,
+} from "react"
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 
-import { isNullOrEmptyString } from "@streamlit/utils"
+import { isNullOrUndefined } from "@streamlit/utils"
 
+import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import Button, {
   BaseButtonKind,
 } from "~lib/components/shared/BaseButton/BaseButton"
@@ -29,21 +39,37 @@ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/Streamli
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 
+import { BesideToolbar, BesideToolbarTooltipContext } from "./BesideToolbar"
 import {
   StyledToolbar,
   StyledToolbarWrapper,
   type StyledToolbarWrapperProps,
 } from "./styled-components"
+import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
 
 /**
- * Compose an icon-only toolbar button's accessible name.
- * The tooltip and visible label stay as `label`. When `labelContext` is
- * non-blank, aria-label becomes `{label}: {context}`
- * (e.g. "Fullscreen: Revenue table").
+ * Whether element toolbars sit beside their element instead of floating above
+ * it. `Card` sets this for bodies that do not have a fixed height, so the bar
+ * cannot cover the card header.
  */
-function toolbarActionAriaLabel(label: string, labelContext?: string): string {
-  const context = labelContext?.trim()
-  return isNullOrEmptyString(context) ? label : `${label}: ${context}`
+export const ToolbarBesideContext = createContext(false)
+ToolbarBesideContext.displayName = "ToolbarBesideContext"
+
+/** True when `node` contains at least one renderable React element (e.g. ToolbarAction). */
+function reactNodeHasElement(node: ReactNode): boolean {
+  if (isNullOrUndefined(node) || typeof node === "boolean") {
+    return false
+  }
+  if (Array.isArray(node)) {
+    return node.some(reactNodeHasElement)
+  }
+  if (!isValidElement(node)) {
+    return false
+  }
+  if (node.type === Fragment) {
+    return reactNodeHasElement((node.props as PropsWithChildren).children)
+  }
+  return true
 }
 
 export interface ToolbarActionProps {
@@ -63,6 +89,7 @@ export function ToolbarAction({
   labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
+  const useLeftTooltip = useContext(BesideToolbarTooltipContext)
 
   const displayLabel = show_label ? label : ""
   return (
@@ -75,7 +102,7 @@ export function ToolbarAction({
             style={{ fontSize: theme.fontSizes.sm }}
           />
         }
-        placement={Placement.TOP}
+        placement={useLeftTooltip ? Placement.LEFT : Placement.TOP}
         // The default tooltip delay (== how fast the tooltip is triggered) of 200ms
         // is a bit too fast for the toolbar use case. Therefore, we are setting it to 1000ms.
         onMouseEnterDelay={1000}
@@ -120,7 +147,7 @@ export interface ToolbarProps {
   labelContext?: string
 }
 
-const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
+const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   onExpand,
   onCollapse,
   isFullScreen = false,
@@ -134,6 +161,51 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
+  const hasActions =
+    reactNodeHasElement(children) ||
+    showFullscreenButton ||
+    showCloseFullscreenButton
+  // Fullscreen keeps the in-tree floating bar. Also check the app-wide state:
+  // a nested toolbar, such as a chart's "Show data" grid, gets
+  // `isFullScreen={false}` while its parent is expanded, and a portaled bar
+  // would render behind the fullscreen frame.
+  const { isFullScreen: isAppFullScreen } = useContext(ViewStateContext)
+  const isPlacedBeside =
+    useContext(ToolbarBesideContext) && !isFullScreen && !isAppFullScreen
+
+  const actions = (
+    <>
+      {children}
+      {showFullscreenButton && (
+        <ToolbarAction
+          label="Fullscreen"
+          icon={Fullscreen}
+          onClick={() => onExpand()}
+          labelContext={labelContext}
+        />
+      )}
+      {showCloseFullscreenButton && (
+        <ToolbarAction
+          label="Close fullscreen"
+          icon={FullscreenExit}
+          onClick={() => onCollapse()}
+          labelContext={labelContext}
+        />
+      )}
+    </>
+  )
+
+  if (isPlacedBeside) {
+    return (
+      <BesideToolbar
+        locked={locked}
+        hasActions={hasActions}
+        labelContext={labelContext}
+      >
+        {actions}
+      </BesideToolbar>
+    )
+  }
 
   return (
     <StyledToolbarWrapper
@@ -143,23 +215,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
-        {children}
-        {showFullscreenButton && (
-          <ToolbarAction
-            label="Fullscreen"
-            icon={Fullscreen}
-            onClick={() => onExpand()}
-            labelContext={labelContext}
-          />
-        )}
-        {showCloseFullscreenButton && (
-          <ToolbarAction
-            label="Close fullscreen"
-            icon={FullscreenExit}
-            onClick={() => onCollapse()}
-            labelContext={labelContext}
-          />
-        )}
+        {actions}
       </StyledToolbar>
     </StyledToolbarWrapper>
   )

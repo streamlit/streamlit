@@ -132,3 +132,6 @@ with st.sidebar:
         for name, border, background in SURFACES:
             surface_card("sidebar", name, border, background)
     header_cards("sidebar", [st.sidebar] * 3, with_chart=False)
+
+# Trailing control for page-boundary Tab checks (beside bars must not steal focus).
+st.button("After cards", key="after_cards")

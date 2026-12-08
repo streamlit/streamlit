@@ -19,6 +19,10 @@ from playwright.sync_api import FloatRect, Locator, Page, expect
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
 from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.toolbar_utils import (
+    FLOATING_OVERLAY_PORTAL_ID,
+    get_element_toolbar,
+)
 from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
@@ -176,6 +180,147 @@ def test_card_sizing(app: Page):
     )
     expect(fixed.get_by_text("Row 11", exact=True)).to_be_in_viewport()
     expect(fixed.get_by_test_id("stCardLabel")).to_be_in_viewport()
+
+
+def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFunction):
+    """Hover toolbars sit beside body elements so they do not cover the header."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    # Beside bars leave an in-tree anchor and stay mounted (hidden) for keyboard.
+    expect(card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    toolbar = app.locator(
+        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
+    ).first
+    expect(toolbar).to_be_attached()
+    expect(toolbar).to_have_css("opacity", "0")
+
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("position", "fixed")
+    expect(toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "column"
+    )
+
+    chart_box = _box(chart)
+    toolbar_box = _box(toolbar)
+    header_box = _box(card.get_by_test_id("stCardHeader"))
+    # Flush with the element top, to the right of its content.
+    assert abs(toolbar_box["y"] - chart_box["y"]) < 4
+    assert toolbar_box["x"] >= chart_box["x"] + chart_box["width"] - 2
+    # Must not cover the card header (the reason for beside placement).
+    assert toolbar_box["y"] >= header_box["y"] + header_box["height"] - 1
+
+    # Include the parent row so the beside bar (past the card edge) is in frame.
+    row = get_element_by_key(app, "header_full_header").locator(
+        "xpath=ancestor::*[@data-testid='stHorizontalBlock'][1]"
+    )
+    assert_snapshot(row, name="st_card-toolbar_beside")
+
+    # Focus the card help button, then Tab into the chart via the in-tree
+    # beside-toolbar sentinel (portaled buttons stay out of document-end order).
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
+    app.keyboard.press("Tab")
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar.locator(":focus")).to_have_count(1)
+
+    # Tab past the bar and Shift+Tab back through the entry sentinel.
+    for _ in range(12):
+        app.keyboard.press("Tab")
+        if toolbar.locator(":focus").count() == 0:
+            break
+    else:
+        raise AssertionError("expected to tab past the element toolbar")
+    app.keyboard.press("Shift+Tab")
+    expect(toolbar.locator(":focus")).to_have_count(1)
+    expect(toolbar).to_have_css("opacity", "1")
+
+    # Page boundary: Tab past the last in-flow control must not enter a hidden
+    # beside bar in the floating overlay portal (WCAG 2.4.3 focus order).
+    after_cards = get_element_by_key(app, "after_cards").get_by_role("button")
+    after_cards.focus()
+    app.keyboard.press("Tab")
+    focused_in_beside_portal = app.evaluate(
+        f"""() => {{
+          const el = document.activeElement
+          return !!el?.closest(
+            "#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
+          )
+        }}"""
+    )
+    assert focused_in_beside_portal is False
+
+    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
+    # the same top padding as `st.container(height=...)`.
+    fixed = _card(app, "fixed_height")
+    padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
+    assert padding_top > 0
+
+    # Below-fold: keyboard-focusing a clipped element's bar must keep focus
+    # (not apply visibility:hidden and drop it to the document).
+    below = _card(app, "grid_trend")
+    below_chart = below.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(below_chart)).to_be_attached()
+    app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
+    expect(below_chart).not_to_be_in_viewport()
+    below_anchor = below.get_by_test_id("stElementToolbarAnchor")
+    expect(below_anchor).to_be_attached()
+    below_anchor.evaluate(
+        """anchor => {
+          const host = anchor.parentElement
+          if (!host || !host.parentElement) {
+            throw new Error("missing below-fold toolbar host")
+          }
+          const probe = document.createElement("button")
+          probe.type = "button"
+          probe.textContent = "probe"
+          probe.style.position = "fixed"
+          probe.style.top = "0"
+          probe.style.left = "0"
+          host.parentElement.insertBefore(probe, host)
+          probe.focus({ preventScroll: true })
+          window.__stToolbarProbe = probe
+        }"""
+    )
+    app.keyboard.press("Tab")
+    below_toolbar = get_element_toolbar(app, below)
+    expect(below_toolbar.locator(":focus")).to_have_count(1)
+    expect(below_toolbar).to_have_css("opacity", "1")
+    expect(below_toolbar).to_have_css("visibility", "visible")
+    app.evaluate(
+        """() => {
+          window.__stToolbarProbe?.remove()
+          delete window.__stToolbarProbe
+        }"""
+    )
+
+
+def test_card_element_toolbar_beside_fullscreen_click(app: Page):
+    """Hover the chart, move onto the beside bar, and click Fullscreen."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    toolbar.get_by_role("button", name="Fullscreen").click()
+
+    # Every chart has an stFullScreenFrame wrapper; expanded mode uses position:fixed
+    # and shows Close fullscreen on the in-tree toolbar.
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    frame_toolbar = get_element_toolbar(app, frame)
+    expect(frame_toolbar.get_by_role("button", name="Close fullscreen")).to_be_visible()
+    frame_toolbar.get_by_role("button", name="Close fullscreen").click()
+
+    # After collapse, the beside bar is back and clickable again.
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
+    expect(toolbar).to_have_css("position", "fixed")
 
 
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):

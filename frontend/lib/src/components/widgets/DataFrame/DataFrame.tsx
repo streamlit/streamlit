@@ -71,7 +71,7 @@ import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined } from "~lib/util/utils"
+import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -1066,13 +1066,27 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // We also don't want to clear the selection if the user clicks on
-        // on the toolbar by checking that relatedTarget is not a children of
-        // this element. Unfortunately, this check isn't working reliably in Safari.
+        // Keep the selection when focus moves to this dataframe's toolbar.
+        // - The beside toolbar is portaled, so `contains()` misses it. Match
+        //   `data-st-toolbar-id` on the in-tree anchor.
+        // - Ignore other elements' toolbars.
+        // - Safari can report a null `relatedTarget`, and neither check can
+        //   see where focus went in that case.
+        const relatedTarget = event.relatedTarget
+        const ownToolbarId = event.currentTarget
+          .querySelector("[data-st-toolbar-id]")
+          ?.getAttribute("data-st-toolbar-id")
+        const focusMovedToOwnToolbar =
+          notNullOrUndefined(ownToolbarId) &&
+          relatedTarget instanceof Element &&
+          relatedTarget.closest(
+            `[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`
+          ) !== null
         if (
           !isFocused &&
           !isTouchDevice &&
-          !event.currentTarget.contains(event.relatedTarget) &&
+          !event.currentTarget.contains(relatedTarget) &&
+          !focusMovedToOwnToolbar &&
           !isCellSelectionActivated
         ) {
           // Clear cell selections, but keep row & column selections.
