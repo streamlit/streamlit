@@ -832,5 +832,5 @@ def test_time_input_error_icon_press_keeps_focus_in_field(app: Page):
 
     error_icon.click()
 
-    expect(time_input.locator("[role='spinbutton']:focus")).to_have_count(1)
+    expect(time_input.get_by_role("spinbutton").last).to_be_focused()
     expect(error_icon).to_be_visible()

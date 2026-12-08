@@ -36,10 +36,10 @@ export const StyledTimeField = styled(TimeField)({
 /**
  * Visual container for the time input (border, background).
  *
- * Padding lives on StyledTimeFieldInput (DateInput), where React Aria focuses
- * the last segment on press. A press on other wrapper chrome, such as the
- * error icon, is handled by `focusNearestSegmentOnMouseDown`, so it doesn't
- * blur the field.
+ * Padding lives on StyledTimeFieldInput (React Aria's DateInput), where React
+ * Aria focuses the last segment on press. `focusNearestSegmentOnMouseDown`
+ * focuses the nearest segment for a press on other wrapper chrome, such as the
+ * error icon, so the field stays focused.
  */
 export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   display: "flex",
@@ -68,7 +68,7 @@ export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   },
 }))
 
-/** DateInput that fills the wrapper, with padding so a press on it focuses the last segment. */
+/** React Aria input that fills the wrapper. A press on its padding focuses the last segment. */
 export const StyledTimeFieldInput = styled(DateInput)(({ theme }) => ({
   display: "flex",
   alignItems: "center",
