@@ -839,6 +839,111 @@ describe("Toolbar beside an element", () => {
     })
   })
 
+  it("does not restore focus after a focused action unmounts", async () => {
+    const { rerender } = render(
+      <>
+        <button type="button">outside</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({
+                locked: true,
+                isFullScreen: false,
+                onExpand: undefined,
+                onCollapse: undefined,
+              })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Keep",
+                  onClick: vi.fn(),
+                })}
+              />
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Clear selection",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const clear = document.querySelector(
+      'button[aria-label="Clear selection"]'
+    ) as HTMLButtonElement
+    act(() => {
+      clear.focus()
+    })
+    await waitFor(() => {
+      expect(clear).toHaveFocus()
+    })
+
+    rerender(
+      <>
+        <button type="button">outside</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({
+                locked: true,
+                isFullScreen: false,
+                onExpand: undefined,
+                onCollapse: undefined,
+              })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Keep",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      </>
+    )
+    await flushFloatingUi()
+
+    const outside = screen.getByRole("button", { name: "outside" })
+    act(() => {
+      outside.focus()
+    })
+    expect(outside).toHaveFocus()
+
+    rerender(
+      <>
+        <button type="button">outside</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({
+                locked: true,
+                isFullScreen: true,
+                onExpand: undefined,
+                onCollapse: undefined,
+              })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Keep",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      </>
+    )
+    await flushFloatingUi()
+
+    expect(outside).toHaveFocus()
+  })
+
   it("does not steal focus on mode change after leaving the toolbar", async () => {
     const { rerender } = render(
       <>

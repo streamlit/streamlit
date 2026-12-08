@@ -529,7 +529,8 @@ export function BesideToolbar({
 
   // Overlay → beside remount: drop `inert` and restore the matching action.
   // Browsers ignore focus() on inert subtrees. Retry on a microtask if the
-  // portal ref is not attached yet in this layout pass.
+  // portal ref is not attached yet; always consume the label so it cannot leak
+  // when the portal is omitted (`!hasActions` / `!hasSize`).
   useLayoutEffect(() => {
     if (isNullOrEmptyString(restoreFocusLabel)) {
       return
@@ -554,7 +555,9 @@ export function BesideToolbar({
       return
     }
     queueMicrotask(() => {
-      focusMatching()
+      if (!focusMatching()) {
+        onRestoreFocus?.()
+      }
     })
   }, [
     restoreFocusLabel,

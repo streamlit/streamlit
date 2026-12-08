@@ -23,6 +23,7 @@ import {
   type ReactElement,
   type FocusEvent as ReactFocusEvent,
   type ReactNode,
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -198,11 +199,20 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   const prevPlacementModeRef = useRef(placementMode)
 
   if (prevPlacementModeRef.current !== placementMode) {
+    // Require focus to still be inside this toolbar. Blur does not always fire
+    // when a focused action unmounts, so the held-focus refs alone are not enough.
+    const active = document.activeElement
+    const stillFocusedHere =
+      isFocusWithinToolbarRef.current &&
+      active instanceof Element &&
+      active.closest(`[data-st-toolbar-id="${CSS.escape(toolbarId)}"]`) !==
+        null
     const label = lastFocusedActionLabelRef.current
     pendingRestoreLabelRef.current =
-      isFocusWithinToolbarRef.current && !isNullOrEmptyString(label)
-        ? label
-        : null
+      stillFocusedHere && !isNullOrEmptyString(label) ? label : null
+    // One-shot for this remount; restore / focus capture repopulates if needed.
+    isFocusWithinToolbarRef.current = false
+    lastFocusedActionLabelRef.current = null
     prevPlacementModeRef.current = placementMode
   }
 
@@ -232,9 +242,27 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     lastFocusedActionLabelRef.current = null
   }
 
-  const consumePendingRestoreLabel = (): void => {
+  const consumePendingRestoreLabel = useCallback((): void => {
     pendingRestoreLabelRef.current = null
-  }
+  }, [])
+
+  // Focused actions can unmount without blur; drop held-focus refs so a later
+  // placementMode change cannot restore a stale label.
+  useLayoutEffect(() => {
+    if (!isFocusWithinToolbarRef.current) {
+      return
+    }
+    const active = document.activeElement
+    if (
+      active instanceof Element &&
+      active.closest(`[data-st-toolbar-id="${CSS.escape(toolbarId)}"]`) !==
+        null
+    ) {
+      return
+    }
+    isFocusWithinToolbarRef.current = false
+    lastFocusedActionLabelRef.current = null
+  }, [children, showFullscreenButton, showCloseFullscreenButton, toolbarId])
 
   // Overlay path: restore after remount. Beside path restores inside
   // BesideToolbar (must clear `inert` before focus).
