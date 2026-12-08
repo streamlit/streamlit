@@ -819,18 +819,18 @@ def test_time_input_copy_pastes_into_another_time_input(app: Page):
     expect_markdown(app, "Value 8: 08:45:00")
 
 
-def test_time_input_click_outside_segments_focuses_a_segment(app: Page):
-    """Clicking the field's trailing area focuses a segment, so copy and paste
-    work from there.
+def test_time_input_error_icon_press_keeps_focus_in_field(app: Page):
+    """Pressing the error icon keeps focus in the field, so a rejected paste's
+    error isn't dismissed by a blur.
     """
-    display = get_time_input(app, "Time input 1 (8:45)").get_by_test_id(
-        "stTimeInputTimeDisplay"
-    )
-    box = display.bounding_box()
-    assert box is not None
+    time_input = get_time_input(app, "Time input 1 (8:45)")
+    hour_segment = time_input.get_by_role("spinbutton").first
+    hour_segment.click()
+    paste_into(hour_segment, "25:00")
+    error_icon = time_input.get_by_test_id("stTimeInputError")
+    expect(error_icon).to_be_visible()
 
-    display.click(position={"x": box["width"] - 3, "y": box["height"] / 2})
+    error_icon.click()
 
-    focused = display.locator(":focus")
-    expect(focused).to_have_attribute("role", "spinbutton")
-    assert copy_from(focused) == "08:45"
+    expect(time_input.locator("[role='spinbutton']:focus")).to_have_count(1)
+    expect(error_icon).to_be_visible()

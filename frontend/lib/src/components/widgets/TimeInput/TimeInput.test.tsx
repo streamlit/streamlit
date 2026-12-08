@@ -3190,6 +3190,19 @@ describe("TimeInput focus from field wrapper", () => {
     expect(display).toContainElement(document.activeElement as HTMLElement)
   })
 
+  it("keeps focus in the field when the error icon is pressed", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.paste("25:00")
+    await user.click(screen.getByTestId("stTimeInputError"))
+
+    expect(screen.getByTestId("stTimeInputError")).toBeVisible()
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+  })
+
   it("does not focus a segment when the field is disabled", async () => {
     const user = userEvent.setup()
     render(<TimeInput {...getProps({}, { disabled: true })} />)
