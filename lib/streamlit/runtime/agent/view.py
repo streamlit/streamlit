@@ -23,6 +23,8 @@ With ``server.enableAgentView`` on, the MCP endpoint also serves:
   app-only tools the view calls through the host. ``view_poll`` is how the view
   receives the session's messages, and ``view_send`` is how it sends the user's
   actions. The model never sees them.
+- ``view_asset(name)``, an app-only tool that returns a library or font the
+  view's document leaves out, for the view to load when it needs it.
 - the view itself, ``ui://streamlit/view``.
 
 Everything between the view and the session travels as tool calls on the
@@ -35,6 +37,7 @@ import asyncio
 import base64
 import binascii
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -55,7 +58,7 @@ if TYPE_CHECKING:
 
 _LOGGER: Final = get_logger(__name__)
 
-VIEW_TOOL_NAMES: Final = ("show_view", "view_poll", "view_send")
+VIEW_TOOL_NAMES: Final = ("show_view", "view_poll", "view_send", "view_asset")
 VIEW_RESOURCE_URI: Final = "ui://streamlit/view"
 VIEW_MIME_TYPE: Final = "text/html;profile=mcp-app"
 
@@ -75,6 +78,17 @@ MAX_POLL_CHARACTERS: Final = 4_000_000
 # The most encoded message bytes the session holds for a viewer that has not
 # collected them yet. A viewer further behind than this must start over.
 MAX_PENDING_BYTES: Final = 64_000_000
+
+# The most bytes of one asset `view_asset` returns, before base64. The view
+# needs a library whole before it can run it.
+MAX_ASSET_BYTES: Final = 12_000_000
+
+# The files `view_asset` serves, which the frontend build writes into the
+# static files. An asset's type is its extension, and only these are served.
+_ASSETS_DIR_NAME: Final = "view-assets"
+_ASSET_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_TEXT_ASSET_TYPES: Final = {".js": "text/javascript", ".css": "text/css"}
+_BINARY_ASSET_TYPES: Final = {".woff2": "font/woff2"}
 
 # The `view_send` message types. They are what a browser sends to run the app
 # and to interact with an element; the rest stay with the browser.
@@ -103,6 +117,10 @@ _VIEW_POLL_DESCRIPTION: Final = (
 )
 _VIEW_SEND_DESCRIPTION: Final = (
     "Used by the view to send the user's action in the app. The model does not call it."
+)
+_VIEW_ASSET_DESCRIPTION: Final = (
+    "Used by the view to load a library or font that its document leaves out. "
+    "The model does not call it."
 )
 
 # The view's document, which the frontend build writes into the static files.
@@ -179,6 +197,22 @@ def build_tools() -> list[dict[str, Any]]:
             },
             "_meta": app_only,
         },
+        {
+            "name": "view_asset",
+            "description": _VIEW_ASSET_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "The file name of an asset of this build.",
+                    },
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+            "_meta": app_only,
+        },
     ]
 
 
@@ -222,6 +256,45 @@ def read_resource() -> dict[str, Any]:
             }
         ]
     }
+
+
+def read_asset(name: str) -> str:
+    """Answer ``view_asset``: the JSON text of the asset ``name``.
+
+    The result has the asset's ``name``, its ``mime_type``, its ``encoding``
+    (``text`` for a script or a stylesheet, ``base64`` for a font), and its
+    ``data``. It reads a file, so a caller on the event loop runs it in a
+    thread.
+
+    Raises
+    ------
+    AgentRequestError
+        ``invalid_request`` for a name that is not a file of this build's
+        assets, or for one that is too large to return.
+    """
+    path = Path(file_util.get_static_dir()) / _ASSETS_DIR_NAME / name
+    text_type = _TEXT_ASSET_TYPES.get(path.suffix)
+    binary_type = _BINARY_ASSET_TYPES.get(path.suffix)
+    # Checked before the name touches the file system, so it cannot name a
+    # path outside the assets.
+    if _ASSET_NAME.fullmatch(name) is None or (text_type or binary_type) is None:
+        raise AgentRequestError("invalid_request", f"`{name}` is not an asset.")
+    try:
+        content = path.read_bytes()
+    except OSError:
+        raise AgentRequestError(
+            "invalid_request", f"`{name}` is not an asset."
+        ) from None
+    if len(content) > MAX_ASSET_BYTES:
+        raise AgentRequestError("invalid_request", f"`{name}` is too large to return.")
+    if text_type is not None:
+        mime_type, encoding, data = text_type, "text", content.decode("utf-8")
+    else:
+        mime_type = binary_type or ""
+        encoding, data = "base64", base64.b64encode(content).decode("ascii")
+    return json.dumps(
+        {"name": name, "mime_type": mime_type, "encoding": encoding, "data": data}
+    )
 
 
 def shown_text() -> str:

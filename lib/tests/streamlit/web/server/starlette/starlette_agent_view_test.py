@@ -97,7 +97,7 @@ def test_the_view_tools_and_resource_are_served_only_when_enabled() -> None:
             json=_message("resources/read", {"uri": view.VIEW_RESOURCE_URI}),
         ).json()
 
-    assert on_tools[-3:] == list(view.VIEW_TOOL_NAMES)
+    assert on_tools[-len(view.VIEW_TOOL_NAMES) :] == list(view.VIEW_TOOL_NAMES)
     assert off_tools == ["interact", "get_data"]
     assert "resources" in capabilities
     assert "resources" not in off_capabilities
@@ -123,6 +123,8 @@ def test_an_unknown_resource_is_refused() -> None:
         ("view_poll", {"session_id": 3}),
         ("view_poll", {"session_id": "s", "cursor": 3}),
         ("view_send", {"session_id": "s"}),
+        ("view_asset", {}),
+        ("view_asset", {"name": 3}),
     ],
 )
 def test_a_view_tool_with_a_wrong_argument_is_an_invalid_request(
@@ -133,6 +135,26 @@ def test_a_view_tool_with_a_wrong_argument_is_an_invalid_request(
 
     assert result["isError"] is True
     assert _text(result)["error"]["code"] == "invalid_request"
+
+
+def test_an_asset_needs_no_session_and_an_unknown_one_is_refused(
+    tmp_path: Path,
+) -> None:
+    assets = tmp_path / "view-assets"
+    assets.mkdir()
+    (assets / "vega.js").write_text("window.vega = 1", encoding="utf-8")
+
+    with (
+        patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)),
+        _client(MagicMock(), **_ON) as client,
+    ):
+        found = _call(client, "view_asset", {"name": "vega.js"})
+        unknown = _call(client, "view_asset", {"name": "nope.js"})
+
+    assert found["isError"] is False
+    assert _text(found)["data"] == "window.vega = 1"
+    assert unknown["isError"] is True
+    assert _text(unknown)["error"]["code"] == "invalid_request"
 
 
 def test_a_view_tool_needs_an_existing_session() -> None:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -95,7 +96,7 @@ def test_tools_split_between_the_model_and_the_view() -> None:
 
     assert tuple(tools) == view.VIEW_TOOL_NAMES
     assert tools["show_view"]["_meta"]["ui"] == {"resourceUri": view.VIEW_RESOURCE_URI}
-    for name in ("view_poll", "view_send"):
+    for name in ("view_poll", "view_send", "view_asset"):
         # A host renders a view for each call of a tool that names the resource.
         assert tools[name]["_meta"]["ui"] == {"visibility": ["app"]}
 
@@ -119,6 +120,75 @@ def test_a_build_without_the_view_serves_a_page_that_says_so(tmp_path: Path) -> 
         [content] = view.read_resource()["contents"]
 
     assert "make frontend-fast" in content["text"]
+
+
+def _assets(tmp_path: Path) -> Path:
+    assets = tmp_path / "view-assets"
+    assets.mkdir()
+    return assets
+
+
+def test_an_asset_script_is_returned_as_text(tmp_path: Path) -> None:
+    (_assets(tmp_path) / "vega.js").write_text("window.vega = 1", encoding="utf-8")
+
+    with patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)):
+        asset = json.loads(view.read_asset("vega.js"))
+
+    assert asset == {
+        "name": "vega.js",
+        "mime_type": "text/javascript",
+        "encoding": "text",
+        "data": "window.vega = 1",
+    }
+
+
+def test_an_asset_font_is_returned_as_base64(tmp_path: Path) -> None:
+    (_assets(tmp_path) / "serif.woff2").write_bytes(b"\x00\x01font")
+
+    with patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)):
+        asset = json.loads(view.read_asset("serif.woff2"))
+
+    assert asset["mime_type"] == "font/woff2"
+    assert asset["encoding"] == "base64"
+    assert base64.b64decode(asset["data"]) == b"\x00\x01font"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../view.html",
+        "sub/vega.js",
+        "..",
+        "",
+        ".hidden.js",
+        "vega.html",  # not a type of asset
+        "missing.js",
+    ],
+)
+def test_a_name_that_is_not_an_asset_is_refused(tmp_path: Path, name: str) -> None:
+    (tmp_path / "view.html").write_text("the view", encoding="utf-8")
+    assets = _assets(tmp_path)
+    (assets / "vega.html").write_text("not served", encoding="utf-8")
+    (assets / ".hidden.js").write_text("not served", encoding="utf-8")
+
+    with (
+        patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)),
+        pytest.raises(AgentRequestError) as raised,
+    ):
+        view.read_asset(name)
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_an_asset_over_the_size_limit_is_refused(tmp_path: Path) -> None:
+    (_assets(tmp_path) / "big.js").write_text("x" * 20, encoding="utf-8")
+
+    with (
+        patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)),
+        patch.object(view, "MAX_ASSET_BYTES", 10),
+        pytest.raises(AgentRequestError, match="too large"),
+    ):
+        view.read_asset("big.js")
 
 
 @pytest.mark.anyio
