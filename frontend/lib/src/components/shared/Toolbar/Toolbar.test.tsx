@@ -298,10 +298,8 @@ describe("Toolbar beside an element", () => {
 
     const toolbar = await screen.findByTestId("stElementToolbar")
     await flushFloatingUi()
-    // FloatingPortal mounts under the shared overlay host (or a unique child
-    // of it). Strict-mode remounts can leave the toolbar under a transient
-    // sub-root; assert the portal host exists and the bar is fixed.
-    expect(document.getElementById(FLOATING_OVERLAY_PORTAL_ID)).not.toBeNull()
+    // The bar renders in the overlay portal, outside its element.
+    expect(screen.getByTestId("toolbar-host")).not.toContainElement(toolbar)
     expect(toolbar).toHaveStyle({ position: "fixed" })
     // Main-page beside bars stay below app chrome (same layer as in-tree toolbars).
     expect(toolbar).toHaveStyle({ zIndex: "1" })
@@ -309,6 +307,47 @@ describe("Toolbar beside an element", () => {
       flexDirection: "column",
     })
     expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
+  })
+
+  it("marks the portaled bar inert when its host is aria-hidden", async () => {
+    render(
+      <div data-testid="hidden-root">
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      </div>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar).not.toHaveAttribute("inert")
+
+    act(() => {
+      screen.getByTestId("hidden-root").setAttribute("aria-hidden", "true")
+    })
+    await waitFor(() => {
+      expect(toolbar).toHaveAttribute("inert")
+    })
+  })
+
+  it("marks the portaled bar inert when its host is under inert", async () => {
+    render(
+      // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+      <div data-testid="inert-root" inert="">
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      </div>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await waitFor(() => {
+      expect(toolbar).toHaveAttribute("inert")
+    })
   })
 
   it("keeps the floating toolbar in fullscreen", () => {
@@ -428,7 +467,7 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
-  it("shows when a toolbar button receives focus", async () => {
+  it("shows when a toolbar button receives keyboard focus", async () => {
     render(
       <ToolbarBesideContext.Provider value={true}>
         <div data-testid="toolbar-host">
@@ -440,6 +479,19 @@ describe("Toolbar beside an element", () => {
     const toolbar = screen.getByTestId("stElementToolbar")
     expect(toolbar).toHaveStyle({ opacity: "0" })
 
+    // jsdom does not set :focus-visible on .focus(); treat the focused node as
+    // keyboard-focused so the beside bar matches production Tab behavior.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
     // The bar stays mounted while the element has size, so the button can take
     // focus. FloatingFocusManager keeps it in tab order.
     const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
@@ -450,6 +502,41 @@ describe("Toolbar beside an element", () => {
     expect(toolbar).toHaveStyle({ opacity: "1" })
     // Focused bars stay visible even if hide middleware still reports clipped.
     expect(toolbar).toHaveStyle({ visibility: "visible" })
+    await flushFloatingUi()
+  })
+
+  it("does not show on mouse focus inside the element", async () => {
+    // Simulate pointer focus: :focus-visible does not match.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return false
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <button type="button">host control</button>
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+
+    const hostControl = screen.getByRole("button", { name: "host control" })
+    act(() => {
+      hostControl.focus()
+    })
+    expect(hostControl).toHaveFocus()
+    // Without :focus-visible (mouse focus), the beside bar stays hidden.
+    expect(toolbar).toHaveStyle({ opacity: "0" })
     await flushFloatingUi()
   })
 

@@ -194,8 +194,12 @@ function BesideToolbarPortal({
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
-  // True inside a portaled overlay such as an st.popover body (popup stack).
+  // True when the element is inside a portaled overlay, such as an `st.popover`
+  // body, so the bar must stack at `popup` to stay above it.
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
+  // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
+  // background card toolbars drop out of the a11y tree while `st.dialog` is open.
+  const [isReferenceInert, setIsReferenceInert] = useState(false)
   const closePendingRef = useRef(false)
   const gapPx = useMemo(
     () => convertRemToPx(theme.spacing.twoXS),
@@ -213,9 +217,8 @@ function BesideToolbarPortal({
 
   const isShown = locked || isHovered || isFocusWithin
 
-  // `open` stays true while mounted so FloatingFocusManager keeps tab-order
-  // guards active for visually hidden bars. Position tracking still runs only
-  // while the bar is shown.
+  // Keep `open` true so the focus manager preserves tab order; run continuous
+  // `autoUpdate` only while the bar is shown.
   const { refs, floatingStyles, middlewareData, update, context } =
     useFloating({
       open: true,
@@ -245,12 +248,11 @@ function BesideToolbarPortal({
     }
   }, [isShown, update])
 
-  // Track hover on the document: the element and the portaled bar are in
-  // separate DOM subtrees, so neither CSS `:hover` nor `mouseleave` on one
-  // covers moving between them. Keep listening while locked so unlock does
-  // not freeze the last hover state. Start the close timer only on the
-  // transition from inside to outside so continuous motion does not keep
-  // resetting the delay.
+  // Track hover on `document`, because the element and the portaled bar are in
+  // separate DOM subtrees (CSS `:hover` and `mouseleave` can't span both).
+  // - Keep listening while locked, so unlocking doesn't freeze the hover state.
+  // - Start the close timer only on the inside-to-outside transition, so
+  //   continuous motion doesn't keep resetting the delay.
   useEffect(() => {
     const handleMouseOver = (event: MouseEvent): void => {
       const target = event.target
@@ -272,9 +274,10 @@ function BesideToolbarPortal({
     return () => document.removeEventListener("mouseover", handleMouseOver)
   }, [isHovered, clearClose, scheduleClose, refs.floating])
 
-  // Show the bar when keyboard focus enters the element or the bar. Focusing a
-  // fixed portaled button does not scroll stMain, so bring the reference into
-  // view when focus lands on the bar itself.
+  // Show the bar when keyboard focus enters the element or the bar. Match the
+  // in-tree bar by requiring `:focus-visible` so mouse clicks don't leave it
+  // stuck open. Focusing a fixed portaled button does not scroll stMain, so
+  // bring the reference into view when focus lands on the bar itself.
   useEffect(() => {
     const isInside = (node: EventTarget | null): boolean =>
       node instanceof Node &&
@@ -285,11 +288,16 @@ function BesideToolbarPortal({
       if (!isInside(event.target)) {
         return
       }
-      setIsFocusWithin(true)
       if (
-        event.target instanceof Node &&
-        refs.floating.current?.contains(event.target) === true
+        !(
+          event.target instanceof Element &&
+          event.target.matches(":focus-visible")
+        )
       ) {
+        return
+      }
+      setIsFocusWithin(true)
+      if (refs.floating.current?.contains(event.target) === true) {
         elementRef.current?.scrollIntoView({
           block: "nearest",
           inline: "nearest",
@@ -330,8 +338,37 @@ function BesideToolbarPortal({
     return () => observer.disconnect()
   }, [])
 
-  // Dialogs and popovers use `popup`. Sidebar sits just above the sidebar.
-  // Main page uses `priority` (below the app header and `st.bottom`).
+  // Keep the portaled bar inert whenever its reference sits under an inert or
+  // aria-hidden ancestor (e.g. the page behind an open `st.dialog`).
+  useEffect(() => {
+    const element = elementRef.current
+    if (!element) {
+      return undefined
+    }
+    const syncInert = (): void => {
+      setIsReferenceInert(
+        element.closest('[inert], [aria-hidden="true"]') !== null
+      )
+    }
+    syncInert()
+    const observer = new MutationObserver(syncInert)
+    let node: Node | null = element
+    while (node) {
+      if (node instanceof Element) {
+        observer.observe(node, {
+          attributes: true,
+          attributeFilter: ["inert", "aria-hidden"],
+        })
+      }
+      node = node.parentNode
+    }
+    return () => observer.disconnect()
+  }, [])
+
+  // Stack the bar with its surroundings:
+  // - dialogs and popovers: `popup`, above the overlay
+  // - sidebar: one above `StyledSidebar` (`header + 1`)
+  // - main page: `priority`, below the app header and `st.bottom`
   const shownZIndex =
     isInDialog || isInOverlayRoot
       ? theme.zIndices.popup
@@ -379,6 +416,8 @@ function BesideToolbarPortal({
               data-st-toolbar-id={toolbarId}
               isBeside
               isShown={isShown}
+              // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+              inert={isReferenceInert ? "" : undefined}
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,

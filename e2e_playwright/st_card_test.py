@@ -242,34 +242,49 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
     assert padding_top > 0
 
-    # Below-fold: focusing a clipped element's bar must keep focus (not apply
-    # visibility:hidden and drop it to the document).
+    # Below-fold: keyboard-focusing a clipped element's bar must keep focus
+    # (not apply visibility:hidden and drop it to the document).
     below = _card(app, "grid_trend")
     below_chart = below.get_by_test_id("stVegaLiteChart")
     expect(get_vega_graphics_document(below_chart)).to_be_attached()
     app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
     expect(below_chart).not_to_be_in_viewport()
-    toolbar_id = below.get_by_test_id("stElementToolbarAnchor").get_attribute(
-        "data-st-toolbar-id"
-    )
-    assert toolbar_id
     app.evaluate(
-        """id => {
-          const bar = document.querySelector(
-            `#stFloatingOverlayPortal [data-testid="stElementToolbar"][data-st-toolbar-id="${id}"]`
+        """() => {
+          const anchor = Array.from(
+            document.querySelectorAll('[data-testid="stElementToolbarAnchor"]')
+          ).find(a =>
+            a
+              .closest('[data-testid="stElementContainer"]')
+              ?.querySelector('[data-testid="stCardLabel"]')
+              ?.textContent?.includes("Trend")
           )
-          const button = bar && bar.querySelector("button")
-          if (!button) {
-            throw new Error("missing below-fold toolbar button")
+          const host = anchor && anchor.parentElement
+          if (!host || !host.parentElement) {
+            throw new Error("missing below-fold toolbar host")
           }
-          button.focus({ preventScroll: true })
-        }""",
-        toolbar_id,
+          const probe = document.createElement("button")
+          probe.type = "button"
+          probe.textContent = "probe"
+          probe.style.position = "fixed"
+          probe.style.top = "0"
+          probe.style.left = "0"
+          host.parentElement.insertBefore(probe, host)
+          probe.focus({ preventScroll: true })
+          window.__stToolbarProbe = probe
+        }"""
     )
+    app.keyboard.press("Tab")
     below_toolbar = get_element_toolbar(app, below)
     expect(below_toolbar.locator(":focus")).to_have_count(1)
     expect(below_toolbar).to_have_css("opacity", "1")
     expect(below_toolbar).to_have_css("visibility", "visible")
+    app.evaluate(
+        """() => {
+          window.__stToolbarProbe?.remove()
+          delete window.__stToolbarProbe
+        }"""
+    )
 
 
 def test_card_element_toolbar_beside_fullscreen_click(app: Page):

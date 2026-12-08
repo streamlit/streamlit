@@ -43,8 +43,6 @@ export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   ({ theme, locked = false, target, isBeside = false, isShown = false }) => {
     if (isBeside) {
       return {
-        // `position` / `top` / `left` come from Floating UI; z-index is set by
-        // BesideToolbarPortal.
         opacity: isShown ? 1 : 0,
         pointerEvents: isShown ? ("auto" as const) : ("none" as const),
         // Portaled bars are not descendants of the dataframe print rule.

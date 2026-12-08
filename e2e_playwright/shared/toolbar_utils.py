@@ -84,8 +84,8 @@ def assert_fullscreen_toolbar_button_interactions(
     # Activate toolbar (reveals a floating or portaled beside bar):
     widget_element.hover()
     widget_toolbar = get_element_toolbar(app, widget_element)
-    # Opacity catches in-tree bars that stay attached at opacity 0 when hover
-    # fails; beside bars also render at opacity 1 when shown.
+    # In-tree bars stay attached at opacity 0, so check opacity to confirm the
+    # hover actually revealed the bar.
     expect(widget_toolbar).to_have_css("opacity", "1")
 
     fullscreen_toolbar_button = widget_toolbar.get_by_test_id(
