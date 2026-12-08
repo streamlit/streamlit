@@ -18,6 +18,8 @@ import { defineConfig, mergeConfig } from "vite"
 
 import baseConfig from "./vite.config.ts"
 import { inlineIntoHtml } from "./vite-plugins/inlineIntoHtml.ts"
+import { lightSyntaxHighlighter } from "./vite-plugins/lightSyntaxHighlighter.ts"
+import { omitFontFaces } from "./vite-plugins/omitFontFaces.ts"
 import { stubHeavyLibraries } from "./vite-plugins/stubHeavyLibraries.ts"
 
 // Libraries the view does not load yet, which would make its document too
@@ -37,6 +39,14 @@ const STUBBED_PACKAGES = [
   "cytoscape",
 ]
 
+// Font faces the view leaves out, since their files would add a megabyte to a
+// document the host has to carry. Text that would use them shows in the
+// browser's own serif font, or its own slanted monospace.
+const OMITTED_FONT_FACES = [
+  { family: "Source Serif" },
+  { family: "Source Code Pro", style: "italic" },
+] as const
+
 // The build of the view that an MCP Apps host shows: the app on its own entry
 // point, built into one self-contained HTML document.
 // https://vitejs.dev/config/
@@ -44,6 +54,8 @@ export default defineConfig(env =>
   mergeConfig(baseConfig(env), {
     plugins: [
       stubHeavyLibraries(STUBBED_PACKAGES),
+      omitFontFaces(OMITTED_FONT_FACES),
+      lightSyntaxHighlighter(),
       inlineIntoHtml("view.html"),
     ],
     build: {
