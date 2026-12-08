@@ -19,7 +19,10 @@ from playwright.sync_api import FloatRect, Locator, Page, expect
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
 from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
-from e2e_playwright.shared.toolbar_utils import get_element_toolbar
+from e2e_playwright.shared.toolbar_utils import (
+    FLOATING_OVERLAY_PORTAL_ID,
+    get_element_toolbar,
+)
 from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
@@ -188,7 +191,7 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     # Beside bars leave an in-tree anchor and stay mounted (hidden) for keyboard.
     expect(card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
     toolbar = app.locator(
-        "#stFloatingOverlayPortal [data-testid='stElementToolbar']"
+        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
     ).first
     expect(toolbar).to_be_attached()
     expect(toolbar).to_have_css("opacity", "0")
@@ -236,17 +239,17 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     expect(toolbar).to_have_css("opacity", "1")
 
     # Page boundary: Tab past the last in-flow control must not enter a hidden
-    # beside bar in #stFloatingOverlayPortal (WCAG 2.4.3 focus order).
+    # beside bar in the floating overlay portal (WCAG 2.4.3 focus order).
     after_cards = get_element_by_key(app, "after_cards").get_by_role("button")
     after_cards.focus()
     app.keyboard.press("Tab")
     focused_in_beside_portal = app.evaluate(
-        """() => {
+        f"""() => {{
           const el = document.activeElement
           return !!el?.closest(
-            "#stFloatingOverlayPortal [data-testid='stElementToolbar']"
+            "#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
           )
-        }"""
+        }}"""
     )
     assert focused_in_beside_portal is False
 

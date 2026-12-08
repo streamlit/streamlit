@@ -616,6 +616,105 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
+  it("opens the beside toolbar from an entry-sentinel click", async () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ locked: false, labelContext: "Chart" })}
+          />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const entryStop = screen.getByRole("button", { name: "Toolbar: Chart" })
+    await userEvent.click(entryStop)
+
+    await waitFor(() => {
+      expect(
+        document.activeElement?.closest('[data-testid="stElementToolbar"]')
+      ).not.toBeNull()
+    })
+    expect(screen.getByRole("button", { name: /^Fullscreen/ })).toHaveFocus()
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
+    await flushFloatingUi()
+  })
+
+  it("keeps mouse-focused beside actions in tab order until Tab leaves the bar", async () => {
+    // Mouse focus: :focus-visible does not match.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return false
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: false })}>
+              <ToolbarAction
+                {...getToolbarActionsProps({ label: "Download" })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const download = screen.getByRole("button", { name: "Download" })
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    act(() => {
+      download.focus()
+    })
+    expect(download).toHaveFocus()
+    expect(download).not.toHaveAttribute("tabindex", "-1")
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
+
+    act(() => {
+      download.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+    // From a non-last mouse-focused button, Tab stays among portaled actions
+    // (now tabbable) rather than jumping via document-end portal order.
+    expect(fullscreen.tabIndex).not.toBe(-1)
+
+    act(() => {
+      fullscreen.focus()
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "after" })).toHaveFocus()
+    })
+    await flushFloatingUi()
+  })
+
   it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {
     render(
       <>

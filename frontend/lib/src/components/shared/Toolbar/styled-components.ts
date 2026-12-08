@@ -17,6 +17,7 @@
 import type { ComponentSelector } from "@emotion/serialize"
 import styled from "@emotion/styled"
 
+import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
 import { getOverlayToolbarTopDistance } from "./overlayToolbarSpacing"
@@ -37,13 +38,16 @@ export interface StyledToolbarWrapperProps {
   isBeside?: boolean
   /** Whether a beside bar is revealed (hover, lock, or focus-within). */
   isShown?: boolean
-  // Explicit: inert is not in @types/react for this project.
   /**
-   * When set, the portaled bar is non-interactive and excluded from the a11y
-   * tree (used while the reference sits under an inert/aria-hidden ancestor).
+   * Makes the portaled bar non-interactive and hides it from assistive tech
+   * while it is hidden or its element is under an inert/aria-hidden ancestor.
+   * Declared here because `inert` is missing from this project's React types.
    */
   inert?: "" | undefined
 }
+
+/** Visually hidden in-tree button that holds a beside bar's place in tab order. */
+export const StyledToolbarEntryTabStop = styled.button(VISUALLY_HIDDEN_STYLES)
 
 export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   ({ theme, locked = false, target, isBeside = false, isShown = false }) => {

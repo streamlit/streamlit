@@ -1067,10 +1067,11 @@ function DataFrame({
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
         // Keep the selection when focus moves to this dataframe's toolbar.
-        // Inside a card the toolbar is portaled out of this container, so
-        // `contains()` alone misses it; match via the beside-toolbar id on the
-        // in-tree anchor. Ignore other elements' toolbars. Safari may report a
-        // null `relatedTarget`, which neither check can handle.
+        // - The beside toolbar is portaled, so `contains()` misses it. Match
+        //   `data-st-toolbar-id` on the in-tree anchor.
+        // - Ignore other elements' toolbars.
+        // - Safari can report a null `relatedTarget`, and neither check can
+        //   see where focus went in that case.
         const relatedTarget = event.relatedTarget
         const ownToolbarId = event.currentTarget
           .querySelector("[data-st-toolbar-id]")
