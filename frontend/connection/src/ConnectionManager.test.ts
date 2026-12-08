@@ -639,6 +639,7 @@ describe("ConnectionManager in an MCP Apps view", () => {
     const host: McpViewHost = {
       sessionId: Promise.resolve("s_1"),
       callTool,
+      notifySizeChanged: vi.fn(),
       close: vi.fn(),
     }
     registerMcpViewHost(host)

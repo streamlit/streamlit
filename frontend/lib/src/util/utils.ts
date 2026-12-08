@@ -89,13 +89,28 @@ export enum LoadingScreenType {
   V2,
 }
 
+let embedSearchOverride: string | undefined
+
+/**
+ * Makes the embed options come from `search`, such as `?embed=true`, instead
+ * of the page URL. An MCP Apps view runs in a frame without a URL of its own,
+ * so it sets them here.
+ */
+export function overrideEmbedSearch(search: string | undefined): void {
+  embedSearchOverride = search
+}
+
+function getEmbedSearch(): string {
+  return embedSearchOverride ?? window.location.search
+}
+
 /**
  * Returns list of defined in EMBED_QUERY_PARAM_VALUES url params of given key
  * (EMBED_QUERY_PARAM_KEY, EMBED_OPTIONS_QUERY_PARAM_KEY). Is case insensitive.
  */
 export function getEmbedUrlParams(embedKey: string): Set<string> {
   const embedUrlParams = new Set<string>()
-  const urlParams = new URLSearchParams(window.location.search)
+  const urlParams = new URLSearchParams(getEmbedSearch())
   urlParams.forEach((paramValue, paramKey) => {
     paramKey = paramKey.toString().toLowerCase()
     paramValue = paramValue.toString().toLowerCase()
@@ -120,9 +135,9 @@ export function preserveEmbedQueryParams(): string {
     return ""
   }
 
-  const embedOptionsValues = new URLSearchParams(
-    window.location.search
-  ).getAll(EMBED_OPTIONS_QUERY_PARAM_KEY)
+  const embedOptionsValues = new URLSearchParams(getEmbedSearch()).getAll(
+    EMBED_OPTIONS_QUERY_PARAM_KEY
+  )
 
   // instantiate multiple key values with an array of string pairs
   // https://stackoverflow.com/questions/72571132/urlsearchparams-with-multiple-values

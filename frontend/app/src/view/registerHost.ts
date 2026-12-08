@@ -14,11 +14,21 @@
  * limitations under the License.
  */
 
+import { reportSize } from "@streamlit/app/src/view/reportSize"
 import {
   connectToMcpViewHost,
   registerMcpViewHost,
 } from "@streamlit/connection"
+import { overrideEmbedSearch } from "@streamlit/lib"
 
 // Imported before the app, so the app's `ConnectionManager` finds the host
 // that embeds this view and connects through it instead of a WebSocket.
-registerMcpViewHost(connectToMcpViewHost())
+const host = connectToMcpViewHost()
+registerMcpViewHost(host)
+
+// The view is a part of the host's page, so the app drops its own header and
+// footer and trims its padding, as it does when embedded in another page. The
+// view's frame has no URL to carry the option.
+overrideEmbedSearch("?embed=true")
+
+reportSize(host)

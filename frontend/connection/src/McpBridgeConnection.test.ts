@@ -59,6 +59,7 @@ function makeHost(handler: Handler): { host: McpViewHost; calls: Call[] } {
       calls.push(call)
       return await handler(call)
     },
+    notifySizeChanged: vi.fn(),
     close: vi.fn(),
   }
   return { host, calls }

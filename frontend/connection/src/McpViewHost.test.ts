@@ -156,6 +156,19 @@ describe("connectToMcpViewHost", () => {
     await expect(call).rejects.toThrow("no")
   })
 
+  it("tells the host the height of the content", () => {
+    const { win, posted } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    host.notifySizeChanged(320)
+
+    expect(posted.at(-1)).toMatchObject({
+      method: "ui/notifications/size-changed",
+      params: { height: 320 },
+    })
+    expect(posted.at(-1)).not.toHaveProperty("id")
+  })
+
   it("answers a request from the host, such as a ping", () => {
     const { win, posted, fromHost } = fakeWindow()
     connectToMcpViewHost(win)
