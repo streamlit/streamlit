@@ -20,7 +20,12 @@
       "entry": ["vitest.setup.ts", "vitest-jest-dom.d.ts"]
     },
     "app": {
-      "entry": ["vite.view.config.ts", "src/view/index.ts"]
+      "entry": [
+        "vite.view.config.ts",
+        "vite.view-assets.config.ts",
+        "scripts/buildViewAssets.mjs",
+        "src/view/index.ts"
+      ]
     }
   }
 }

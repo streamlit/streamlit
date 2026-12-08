@@ -274,10 +274,13 @@ frontend:
 	$(MAKE) frontend-view
 
 .PHONY: frontend-view
-# Build the view that an MCP Apps host shows, into the static files.
+# Build the MCP Apps view and the assets it loads into the static files.
 frontend-view:
 	cd frontend/ ; yarn workspace @streamlit/app buildView
+	cd frontend/ ; yarn workspace @streamlit/app buildViewAssets
 	cp frontend/app/build-view/view.html lib/streamlit/static/view.html
+	rm -rf lib/streamlit/static/view-assets
+	cp -R frontend/app/build-view-assets lib/streamlit/static/view-assets
 
 .PHONY: frontend-with-profiler
 # Build the frontend with the profiler enabled.

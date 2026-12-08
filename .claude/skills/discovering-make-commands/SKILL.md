@@ -25,7 +25,7 @@ python-integration-tests  Run Python integration tests. Requires `PYTHON_DEPENDE
 python-types              Run the Python type checker.
 frontend-init             Install all frontend dependencies.
 frontend                  Build the frontend.
-frontend-view             Build the view that an MCP Apps host shows, into the static files.
+frontend-view             Build the MCP Apps view and the assets it loads into the static files.
 frontend-with-profiler    Build the frontend with the profiler enabled.
 frontend-fast             Build the frontend (as fast as possible).
 frontend-dev              Start the frontend development server.
