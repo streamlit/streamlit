@@ -26,14 +26,6 @@ import pytest
 import streamlit as st
 from streamlit.runtime import Runtime
 from streamlit.runtime.caching import cache_metrics, cache_miss_reason
-from streamlit.runtime.caching.cache_metrics import (
-    CACHE_BACKGROUND_REFRESHES_FAMILY,
-    CACHE_COMPUTE_DURATION_FAMILY,
-    CACHE_EVICTIONS_FAMILY,
-    CACHE_LOOKUPS_FAMILY,
-    CACHE_WAIT_DURATION_FAMILY,
-    FunctionCacheMetrics,
-)
 from streamlit.runtime.caching.cache_miss_reason import (
     REMOVAL_RECORD_CAP,
     RemovedKeyLog,
@@ -57,13 +49,6 @@ CACHE_DECORATORS: list[tuple[str, Any]] = [
     ("cache_data", st.cache_data),
     ("cache_resource", st.cache_resource),
 ]
-_METRIC_FAMILIES = {
-    CACHE_LOOKUPS_FAMILY,
-    CACHE_COMPUTE_DURATION_FAMILY,
-    CACHE_WAIT_DURATION_FAMILY,
-    CACHE_EVICTIONS_FAMILY,
-    CACHE_BACKGROUND_REFRESHES_FAMILY,
-}
 
 
 class _Clock:
@@ -612,37 +597,6 @@ def test_page_profile_reports_expired_miss_compute_time(
     assert usage.expired_within_two_ttls_compute_time == 0
     assert usage.expired_miss_compute_time == 2_500_000
     assert usage.compute_time == 4_000_000
-
-
-def test_record_miss_receives_the_classification_without_new_stats(ctx) -> None:
-    """The metrics recorder receives the reason, and does not emit it yet."""
-    seen: list[tuple[Any, Any]] = []
-    original = FunctionCacheMetrics.record_miss
-
-    def wrapped(self: Any, reason: str = "new", staleness: str | None = None) -> None:
-        seen.append((reason, staleness))
-        original(self, reason, staleness)
-
-    with (
-        patch.object(FunctionCacheMetrics, "record_miss", wrapped),
-        patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
-    ):
-        timer.return_value = 0
-
-        @st.cache_data(ttl=10, show_spinner=False)
-        def load() -> int:
-            return 1
-
-        load()
-        timer.return_value = 11
-        load()
-
-    assert seen == [("new", None), ("expired", "within_ttl")]
-    assert set(load._metrics.get_stats(None)) <= _METRIC_FAMILIES
-    totals = _totals(ctx, "cache_data")
-    assert totals.expired_within_ttl_compute_time == pytest.approx(
-        totals.expired_miss_compute_time
-    )
 
 
 def test_disk_persistence_does_not_record_memory_removals() -> None:

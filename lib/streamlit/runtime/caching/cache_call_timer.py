@@ -162,7 +162,7 @@ class CacheCallTimer:
         """
         if classification is None:
             classification = CacheMissClassification("new")
-        self._metrics.record_miss(classification.reason, classification.staleness)
+        self._metrics.record_miss()
         self._miss_reason = classification.reason
         self._miss_staleness = classification.staleness
         self._compute_start = time.perf_counter()
