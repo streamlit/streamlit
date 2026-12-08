@@ -248,7 +248,7 @@ function compact(dates: (CalendarDate | null)[]): CalendarDate[] {
 }
 
 function isFieldFullyCleared(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
   if (segs.length === 0) {
     return false
   }

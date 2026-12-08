@@ -1173,7 +1173,7 @@ def test_date_input_copy_uses_widget_format(app: Page):
     assert copy_from(empty_segments.first) is None
 
 
-def test_date_input_click_outside_segments_focuses_nearest_segment(app: Page):
+def test_date_input_click_outside_segments_focuses_a_segment(app: Page):
     """Clicking the separator or the field padding focuses a segment so copy and
     paste work from there.
     """

@@ -467,12 +467,13 @@ export function hasPartiallyTypedField(
 }
 
 /**
- * Replaces the default copy with `text`. The segments are separate editable
- * elements that can't be selected as one string, so date fields need this to
- * make copy work. Leaves the default copy alone when `text` is null (empty
- * field), when a date is partially typed (the display state still holds digits
- * the user deleted), or when the copy comes from outside the field's DOM, such
- * as the error tooltip, whose portal still bubbles events to the field.
+ * Writes `text` to the clipboard in place of the default copy, which finds
+ * nothing because date segments are separate editable elements. Keeps the
+ * default copy when:
+ * - `text` is null (empty field)
+ * - a date is partially typed (display state may still hold deleted digits)
+ * - the copy comes from outside the field's DOM, such as the error tooltip
+ *   portal, whose events still bubble to the field
  */
 export function setCopyEventText(
   e: ClipboardEvent<HTMLElement>,
@@ -509,7 +510,7 @@ export function focusNearestSegmentOnMouseDown(
   for (const segment of field.querySelectorAll<HTMLElement>(
     SEGMENT_SELECTOR
   )) {
-    // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- One read per mouse press to find the nearest segment
+    // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- One layout read per segment, only while handling a press on field chrome
     const { left, right } = segment.getBoundingClientRect()
     const distance = Math.max(left - e.clientX, e.clientX - right, 0)
     if (distance < nearestDistance) {

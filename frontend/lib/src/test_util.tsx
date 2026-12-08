@@ -183,8 +183,9 @@ export function render(
 }
 
 /**
- * Fires a copy event on `target` and returns the text the component put on the
- * clipboard, or null when it left the default copy behavior alone.
+ * Fires a copy event on `target` and reports what the component did: the
+ * `text/plain` it put on the clipboard (null if none) and whether it
+ * prevented the default copy.
  */
 export function fireCopyEvent(target: HTMLElement): {
   text: string | null
