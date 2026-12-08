@@ -829,7 +829,7 @@ def test_time_input_click_outside_segments_focuses_a_segment(app: Page):
     box = display.bounding_box()
     assert box is not None
 
-    display.click(position={"x": box["width"] - 3, "y": 10})
+    display.click(position={"x": box["width"] - 3, "y": box["height"] / 2})
 
     focused = display.locator(":focus")
     expect(focused).to_have_attribute("role", "spinbutton")

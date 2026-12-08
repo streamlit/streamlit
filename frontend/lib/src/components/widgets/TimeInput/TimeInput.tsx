@@ -584,9 +584,13 @@ function TimeInput({
     [disabled, displayValue, handleChange, step]
   )
 
-  // Copies the displayed time as HH:MM (HH:MM:SS with a seconds step), the
-  // text `handlePaste` accepts. Skipped while a rejected paste is on screen,
-  // because the segments then show text that is not the field's value.
+  /**
+   * Copies the time as HH:MM (HH:MM:SS with a seconds step), the format
+   * `handlePaste` accepts. Passes null while a rejected paste is shown, because
+   * the segments then show text that isn't the field's value.
+   * `setCopyEventText` also keeps the browser's default copy for a cleared
+   * segment.
+   */
   const handleCopy = useCallback(
     (e: ClipboardEvent<HTMLDivElement>): void => {
       setCopyEventText(

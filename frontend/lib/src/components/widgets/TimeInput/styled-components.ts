@@ -36,8 +36,9 @@ export const StyledTimeField = styled(TimeField)({
 /**
  * Visual container for the time input (border, background).
  *
- * Padding lives on StyledTimeFieldInput (DateInput) so React Aria's built-in
- * click-to-nearest-segment behaviour covers the full clickable area.
+ * Padding lives on StyledTimeFieldInput (DateInput), where React Aria focuses
+ * a segment on press. A press on the rest of the wrapper, such as the area
+ * after the field, is handled by `focusNearestSegmentOnMouseDown`.
  */
 export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   display: "flex",
@@ -66,7 +67,7 @@ export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   },
 }))
 
-/** DateInput that fills the wrapper, with padding so clicks anywhere focus the nearest segment. */
+/** DateInput that fills the wrapper, with padding so a press on it focuses a segment. */
 export const StyledTimeFieldInput = styled(DateInput)(({ theme }) => ({
   display: "flex",
   alignItems: "center",
