@@ -14,19 +14,39 @@
  * limitations under the License.
  */
 
-import { CalendarDate } from "@internationalized/date"
+import { type ClipboardEvent, createElement } from "react"
+
+import {
+  BuddhistCalendar,
+  CalendarDate,
+  type DateValue,
+  toCalendar,
+  toCalendarDate,
+} from "@internationalized/date"
+import { screen } from "@testing-library/react"
+import { userEvent } from "@testing-library/user-event"
+import { createPortal } from "react-dom"
 import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
+
+import { fireCopyEvent, render } from "~lib/test_util"
 
 import {
   applyPartialSegmentToDate,
   calendarDateFromSegments,
   calendarDateToIso,
   createDateErrorMessage,
+  createIsDateUnavailable,
+  filterQuickSelectPresets,
+  findAvailableOnOrAfter,
+  findAvailableOnOrBefore,
+  focusNearestSegmentOnMouseDown,
   formatCalendarDate,
+  formatDateFieldCopy,
   getFocusedDateFallback,
   getInitialFocusedDate,
+  getIsoWeekday,
   getMaxDate,
   getMinDate,
   getQuickSelectPresets,
@@ -42,6 +62,8 @@ import {
   parsePastedDateRange,
   readCalendarDateFromField,
   reorderSegments,
+  setCopyEventText,
+  snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
 
@@ -280,6 +302,226 @@ describe("formatCalendarDate", () => {
     expect(formatCalendarDate(date, "YYYY/MM/DD")).toBe("2024/03/05")
     expect(formatCalendarDate(date, "DD.MM.YYYY")).toBe("05.03.2024")
     expect(formatCalendarDate(date, "MM-DD-YYYY")).toBe("03-05-2024")
+  })
+})
+
+describe("formatDateFieldCopy", () => {
+  const start = new CalendarDate(2026, 11, 1)
+  const end = new CalendarDate(2026, 11, 30)
+
+  it("formats a single date and a range", () => {
+    expect(formatDateFieldCopy([start], "DD.MM.YYYY")).toBe("01.11.2026")
+    expect(formatDateFieldCopy([start, end], "DD.MM.YYYY")).toBe(
+      "01.11.2026 \u2013 30.11.2026"
+    )
+  })
+
+  it("skips empty endpoints and returns null when there is nothing to copy", () => {
+    expect(formatDateFieldCopy([start, null], "YYYY/MM/DD")).toBe("2026/11/01")
+    expect(formatDateFieldCopy([null, null], "YYYY/MM/DD")).toBeNull()
+    expect(formatDateFieldCopy([], "YYYY/MM/DD")).toBeNull()
+  })
+
+  it.each(["YYYY/MM/DD", "DD.MM.YYYY", "MM-DD-YYYY", "YYYY-MM-DD"])(
+    "output round-trips through parseDateFieldPaste for %s",
+    format => {
+      expect(
+        parseDateFieldPaste(
+          formatDateFieldCopy([start, end], format) ?? "",
+          format,
+          {
+            allowRangePaste: true,
+          }
+        )
+      ).toEqual({ kind: "range", start, end })
+      expect(
+        parseDateFieldPaste(formatDateFieldCopy([start], format) ?? "", format)
+      ).toEqual({ kind: "date", date: start })
+    }
+  )
+})
+
+describe("setCopyEventText", () => {
+  function renderField(text: string | null): {
+    inside: HTMLElement
+    portaled: HTMLElement
+  } {
+    render(
+      createElement(
+        "div",
+        {
+          onCopy: (e: ClipboardEvent<HTMLElement>): void =>
+            setCopyEventText(e, text),
+        },
+        createElement("span", { "data-testid": "inside" }),
+        // React bubbles events from a portal to the parent in the React tree
+        // even though the portal's DOM node is outside the field.
+        createPortal(
+          createElement("span", { "data-testid": "portaled" }),
+          document.body
+        )
+      )
+    )
+    return {
+      inside: screen.getByTestId("inside"),
+      portaled: screen.getByTestId("portaled"),
+    }
+  }
+
+  it("replaces the default copy for a copy inside the field", () => {
+    const { inside } = renderField("01.11.2026")
+
+    expect(fireCopyEvent(inside)).toEqual({
+      text: "01.11.2026",
+      defaultPrevented: true,
+    })
+  })
+
+  it("leaves the default copy alone for null text", () => {
+    const { inside } = renderField(null)
+
+    expect(fireCopyEvent(inside)).toEqual({
+      text: null,
+      defaultPrevented: false,
+    })
+  })
+
+  it.each(["spinbutton", "textbox"])(
+    "leaves the default copy alone while a date is partially typed (role %s)",
+    role => {
+      render(
+        createElement(
+          "div",
+          {
+            onCopy: (e: ClipboardEvent<HTMLElement>): void =>
+              setCopyEventText(e, "01.11.2026"),
+          },
+          createElement("span", {
+            "data-testid": "filled",
+            "data-type": "year",
+            role,
+          }),
+          createElement("span", {
+            "data-type": "month",
+            "data-placeholder": "true",
+            role,
+          })
+        )
+      )
+
+      expect(fireCopyEvent(screen.getByTestId("filled"))).toEqual({
+        text: null,
+        defaultPrevented: false,
+      })
+    }
+  )
+
+  it("leaves the default copy alone for a copy that bubbles from a portal", () => {
+    const { portaled } = renderField("01.11.2026")
+
+    expect(fireCopyEvent(portaled)).toEqual({
+      text: null,
+      defaultPrevented: false,
+    })
+  })
+})
+
+describe("focusNearestSegmentOnMouseDown", () => {
+  const SEGMENT_WIDTH = 10
+
+  /** Renders a field with segments at x = 0-10, 20-30 and 60-70. */
+  function renderField(attrs: { "data-disabled"?: string } = {}): {
+    segments: HTMLElement[]
+    separator: HTMLElement
+    button: HTMLElement
+    press: (
+      target: HTMLElement,
+      clientX: number,
+      keys?: "[MouseLeft>]" | "[MouseRight>]"
+    ) => Promise<void>
+  } {
+    const user = userEvent.setup()
+    render(
+      createElement(
+        "div",
+        { onMouseDown: focusNearestSegmentOnMouseDown, ...attrs },
+        [0, 20, 60].map(left =>
+          createElement("div", {
+            key: left,
+            "data-testid": "segment",
+            "data-type": "day",
+            tabIndex: 0,
+            ref: (el: HTMLElement | null): void => {
+              if (el) {
+                el.getBoundingClientRect = () =>
+                  ({ left, right: left + SEGMENT_WIDTH }) as DOMRect
+              }
+            },
+          })
+        ),
+        createElement("span", { "data-testid": "separator" }),
+        createElement("button", { "data-testid": "button" })
+      )
+    )
+    return {
+      segments: screen.getAllByTestId("segment"),
+      separator: screen.getByTestId("separator"),
+      button: screen.getByTestId("button"),
+      press: (target, clientX, keys = "[MouseLeft>]") =>
+        user.pointer({
+          keys,
+          target,
+          coords: { clientX },
+        }),
+    }
+  }
+
+  it.each([
+    { clientX: -5, expectedIndex: 0 },
+    { clientX: 14, expectedIndex: 0 },
+    { clientX: 16, expectedIndex: 1 },
+    { clientX: 45, expectedIndex: 1 },
+    { clientX: 46, expectedIndex: 2 },
+    { clientX: 500, expectedIndex: 2 },
+  ])(
+    "focuses segment $expectedIndex for a press at x=$clientX on the field wrapper",
+    async ({ clientX, expectedIndex }) => {
+      const { segments, separator, press } = renderField()
+
+      await press(separator, clientX)
+
+      expect(segments[expectedIndex]).toHaveFocus()
+    }
+  )
+
+  it("leaves presses on a segment or button alone", async () => {
+    const { segments, button, press } = renderField()
+
+    // The press is far from the target, so redirecting would pick segment 2.
+    await press(segments[0], 500)
+    expect(segments[0]).toHaveFocus()
+
+    await press(button, 500)
+    expect(button).toHaveFocus()
+    expect(segments[2]).not.toHaveFocus()
+  })
+
+  it("ignores non-primary buttons so the context menu still opens", async () => {
+    const { segments, separator, press } = renderField()
+
+    await press(separator, 5, "[MouseRight>]")
+
+    expect(document.body).toHaveFocus()
+    expect(segments[0]).not.toHaveFocus()
+  })
+
+  it("does nothing for a disabled field", async () => {
+    const { segments, separator, press } = renderField({ "data-disabled": "" })
+
+    await press(separator, 5)
+
+    expect(document.body).toHaveFocus()
+    expect(segments[0]).not.toHaveFocus()
   })
 })
 
@@ -581,6 +823,141 @@ describe("getQuickSelectPresets", () => {
   })
 })
 
+describe("quick-select availability snapping", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2024, 12, 31)
+  const weekendsUnavailable = (date: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(date))
+    return day === 6 || day === 7
+  }
+
+  it("snaps a Saturday-to-Saturday Past Week preset to Monday through Friday", () => {
+    // On Saturday 2024-03-16, Past Week spans Saturday 03-09 to Saturday 03-16.
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 16),
+    }
+    const snapped = snapQuickSelectPreset(
+      preset,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(snapped).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 11),
+      end: new CalendarDate(2024, 3, 15),
+    })
+  })
+
+  it("drops a preset when no available snap exists inside the window", () => {
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 9),
+      end: new CalendarDate(2024, 3, 10),
+    }
+    expect(
+      snapQuickSelectPreset(preset, minDate, maxDate, () => true)
+    ).toBeNull()
+  })
+
+  it("clamps the preset end to maxDate when it overshoots", () => {
+    const tightMax = new CalendarDate(2024, 3, 14)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toEqual({
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 14),
+    })
+  })
+
+  it("drops a preset whose start is after maxDate", () => {
+    const tightMax = new CalendarDate(2024, 3, 1)
+    const preset = {
+      id: "pastWeek",
+      label: "Past Week",
+      start: new CalendarDate(2024, 3, 8),
+      end: new CalendarDate(2024, 3, 15),
+    }
+    expect(snapQuickSelectPreset(preset, minDate, tightMax, null)).toBeNull()
+  })
+
+  it("filterQuickSelectPresets keeps labels and hides empty results", () => {
+    const presets = [
+      {
+        id: "pastWeek",
+        label: "Past Week",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 16),
+      },
+      {
+        id: "blocked",
+        label: "Blocked",
+        start: new CalendarDate(2024, 3, 9),
+        end: new CalendarDate(2024, 3, 10),
+      },
+    ]
+    const filtered = filterQuickSelectPresets(
+      presets,
+      minDate,
+      maxDate,
+      weekendsUnavailable
+    )
+    expect(filtered).toHaveLength(1)
+    expect(filtered[0].label).toBe("Past Week")
+    expect(filtered[0].start).toEqual(new CalendarDate(2024, 3, 11))
+    expect(filtered[0].end).toEqual(new CalendarDate(2024, 3, 15))
+  })
+
+  it("findAvailable helpers walk within min/max", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 11))
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toEqual(new CalendarDate(2024, 3, 8))
+  })
+
+  it("findAvailable helpers return null when nothing is selectable", () => {
+    expect(
+      findAvailableOnOrAfter(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+    expect(
+      findAvailableOnOrBefore(
+        new CalendarDate(2024, 3, 10),
+        minDate,
+        maxDate,
+        () => true
+      )
+    ).toBeNull()
+  })
+})
+
 describe("isValidSegmentValue", () => {
   it("validates month range 1-12", () => {
     expect(isValidSegmentValue("month", 1)).toBe(true)
@@ -758,5 +1135,124 @@ describe("calendarDateFromSegments", () => {
         makeSegment("day", "10"),
       ])
     ).toBeNull()
+  })
+})
+
+describe("createIsDateUnavailable", () => {
+  it("returns null when availability is NONE", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.NONE,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("returns null for empty BLOCK filters", () => {
+    // disabled_dates=[] disables nothing; no predicate means no SR hint.
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+    })
+    expect(createIsDateUnavailable(element)).toBeNull()
+  })
+
+  it("blocks matching weekdays in BLOCK mode", () => {
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    // 2024-03-09 is Saturday, 2024-03-11 is Monday
+    expect(isUnavailable(new CalendarDate(2024, 3, 9))).toBe(true)
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false)
+  })
+
+  it("allows only matching dates and weekdays in ALLOW mode", () => {
+    // Exact date is a Tuesday so it is not also covered by filterWeekdays [1].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
+      filterDates: ["2024-03-12"],
+      filterWeekdays: [1],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected ALLOW predicate")
+    }
+    expect(isUnavailable(new CalendarDate(2024, 3, 12))).toBe(false) // listed Tuesday
+    expect(isUnavailable(new CalendarDate(2024, 3, 11))).toBe(false) // Monday weekday
+    expect(isUnavailable(new CalendarDate(2024, 3, 13))).toBe(true) // Wednesday
+  })
+
+  it("returns ISO weekdays with Monday as 1 and Sunday as 7", () => {
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 11))).toBe(1)
+    expect(getIsoWeekday(new CalendarDate(2024, 3, 10))).toBe(7)
+  })
+
+  it("matches exact dates from non-Gregorian CalendarDate values", () => {
+    // React Aria passes Buddhist/Persian dates in those locales; toString()
+    // still yields Gregorian ISO that matches backend filter_dates.
+    // Exact date is a Monday so it is not also covered by filterWeekdays [6].
+    const element = DateInputProto.create({
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterDates: ["2024-03-11"],
+      filterWeekdays: [6],
+    })
+    const isUnavailable = createIsDateUnavailable(element)
+    expect(isUnavailable).not.toBeNull()
+    if (isUnavailable === null) {
+      throw new Error("expected BLOCK predicate")
+    }
+    const gregorianMonday = new CalendarDate(2024, 3, 11)
+    const buddhistMonday = toCalendar(gregorianMonday, new BuddhistCalendar())
+    expect(buddhistMonday.year).toBe(2567)
+    expect(calendarDateToIso(buddhistMonday)).toBe("2024-03-11")
+    expect(isUnavailable(buddhistMonday)).toBe(true)
+    const buddhistTuesday = toCalendar(
+      new CalendarDate(2024, 3, 12),
+      new BuddhistCalendar()
+    )
+    expect(isUnavailable(buddhistTuesday)).toBe(false)
+  })
+})
+
+describe("validateDate with availability", () => {
+  const minDate = new CalendarDate(2020, 1, 1)
+  const maxDate = new CalendarDate(2030, 12, 31)
+  const weekendsUnavailable = (d: DateValue): boolean => {
+    const day = getIsoWeekday(toCalendarDate(d))
+    return day === 6 || day === 7
+  }
+
+  it("returns unavailable for blocked dates inside bounds", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2024, 3, 9),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("unavailable")
+  })
+
+  it("prefers bounds errors over unavailable", () => {
+    expect(
+      validateDate(
+        new CalendarDate(2019, 1, 1),
+        minDate,
+        maxDate,
+        weekendsUnavailable
+      )
+    ).toBe("beforeMin")
+  })
+})
+
+describe("createDateErrorMessage unavailable", () => {
+  it("returns the unavailable message", () => {
+    expect(createDateErrorMessage("unavailable", false, "", "")).toBe(
+      "**Error**: Date is unavailable. Choose an available date."
+    )
   })
 })

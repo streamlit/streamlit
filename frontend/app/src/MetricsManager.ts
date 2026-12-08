@@ -438,8 +438,15 @@ export class MetricsManager {
         eventProperties.surface = data.surface
       }
     } else if (evName === "pageProfile") {
+      // Query IDs aren't anonymous, so they only go to a host app that
+      // receives metrics by postMessage, never to an HTTP destination.
+      const { snowflakeQueries, ...pageProfile } = data
       // Merge plain property objects; a MetricsEvent instance is not a plain record.
-      return new MetricsEvent({ ...eventProperties, ...data })
+      return new MetricsEvent({
+        ...eventProperties,
+        ...pageProfile,
+        ...(this.metricsUrl === "postMessage" ? { snowflakeQueries } : {}),
+      })
     }
 
     return new MetricsEvent(eventProperties)

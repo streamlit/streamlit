@@ -22,17 +22,28 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence, Sized
+from collections.abc import Callable, Iterable, Sequence, Sized
 from functools import lru_cache, wraps
-from typing import Any, Final, TypeVar, cast, overload
+from typing import Any, Final, NamedTuple, TypeVar, cast, overload
 
 from streamlit import config, file_util, type_util, util
 from streamlit.errors import LocalizableStreamlitException, StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-from streamlit.proto.PageProfile_pb2 import Argument, Command, PageProfile
+from streamlit.proto.PageProfile_pb2 import (
+    Argument,
+    CacheUsage,
+    Command,
+    PageProfile,
+    ParallelFragmentRun,
+)
 from streamlit.runtime.agent import usage as agent_usage
+from streamlit.runtime.scriptrunner_utils.cache_run_stats import RunCacheTotals
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.query_run_stats import (
+    QueryTotals,
+)
+from streamlit.runtime.scriptrunner_utils.run_stats import read_thread_cpu_time
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     FragmentThreadState,
     ScriptRunContext,
@@ -48,6 +59,10 @@ _MAX_TRACKED_COMMANDS: Final = 400
 # commands excessively (e.g. calling write thousands of times in one rerun)
 # making the page profile useless.
 _MAX_TRACKED_PER_COMMAND: Final = 25
+# Maximum parallel fragment runs that get their own page profile entry.
+# _fill_parallel_fragment_usage combines later runs into one overflow entry to
+# cap the payload for apps that start a fragment per item in a loop.
+_MAX_PARALLEL_FRAGMENT_RUNS: Final = 25
 
 # A mapping to convert from the actual name to preferred/shorter representations
 _OBJECT_NAME_MAPPING: Final = {
@@ -542,6 +557,28 @@ def to_microseconds(seconds: float) -> int:
     return int(seconds * 1_000_000)
 
 
+class CpuClocks(NamedTuple):
+    """CPU clock readings, in seconds."""
+
+    thread: float
+    process: float
+
+
+def read_cpu_clocks() -> CpuClocks | None:
+    """Read the calling thread's and the process's CPU clocks, or return None if
+    either can't be read.
+    """
+    thread = read_thread_cpu_time()
+    if thread is None:
+        return None
+    try:
+        process = time.process_time()
+    except Exception as ex:
+        _LOGGER.debug("Failed to read the process CPU clock", exc_info=ex)
+        return None
+    return CpuClocks(thread, process)
+
+
 def _is_streamlit_import_module(module: str) -> bool:
     """Return whether an import namespace is relevant to Streamlit internals."""
     return any(
@@ -625,14 +662,33 @@ def _record_command_time(
     seconds: float,
     *,
     is_command_listed: bool,
+    cpu_start: float | None,
 ) -> None:
-    """Set a tracked command's time and, if the command is listed, report it to the
-    run's cache totals, so a cached call running meanwhile leaves it out of its
-    times.
+    """Set a tracked command's time, and report it if the command is listed.
+
+    Adds the time, and the CPU time since ``cpu_start``, to the calling
+    thread's stats. On a parallel fragment worker those stats belong to the
+    fragment run, which is how that run's command times are totaled. A recorded
+    cached call open on the thread also leaves the time out of its cache times.
     """
-    command_telemetry.time = to_microseconds(seconds)
-    if ctx is not None and is_command_listed:
-        ctx.shared.cache_stats.record_tracked_command_time(seconds)
+    try:
+        command_telemetry.time = to_microseconds(seconds)
+        if ctx is None or not is_command_listed:
+            return
+        stats = ctx.shared.stats.current_thread_stats()
+        stats.command_time += seconds
+        stats.cache.record_tracked_command_time(seconds)
+        cpu_end = read_thread_cpu_time()
+        # A missing reading marks the thread's command CPU time as missing,
+        # which leaves the run's CPU fields unset.
+        if cpu_start is None or cpu_end is None:
+            stats.command_cpu_time = None
+        elif stats.command_cpu_time is not None:
+            stats.command_cpu_time += cpu_end - cpu_start
+    except Exception as ex:
+        # This runs after the command returns or raises RerunException, so
+        # telemetry must never replace its result.
+        _LOGGER.debug("Failed to record command time", exc_info=ex)
 
 
 @overload
@@ -754,6 +810,7 @@ def gather_metrics(
                 # Always capture all exceptions since we want to make sure that
                 # the telemetry never causes any issues.
                 _LOGGER.debug("Failed to collect command telemetry", exc_info=ex)
+        cpu_start = read_thread_cpu_time() if is_command_listed else None
         try:
             result = non_optional_func(*args, **kwargs)
         except RerunException:
@@ -765,6 +822,7 @@ def gather_metrics(
                     command_telemetry,
                     timer() - exec_start,
                     is_command_listed=is_command_listed,
+                    cpu_start=cpu_start,
                 )
             raise
         finally:
@@ -780,6 +838,7 @@ def gather_metrics(
                 command_telemetry,
                 timer() - exec_start,
                 is_command_listed=is_command_listed,
+                cpu_start=cpu_start,
             )
 
         return result
@@ -794,24 +853,180 @@ def gather_metrics(
     return cast("F", wrapped_func)
 
 
-def _fill_cache_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
-    """Copy the run's cached-call totals onto the profile."""
-    cache_usage = page_profile.cache_usage
-    cache_data, cache_resource = ctx.shared.cache_stats.totals()
+def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> None:
+    recorded = False
     for totals, usage in (
-        (cache_data, cache_usage.cache_data),
-        (cache_resource, cache_usage.cache_resource),
+        (run_totals.cache_data, cache_usage.cache_data),
+        (run_totals.cache_resource, cache_usage.cache_resource),
     ):
         if totals.calls == 0:
             continue
-        usage.calls = totals.calls
+        recorded = True
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
-        usage.waits = totals.waits
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
+    if recorded:
+        cache_usage.time = to_microseconds(run_totals.time)
+
+
+def _fill_cache_usage(
+    page_profile: PageProfile, ctx: ScriptRunContext, now: float
+) -> None:
+    """Copy the run's cached-call totals onto the profile."""
+    totals = RunCacheTotals.combine(
+        (stats.cache for stats in ctx.shared.stats.all_thread_stats()), now
+    )
+    _copy_cache_totals(totals, page_profile.cache_usage)
+
+
+def _sum_if_all_set(values: Iterable[float | None]) -> float | None:
+    """Return the sum of ``values``, or None if any of them is None."""
+    total = 0.0
+    for value in values:
+        if value is None:
+            return None
+        total += value
+    return total
+
+
+def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
+    """Copy the run's query totals onto the profile."""
+    totals = QueryTotals()
+    for stats in ctx.shared.stats.all_thread_stats():
+        totals.add(stats.query)
+    if totals.queries == 0:
+        return
+    usage = page_profile.query_usage
+    usage.queries = totals.queries
+    usage.time = to_microseconds(totals.time)
+    usage.time_in_cache = to_microseconds(totals.time_in_cache)
+    usage.time_in_commands = to_microseconds(totals.time_in_commands)
+
+
+def _fill_snowflake_queries(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
+    """Copy the run's Snowflake queries onto the profile."""
+    queries, dropped = ctx.shared.stats.snowflake_queries.snapshot()
+    if not queries and not dropped:
+        return
+    snowflake_queries = page_profile.snowflake_queries
+    for query in queries:
+        entry = snowflake_queries.queries.add(
+            query_id=query.query_id,
+            run_location=query.run_location,
+            in_cache=query.in_cache,
+            in_command=query.in_command,
+        )
+        for file_hash, line in query.app_frames:
+            entry.app_frames.add(file_hash=file_hash, line=line)
+    snowflake_queries.dropped = dropped
+
+
+def _set_parallel_fragment_run_times(
+    entry: ParallelFragmentRun,
+    exec_time: float,
+    command_time: float,
+    cpu_time: float | None,
+    cache: RunCacheTotals,
+    queries: QueryTotals,
+) -> None:
+    entry.exec_time = to_microseconds(exec_time)
+    entry.command_time = to_microseconds(command_time)
+    if cpu_time is not None:
+        entry.cpu_time = to_microseconds(cpu_time)
+    entry.cache_time = to_microseconds(cache.time)
+    entry.query_time = to_microseconds(queries.time)
+    entry.query_time_in_cache = to_microseconds(queries.time_in_cache)
+    entry.query_time_in_commands = to_microseconds(queries.time_in_commands)
+
+
+def _fill_parallel_fragment_usage(
+    page_profile: PageProfile, ctx: ScriptRunContext, run_start: float, now: float
+) -> None:
+    """Copy the times of the run's parallel fragments onto the profile.
+
+    ``run_start`` and ``now`` are ``time.perf_counter()`` values: when the script
+    run started, and when the profile is built.
+    """
+    fragment_stats = ctx.shared.parallel_fragments
+    runs = fragment_stats.runs
+    if not runs:
+        return
+    usage = page_profile.parallel_fragment_usage
+    usage.run_count = len(runs)
+    usage.wait_time = to_microseconds(fragment_stats.wait_time)
+
+    all_runs_cache = RunCacheTotals()
+    overflow_exec_time = 0.0
+    overflow_command_time = 0.0
+    overflow_cache = RunCacheTotals()
+    overflow_queries = QueryTotals()
+    for index, run in enumerate(runs):
+        run_cache = RunCacheTotals()
+        run.stats.cache.add_to(run_cache, now)
+        all_runs_cache.add(run_cache)
+        run_queries = run.stats.query
+        exec_time = (run.end if run.end is not None else now) - run.start
+        command_time = run.stats.command_time
+        if index < _MAX_PARALLEL_FRAGMENT_RUNS:
+            entry = usage.runs.add(start_time=to_microseconds(run.start - run_start))
+            _set_parallel_fragment_run_times(
+                entry, exec_time, command_time, run.cpu_time, run_cache, run_queries
+            )
+        else:
+            overflow_exec_time += exec_time
+            overflow_command_time += command_time
+            overflow_cache.add(run_cache)
+            overflow_queries.add(run_queries)
+    if len(runs) > _MAX_PARALLEL_FRAGMENT_RUNS:
+        _set_parallel_fragment_run_times(
+            usage.overflow,
+            overflow_exec_time,
+            overflow_command_time,
+            _sum_if_all_set(run.cpu_time for run in runs[_MAX_PARALLEL_FRAGMENT_RUNS:]),
+            overflow_cache,
+            overflow_queries,
+        )
+    _copy_cache_totals(all_runs_cache, usage.cache_usage)
+
+
+def _fill_cpu_times(
+    page_profile: PageProfile,
+    ctx: ScriptRunContext,
+    cpu_start: CpuClocks,
+    cpu_end: CpuClocks | None,
+) -> None:
+    """Set the run's CPU fields from ``cpu_start`` to ``cpu_end``.
+
+    Must run on the script thread, because it reads that thread's command
+    stats. ``command_cpu_time`` counts only commands on the script thread and
+    in parallel fragment runs, because only those threads' CPU time is in
+    ``script_cpu_time`` or ``parallel_fragment_cpu_time``. Leaves the fields all
+    unset if any CPU time they add up is missing, because a clock read failed
+    or a parallel fragment run hadn't finished.
+    """
+    runs = ctx.shared.parallel_fragments.runs
+    command_cpu_time = _sum_if_all_set(
+        [
+            ctx.shared.stats.current_thread_stats().command_cpu_time,
+            *(run.stats.command_cpu_time for run in runs),
+        ]
+    )
+    parallel_fragment_cpu_time = _sum_if_all_set(run.cpu_time for run in runs)
+    if (
+        cpu_end is None
+        or command_cpu_time is None
+        or parallel_fragment_cpu_time is None
+    ):
+        return
+    page_profile.script_cpu_time = to_microseconds(cpu_end.thread - cpu_start.thread)
+    page_profile.command_cpu_time = to_microseconds(command_cpu_time)
+    page_profile.parallel_fragment_cpu_time = to_microseconds(
+        parallel_fragment_cpu_time
+    )
+    page_profile.process_cpu_time = to_microseconds(cpu_end.process - cpu_start.process)
 
 
 def create_page_profile_message(
@@ -821,8 +1036,18 @@ def create_page_profile_message(
     uncaught_exception: str | None = None,
     *,
     server_uptime_seconds: int | None = None,
+    run_start: float | None = None,
+    cpu_start: CpuClocks | None = None,
+    cpu_end: CpuClocks | None = None,
 ) -> ForwardMsg:
-    """Create and return the full PageProfile ForwardMsg."""
+    """Create and return the full PageProfile ForwardMsg.
+
+    ``run_start`` is the ``time.perf_counter()`` value when the script run
+    started. Without it, the profile has no ``parallel_fragment_usage``.
+    ``cpu_start`` and ``cpu_end`` hold the CPU clocks read on the script thread
+    when prep ended and when ``exec_time`` was measured. Without ``cpu_start``,
+    the profile has no CPU times. With it, this must run on the script thread.
+    """
     msg = ForwardMsg()
     page_profile = msg.page_profile
 
@@ -876,7 +1101,17 @@ def create_page_profile_message(
     if server_uptime_seconds is not None:
         page_profile.server_uptime_seconds = server_uptime_seconds
     if ctx is not None:
-        _fill_cache_usage(page_profile, ctx)
+        now = time.perf_counter()
+        page_profile.arrow_bytes = sum(
+            stats.arrow_bytes for stats in ctx.shared.stats.all_thread_stats()
+        )
+        _fill_cache_usage(page_profile, ctx, now)
+        _fill_query_usage(page_profile, ctx)
+        _fill_snowflake_queries(page_profile, ctx)
+        if run_start is not None:
+            _fill_parallel_fragment_usage(page_profile, ctx, run_start, now)
+        if cpu_start is not None:
+            _fill_cpu_times(page_profile, ctx, cpu_start, cpu_end)
 
     # Skill/agent detection lives in ``streamlit.web.skills`` (co-located with
     # the installer it must stay aligned with); imported lazily to avoid a

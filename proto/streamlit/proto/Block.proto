@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/GapSize.proto";
 import "streamlit/proto/HeightConfig.proto";
 import "streamlit/proto/WidthConfig.proto";
@@ -35,6 +36,7 @@ message Block {
     FlexContainer flex_container = 13;
     Transparent transparent = 17;
     GridContainer grid_container = 19;
+    Card card = 21;
   }
 
   bool allow_empty = 8;
@@ -148,6 +150,31 @@ message Block {
     optional bool default_expanded = 8;
   }
 
+  // A titled panel with a header and a body. Its children are always three
+  // blocks: the body, then two header slots. Width, height, and the key (`id`)
+  // are on the parent Block.
+  message Card {
+    // Index of a child block that the frontend and backend both rely on. The
+    // body comes first so that other children can be added after it.
+    enum Child {
+      BODY = 0;
+    }
+
+    // The card title. Inline Markdown.
+    string label = 1;
+    // An emoji or Material icon shown before the label.
+    string icon = 2;
+    // A short line under the label. Inline Markdown.
+    string caption = 3;
+    // Tooltip text for the help icon beside the label.
+    string help = 4;
+    // Whether to draw an outline.
+    bool border = 5;
+    // Whether to fill the card with the theme's secondary background and
+    // swap the colors of its children.
+    bool background = 6;
+  }
+
   message Dialog {
     enum DialogWidth {
       SMALL = 0;
@@ -222,6 +249,9 @@ message Block {
     // If false, the trigger label ellipsizes on one line instead of wrapping.
     // Absent means the frontend decides the optimal wrapping behavior based on the layout.
     optional bool wrap = 9;
+    // Public `size` preset (minimum height and padding). UNSPECIFIED means `size`
+    // was not set and renders as large.
+    streamlit.ButtonLikeSize size = 10;
 
     reserved 2;
   }
@@ -305,5 +335,5 @@ message Block {
     bool column_span_all = 3;
   }
 
-  // Next ID: 21
+  // Next ID: 22
 }

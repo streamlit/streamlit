@@ -392,12 +392,12 @@ describe("metrics helpers", () => {
           serverUptimeSeconds: 12,
           cacheUsage: {
             cacheData: {
-              calls: 3,
               hits: 2,
               misses: 1,
               computeTime: 1500,
               overheadTime: 40,
             },
+            time: 1540,
           },
         })
       )
@@ -415,18 +415,197 @@ describe("metrics helpers", () => {
     // Unset cache types and zero values are left out.
     expect(withUsage.cacheUsage).toStrictEqual({
       cacheData: {
-        calls: "3",
         hits: "2",
         misses: "1",
         computeTime: "1500",
         overheadTime: "40",
       },
+      time: "1540",
     })
     expect(withUsage.serverUptimeSeconds).toBe("12")
     expect(withoutUsage).not.toHaveProperty("cacheUsage")
     expect(withoutUsage).not.toHaveProperty("serverUptimeSeconds")
     // The field is optional, so an uptime of 0 is still sent.
     expect(atServerStart.serverUptimeSeconds).toBe("0")
+  })
+
+  it("buildEventProto forwards parallelFragmentUsage through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const withUsage = mm
+      .buildEventProto(
+        "pageProfile",
+        decodedPageProfile({
+          parallelFragmentUsage: {
+            runs: [{ startTime: 10, execTime: 900, cacheTime: 600 }],
+            runCount: 1,
+            cacheUsage: { cacheData: { misses: 1 }, time: 600 },
+            waitTime: 700,
+          },
+        })
+      )
+      .toJSON()
+    const withoutUsage = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
+      .toJSON()
+
+    expect(withUsage.parallelFragmentUsage).toStrictEqual({
+      runs: [{ startTime: "10", execTime: "900", cacheTime: "600" }],
+      runCount: "1",
+      cacheUsage: { cacheData: { misses: "1" }, time: "600" },
+      waitTime: "700",
+    })
+    expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
+  })
+
+  it("buildEventProto forwards CPU times through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const withCpuTimes = mm
+      .buildEventProto(
+        "pageProfile",
+        decodedPageProfile({
+          scriptCpuTime: 1500,
+          commandCpuTime: 0,
+          parallelFragmentCpuTime: 700,
+          processCpuTime: 2500,
+          parallelFragmentUsage: {
+            runs: [{ execTime: 900, cpuTime: 700 }],
+            runCount: 1,
+          },
+        })
+      )
+      .toJSON()
+    const withoutCpuTimes = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
+      .toJSON()
+
+    // The fields are optional, so a CPU time of 0 is still sent.
+    expect(withCpuTimes).toMatchObject({
+      scriptCpuTime: "1500",
+      commandCpuTime: "0",
+      parallelFragmentCpuTime: "700",
+      processCpuTime: "2500",
+    })
+    expect(withCpuTimes.parallelFragmentUsage.runs).toStrictEqual([
+      { execTime: "900", cpuTime: "700" },
+    ])
+    expect(withoutCpuTimes).not.toHaveProperty("scriptCpuTime")
+    expect(withoutCpuTimes).not.toHaveProperty("commandCpuTime")
+    expect(withoutCpuTimes).not.toHaveProperty("parallelFragmentCpuTime")
+    expect(withoutCpuTimes).not.toHaveProperty("processCpuTime")
+  })
+
+  it("buildEventProto forwards queryUsage through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const withUsage = mm
+      .buildEventProto(
+        "pageProfile",
+        decodedPageProfile({
+          queryUsage: {
+            queries: 3,
+            time: 3000,
+            timeInCache: 2500,
+            timeInCommands: 500,
+          },
+        })
+      )
+      .toJSON()
+    const withoutUsage = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
+      .toJSON()
+
+    // Zero values are left out.
+    expect(withUsage.queryUsage).toStrictEqual({
+      queries: "3",
+      time: "3000",
+      timeInCache: "2500",
+      timeInCommands: "500",
+    })
+    expect(withoutUsage).not.toHaveProperty("queryUsage")
+  })
+
+  const pageProfileWithSnowflakeQueries = (): ReturnType<
+    typeof PageProfile.toObject
+  > =>
+    decodedPageProfile({
+      execTime: 5,
+      snowflakeQueries: {
+        queries: [
+          {
+            queryId: "01b2c3d4-0000-1111-0000-000000000001",
+            inCache: true,
+            appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+          },
+        ],
+        dropped: 2,
+      },
+    })
+
+  it("buildEventProto forwards snowflakeQueries for postMessage - pageProfile", async () => {
+    const mm = getMetricsManager(undefined, "postMessage")
+    await mm.initialize({ gatherUsageStats: true })
+
+    const event = mm
+      .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+      .toJSON()
+
+    expect(event.snowflakeQueries).toStrictEqual({
+      queries: [
+        {
+          queryId: "01b2c3d4-0000-1111-0000-000000000001",
+          inCache: true,
+          appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+        },
+      ],
+      dropped: "2",
+    })
+  })
+
+  it.each(["", "https://metrics.example.com/events"])(
+    "buildEventProto drops snowflakeQueries for HTTP destinations - metricsUrl %s",
+    async metricsUrl => {
+      const mm = getMetricsManager(undefined, metricsUrl)
+      await mm.initialize({ gatherUsageStats: true })
+
+      const event = mm
+        .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+        .toJSON()
+
+      expect(event.execTime).toBe("5")
+      expect(event).not.toHaveProperty("snowflakeQueries")
+    }
+  )
+
+  it("buildEventProto forwards arrowBytes and receivedMessages through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const withData = mm
+      .buildEventProto("pageProfile", {
+        ...decodedPageProfile({ arrowBytes: 5_000 }),
+        receivedMessages: {
+          bytes: 6_000,
+          cachedBytes: 3_000,
+        },
+      })
+      .toJSON()
+    const withoutData = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ arrowBytes: 0 }))
+      .toJSON()
+
+    expect(withData.arrowBytes).toBe("5000")
+    expect(withData.receivedMessages).toStrictEqual({
+      bytes: "6000",
+      cachedBytes: "3000",
+    })
+    // The field is optional, so a run without data still sends 0.
+    expect(withoutData.arrowBytes).toBe("0")
+    expect(withoutData).not.toHaveProperty("receivedMessages")
   })
 
   it("buildEventProto populates expected fields - menuClick", async () => {

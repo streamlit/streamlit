@@ -194,9 +194,11 @@ top-aligned with the label. It must work in a card about `12.5rem` wide (200 pix
 the default font size), the default minimum column width of `st.grid`.
 
 - **Label:** one line, ending in an ellipsis. The icon and help icon stay visible. The
-  label is the card's accessible name. It uses the body font at semibold weight. It is
-  not a heading, so it has no anchor and is not part of the page's heading outline.
-- **Caption:** up to two lines in the `st.caption` style, then an ellipsis.
+  label is the card's accessible name. It is 20px with font-weight 700 (the `extrabold`
+  theme token) and a line height of 1, as in the Figma design. It is not a heading, so it has no anchor and is not part of the
+  page's heading outline.
+- **Caption:** up to two lines, then an ellipsis. It looks like `st.caption`: 14px at
+  the secondary text opacity, with a 1.2 line height.
 - **`header_extras`:** `st.badge`, icon buttons such as a favorite, and short inline
   text, in the title cluster after the label. Not for body-changing controls (use
   `actions`) or a second row of details (use `caption` or the body). An empty extras slot
@@ -209,10 +211,11 @@ the default font size), the default minimum column width of `st.grid`.
   If they don't fit on one row, they wrap inside the actions column — still on the right,
   still top-aligned — not as a full-width row under the caption. An empty `card.actions`
   takes no width and adds no row.
-- **Height:** the header is at least one standard widget height (`2.5rem`) even when it
-  has no control, so adding a button or segmented control doesn't make it taller. A
-  control taller than the label extends down beside the caption instead of pushing the
-  caption down.
+- **Height:** the header height follows its content, as in the Figma design, so a
+  label-only header is as tall as its label. Widgets in the header slots default to a
+  smaller button size than in the body (see the button sizes added for this purpose), so
+  adding a control doesn't make the header taller than the design. A control taller than
+  the label extends down beside the caption instead of pushing the caption down.
 - **Hover toolbars** from body elements don't cover either slot.
 - **Write order:** slots can be filled before or after the body, for example a row count
   after the data loads.
@@ -452,9 +455,12 @@ that chart a pixel height.
 - **State:** the card is not a widget. Widgets in slots keep their own identity, keys,
   and values. Controls repeated across cards need distinct labels or a `key`, as in any
   container.
-- **AppTest and agent API:** both use the public parameter names. `at.card[0]` exposes
-  `label`, `icon`, `caption`, `help`, `key`, `border`, and `background`, plus the
-  `header_extras` and `actions` slots as blocks. The agent API reports `label`, `icon`,
+- **AppTest and agent API:** both use the public parameter names, except that AppTest
+  exposes the caption and help strings as `caption_text` and `help_text`, because
+  `caption` and `help` already name the collections of caption and help elements inside
+  a block. `at.card[0]` exposes `label`, `icon`, `caption_text`, `help_text`, `key`,
+  `border`, and `background`, plus the `header_extras` and `actions` slots as blocks.
+  The agent API reports `label`, `icon`,
   `caption`, `help`, `key`, and which slots have content. Like other block
   descriptions, it leaves out presentation values such as `width` and `height`.
 - **Cost:** apps that don't call `st.card` pay nothing.

@@ -89,8 +89,40 @@ message MetricsEvent {
   CacheUsage cache_usage = 50;
   // Same as PageProfile.server_uptime_seconds.
   optional int64 server_uptime_seconds = 51;
+  // Same as PageProfile.script_cpu_time.
+  optional int64 script_cpu_time = 52;
+  // Same as PageProfile.command_cpu_time.
+  optional int64 command_cpu_time = 53;
+  // Same as PageProfile.parallel_fragment_cpu_time.
+  optional int64 parallel_fragment_cpu_time = 54;
+  // Same as PageProfile.process_cpu_time.
+  optional int64 process_cpu_time = 55;
+  // Same as PageProfile.parallel_fragment_usage.
+  ParallelFragmentUsage parallel_fragment_usage = 56;
+  // Same as PageProfile.query_usage.
+  QueryUsage query_usage = 57;
+  // 58-61 are held for planned rerun-reason and render-timing fields.
+  // Same as PageProfile.arrow_bytes.
+  optional int64 arrow_bytes = 62;
+  // Messages the browser received for this script run. Not in PageProfile,
+  // because only the browser measures it.
+  ReceivedMessages received_messages = 63;
+  // Same as PageProfile.snowflake_queries.
+  SnowflakeQueries snowflake_queries = 64;
 
-  // Next ID: 52
+  // Next ID: 65
+}
+
+// ForwardMsgs the browser received for one script run, from its NewSession
+// through its PageProfile. Sizes are encoded bytes.
+message ReceivedMessages {
+  // Total size of the messages received. A reference to a cached message
+  // counts at the reference's size.
+  int64 bytes = 1;
+  reserved 2;
+  reserved "cached_messages";
+  // Total size of the cached messages that references in bytes resolved to.
+  int64 cached_bytes = 3;
 }
 
 message BrowserInfo {

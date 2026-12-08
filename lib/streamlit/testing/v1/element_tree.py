@@ -56,6 +56,7 @@ from streamlit.proto.Alert_pb2 import Alert as AlertProto
 from streamlit.proto.ButtonGroup_pb2 import ButtonGroup as ButtonGroupProto
 from streamlit.proto.Checkbox_pb2 import Checkbox as CheckboxProto
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
+from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 from streamlit.proto.EChartsChart_pb2 import EChartsChart as EChartsChartProto
 from streamlit.proto.GapSize_pb2 import GapSize
 from streamlit.proto.Markdown_pb2 import Markdown as MarkdownProto
@@ -63,6 +64,16 @@ from streamlit.proto.Slider_pb2 import Slider as SliderProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state.common import TESTING_KEY, user_key_from_element_id
 from streamlit.testing.v1.errors import AppTestError
+
+_ISO_WEEKDAY_TO_NAME: Final[dict[int, str]] = {
+    1: "monday",
+    2: "tuesday",
+    3: "wednesday",
+    4: "thursday",
+    5: "friday",
+    6: "saturday",
+    7: "sunday",
+}
 
 if TYPE_CHECKING:
     from pandas import DataFrame as PandasDataframe
@@ -74,7 +85,6 @@ if TYPE_CHECKING:
     from streamlit.proto.ChatInput_pb2 import ChatInput as ChatInputProto
     from streamlit.proto.Code_pb2 import Code as CodeProto
     from streamlit.proto.ColorPicker_pb2 import ColorPicker as ColorPickerProto
-    from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
     from streamlit.proto.DateTimeInput_pb2 import DateTimeInput as DateTimeInputProto
     from streamlit.proto.DownloadButton_pb2 import (
         DownloadButton as DownloadButtonProto,
@@ -1226,6 +1236,8 @@ class DateInput(Widget):
     is_range: bool
     help: str
     form_id: str
+    enabled_dates: list[str] | None
+    disabled_dates: list[str] | None
 
     def __init__(self, proto: DateInputProto, root: ElementTree) -> None:
         super().__init__(proto, root)
@@ -1233,6 +1245,19 @@ class DateInput(Widget):
         self.type = "date_input"
         self.min = datetime.strptime(proto.min, "%Y-%m-%d").date()
         self.max = datetime.strptime(proto.max, "%Y-%m-%d").date()
+        filter_entries = [
+            *(_ISO_WEEKDAY_TO_NAME[day] for day in proto.filter_weekdays),
+            *proto.filter_dates,
+        ]
+        if proto.availability_mode == DateInputProto.AvailabilityMode.ALLOW:
+            self.enabled_dates = filter_entries
+            self.disabled_dates = None
+        elif proto.availability_mode == DateInputProto.AvailabilityMode.BLOCK:
+            self.enabled_dates = None
+            self.disabled_dates = filter_entries
+        else:
+            self.enabled_dates = None
+            self.disabled_dates = None
 
     def set_value(self, v: DateValue) -> DateInput:
         """Set the value of the widget."""
@@ -3526,14 +3551,22 @@ class Block:
         """``st.container`` blocks, including horizontal/flex containers.
 
         The implicit row wrapper created by ``st.columns`` is excluded.
-        ``grid.cell()`` blocks are excluded.
+        ``grid.cell()`` blocks and the internal blocks of an ``st.card`` are
+        excluded.
         """
+        card_children = {
+            id(child)
+            for e in self
+            if isinstance(e, Card)
+            for child in e.children.values()
+        }
         return BlockList(
             [
                 e
                 for e in self
                 if isinstance(e, Block)
                 and e is not self
+                and id(e) not in card_children
                 and e.type in {"container", "flex_container"}
                 # st.columns currently emits a flex-container whose direct
                 # children are Column blocks; that wrapper is not st.container.
@@ -3598,6 +3631,11 @@ class Block:
     @property
     def file_uploader(self) -> WidgetList[FileUploader]:
         return WidgetList(self.get("file_uploader"))  # type: ignore
+
+    @property
+    def card(self) -> BlockList[Card]:
+        """``st.card`` blocks."""
+        return BlockList([e for e in self if isinstance(e, Card) and e is not self])
 
     @property
     def grid(self) -> BlockList[Grid]:
@@ -3791,6 +3829,8 @@ class Block:
             return list(self.container)
         if element_type == "grid":
             return list(self.grid)
+        if element_type == "card":
+            return list(self.card)
         if element_type == "form":
             return list(self.form)
         if element_type == "form_submit_button":
@@ -4030,6 +4070,50 @@ class Grid(Block):
             self.row_height = proto.row_height_config.pixel_height
         else:
             self.row_height = "content"
+
+
+@dataclass(repr=False)
+class Card(Block):
+    """A representation of ``st.card``.
+
+    The card's children are its header slots and its body. Query the card to
+    find the elements inside it, for example ``at.card[0].markdown``.
+
+    The card's own caption and help text are ``caption_text`` and
+    ``help_text``, because ``caption`` and ``help`` are the collections of
+    ``st.caption`` and ``st.help`` elements inside the card.
+    """
+
+    type: str = field(repr=False)
+    proto: BlockProto.Card = field(repr=False)
+    label: str
+    icon: str
+    caption_text: str
+    help_text: str
+    border: bool
+    background: bool
+    width: GridSizeValue
+    height: GridSizeValue
+
+    def __init__(
+        self,
+        proto: BlockProto.Card,
+        root: ElementTree,
+        *,
+        block: BlockProto | None = None,
+    ) -> None:
+        # Pass the sub-message and the node type into Block so this class
+        # does not assign `proto` or `type` again.
+        super().__init__(cast("BlockProto", proto), root, type="card")
+        self.label = proto.label
+        self.icon = proto.icon
+        self.caption_text = proto.caption
+        self.help_text = proto.help
+        self.border = bool(proto.border)
+        self.background = bool(proto.background)
+        # Width and height live on the parent block, same as the block id.
+        self.width = _public_width(None if block is None else block.width_config)
+        self.height = _public_height(None if block is None else block.height_config)
 
 
 @dataclass(repr=False)
@@ -4559,6 +4643,8 @@ def parse_tree_from_messages(messages: list[ForwardMsg]) -> ElementTree:
                 new_node = ChatMessage(block.chat_message, root=root)
             elif bty == "grid_container":
                 new_node = Grid(block.grid_container, root=root, block=block)
+            elif bty == "card":
+                new_node = Card(block.card, root=root, block=block)
             elif bty == "column":
                 new_node = Column(block.column, root=root)
             elif bty == "expandable":

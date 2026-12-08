@@ -31,7 +31,7 @@ import {
 } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
-import { render, renderWithContexts } from "~lib/test_util"
+import { fireCopyEvent, render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import DateInput, { type Props } from "./DateInput"
@@ -3718,26 +3718,64 @@ describe("DateInput range-mode paste handling", () => {
     })
   })
 
-  it("pasting a full range string into the end field is ignored", async () => {
+  it.each([
+    { label: "an existing range", default: ["2019-07-06", "2019-07-08"] },
+    { label: "an empty range", default: [] },
+  ])(
+    "pasting a full range string into the end field replaces $label",
+    async ({ default: defaultValue }) => {
+      const user = userEvent.setup()
+      const props = getProps({
+        isRange: true,
+        default: defaultValue,
+        min: "2019-01-01",
+      })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      spy.mockClear()
+
+      const region = screen.getByTestId("stDateInput")
+      const start = getRangeDateSegments(region, "start")
+      const end = getRangeDateSegments(region, "end")
+
+      await user.click(end.year)
+      await user.paste("2024/03/06 – 2024/03/08")
+
+      await waitFor(() => {
+        expect(spy).toHaveBeenCalledWith(
+          props.element.id,
+          ["2024-03-06", "2024-03-08"],
+          expect.objectContaining({ fromUser: true })
+        )
+      })
+      expect(start.day).toHaveTextContent("06")
+      expect(end.year).toHaveTextContent("2024")
+      expect(end.day).toHaveTextContent("08")
+    }
+  )
+
+  it("pasting a single full date into the end field only changes the end date", async () => {
     const user = userEvent.setup()
     const props = getProps({
       isRange: true,
       default: ["2019-07-06", "2019-07-08"],
     })
-    vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
     render(<DateInput {...props} />)
-    vi.mocked(props.widgetMgr.setStringArrayValue).mockClear()
+    spy.mockClear()
 
     const region = screen.getByTestId("stDateInput")
-    const end = getRangeDateSegments(region, "end")
+    await user.click(getRangeDateSegments(region, "end").year)
+    await user.paste("2019/07/20")
 
-    await user.click(end.year)
-    await user.paste("2024/03/06 – 2024/03/08")
-
-    expect(props.widgetMgr.setStringArrayValue).not.toHaveBeenCalled()
-    expect(end.year).toHaveTextContent("2019")
-    expect(end.month).toHaveTextContent("07")
-    expect(end.day).toHaveTextContent("08")
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        ["2019-07-06", "2019-07-20"],
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+    expect(getRangeDateSegments(region, "start").day).toHaveTextContent("06")
   })
 
   it("pasting an out-of-range range does not commit", async () => {
@@ -3998,6 +4036,141 @@ describe("DateInput range-mode paste handling", () => {
     await user.click(document.body)
     expect(spy).not.toHaveBeenCalled()
     expect(props.widgetMgr.getStringArrayValue(props.element)).toEqual([])
+  })
+})
+
+describe("DateInput copy handling", () => {
+  it("copies a single date in the widget format", () => {
+    const props = getProps({
+      default: ["2026-11-01"],
+      min: "2026-01-01",
+      format: "DD.MM.YYYY",
+    })
+    render(<DateInput {...props} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    const copied = fireCopyEvent(day)
+
+    expect(copied.text).toBe("01.11.2026")
+    expect(copied.defaultPrevented).toBe(true)
+  })
+
+  it("copies a range as start – end in the widget format", () => {
+    const props = getProps({
+      isRange: true,
+      default: ["2026-11-01", "2026-11-30"],
+      min: "2026-01-01",
+      format: "DD.MM.YYYY",
+    })
+    render(<DateInput {...props} />)
+
+    const region = screen.getByTestId("stDateInput")
+    expect(fireCopyEvent(getRangeDateSegments(region, "start").day).text).toBe(
+      "01.11.2026 – 30.11.2026"
+    )
+    expect(fireCopyEvent(getRangeDateSegments(region, "end").day).text).toBe(
+      "01.11.2026 – 30.11.2026"
+    )
+  })
+
+  it("copies only the start date of a range without an end date", () => {
+    const props = getProps({ isRange: true, default: ["2019-07-06"] })
+    render(<DateInput {...props} />)
+
+    const copied = fireCopyEvent(
+      getRangeDateSegments(screen.getByTestId("stDateInput"), "start").day
+    )
+
+    expect(copied.text).toBe("2019/07/06")
+  })
+
+  it("leaves the default copy alone when a single date is partially cleared", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2026-11-01"], min: "2026-01-01" })
+    render(<DateInput {...props} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await clearSegment(user, day)
+    const copied = fireCopyEvent(day)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it.each(["start", "end"] as const)(
+    "leaves the default copy alone when the range %s date is partially cleared",
+    async which => {
+      const user = userEvent.setup()
+      const props = getProps({
+        isRange: true,
+        default: ["2026-11-01", "2026-11-30"],
+        min: "2026-01-01",
+      })
+      render(<DateInput {...props} />)
+
+      const region = screen.getByTestId("stDateInput")
+      const { day } = getRangeDateSegments(region, which)
+      await clearSegment(user, day)
+      const copied = fireCopyEvent(day)
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    }
+  )
+
+  it.each([
+    { label: "single", isRange: false },
+    { label: "range", isRange: true },
+  ])(
+    "leaves the default copy alone when the $label field is empty",
+    ({ isRange }) => {
+      const props = getProps({ isRange, default: [], min: "2019-01-01" })
+      render(<DateInput {...props} />)
+
+      const region = screen.getByTestId("stDateInput")
+      const day = isRange
+        ? getRangeDateSegments(region, "start").day
+        : getSingleDateSegments(region).day
+      const copied = fireCopyEvent(day)
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    }
+  )
+})
+
+describe("DateInput focus from field wrapper", () => {
+  it("focuses a range segment when the separator is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ isRange: true })} />)
+    const region = screen.getByTestId("stDateInput")
+    expect(document.body).toHaveFocus()
+
+    await user.click(within(region).getByText("–"))
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    expect(region).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it("focuses a segment when the single field wrapper is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps()} />)
+    const region = screen.getByTestId("stDateInput")
+    expect(document.body).toHaveFocus()
+
+    await user.click(within(region).getByTestId("stDateInputField"))
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+  })
+
+  it("does not focus a segment when the disabled field is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ isRange: true }, { disabled: true })} />)
+    const region = screen.getByTestId("stDateInput")
+
+    await user.click(within(region).getByText("–"))
+
+    expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
   })
 })
 
@@ -4953,14 +5126,6 @@ describe("DateInput year picker with a constrained range", () => {
       expectedYear: "2025",
       expectedOptions: ["2024", "2025"],
     },
-    {
-      name: "range within a single year",
-      min: "2024-08-03",
-      max: "2024-11-03",
-      value: "2024-09-01",
-      expectedYear: "2024",
-      expectedOptions: ["2024"],
-    },
   ])(
     "lists every in-range year and shows the focused one — $name",
     async ({ min, max, value, expectedYear, expectedOptions }) => {
@@ -4982,6 +5147,147 @@ describe("DateInput year picker with a constrained range", () => {
       )
     }
   )
+
+  it("collapses the year picker to a static label when only one year is in range", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2024-11-03",
+          default: ["2024-09-01"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "year" })
+    ).not.toBeInTheDocument()
+    const yearLabel = within(calendar).getByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+    expect(yearLabel).toHaveTextContent("2024")
+    expect(screen.getByRole("grid")).toHaveAccessibleName(/2024/)
+
+    // Months still span Aug–Nov, so the month picker stays a dropdown.
+    const monthTrigger = within(calendar).getByRole("button", {
+      name: "month",
+    })
+    await user.click(monthTrigger)
+    expect(
+      await screen.findByTestId("stDateInputHeaderPickerPopover")
+    ).toBeVisible()
+  })
+
+  it("collapses the month picker while the year dropdown stays openable", async () => {
+    const user = userEvent.setup()
+    // Dec 2024–Jan 2025: December is the only reachable month in 2024, but
+    // both years remain selectable.
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-12-15",
+          max: "2025-01-10",
+          default: ["2024-12-20"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "month" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(calendar).getByTestId("stDateInputHeaderPickerStatic")
+    ).toHaveTextContent(/December/)
+
+    const yearTrigger = within(calendar).getByRole("button", { name: "year" })
+    await user.click(yearTrigger)
+    const years = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    )
+    expect(years).toEqual(["2024", "2025"])
+  })
+
+  it("collapses month and year pickers when min and max fall in the same month", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          min: "2024-03-01",
+          max: "2024-03-31",
+          default: ["2024-03-15"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).queryByRole("button", { name: "month" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(calendar).queryByRole("button", { name: "year" })
+    ).not.toBeInTheDocument()
+
+    const staticLabels = within(calendar).getAllByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+    expect(staticLabels).toHaveLength(2)
+    expect(staticLabels[0]).toHaveTextContent(/March/)
+    expect(staticLabels[1]).toHaveTextContent("2024")
+    expect(screen.getByRole("grid")).toHaveAccessibleName(/March.*2024/)
+  })
+
+  it("keeps the month picker openable when several months are in range and others are disabled", async () => {
+    const user = userEvent.setup()
+    // Feb 1–Mar 15 2025 is one year, so the year is static text. January is
+    // disabled; February and March stay selectable, so the month picker stays open.
+    render(
+      <DateInput
+        {...getProps({
+          min: "2025-02-01",
+          max: "2025-03-15",
+          default: ["2025-02-10"],
+        })}
+      />
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    const { year } = getSingleDateSegments(region)
+    await user.click(year)
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(
+      within(calendar).getByTestId("stDateInputHeaderPickerStatic")
+    ).toHaveTextContent("2025")
+
+    const monthTrigger = within(calendar).getByRole("button", {
+      name: "month",
+    })
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(2)
+    expect(
+      monthOptions.find(option => option.textContent?.includes("January"))
+    ).toHaveAttribute("aria-disabled", "true")
+  })
 
   // Range mode reads RangeCalendarStateContext instead of CalendarStateContext,
   // so it needs its own coverage even though the header component is shared.
@@ -5013,76 +5319,116 @@ describe("DateInput year picker with a constrained range", () => {
     expect(years).toEqual(["2024", "2025"])
   })
 
-  // The visitor's locale chooses the calendar system, so `focusedDate` may be
-  // Buddhist or Persian while the min/max props stay Gregorian. Reading years
-  // off both without converting left the trigger blank. See #16686.
-  it.each([
-    // Buddhist months align with Gregorian ones, so only January and February
-    // 2568 (= 2025) hold a selectable day, exactly as in the Gregorian case.
-    { locale: "th", enabledMonths: 2 },
-    // Persian months straddle Gregorian ones: the bounds fall inside Solar
-    // Hijri 1403, spanning its months 5-11. A different count from `th` is what
-    // proves the month bounds are evaluated in the visitor's calendar.
-    { locale: "fa-IR", enabledMonths: 7 },
-  ])(
-    "shows the focused year and reachable months in a non-Gregorian calendar — $locale",
-    async ({ locale, enabledMonths }) => {
-      const user = userEvent.setup()
-      renderWithContexts(
-        <DateInput
-          {...getProps({
-            min: "2024-08-03",
-            max: "2025-02-03",
-            default: ["2025-02-01"],
-          })}
-        />,
-        { libConfigContext: { locale } }
-      )
+  // The app viewer's locale chooses the calendar, while min/max stay Gregorian.
+  // See #16686.
+  //
+  // Buddhist months align with Gregorian ones, so only January and February
+  // 2568 (= 2025) hold a selectable day, exactly as in the Gregorian case.
+  // Aug 2024–Feb 2025 spans two Buddhist years, so the year picker stays open.
+  it("shows the focused year and reachable months in a Buddhist calendar", async () => {
+    const user = userEvent.setup()
+    renderWithContexts(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2025-02-03",
+          default: ["2025-02-01"],
+        })}
+      />,
+      { libConfigContext: { locale: "th" } }
+    )
 
-      const region = screen.getByTestId("stDateInput")
-      // Segment and picker aria-labels are localized, so locate positionally:
-      // month is the first picker trigger, year the second.
-      await user.click(within(region).getAllByRole("spinbutton")[0])
-      const calendar = await screen.findByTestId("stDateInputCalendar")
-      const [monthTrigger, yearTrigger] = within(calendar)
-        .getAllByRole("button")
-        .filter(button => button.getAttribute("aria-haspopup") === "listbox")
+    const region = screen.getByTestId("stDateInput")
+    // Segment and picker aria-labels are localized, so locate positionally:
+    // month is the first picker trigger, year the second.
+    await user.click(within(region).getAllByRole("spinbutton")[0])
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    const [monthTrigger, yearTrigger] = within(calendar)
+      .getAllByRole("button")
+      .filter(button => button.getAttribute("aria-haspopup") === "listbox")
 
-      // Localized year strings vary with browser locale data, so compare the
-      // numeric year in the trigger against the grid's accessible name — React
-      // Aria formats that from `focusedDate` independently of this hook, so it
-      // witnesses the year actually on screen.
-      const triggerText = yearTrigger.textContent
-      const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
-      expect(triggerYear).toBeTruthy()
-      expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
-        new RegExp(String(triggerYear))
-      )
+    // Localized year strings vary with browser locale data, so compare the
+    // numeric year in the trigger against the grid's accessible name — React
+    // Aria formats that from `focusedDate` independently of this hook, so it
+    // witnesses the year actually on screen.
+    const triggerText = yearTrigger.textContent
+    const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
+    expect(triggerYear).toBeTruthy()
+    expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
+      new RegExp(String(triggerYear))
+    )
 
-      // Month availability is compared on absolute days rather than converted
-      // year numbers, so it needs its own non-Gregorian coverage: a month-off
-      // result would otherwise be silent. Counts rather than localized month
-      // names, which shift with locale data.
-      await user.click(monthTrigger)
-      const monthOptions = await screen.findAllByRole("option")
-      const reachable = monthOptions.filter(
-        option => option.getAttribute("aria-disabled") !== "true"
-      )
-      expect(monthOptions).toHaveLength(12)
-      expect(reachable).toHaveLength(enabledMonths)
-      // The month on screen must be one the user can still choose.
-      expect(reachable.map(option => option.textContent)).toContain(
-        monthTrigger.textContent
-      )
-      await user.keyboard("{Escape}")
+    // Month availability is compared on absolute days rather than converted
+    // year numbers, so it needs its own non-Gregorian coverage: a month-off
+    // result would otherwise be silent. Counts rather than localized month
+    // names, which shift with locale data.
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(2)
+    // The month on screen must be one the user can still choose.
+    expect(reachable.map(option => option.textContent)).toContain(
+      monthTrigger.textContent
+    )
+    await user.keyboard("{Escape}")
 
-      await user.click(yearTrigger)
-      const options = (await screen.findAllByRole("option")).map(
-        option => option.textContent
-      )
-      expect(options).toContain(triggerText)
-    }
-  )
+    await user.click(yearTrigger)
+    const options = (await screen.findAllByRole("option")).map(
+      option => option.textContent
+    )
+    expect(options).toContain(triggerText)
+  })
+
+  // Persian months straddle Gregorian ones. These bounds fall in Solar Hijri
+  // 1403 and span months 5–11. That count differs from the Buddhist test,
+  // which shows the month bounds use the locale's calendar. One Persian year
+  // means the year picker is static text.
+  it("shows reachable months and a collapsed year in a Persian calendar", async () => {
+    const user = userEvent.setup()
+    renderWithContexts(
+      <DateInput
+        {...getProps({
+          min: "2024-08-03",
+          max: "2025-02-03",
+          default: ["2025-02-01"],
+        })}
+      />,
+      { libConfigContext: { locale: "fa-IR" } }
+    )
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(within(region).getAllByRole("spinbutton")[0])
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    const listboxTriggers = within(calendar)
+      .getAllByRole("button")
+      .filter(button => button.getAttribute("aria-haspopup") === "listbox")
+    const monthTrigger = listboxTriggers[0]
+    const yearLabel = within(calendar).getByTestId(
+      "stDateInputHeaderPickerStatic"
+    )
+
+    const triggerText = yearLabel.textContent
+    const triggerYear = triggerText?.match(/\p{Nd}+/gu)?.at(-1)
+    expect(triggerYear).toBeTruthy()
+    expect(within(calendar).getByRole("grid")).toHaveAccessibleName(
+      new RegExp(String(triggerYear))
+    )
+    expect(listboxTriggers).toHaveLength(1)
+
+    await user.click(monthTrigger)
+    const monthOptions = await screen.findAllByRole("option")
+    const reachable = monthOptions.filter(
+      option => option.getAttribute("aria-disabled") !== "true"
+    )
+    expect(monthOptions).toHaveLength(12)
+    expect(reachable).toHaveLength(7)
+    expect(reachable.map(option => option.textContent)).toContain(
+      monthTrigger.textContent
+    )
+  })
 
   it("caps a wide range at the visible-year window around the focused year", async () => {
     const user = userEvent.setup()
@@ -7243,6 +7589,390 @@ describe("DateInput no-op interactions", () => {
     sendRerunBackMsg.mockClear()
     return { sendRerunBackMsg, setStringArrayValueSpy, props }
   }
+
+  it("does not commit an unavailable calendar date", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    const sat = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    expect(sat).toHaveAttribute("aria-disabled", "true")
+    expect(sat).toHaveAttribute("data-unavailable", "true")
+    await user.click(sat)
+    await flushScheduledRerun()
+
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+    await user.click(await screen.findByLabelText(/Monday, March 11, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalled()
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+
+  it("does not strike through out-of-range unavailable cells", async () => {
+    // ALLOW mode marks every out-of-range day unavailable; those cells also
+    // get data-disabled. Strike-through must not override the faded style.
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({
+          default: ["2024-03-15"],
+          min: "2024-03-01",
+          max: "2024-03-31",
+          availabilityMode: DateInputProto.AvailabilityMode.ALLOW,
+          filterWeekdays: [1],
+        })}
+      />
+    )
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    const inRangeUnavailable = await screen.findByLabelText(
+      /Saturday, March 9, 2024/
+    )
+    expect(inRangeUnavailable).toHaveAttribute("data-unavailable", "true")
+    expect(inRangeUnavailable).not.toHaveAttribute("data-disabled")
+    expect(getComputedStyle(inRangeUnavailable).textDecoration).toMatch(
+      /line-through/
+    )
+
+    const outOfRange = await screen.findByLabelText(
+      /Thursday, February 29, 2024/
+    )
+    expect(outOfRange).toHaveAttribute("data-disabled", "true")
+    expect(outOfRange).toHaveAttribute("data-unavailable", "true")
+    expect(getComputedStyle(outOfRange).textDecoration).not.toMatch(
+      /line-through/
+    )
+  })
+
+  it("keeps strike-through and skips underline when today is unavailable", async () => {
+    vi.setSystemTime(new Date(2024, 2, 9)) // Saturday, March 9, 2024
+    try {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+            filterWeekdays: [6, 7],
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      const todayUnavailable = await screen.findByLabelText(
+        /Saturday, March 9, 2024/
+      )
+      expect(todayUnavailable).toHaveAttribute("data-today")
+      expect(todayUnavailable).toHaveAttribute("data-unavailable", "true")
+      const decoration = getComputedStyle(todayUnavailable).textDecoration
+      expect(decoration).toMatch(/line-through/)
+      expect(decoration).not.toMatch(/underline/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      name: "NONE",
+      elementProps: {},
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
+      name: "empty BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close.",
+    },
+    {
+      name: "BLOCK",
+      elementProps: {
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      },
+      description:
+        "Use arrow keys to navigate dates. Enter to select. Escape to close. Some dates are unavailable and cannot be selected.",
+    },
+  ])(
+    "active calendar accessible description for $name availability",
+    async ({ elementProps, description }) => {
+      const user = userEvent.setup()
+      render(
+        <DateInput
+          {...getProps({
+            default: ["2024-03-08"],
+            min: "2024-01-01",
+            ...elementProps,
+          })}
+        />
+      )
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getSingleDateSegments(region).year)
+      await screen.findByTestId("stDateInputCalendar")
+      await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+      await waitFor(() => {
+        expect(screen.getByTestId("stDateInputCalendar")).toHaveAttribute(
+          "role",
+          "dialog"
+        )
+      })
+      expect(
+        screen.getByTestId("stDateInputCalendar")
+      ).toHaveAccessibleDescription(description)
+    }
+  )
+
+  it("does not commit a typed unavailable date and shows an error", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      format: "YYYY/MM/DD",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    const { year, month, day } = getSingleDateSegments(region)
+    await typeIntoSegment(user, year, "2024")
+    await typeIntoSegment(user, month, "03")
+    await typeIntoSegment(user, day, "09")
+
+    const errorIcon = await screen.findByTestId("stTooltipErrorHoverTarget")
+    expect(errorIcon).toBeVisible()
+    act(() => setInteractionModality("pointer"))
+    await user.hover(errorIcon)
+    expect(
+      await screen.findByTestId("stTooltipErrorContent")
+    ).toHaveTextContent(
+      "Error: Date is unavailable. Choose an available date."
+    )
+
+    await user.keyboard("{Escape}")
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("does not commit a pasted unavailable date", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      default: ["2024-03-08"],
+      min: "2024-01-01",
+      format: "YYYY/MM/DD",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getSingleDateSegments(region).year)
+    await user.paste("2024/03/09")
+    await flushScheduledRerun()
+
+    expect(
+      await screen.findByTestId("stTooltipErrorHoverTarget")
+    ).toBeVisible()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("allows a non-contiguous range across unavailable weekends", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      isRange: true,
+      default: ["2024-03-08", "2024-03-11"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getRangeDateSegments(region, "start").year)
+
+    const saturday = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    expect(saturday).toHaveAttribute("data-unavailable", "true")
+    expect(saturday).toHaveAttribute("aria-disabled", "true")
+
+    await user.click(await screen.findByLabelText(/Friday, March 8, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      ["2024-03-08"],
+      expect.objectContaining({ fromUser: true })
+    )
+    setStringArrayValueSpy.mockClear()
+    sendRerunBackMsg.mockClear()
+
+    await user.click(await screen.findByLabelText(/Monday, March 11, 2024/))
+    await flushScheduledRerun()
+    expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      ["2024-03-08", "2024-03-11"],
+      expect.objectContaining({ fromUser: true })
+    )
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+
+  it("does not commit an unavailable range endpoint from the calendar", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringArrayValueSpy } = renderWithRerunSpy({
+      isRange: true,
+      default: ["2024-03-08", "2024-03-11"],
+      min: "2024-01-01",
+      availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+      filterWeekdays: [6, 7],
+    })
+
+    const region = screen.getByTestId("stDateInput")
+    await user.click(getRangeDateSegments(region, "start").year)
+    const saturday = await screen.findByLabelText(/Saturday, March 9, 2024/)
+    await user.click(saturday)
+    await flushScheduledRerun()
+
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
+  it.each([
+    ["whole-range", "2024/03/09 – 2024/03/11"],
+    ["single-date", "2024/03/09"],
+  ])(
+    "blocks required form submit after pasting an unavailable %s endpoint",
+    async (_label, pasteText) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+      widgetMgr.setFormSubmitBehaviors("form", true)
+      const props = getProps(
+        {
+          isRange: true,
+          formId: "form",
+          required: true,
+          default: ["2024-03-08", "2024-03-11"],
+          min: "2024-01-01",
+          format: "YYYY/MM/DD",
+          availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+          filterWeekdays: [6, 7],
+        },
+        { widgetMgr }
+      )
+      const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getRangeDateSegments(region, "start").year)
+      await user.paste(pasteText)
+
+      expect(
+        await screen.findByTestId("stTooltipErrorHoverTarget")
+      ).toBeVisible()
+
+      act(() => {
+        widgetMgr.submitForm("form", undefined)
+      })
+
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+      expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+        props.element.id,
+        expect.arrayContaining(["2024-03-09"]),
+        expect.anything()
+      )
+    }
+  )
+
+  it("blocks required form submit after pasting an unavailable day segment", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const props = getProps(
+      {
+        isRange: true,
+        formId: "form",
+        required: true,
+        default: ["2024-03-08", "2024-03-11"],
+        min: "2024-01-01",
+        format: "YYYY/MM/DD",
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      },
+      { widgetMgr }
+    )
+    const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    setStringArrayValueSpy.mockClear()
+
+    const region = screen.getByTestId("stDateInput")
+    const { day } = getRangeDateSegments(region, "start")
+    await user.click(day)
+    await user.paste("09")
+
+    expect(
+      await screen.findByTestId("stTooltipErrorHoverTarget")
+    ).toBeVisible()
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+      props.element.id,
+      expect.arrayContaining(["2024-03-09"]),
+      expect.anything()
+    )
+  })
+
+  it("snaps the Past Week preset to Monday through Friday when today is a Saturday and weekends are unavailable", async () => {
+    const user = userEvent.setup()
+    // On Saturday 2024-03-16, Past Week spans Saturday to Saturday and snaps
+    // to Monday through Friday.
+    vi.setSystemTime(new Date(2024, 2, 16))
+    try {
+      const { setStringArrayValueSpy, props } = renderWithRerunSpy({
+        isRange: true,
+        default: ["2024-03-08", "2024-03-15"],
+        min: "2020-01-01",
+        max: "2024-12-31",
+        availabilityMode: DateInputProto.AvailabilityMode.BLOCK,
+        filterWeekdays: [6, 7],
+      })
+
+      const region = screen.getByTestId("stDateInput")
+      await user.click(getRangeDateSegments(region, "start").year)
+      const quickSelect = await screen.findByRole("button", {
+        name: /quick select/i,
+      })
+      await user.click(quickSelect)
+      await user.click(
+        await screen.findByRole("option", { name: "Past Week" })
+      )
+      await flushScheduledRerun()
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        props.element.id,
+        ["2024-03-11", "2024-03-15"],
+        expect.objectContaining({ fromUser: true })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it("does not commit or rerun when re-picking the selected calendar date", async () => {
     const user = userEvent.setup()

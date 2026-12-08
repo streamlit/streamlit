@@ -32,7 +32,7 @@ import {
 import { CalendarToday, ErrorOutline } from "@emotion-icons/material-outlined"
 import { Cancel } from "@emotion-icons/material-rounded"
 import { FloatingPortal } from "@floating-ui/react"
-import type { CalendarDate } from "@internationalized/date"
+import type { CalendarDate, DateValue } from "@internationalized/date"
 import {
   CalendarGridBody,
   CalendarGridHeader,
@@ -61,12 +61,15 @@ import {
   applyPartialSegmentToDate,
   calendarDateToIso,
   datesEqual,
+  focusNearestSegmentOnMouseDown,
+  formatDateFieldCopy,
   getSafeLocale,
   isSegmentCleared,
   isValidSegmentValue,
   parseDateFieldPaste,
   readCalendarDateFromField,
   SEGMENT_SELECTOR,
+  setCopyEventText,
 } from "./dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
@@ -136,6 +139,8 @@ interface SingleDateInputProps {
    * reset its local displayValue to the parent's value prop (which may not
    * have changed if segment edits were never committed). */
   formResetKey: number
+  /** When set, dates matching the predicate cannot be selected. */
+  isDateUnavailable?: (date: DateValue) => boolean
 }
 
 /** True when close/blur should notify the parent, including a full clear
@@ -205,6 +210,7 @@ function SingleDateInput({
   onClose,
   formCommit,
   formResetKey,
+  isDateUnavailable,
 }: SingleDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -629,6 +635,14 @@ function SingleDateInput({
     [disabled, format, onChange, displayValue, minDate]
   )
 
+  // Copies the displayed date in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(e, formatDateFieldCopy([displayValue], format))
+    },
+    [displayValue, format]
+  )
+
   // Passive preview stays open on Tab to the calendar button; closes on leave.
   // Alt+ArrowDown opens the active calendar.
   const handleFieldKeyDown = useCallback(
@@ -789,6 +803,8 @@ function SingleDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDown={handleFieldKeyDown}
       >
@@ -811,6 +827,7 @@ function SingleDateInput({
                 onChange={handleFieldChange}
                 minValue={minDate}
                 maxValue={maxDate}
+                isDateUnavailable={isDateUnavailable}
                 shouldForceLeadingZeros
                 isDisabled={disabled}
               >
@@ -884,6 +901,9 @@ function SingleDateInput({
               <StyledVisuallyHidden id={popoverDescId}>
                 Use arrow keys to navigate dates. Enter to select. Escape to
                 close.
+                {isDateUnavailable
+                  ? " Some dates are unavailable and cannot be selected."
+                  : null}
               </StyledVisuallyHidden>
             )}
             {/* Calendar locale is the visitor's locale (not the field's
@@ -895,6 +915,7 @@ function SingleDateInput({
                 onChange={handleCalendarChange}
                 minValue={minDate}
                 maxValue={maxDate}
+                isDateUnavailable={isDateUnavailable}
                 focusedValue={focusedValue}
                 onFocusChange={onFocusChange}
               >

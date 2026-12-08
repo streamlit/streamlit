@@ -14,15 +14,19 @@
  * limitations under the License.
  */
 
+import type { ClipboardEvent, MouseEvent } from "react"
+
 import {
   CalendarDate,
+  type DateValue,
   getLocalTimeZone,
   parseDate,
+  toCalendarDate,
   today,
 } from "@internationalized/date"
 import type { DateSegment as IDateSegment } from "react-stately"
 
-import type { DateInput as DateInputProto } from "@streamlit/protobuf"
+import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
 /**
  * Date utilities using `@internationalized/date`. Wire format is always
@@ -220,16 +224,191 @@ export function getQuickSelectPresets(): QuickSelectPreset[] {
   ].map(({ id, label, start }) => ({ id, label, start, end }))
 }
 
-export type DateValidationErrorType = "beforeMin" | "afterMax" | null
+function isOutsideMinMax(
+  date: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined
+): boolean {
+  return (
+    date.compare(minDate) < 0 ||
+    (maxDate !== undefined && date.compare(maxDate) > 0)
+  )
+}
+
+/** Nearest selectable date at or after `from`, within min/max. */
+export function findAvailableOnOrAfter(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  // Cap the walk so an empty allowlist cannot loop forever.
+  const limit = maxDate ?? from.add({ years: 200 })
+  while (candidate.compare(limit) <= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const next = candidate.add({ days: 1 })
+    if (next.compare(candidate) <= 0) {
+      return null
+    }
+    candidate = next
+  }
+  return null
+}
+
+/** Nearest selectable date at or before `from`, within min/max. */
+export function findAvailableOnOrBefore(
+  from: CalendarDate,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): CalendarDate | null {
+  let candidate = from
+  while (candidate.compare(minDate) >= 0) {
+    if (
+      !isOutsideMinMax(candidate, minDate, maxDate) &&
+      isDateUnavailable?.(candidate) !== true
+    ) {
+      return candidate
+    }
+    const prev = candidate.subtract({ days: 1 })
+    if (prev.compare(candidate) >= 0) {
+      return null
+    }
+    candidate = prev
+  }
+  return null
+}
+
+/**
+ * Clamp a quick-select preset to min/max and snap endpoints around
+ * unavailable days. Returns null when the preset cannot yield a valid range.
+ * Keeps the original label/id so the UI still reads "Past Week" after a snap.
+ */
+export function snapQuickSelectPreset(
+  preset: QuickSelectPreset,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset | null {
+  const start = preset.start.compare(minDate) < 0 ? minDate : preset.start
+  const end =
+    maxDate !== undefined && preset.end.compare(maxDate) > 0
+      ? maxDate
+      : preset.end
+
+  if (maxDate !== undefined && start.compare(maxDate) > 0) {
+    return null
+  }
+  if (end.compare(minDate) < 0) {
+    return null
+  }
+  if (start.compare(end) > 0) {
+    return null
+  }
+
+  // Search only inside the preset window. The start search stops at `end` and
+  // the end search stops at the snapped start, so any found start has an end.
+  const snappedStart = findAvailableOnOrAfter(
+    start,
+    minDate,
+    end,
+    isDateUnavailable
+  )
+  if (!snappedStart) {
+    return null
+  }
+  const snappedEnd = findAvailableOnOrBefore(
+    end,
+    snappedStart,
+    maxDate,
+    isDateUnavailable
+  )
+  if (!snappedEnd) {
+    return null
+  }
+
+  return { ...preset, start: snappedStart, end: snappedEnd }
+}
+
+/** Clamps and snaps every preset to selectable dates, dropping presets that have no selectable range. */
+export function filterQuickSelectPresets(
+  presets: QuickSelectPreset[],
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset[] {
+  return presets
+    .map(preset =>
+      snapQuickSelectPreset(preset, minDate, maxDate, isDateUnavailable)
+    )
+    .filter((preset): preset is QuickSelectPreset => preset !== null)
+}
+
+export type DateValidationErrorType =
+  | "beforeMin"
+  | "afterMax"
+  | "unavailable"
+  | null
+
+/** ISO-8601 weekday (Monday=1 … Sunday=7), independent of locale week start. */
+export function getIsoWeekday(date: CalendarDate): number {
+  const jsDay = date.toDate("UTC").getUTCDay()
+  return jsDay === 0 ? 7 : jsDay
+}
+
+/**
+ * Build a shared availability predicate from the DateInput proto.
+ * Returns null when availability is not configured (NONE).
+ */
+export function createIsDateUnavailable(
+  element: DateInputProto
+): ((date: DateValue) => boolean) | null {
+  const mode = element.availabilityMode
+  if (mode === DateInputProto.AvailabilityMode.NONE) {
+    return null
+  }
+
+  const exactDates = new Set(element.filterDates)
+  const weekdays = new Set(element.filterWeekdays)
+
+  // Empty disabled_dates disables nothing: skip the predicate so the calendar
+  // does not announce unavailable dates when every day remains selectable.
+  if (
+    mode === DateInputProto.AvailabilityMode.BLOCK &&
+    exactDates.size === 0 &&
+    weekdays.size === 0
+  ) {
+    return null
+  }
+
+  // React Aria types the prop as `(DateValue) => boolean`; convert so we can
+  // reuse CalendarDate helpers for ISO and weekday checks.
+  return (date: DateValue): boolean => {
+    const calendarDate = toCalendarDate(date)
+    const iso = calendarDateToIso(calendarDate)
+    const matches =
+      exactDates.has(iso) || weekdays.has(getIsoWeekday(calendarDate))
+    return mode === DateInputProto.AvailabilityMode.ALLOW ? !matches : matches
+  }
+}
 
 export function validateDate(
   date: CalendarDate | null,
   minDate: CalendarDate,
-  maxDate: CalendarDate | undefined
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
 ): DateValidationErrorType {
   if (!date) return null
+  // Bounds take precedence over availability when both apply.
   if (maxDate && date.compare(maxDate) > 0) return "afterMax"
   if (date.compare(minDate) < 0) return "beforeMin"
+  if (isDateUnavailable?.(date) === true) return "unavailable"
   return null
 }
 
@@ -252,8 +431,103 @@ export function formatCalendarDate(
 }
 
 /**
- * Builds the out-of-range tooltip. In range mode, the message identifies the
- * violated bound rather than the edited field because either endpoint can
+ * Formats a date field's clipboard text: each non-empty date in `format`,
+ * joined by ` – `. `parseDateFieldPaste` accepts the result. Returns null
+ * when every date is empty.
+ */
+export function formatDateFieldCopy(
+  dates: readonly (CalendarDate | null)[],
+  format: string
+): string | null {
+  const formatted = dates.flatMap(date =>
+    date ? [formatCalendarDate(date, format)] : []
+  )
+  return formatted.length > 0 ? formatted.join(" \u2013 ") : null
+}
+
+/** True when some but not all of a field's segments are empty placeholders.
+ * Matches segments by `data-type`, not role: iOS renders them as `textbox`. */
+export function isFieldPartiallyTyped(field: Element): boolean {
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
+  const placeholders = field.querySelectorAll(
+    `${SEGMENT_SELECTOR}[data-placeholder="true"]`
+  )
+  return placeholders.length > 0 && placeholders.length < segs.length
+}
+
+/** True when any date field in `container` is partially typed. A range has one
+ * `[data-range-field]` per date; otherwise the container is the one field. */
+export function hasPartiallyTypedField(
+  container: HTMLElement | null
+): boolean {
+  if (!container) return false
+  const rangeFields = container.querySelectorAll("[data-range-field]")
+  const fields = rangeFields.length > 0 ? Array.from(rangeFields) : [container]
+  return fields.some(isFieldPartiallyTyped)
+}
+
+/**
+ * Writes `text` to the clipboard in place of the default copy, which finds
+ * nothing because date segments are separate editable elements. Keeps the
+ * default copy when:
+ * - `text` is null (empty field)
+ * - a date is partially typed (display state may still hold deleted digits)
+ * - the copy comes from outside the field's DOM, such as the error tooltip
+ *   portal, whose events still bubble to the field
+ */
+export function setCopyEventText(
+  e: ClipboardEvent<HTMLElement>,
+  text: string | null
+): void {
+  if (
+    text === null ||
+    !e.currentTarget.contains(e.target as Node) ||
+    hasPartiallyTypedField(e.currentTarget)
+  ) {
+    return
+  }
+  e.preventDefault()
+  e.clipboardData.setData("text/plain", text)
+}
+
+/**
+ * Focuses the segment nearest to a press on non-interactive field chrome
+ * (range separator, padding, trailing area), so copy and paste have a
+ * target. Presses on segments, buttons, and disabled fields are left alone,
+ * as are non-primary buttons, so the context menu still opens.
+ */
+export function focusNearestSegmentOnMouseDown(
+  e: MouseEvent<HTMLElement>
+): void {
+  if (e.button !== 0) return
+  const field = e.currentTarget
+  const target = e.target as HTMLElement
+  if (field.hasAttribute("data-disabled") || !field.contains(target)) return
+  if (target.closest(`${SEGMENT_SELECTOR}, button`)) return
+
+  let nearest: HTMLElement | null = null
+  let nearestDistance = Infinity
+  for (const segment of field.querySelectorAll<HTMLElement>(
+    SEGMENT_SELECTOR
+  )) {
+    // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- One layout read per segment, only while handling a press on field chrome
+    const { left, right } = segment.getBoundingClientRect()
+    const distance = Math.max(left - e.clientX, e.clientX - right, 0)
+    if (distance < nearestDistance) {
+      nearest = segment
+      nearestDistance = distance
+    }
+  }
+  if (!nearest) return
+
+  // Keep the browser from moving focus to the body after this press.
+  e.preventDefault()
+  nearest.focus()
+}
+
+/**
+ * Builds the date-validation tooltip. In range mode, a bounds error identifies
+ * the violated bound rather than the edited field because either endpoint can
  * violate either bound.
  */
 export function createDateErrorMessage(
@@ -263,6 +537,10 @@ export function createDateErrorMessage(
   maxDateString: string
 ): string | null {
   if (!errorType) return null
+
+  if (errorType === "unavailable") {
+    return "**Error**: Date is unavailable. Choose an available date."
+  }
 
   if (errorType === "afterMax") {
     return `**Error**: Date set outside allowed range. Please select a date on or before ${maxDateString}.`
