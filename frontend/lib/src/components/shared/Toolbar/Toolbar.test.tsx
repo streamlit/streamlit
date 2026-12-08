@@ -674,6 +674,23 @@ describe("Toolbar beside an element", () => {
     expect(
       document.activeElement?.closest('[data-testid="stElementToolbar"]')
     ).toBeNull()
+
+    // Tab from the parked sentinel must re-enter the bar (inverse of park).
+    act(() => {
+      beforeStop.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(
+        document.activeElement?.closest('[data-testid="stElementToolbar"]')
+      ).not.toBeNull()
+    })
     await flushFloatingUi()
   })
 

@@ -572,6 +572,19 @@ function BesideToolbarPortal({
     activateToolbarFromSentinel("first")
   }
 
+  // When focus is already parked on the before-stop (Shift+Tab with no earlier
+  // control), onFocus will not run again. Forward Tab must re-enter the bar so
+  // it is the inverse of that park instead of jumping to the after-stop.
+  const handleBeforeTabStopKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>
+  ): void => {
+    if (event.key !== "Tab" || event.shiftKey) {
+      return
+    }
+    event.preventDefault()
+    activateToolbarFromSentinel("first")
+  }
+
   const handleAfterTabStopFocus = (
     event: ReactFocusEvent<HTMLButtonElement>
   ): void => {
@@ -662,6 +675,7 @@ function BesideToolbarPortal({
             data-st-toolbar-tabstop="before"
             data-st-toolbar-id={toolbarId}
             onFocus={handleBeforeTabStopFocus}
+            onKeyDown={handleBeforeTabStopKeyDown}
             style={VISUALLY_HIDDEN_STYLES}
           />
           <button
