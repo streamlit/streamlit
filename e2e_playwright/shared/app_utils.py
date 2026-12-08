@@ -506,7 +506,7 @@ def copy_from(locator: Locator) -> str | None:
         The ``text/plain`` data the app put on the clipboard, or ``None`` if
         the app left the default copy behavior alone.
     """
-    return locator.evaluate(
+    copied: str | None = locator.evaluate(
         """el => {
             const dt = new DataTransfer();
             const event = new ClipboardEvent('copy', {
@@ -518,6 +518,7 @@ def copy_from(locator: Locator) -> str | None:
             return event.defaultPrevented ? dt.getData('text/plain') : null;
         }"""
     )
+    return copied
 
 
 def get_slider(locator: Locator | Page, label: str | re.Pattern[str]) -> Locator:
