@@ -448,7 +448,27 @@ describe("Toolbar beside an element", () => {
     })
     expect(fullscreen).toHaveFocus()
     expect(toolbar).toHaveStyle({ opacity: "1" })
+    // Focused bars stay visible even if hide middleware still reports clipped.
+    expect(toolbar).toHaveStyle({ visibility: "visible" })
     await flushFloatingUi()
+  })
+
+  it("does not lock in-tree toolbars for app-wide fullscreen alone", () => {
+    render(
+      <ViewStateContext.Provider
+        value={{ isFullScreen: true, setFullScreen: vi.fn() }}
+      >
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ isFullScreen: false, locked: false })}
+          />
+        </div>
+      </ViewStateContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    // App fullscreen only affects beside placement, not the hover lock.
+    expect(toolbar).toHaveStyle({ opacity: "0" })
   })
 
   it("does not render a locked bar for a zero-size element", async () => {

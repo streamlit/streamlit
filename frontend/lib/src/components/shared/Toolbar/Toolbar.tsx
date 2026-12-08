@@ -194,6 +194,7 @@ function BesideToolbarPortal({
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
+  // True inside a portaled overlay such as an st.popover body (popup stack).
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
   const closePendingRef = useRef(false)
   const gapPx = useMemo(
@@ -271,7 +272,9 @@ function BesideToolbarPortal({
     return () => document.removeEventListener("mouseover", handleMouseOver)
   }, [isHovered, clearClose, scheduleClose, refs.floating])
 
-  // Show the bar when keyboard focus enters the element or the bar.
+  // Show the bar when keyboard focus enters the element or the bar. Focusing a
+  // fixed portaled button does not scroll stMain, so bring the reference into
+  // view when focus lands on the bar itself.
   useEffect(() => {
     const isInside = (node: EventTarget | null): boolean =>
       node instanceof Node &&
@@ -279,8 +282,18 @@ function BesideToolbarPortal({
         refs.floating.current?.contains(node) === true)
 
     const handleFocusIn = (event: FocusEvent): void => {
-      if (isInside(event.target)) {
-        setIsFocusWithin(true)
+      if (!isInside(event.target)) {
+        return
+      }
+      setIsFocusWithin(true)
+      if (
+        event.target instanceof Node &&
+        refs.floating.current?.contains(event.target) === true
+      ) {
+        elementRef.current?.scrollIntoView({
+          block: "nearest",
+          inline: "nearest",
+        })
       }
     }
     const handleFocusOut = (event: FocusEvent): void => {
@@ -317,9 +330,8 @@ function BesideToolbarPortal({
     return () => observer.disconnect()
   }, [])
 
-  // On the main page, stay below the app header and `st.bottom`. In the
-  // sidebar, stack just above the sidebar. Inside dialogs and popovers, use
-  // `popup`.
+  // Dialogs and popovers use `popup`. Sidebar sits just above the sidebar.
+  // Main page uses `priority` (below the app header and `st.bottom`).
   const shownZIndex =
     isInDialog || isInOverlayRoot
       ? theme.zIndices.popup
@@ -327,7 +339,8 @@ function BesideToolbarPortal({
         ? theme.zIndices.header + 2
         : theme.zIndices.priority
 
-  // Avoid unbound-method on refs.setFloating (eslint).
+  // Stable ref callback. Passing refs.setFloating directly trips
+  // @typescript-eslint/unbound-method.
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
       refs.setFloating(node)
@@ -369,9 +382,13 @@ function BesideToolbarPortal({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                // Clip-hide only while shown, so a hidden bar whose element was
-                // off-screen at mount stays focusable after scroll.
-                visibility: isShown && referenceHidden ? "hidden" : "visible",
+                // Clip-hide only while shown and unfocused. Hiding a focused
+                // bar drops keyboard focus when the element was below the fold
+                // at mount (`referenceHidden` stays true until autoUpdate runs).
+                visibility:
+                  isShown && referenceHidden && !isFocusWithin
+                    ? "hidden"
+                    : "visible",
               }}
             >
               <BesideToolbarTooltipContext.Provider value={true}>
@@ -404,12 +421,11 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
-  // Nested toolbars (e.g. a chart's "Show data" grid) keep their own
-  // `isFullScreen={false}` while the outer element is expanded. Global
-  // ViewStateContext covers that case so the bar stays in-tree above the
-  // fullscreen frame instead of portaling behind it.
+  // Fullscreen keeps the in-tree floating bar. Also check the app-wide state:
+  // a nested toolbar, such as a chart's "Show data" grid, gets
+  // `isFullScreen={false}` while its parent is expanded, and a portaled bar
+  // would render behind the fullscreen frame.
   const { isFullScreen: isAppFullScreen } = useContext(ViewStateContext)
-  // Fullscreen keeps the floating bar: the element fills the viewport.
   const isPlacedBeside =
     useContext(ToolbarBesideContext) && !isFullScreen && !isAppFullScreen
 
@@ -443,7 +459,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     <StyledToolbarWrapper
       className="stElementToolbar"
       data-testid="stElementToolbar"
-      locked={locked || isFullScreen || isAppFullScreen}
+      locked={locked || isFullScreen}
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">

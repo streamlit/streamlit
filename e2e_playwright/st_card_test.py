@@ -224,7 +224,8 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     expect(toolbar).to_have_css("opacity", "1")
     expect(toolbar.locator(":focus")).to_have_count(1)
 
-    # Tab past the bar, then Shift+Tab back so buttons are not stuck at tabindex=-1.
+    # Tab past the bar and Shift+Tab back: the buttons must stay reachable
+    # instead of being left at tabindex=-1.
     for _ in range(12):
         app.keyboard.press("Tab")
         if toolbar.locator(":focus").count() == 0:
@@ -240,6 +241,57 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     fixed = _card(app, "fixed_height")
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
     assert padding_top > 0
+
+    # Below-fold: focusing a clipped element's bar must keep focus (not apply
+    # visibility:hidden and drop it to the document).
+    below = _card(app, "grid_trend")
+    below_chart = below.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(below_chart)).to_be_attached()
+    app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
+    expect(below_chart).not_to_be_in_viewport()
+    toolbar_id = below.get_by_test_id("stElementToolbarAnchor").get_attribute(
+        "data-st-toolbar-id"
+    )
+    assert toolbar_id
+    app.evaluate(
+        """id => {
+          const bar = document.querySelector(
+            `#stFloatingOverlayPortal [data-testid="stElementToolbar"][data-st-toolbar-id="${id}"]`
+          )
+          const button = bar && bar.querySelector("button")
+          if (!button) {
+            throw new Error("missing below-fold toolbar button")
+          }
+          button.focus({ preventScroll: true })
+        }""",
+        toolbar_id,
+    )
+    below_toolbar = get_element_toolbar(app, below)
+    expect(below_toolbar.locator(":focus")).to_have_count(1)
+    expect(below_toolbar).to_have_css("opacity", "1")
+    expect(below_toolbar).to_have_css("visibility", "visible")
+
+
+def test_card_element_toolbar_beside_fullscreen_click(app: Page):
+    """Hover the chart, move onto the beside bar, and click Fullscreen."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    toolbar.get_by_role("button", name="Fullscreen").click()
+
+    frame = app.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_be_visible()
+    frame_toolbar = get_element_toolbar(app, frame)
+    frame_toolbar.get_by_role("button", name="Close fullscreen").click()
+
+    # After collapse, the beside bar is back and clickable again.
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
+    expect(toolbar).to_have_css("position", "fixed")
 
 
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):
