@@ -71,7 +71,7 @@ import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined } from "~lib/util/utils"
+import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -1073,10 +1073,10 @@ function DataFrame({
         // null `relatedTarget`, which neither check can handle.
         const relatedTarget = event.relatedTarget
         const ownToolbarId = event.currentTarget
-          .querySelector("[data-testid='stElementToolbarAnchor']")
+          .querySelector("[data-st-toolbar-id]")
           ?.getAttribute("data-st-toolbar-id")
         const focusMovedToOwnToolbar =
-          ownToolbarId != null &&
+          notNullOrUndefined(ownToolbarId) &&
           relatedTarget instanceof Element &&
           relatedTarget.closest(
             `[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`

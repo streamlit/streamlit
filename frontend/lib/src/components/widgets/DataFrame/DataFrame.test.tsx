@@ -1246,7 +1246,6 @@ describe("DataFrame widget", () => {
     const dataframe = screen.getByTestId("stDataFrame")
     const toolbarId = "test-toolbar-id"
     const anchor = document.createElement("span")
-    anchor.setAttribute("data-testid", "stElementToolbarAnchor")
     anchor.setAttribute("data-st-toolbar-id", toolbarId)
     dataframe.appendChild(anchor)
 
