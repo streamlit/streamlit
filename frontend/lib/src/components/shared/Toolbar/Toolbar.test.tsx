@@ -537,6 +537,41 @@ describe("Toolbar beside an element", () => {
     ).toBeNull()
   })
 
+  it("does not put portaled buttons in tab order for host-element keyboard focus", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <button type="button">host control</button>
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const hostControl = screen.getByRole("button", { name: "host control" })
+    act(() => {
+      hostControl.focus()
+    })
+    expect(hostControl).toHaveFocus()
+    // Bar may show for focus-within, but portal actions stay nontabbable.
+    expect(
+      screen.getByRole("button", { name: /^Fullscreen$/ })
+    ).toHaveAttribute("tabindex", "-1")
+    await flushFloatingUi()
+  })
+
   it("moves focus from the before tab stop into the beside toolbar", async () => {
     const matches = Element.prototype.matches
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (

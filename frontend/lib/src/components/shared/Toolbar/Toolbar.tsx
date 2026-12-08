@@ -107,21 +107,22 @@ const TOOLBAR_TAB_STOP_STYLE = {
 } as const
 
 /** True when `target` is an Element matching `:focus-visible` (keyboard focus). */
-function isFocusVisibleTarget(target: EventTarget | null): boolean {
+function isFocusVisibleTarget(target: EventTarget | null): target is Element {
   return target instanceof Element && target.matches(":focus-visible")
 }
 
 /**
- * Focus the next or previous tabbable in document order relative to `from`.
- * Skips after-sentinels (Shift+Tab entry only) and portaled toolbar buttons;
- * before-sentinels stay so Tab can move into the next element's bar.
+ * Next or previous tabbable in document order relative to `from`.
+ * - Forward: skip after-sentinels (Shift+Tab entry only) and portaled beside
+ *   bars; keep before-sentinels and in-tree (non-portaled) toolbars.
+ * - Backward: allow after-sentinels so Shift+Tab re-enters the previous bar.
  */
-function focusAdjacentTabbable(
+function findAdjacentTabbable(
   from: HTMLElement | null,
   direction: 1 | -1
-): void {
+): HTMLElement | null {
   if (!from) {
-    return
+    return null
   }
   const walker = document.createTreeWalker(
     document.body,
@@ -137,10 +138,19 @@ function focusAdjacentTabbable(
         if (node.tabIndex < 0) {
           return NodeFilter.FILTER_SKIP
         }
-        if (node.getAttribute("data-st-toolbar-tabstop") === "after") {
+        if (
+          direction === 1 &&
+          node.getAttribute("data-st-toolbar-tabstop") === "after"
+        ) {
           return NodeFilter.FILTER_SKIP
         }
-        if (node.closest('[data-testid="stElementToolbar"]')) {
+        // Only portaled beside bars are bridged by sentinels; in-tree floating
+        // toolbars must stay in the normal tab sequence.
+        const toolbar = node.closest('[data-testid="stElementToolbar"]')
+        if (
+          toolbar !== null &&
+          toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`) !== null
+        ) {
           return NodeFilter.FILTER_SKIP
         }
         if ("disabled" in node && (node as HTMLButtonElement).disabled) {
@@ -163,10 +173,22 @@ function focusAdjacentTabbable(
     }
   )
   walker.currentNode = from
-  const target = (
+  return (
     direction === 1 ? walker.nextNode() : walker.previousNode()
   ) as HTMLElement | null
-  target?.focus()
+}
+
+/** Focus an adjacent tabbable. Returns false when none exists. */
+function focusAdjacentTabbable(
+  from: HTMLElement | null,
+  direction: 1 | -1
+): boolean {
+  const target = findAdjacentTabbable(from, direction)
+  if (!target) {
+    return false
+  }
+  target.focus()
+  return true
 }
 
 /**
@@ -280,6 +302,10 @@ function BesideToolbarPortal({
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
+  // Portaled buttons are sequential-tabbable only while keyboard focus is in
+  // the bar itself (not merely in the host element), so they stay out of the
+  // document-end order after Tab moves into element content.
+  const [isKeyboardInToolbar, setIsKeyboardInToolbar] = useState(false)
   // True when the element is inside a portaled overlay, such as an `st.popover`
   // body, so the bar must stack at `popup` to stay above it.
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
@@ -390,6 +416,7 @@ function BesideToolbarPortal({
       }
       setIsFocusWithin(true)
       if (refs.floating.current?.contains(event.target) === true) {
+        setIsKeyboardInToolbar(true)
         elementRef.current?.scrollIntoView({
           block: "nearest",
           inline: "nearest",
@@ -397,8 +424,17 @@ function BesideToolbarPortal({
       }
     }
     const handleFocusOut = (event: FocusEvent): void => {
-      if (!isInside(event.relatedTarget)) {
+      const next = event.relatedTarget
+      if (!isInside(next)) {
         setIsFocusWithin(false)
+      }
+      if (
+        !(
+          next instanceof Node &&
+          refs.floating.current?.contains(next) === true
+        )
+      ) {
+        setIsKeyboardInToolbar(false)
       }
     }
     document.addEventListener("focusin", handleFocusIn)
@@ -486,10 +522,10 @@ function BesideToolbarPortal({
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
       refs.setFloating(node)
-      // Apply on attach: the isFocusWithin effect can run before the ref exists.
-      applyToolbarButtonTabIndices(node, isFocusWithin)
+      // Apply on attach: the tab-index effect can run before the ref exists.
+      applyToolbarButtonTabIndices(node, isKeyboardInToolbar)
     },
-    [refs, applyToolbarButtonTabIndices, isFocusWithin]
+    [refs, applyToolbarButtonTabIndices, isKeyboardInToolbar]
   )
 
   const getToolbarButtons = useCallback((): HTMLElement[] => {
@@ -524,9 +560,9 @@ function BesideToolbarPortal({
   // enters through an in-tree sentinel (or lands in the bar). Clicks still
   // work while the bar is shown via hover/lock.
   useEffect(() => {
-    applyToolbarButtonTabIndices(refs.floating.current, isFocusWithin)
+    applyToolbarButtonTabIndices(refs.floating.current, isKeyboardInToolbar)
   }, [
-    isFocusWithin,
+    isKeyboardInToolbar,
     children,
     hasSize,
     refs.floating,
@@ -538,6 +574,7 @@ function BesideToolbarPortal({
       // Drop inert before the microtask focus so the button can take it.
       refs.floating.current?.removeAttribute("inert")
       setIsFocusWithin(true)
+      setIsKeyboardInToolbar(true)
       queueMicrotask(() => {
         focusToolbarButton(which)
       })
@@ -571,7 +608,9 @@ function BesideToolbarPortal({
         return
       }
       // Tab forward through the after-stop (e.g. after leaving the bar).
-      focusAdjacentTabbable(afterTabStopRef.current, 1)
+      if (!focusAdjacentTabbable(afterTabStopRef.current, 1)) {
+        event.currentTarget.blur()
+      }
     },
     [activateToolbarFromSentinel]
   )
@@ -591,14 +630,25 @@ function BesideToolbarPortal({
         return
       }
       if (!event.shiftKey && index === buttons.length - 1) {
-        event.preventDefault()
-        setIsFocusWithin(false)
         // Land past the after-stop so the next Tab isn't consumed by it again.
-        focusAdjacentTabbable(afterTabStopRef.current, 1)
-      } else if (event.shiftKey && index === 0) {
+        const next = findAdjacentTabbable(afterTabStopRef.current, 1)
+        if (!next) {
+          // No further control: let the browser leave without clearing focus.
+          return
+        }
         event.preventDefault()
         setIsFocusWithin(false)
-        focusAdjacentTabbable(beforeTabStopRef.current, -1)
+        setIsKeyboardInToolbar(false)
+        next.focus()
+      } else if (event.shiftKey && index === 0) {
+        const prev = findAdjacentTabbable(beforeTabStopRef.current, -1)
+        if (!prev) {
+          return
+        }
+        event.preventDefault()
+        setIsFocusWithin(false)
+        setIsKeyboardInToolbar(false)
+        prev.focus()
       }
     },
     [getToolbarButtons]
