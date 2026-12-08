@@ -618,6 +618,65 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
+  it("parks Shift+Tab from the first beside action on the before tab stop", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    // No earlier in-flow control: Shift+Tab must not follow portal order.
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const beforeStop = document.querySelector(
+      '[data-st-toolbar-tabstop="before"]'
+    ) as HTMLElement
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+      )
+      beforeStop.focus()
+    })
+
+    const fullscreen = await waitFor(() => {
+      const button = screen.getByRole("button", { name: /^Fullscreen$/ })
+      expect(button).toHaveFocus()
+      return button
+    })
+
+    act(() => {
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(beforeStop)
+    })
+    expect(
+      document.activeElement?.closest('[data-testid="stElementToolbar"]')
+    ).toBeNull()
+    await flushFloatingUi()
+  })
+
   it("does not show on mouse focus inside the element", async () => {
     // Simulate pointer focus: :focus-visible does not match.
     const matches = Element.prototype.matches
