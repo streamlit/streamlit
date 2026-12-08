@@ -445,11 +445,12 @@ export function formatDateFieldCopy(
   return formatted.length > 0 ? formatted.join(" \u2013 ") : null
 }
 
-/** True when some but not all of a field's segments are empty placeholders. */
+/** True when some but not all of a field's segments are empty placeholders.
+ * Matches segments by `data-type`, not role: iOS renders them as `textbox`. */
 export function isFieldPartiallyTyped(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
   const placeholders = field.querySelectorAll(
-    '[role="spinbutton"][data-placeholder="true"]'
+    `${SEGMENT_SELECTOR}[data-placeholder="true"]`
   )
   return placeholders.length > 0 && placeholders.length < segs.length
 }

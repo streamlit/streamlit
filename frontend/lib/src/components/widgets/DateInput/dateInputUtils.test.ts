@@ -386,30 +386,35 @@ describe("setCopyEventText", () => {
     })
   })
 
-  it("leaves the default copy alone while a date is partially typed", () => {
-    render(
-      createElement(
-        "div",
-        {
-          onCopy: (e: ClipboardEvent<HTMLElement>): void =>
-            setCopyEventText(e, "01.11.2026"),
-        },
-        createElement("span", {
-          "data-testid": "filled",
-          role: "spinbutton",
-        }),
-        createElement("span", {
-          role: "spinbutton",
-          "data-placeholder": "true",
-        })
+  it.each(["spinbutton", "textbox"])(
+    "leaves the default copy alone while a date is partially typed (role %s)",
+    role => {
+      render(
+        createElement(
+          "div",
+          {
+            onCopy: (e: ClipboardEvent<HTMLElement>): void =>
+              setCopyEventText(e, "01.11.2026"),
+          },
+          createElement("span", {
+            "data-testid": "filled",
+            "data-type": "year",
+            role,
+          }),
+          createElement("span", {
+            "data-type": "month",
+            "data-placeholder": "true",
+            role,
+          })
+        )
       )
-    )
 
-    expect(fireCopyEvent(screen.getByTestId("filled"))).toEqual({
-      text: null,
-      defaultPrevented: false,
-    })
-  })
+      expect(fireCopyEvent(screen.getByTestId("filled"))).toEqual({
+        text: null,
+        defaultPrevented: false,
+      })
+    }
+  )
 
   it("leaves the default copy alone for a copy that bubbles from a portal", () => {
     const { portaled } = renderField("01.11.2026")

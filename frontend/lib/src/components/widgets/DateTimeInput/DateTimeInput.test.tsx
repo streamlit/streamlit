@@ -677,8 +677,9 @@ describe("DateTimeInput widget", () => {
       const props = getProps({ default: ["2025-11-19T16:45"] })
       render(<DateTimeInput {...props} />)
 
+      // Segments: year, month, day, hour, minute.
       const segments = screen.getAllByRole("spinbutton")
-      await clearSegment(user, segments.at(-1))
+      await clearSegment(user, segments[4])
       const copied = fireCopyEvent(segments[0])
 
       expect(copied.text).toBeNull()
