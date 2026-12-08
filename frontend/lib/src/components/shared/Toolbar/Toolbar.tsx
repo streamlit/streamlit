@@ -17,6 +17,8 @@
 import {
   createContext,
   type FC,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PropsWithChildren,
   type ReactElement,
   type ReactNode,
@@ -34,7 +36,6 @@ import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 import {
   autoUpdate,
-  FloatingFocusManager,
   FloatingPortal,
   hide,
   offset,
@@ -86,6 +87,82 @@ BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
  * shown.
  */
 const HOVER_CLOSE_DELAY_MS = 120
+
+/**
+ * Visually hidden in-tree tab stop for a portaled beside bar. Matches the
+ * Floating UI focus-guard clip pattern so it does not affect layout.
+ */
+const TOOLBAR_TAB_STOP_STYLE = {
+  position: "fixed",
+  top: 0,
+  left: 0,
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+} as const
+
+/**
+ * Focus the next or previous tabbable in document order relative to `from`.
+ * Skips after-sentinels (Shift+Tab entry only) and portaled toolbar buttons;
+ * before-sentinels stay so Tab can move into the next element's bar.
+ */
+function focusAdjacentTabbable(
+  from: HTMLElement | null,
+  direction: 1 | -1
+): void {
+  if (!from) {
+    return
+  }
+  const walker = document.createTreeWalker(
+    document.body,
+    NodeFilter.SHOW_ELEMENT,
+    {
+      acceptNode(node: Node): number {
+        if (!(node instanceof HTMLElement)) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node === from) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node.tabIndex < 0) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node.getAttribute("data-st-toolbar-tabstop") === "after") {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node.closest('[data-testid="stElementToolbar"]')) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if ("disabled" in node && (node as HTMLButtonElement).disabled) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node.hidden !== false) {
+          return NodeFilter.FILTER_SKIP
+        }
+        if (node.closest('[inert], [aria-hidden="true"]')) {
+          return NodeFilter.FILTER_REJECT
+        }
+        if (
+          "checkVisibility" in node &&
+          !node.checkVisibility({ visibilityProperty: true })
+        ) {
+          return NodeFilter.FILTER_SKIP
+        }
+        return NodeFilter.FILTER_ACCEPT
+      },
+    }
+  )
+  walker.currentNode = from
+  const target = (
+    direction === 1 ? walker.nextNode() : walker.previousNode()
+  ) as HTMLElement | null
+  target?.focus()
+}
 
 /**
  * Compose an icon-only toolbar button's accessible name.
@@ -191,6 +268,10 @@ function BesideToolbarPortal({
   const isInSidebar = useContext(IsSidebarContext)
   const toolbarId = useId()
   const anchorRef = useRef<HTMLSpanElement>(null)
+  const beforeTabStopRef = useRef<HTMLButtonElement>(null)
+  const afterTabStopRef = useRef<HTMLButtonElement>(null)
+  // Distinguishes Tab vs Shift+Tab when a sentinel receives focus.
+  const lastTabDirectionRef = useRef<"forward" | "backward" | null>(null)
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
@@ -221,21 +302,21 @@ function BesideToolbarPortal({
 
   const isShown = locked || isHovered || isFocusWithin
 
-  // Keep `open` true so the focus manager preserves tab order; run continuous
-  // `autoUpdate` only while the bar is shown.
-  const { refs, floatingStyles, middlewareData, update, context } =
-    useFloating({
-      open: true,
-      placement: "right-start",
-      strategy: "fixed",
-      whileElementsMounted: isShown ? autoUpdate : undefined,
-      middleware: [
-        offset(gapPx),
-        // crossAxis keeps the bar inside the viewport horizontally on narrow screens.
-        shift({ padding: gapPx, crossAxis: true }),
-        hide({ strategy: "referenceHidden" }),
-      ],
-    })
+  // Position only; tab order uses an in-tree sentinel instead of Floating UI's
+  // preserveTabOrder guards (those leave always-mounted portal content reachable
+  // from the end of document.body).
+  const { refs, floatingStyles, middlewareData, update } = useFloating({
+    open: isShown,
+    placement: "right-start",
+    strategy: "fixed",
+    whileElementsMounted: isShown ? autoUpdate : undefined,
+    middleware: [
+      offset(gapPx),
+      // crossAxis keeps the bar inside the viewport horizontally on narrow screens.
+      shift({ padding: gapPx, crossAxis: true }),
+      hide({ strategy: "referenceHidden" }),
+    ],
+  })
 
   useLayoutEffect(() => {
     const element = anchorRef.current?.parentElement ?? null
@@ -382,17 +463,160 @@ function BesideToolbarPortal({
         ? theme.zIndices.header + 2
         : theme.zIndices.priority
 
+  const applyToolbarButtonTabIndices = useCallback(
+    (root: HTMLElement | null, tabbable: boolean): void => {
+      if (!root) {
+        return
+      }
+      root.querySelectorAll("button").forEach(button => {
+        if (tabbable) {
+          if (button.getAttribute("tabindex") === "-1") {
+            button.removeAttribute("tabindex")
+          }
+        } else {
+          button.setAttribute("tabindex", "-1")
+        }
+      })
+    },
+    []
+  )
+
   // Stable ref callback. Passing refs.setFloating directly trips
   // @typescript-eslint/unbound-method.
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
       refs.setFloating(node)
+      // Apply on attach: the isFocusWithin effect can run before the ref exists.
+      applyToolbarButtonTabIndices(node, isFocusWithin)
     },
-    [refs]
+    [refs, applyToolbarButtonTabIndices, isFocusWithin]
   )
 
-  // Keep the bar mounted while the element has size, so keyboard users can
-  // focus its buttons. Hide it visually until hover, lock, or focus.
+  const getToolbarButtons = useCallback((): HTMLElement[] => {
+    const root = refs.floating.current
+    if (!root) {
+      return []
+    }
+    return Array.from(root.querySelectorAll("button:not([disabled])"))
+  }, [refs.floating])
+
+  const focusToolbarButton = useCallback(
+    (which: "first" | "last"): void => {
+      const buttons = getToolbarButtons()
+      const button = which === "first" ? buttons[0] : buttons.at(-1)
+      button?.focus()
+    },
+    [getToolbarButtons]
+  )
+
+  // Track Tab direction so sentinels know whether to enter the bar or leave it.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Tab") {
+        lastTabDirectionRef.current = event.shiftKey ? "backward" : "forward"
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown, true)
+    return () => document.removeEventListener("keydown", handleKeyDown, true)
+  }, [])
+
+  // Portaled buttons stay out of sequential tab order until keyboard focus
+  // enters through an in-tree sentinel (or lands in the bar). Clicks still
+  // work while the bar is shown via hover/lock.
+  useEffect(() => {
+    applyToolbarButtonTabIndices(refs.floating.current, isFocusWithin)
+  }, [
+    isFocusWithin,
+    children,
+    hasSize,
+    refs.floating,
+    applyToolbarButtonTabIndices,
+  ])
+
+  const activateToolbarFromSentinel = useCallback(
+    (which: "first" | "last"): void => {
+      // Drop inert before the microtask focus so the button can take it.
+      refs.floating.current?.removeAttribute("inert")
+      setIsFocusWithin(true)
+      queueMicrotask(() => {
+        focusToolbarButton(which)
+      })
+    },
+    [focusToolbarButton, refs.floating]
+  )
+
+  const handleBeforeTabStopFocus = useCallback(
+    (event: ReactFocusEvent<HTMLButtonElement>): void => {
+      if (
+        !(
+          event.target instanceof Element &&
+          event.target.matches(":focus-visible")
+        )
+      ) {
+        event.currentTarget.blur()
+        return
+      }
+      if (lastTabDirectionRef.current === "backward") {
+        // Shift+Tab landed on the before-stop while leaving the bar; continue up.
+        return
+      }
+      activateToolbarFromSentinel("first")
+    },
+    [activateToolbarFromSentinel]
+  )
+
+  const handleAfterTabStopFocus = useCallback(
+    (event: ReactFocusEvent<HTMLButtonElement>): void => {
+      if (
+        !(
+          event.target instanceof Element &&
+          event.target.matches(":focus-visible")
+        )
+      ) {
+        event.currentTarget.blur()
+        return
+      }
+      if (lastTabDirectionRef.current === "backward") {
+        activateToolbarFromSentinel("last")
+        return
+      }
+      // Tab forward through the after-stop (e.g. after leaving the bar).
+      focusAdjacentTabbable(afterTabStopRef.current, 1)
+    },
+    [activateToolbarFromSentinel]
+  )
+
+  const handleToolbarKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+      if (event.key !== "Tab") {
+        return
+      }
+      const buttons = getToolbarButtons()
+      const active = document.activeElement
+      if (!(active instanceof HTMLElement)) {
+        return
+      }
+      const index = buttons.indexOf(active)
+      if (index === -1) {
+        return
+      }
+      if (!event.shiftKey && index === buttons.length - 1) {
+        event.preventDefault()
+        setIsFocusWithin(false)
+        // Land past the after-stop so the next Tab isn't consumed by it again.
+        focusAdjacentTabbable(afterTabStopRef.current, 1)
+      } else if (event.shiftKey && index === 0) {
+        event.preventDefault()
+        setIsFocusWithin(false)
+        focusAdjacentTabbable(beforeTabStopRef.current, -1)
+      }
+    },
+    [getToolbarButtons]
+  )
+
+  // Keep the bar mounted while the element has size. An in-tree sentinel holds
+  // the keyboard tab stop; the portaled buttons stay out of the document-end
+  // tab sequence until that sentinel (or in-bar focus) activates them.
   return (
     <>
       {/* In-tree marker: its parent is the element the bar is positioned beside and hovered with. */}
@@ -402,18 +626,39 @@ function BesideToolbarPortal({
         data-st-toolbar-id={toolbarId}
       />
       {hasSize && (
-        <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID} preserveTabOrder>
+        <>
           {/*
-            Non-modal focus manager keeps tab-order guards active while the bar
-            is mounted, so buttons sit after the element instead of at the end
-            of document.body, and are not stuck with tabindex="-1" after blur.
+            In-tree sentinels replace Floating UI preserveTabOrder guards so
+            always-mounted portaled bars are not reachable after the last
+            in-flow control (or before the first via Shift+Tab).
           */}
-          <FloatingFocusManager
-            context={context}
-            modal={false}
-            initialFocus={-1}
-            returnFocus={false}
-            closeOnFocusOut={false}
+          {/*
+            Interactive buttons (not aria-hidden spans) so oxlint a11y rules
+            pass. Focus moves onto the real toolbar actions immediately.
+          */}
+          <button
+            type="button"
+            ref={beforeTabStopRef}
+            tabIndex={isFocusWithin ? -1 : 0}
+            aria-label="Element toolbar"
+            data-st-toolbar-tabstop="before"
+            data-st-toolbar-id={toolbarId}
+            onFocus={handleBeforeTabStopFocus}
+            style={TOOLBAR_TAB_STOP_STYLE}
+          />
+          <button
+            type="button"
+            ref={afterTabStopRef}
+            tabIndex={0}
+            aria-label="Element toolbar"
+            data-st-toolbar-tabstop="after"
+            data-st-toolbar-id={toolbarId}
+            onFocus={handleAfterTabStopFocus}
+            style={TOOLBAR_TAB_STOP_STYLE}
+          />
+          <FloatingPortal
+            id={FLOATING_OVERLAY_PORTAL_ID}
+            preserveTabOrder={false}
           >
             <StyledToolbarWrapper
               ref={setFloatingRef}
@@ -422,8 +667,9 @@ function BesideToolbarPortal({
               data-st-toolbar-id={toolbarId}
               isBeside
               isShown={isShown}
+              onKeyDown={handleToolbarKeyDown}
               // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
-              inert={isReferenceInert ? "" : undefined}
+              inert={isReferenceInert || !isShown ? "" : undefined}
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
@@ -445,8 +691,8 @@ function BesideToolbarPortal({
                 </StyledToolbar>
               </BesideToolbarTooltipContext.Provider>
             </StyledToolbarWrapper>
-          </FloatingFocusManager>
-        </FloatingPortal>
+          </FloatingPortal>
+        </>
       )}
     </>
   )

@@ -498,8 +498,8 @@ describe("Toolbar beside an element", () => {
       return matches.call(this, selectors)
     })
 
-    // The bar stays mounted while the element has size, so the button can take
-    // focus. FloatingFocusManager keeps it in tab order.
+    // The bar stays mounted while the element has size; tabindex is -1 until
+    // keyboard focus enters, but programmatic focus still works.
     const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
     act(() => {
       fullscreen.focus()
@@ -508,6 +508,78 @@ describe("Toolbar beside an element", () => {
     expect(toolbar).toHaveStyle({ opacity: "1" })
     // Focused bars stay visible even if hide middleware still reports clipped.
     expect(toolbar).toHaveStyle({ visibility: "visible" })
+    await flushFloatingUi()
+  })
+
+  it("keeps hidden beside toolbar buttons out of the document tab order", async () => {
+    render(
+      <>
+        <button type="button">before</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: false })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    expect(fullscreen).toHaveAttribute("tabindex", "-1")
+
+    // Tab from the trailing control must not land in the portaled bar.
+    screen.getByRole("button", { name: "after" }).focus()
+    expect(document.activeElement).toHaveTextContent("after")
+    expect(
+      document.activeElement?.closest('[data-testid="stElementToolbar"]')
+    ).toBeNull()
+  })
+
+  it("moves focus from the before tab stop into the beside toolbar", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const tabStop = document.querySelector(
+      '[data-st-toolbar-tabstop="before"]'
+    )
+    expect(tabStop).toBeTruthy()
+
+    // Simulate Tab onto the sentinel (keydown sets direction, then focus).
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+      )
+      ;(tabStop as HTMLElement).focus()
+    })
+
+    await waitFor(() => {
+      expect(
+        document.activeElement?.closest('[data-testid="stElementToolbar"]')
+      ).not.toBeNull()
+    })
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
     await flushFloatingUi()
   })
 

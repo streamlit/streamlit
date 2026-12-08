@@ -216,16 +216,15 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     )
     assert_snapshot(row, name="st_card-toolbar_beside")
 
-    # Focus the card help button, then Tab into the chart. FloatingFocusManager
-    # keeps the portaled buttons at their usual tab position inside the element.
+    # Focus the card help button, then Tab into the chart via the in-tree
+    # beside-toolbar sentinel (portaled buttons stay out of document-end order).
     card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
     app.keyboard.press("Tab")
     toolbar = get_element_toolbar(app, card)
     expect(toolbar).to_have_css("opacity", "1")
     expect(toolbar.locator(":focus")).to_have_count(1)
 
-    # Tab past the bar and Shift+Tab back: the buttons must stay reachable
-    # instead of being left at tabindex=-1.
+    # Tab past the bar and Shift+Tab back through the after-sentinel.
     for _ in range(12):
         app.keyboard.press("Tab")
         if toolbar.locator(":focus").count() == 0:
@@ -235,6 +234,21 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     app.keyboard.press("Shift+Tab")
     expect(toolbar.locator(":focus")).to_have_count(1)
     expect(toolbar).to_have_css("opacity", "1")
+
+    # Page boundary: Tab past the last in-flow control must not enter a hidden
+    # beside bar in #stFloatingOverlayPortal (WCAG 2.4.3 focus order).
+    after_cards = get_element_by_key(app, "after_cards").get_by_role("button")
+    after_cards.focus()
+    app.keyboard.press("Tab")
+    focused_in_beside_portal = app.evaluate(
+        """() => {
+          const el = document.activeElement
+          return !!el?.closest(
+            "#stFloatingOverlayPortal [data-testid='stElementToolbar']"
+          )
+        }"""
+    )
+    assert focused_in_beside_portal is False
 
     # Fixed-height cards keep the floating toolbar, so the scroll body reserves
     # the same top padding as `st.container(height=...)`.
