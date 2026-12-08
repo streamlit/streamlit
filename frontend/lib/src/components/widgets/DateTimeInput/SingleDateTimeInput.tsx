@@ -49,7 +49,11 @@ import {
   CalendarPopoverHeader,
   DATE_INPUT_HEADER_PICKER_POPOVER_CLASS,
 } from "~lib/components/widgets/DateInput/CalendarPopoverHeader"
-import { getSafeLocale } from "~lib/components/widgets/DateInput/dateInputUtils"
+import {
+  focusNearestSegmentOnMouseDown,
+  getSafeLocale,
+  setCopyEventText,
+} from "~lib/components/widgets/DateInput/dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
   isConcreteOutsideLeave,
@@ -70,6 +74,7 @@ import {
   calendarDateTimeToIso,
   computeStepSnap,
   dateTimesEqual,
+  formatCalendarDateTime,
   getSegmentState,
   getTypedDateFromDom,
   getTypedTimeFromDom,
@@ -732,6 +737,19 @@ function SingleDateTimeInput({
     [disabled, format, includeSeconds, onChange, onEdit, toIso]
   )
 
+  // Copy writes the displayed datetime in the paste-compatible format.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        displayValue
+          ? formatCalendarDateTime(displayValue, format, includeSeconds)
+          : null
+      )
+    },
+    [displayValue, format, includeSeconds]
+  )
+
   // Shared step-snap handler for ArrowUp/ArrowDown on time segments.
   const applyStepSnap = useCallback(
     (
@@ -1008,6 +1026,8 @@ function SingleDateTimeInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDownCapture={handleFieldKeyDown}
       >

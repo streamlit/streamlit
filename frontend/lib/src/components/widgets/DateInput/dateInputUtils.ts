@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ClipboardEvent, MouseEvent } from "react"
+
 import {
   CalendarDate,
   type DateValue,
@@ -426,6 +428,70 @@ export function formatCalendarDate(
       return pad(date.day, 2)
     })
     .join(separator)
+}
+
+/**
+ * Formats the clipboard text for copying a date field: one date, or
+ * `start – end` for a range. `parseDateFieldPaste` accepts both outputs.
+ * Returns null when the field has no date to copy.
+ */
+export function formatDateFieldCopy(
+  dates: readonly (CalendarDate | null)[],
+  format: string
+): string | null {
+  const formatted = dates.flatMap(date =>
+    date ? [formatCalendarDate(date, format)] : []
+  )
+  return formatted.length > 0 ? formatted.join(" \u2013 ") : null
+}
+
+/**
+ * Replaces the default copy with `text`. Leaves the default copy alone when
+ * `text` is null, e.g. for an empty field. The segments are separate editable
+ * elements that can't be selected as one string, so date fields need this to
+ * make copy work.
+ */
+export function setCopyEventText(
+  e: ClipboardEvent<HTMLElement>,
+  text: string | null
+): void {
+  if (text === null) return
+  e.preventDefault()
+  e.clipboardData.setData("text/plain", text)
+}
+
+/**
+ * `onMouseDown` handler for a date field wrapper. A press on the field chrome
+ * (range separator, padding, trailing icons) would otherwise leave focus on
+ * the page, so copy and paste have no target. It focuses the segment nearest
+ * to the press instead. Presses on segments and buttons are left alone.
+ */
+export function focusNearestSegmentOnMouseDown(
+  e: MouseEvent<HTMLElement>
+): void {
+  const field = e.currentTarget
+  const target = e.target as HTMLElement
+  if (field.hasAttribute("data-disabled") || !field.contains(target)) return
+  if (target.closest(`${SEGMENT_SELECTOR}, button`)) return
+
+  let nearest: HTMLElement | null = null
+  let nearestDistance = Infinity
+  for (const segment of field.querySelectorAll<HTMLElement>(
+    SEGMENT_SELECTOR
+  )) {
+    // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- One read per mouse press to find the nearest segment
+    const { left, right } = segment.getBoundingClientRect()
+    const distance = Math.max(left - e.clientX, e.clientX - right, 0)
+    if (distance < nearestDistance) {
+      nearest = segment
+      nearestDistance = distance
+    }
+  }
+  if (!nearest) return
+
+  // Keep the browser from moving focus to the body after this press.
+  e.preventDefault()
+  nearest.focus()
 }
 
 /**

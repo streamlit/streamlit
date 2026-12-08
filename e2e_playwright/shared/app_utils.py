@@ -488,6 +488,38 @@ def paste_into(locator: Locator, text: str) -> None:
     )
 
 
+def copy_from(locator: Locator) -> str | None:
+    """Dispatch a synthetic ``copy`` event and return the text the app copied.
+
+    Counterpart of ``paste_into`` for widgets with an ``onCopy`` handler. It
+    avoids the real clipboard, so it works in every browser without
+    permissions.
+
+    Parameters
+    ----------
+    locator : Locator
+        The element to dispatch the copy event on.
+
+    Returns
+    -------
+    str or None
+        The ``text/plain`` data the app put on the clipboard, or ``None`` if
+        the app left the default copy behavior alone.
+    """
+    return locator.evaluate(
+        """el => {
+            const dt = new DataTransfer();
+            const event = new ClipboardEvent('copy', {
+                bubbles: true,
+                cancelable: true,
+            });
+            Object.defineProperty(event, 'clipboardData', { value: dt });
+            el.dispatchEvent(event);
+            return event.defaultPrevented ? dt.getData('text/plain') : null;
+        }"""
+    )
+
+
 def get_slider(locator: Locator | Page, label: str | re.Pattern[str]) -> Locator:
     """Get a slider with the given label.
 

@@ -61,12 +61,15 @@ import {
   applyPartialSegmentToDate,
   calendarDateToIso,
   datesEqual,
+  focusNearestSegmentOnMouseDown,
+  formatDateFieldCopy,
   getSafeLocale,
   isSegmentCleared,
   isValidSegmentValue,
   parseDateFieldPaste,
   readCalendarDateFromField,
   SEGMENT_SELECTOR,
+  setCopyEventText,
 } from "./dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
@@ -632,6 +635,14 @@ function SingleDateInput({
     [disabled, format, onChange, displayValue, minDate]
   )
 
+  // Copy writes the displayed date in the paste-compatible format.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(e, formatDateFieldCopy([displayValue], format))
+    },
+    [displayValue, format]
+  )
+
   // Passive preview stays open on Tab to the calendar button; closes on leave.
   // Alt+ArrowDown opens the active calendar.
   const handleFieldKeyDown = useCallback(
@@ -792,6 +803,8 @@ function SingleDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDown={handleFieldKeyDown}
       >

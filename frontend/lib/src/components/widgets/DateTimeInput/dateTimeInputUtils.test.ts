@@ -154,6 +154,30 @@ describe("formatCalendarDateTime", () => {
     const dt = new CalendarDateTime(2024, 1, 5, 14, 30)
     expect(formatCalendarDateTime(dt, "DD/MM/YYYY")).toBe("05/01/2024, 14:30")
   })
+
+  it.each([
+    { format: "YYYY/MM/DD", includeSeconds: false },
+    { format: "DD.MM.YYYY", includeSeconds: false },
+    { format: "MM-DD-YYYY", includeSeconds: true },
+  ])(
+    "output round-trips through parsePastedDateTime for $format",
+    ({ format, includeSeconds }) => {
+      const dt = new CalendarDateTime(
+        2024,
+        1,
+        5,
+        14,
+        30,
+        includeSeconds ? 45 : 0
+      )
+      expect(
+        parsePastedDateTime(
+          formatCalendarDateTime(dt, format, includeSeconds),
+          format
+        )
+      ).toEqual(dt)
+    }
+  )
 })
 
 describe("createDateTimeErrorMessage", () => {

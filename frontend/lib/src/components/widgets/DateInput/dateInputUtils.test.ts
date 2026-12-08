@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { createElement } from "react"
+
 import {
   BuddhistCalendar,
   CalendarDate,
@@ -21,9 +23,13 @@ import {
   toCalendar,
   toCalendarDate,
 } from "@internationalized/date"
+import { screen } from "@testing-library/react"
+import { userEvent } from "@testing-library/user-event"
 import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
+
+import { render } from "~lib/test_util"
 
 import {
   applyPartialSegmentToDate,
@@ -34,7 +40,9 @@ import {
   filterQuickSelectPresets,
   findAvailableOnOrAfter,
   findAvailableOnOrBefore,
+  focusNearestSegmentOnMouseDown,
   formatCalendarDate,
+  formatDateFieldCopy,
   getFocusedDateFallback,
   getInitialFocusedDate,
   getIsoWeekday,
@@ -292,6 +300,128 @@ describe("formatCalendarDate", () => {
     expect(formatCalendarDate(date, "YYYY/MM/DD")).toBe("2024/03/05")
     expect(formatCalendarDate(date, "DD.MM.YYYY")).toBe("05.03.2024")
     expect(formatCalendarDate(date, "MM-DD-YYYY")).toBe("03-05-2024")
+  })
+})
+
+describe("formatDateFieldCopy", () => {
+  const start = new CalendarDate(2026, 11, 1)
+  const end = new CalendarDate(2026, 11, 30)
+
+  it("formats a single date and a range", () => {
+    expect(formatDateFieldCopy([start], "DD.MM.YYYY")).toBe("01.11.2026")
+    expect(formatDateFieldCopy([start, end], "DD.MM.YYYY")).toBe(
+      "01.11.2026 \u2013 30.11.2026"
+    )
+  })
+
+  it("skips empty endpoints and returns null when there is nothing to copy", () => {
+    expect(formatDateFieldCopy([start, null], "YYYY/MM/DD")).toBe("2026/11/01")
+    expect(formatDateFieldCopy([null, null], "YYYY/MM/DD")).toBeNull()
+    expect(formatDateFieldCopy([], "YYYY/MM/DD")).toBeNull()
+  })
+
+  it.each(["YYYY/MM/DD", "DD.MM.YYYY", "MM-DD-YYYY", "YYYY-MM-DD"])(
+    "output round-trips through parseDateFieldPaste for %s",
+    format => {
+      expect(
+        parseDateFieldPaste(
+          formatDateFieldCopy([start, end], format) ?? "",
+          format,
+          {
+            allowRangePaste: true,
+          }
+        )
+      ).toEqual({ kind: "range", start, end })
+      expect(
+        parseDateFieldPaste(formatDateFieldCopy([start], format) ?? "", format)
+      ).toEqual({ kind: "date", date: start })
+    }
+  )
+})
+
+describe("focusNearestSegmentOnMouseDown", () => {
+  const SEGMENT_WIDTH = 10
+
+  /** Renders a field with segments at x = 0-10, 20-30 and 60-70. */
+  function renderField(attrs: { "data-disabled"?: string } = {}): {
+    segments: HTMLElement[]
+    separator: HTMLElement
+    button: HTMLElement
+    press: (target: HTMLElement, clientX: number) => Promise<void>
+  } {
+    const user = userEvent.setup()
+    render(
+      createElement(
+        "div",
+        { onMouseDown: focusNearestSegmentOnMouseDown, ...attrs },
+        [0, 20, 60].map(left =>
+          createElement("div", {
+            key: left,
+            "data-testid": "segment",
+            "data-type": "day",
+            tabIndex: 0,
+            ref: (el: HTMLElement | null): void => {
+              if (el) {
+                el.getBoundingClientRect = () =>
+                  ({ left, right: left + SEGMENT_WIDTH }) as DOMRect
+              }
+            },
+          })
+        ),
+        createElement("span", { "data-testid": "separator" }),
+        createElement("button", { "data-testid": "button" })
+      )
+    )
+    return {
+      segments: screen.getAllByTestId("segment"),
+      separator: screen.getByTestId("separator"),
+      button: screen.getByTestId("button"),
+      press: (target, clientX) =>
+        user.pointer({
+          keys: "[MouseLeft>]",
+          target,
+          coords: { clientX },
+        }),
+    }
+  }
+
+  it.each([
+    { clientX: -5, expectedIndex: 0 },
+    { clientX: 14, expectedIndex: 0 },
+    { clientX: 16, expectedIndex: 1 },
+    { clientX: 45, expectedIndex: 1 },
+    { clientX: 46, expectedIndex: 2 },
+    { clientX: 500, expectedIndex: 2 },
+  ])(
+    "focuses segment $expectedIndex for a press at x=$clientX on the field chrome",
+    async ({ clientX, expectedIndex }) => {
+      const { segments, separator, press } = renderField()
+
+      await press(separator, clientX)
+
+      expect(segments[expectedIndex]).toHaveFocus()
+    }
+  )
+
+  it("leaves presses on a segment or button alone", async () => {
+    const { segments, button, press } = renderField()
+
+    // The press is far from the target, so redirecting would pick segment 2.
+    await press(segments[0], 500)
+    expect(segments[0]).toHaveFocus()
+
+    await press(button, 500)
+    expect(button).toHaveFocus()
+    expect(segments[2]).not.toHaveFocus()
+  })
+
+  it("does nothing for a disabled field", async () => {
+    const { segments, separator, press } = renderField({ "data-disabled": "" })
+
+    await press(separator, 5)
+
+    expect(document.body).toHaveFocus()
+    expect(segments[0]).not.toHaveFocus()
   })
 })
 
