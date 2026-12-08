@@ -126,6 +126,9 @@ export class ConnectionManager {
    * if we are connected to a server.
    */
   public getBaseUriParts(): URL | undefined {
+    if (this.mcpBridgeConnection) {
+      return this.mcpBridgeConnection.getBaseUriParts()
+    }
     if (this.websocketConnection instanceof WebsocketConnection) {
       return this.websocketConnection.getBaseUriParts()
     }

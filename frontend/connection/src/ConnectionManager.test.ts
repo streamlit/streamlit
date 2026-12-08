@@ -666,6 +666,8 @@ describe("ConnectionManager in an MCP Apps view", () => {
     expect(callTool).toHaveBeenCalledWith("view_poll", { session_id: "s_1" })
     expect(establishStaticConnection).not.toHaveBeenCalled()
     expect(connectionManager.getCachedMessageHashes()).toEqual([])
+    // The app needs a base URI to send a rerun, which a view has none of.
+    expect(connectionManager.getBaseUriParts()).toBeInstanceOf(URL)
     connectionManager.disconnect()
   })
 })

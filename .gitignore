@@ -8,6 +8,7 @@ __pycache__/
 
 # Distribution / packaging
 build/
+build-view/
 dist/
 eggs/
 .eggs/

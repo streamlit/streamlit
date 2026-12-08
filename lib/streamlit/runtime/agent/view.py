@@ -37,8 +37,10 @@ import binascii
 import json
 import secrets
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
+from streamlit import file_util
 from streamlit.logger import get_logger
 from streamlit.proto.BackMsg_pb2 import BackMsg
 from streamlit.runtime.agent.errors import AgentRequestError
@@ -103,304 +105,14 @@ _VIEW_SEND_DESCRIPTION: Final = (
     "Used by the view to send the user's action in the app. The model does not call it."
 )
 
-_VIEW_HTML: Final = """\
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Streamlit app</title>
-<style>
-  body { margin: 12px; font: 14px system-ui, sans-serif; }
-  .slider { margin: 10px 0; }
-  .slider label { display: block; margin-bottom: 4px; }
-  .slider input { width: 100%; }
-  #text { margin: 12px 0; white-space: pre-wrap; }
-  #status { color: #888; font-size: 12px; }
-</style>
-</head>
-<body>
-<div id="sliders"></div>
-<div id="text"></div>
-<div id="status" role="status">Connecting to the app\u2026</div>
-<script>
-(function () {
-  var nextId = 1;
-  var pending = {};
-  var started = false;
-  var received = 0;
-  var sent = 0;
-  var sessionId = null;
-  var status = document.getElementById("status");
-  var slidersBox = document.getElementById("sliders");
-  var textBox = document.getElementById("text");
-  var sliders = {};
+# The view's document, which the frontend build writes into the static files.
+_VIEW_FILE_NAME: Final = "view.html"
 
-  function post(message) {
-    window.parent.postMessage(Object.assign({ jsonrpc: "2.0" }, message), "*");
-  }
-  function request(method, params) {
-    var id = nextId++;
-    return new Promise(function (resolve, reject) {
-      pending[id] = { resolve: resolve, reject: reject };
-      post({ id: id, method: method, params: params });
-    });
-  }
-  function call(name, args) {
-    return request("tools/call", { name: name, arguments: args }).then(
-      function (result) {
-        var text = result.content && result.content[0] && result.content[0].text;
-        var body = JSON.parse(text);
-        if (result.isError) {
-          var error = new Error(body.error.message);
-          error.code = body.error.code;
-          throw error;
-        }
-        return body;
-      }
-    );
-  }
-  function show() {
-    status.textContent = "Following the app. Received: " + received +
-      " messages. Sent: " + sent + " changes.";
-  }
-
-  // A minimal protobuf reader and writer: just what this view needs.
-  function bytesOf(base64) {
-    var binary = atob(base64);
-    var bytes = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
-    return bytes;
-  }
-  function fields(bytes) {
-    var out = [];
-    var i = 0;
-    function varint() {
-      var value = 0;
-      var scale = 1;
-      for (;;) {
-        var b = bytes[i++];
-        value += (b & 127) * scale;
-        if (b < 128) { return value; }
-        scale *= 128;
-      }
-    }
-    while (i < bytes.length) {
-      var key = varint();
-      var number = Math.floor(key / 8);
-      var wire = key % 8;
-      if (wire === 0) {
-        out.push({ n: number, v: varint() });
-      } else if (wire === 1) {
-        out.push({ n: number, b: bytes.subarray(i, i + 8) });
-        i += 8;
-      } else if (wire === 2) {
-        var length = varint();
-        out.push({ n: number, b: bytes.subarray(i, i + length) });
-        i += length;
-      } else if (wire === 5) {
-        out.push({ n: number, b: bytes.subarray(i, i + 4) });
-        i += 4;
-      } else {
-        break;
-      }
-    }
-    return out;
-  }
-  function first(list, number) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].n === number) { return list[i]; }
-    }
-    return null;
-  }
-  function text(field) { return field ? new TextDecoder().decode(field.b) : ""; }
-  function double(bytes) {
-    return new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0, true);
-  }
-  // A field at its default, such as a minimum of 0, is absent on the wire.
-  function number(list, id) {
-    var field = first(list, id);
-    return field ? double(field.b) : 0;
-  }
-  function doubles(list, number) {
-    var out = [];
-    list.forEach(function (field) {
-      if (field.n !== number) { return; }
-      if (field.b.length === 8) { out.push(double(field.b)); return; }
-      for (var o = 0; o + 8 <= field.b.length; o += 8) {
-        out.push(double(field.b.subarray(o, o + 8)));
-      }
-    });
-    return out;
-  }
-  function lengthDelimited(number, payload) {
-    var head = [];
-    var key = number * 8 + 2;
-    function varint(value) {
-      while (value >= 128) { head.push((value % 128) + 128); value = Math.floor(value / 128); }
-      head.push(value);
-    }
-    varint(key);
-    varint(payload.length);
-    var out = new Uint8Array(head.length + payload.length);
-    out.set(head, 0);
-    out.set(payload, head.length);
-    return out;
-  }
-  function sliderChange(id, value) {
-    var encodedId = new TextEncoder().encode(id);
-    var data = new Uint8Array(8);
-    new DataView(data.buffer).setFloat64(0, value, true);
-    // BackMsg.rerun_script(11).widget_states(2).widgets(1) { id(1), double_array_value(7).data(1) }
-    var widget = new Uint8Array([].concat(
-      Array.from(lengthDelimited(1, encodedId)),
-      Array.from(lengthDelimited(7, lengthDelimited(1, data)))
-    ));
-    var message = lengthDelimited(11, lengthDelimited(2, lengthDelimited(1, widget)));
-    var binary = "";
-    message.forEach(function (b) { binary += String.fromCharCode(b); });
-    return btoa(binary);
-  }
-
-  // Slider elements are drawn from the messages; a rerun resends them with
-  // their default, which only replaces what the user set when `set_value` says
-  // the app wants it to.
-  function onMessage(base64) {
-    var delta = first(fields(bytesOf(base64)), 5);
-    var element = delta && first(fields(delta.b), 3);
-    if (!element) { return; }
-    var kinds = fields(element.b);
-    var slider = first(kinds, 21);
-    var markdown = first(kinds, 29);
-    if (markdown) {
-      textBox.textContent = text(first(fields(markdown.b), 1));
-    }
-    if (slider) { onSlider(fields(slider.b)); }
-  }
-  function onSlider(f) {
-    var id = text(first(f, 1));
-    var label = text(first(f, 3));
-    var min = number(f, 7);
-    var max = number(f, 8);
-    var step = number(f, 9);
-    var setValue = first(f, 11) && first(f, 11).v === 1;
-    var value = doubles(f, setValue ? 10 : 6)[0] || 0;
-    var entry = sliders[id];
-    if (!entry) {
-      var box = document.createElement("div");
-      box.className = "slider";
-      var title = document.createElement("label");
-      var input = document.createElement("input");
-      input.type = "range";
-      box.appendChild(title);
-      box.appendChild(input);
-      slidersBox.appendChild(box);
-      entry = sliders[id] = { title: title, input: input, label: label, sending: false, dirty: false };
-      input.addEventListener("input", function () {
-        entry.dirty = true;
-        draw(entry);
-        flush(id);
-      });
-      setValue = true;
-    }
-    entry.label = label;
-    entry.input.min = min;
-    entry.input.max = max;
-    entry.input.step = step;
-    if (setValue && !entry.dirty) { entry.input.value = value; }
-    draw(entry);
-  }
-  function draw(entry) {
-    entry.title.textContent = entry.label + ": " + entry.input.value;
-  }
-
-  // One change in flight per slider. A drag that moves on meanwhile sends only
-  // its latest value afterwards.
-  function flush(id) {
-    var entry = sliders[id];
-    if (entry.sending || !entry.dirty) { return; }
-    entry.sending = true;
-    entry.dirty = false;
-    call("view_send", { session_id: sessionId, message: sliderChange(id, Number(entry.input.value)) })
-      .then(function () { sent += 1; show(); })
-      .catch(function (error) {
-        entry.dirty = true;
-        if (error.code !== "session_busy") { status.textContent = "Could not send: " + error.message; }
-      })
-      .then(function () {
-        entry.sending = false;
-        if (entry.dirty) { setTimeout(function () { flush(id); }, 300); }
-      });
-  }
-
-  async function follow(id) {
-    if (started) { return; }
-    started = true;
-    sessionId = id;
-    var cursor = null;
-    try {
-      for (;;) {
-        var args = { session_id: sessionId };
-        if (cursor !== null) { args.cursor = cursor; }
-        var poll = await call("view_poll", args);
-        if (poll.state === "replaced") {
-          status.textContent = "This view moved to a newer one.";
-          return;
-        }
-        if (poll.state === "lost") {
-          cursor = null;
-          continue;
-        }
-        cursor = poll.cursor;
-        received += poll.messages.length;
-        poll.messages.forEach(onMessage);
-        show();
-      }
-    } catch (error) {
-      status.textContent = "Could not show the app: " + error.message;
-    }
-  }
-
-  window.addEventListener("message", function (event) {
-    if (event.source !== window.parent) { return; }
-    var message = event.data;
-    if (!message || message.jsonrpc !== "2.0") { return; }
-    if (message.method === undefined) {
-      var entry = pending[message.id];
-      if (!entry) { return; }
-      delete pending[message.id];
-      if (message.error) {
-        entry.reject(new Error(message.error.message));
-      } else {
-        entry.resolve(message.result);
-      }
-      return;
-    }
-    if (message.id !== undefined) {
-      // A request from the host, such as a teardown or a ping.
-      post({ id: message.id, result: {} });
-      return;
-    }
-    if (message.method === "ui/notifications/tool-input") {
-      var args = (message.params && message.params.arguments) || {};
-      if (typeof args.session_id === "string") { follow(args.session_id); }
-    }
-  });
-
-  request("ui/initialize", {
-    protocolVersion: "2026-01-26",
-    clientInfo: { name: "streamlit-view", version: "0" },
-    appCapabilities: {}
-  }).then(function () {
-    post({ method: "ui/notifications/initialized", params: {} });
-  }).catch(function (error) {
-    status.textContent = "The host did not accept the view: " + error.message;
-  });
-})();
-</script>
-</body>
-</html>
-"""
+_MISSING_VIEW_HTML: Final = (
+    "<!doctype html><html lang='en'><body><p>This build of Streamlit has no "
+    "view. Build the frontend with <code>make frontend-fast</code>.</p></body>"
+    "</html>"
+)
 
 
 def build_tools() -> list[dict[str, Any]]:
@@ -484,18 +196,28 @@ def list_resources() -> dict[str, Any]:
     }
 
 
+def _view_html() -> str:
+    path = Path(file_util.get_static_dir()) / _VIEW_FILE_NAME
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        _LOGGER.warning("The view's document %s is missing.", path)
+        return _MISSING_VIEW_HTML
+
+
 def read_resource() -> dict[str, Any]:
     """The ``resources/read`` result for the view: its HTML, and the metadata a
     host builds the view's Content Security Policy from.
 
     The view declares no domains, so it can load nothing from outside itself.
+    It reads a file, so a caller on the event loop runs it in a thread.
     """
     return {
         "contents": [
             {
                 "uri": VIEW_RESOURCE_URI,
                 "mimeType": VIEW_MIME_TYPE,
-                "text": _VIEW_HTML,
+                "text": _view_html(),
                 "_meta": {"ui": {"prefersBorder": True}},
             }
         ]
