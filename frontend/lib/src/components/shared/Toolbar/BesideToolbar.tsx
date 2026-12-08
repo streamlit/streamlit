@@ -42,9 +42,9 @@
 
 import {
   createContext,
+  type FocusEventHandler,
   type ReactElement,
   type FocusEvent as ReactFocusEvent,
-  type FocusEventHandler,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
@@ -66,6 +66,8 @@ import {
   shift,
   useFloating,
 } from "@floating-ui/react"
+
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import IsDialogContext from "~lib/components/core/IsDialogContext"
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
@@ -169,8 +171,15 @@ export interface BesideToolbarProps {
   /** Stable id shared with the in-tree anchor / portal for focus restore. */
   toolbarId?: string
   labelContext?: string
-  /** Lets `Toolbar` remember the focused action across beside/overlay remounts. */
+  /**
+   * When remounting from overlay with this toolbar focused, focus the matching
+   * action after mount (and skip `inert` so `focus()` is not ignored).
+   */
+  restoreFocusLabel?: string | null
+  onRestoreFocus?: () => void
+  /** Lets `Toolbar` remember / clear focus across beside/overlay remounts. */
   onFocusCapture?: FocusEventHandler<HTMLDivElement>
+  onBlurCapture?: FocusEventHandler<HTMLDivElement>
   children: ReactNode
 }
 
@@ -187,7 +196,10 @@ export function BesideToolbar({
   hasActions,
   toolbarId: toolbarIdProp,
   labelContext,
+  restoreFocusLabel = null,
+  onRestoreFocus,
   onFocusCapture,
+  onBlurCapture,
   children,
 }: BesideToolbarProps): ReactElement {
   const theme = useEmotionTheme()
@@ -204,11 +216,13 @@ export function BesideToolbar({
   const [isHovered, setIsHovered] = useState(false)
   const isHoveredRef = useRef(isHovered)
   isHoveredRef.current = isHovered
-  const [isFocusWithin, setIsFocusWithin] = useState(false)
+  const shouldRestoreFocus = !isNullOrEmptyString(restoreFocusLabel)
+  const [isFocusWithin, setIsFocusWithin] = useState(shouldRestoreFocus)
   // True while focus is inside the portaled bar. Only then are its buttons in
   // the tab order; otherwise Tab would reach them at the end of the page,
-  // after all app content.
-  const [isKeyboardInToolbar, setIsKeyboardInToolbar] = useState(false)
+  // after all app content. Seed true when restoring so the bar is not `inert`.
+  const [isKeyboardInToolbar, setIsKeyboardInToolbar] =
+    useState(shouldRestoreFocus)
   const isKeyboardInToolbarRef = useRef(isKeyboardInToolbar)
   isKeyboardInToolbarRef.current = isKeyboardInToolbar
   // True when the element is inside a portaled overlay, such as an `st.popover`
@@ -513,6 +527,42 @@ export function BesideToolbar({
     applyToolbarButtonTabIndices,
   ])
 
+  // Overlay → beside remount: drop `inert` and restore the matching action.
+  // Browsers ignore focus() on inert subtrees. Retry on a microtask if the
+  // portal ref is not attached yet in this layout pass.
+  useLayoutEffect(() => {
+    if (isNullOrEmptyString(restoreFocusLabel)) {
+      return
+    }
+    const focusMatching = (): boolean => {
+      const root = refs.floating.current
+      if (!root) {
+        return false
+      }
+      root.removeAttribute("inert")
+      applyToolbarButtonTabIndices(root, true)
+      const button = root.querySelector(
+        `button[aria-label="${CSS.escape(restoreFocusLabel)}"]`
+      )
+      if (button instanceof HTMLElement) {
+        button.focus()
+      }
+      onRestoreFocus?.()
+      return true
+    }
+    if (focusMatching()) {
+      return
+    }
+    queueMicrotask(() => {
+      focusMatching()
+    })
+  }, [
+    restoreFocusLabel,
+    refs.floating,
+    applyToolbarButtonTabIndices,
+    onRestoreFocus,
+  ])
+
   // Focused actions can unmount without a `focusout` (e.g. Clear selection).
   // Drop keyboard-in-toolbar state so remaining buttons don't sit in
   // document-end tab order. Skip while focus is still on the entry sentinel
@@ -634,6 +684,7 @@ export function BesideToolbar({
               isBeside
               isShown={isShown}
               onFocusCapture={onFocusCapture}
+              onBlurCapture={onBlurCapture}
               onKeyDown={handleToolbarKeyDown}
               // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
               // Keep the focused bar interactive even if hover/lock would hide it.

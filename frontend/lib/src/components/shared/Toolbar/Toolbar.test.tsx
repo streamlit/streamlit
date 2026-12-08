@@ -839,6 +839,121 @@ describe("Toolbar beside an element", () => {
     })
   })
 
+  it("does not steal focus on mode change after leaving the toolbar", async () => {
+    const { rerender } = render(
+      <>
+        <button type="button">outside</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({ locked: true, isFullScreen: false })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Download",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const download = document.querySelector(
+      'button[aria-label="Download"]'
+    ) as HTMLButtonElement
+    act(() => {
+      download.focus()
+    })
+    await waitFor(() => {
+      expect(download).toHaveFocus()
+    })
+
+    const outside = screen.getByRole("button", { name: "outside" })
+    act(() => {
+      outside.focus()
+    })
+    expect(outside).toHaveFocus()
+
+    rerender(
+      <>
+        <button type="button">outside</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({ locked: true, isFullScreen: true })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Download",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    expect(outside).toHaveFocus()
+  })
+
+  it("restores focused action when switching overlay back to beside", async () => {
+    const { rerender } = render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false, isFullScreen: true })}>
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Download",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const download = document.querySelector(
+      'button[aria-label="Download"]'
+    ) as HTMLButtonElement
+    expect(download).toBeTruthy()
+    act(() => {
+      download.focus()
+    })
+    expect(download).toHaveFocus()
+
+    rerender(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ locked: false, isFullScreen: false })}
+          >
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Download",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('button[aria-label="Download"]')
+      ).toHaveFocus()
+    })
+  })
+
   it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {
     render(
       <>

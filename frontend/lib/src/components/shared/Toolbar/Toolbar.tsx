@@ -32,7 +32,7 @@ import {
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 
-import { isNullOrUndefined } from "@streamlit/utils"
+import { isNullOrEmptyString, isNullOrUndefined } from "@streamlit/utils"
 
 import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import Button, {
@@ -174,7 +174,11 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   labelContext,
 }): ReactElement => {
   const toolbarId = useId()
+  // Only restore across beside↔overlay remounts when this toolbar currently
+  // holds focus. Snapshot during render (before unmount blur clears the refs).
+  const isFocusWithinToolbarRef = useRef(false)
   const lastFocusedActionLabelRef = useRef<string | null>(null)
+  const pendingRestoreLabelRef = useRef<string | null>(null)
   const showFullscreenButton =
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
@@ -193,6 +197,17 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   const placementMode = isPlacedBeside ? "beside" : "overlay"
   const prevPlacementModeRef = useRef(placementMode)
 
+  if (prevPlacementModeRef.current !== placementMode) {
+    const label = lastFocusedActionLabelRef.current
+    pendingRestoreLabelRef.current =
+      isFocusWithinToolbarRef.current && !isNullOrEmptyString(label)
+        ? label
+        : null
+    prevPlacementModeRef.current = placementMode
+  }
+
+  const pendingRestoreLabel = pendingRestoreLabelRef.current
+
   const rememberFocusedAction = (event: ReactFocusEvent): void => {
     const target = event.target
     if (!(target instanceof HTMLElement)) {
@@ -202,22 +217,36 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
       return
     }
     const label = target.getAttribute("aria-label")
-    if (label) {
+    if (!isNullOrEmptyString(label)) {
       lastFocusedActionLabelRef.current = label
+      isFocusWithinToolbarRef.current = true
     }
   }
 
-  // Beside ↔ overlay remounts the action buttons (fullscreen enter/exit).
-  // Restore keyboard focus to the matching aria-label when it still exists.
+  const clearFocusedActionIfLeaving = (event: ReactFocusEvent): void => {
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) {
+      return
+    }
+    isFocusWithinToolbarRef.current = false
+    lastFocusedActionLabelRef.current = null
+  }
+
+  const consumePendingRestoreLabel = (): void => {
+    pendingRestoreLabelRef.current = null
+  }
+
+  // Overlay path: restore after remount. Beside path restores inside
+  // BesideToolbar (must clear `inert` before focus).
   useLayoutEffect(() => {
-    if (prevPlacementModeRef.current === placementMode) {
+    if (placementMode === "beside") {
       return
     }
-    prevPlacementModeRef.current = placementMode
-    const label = lastFocusedActionLabelRef.current
-    if (!label) {
+    const label = pendingRestoreLabel
+    if (isNullOrEmptyString(label)) {
       return
     }
+    pendingRestoreLabelRef.current = null
     queueMicrotask(() => {
       const button = document.querySelector(
         `[data-st-toolbar-id="${CSS.escape(toolbarId)}"][data-testid="stElementToolbar"] button[aria-label="${CSS.escape(label)}"]`
@@ -226,7 +255,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
         button.focus()
       }
     })
-  }, [placementMode, toolbarId])
+  }, [placementMode, pendingRestoreLabel, toolbarId])
 
   const actions = (
     <>
@@ -257,7 +286,10 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
         hasActions={hasActions}
         toolbarId={toolbarId}
         labelContext={labelContext}
+        restoreFocusLabel={pendingRestoreLabel}
+        onRestoreFocus={consumePendingRestoreLabel}
         onFocusCapture={rememberFocusedAction}
+        onBlurCapture={clearFocusedActionIfLeaving}
       >
         {actions}
       </BesideToolbar>
@@ -272,6 +304,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
       locked={locked || isFullScreen}
       target={target}
       onFocusCapture={rememberFocusedAction}
+      onBlurCapture={clearFocusedActionIfLeaving}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
         {actions}
