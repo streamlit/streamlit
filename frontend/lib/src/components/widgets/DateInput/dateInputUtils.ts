@@ -445,18 +445,45 @@ export function formatDateFieldCopy(
   return formatted.length > 0 ? formatted.join(" \u2013 ") : null
 }
 
+/** True when some but not all of a field's segments are empty placeholders. */
+export function isFieldPartiallyTyped(field: Element): boolean {
+  const segs = field.querySelectorAll('[role="spinbutton"]')
+  const placeholders = field.querySelectorAll(
+    '[role="spinbutton"][data-placeholder="true"]'
+  )
+  return placeholders.length > 0 && placeholders.length < segs.length
+}
+
+/** True when any date field in `container` is partially typed. A range has one
+ * `[data-range-field]` per date; otherwise the container is the one field. */
+export function hasPartiallyTypedField(
+  container: HTMLElement | null
+): boolean {
+  if (!container) return false
+  const rangeFields = container.querySelectorAll("[data-range-field]")
+  const fields = rangeFields.length > 0 ? Array.from(rangeFields) : [container]
+  return fields.some(isFieldPartiallyTyped)
+}
+
 /**
  * Replaces the default copy with `text`. The segments are separate editable
  * elements that can't be selected as one string, so date fields need this to
  * make copy work. Leaves the default copy alone when `text` is null (empty
- * field) or when the copy comes from outside the field's DOM, such as the
- * error tooltip, whose portal still bubbles events to the field.
+ * field), when a date is partially typed (the display state still holds digits
+ * the user deleted), or when the copy comes from outside the field's DOM, such
+ * as the error tooltip, whose portal still bubbles events to the field.
  */
 export function setCopyEventText(
   e: ClipboardEvent<HTMLElement>,
   text: string | null
 ): void {
-  if (text === null || !e.currentTarget.contains(e.target as Node)) return
+  if (
+    text === null ||
+    !e.currentTarget.contains(e.target as Node) ||
+    hasPartiallyTypedField(e.currentTarget)
+  ) {
+    return
+  }
   e.preventDefault()
   e.clipboardData.setData("text/plain", text)
 }

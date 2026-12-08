@@ -4084,6 +4084,40 @@ describe("DateInput copy handling", () => {
     expect(copied.text).toBe("2019/07/06")
   })
 
+  it("leaves the default copy alone when a single date is partially cleared", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2026-11-01"], min: "2026-01-01" })
+    render(<DateInput {...props} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await clearSegment(user, day)
+    const copied = fireCopyEvent(day)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it.each(["start", "end"] as const)(
+    "leaves the default copy alone when the range %s date is partially cleared",
+    async which => {
+      const user = userEvent.setup()
+      const props = getProps({
+        isRange: true,
+        default: ["2026-11-01", "2026-11-30"],
+        min: "2026-01-01",
+      })
+      render(<DateInput {...props} />)
+
+      const region = screen.getByTestId("stDateInput")
+      const { day } = getRangeDateSegments(region, which)
+      await clearSegment(user, day)
+      const copied = fireCopyEvent(day)
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    }
+  )
+
   it.each([
     { label: "single", isRange: false },
     { label: "range", isRange: true },

@@ -73,6 +73,8 @@ import {
   formatDateFieldCopy,
   getQuickSelectPresets,
   getSafeLocale,
+  hasPartiallyTypedField,
+  isFieldPartiallyTyped,
   isSegmentCleared,
   isValidSegmentValue,
   noop,
@@ -245,14 +247,6 @@ function compact(dates: (CalendarDate | null)[]): CalendarDate[] {
   return dates.filter((d): d is CalendarDate => d !== null)
 }
 
-function isFieldPartiallyTyped(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
-  const placeholders = field.querySelectorAll(
-    '[role="spinbutton"][data-placeholder="true"]'
-  )
-  return placeholders.length > 0 && placeholders.length < segs.length
-}
-
 function isFieldFullyCleared(field: Element): boolean {
   const segs = field.querySelectorAll('[role="spinbutton"]')
   if (segs.length === 0) {
@@ -409,12 +403,6 @@ function shouldNotifyRangePending(
   hasEdited: boolean
 ): boolean {
   return !rangeEqual(pending, committed) || (pending.length === 0 && hasEdited)
-}
-
-function hasPartiallyTypedField(container: HTMLElement | null): boolean {
-  const fields = container?.querySelectorAll("[data-range-field]")
-  if (!fields) return false
-  return Array.from(fields).some(isFieldPartiallyTyped)
 }
 
 function RangeDateInput({

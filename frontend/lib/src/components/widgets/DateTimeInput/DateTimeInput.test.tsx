@@ -672,6 +672,19 @@ describe("DateTimeInput widget", () => {
       )
     })
 
+    it("leaves the default copy alone when a segment is cleared", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: ["2025-11-19T16:45"] })
+      render(<DateTimeInput {...props} />)
+
+      const segments = screen.getAllByRole("spinbutton")
+      await clearSegment(user, segments.at(-1))
+      const copied = fireCopyEvent(segments[0])
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    })
+
     it("leaves the default copy alone when the field is empty", () => {
       const props = getProps({ default: [] })
       render(<DateTimeInput {...props} />)
