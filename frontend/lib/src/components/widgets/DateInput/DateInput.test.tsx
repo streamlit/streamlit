@@ -4105,7 +4105,7 @@ describe("DateInput copy handling", () => {
   )
 })
 
-describe("DateInput focus from field chrome", () => {
+describe("DateInput focus from field wrapper", () => {
   it("focuses a range segment when the separator is pressed", async () => {
     const user = userEvent.setup()
     render(<DateInput {...getProps({ isRange: true })} />)

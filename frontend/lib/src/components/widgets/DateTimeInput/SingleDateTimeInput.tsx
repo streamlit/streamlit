@@ -737,7 +737,7 @@ function SingleDateTimeInput({
     [disabled, format, includeSeconds, onChange, onEdit, toIso]
   )
 
-  // Copy writes the displayed datetime in the paste-compatible format.
+  // Copies the displayed datetime in a format the paste handler accepts.
   const handleCopy = useCallback(
     (e: ClipboardEvent<HTMLDivElement>): void => {
       setCopyEventText(

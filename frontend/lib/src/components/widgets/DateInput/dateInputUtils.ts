@@ -431,9 +431,9 @@ export function formatCalendarDate(
 }
 
 /**
- * Formats the clipboard text for copying a date field: one date, or
- * `start – end` for a range. `parseDateFieldPaste` accepts both outputs.
- * Returns null when the field has no date to copy.
+ * Formats a date field's clipboard text: each non-empty date in `format`,
+ * joined by ` – `. `parseDateFieldPaste` accepts the result. Returns null
+ * when every date is empty.
  */
 export function formatDateFieldCopy(
   dates: readonly (CalendarDate | null)[],
@@ -446,29 +446,31 @@ export function formatDateFieldCopy(
 }
 
 /**
- * Replaces the default copy with `text`. Leaves the default copy alone when
- * `text` is null, e.g. for an empty field. The segments are separate editable
+ * Replaces the default copy with `text`. The segments are separate editable
  * elements that can't be selected as one string, so date fields need this to
- * make copy work.
+ * make copy work. Leaves the default copy alone when `text` is null (empty
+ * field) or when the copy comes from outside the field's DOM, such as the
+ * error tooltip, whose portal still bubbles events to the field.
  */
 export function setCopyEventText(
   e: ClipboardEvent<HTMLElement>,
   text: string | null
 ): void {
-  if (text === null) return
+  if (text === null || !e.currentTarget.contains(e.target as Node)) return
   e.preventDefault()
   e.clipboardData.setData("text/plain", text)
 }
 
 /**
- * `onMouseDown` handler for a date field wrapper. A press on the field chrome
- * (range separator, padding, trailing icons) would otherwise leave focus on
- * the page, so copy and paste have no target. It focuses the segment nearest
- * to the press instead. Presses on segments and buttons are left alone.
+ * Focuses the segment nearest to a press on non-interactive field chrome
+ * (range separator, padding, trailing area), so copy and paste have a
+ * target. Presses on segments, buttons, and disabled fields are left alone,
+ * as are non-primary buttons, so the context menu still opens.
  */
 export function focusNearestSegmentOnMouseDown(
   e: MouseEvent<HTMLElement>
 ): void {
+  if (e.button !== 0) return
   const field = e.currentTarget
   const target = e.target as HTMLElement
   if (field.hasAttribute("data-disabled") || !field.contains(target)) return

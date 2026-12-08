@@ -625,7 +625,7 @@ describe("DateTimeInput widget", () => {
     })
   })
 
-  describe("Focus from field chrome", () => {
+  describe("Focus from field wrapper", () => {
     it("focuses a segment when the field wrapper is pressed", async () => {
       const user = userEvent.setup()
       render(<DateTimeInput {...getProps()} />)

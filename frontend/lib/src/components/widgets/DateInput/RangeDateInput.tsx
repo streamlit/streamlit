@@ -1411,7 +1411,7 @@ function RangeDateInput({
     [makeHandlePaste, displayEnd]
   )
 
-  // Copy writes the displayed range in the paste-compatible format.
+  // Copies the displayed range in a format the paste handler accepts.
   const handleCopy = useCallback(
     (e: ClipboardEvent<HTMLDivElement>): void => {
       setCopyEventText(

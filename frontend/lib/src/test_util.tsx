@@ -191,11 +191,13 @@ export function fireCopyEvent(target: HTMLElement): {
   defaultPrevented: boolean
 } {
   const setData = vi.fn()
-  const notPrevented = fireEvent.copy(target, { clipboardData: { setData } })
+  const eventWasNotPrevented = fireEvent.copy(target, {
+    clipboardData: { setData },
+  })
   const text: unknown = setData.mock.calls[0]?.[1]
   return {
     text: typeof text === "string" ? text : null,
-    defaultPrevented: !notPrevented,
+    defaultPrevented: !eventWasNotPrevented,
   }
 }
 

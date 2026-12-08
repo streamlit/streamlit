@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { createElement } from "react"
+import { type ClipboardEvent, createElement } from "react"
 
 import {
   BuddhistCalendar,
@@ -25,11 +25,12 @@ import {
 } from "@internationalized/date"
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import { createPortal } from "react-dom"
 import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
-import { render } from "~lib/test_util"
+import { fireCopyEvent, render } from "~lib/test_util"
 
 import {
   applyPartialSegmentToDate,
@@ -61,6 +62,7 @@ import {
   parsePastedDateRange,
   readCalendarDateFromField,
   reorderSegments,
+  setCopyEventText,
   snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
@@ -339,6 +341,61 @@ describe("formatDateFieldCopy", () => {
   )
 })
 
+describe("setCopyEventText", () => {
+  function renderField(text: string | null): {
+    inside: HTMLElement
+    portaled: HTMLElement
+  } {
+    render(
+      createElement(
+        "div",
+        {
+          onCopy: (e: ClipboardEvent<HTMLElement>): void =>
+            setCopyEventText(e, text),
+        },
+        createElement("span", { "data-testid": "inside" }),
+        // React bubbles events from a portal to the parent in the React tree
+        // even though the portal's DOM node is outside the field.
+        createPortal(
+          createElement("span", { "data-testid": "portaled" }),
+          document.body
+        )
+      )
+    )
+    return {
+      inside: screen.getByTestId("inside"),
+      portaled: screen.getByTestId("portaled"),
+    }
+  }
+
+  it("replaces the default copy for a copy inside the field", () => {
+    const { inside } = renderField("01.11.2026")
+
+    expect(fireCopyEvent(inside)).toEqual({
+      text: "01.11.2026",
+      defaultPrevented: true,
+    })
+  })
+
+  it("leaves the default copy alone for null text", () => {
+    const { inside } = renderField(null)
+
+    expect(fireCopyEvent(inside)).toEqual({
+      text: null,
+      defaultPrevented: false,
+    })
+  })
+
+  it("leaves the default copy alone for a copy that bubbles from a portal", () => {
+    const { portaled } = renderField("01.11.2026")
+
+    expect(fireCopyEvent(portaled)).toEqual({
+      text: null,
+      defaultPrevented: false,
+    })
+  })
+})
+
 describe("focusNearestSegmentOnMouseDown", () => {
   const SEGMENT_WIDTH = 10
 
@@ -347,7 +404,11 @@ describe("focusNearestSegmentOnMouseDown", () => {
     segments: HTMLElement[]
     separator: HTMLElement
     button: HTMLElement
-    press: (target: HTMLElement, clientX: number) => Promise<void>
+    press: (
+      target: HTMLElement,
+      clientX: number,
+      keys?: "[MouseLeft>]" | "[MouseRight>]"
+    ) => Promise<void>
   } {
     const user = userEvent.setup()
     render(
@@ -376,9 +437,9 @@ describe("focusNearestSegmentOnMouseDown", () => {
       segments: screen.getAllByTestId("segment"),
       separator: screen.getByTestId("separator"),
       button: screen.getByTestId("button"),
-      press: (target, clientX) =>
+      press: (target, clientX, keys = "[MouseLeft>]") =>
         user.pointer({
-          keys: "[MouseLeft>]",
+          keys,
           target,
           coords: { clientX },
         }),
@@ -393,7 +454,7 @@ describe("focusNearestSegmentOnMouseDown", () => {
     { clientX: 46, expectedIndex: 2 },
     { clientX: 500, expectedIndex: 2 },
   ])(
-    "focuses segment $expectedIndex for a press at x=$clientX on the field chrome",
+    "focuses segment $expectedIndex for a press at x=$clientX on the field wrapper",
     async ({ clientX, expectedIndex }) => {
       const { segments, separator, press } = renderField()
 
@@ -413,6 +474,15 @@ describe("focusNearestSegmentOnMouseDown", () => {
     await press(button, 500)
     expect(button).toHaveFocus()
     expect(segments[2]).not.toHaveFocus()
+  })
+
+  it("ignores non-primary buttons so the context menu still opens", async () => {
+    const { segments, separator, press } = renderField()
+
+    await press(separator, 5, "[MouseRight>]")
+
+    expect(document.body).toHaveFocus()
+    expect(segments[0]).not.toHaveFocus()
   })
 
   it("does nothing for a disabled field", async () => {

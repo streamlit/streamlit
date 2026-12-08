@@ -635,7 +635,7 @@ function SingleDateInput({
     [disabled, format, onChange, displayValue, minDate]
   )
 
-  // Copy writes the displayed date in the paste-compatible format.
+  // Copies the displayed date in a format the paste handler accepts.
   const handleCopy = useCallback(
     (e: ClipboardEvent<HTMLDivElement>): void => {
       setCopyEventText(e, formatDateFieldCopy([displayValue], format))

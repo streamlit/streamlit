@@ -1096,7 +1096,7 @@ def test_calendar_header_with_year_crossing_bounds(app: Page):
 
 
 def test_range_date_input_whole_range_paste(app: Page):
-    """Pasting a full start-end string into either range half commits both dates."""
+    """Pasting a full start-end string into the start or end date field commits both dates."""
     date_input = get_date_input(app, "Range, no date")
     date_field = date_input.get_by_test_id("stDateInputField")
     spinbuttons = date_field.get_by_role("spinbutton")
