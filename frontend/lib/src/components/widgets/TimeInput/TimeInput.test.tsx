@@ -23,7 +23,7 @@ import {
 } from "@streamlit/protobuf"
 
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
-import { render, renderWithContexts } from "~lib/test_util"
+import { fireCopyEvent, render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import TimeInput, { type Props } from "./TimeInput"
@@ -3115,5 +3115,87 @@ describe("TimeInput no-op interactions", () => {
       expect.objectContaining({ fromUser: true })
     )
     expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+})
+
+describe("TimeInput copy handling", () => {
+  it.each([
+    { desc: "HH:MM", props: { default: "12:45" }, expected: "12:45" },
+    {
+      desc: "HH:MM:SS with a seconds step",
+      props: { default: "12:44:15", step: 30 },
+      expected: "12:44:15",
+    },
+    {
+      desc: "24-hour text when the field shows AM/PM",
+      props: { default: "14:30", format: "12h" },
+      expected: "14:30",
+    },
+  ])("copies the displayed time as $desc", ({ props, expected }) => {
+    render(<TimeInput {...getProps(props)} />)
+
+    const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+    expect(copied.text).toBe(expected)
+    expect(copied.defaultPrevented).toBe(true)
+  })
+
+  it("leaves the default copy alone when the field is empty", () => {
+    render(<TimeInput {...getProps({ default: undefined })} />)
+
+    const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it("leaves the default copy alone when a segment is cleared", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment, minuteSegment] = screen.getAllByRole("spinbutton")
+    await user.click(minuteSegment)
+    await user.keyboard("{Backspace}{Backspace}")
+    const copied = fireCopyEvent(hourSegment)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it("leaves the default copy alone while a rejected paste is shown", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.paste("25:00")
+    expect(hourSegment).toHaveTextContent("25")
+    const copied = fireCopyEvent(hourSegment)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+})
+
+describe("TimeInput focus from field wrapper", () => {
+  it("focuses a segment when the field wrapper is pressed", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps()} />)
+    const display = screen.getByTestId("stTimeInputTimeDisplay")
+    expect(document.body).toHaveFocus()
+
+    await user.click(display)
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    expect(display).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it("does not focus a segment when the field is disabled", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({}, { disabled: true })} />)
+
+    await user.click(screen.getByTestId("stTimeInputTimeDisplay"))
+
+    expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
   })
 })

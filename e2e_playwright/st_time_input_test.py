@@ -27,6 +27,7 @@ from e2e_playwright.conftest import (
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -797,3 +798,39 @@ def test_time_input_required_marker_and_error_rendering(
     themed_app.get_by_text("Required time inputs:", exact=True).click()
     expect(widget.get_by_test_id("stTooltipErrorHoverTarget")).to_be_visible()
     assert_snapshot(widget, name="st_time_input-required_error")
+
+
+def test_time_input_copy_pastes_into_another_time_input(app: Page):
+    """Copying a time yields HH:MM text that pastes into an empty time input."""
+    source_segments = get_time_input(app, "Time input 1 (8:45)").get_by_role(
+        "spinbutton"
+    )
+    copied = copy_from(source_segments.first)
+    assert copied == "08:45"
+    assert copy_from(source_segments.last) == copied
+
+    target = get_time_input(app, "Time input 8 (empty)")
+    target_segments = target.get_by_role("spinbutton")
+    assert copy_from(target_segments.first) is None
+
+    target_segments.first.click()
+    paste_into(target_segments.first, copied)
+    wait_for_app_run(app)
+    expect_markdown(app, "Value 8: 08:45:00")
+
+
+def test_time_input_click_outside_segments_focuses_a_segment(app: Page):
+    """Clicking the field's trailing area focuses a segment, so copy and paste
+    work from there.
+    """
+    display = get_time_input(app, "Time input 1 (8:45)").get_by_test_id(
+        "stTimeInputTimeDisplay"
+    )
+    box = display.bounding_box()
+    assert box is not None
+
+    display.click(position={"x": box["width"] - 3, "y": 10})
+
+    focused = display.locator(":focus")
+    expect(focused).to_have_attribute("role", "spinbutton")
+    assert copy_from(focused) == "08:45"

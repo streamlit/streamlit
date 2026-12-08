@@ -46,6 +46,10 @@ import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredF
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
 import {
+  focusNearestSegmentOnMouseDown,
+  setCopyEventText,
+} from "~lib/components/widgets/DateInput/dateInputUtils"
+import {
   snapTimeParts,
   stepIncludesSeconds,
 } from "~lib/components/widgets/timeStepSnap"
@@ -580,6 +584,21 @@ function TimeInput({
     [disabled, displayValue, handleChange, step]
   )
 
+  // Copies the displayed time as HH:MM (HH:MM:SS with a seconds step), the
+  // text `handlePaste` accepts. Skipped while a rejected paste is on screen,
+  // because the segments then show text that is not the field's value.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        isNullOrUndefined(displayValue) || pasteOverride
+          ? null
+          : timeToString(stringToTime(displayValue), stepToGranularity(step))
+      )
+    },
+    [displayValue, pasteOverride, step]
+  )
+
   /**
    * Capture-phase key handler for spinbutton segments. Handles:
    * - Enter: commits the current display value and, when the form allows it
@@ -769,6 +788,8 @@ function TimeInput({
           data-has-error={displayedError !== null ? "" : undefined}
           onKeyDownCapture={handleKeyCapture}
           onPaste={handlePaste}
+          onCopy={handleCopy}
+          onMouseDown={focusNearestSegmentOnMouseDown}
         >
           <I18nProvider locale={locale}>
             {/*
