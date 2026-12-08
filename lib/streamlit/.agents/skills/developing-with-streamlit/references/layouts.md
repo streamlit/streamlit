@@ -318,7 +318,9 @@ Use `border=True` on containers for visual grouping. For a titled group, use `st
 
 ```python
 with st.container(border=True):
-    st.subheader("Section title")
+    st.write("Grouped content here")
+
+with st.card("Section title"):
     st.write("Grouped content here")
 ```
 
