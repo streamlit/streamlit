@@ -1066,13 +1066,9 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // Keep the selection when focus moves to the toolbar. The toolbar can
-        // be a child of this element, or portaled beside it inside a card
-        // (`.stElementToolbar` under `#stFloatingOverlayPortal`). The
-        // `closest(".stElementToolbar")` check matches any element's toolbar,
-        // not only this dataframe's — harmless in practice. Safari may not
-        // provide a reliable `relatedTarget`, so the toolbar-class check is an
-        // additional fallback.
+        // Keep the selection when focus moves to a toolbar, whether in-tree or
+        // portaled beside the element inside a card. The class check also covers
+        // Safari, where `relatedTarget` is unreliable.
         const relatedTarget = event.relatedTarget
         const focusMovedToToolbar =
           relatedTarget instanceof Element &&

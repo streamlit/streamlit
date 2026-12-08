@@ -33,6 +33,7 @@ import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 import {
   autoUpdate,
+  FloatingFocusManager,
   FloatingPortal,
   hide,
   offset,
@@ -43,6 +44,7 @@ import {
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import IsDialogContext from "~lib/components/core/IsDialogContext"
+import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import Button, {
   BaseButtonKind,
@@ -184,6 +186,7 @@ function BesideToolbarPortal({
 }): ReactElement {
   const theme = useEmotionTheme()
   const isInDialog = useContext(IsDialogContext)
+  const isInSidebar = useContext(IsSidebarContext)
   const anchorRef = useRef<HTMLSpanElement>(null)
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
@@ -206,19 +209,22 @@ function BesideToolbarPortal({
 
   const isShown = locked || isHovered || isFocusWithin
 
-  const { refs, floatingStyles, middlewareData, update } = useFloating({
-    open: isShown,
-    placement: "right-start",
-    strategy: "fixed",
-    // Skip scroll/resize work while the bar is visually hidden.
-    whileElementsMounted: isShown ? autoUpdate : undefined,
-    middleware: [
-      offset(gapPx),
-      // crossAxis keeps the bar inside the viewport horizontally on narrow screens.
-      shift({ padding: gapPx, crossAxis: true }),
-      hide({ strategy: "referenceHidden" }),
-    ],
-  })
+  // `open` stays true while mounted so FloatingFocusManager keeps tab-order
+  // guards active for visually hidden bars. Position tracking still runs only
+  // while the bar is shown.
+  const { refs, floatingStyles, middlewareData, update, context } =
+    useFloating({
+      open: true,
+      placement: "right-start",
+      strategy: "fixed",
+      whileElementsMounted: isShown ? autoUpdate : undefined,
+      middleware: [
+        offset(gapPx),
+        // crossAxis keeps the bar inside the viewport horizontally on narrow screens.
+        shift({ padding: gapPx, crossAxis: true }),
+        hide({ strategy: "referenceHidden" }),
+      ],
+    })
 
   useLayoutEffect(() => {
     const element = anchorRef.current?.parentElement ?? null
@@ -262,8 +268,7 @@ function BesideToolbarPortal({
     return () => document.removeEventListener("mouseover", handleMouseOver)
   }, [isHovered, clearClose, scheduleClose, refs.floating])
 
-  // Show the bar when keyboard focus moves into the element or the portaled
-  // buttons (preserveTabOrder places them next to the element in tab order).
+  // Show the bar when keyboard focus enters the element or the bar.
   useEffect(() => {
     const isInside = (node: EventTarget | null): boolean =>
       node instanceof Node &&
@@ -308,18 +313,15 @@ function BesideToolbarPortal({
     return () => observer.disconnect()
   }, [])
 
-  // Stay mounted (when the element has size) so keyboard users can tab to the
-  // buttons via preserveTabOrder. Hide visually until hover, lock, or focus.
-  // A reference clipped by a scroll container stays mounted with
-  // `visibility: hidden`, so a brief clip does not remount the bar.
-  const shouldRender = hasSize
-  // Popup only inside dialogs/popovers so a locked main-page bar does not
-  // paint above an unrelated dialog or fullscreen view. Elsewhere, clear the
-  // sidebar (`header + 1`) with `header + 2`.
+  // On the main page, stay below the app header and `st.bottom`. In the
+  // sidebar, stack just above the sidebar. Inside dialogs and popovers, use
+  // `popup`.
   const shownZIndex =
     isInDialog || isInOverlayRoot
       ? theme.zIndices.popup
-      : theme.zIndices.header + 2
+      : isInSidebar
+        ? theme.zIndices.header + 2
+        : theme.zIndices.priority
   // Stable callback so React does not clear/rebind the floating node each render.
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
@@ -328,13 +330,28 @@ function BesideToolbarPortal({
     [refs]
   )
 
+  // Keep the bar mounted while the element has size, so keyboard users can
+  // focus its buttons. Hide it visually until hover, lock, or focus.
+  // Apply clip-hiding only while shown so bars below the fold at mount stay
+  // focusable after the user scrolls them into view.
   return (
     <>
       {/* In-tree marker: its parent is the element the bar is positioned beside and hovered with. */}
       <span ref={anchorRef} data-testid="stElementToolbarAnchor" />
-      {shouldRender && (
+      {hasSize && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID} preserveTabOrder>
-          <BesideToolbarTooltipContext.Provider value={true}>
+          {/*
+            Non-modal focus manager keeps tab-order guards active while the bar
+            is mounted, so buttons sit after the element instead of at the end
+            of document.body, and are not stuck with tabindex="-1" after blur.
+          */}
+          <FloatingFocusManager
+            context={context}
+            modal={false}
+            initialFocus={-1}
+            returnFocus={false}
+            closeOnFocusOut={false}
+          >
             <StyledToolbarWrapper
               ref={setFloatingRef}
               className="stElementToolbar"
@@ -344,17 +361,19 @@ function BesideToolbarPortal({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                visibility: referenceHidden ? "hidden" : "visible",
+                visibility: isShown && referenceHidden ? "hidden" : "visible",
               }}
             >
-              <StyledToolbar
-                isBeside
-                data-testid="stElementToolbarButtonContainer"
-              >
-                {children}
-              </StyledToolbar>
+              <BesideToolbarTooltipContext.Provider value={true}>
+                <StyledToolbar
+                  isBeside
+                  data-testid="stElementToolbarButtonContainer"
+                >
+                  {children}
+                </StyledToolbar>
+              </BesideToolbarTooltipContext.Provider>
             </StyledToolbarWrapper>
-          </BesideToolbarTooltipContext.Provider>
+          </FloatingFocusManager>
         </FloatingPortal>
       )}
     </>

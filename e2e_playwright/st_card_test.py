@@ -212,11 +212,34 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
 
     assert_snapshot(card, name="st_card-toolbar_beside")
 
-    # Keyboard users can focus a portaled action and reveal the bar.
-    fullscreen = toolbar.get_by_role("button", name="Fullscreen")
-    fullscreen.focus()
+    # Move focus just before the portaled bar, then Tab into it. FloatingFocusManager
+    # keeps the buttons after the element in tab order (not at document end).
+    card.evaluate(
+        """card => {
+          const anchor = card.querySelector('[data-testid="stElementToolbarAnchor"]')
+          const host = anchor && anchor.parentElement
+          if (!host) {
+            throw new Error("missing toolbar host")
+          }
+          host.setAttribute("tabindex", "-1")
+          host.focus()
+        }"""
+    )
+    app.keyboard.press("Tab")
+    toolbar = get_element_toolbar(app, card)
     expect(toolbar).to_have_css("opacity", "1")
-    expect(fullscreen).to_be_focused()
+    assert toolbar.evaluate("el => el.contains(document.activeElement)")
+
+    # Tab past the bar, then Shift+Tab back so buttons are not stuck at tabindex=-1.
+    for _ in range(12):
+        app.keyboard.press("Tab")
+        if not toolbar.evaluate("el => el.contains(document.activeElement)"):
+            break
+    else:
+        raise AssertionError("expected to tab past the element toolbar")
+    app.keyboard.press("Shift+Tab")
+    assert toolbar.evaluate("el => el.contains(document.activeElement)")
+    expect(toolbar).to_have_css("opacity", "1")
 
     # Fixed-height cards keep the floating toolbar, so the scroll body reserves
     # the same top padding as `st.container(height=...)`.

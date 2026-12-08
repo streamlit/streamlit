@@ -34,15 +34,27 @@ def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
 
     Floating toolbars are descendants of the element. Beside toolbars inside
     cards are portaled to ``#stFloatingOverlayPortal``. Callers must hover or
-    lock the element first so the bar is revealed (opacity 1); the portal
-    fallback only matches a visible portaled toolbar.
+    lock the element first so the bar is revealed (computed opacity 1).
+
+    Playwright's ``:visible`` treats ``opacity: 0`` as visible, so the portal
+    fallback picks the bar whose computed opacity is ``1`` rather than relying
+    on ``:visible``.
     """
     in_tree = widget_element.get_by_test_id("stElementToolbar")
     if in_tree.count() > 0:
         return in_tree
-    return app.locator(
-        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']:visible"
+
+    portaled = app.locator(
+        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
     )
+    index = portaled.evaluate_all(
+        "els => els.findIndex(el => getComputedStyle(el).opacity === '1')"
+    )
+    if index < 0:
+        # Fall back to the first portaled bar so callers get a clear timeout
+        # from a subsequent expect() when nothing is revealed yet.
+        return portaled.first
+    return portaled.nth(index)
 
 
 def assert_fullscreen_toolbar_button_interactions(

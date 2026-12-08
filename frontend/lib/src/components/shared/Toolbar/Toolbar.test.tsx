@@ -297,8 +297,8 @@ describe("Toolbar beside an element", () => {
     // sub-root; assert the portal host exists and the bar is fixed.
     expect(document.getElementById(FLOATING_OVERLAY_PORTAL_ID)).not.toBeNull()
     expect(toolbar).toHaveStyle({ position: "fixed" })
-    // Main-page beside bars clear the sidebar (`header + 1`) without using popup.
-    expect(toolbar).toHaveStyle({ zIndex: "999992" })
+    // Main-page beside bars stay below app chrome (same layer as in-tree toolbars).
+    expect(toolbar).toHaveStyle({ zIndex: "1" })
     expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
       flexDirection: "column",
     })
