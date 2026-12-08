@@ -224,7 +224,7 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     expect(toolbar).to_have_css("opacity", "1")
     expect(toolbar.locator(":focus")).to_have_count(1)
 
-    # Tab past the bar and Shift+Tab back through the after-sentinel.
+    # Tab past the bar and Shift+Tab back through the entry sentinel.
     for _ in range(12):
         app.keyboard.press("Tab")
         if toolbar.locator(":focus").count() == 0:

@@ -572,7 +572,7 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
-  it("moves focus from the before tab stop into the beside toolbar", async () => {
+  it("moves focus from the entry tab stop into the beside toolbar", async () => {
     const matches = Element.prototype.matches
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (
       this: Element,
@@ -594,9 +594,7 @@ describe("Toolbar beside an element", () => {
 
     await flushFloatingUi()
 
-    const tabStop = document.querySelector(
-      '[data-st-toolbar-tabstop="before"]'
-    )
+    const tabStop = document.querySelector('[data-st-toolbar-tabstop="entry"]')
     expect(tabStop).toBeTruthy()
 
     // Simulate Tab onto the sentinel (keydown sets direction, then focus).
@@ -618,7 +616,110 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
-  it("parks Shift+Tab from the first beside action on the before tab stop", async () => {
+  it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {
+    render(
+      <>
+        <button type="button">before</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({
+                locked: false,
+                onExpand: undefined,
+                onCollapse: undefined,
+              })}
+            />
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    expect(
+      document.querySelector("[data-st-toolbar-tabstop]")
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
+  })
+
+  it("round-trips Tab into the bar and Shift+Tab back from the next control", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: false })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const entryStop = document.querySelector(
+      '[data-st-toolbar-tabstop="entry"]'
+    ) as HTMLElement
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+      )
+      entryStop.focus()
+    })
+
+    const fullscreen = await waitFor(() => {
+      const button = screen.getByRole("button", { name: /^Fullscreen$/ })
+      expect(button).toHaveFocus()
+      return button
+    })
+
+    act(() => {
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "after" })).toHaveFocus()
+    })
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+        })
+      )
+      entryStop.focus()
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Fullscreen$/ })
+      ).toHaveFocus()
+    })
+    await flushFloatingUi()
+  })
+
+  it("blurs on Shift+Tab from the first beside action when nothing precedes it", async () => {
     const matches = Element.prototype.matches
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (
       this: Element,
@@ -641,14 +742,14 @@ describe("Toolbar beside an element", () => {
 
     await flushFloatingUi()
 
-    const beforeStop = document.querySelector(
-      '[data-st-toolbar-tabstop="before"]'
+    const entryStop = document.querySelector(
+      '[data-st-toolbar-tabstop="entry"]'
     ) as HTMLElement
     act(() => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
       )
-      beforeStop.focus()
+      entryStop.focus()
     })
 
     const fullscreen = await waitFor(() => {
@@ -669,28 +770,13 @@ describe("Toolbar beside an element", () => {
     })
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(beforeStop)
-    })
-    expect(
-      document.activeElement?.closest('[data-testid="stElementToolbar"]')
-    ).toBeNull()
-
-    // Tab from the parked sentinel must re-enter the bar (inverse of park).
-    act(() => {
-      beforeStop.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Tab",
-          bubbles: true,
-          cancelable: true,
-        })
-      )
-    })
-
-    await waitFor(() => {
       expect(
         document.activeElement?.closest('[data-testid="stElementToolbar"]')
-      ).not.toBeNull()
+      ).toBeNull()
     })
+    expect(document.activeElement).not.toBe(entryStop)
+    // Entry sentinel stays available so the next Tab can re-enter the bar.
+    expect(entryStop.tabIndex).toBe(0)
     await flushFloatingUi()
   })
 
