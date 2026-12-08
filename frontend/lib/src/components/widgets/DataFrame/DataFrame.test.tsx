@@ -1232,7 +1232,8 @@ describe("DataFrame widget", () => {
 
   it("keeps the cell selection when blur moves to a portaled element toolbar", () => {
     // Inside a card the toolbar is portaled beside the dataframe, so it is not
-    // a DOM child of `stDataFrame`. Simulate that with a detached toolbar node.
+    // a DOM child of `stDataFrame`. Simulate that with a detached toolbar node
+    // linked by the beside-toolbar id.
     render(<DataFrame {...props} />)
 
     act(() => {
@@ -1242,18 +1243,52 @@ describe("DataFrame widget", () => {
       invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
     })
 
+    const dataframe = screen.getByTestId("stDataFrame")
+    const toolbarId = "test-toolbar-id"
+    const anchor = document.createElement("span")
+    anchor.setAttribute("data-testid", "stElementToolbarAnchor")
+    anchor.setAttribute("data-st-toolbar-id", toolbarId)
+    dataframe.appendChild(anchor)
+
     const portaledToolbar = document.createElement("div")
     portaledToolbar.className = "stElementToolbar"
+    portaledToolbar.setAttribute("data-st-toolbar-id", toolbarId)
     const toolbarButton = document.createElement("button")
     portaledToolbar.appendChild(toolbarButton)
     document.body.appendChild(portaledToolbar)
 
-    fireEvent.blur(screen.getByTestId("stDataFrame"), {
+    fireEvent.blur(dataframe, {
       relatedTarget: toolbarButton,
     })
     expect(currentCell()).toEqual([1, 0])
 
     portaledToolbar.remove()
+    anchor.remove()
+  })
+
+  it("clears the cell selection when blur moves to another element's toolbar", () => {
+    render(<DataFrame {...props} />)
+
+    act(() => {
+      invokeDataEditorCallback("onGridSelectionChange", cellSelection())
+    })
+    act(() => {
+      invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
+    })
+
+    const otherToolbar = document.createElement("div")
+    otherToolbar.className = "stElementToolbar"
+    otherToolbar.setAttribute("data-st-toolbar-id", "other-toolbar")
+    const toolbarButton = document.createElement("button")
+    otherToolbar.appendChild(toolbarButton)
+    document.body.appendChild(otherToolbar)
+
+    fireEvent.blur(screen.getByTestId("stDataFrame"), {
+      relatedTarget: toolbarButton,
+    })
+    expect(currentCell()).toBeUndefined()
+
+    otherToolbar.remove()
   })
 
   it("keeps the cell selection on blur while the pointer is over the grid", () => {

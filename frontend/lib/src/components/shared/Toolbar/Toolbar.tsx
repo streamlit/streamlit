@@ -200,6 +200,10 @@ function BesideToolbarPortal({
   // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
   // background card toolbars drop out of the a11y tree while `st.dialog` is open.
   const [isReferenceInert, setIsReferenceInert] = useState(false)
+  // Floating UI's `hide` middleware doesn't flag a zero-size reference (an
+  // inactive tab or collapsed expander), so unmount the bar in that case.
+  // Otherwise a locked bar sticks to the viewport's top-left corner.
+  const [hasSize, setHasSize] = useState(true)
   const closePendingRef = useRef(false)
   const gapPx = useMemo(
     () => convertRemToPx(theme.spacing.twoXS),
@@ -238,6 +242,13 @@ function BesideToolbarPortal({
     elementRef.current = element
     refs.setReference(element)
     setIsInOverlayRoot(element?.closest("[data-st-overlay-root]") !== null)
+    // Measure before paint so a locked bar on a zero-size host (inactive tab,
+    // collapsed expander) does not briefly stick at the viewport origin.
+    if (element) {
+      // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Detects a hidden element
+      const rect = element.getBoundingClientRect()
+      setHasSize(rect.width > 0 && rect.height > 0)
+    }
   }, [refs])
 
   // Recompute as soon as the bar opens so the first paint is not stale after
@@ -318,10 +329,6 @@ function BesideToolbarPortal({
   }, [refs.floating])
 
   const referenceHidden = middlewareData.hide?.referenceHidden === true
-  // Floating UI's `hide` middleware doesn't flag a zero-size reference (an
-  // inactive tab or collapsed expander), so unmount the bar in that case.
-  // Otherwise a locked bar sticks to the viewport's top-left corner.
-  const [hasSize, setHasSize] = useState(true)
   useEffect(() => {
     const element = elementRef.current
     if (!element) {
@@ -332,7 +339,6 @@ function BesideToolbarPortal({
       const rect = element.getBoundingClientRect()
       setHasSize(rect.width > 0 && rect.height > 0)
     }
-    measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
