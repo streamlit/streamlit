@@ -69,14 +69,19 @@ import {
   calendarDateToIso,
   datesEqual,
   filterQuickSelectPresets,
+  focusNearestSegmentOnMouseDown,
+  formatDateFieldCopy,
   getQuickSelectPresets,
   getSafeLocale,
+  hasPartiallyTypedField,
+  isFieldPartiallyTyped,
   isSegmentCleared,
   isValidSegmentValue,
   noop,
   parseDateFieldPaste,
   readCalendarDateFromField,
   SEGMENT_SELECTOR,
+  setCopyEventText,
   validateDate,
 } from "./dateInputUtils"
 import {
@@ -242,16 +247,8 @@ function compact(dates: (CalendarDate | null)[]): CalendarDate[] {
   return dates.filter((d): d is CalendarDate => d !== null)
 }
 
-function isFieldPartiallyTyped(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
-  const placeholders = field.querySelectorAll(
-    '[role="spinbutton"][data-placeholder="true"]'
-  )
-  return placeholders.length > 0 && placeholders.length < segs.length
-}
-
 function isFieldFullyCleared(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
   if (segs.length === 0) {
     return false
   }
@@ -406,12 +403,6 @@ function shouldNotifyRangePending(
   hasEdited: boolean
 ): boolean {
   return !rangeEqual(pending, committed) || (pending.length === 0 && hasEdited)
-}
-
-function hasPartiallyTypedField(container: HTMLElement | null): boolean {
-  const fields = container?.querySelectorAll("[data-range-field]")
-  if (!fields) return false
-  return Array.from(fields).some(isFieldPartiallyTyped)
 }
 
 function RangeDateInput({
@@ -1315,7 +1306,6 @@ function RangeDateInput({
     ) =>
       (e: ClipboardEvent<HTMLDivElement>): void => {
         if (disabled) return
-        if (!isStartField && !displayStartRef.current) return
         const text = e.clipboardData.getData("text").trim()
         const target = e.target as HTMLElement
         const segmentType =
@@ -1323,13 +1313,21 @@ function RangeDateInput({
             ? target.getAttribute("data-type")
             : null
 
+        // A whole-range paste replaces both endpoints from either half.
         const parsed = parseDateFieldPaste(text, format, {
-          // A whole-range paste replaces both endpoints only from the start field.
-          // The end field continues to accept a single date or segment.
-          allowRangePaste: isStartField,
+          allowRangePaste: true,
           segmentType,
         })
         if (!parsed) return
+        // A single date or segment cannot go into the end half before a start
+        // date exists.
+        if (
+          parsed.kind !== "range" &&
+          !isStartField &&
+          !displayStartRef.current
+        ) {
+          return
+        }
         e.preventDefault()
 
         if (parsed.kind === "range") {
@@ -1399,6 +1397,17 @@ function RangeDateInput({
   const handleEndPaste = useMemo(
     () => makeHandlePaste(displayEnd, setDisplayEnd, false),
     [makeHandlePaste, displayEnd]
+  )
+
+  // Copies the displayed range in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        formatDateFieldCopy([displayStart, displayEnd], format)
+      )
+    },
+    [displayStart, displayEnd, format]
   )
 
   // Commit buffered edits when focus leaves the field (matches TimeInput).
@@ -1507,6 +1516,8 @@ function RangeDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onKeyDown={handleFieldKeyDown}
       >
         <StyledDateFieldsScroller data-testid="stDateInputFieldsScroller">

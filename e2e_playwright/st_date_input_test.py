@@ -29,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     clear_date_segments,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -1095,7 +1096,7 @@ def test_calendar_header_with_year_crossing_bounds(app: Page):
 
 
 def test_range_date_input_whole_range_paste(app: Page):
-    """Pasting a full start-end string into the range start field commits both dates."""
+    """Pasting a full start-end string into the start or end date field commits both dates."""
     date_input = get_date_input(app, "Range, no date")
     date_field = date_input.get_by_test_id("stDateInputField")
     spinbuttons = date_field.get_by_role("spinbutton")
@@ -1135,11 +1136,91 @@ def test_range_date_input_whole_range_paste(app: Page):
     wait_for_app_run(app)
     expect_markdown(
         app,
-        "Value 3: (datetime.date(2024, 3, 6), datetime.date(2024, 3, 8))",
+        "Value 3: (datetime.date(2025, 1, 1), datetime.date(2025, 1, 31))",
     )
-    expect(end_year).to_have_text("2024")
-    expect(end_month).to_have_text("03")
-    expect(end_day).to_have_text("08")
+    expect(start_year).to_have_text("2025")
+    expect(start_month).to_have_text("01")
+    expect(start_day).to_have_text("01")
+    expect(end_year).to_have_text("2025")
+    expect(end_month).to_have_text("01")
+    expect(end_day).to_have_text("31")
+
+
+def test_date_input_copy_uses_widget_format(app: Page):
+    """Copy from any segment yields the displayed value in the widget's format."""
+    single_segments = (
+        get_date_input(app, "Single date with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(single_segments.first) == "01-01-1970"
+
+    range_segments = (
+        get_date_input(app, "Range, two dates with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    expected_range = "07/06/2019 \u2013 07/08/2019"
+    assert copy_from(range_segments.first) == expected_range
+    assert copy_from(range_segments.last) == expected_range
+
+    # An empty field keeps the browser's default copy behavior.
+    empty_segments = (
+        get_date_input(app, "Range, no date")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(empty_segments.first) is None
+
+
+def test_date_input_click_outside_segments_focuses_a_segment(app: Page):
+    """Clicking the separator or the field padding focuses a segment so copy and
+    paste work from there.
+    """
+    range_field = get_date_input(app, "Range, two dates").get_by_test_id(
+        "stDateInputField"
+    )
+    range_segments = range_field.get_by_role("spinbutton")
+    focused = range_field.locator(":focus")
+
+    # The en dash sits between the start and end dates.
+    range_field.get_by_text("\u2013", exact=True).click()
+    expect(focused).to_have_attribute("role", "spinbutton")
+    assert copy_from(focused) == "2019/07/06 \u2013 2019/07/08"
+
+    # The left padding belongs to the start date and the right edge to the end
+    # date.
+    range_field.click(position={"x": 3, "y": 10})
+    expect(range_segments.first).to_be_focused()
+    box = range_field.bounding_box()
+    assert box is not None
+    range_field.click(position={"x": box["width"] - 3, "y": 10})
+    expect(range_segments.last).to_be_focused()
+
+    single_field = get_date_input(app, "Single date with format").get_by_test_id(
+        "stDateInputField"
+    )
+    single_box = single_field.bounding_box()
+    assert single_box is not None
+    single_field.click(position={"x": single_box["width"] - 3, "y": 10})
+    expect(single_field.locator(":focus")).to_have_attribute("role", "spinbutton")
+
+
+def test_range_date_input_copied_range_pastes_into_end_field(app: Page):
+    """A range copied from one date input can be pasted into another one."""
+    source = get_date_input(app, "Range, two dates").get_by_test_id("stDateInputField")
+    copied = copy_from(source.get_by_role("spinbutton").first)
+    assert copied == "2019/07/06 \u2013 2019/07/08"
+
+    target = get_date_input(app, "Range, no date").get_by_test_id("stDateInputField")
+    target_end_day = target.get_by_role("spinbutton").last
+    target_end_day.click()
+    paste_into(target_end_day, copied)
+    wait_for_app_run(app)
+
+    expect_markdown(
+        app, "Value 3: (datetime.date(2019, 7, 6), datetime.date(2019, 7, 8))"
+    )
 
 
 def test_date_input_on_change_ignore(app: Page):
