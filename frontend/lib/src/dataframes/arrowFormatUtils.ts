@@ -365,12 +365,10 @@ function formatDate(date: number | Date): string {
 
   const formatPattern = "YYYY-MM-DD"
 
-  if (
-    !(
-      date instanceof Date ||
-      (typeof date === "number" && Number.isFinite(date))
-    )
-  ) {
+  if (!(
+    date instanceof Date ||
+    (typeof date === "number" && Number.isFinite(date))
+  )) {
     LOG.warn(`Unsupported date value: ${date}`)
     return String(date)
   }
@@ -387,12 +385,10 @@ function formatDatetime(date: number | Date, field?: Field): string {
   // different unit.
   // https://github.com/apache/arrow/blob/9e08c57c0986531879aadf7942998d26a94a5d1b/js/src/visitor/get.ts#L174-L190
 
-  if (
-    !(
-      date instanceof Date ||
-      (typeof date === "number" && Number.isFinite(date))
-    )
-  ) {
+  if (!(
+    date instanceof Date ||
+    (typeof date === "number" && Number.isFinite(date))
+  )) {
     LOG.warn(`Unsupported datetime value: ${date}`)
     return String(date)
   }
