@@ -52,6 +52,11 @@ from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
 )
 from streamlit.navigation.page import _create_page
+from streamlit.proto.PageProfile_pb2 import (
+    SnowflakeQueries,
+    SnowflakeQuery,
+    SourceLocation,
+)
 from streamlit.runtime import metrics_util
 from streamlit.runtime.agent import usage as agent_usage
 from streamlit.runtime.caching import cache_data_api, cache_resource_api
@@ -61,8 +66,9 @@ from streamlit.runtime.scriptrunner import (
     get_script_run_ctx,
     magic_funcs,
 )
-from streamlit.runtime.scriptrunner_utils import run_stats
+from streamlit.runtime.scriptrunner_utils import query_run_stats, run_stats
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.query_run_stats import SnowflakeQueryRecord
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
     ScriptRunContext,
@@ -1524,9 +1530,60 @@ def test_create_page_profile_message_reports_query_usage() -> None:
     assert usage.time_in_commands == 500_000
 
 
+def test_create_page_profile_message_reports_snowflake_queries() -> None:
+    """``snowflake_queries`` lists the run's queries in order, with their app
+    frames, and the number dropped past the limit.
+    """
+    ctx = create_mock_script_run_ctx()
+    log = ctx.shared.stats.snowflake_queries
+    records = [
+        SnowflakeQueryRecord(
+            query_id="query-1",
+            run_location=SnowflakeQuery.FRAGMENT,
+            in_cache=True,
+            in_command=False,
+            app_frames=(("0123456789ab", 12), ("ba9876543210", 3)),
+        ),
+        SnowflakeQueryRecord(
+            query_id="query-2",
+            run_location=SnowflakeQuery.MAIN_SCRIPT,
+            in_cache=False,
+            in_command=True,
+            app_frames=(),
+        ),
+    ]
+    with patch.object(query_run_stats, "MAX_SNOWFLAKE_QUERIES", 2):
+        for record in records:
+            index = log.reserve()
+            assert index is not None
+            log.set(index, record)
+        assert log.reserve() is None
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    expected = SnowflakeQueries(
+        queries=[
+            SnowflakeQuery(
+                query_id="query-1",
+                run_location=SnowflakeQuery.FRAGMENT,
+                in_cache=True,
+                app_frames=[
+                    SourceLocation(file_hash="0123456789ab", line=12),
+                    SourceLocation(file_hash="ba9876543210", line=3),
+                ],
+            ),
+            SnowflakeQuery(query_id="query-2", in_command=True),
+        ],
+        dropped=1,
+    )
+    assert msg.page_profile.snowflake_queries == expected
+
+
 def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
-    """``cache_usage``, ``query_usage`` and ``server_uptime_seconds`` stay unset
-    without cached calls, queries or a known uptime.
+    """``cache_usage``, ``query_usage``, ``snowflake_queries`` and
+    ``server_uptime_seconds`` stay unset without cached calls, queries or a
+    known uptime.
     """
     ctx = create_mock_script_run_ctx()
 
@@ -1535,6 +1592,7 @@ def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
 
     assert not msg.page_profile.HasField("cache_usage")
     assert not msg.page_profile.HasField("query_usage")
+    assert not msg.page_profile.HasField("snowflake_queries")
     assert not msg.page_profile.HasField("server_uptime_seconds")
 
 

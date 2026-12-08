@@ -26,6 +26,7 @@ The proto field comments are the source of truth for each field's meaning. The f
 | Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's start, wall-clock, CPU, command, cache and query times, and how long the script thread waited for them. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
 | CPU time | `script_cpu_time`, `command_cpu_time`, `parallel_fragment_cpu_time`, `process_cpu_time` | Microseconds of CPU time of the script thread, listed commands, parallel fragment runs and the whole process. `optional`, so 0 is still sent. See [CPU time](#cpu-time). |
 | Queries | `query_usage` | The run's query count across the Snowflake connector, SQLAlchemy and Snowpark, and their time, with the time inside listed commands and cached functions. Unset when no query was recorded. See [Query totals](#query-totals). |
+| | `snowflake_queries` | The run's first 50 Snowflake query IDs, each with where it ran and its hashed app source locations. Present in the `PageProfile` sent to each browser, and forwarded only to a host that receives metrics by `postMessage`. See [Snowflake queries](#snowflake-queries). |
 | Data size | `arrow_bytes` | Bytes of the Arrow data the run serialized for dataframes, data editors, tables, Arrow-backed charts and custom component dataframe arguments. `optional`, so 0 is still sent. See [Data size](#data-size). |
 | Server process | `server_uptime_seconds` | Seconds since the runtime started, read at the start of the run. `optional`, so 0 is still sent. |
 | | `agent_api_usage` | Agent API counts since the process started. Unset while every count is zero. |
@@ -56,6 +57,8 @@ Other usage events are `viewReport` (once per page load), `updateReport` (each `
 - **Unset or `""`**: the HTTPS destinations listed in the JSON file at `DEFAULT_METRICS_CONFIG`, cached in `localStorage`.
 - **`"postMessage"`**: each event goes to the host window as a `METRICS_EVENT` message.
 - **An HTTPS URL**: that URL instead of the defaults. A non-HTTPS URL is rejected, which turns sending off.
+
+`buildEventProto` drops `snowflakeQueries` from the `pageProfile` event unless `metricsUrl` is `"postMessage"`, so query IDs are forwarded only to the host window, never to an HTTP destination. The server still sends them to every browser viewing the app, in the `PageProfile` message, because it doesn't know where the browser sends metrics.
 
 Dev builds of the frontend (`IS_DEV_ENV`) log events to the console instead of sending them. `make debug` passes `--browser.gatherUsageStats=false`, so it produces no page profiles. To check new fields end to end, run the app with `uv run streamlit run` and inspect the `page_profile` ForwardMsg or the event. A source checkout runs in development mode, which rejects `--server.port`, so also pass `--global.developmentMode=false` to choose a port.
 
@@ -136,6 +139,10 @@ How queries are counted:
 - **Attached threads**: threads a cached function attaches with `add_script_run_ctx` record their queries as their own, so those are counted twice: as queries and in the outer call's compute time.
 - **Usage stats off**: nothing is installed when `browser.gatherUsageStats` is off.
 
+## Snowflake queries
+
+`snowflake_queries` lists the run's Snowflake query IDs and where each one ran. The recorded queries are the same ones as the totals, including failed queries, except Snowpark's describe queries. Each location is a line number and a hash of the whole file, not a path or a function name. The hash is SHA-256 of the file's bytes, not `calc_hash`, so it can be reproduced from the file. The proto comments and `query_telemetry.py` define the fields and which queries are listed.
+
 ## CPU time
 
 The CPU times split a run's time into computing and waiting on queries, APIs, sleeps or locks. All four run fields cover the same span as `exec_time - prep_time`, so user code CPU time is `script_cpu_time + parallel_fragment_cpu_time - command_cpu_time`, which lines up with user code wall time. Comparing a parallel fragment run's `cpu_time` with its `exec_time` splits that run the same way.
@@ -195,7 +202,7 @@ Choose the channel first. The page profile is for understanding how apps behave 
 
 Rules for new page profile fields:
 
-- **Anonymous.** Record counts, durations, values from a small fixed set, and random IDs. Never record names, keys, labels, paths, argument values or query text, and never hashes of them, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
+- **Anonymous.** Record counts, durations, values from a small fixed set, and identifiers that carry no content, such as a random ID or a Snowflake query ID. Snowflake assigns a UUID to each query. That ID is not a name, a path, or the SQL, and it identifies the query only for someone allowed to read that account's query history. A hash of a whole file's bytes is the same kind of identifier: it is not a hash of a short name, so it matches a file only for someone who already has the file. Never record names, keys, labels, paths, argument values or query text, and never hashes of those, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
 - **Fixed size per run.** Prefer per-run totals. If a list is needed, cap it and document what happens past the cap.
 - **Only what varies between real apps.** Record values that depend on the app, its data, its hosting, the network, the device or how people use it. Costs that are fixed for a given input, such as how long one element type takes to draw, belong in the performance suite (`.github/workflows/performance.yml`).
 - **Measure where the value is already known.** Don't add a serialization pass or a lock to the hot path to get a number. Keep overhead negligible next to the work being measured, for example a cache hit's argument hashing.

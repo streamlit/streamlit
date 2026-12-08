@@ -31,7 +31,7 @@ import {
   LabelVisibility as LabelVisibilityProto,
 } from "@streamlit/protobuf"
 
-import { render } from "~lib/test_util"
+import { fireCopyEvent, render } from "~lib/test_util"
 import { type FormsData, WidgetStateManager } from "~lib/WidgetStateManager"
 
 import DateTimeInput, { type Props } from "./DateTimeInput"
@@ -622,6 +622,78 @@ describe("DateTimeInput widget", () => {
         ).not.toBeInTheDocument()
       })
       expect(yearSegment).toHaveTextContent("2025")
+    })
+  })
+
+  describe("Focus from field wrapper", () => {
+    it("focuses a segment when the field wrapper is pressed", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps()} />)
+      expect(document.body).toHaveFocus()
+
+      await user.click(screen.getByTestId("stDateTimeInputField"))
+
+      expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    })
+
+    it("does not focus a segment when the disabled field is pressed", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps({}, true)} />)
+
+      await user.click(screen.getByTestId("stDateTimeInputField"))
+
+      expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
+    })
+  })
+
+  describe("Copy handling", () => {
+    it("copies the datetime in the widget format", () => {
+      const props = getProps({
+        default: ["2025-11-19T16:45"],
+        format: "DD.MM.YYYY",
+      })
+      render(<DateTimeInput {...props} />)
+
+      const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+      expect(copied.text).toBe("19.11.2025, 16:45")
+      expect(copied.defaultPrevented).toBe(true)
+    })
+
+    it("includes seconds when the step is below one minute", () => {
+      const props = getProps({
+        default: ["2025-11-19T16:45:30"],
+        step: 1,
+      })
+      render(<DateTimeInput {...props} />)
+
+      expect(fireCopyEvent(screen.getAllByRole("spinbutton")[0]).text).toBe(
+        "2025/11/19, 16:45:30"
+      )
+    })
+
+    it("leaves the default copy alone when a segment is cleared", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: ["2025-11-19T16:45"] })
+      render(<DateTimeInput {...props} />)
+
+      // Segments: year, month, day, hour, minute.
+      const segments = screen.getAllByRole("spinbutton")
+      await clearSegment(user, segments[4])
+      const copied = fireCopyEvent(segments[0])
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    })
+
+    it("leaves the default copy alone when the field is empty", () => {
+      const props = getProps({ default: [] })
+      render(<DateTimeInput {...props} />)
+
+      const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
     })
   })
 
