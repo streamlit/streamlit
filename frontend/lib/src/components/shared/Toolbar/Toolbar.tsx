@@ -402,10 +402,12 @@ function BesideToolbarPortal({
   // stuck open. Focusing a fixed portaled button does not scroll stMain, so
   // bring the reference into view when focus lands on the bar itself.
   useEffect(() => {
+    const isInFloatingToolbar = (node: EventTarget | null): boolean =>
+      node instanceof Node && refs.floating.current?.contains(node) === true
+
     const isInside = (node: EventTarget | null): boolean =>
-      node instanceof Node &&
-      (elementRef.current?.contains(node) === true ||
-        refs.floating.current?.contains(node) === true)
+      (node instanceof Node && elementRef.current?.contains(node) === true) ||
+      isInFloatingToolbar(node)
 
     const handleFocusIn = (event: FocusEvent): void => {
       if (!isInside(event.target)) {
@@ -415,7 +417,7 @@ function BesideToolbarPortal({
         return
       }
       setIsFocusWithin(true)
-      if (refs.floating.current?.contains(event.target) === true) {
+      if (isInFloatingToolbar(event.target)) {
         setIsKeyboardInToolbar(true)
         elementRef.current?.scrollIntoView({
           block: "nearest",
@@ -428,12 +430,7 @@ function BesideToolbarPortal({
       if (!isInside(next)) {
         setIsFocusWithin(false)
       }
-      if (
-        !(
-          next instanceof Node &&
-          refs.floating.current?.contains(next) === true
-        )
-      ) {
+      if (!isInFloatingToolbar(next)) {
         setIsKeyboardInToolbar(false)
       }
     }
