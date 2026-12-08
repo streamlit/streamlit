@@ -33,28 +33,30 @@ def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
     """Return the toolbar for an element.
 
     Floating toolbars are descendants of the element. Beside toolbars inside
-    cards are portaled to ``#stFloatingOverlayPortal``. Callers must hover or
-    lock the element first so the bar is revealed (computed opacity 1).
+    cards are portaled to ``#stFloatingOverlayPortal`` and linked to the
+    in-tree anchor via ``data-st-toolbar-id``. Callers must hover or lock the
+    element first so the bar is revealed (computed opacity 1).
 
     Playwright's ``:visible`` treats ``opacity: 0`` as visible, so the portal
-    fallback picks the bar whose computed opacity is ``1`` rather than relying
-    on ``:visible``.
+    path waits for the matching bar's computed opacity to become ``1`` rather
+    than relying on ``:visible``.
     """
     in_tree = widget_element.get_by_test_id("stElementToolbar")
     if in_tree.count() > 0:
         return in_tree
 
+    anchor = widget_element.get_by_test_id("stElementToolbarAnchor").first
+    expect(anchor).to_be_attached()
+    toolbar_id = anchor.get_attribute("data-st-toolbar-id")
+    assert toolbar_id, "beside toolbar anchor is missing data-st-toolbar-id"
+
     portaled = app.locator(
-        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
+        f"#{FLOATING_OVERLAY_PORTAL_ID} "
+        f"[data-testid='stElementToolbar'][data-st-toolbar-id='{toolbar_id}']"
     )
-    index = portaled.evaluate_all(
-        "els => els.findIndex(el => getComputedStyle(el).opacity === '1')"
-    )
-    if index < 0:
-        # Fall back to the first portaled bar so callers get a clear timeout
-        # from a subsequent expect() when nothing is revealed yet.
-        return portaled.first
-    return portaled.nth(index)
+    expect(portaled).to_have_count(1)
+    expect(portaled).to_have_css("opacity", "1")
+    return portaled
 
 
 def assert_fullscreen_toolbar_button_interactions(

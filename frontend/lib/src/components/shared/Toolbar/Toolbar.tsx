@@ -23,6 +23,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -46,6 +47,7 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 import IsDialogContext from "~lib/components/core/IsDialogContext"
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import Button, {
   BaseButtonKind,
 } from "~lib/components/shared/BaseButton/BaseButton"
@@ -71,9 +73,9 @@ export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"
 
 /**
- * Left tooltips for the vertical beside bar only. Set by `BesideToolbarPortal`
- * so `ToolbarAction` callers outside `Toolbar` (e.g. code-block copy) keep top
- * tooltips inside a card.
+ * Whether `ToolbarAction` tooltips open to the left, for the vertical beside
+ * bar. Only `BesideToolbarPortal` sets this, so other `ToolbarAction` users in
+ * a card (such as the code-block copy button) keep top tooltips.
  */
 const BesideToolbarTooltipContext = createContext(false)
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
@@ -187,6 +189,7 @@ function BesideToolbarPortal({
   const theme = useEmotionTheme()
   const isInDialog = useContext(IsDialogContext)
   const isInSidebar = useContext(IsSidebarContext)
+  const toolbarId = useId()
   const anchorRef = useRef<HTMLSpanElement>(null)
   const elementRef = useRef<HTMLElement | null>(null)
   const [isHovered, setIsHovered] = useState(false)
@@ -294,8 +297,9 @@ function BesideToolbarPortal({
   }, [refs.floating])
 
   const referenceHidden = middlewareData.hide?.referenceHidden === true
-  // A zero-size reference (inactive tab, collapsed expander) still reports as
-  // present; treat that as hidden so a locked bar does not stick at (0, 0).
+  // Floating UI's `hide` middleware doesn't flag a zero-size reference (an
+  // inactive tab or collapsed expander), so unmount the bar in that case.
+  // Otherwise a locked bar sticks to the viewport's top-left corner.
   const [hasSize, setHasSize] = useState(true)
   useEffect(() => {
     const element = elementRef.current
@@ -322,7 +326,8 @@ function BesideToolbarPortal({
       : isInSidebar
         ? theme.zIndices.header + 2
         : theme.zIndices.priority
-  // Stable callback so React does not clear/rebind the floating node each render.
+
+  // Avoid unbound-method on refs.setFloating (eslint).
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
       refs.setFloating(node)
@@ -332,12 +337,14 @@ function BesideToolbarPortal({
 
   // Keep the bar mounted while the element has size, so keyboard users can
   // focus its buttons. Hide it visually until hover, lock, or focus.
-  // Apply clip-hiding only while shown so bars below the fold at mount stay
-  // focusable after the user scrolls them into view.
   return (
     <>
       {/* In-tree marker: its parent is the element the bar is positioned beside and hovered with. */}
-      <span ref={anchorRef} data-testid="stElementToolbarAnchor" />
+      <span
+        ref={anchorRef}
+        data-testid="stElementToolbarAnchor"
+        data-st-toolbar-id={toolbarId}
+      />
       {hasSize && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID} preserveTabOrder>
           {/*
@@ -356,11 +363,14 @@ function BesideToolbarPortal({
               ref={setFloatingRef}
               className="stElementToolbar"
               data-testid="stElementToolbar"
+              data-st-toolbar-id={toolbarId}
               isBeside
               isShown={isShown}
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
+                // Clip-hide only while shown, so a hidden bar whose element was
+                // off-screen at mount stays focusable after scroll.
                 visibility: isShown && referenceHidden ? "hidden" : "visible",
               }}
             >
@@ -394,8 +404,14 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
+  // Nested toolbars (e.g. a chart's "Show data" grid) keep their own
+  // `isFullScreen={false}` while the outer element is expanded. Global
+  // ViewStateContext covers that case so the bar stays in-tree above the
+  // fullscreen frame instead of portaling behind it.
+  const { isFullScreen: isAppFullScreen } = useContext(ViewStateContext)
   // Fullscreen keeps the floating bar: the element fills the viewport.
-  const isPlacedBeside = useContext(ToolbarBesideContext) && !isFullScreen
+  const isPlacedBeside =
+    useContext(ToolbarBesideContext) && !isFullScreen && !isAppFullScreen
 
   const actions = (
     <>
@@ -427,7 +443,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     <StyledToolbarWrapper
       className="stElementToolbar"
       data-testid="stElementToolbar"
-      locked={locked || isFullScreen}
+      locked={locked || isFullScreen || isAppFullScreen}
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">

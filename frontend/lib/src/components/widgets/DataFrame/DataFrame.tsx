@@ -1066,9 +1066,10 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // Keep the selection when focus moves to a toolbar, whether in-tree or
-        // portaled beside the element inside a card. The class check also covers
-        // Safari, where `relatedTarget` is unreliable.
+        // Keep the selection when focus moves to an element toolbar. Inside a
+        // card the toolbar is portaled out of this container, so `contains()`
+        // alone misses it. Safari may report a null `relatedTarget`, which
+        // neither check can handle.
         const relatedTarget = event.relatedTarget
         const focusMovedToToolbar =
           relatedTarget instanceof Element &&

@@ -30,8 +30,9 @@ export interface StyledToolbarWrapperProps {
   locked?: boolean
   target?: StyledComponentSelector
   /**
-   * Vertical bar beside its element. Position comes from Floating UI
-   * (`style={floatingStyles}`); this branch owns stacking and pointer events.
+   * Vertical bar portaled beside its element. Floating UI sets the position
+   * and `BesideToolbarPortal` sets the z-index; this branch only handles
+   * visibility and pointer events.
    */
   isBeside?: boolean
   /** Whether a beside bar is revealed (hover, lock, or focus-within). */
@@ -42,8 +43,8 @@ export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   ({ theme, locked = false, target, isBeside = false, isShown = false }) => {
     if (isBeside) {
       return {
-        // `position` / `top` / `left` / `zIndex` come from Floating UI styles
-        // and the beside portal (z-index depends on dialog/popover vs main).
+        // `position` / `top` / `left` come from Floating UI; z-index is set by
+        // BesideToolbarPortal.
         opacity: isShown ? 1 : 0,
         pointerEvents: isShown ? ("auto" as const) : ("none" as const),
         // Portaled bars are not descendants of the dataframe print rule.

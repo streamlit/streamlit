@@ -14,12 +14,18 @@
  * limitations under the License.
  */
 
+import type { ReactNode } from "react"
+
 import { Info } from "@emotion-icons/material-outlined"
 import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
+import IsDialogContext from "~lib/components/core/IsDialogContext"
+import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import { render } from "~lib/test_util"
+import { zIndices } from "~lib/theme/primitives/zIndices"
 
 import { TOP_DISTANCE } from "./styled-components"
 import Toolbar, {
@@ -324,6 +330,71 @@ describe("Toolbar beside an element", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps the floating toolbar when the app is fullscreen", () => {
+    // Nested toolbars (e.g. chart "Show data") keep isFullScreen=false while
+    // the outer element is expanded; ViewStateContext covers that case.
+    render(
+      <ViewStateContext.Provider
+        value={{ isFullScreen: true, setFullScreen: vi.fn() }}
+      >
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({ isFullScreen: false, locked: false })}
+            />
+          </div>
+        </ToolbarBesideContext.Provider>
+      </ViewStateContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).toBeNull()
+    expect(toolbar).toHaveStyle({ position: "absolute" })
+    expect(
+      screen.queryByTestId("stElementToolbarAnchor")
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      name: "sidebar",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <IsSidebarContext.Provider value={true}>
+          {children}
+        </IsSidebarContext.Provider>
+      ),
+      zIndex: String(zIndices.header + 2),
+    },
+    {
+      name: "dialog",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <IsDialogContext.Provider value={true}>
+          {children}
+        </IsDialogContext.Provider>
+      ),
+      zIndex: String(zIndices.popup),
+    },
+  ])(
+    "stacks the beside toolbar above $name chrome",
+    async ({ wrapper: Wrapper, zIndex }) => {
+      render(
+        <Wrapper>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })}>
+                <ToolbarAction {...getToolbarActionsProps()} />
+              </Toolbar>
+            </div>
+          </ToolbarBesideContext.Provider>
+        </Wrapper>
+      )
+
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      expect(toolbar).toHaveStyle({ zIndex })
+    }
+  )
+
   it("shows on hover of the element when unlocked and hides after leave", async () => {
     vi.useFakeTimers()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -369,7 +440,8 @@ describe("Toolbar beside an element", () => {
     const toolbar = screen.getByTestId("stElementToolbar")
     expect(toolbar).toHaveStyle({ opacity: "0" })
 
-    // Buttons stay in the tree (preserveTabOrder) so keyboard users can focus them.
+    // The bar stays mounted while the element has size, so the button can take
+    // focus. FloatingFocusManager keeps it in tab order.
     const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
     act(() => {
       fullscreen.focus()

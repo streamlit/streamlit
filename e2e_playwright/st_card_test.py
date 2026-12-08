@@ -210,35 +210,29 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     # Must not cover the card header (the reason for beside placement).
     assert toolbar_box["y"] >= header_box["y"] + header_box["height"] - 1
 
-    assert_snapshot(card, name="st_card-toolbar_beside")
-
-    # Move focus just before the portaled bar, then Tab into it. FloatingFocusManager
-    # keeps the buttons after the element in tab order (not at document end).
-    card.evaluate(
-        """card => {
-          const anchor = card.querySelector('[data-testid="stElementToolbarAnchor"]')
-          const host = anchor && anchor.parentElement
-          if (!host) {
-            throw new Error("missing toolbar host")
-          }
-          host.setAttribute("tabindex", "-1")
-          host.focus()
-        }"""
+    # Include the parent row so the beside bar (past the card edge) is in frame.
+    row = get_element_by_key(app, "header_full_header").locator(
+        "xpath=ancestor::*[@data-testid='stHorizontalBlock'][1]"
     )
+    assert_snapshot(row, name="st_card-toolbar_beside")
+
+    # Focus the card help button, then Tab into the chart. FloatingFocusManager
+    # keeps the portaled buttons at their usual tab position inside the element.
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
     app.keyboard.press("Tab")
     toolbar = get_element_toolbar(app, card)
     expect(toolbar).to_have_css("opacity", "1")
-    assert toolbar.evaluate("el => el.contains(document.activeElement)")
+    expect(toolbar.locator(":focus")).to_have_count(1)
 
     # Tab past the bar, then Shift+Tab back so buttons are not stuck at tabindex=-1.
     for _ in range(12):
         app.keyboard.press("Tab")
-        if not toolbar.evaluate("el => el.contains(document.activeElement)"):
+        if toolbar.locator(":focus").count() == 0:
             break
     else:
         raise AssertionError("expected to tab past the element toolbar")
     app.keyboard.press("Shift+Tab")
-    assert toolbar.evaluate("el => el.contains(document.activeElement)")
+    expect(toolbar.locator(":focus")).to_have_count(1)
     expect(toolbar).to_have_css("opacity", "1")
 
     # Fixed-height cards keep the floating toolbar, so the scroll body reserves
