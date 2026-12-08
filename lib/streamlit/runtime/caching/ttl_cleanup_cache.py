@@ -48,7 +48,7 @@ class TTLCleanupCache(TTLCache[K, V]):
         timer: Callable[[], float],
         on_release: OnRelease,
         on_evict: OnEvict | None = None,
-        on_removed: OnRemoved | None = None,
+        on_removed: OnRemoved[K] | None = None,
     ) -> None:
         """Create a cache with the given size, TTL, and release hook.
 
@@ -66,7 +66,7 @@ class TTLCleanupCache(TTLCache[K, V]):
         on_evict : OnEvict | None
             The function to call with a reason and an entry count when the cache
             evicts entries on its own. See ``TTLCache``.
-        on_removed : OnRemoved | None
+        on_removed : OnRemoved[K] | None
             The function to call per automatically removed entry. See ``TTLCache``.
         """
         super().__init__(

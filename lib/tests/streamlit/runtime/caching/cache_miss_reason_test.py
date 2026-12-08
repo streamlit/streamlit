@@ -359,6 +359,34 @@ def test_validate_failure_is_an_evicted_miss(ctx) -> None:
     assert totals.expired_misses == 0
 
 
+def test_raising_release_during_clear_still_classifies_the_next_miss_as_new(
+    ctx,
+) -> None:
+    """Clear forgets removal records when on_release raises while reaping."""
+
+    def release(_value: int) -> None:
+        raise RuntimeError("release failed")
+
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @st.cache_resource(ttl=10, on_release=release, show_spinner=False)
+        def load() -> int:
+            return 1
+
+        load()
+        # Past the ttl, clear reaps the entry from len() before popitem. The
+        # release callback raises on that path.
+        timer.return_value = 11
+        with pytest.raises(RuntimeError, match="release failed"):
+            load.clear()
+        load()
+
+    totals = _totals(ctx, "cache_resource")
+    assert totals.expired_misses == 0
+    assert totals.misses == 2
+
+
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_clear_makes_the_next_miss_new(ctx, name: str, decorator) -> None:
     """A miss after clear is new, including an entry that had already expired."""

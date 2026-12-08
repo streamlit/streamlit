@@ -37,7 +37,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 from collections.abc import Callable, ItemsView, Iterator, MutableMapping, ValuesView
-from typing import Any, Final, Literal, TypeAlias, TypeVar, overload
+from typing import Final, Literal, TypeAlias, TypeVar, overload
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -49,7 +49,7 @@ TTLCacheEvictionReason: TypeAlias = Literal["ttl", "max_entries", "max_size"]
 OnEvict: TypeAlias = Callable[[TTLCacheEvictionReason, int], None]
 # key, reason, and the entry's expiry timestamp. Not called for explicit
 # removals (del, pop, popitem, clear, or replacing a key on write).
-OnRemoved: TypeAlias = Callable[[Any, TTLCacheEvictionReason, float], None]
+OnRemoved: TypeAlias = Callable[[K, TTLCacheEvictionReason, float], None]
 
 # Sentinel used to detect whether a default was passed to pop().
 _MISSING: Final = object()
@@ -67,7 +67,7 @@ class TTLCache(MutableMapping[K, V]):
         getsizeof: Callable[[V], int] | None = None,
         on_remove: Callable[[K, V], None] | None = None,
         on_evict: OnEvict | None = None,
-        on_removed: OnRemoved | None = None,
+        on_removed: OnRemoved[K] | None = None,
     ) -> None:
         """Create a new TTLCache.
 
@@ -95,7 +95,7 @@ class TTLCache(MutableMapping[K, V]):
             ``maxsize`` or ``max_total_size``. Entries removed explicitly
             (``del``, ``pop``, ``popitem``, ``clear``) are not reported, but
             expired entries reaped during those calls are.
-        on_removed : OnRemoved | None
+        on_removed : OnRemoved[K] | None
             Callback invoked per entry with the key, the reason, and the
             entry's expiry timestamp for the same automatic removals as
             ``on_evict``. Explicit removals are not reported.

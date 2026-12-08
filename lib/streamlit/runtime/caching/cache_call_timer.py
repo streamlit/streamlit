@@ -261,8 +261,8 @@ class CacheCallTimer:
                     totals.expired_within_ttl_compute_time += compute_time
                 elif self._miss_staleness == "within_two_ttls":
                     totals.expired_within_two_ttls_compute_time += compute_time
-                # Further than two ttls, or no bucket, stays only in
-                # expired_miss_compute_time. That keeps it out of either window.
+                # Time more than two ttls past expiry, or with no bucket, counts
+                # only toward expired_miss_compute_time.
             elif self._miss_reason == "evicted":
                 totals.evicted_misses += 1
                 totals.evicted_miss_compute_time += compute_time

@@ -1030,20 +1030,25 @@ class ResourceCache(Cache[R]):
                 # the cache and calls all cleanup functions, we clear each item
                 # individually. We also collect exceptions for logging.
                 errors: list[Exception] = []
-                while len(self._mem_cache) > 0:
-                    try:
-                        # TTLCleanupCache only reliably calls on_release for popitem -
-                        # so just use that.
-                        self._mem_cache.popitem()
-                    except Exception as e:
-                        errors.append(e)
+                try:
+                    while len(self._mem_cache) > 0:
+                        try:
+                            # TTLCleanupCache only reliably calls on_release for popitem -
+                            # so just use that.
+                            self._mem_cache.popitem()
+                        except Exception as e:
+                            errors.append(e)
+                finally:
+                    # len() reaps expired entries and may raise from on_release
+                    # before the loop body runs. Drop the removal records anyway,
+                    # so a later miss is new.
+                    self._removal_log.clear()
 
                 # Log all errors encountered at warning. This could potentially result in a
                 # lot of log spam in the worst case - but for resources, a huge cache is very
                 # unlikely.
                 for error in errors:
                     _LOGGER.warning("Error clearing resource cache: %s", error)
-                self._removal_log.clear()
             else:
                 expired_remains = False
                 if key in self._mem_cache:

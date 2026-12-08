@@ -67,6 +67,9 @@ from streamlit.runtime.caching.storage.cache_storage_protocol import (
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
 )
+from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
+    InMemoryCacheStorageWrapper,
+)
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.stats import (
     CACHE_MEMORY_FAMILY,
@@ -956,18 +959,16 @@ class DataCache(Cache[R]):
     def classify_miss(self, value_key: str) -> CacheMissClassification:
         """Classify a miss from the storage's removal log. Hits do not call this.
 
-        Storages without a removal log, including disk persistence, report new.
+        The in-memory wrapper classifies from its removal log. Disk persistence
+        has no log, and a custom storage has no classifier, so both report new.
         """
-        classify = getattr(self.storage, "classify_removed_key", None)
-        if not callable(classify):
+        storage = self.storage
+        if not isinstance(storage, InMemoryCacheStorageWrapper):
             return CacheMissClassification("new")
-        return cast(
-            "CacheMissClassification",
-            classify(
-                value_key,
-                storage_ttl=self.ttl_seconds,
-                fresh_ttl=self.fresh_ttl_seconds,
-            ),
+        return storage.classify_removed_key(
+            value_key,
+            storage_ttl=self.ttl_seconds,
+            fresh_ttl=self.fresh_ttl_seconds,
         )
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
