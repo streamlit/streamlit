@@ -37,6 +37,12 @@ export interface StyledToolbarWrapperProps {
   isBeside?: boolean
   /** Whether a beside bar is revealed (hover, lock, or focus-within). */
   isShown?: boolean
+  // Explicit: inert is not in @types/react for this project.
+  /**
+   * When set, the portaled bar is non-interactive and excluded from the a11y
+   * tree (used while the reference sits under an inert/aria-hidden ancestor).
+   */
+  inert?: "" | undefined
 }
 
 export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(

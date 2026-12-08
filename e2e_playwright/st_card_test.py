@@ -249,17 +249,11 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     expect(get_vega_graphics_document(below_chart)).to_be_attached()
     app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
     expect(below_chart).not_to_be_in_viewport()
-    app.evaluate(
-        """() => {
-          const anchor = Array.from(
-            document.querySelectorAll('[data-testid="stElementToolbarAnchor"]')
-          ).find(a =>
-            a
-              .closest('[data-testid="stElementContainer"]')
-              ?.querySelector('[data-testid="stCardLabel"]')
-              ?.textContent?.includes("Trend")
-          )
-          const host = anchor && anchor.parentElement
+    below_anchor = below.get_by_test_id("stElementToolbarAnchor")
+    expect(below_anchor).to_be_attached()
+    below_anchor.evaluate(
+        """anchor => {
+          const host = anchor.parentElement
           if (!host || !host.parentElement) {
             throw new Error("missing below-fold toolbar host")
           }

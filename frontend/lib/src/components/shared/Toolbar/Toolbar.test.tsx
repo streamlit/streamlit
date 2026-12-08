@@ -334,8 +334,7 @@ describe("Toolbar beside an element", () => {
 
   it("marks the portaled bar inert when its host is under inert", async () => {
     render(
-      // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
-      <div data-testid="inert-root" inert="">
+      <div data-testid="inert-root">
         <ToolbarBesideContext.Provider value={true}>
           <div data-testid="toolbar-host">
             <Toolbar {...getToolbarProps({ locked: true })} />
@@ -345,6 +344,13 @@ describe("Toolbar beside an element", () => {
     )
 
     const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar).not.toHaveAttribute("inert")
+
+    // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+    act(() => {
+      screen.getByTestId("inert-root").setAttribute("inert", "")
+    })
     await waitFor(() => {
       expect(toolbar).toHaveAttribute("inert")
     })
