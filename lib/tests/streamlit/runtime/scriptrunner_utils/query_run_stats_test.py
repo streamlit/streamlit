@@ -32,13 +32,14 @@ if TYPE_CHECKING:
 
 
 def test_add_adds_every_field() -> None:
-    """``add`` adds each count and time of ``other``."""
-    totals = QueryTotals(queries=1, time=0.5)
+    """``add`` adds each count and time of ``other``, and keeps the longer query."""
+    totals = QueryTotals(queries=1, time=0.5, longest_time=0.5)
     other = QueryTotals(
         queries=2,
         time=0.25,
         time_in_cache=0.125,
         time_in_commands=0.0625,
+        longest_time=0.75,
     )
 
     totals.add(other)
@@ -48,6 +49,7 @@ def test_add_adds_every_field() -> None:
         time=0.75,
         time_in_cache=0.125,
         time_in_commands=0.0625,
+        longest_time=0.75,
     )
     # Fails when QueryTotals gains a field, so add() and this test get updated
     # with it.
@@ -56,6 +58,7 @@ def test_add_adds_every_field() -> None:
         "time",
         "time_in_cache",
         "time_in_commands",
+        "longest_time",
     }
 
 

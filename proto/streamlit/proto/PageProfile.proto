@@ -154,6 +154,20 @@ message QueryUsage {
   // Time of the queries inside a listed command, which the command's time
   // already includes.
   int64 time_in_commands = 7;
+  // Longest single timed query, in microseconds, measured the same way as
+  // time, so it is never more than time. 0 when no query was timed. Snowpark
+  // queries leave this unchanged, like time.
+  //
+  // time adds every timed query, including queries on threads and parallel
+  // fragments that ran at the same time. This keeps only the longest. Running
+  // those queries at the same time would still take at least this long, so it
+  // would save at most time minus this, and less when one query needs
+  // another's result or when the queries already overlapped. The main script's
+  // query time is time minus the fragments' query_time. Its longest query is
+  // not this minus the fragments' longest queries: a max cannot be subtracted.
+  // It is ParallelFragmentUsage.main_longest_query_time when fragments ran,
+  // and this value when none did.
+  int64 longest_time = 8;
 }
 
 // Cache activity during one script run: counts, and times in microseconds.
@@ -207,22 +221,42 @@ message CacheTypeUsage {
   // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
   // and _MAX_TRACKED_PER_COMMAND in metrics_util.py) left it out of commands.
   int64 overhead_time = 7;
+  // Longest single recorded miss's compute time, in microseconds. Measured the
+  // same way as compute_time, commands during the miss left out, so it is
+  // never more than compute_time. 0 when no miss was recorded. A miss nested
+  // in another recorded call is part of that outer miss, as in compute_time.
+  //
+  // compute_time adds every miss, including misses on threads and parallel
+  // fragments that ran at the same time and async misses that overlapped on
+  // one thread. This keeps only the longest. Running those misses at the same
+  // time would still take at least this long, so it would save at most
+  // compute_time minus this, and less when one miss needs another's result or
+  // when the misses already overlapped. PageProfile.cache_usage includes
+  // parallel fragments; ParallelFragmentUsage.cache_usage is only the
+  // fragments. The main script's longest is not the difference of those two.
+  // It is ParallelFragmentUsage's main_cache_data_longest_compute_time or
+  // main_cache_resource_longest_compute_time when fragments ran, and this
+  // value when none did.
+  int64 longest_compute_time = 15;
 }
 
 // Times of the parallel fragments (st.fragment(parallel=True)) in one script
 // run, in microseconds, so analysis can separate them from the main script.
 // Fragment commands, cached calls and queries are also in PageProfile.commands,
-// PageProfile.cache_usage and PageProfile.query_usage; subtract the values here
-// to get the main script's share. Threads a fragment attaches with
-// add_script_run_ctx count toward the main script. Their time usually overlaps
-// wait_time, so the main script's user code time can come out negative.
+// PageProfile.cache_usage and PageProfile.query_usage; subtract the summed
+// values here to get the main script's share. The longest values are maxes.
+// The main script's longest miss and query are the main_ fields below.
+// Threads a fragment attaches with add_script_run_ctx count toward the main
+// script. Their time usually overlaps wait_time, so the main script's user
+// code time can come out negative.
 message ParallelFragmentUsage {
   // One entry per run, in the order the runs started, for at most
   // _MAX_PARALLEL_FRAGMENT_RUNS (in metrics_util.py) runs.
   repeated ParallelFragmentRun runs = 1;
   // Runs after the first _MAX_PARALLEL_FRAGMENT_RUNS, combined into one entry.
-  // Each time is the sum across those runs. start_time stays 0 because the
-  // combined entry has no single start. Unset when no run went past the limit.
+  // Each time is the sum across those runs, except longest_query_time, which
+  // is the longest. start_time stays 0 because the combined entry has no
+  // single start. Unset when no run went past the limit.
   ParallelFragmentRun overflow = 2;
   // Number of parallel fragment runs, including those combined into overflow.
   int64 run_count = 3;
@@ -234,6 +268,18 @@ message ParallelFragmentUsage {
   // an uncaught exception. Part of exec_time, but not of the main script's user
   // code.
   int64 wait_time = 5;
+  // Longest recorded miss and timed query on the main script and the threads
+  // that count toward it, in microseconds. A fragment's worker is excluded; a
+  // thread the fragment attaches is included, as in the other main-script
+  // totals. 0 when that side recorded no miss or timed no query.
+  //
+  // PageProfile's longest values include the fragments, and cache_usage here
+  // holds the fragments' longest misses. Subtracting those maxes does not give
+  // the main script's longest. These fields do. When this message is unset, no
+  // fragment ran and PageProfile's longest values are the main script's.
+  int64 main_cache_data_longest_compute_time = 6;
+  int64 main_cache_resource_longest_compute_time = 7;
+  int64 main_longest_query_time = 8;
 }
 
 // One parallel fragment run on its worker thread, with times in microseconds.
@@ -260,6 +306,12 @@ message ParallelFragmentRun {
   optional int64 cpu_time = 10;
   // This run's cache time, computed the same way as CacheUsage.time.
   int64 cache_time = 12;
+  // Longest single timed query in this run, measured the same way as
+  // query_time, so it is never more. The overflow entry uses the longest of
+  // the combined runs. The main script's longest query is
+  // ParallelFragmentUsage.main_longest_query_time, not QueryUsage.longest_time
+  // minus these values.
+  int64 longest_query_time = 13;
 }
 
 // Agent API activity in one server process. Cumulative since this process

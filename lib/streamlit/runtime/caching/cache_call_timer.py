@@ -49,7 +49,8 @@ A recorded call's time is split into waiting for another caller's computation,
 computing the value, and the remaining overhead (hashing the arguments, reading
 the result, and replaying cached elements). Listed commands that run during the
 call, such as ``st.*`` calls inside the cached function or the cache write, are
-left out of all three.
+left out of all three. The totals also keep the longest single miss's compute
+time, taken from that same compute time.
 
 Async cached calls awaited at the same time on one event loop each count the
 time they share. Their times aren't changed; the run's cache time
@@ -247,6 +248,8 @@ class CacheCallTimer:
             0,
         )
         totals.compute_time += compute_time
+        if self._is_miss:
+            totals.longest_compute_time = max(totals.longest_compute_time, compute_time)
         totals.wait_time += self._wait_time
         totals.overhead_time += overhead_time
         return compute_time + self._wait_time + overhead_time
