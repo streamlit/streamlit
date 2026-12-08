@@ -106,6 +106,11 @@ const TOOLBAR_TAB_STOP_STYLE = {
   border: 0,
 } as const
 
+/** True when `target` is an Element matching `:focus-visible` (keyboard focus). */
+function isFocusVisibleTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.matches(":focus-visible")
+}
+
 /**
  * Focus the next or previous tabbable in document order relative to `from`.
  * Skips after-sentinels (Shift+Tab entry only) and portaled toolbar buttons;
@@ -380,12 +385,7 @@ function BesideToolbarPortal({
       if (!isInside(event.target)) {
         return
       }
-      if (
-        !(
-          event.target instanceof Element &&
-          event.target.matches(":focus-visible")
-        )
-      ) {
+      if (!isFocusVisibleTarget(event.target)) {
         return
       }
       setIsFocusWithin(true)
@@ -547,12 +547,7 @@ function BesideToolbarPortal({
 
   const handleBeforeTabStopFocus = useCallback(
     (event: ReactFocusEvent<HTMLButtonElement>): void => {
-      if (
-        !(
-          event.target instanceof Element &&
-          event.target.matches(":focus-visible")
-        )
-      ) {
+      if (!isFocusVisibleTarget(event.target)) {
         event.currentTarget.blur()
         return
       }
@@ -567,12 +562,7 @@ function BesideToolbarPortal({
 
   const handleAfterTabStopFocus = useCallback(
     (event: ReactFocusEvent<HTMLButtonElement>): void => {
-      if (
-        !(
-          event.target instanceof Element &&
-          event.target.matches(":focus-visible")
-        )
-      ) {
+      if (!isFocusVisibleTarget(event.target)) {
         event.currentTarget.blur()
         return
       }
