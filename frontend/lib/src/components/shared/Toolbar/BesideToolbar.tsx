@@ -38,11 +38,12 @@
  * - Empty bars (`hasActions` false) render the anchor only — no sentinel/portal.
  * - Flip to the opposite side before shifting over the element; no crossAxis
  *   shift that would cover interactive chrome.
+ * - Stay mounted through element fullscreen: raise z-index to `popup` and use
+ *   top-end placement so the bar is not remounted into the overlay toolbar.
  */
 
 import {
   createContext,
-  type FocusEventHandler,
   type ReactElement,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -67,11 +68,10 @@ import {
   useFloating,
 } from "@floating-ui/react"
 
-import { isNullOrEmptyString } from "@streamlit/utils"
-
 import IsDialogContext from "~lib/components/core/IsDialogContext"
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { FULL_SCREEN_EXPANDED_ATTR } from "~lib/components/shared/FullScreenWrapper/styled-components"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
@@ -168,18 +168,9 @@ function findAdjacentTabbable(
 export interface BesideToolbarProps {
   locked: boolean
   hasActions: boolean
-  /** Stable id shared with the in-tree anchor / portal for focus restore. */
+  /** Stable id shared by the in-tree anchor and portaled bar. */
   toolbarId?: string
   labelContext?: string
-  /**
-   * When remounting from overlay with this toolbar focused, focus the matching
-   * action after mount (and skip `inert` so `focus()` is not ignored).
-   */
-  restoreFocusLabel?: string | null
-  onRestoreFocus?: () => void
-  /** Lets `Toolbar` remember / clear focus across beside/overlay remounts. */
-  onFocusCapture?: FocusEventHandler<HTMLDivElement>
-  onBlurCapture?: FocusEventHandler<HTMLDivElement>
   children: ReactNode
 }
 
@@ -196,10 +187,6 @@ export function BesideToolbar({
   hasActions,
   toolbarId: toolbarIdProp,
   labelContext,
-  restoreFocusLabel = null,
-  onRestoreFocus,
-  onFocusCapture,
-  onBlurCapture,
   children,
 }: BesideToolbarProps): ReactElement {
   const theme = useEmotionTheme()
@@ -216,18 +203,20 @@ export function BesideToolbar({
   const [isHovered, setIsHovered] = useState(false)
   const isHoveredRef = useRef(isHovered)
   isHoveredRef.current = isHovered
-  const shouldRestoreFocus = !isNullOrEmptyString(restoreFocusLabel)
-  const [isFocusWithin, setIsFocusWithin] = useState(shouldRestoreFocus)
+  const [isFocusWithin, setIsFocusWithin] = useState(false)
   // True while focus is inside the portaled bar. Only then are its buttons in
   // the tab order; otherwise Tab would reach them at the end of the page,
-  // after all app content. Seed true when restoring so the bar is not `inert`.
-  const [isKeyboardInToolbar, setIsKeyboardInToolbar] =
-    useState(shouldRestoreFocus)
+  // after all app content.
+  const [isKeyboardInToolbar, setIsKeyboardInToolbar] = useState(false)
   const isKeyboardInToolbarRef = useRef(isKeyboardInToolbar)
   isKeyboardInToolbarRef.current = isKeyboardInToolbar
   // True when the element is inside a portaled overlay, such as an `st.popover`
   // body, so the bar must stack at `popup` to stay above it.
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
+  // True when the reference sits under an expanded fullscreen frame. The bar
+  // stays beside (no remount) but uses `popup` + top-end placement so it paints
+  // above the frame and keeps familiar fullscreen chrome position.
+  const [isInExpandedFullscreen, setIsInExpandedFullscreen] = useState(false)
   // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
   // background card toolbars drop out of the a11y tree while `st.dialog` is open.
   const [isReferenceInert, setIsReferenceInert] = useState(false)
@@ -258,31 +247,42 @@ export function BesideToolbar({
   const { refs, floatingStyles, middlewareData, update, placement } =
     useFloating({
       open: isShown,
-      placement: "right-start",
+      placement: isInExpandedFullscreen ? "top-end" : "right-start",
       strategy: "fixed",
       whileElementsMounted: isShown ? autoUpdate : undefined,
       middleware: [
         offset(gapPx),
         // Prefer the opposite side before shifting over the element (narrow /
         // right-edge layouts must not cover map/DF chrome).
-        flip({ fallbackPlacements: ["left-start"] }),
+        flip({
+          fallbackPlacements: isInExpandedFullscreen
+            ? ["top-start", "bottom-end"]
+            : ["left-start"],
+        }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
         // the reference when space is tight.
         shift({ padding: gapPx }),
         hide({ strategy: "referenceHidden" }),
       ],
     })
-  // Open tooltips away from the element: left of a right-side bar, right of a
-  // left-side (flipped) bar.
+  // Open tooltips away from the element for vertical bars; top-end fullscreen
+  // chrome keeps the default top tooltip.
   const tooltipSide: BesideToolbarTooltipSide = placement.startsWith("left")
     ? "right"
-    : "left"
+    : placement.startsWith("right")
+      ? "left"
+      : null
 
   useLayoutEffect(() => {
     const element = anchorRef.current?.parentElement ?? null
     elementRef.current = element
     refs.setReference(element)
     setIsInOverlayRoot(element?.closest("[data-st-overlay-root]") !== null)
+    setIsInExpandedFullscreen(
+      element?.closest(
+        `[data-testid="stFullScreenFrame"][${FULL_SCREEN_EXPANDED_ATTR}="true"]`
+      ) !== null
+    )
     // Measure before paint so a locked bar on a zero-size host (inactive tab,
     // collapsed expander) does not briefly stick at the viewport origin.
     if (element) {
@@ -291,6 +291,34 @@ export function BesideToolbar({
       setHasSize(rect.width > 0 && rect.height > 0)
     }
   }, [refs])
+
+  // Track fullscreen expand/collapse on ancestor frames without remounting.
+  useEffect(() => {
+    const element = elementRef.current
+    if (!element) {
+      return undefined
+    }
+    const syncFullscreen = (): void => {
+      setIsInExpandedFullscreen(
+        element.closest(
+          `[data-testid="stFullScreenFrame"][${FULL_SCREEN_EXPANDED_ATTR}="true"]`
+        ) !== null
+      )
+    }
+    syncFullscreen()
+    const observer = new MutationObserver(syncFullscreen)
+    let node: Node | null = element
+    while (node) {
+      if (node instanceof Element) {
+        observer.observe(node, {
+          attributes: true,
+          attributeFilter: [FULL_SCREEN_EXPANDED_ATTR],
+        })
+      }
+      node = node.parentNode
+    }
+    return () => observer.disconnect()
+  }, [])
 
   // Recompute as soon as the bar opens so the first paint is not stale after
   // a layout shift that happened while it was hidden.
@@ -441,11 +469,11 @@ export function BesideToolbar({
   }, [])
 
   // Stack the bar with its surroundings:
-  // - dialogs and popovers: `popup`, above the overlay
+  // - dialogs, popovers, expanded fullscreen: `popup` (above the frame)
   // - sidebar: one above `StyledSidebar` (`header + 1`)
   // - main page: `priority`, below the app header and `st.bottom`
   const shownZIndex =
-    isInDialog || isInOverlayRoot
+    isInDialog || isInOverlayRoot || isInExpandedFullscreen
       ? theme.zIndices.popup
       : isInSidebar
         ? theme.zIndices.header + 2
@@ -525,45 +553,6 @@ export function BesideToolbar({
     hasSize,
     refs.floating,
     applyToolbarButtonTabIndices,
-  ])
-
-  // Overlay → beside remount: drop `inert` and restore the matching action.
-  // Browsers ignore focus() on inert subtrees. Retry on a microtask if the
-  // portal ref is not attached yet; always consume the label so it cannot leak
-  // when the portal is omitted (`!hasActions` / `!hasSize`).
-  useLayoutEffect(() => {
-    if (isNullOrEmptyString(restoreFocusLabel)) {
-      return
-    }
-    const focusMatching = (): boolean => {
-      const root = refs.floating.current
-      if (!root) {
-        return false
-      }
-      root.removeAttribute("inert")
-      applyToolbarButtonTabIndices(root, true)
-      const button = root.querySelector(
-        `button[aria-label="${CSS.escape(restoreFocusLabel)}"]`
-      )
-      if (button instanceof HTMLElement) {
-        button.focus()
-      }
-      onRestoreFocus?.()
-      return true
-    }
-    if (focusMatching()) {
-      return
-    }
-    queueMicrotask(() => {
-      if (!focusMatching()) {
-        onRestoreFocus?.()
-      }
-    })
-  }, [
-    restoreFocusLabel,
-    refs.floating,
-    applyToolbarButtonTabIndices,
-    onRestoreFocus,
   ])
 
   // Focused actions can unmount without a `focusout` (e.g. Clear selection).
@@ -686,8 +675,6 @@ export function BesideToolbar({
               data-st-toolbar-id={toolbarId}
               isBeside
               isShown={isShown}
-              onFocusCapture={onFocusCapture}
-              onBlurCapture={onBlurCapture}
               onKeyDown={handleToolbarKeyDown}
               // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
               // Keep the focused bar interactive even if hover/lock would hide it.
@@ -710,7 +697,8 @@ export function BesideToolbar({
             >
               <BesideToolbarTooltipContext.Provider value={tooltipSide}>
                 <StyledToolbar
-                  isBeside
+                  // Fullscreen chrome uses a horizontal bar at top-end.
+                  isBeside={!isInExpandedFullscreen}
                   data-testid="stElementToolbarButtonContainer"
                 >
                   {children}

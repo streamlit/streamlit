@@ -43,3 +43,6 @@ export const StyledFullScreenFrame = styled.div<StyledFullScreenFrameProps>(
       : {}),
   })
 )
+
+/** Marker for portaled UI (e.g. beside toolbars) that must stack above this frame. */
+export const FULL_SCREEN_EXPANDED_ATTR = "data-st-expanded"

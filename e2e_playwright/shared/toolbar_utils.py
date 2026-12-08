@@ -45,7 +45,7 @@ def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
     anchor = widget_element.get_by_test_id("stElementToolbarAnchor")
 
     # Wait for either mode before branching. A bare ``count()`` races React
-    # remounting beside ↔ overlay on fullscreen enter/exit.
+    # attaching the in-tree toolbar or beside anchor.
     expect(
         widget_element.locator(
             '[data-testid="stElementToolbar"], [data-testid="stElementToolbarAnchor"]'
@@ -104,7 +104,8 @@ def assert_fullscreen_toolbar_button_interactions(
     # Click on expand to fullscreen button:
     fullscreen_toolbar_button.click()
 
-    # Fullscreen switches back to the in-tree floating toolbar on the frame.
+    # Fullscreen keeps the same toolbar (portaled beside bars stay mounted;
+    # overlay bars remain in-tree on the expanded frame).
     widget_toolbar = get_element_toolbar(app, fullscreen_wrapper)
 
     # Make sure that the button shows the close fullscreen button

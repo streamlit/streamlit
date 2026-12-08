@@ -21,21 +21,16 @@ import {
   isValidElement,
   type PropsWithChildren,
   type ReactElement,
-  type FocusEvent as ReactFocusEvent,
   type ReactNode,
-  useCallback,
   useContext,
   useId,
-  useLayoutEffect,
-  useRef,
 } from "react"
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 
-import { isNullOrEmptyString, isNullOrUndefined } from "@streamlit/utils"
+import { isNullOrUndefined } from "@streamlit/utils"
 
-import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import Button, {
   BaseButtonKind,
 } from "~lib/components/shared/BaseButton/BaseButton"
@@ -175,11 +170,6 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   labelContext,
 }): ReactElement => {
   const toolbarId = useId()
-  // Only restore across beside↔overlay remounts when this toolbar currently
-  // holds focus. Snapshot during render (before unmount blur clears the refs).
-  const isFocusWithinToolbarRef = useRef(false)
-  const lastFocusedActionLabelRef = useRef<string | null>(null)
-  const pendingRestoreLabelRef = useRef<string | null>(null)
   const showFullscreenButton =
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
@@ -188,102 +178,9 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     reactNodeHasElement(children) ||
     showFullscreenButton ||
     showCloseFullscreenButton
-  // Fullscreen keeps the in-tree floating bar. Also check the app-wide state:
-  // a nested toolbar, such as a chart's "Show data" grid, gets
-  // `isFullScreen={false}` while its parent is expanded, and a portaled bar
-  // would render behind the fullscreen frame.
-  const { isFullScreen: isAppFullScreen } = useContext(ViewStateContext)
-  const isPlacedBeside =
-    useContext(ToolbarBesideContext) && !isFullScreen && !isAppFullScreen
-  const placementMode = isPlacedBeside ? "beside" : "overlay"
-  const prevPlacementModeRef = useRef(placementMode)
-
-  if (prevPlacementModeRef.current !== placementMode) {
-    // Require focus to still be inside this toolbar. Blur does not always fire
-    // when a focused action unmounts, so the held-focus refs alone are not enough.
-    const active = document.activeElement
-    const stillFocusedHere =
-      isFocusWithinToolbarRef.current &&
-      active instanceof Element &&
-      active.closest(`[data-st-toolbar-id="${CSS.escape(toolbarId)}"]`) !==
-        null
-    const label = lastFocusedActionLabelRef.current
-    pendingRestoreLabelRef.current =
-      stillFocusedHere && !isNullOrEmptyString(label) ? label : null
-    // One-shot for this remount; restore / focus capture repopulates if needed.
-    isFocusWithinToolbarRef.current = false
-    lastFocusedActionLabelRef.current = null
-    prevPlacementModeRef.current = placementMode
-  }
-
-  const pendingRestoreLabel = pendingRestoreLabelRef.current
-
-  const rememberFocusedAction = (event: ReactFocusEvent): void => {
-    const target = event.target
-    if (!(target instanceof HTMLElement)) {
-      return
-    }
-    if (target.closest('[data-testid="stElementToolbarButton"]') === null) {
-      return
-    }
-    const label = target.getAttribute("aria-label")
-    if (!isNullOrEmptyString(label)) {
-      lastFocusedActionLabelRef.current = label
-      isFocusWithinToolbarRef.current = true
-    }
-  }
-
-  const clearFocusedActionIfLeaving = (event: ReactFocusEvent): void => {
-    const next = event.relatedTarget
-    if (next instanceof Node && event.currentTarget.contains(next)) {
-      return
-    }
-    isFocusWithinToolbarRef.current = false
-    lastFocusedActionLabelRef.current = null
-  }
-
-  const consumePendingRestoreLabel = useCallback((): void => {
-    pendingRestoreLabelRef.current = null
-  }, [])
-
-  // Focused actions can unmount without blur; drop held-focus refs so a later
-  // placementMode change cannot restore a stale label.
-  useLayoutEffect(() => {
-    if (!isFocusWithinToolbarRef.current) {
-      return
-    }
-    const active = document.activeElement
-    if (
-      active instanceof Element &&
-      active.closest(`[data-st-toolbar-id="${CSS.escape(toolbarId)}"]`) !==
-        null
-    ) {
-      return
-    }
-    isFocusWithinToolbarRef.current = false
-    lastFocusedActionLabelRef.current = null
-  }, [children, showFullscreenButton, showCloseFullscreenButton, toolbarId])
-
-  // Overlay path: restore after remount. Beside path restores inside
-  // BesideToolbar (must clear `inert` before focus).
-  useLayoutEffect(() => {
-    if (placementMode === "beside") {
-      return
-    }
-    const label = pendingRestoreLabel
-    if (isNullOrEmptyString(label)) {
-      return
-    }
-    pendingRestoreLabelRef.current = null
-    queueMicrotask(() => {
-      const button = document.querySelector(
-        `[data-st-toolbar-id="${CSS.escape(toolbarId)}"][data-testid="stElementToolbar"] button[aria-label="${CSS.escape(label)}"]`
-      )
-      if (button instanceof HTMLElement) {
-        button.focus()
-      }
-    })
-  }, [placementMode, pendingRestoreLabel, toolbarId])
+  // Card bodies keep the beside portal through element fullscreen. Stacking and
+  // placement adjust inside BesideToolbar (popup z-index + top-end).
+  const isPlacedBeside = useContext(ToolbarBesideContext)
 
   const actions = (
     <>
@@ -310,14 +207,10 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   if (isPlacedBeside) {
     return (
       <BesideToolbar
-        locked={locked}
+        locked={locked || isFullScreen}
         hasActions={hasActions}
         toolbarId={toolbarId}
         labelContext={labelContext}
-        restoreFocusLabel={pendingRestoreLabel}
-        onRestoreFocus={consumePendingRestoreLabel}
-        onFocusCapture={rememberFocusedAction}
-        onBlurCapture={clearFocusedActionIfLeaving}
       >
         {actions}
       </BesideToolbar>
@@ -331,8 +224,6 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
       data-st-toolbar-id={toolbarId}
       locked={locked || isFullScreen}
       target={target}
-      onFocusCapture={rememberFocusedAction}
-      onBlurCapture={clearFocusedActionIfLeaving}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
         {actions}

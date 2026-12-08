@@ -356,28 +356,33 @@ describe("Toolbar beside an element", () => {
     })
   })
 
-  it("keeps the floating toolbar in fullscreen", () => {
+  it("keeps the beside portal through element fullscreen", async () => {
     render(
       <ToolbarBesideContext.Provider value={true}>
-        <div data-testid="toolbar-host">
-          <Toolbar
-            {...getToolbarProps({ isFullScreen: true, locked: true })}
-          />
+        <div data-testid="stFullScreenFrame" data-st-expanded="true">
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({ isFullScreen: true, locked: true })}
+            />
+          </div>
         </div>
       </ToolbarBesideContext.Provider>
     )
 
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).toBeNull()
-    expect(toolbar).toHaveStyle({ position: "absolute" })
-    expect(
-      screen.queryByTestId("stElementToolbarAnchor")
-    ).not.toBeInTheDocument()
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
+    expect(toolbar).toHaveStyle({ position: "fixed" })
+    expect(toolbar).toHaveStyle({ zIndex: String(zIndices.popup) })
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
+    expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
+      flexDirection: "row",
+    })
   })
 
-  it("keeps the floating toolbar when the app is fullscreen", () => {
-    // Nested toolbars (e.g. chart "Show data") keep isFullScreen=false while
-    // the outer element is expanded; ViewStateContext covers that case.
+  it("keeps the beside portal when only app fullscreen is set", async () => {
+    // Background card bars stay portaled at priority (under the frame). Nested
+    // bars inside an expanded frame pick up popup via data-st-expanded.
     render(
       <ViewStateContext.Provider
         value={{ isFullScreen: true, setFullScreen: vi.fn() }}
@@ -392,12 +397,11 @@ describe("Toolbar beside an element", () => {
       </ViewStateContext.Provider>
     )
 
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).toBeNull()
-    expect(toolbar).toHaveStyle({ position: "absolute" })
-    expect(
-      screen.queryByTestId("stElementToolbarAnchor")
-    ).not.toBeInTheDocument()
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
+    expect(toolbar).toHaveStyle({ position: "fixed" })
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
   })
 
   it.each([
@@ -786,7 +790,7 @@ describe("Toolbar beside an element", () => {
     })
   })
 
-  it("restores focused action when switching beside to overlay", async () => {
+  it("keeps the beside portal when isFullScreen toggles", async () => {
     const { rerender } = render(
       <ToolbarBesideContext.Provider value={true}>
         <div data-testid="toolbar-host">
@@ -803,17 +807,8 @@ describe("Toolbar beside an element", () => {
     )
 
     await flushFloatingUi()
-
-    const download = document.querySelector(
-      'button[aria-label="Download"]'
-    ) as HTMLButtonElement
-    expect(download).toBeTruthy()
-    act(() => {
-      download.focus()
-    })
-    await waitFor(() => {
-      expect(download).toHaveFocus()
-    })
+    const before = screen.getByTestId("stElementToolbar")
+    expect(before.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
 
     rerender(
       <ToolbarBesideContext.Provider value={true}>
@@ -831,215 +826,37 @@ describe("Toolbar beside an element", () => {
     )
 
     await flushFloatingUi()
-
-    await waitFor(() => {
-      expect(
-        document.querySelector('button[aria-label="Download"]')
-      ).toHaveFocus()
-    })
+    const after = screen.getByTestId("stElementToolbar")
+    expect(after.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
   })
 
-  it("does not restore focus after a focused action unmounts", async () => {
-    const { rerender } = render(
-      <>
-        <button type="button">outside</button>
-        <ToolbarBesideContext.Provider value={true}>
-          <div data-testid="toolbar-host">
-            <Toolbar
-              {...getToolbarProps({
-                locked: true,
-                isFullScreen: false,
-                onExpand: undefined,
-                onCollapse: undefined,
-              })}
-            >
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Keep",
-                  onClick: vi.fn(),
-                })}
-              />
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Clear selection",
-                  onClick: vi.fn(),
-                })}
-              />
-            </Toolbar>
-          </div>
-        </ToolbarBesideContext.Provider>
-      </>
-    )
-
-    await flushFloatingUi()
-
-    const clear = document.querySelector(
-      'button[aria-label="Clear selection"]'
-    ) as HTMLButtonElement
-    act(() => {
-      clear.focus()
-    })
-    await waitFor(() => {
-      expect(clear).toHaveFocus()
-    })
-
-    rerender(
-      <>
-        <button type="button">outside</button>
-        <ToolbarBesideContext.Provider value={true}>
-          <div data-testid="toolbar-host">
-            <Toolbar
-              {...getToolbarProps({
-                locked: true,
-                isFullScreen: false,
-                onExpand: undefined,
-                onCollapse: undefined,
-              })}
-            >
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Keep",
-                  onClick: vi.fn(),
-                })}
-              />
-            </Toolbar>
-          </div>
-        </ToolbarBesideContext.Provider>
-      </>
-    )
-    await flushFloatingUi()
-
-    const outside = screen.getByRole("button", { name: "outside" })
-    act(() => {
-      outside.focus()
-    })
-    expect(outside).toHaveFocus()
-
-    // Bring "Clear selection" back on the mode switch. Without clearing stale
-    // held-focus refs, restore would reclaim focus by aria-label.
-    rerender(
-      <>
-        <button type="button">outside</button>
-        <ToolbarBesideContext.Provider value={true}>
-          <div data-testid="toolbar-host">
-            <Toolbar
-              {...getToolbarProps({
-                locked: true,
-                isFullScreen: true,
-                onExpand: undefined,
-                onCollapse: undefined,
-              })}
-            >
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Keep",
-                  onClick: vi.fn(),
-                })}
-              />
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Clear selection",
-                  onClick: vi.fn(),
-                })}
-              />
-            </Toolbar>
-          </div>
-        </ToolbarBesideContext.Provider>
-      </>
-    )
-    await flushFloatingUi()
-
-    expect(outside).toHaveFocus()
-  })
-
-  it("does not steal focus on mode change after leaving the toolbar", async () => {
-    const { rerender } = render(
-      <>
-        <button type="button">outside</button>
-        <ToolbarBesideContext.Provider value={true}>
-          <div data-testid="toolbar-host">
-            <Toolbar
-              {...getToolbarProps({ locked: true, isFullScreen: false })}
-            >
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Download",
-                  onClick: vi.fn(),
-                })}
-              />
-            </Toolbar>
-          </div>
-        </ToolbarBesideContext.Provider>
-      </>
-    )
-
-    await flushFloatingUi()
-
-    const download = document.querySelector(
-      'button[aria-label="Download"]'
-    ) as HTMLButtonElement
-    act(() => {
-      download.focus()
-    })
-    await waitFor(() => {
-      expect(download).toHaveFocus()
-    })
-
-    const outside = screen.getByRole("button", { name: "outside" })
-    act(() => {
-      outside.focus()
-    })
-    expect(outside).toHaveFocus()
-
-    rerender(
-      <>
-        <button type="button">outside</button>
-        <ToolbarBesideContext.Provider value={true}>
-          <div data-testid="toolbar-host">
-            <Toolbar
-              {...getToolbarProps({ locked: true, isFullScreen: true })}
-            >
-              <ToolbarAction
-                {...getToolbarActionsProps({
-                  label: "Download",
-                  onClick: vi.fn(),
-                })}
-              />
-            </Toolbar>
-          </div>
-        </ToolbarBesideContext.Provider>
-      </>
-    )
-
-    await flushFloatingUi()
-
-    expect(outside).toHaveFocus()
-  })
-
-  it("restores focused action when switching overlay back to beside", async () => {
+  it("keeps the beside portal when leaving fullscreen", async () => {
     const { rerender } = render(
       <ToolbarBesideContext.Provider value={true}>
-        <div data-testid="toolbar-host">
-          <Toolbar {...getToolbarProps({ locked: false, isFullScreen: true })}>
-            <ToolbarAction
-              {...getToolbarActionsProps({
-                label: "Download",
-                onClick: vi.fn(),
-              })}
-            />
-          </Toolbar>
+        <div data-testid="stFullScreenFrame" data-st-expanded="true">
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({ locked: false, isFullScreen: true })}
+            >
+              <ToolbarAction
+                {...getToolbarActionsProps({
+                  label: "Download",
+                  onClick: vi.fn(),
+                })}
+              />
+            </Toolbar>
+          </div>
         </div>
       </ToolbarBesideContext.Provider>
     )
 
-    const download = document.querySelector(
-      'button[aria-label="Download"]'
-    ) as HTMLButtonElement
-    expect(download).toBeTruthy()
-    act(() => {
-      download.focus()
-    })
-    expect(download).toHaveFocus()
+    await flushFloatingUi()
+    expect(
+      screen
+        .getByTestId("stElementToolbar")
+        .closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)
+    ).not.toBeNull()
 
     rerender(
       <ToolbarBesideContext.Provider value={true}>
@@ -1059,12 +876,11 @@ describe("Toolbar beside an element", () => {
     )
 
     await flushFloatingUi()
-
-    await waitFor(() => {
-      expect(
-        document.querySelector('button[aria-label="Download"]')
-      ).toHaveFocus()
-    })
+    expect(
+      screen
+        .getByTestId("stElementToolbar")
+        .closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)
+    ).not.toBeNull()
   })
 
   it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {

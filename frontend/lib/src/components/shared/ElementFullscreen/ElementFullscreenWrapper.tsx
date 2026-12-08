@@ -17,7 +17,10 @@
 import { type FC, type PropsWithChildren, useMemo } from "react"
 
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
-import { StyledFullScreenFrame } from "~lib/components/shared/FullScreenWrapper/styled-components"
+import {
+  FULL_SCREEN_EXPANDED_ATTR,
+  StyledFullScreenFrame,
+} from "~lib/components/shared/FullScreenWrapper/styled-components"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 
@@ -48,6 +51,7 @@ const ElementFullscreenWrapper: FC<ElementFullscreenWrapperProps> = ({
         ref={elementRef}
         isExpanded={expanded}
         data-testid="stFullScreenFrame"
+        {...(expanded ? { [FULL_SCREEN_EXPANDED_ATTR]: "true" } : {})}
         theme={theme}
       >
         {children}
