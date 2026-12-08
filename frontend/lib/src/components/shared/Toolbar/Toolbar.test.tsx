@@ -715,6 +715,130 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
+  it("drops keyboard tab order when a focused beside action unmounts", async () => {
+    const { rerender } = render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({
+              locked: true,
+              onExpand: undefined,
+              onCollapse: undefined,
+            })}
+          >
+            <ToolbarAction
+              {...getToolbarActionsProps({ label: "Keep", onClick: vi.fn() })}
+            />
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Clear selection",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const clear = document.querySelector(
+      'button[aria-label="Clear selection"]'
+    ) as HTMLButtonElement
+    expect(clear).toBeTruthy()
+    act(() => {
+      clear.focus()
+    })
+    await waitFor(() => {
+      expect(clear).toHaveFocus()
+      expect(clear.tabIndex).not.toBe(-1)
+    })
+
+    rerender(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({
+              locked: true,
+              onExpand: undefined,
+              onCollapse: undefined,
+            })}
+          >
+            <ToolbarAction
+              {...getToolbarActionsProps({ label: "Keep", onClick: vi.fn() })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    await waitFor(() => {
+      const keep = document.querySelector(
+        'button[aria-label="Keep"]'
+      ) as HTMLButtonElement
+      expect(keep.tabIndex).toBe(-1)
+      const entryStop = document.querySelector(
+        '[data-st-toolbar-tabstop="entry"]'
+      ) as HTMLElement
+      expect(entryStop.tabIndex).toBe(0)
+    })
+  })
+
+  it("restores focused action when switching beside to overlay", async () => {
+    const { rerender } = render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true, isFullScreen: false })}>
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Download",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const download = document.querySelector(
+      'button[aria-label="Download"]'
+    ) as HTMLButtonElement
+    expect(download).toBeTruthy()
+    act(() => {
+      download.focus()
+    })
+    await waitFor(() => {
+      expect(download).toHaveFocus()
+    })
+
+    rerender(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true, isFullScreen: true })}>
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Download",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('button[aria-label="Download"]')
+      ).toHaveFocus()
+    })
+  })
+
   it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {
     render(
       <>

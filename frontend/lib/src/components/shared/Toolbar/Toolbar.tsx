@@ -21,8 +21,12 @@ import {
   isValidElement,
   type PropsWithChildren,
   type ReactElement,
+  type FocusEvent as ReactFocusEvent,
   type ReactNode,
   useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
 } from "react"
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
@@ -72,6 +76,18 @@ function reactNodeHasElement(node: ReactNode): boolean {
   return true
 }
 
+function toolbarActionTooltipPlacement(
+  side: "left" | "right" | null
+): Placement {
+  if (side === "left") {
+    return Placement.LEFT
+  }
+  if (side === "right") {
+    return Placement.RIGHT
+  }
+  return Placement.TOP
+}
+
 export interface ToolbarActionProps {
   label: string
   icon?: EmotionIcon
@@ -89,7 +105,7 @@ export function ToolbarAction({
   labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
-  const useLeftTooltip = useContext(BesideToolbarTooltipContext)
+  const tooltipSide = useContext(BesideToolbarTooltipContext)
 
   const displayLabel = show_label ? label : ""
   return (
@@ -102,7 +118,7 @@ export function ToolbarAction({
             style={{ fontSize: theme.fontSizes.sm }}
           />
         }
-        placement={useLeftTooltip ? Placement.LEFT : Placement.TOP}
+        placement={toolbarActionTooltipPlacement(tooltipSide)}
         // The default tooltip delay (== how fast the tooltip is triggered) of 200ms
         // is a bit too fast for the toolbar use case. Therefore, we are setting it to 1000ms.
         onMouseEnterDelay={1000}
@@ -157,6 +173,8 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   disableFullscreenMode = false,
   labelContext,
 }): ReactElement => {
+  const toolbarId = useId()
+  const lastFocusedActionLabelRef = useRef<string | null>(null)
   const showFullscreenButton =
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
@@ -172,6 +190,43 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   const { isFullScreen: isAppFullScreen } = useContext(ViewStateContext)
   const isPlacedBeside =
     useContext(ToolbarBesideContext) && !isFullScreen && !isAppFullScreen
+  const placementMode = isPlacedBeside ? "beside" : "overlay"
+  const prevPlacementModeRef = useRef(placementMode)
+
+  const rememberFocusedAction = (event: ReactFocusEvent): void => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) {
+      return
+    }
+    if (target.closest('[data-testid="stElementToolbarButton"]') === null) {
+      return
+    }
+    const label = target.getAttribute("aria-label")
+    if (label) {
+      lastFocusedActionLabelRef.current = label
+    }
+  }
+
+  // Beside ↔ overlay remounts the action buttons (fullscreen enter/exit).
+  // Restore keyboard focus to the matching aria-label when it still exists.
+  useLayoutEffect(() => {
+    if (prevPlacementModeRef.current === placementMode) {
+      return
+    }
+    prevPlacementModeRef.current = placementMode
+    const label = lastFocusedActionLabelRef.current
+    if (!label) {
+      return
+    }
+    queueMicrotask(() => {
+      const button = document.querySelector(
+        `[data-st-toolbar-id="${CSS.escape(toolbarId)}"][data-testid="stElementToolbar"] button[aria-label="${CSS.escape(label)}"]`
+      )
+      if (button instanceof HTMLElement) {
+        button.focus()
+      }
+    })
+  }, [placementMode, toolbarId])
 
   const actions = (
     <>
@@ -200,7 +255,9 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
       <BesideToolbar
         locked={locked}
         hasActions={hasActions}
+        toolbarId={toolbarId}
         labelContext={labelContext}
+        onFocusCapture={rememberFocusedAction}
       >
         {actions}
       </BesideToolbar>
@@ -211,8 +268,10 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     <StyledToolbarWrapper
       className="stElementToolbar"
       data-testid="stElementToolbar"
+      data-st-toolbar-id={toolbarId}
       locked={locked || isFullScreen}
       target={target}
+      onFocusCapture={rememberFocusedAction}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
         {actions}

@@ -42,12 +42,21 @@ def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
     than relying on ``:visible``.
     """
     in_tree = widget_element.get_by_test_id("stElementToolbar")
+    anchor = widget_element.get_by_test_id("stElementToolbarAnchor")
+
+    # Wait for either mode before branching. A bare ``count()`` races React
+    # remounting beside ↔ overlay on fullscreen enter/exit.
+    expect(
+        widget_element.locator(
+            '[data-testid="stElementToolbar"], [data-testid="stElementToolbarAnchor"]'
+        )
+    ).not_to_have_count(0)
+
     if in_tree.count() > 0:
         return in_tree
 
-    anchor = widget_element.get_by_test_id("stElementToolbarAnchor").first
-    expect(anchor).to_be_attached()
-    toolbar_id = anchor.get_attribute("data-st-toolbar-id")
+    expect(anchor.first).to_be_attached()
+    toolbar_id = anchor.first.get_attribute("data-st-toolbar-id")
     assert toolbar_id, "beside toolbar anchor is missing data-st-toolbar-id"
 
     portaled = app.locator(
