@@ -181,11 +181,11 @@ message CacheUsage {
 }
 
 // Recorded calls for one cache type, with times in microseconds. stale_hits
-// are also counted in hits. expired_misses, evicted_misses and new_misses are
-// also counted in misses, and together they equal misses. Calls that fail or
-// stop before reading or computing a value, for example on an unhashable
-// argument or a rerun while waiting for another caller, are neither hits nor
-// misses.
+// are also counted in hits. expired_misses and evicted_misses are also counted
+// in misses. A miss counted in neither was never cached, was explicitly
+// cleared, or fell out of the removal-record cap. Calls that fail or stop
+// before reading or computing a value, for example on an unhashable argument
+// or a rerun while waiting for another caller, are neither hits nor misses.
 message CacheTypeUsage {
   reserved 1, 8;
   reserved "calls", "waits";
@@ -209,28 +209,24 @@ message CacheTypeUsage {
   // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
   // and _MAX_TRACKED_PER_COMMAND in metrics_util.py) left it out of commands.
   int64 overhead_time = 7;
-  // expired_misses, evicted_misses and new_misses are included in misses and
-  // together equal misses.
   // Misses whose entry was removed because its ttl elapsed.
   int64 expired_misses = 9;
   // Misses whose entry was evicted by max_entries, max_size, the global memory
-  // budget, or a failed validate. Included in misses.
+  // budget, or a failed validate.
   int64 evicted_misses = 10;
-  // Misses with no removed entry: never cached, explicitly cleared, or past
-  // the removal-record cap. Included in misses.
-  int64 new_misses = 11;
   // Compute time of expired misses, in microseconds. Part of compute_time.
-  int64 expired_miss_compute_time = 12;
+  // Time more than two ttls past expiry is this minus the two fields below.
+  int64 expired_miss_compute_time = 11;
   // Compute time of evicted misses, in microseconds. Part of compute_time.
-  int64 evicted_miss_compute_time = 13;
-  // Expired misses at most one ttl past expiry. The default background stale
-  // window, one extra ttl, covers these. Included in expired_misses.
-  int64 expired_within_ttl = 14;
-  // Expired misses more than one ttl and at most two ttls past expiry.
-  // Included in expired_misses.
-  int64 expired_within_two_ttls = 15;
-  // Expired misses more than two ttls past expiry. Included in expired_misses.
-  int64 expired_beyond_two_ttls = 16;
+  int64 evicted_miss_compute_time = 12;
+  // Compute time of expired misses at most one ttl past expiry, in
+  // microseconds. Part of expired_miss_compute_time. The default background
+  // stale window, one extra ttl, covers these.
+  int64 expired_within_ttl_compute_time = 13;
+  // Compute time of expired misses more than one ttl and at most two ttls past
+  // expiry, in microseconds. Part of expired_miss_compute_time. Added to
+  // expired_within_ttl_compute_time, this is what a two-ttl window would save.
+  int64 expired_within_two_ttls_compute_time = 14;
 }
 
 // Times of the parallel fragments (st.fragment(parallel=True)) in one script

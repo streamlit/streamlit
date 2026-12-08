@@ -217,7 +217,7 @@ def test_totals_add_every_count_and_time() -> None:
             stale_hits=1,
             expired_misses=1,
             expired_miss_compute_time=0.5,
-            expired_within_ttl=1,
+            expired_within_ttl_compute_time=0.25,
         ),
         cache_resource=CacheTotals(
             calls=1,
@@ -240,7 +240,7 @@ def test_totals_add_every_count_and_time() -> None:
         stale_hits=2,
         expired_misses=2,
         expired_miss_compute_time=1.0,
-        expired_within_ttl=2,
+        expired_within_ttl_compute_time=0.5,
     )
     assert totals.cache_resource == CacheTotals(
         calls=2,

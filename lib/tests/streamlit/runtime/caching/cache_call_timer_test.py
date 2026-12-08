@@ -172,7 +172,7 @@ def test_miss_then_hit(
         0,
     )
     # The first call had never been cached. The hit adds no miss reason.
-    assert (totals.new_misses, totals.expired_misses, totals.evicted_misses) == (
+    assert (totals.misses, totals.expired_misses, totals.evicted_misses) == (
         1,
         0,
         0,

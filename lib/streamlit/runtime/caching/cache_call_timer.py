@@ -258,18 +258,14 @@ class CacheCallTimer:
                 totals.expired_misses += 1
                 totals.expired_miss_compute_time += compute_time
                 if self._miss_staleness == "within_ttl":
-                    totals.expired_within_ttl += 1
+                    totals.expired_within_ttl_compute_time += compute_time
                 elif self._miss_staleness == "within_two_ttls":
-                    totals.expired_within_two_ttls += 1
-                else:
-                    # No bucket, or further than two ttls. Don't claim the
-                    # default stale window would have covered it.
-                    totals.expired_beyond_two_ttls += 1
+                    totals.expired_within_two_ttls_compute_time += compute_time
+                # Further than two ttls, or no bucket, stays only in
+                # expired_miss_compute_time. That keeps it out of either window.
             elif self._miss_reason == "evicted":
                 totals.evicted_misses += 1
                 totals.evicted_miss_compute_time += compute_time
-            else:
-                totals.new_misses += 1
         # Command time during the compute is already excluded from compute_time,
         # so only the rest of command_time comes out of the overhead. Wall-clock
         # overlap between concurrent async calls on one event loop can make the

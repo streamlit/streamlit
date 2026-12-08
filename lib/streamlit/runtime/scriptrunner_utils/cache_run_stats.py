@@ -41,17 +41,16 @@ class CacheTotals:
     compute_time: float = 0.0
     wait_time: float = 0.0
     overhead_time: float = 0.0
-    # Misses split by why the value was missing. The three counts sum to misses.
+    # Misses whose entry expired or was evicted. A miss in neither is new:
+    # misses minus these two counts.
     expired_misses: int = 0
     evicted_misses: int = 0
-    new_misses: int = 0
-    # Subsets of compute_time, in seconds.
+    # Subsets of compute_time, in seconds. Time more than two freshness ttls
+    # past expiry is expired_miss_compute_time minus the two window times.
     expired_miss_compute_time: float = 0.0
     evicted_miss_compute_time: float = 0.0
-    # Expired misses bucketed by how far past the freshness ttl they were.
-    expired_within_ttl: int = 0
-    expired_within_two_ttls: int = 0
-    expired_beyond_two_ttls: int = 0
+    expired_within_ttl_compute_time: float = 0.0
+    expired_within_two_ttls_compute_time: float = 0.0
 
     def add(self, other: CacheTotals) -> None:
         self.calls += other.calls
@@ -63,12 +62,12 @@ class CacheTotals:
         self.overhead_time += other.overhead_time
         self.expired_misses += other.expired_misses
         self.evicted_misses += other.evicted_misses
-        self.new_misses += other.new_misses
         self.expired_miss_compute_time += other.expired_miss_compute_time
         self.evicted_miss_compute_time += other.evicted_miss_compute_time
-        self.expired_within_ttl += other.expired_within_ttl
-        self.expired_within_two_ttls += other.expired_within_two_ttls
-        self.expired_beyond_two_ttls += other.expired_beyond_two_ttls
+        self.expired_within_ttl_compute_time += other.expired_within_ttl_compute_time
+        self.expired_within_two_ttls_compute_time += (
+            other.expired_within_two_ttls_compute_time
+        )
 
 
 @dataclass(slots=True)
