@@ -1,0 +1,205 @@
+/**
+ * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it, vi } from "vitest"
+
+import {
+  connectToMcpViewHost,
+  getRegisteredMcpViewHost,
+  McpToolError,
+  registerMcpViewHost,
+} from "./McpViewHost"
+
+interface Posted {
+  jsonrpc: string
+  id?: number
+  method?: string
+  params?: Record<string, unknown>
+}
+
+interface FakeWindow {
+  win: Window
+  posted: Posted[]
+  fromHost: (data: unknown, source?: unknown) => void
+  listeners: Set<(event: MessageEvent) => void>
+}
+
+/** The `id` of the request the view posted last. */
+function lastId(posted: Posted[]): number {
+  const id = posted.at(-1)?.id
+  if (id === undefined) {
+    throw new Error("The view has posted no request.")
+  }
+  return id
+}
+
+/** A window whose parent is a fake host the test talks to. */
+function fakeWindow(): FakeWindow {
+  const posted: Posted[] = []
+  const parent = { postMessage: (message: Posted) => posted.push(message) }
+  const listeners = new Set<(event: MessageEvent) => void>()
+  const win = {
+    parent,
+    addEventListener: (_: string, listener: (event: MessageEvent) => void) =>
+      listeners.add(listener),
+    removeEventListener: (
+      _: string,
+      listener: (event: MessageEvent) => void
+    ) => listeners.delete(listener),
+  } as unknown as Window
+  const fromHost = (data: unknown, source: unknown = parent): void =>
+    listeners.forEach(listener => listener({ source, data } as MessageEvent))
+  return { win, posted, fromHost, listeners }
+}
+
+const result = (id: number, value: unknown): object => ({
+  jsonrpc: "2.0",
+  id,
+  result: value,
+})
+
+describe("connectToMcpViewHost", () => {
+  it("starts the handshake and confirms it once the host answers", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    connectToMcpViewHost(win)
+
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ method: "ui/initialize", id: 1 })
+
+    fromHost(result(1, {}))
+    await Promise.resolve()
+    expect(posted.at(-1)).toMatchObject({
+      method: "ui/notifications/initialized",
+    })
+  })
+
+  it("settles the session id from the tool input", async () => {
+    const { win, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    fromHost({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-input",
+      params: { arguments: { session_id: "s_9" } },
+    })
+
+    await expect(host.sessionId).resolves.toBe("s_9")
+  })
+
+  it("calls a tool through the host and returns its JSON text", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    const call = host.callTool("view_poll", { session_id: "s" })
+    expect(posted.at(-1)).toMatchObject({
+      method: "tools/call",
+      params: { name: "view_poll", arguments: { session_id: "s" } },
+    })
+    fromHost(
+      result(lastId(posted), {
+        content: [{ type: "text", text: '{"state":"live"}' }],
+      })
+    )
+
+    await expect(call).resolves.toEqual({ state: "live" })
+  })
+
+  it("rejects with the tool's error code", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    const call = host.callTool("view_send", {})
+    fromHost(
+      result(lastId(posted), {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: '{"error":{"code":"session_busy","message":"busy"}}',
+          },
+        ],
+      })
+    )
+
+    await expect(call).rejects.toMatchObject({
+      name: "McpToolError",
+      code: "session_busy",
+      message: "busy",
+    })
+    await expect(call).rejects.toBeInstanceOf(McpToolError)
+  })
+
+  it("rejects a call the host answers with an error", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    const call = host.callTool("view_poll", {})
+    fromHost({
+      jsonrpc: "2.0",
+      id: lastId(posted),
+      error: { message: "no" },
+    })
+
+    await expect(call).rejects.toThrow("no")
+  })
+
+  it("answers a request from the host, such as a ping", () => {
+    const { win, posted, fromHost } = fakeWindow()
+    connectToMcpViewHost(win)
+
+    fromHost({ jsonrpc: "2.0", id: "ping-1", method: "ping" })
+
+    expect(posted.at(-1)).toEqual({ jsonrpc: "2.0", id: "ping-1", result: {} })
+  })
+
+  it("ignores messages that did not come from the host", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+    const call = host.callTool("view_poll", {})
+    const id = lastId(posted)
+
+    fromHost(result(id, { content: [{ type: "text", text: "{}" }] }), {})
+    fromHost({ not: "jsonrpc" })
+    const settled = vi.fn()
+    void call.then(settled, settled)
+    await Promise.resolve()
+
+    expect(settled).not.toHaveBeenCalled()
+  })
+
+  it("stops listening and fails pending calls when closed", async () => {
+    const { win, listeners } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+    const call = host.callTool("view_poll", {})
+
+    host.close()
+
+    expect(listeners.size).toBe(0)
+    await expect(call).rejects.toThrow("The view closed.")
+  })
+})
+
+describe("registerMcpViewHost", () => {
+  it("holds the host for the connection manager until cleared", () => {
+    const { win } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    registerMcpViewHost(host)
+    expect(getRegisteredMcpViewHost()).toBe(host)
+    registerMcpViewHost(undefined)
+    expect(getRegisteredMcpViewHost()).toBeUndefined()
+  })
+})

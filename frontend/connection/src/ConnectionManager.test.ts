@@ -42,6 +42,7 @@ vi.mock("./StaticConnection", () => ({
 import { ConnectionManager } from "./ConnectionManager"
 import { ConnectionState } from "./ConnectionState"
 import { MAX_RETRIES_BEFORE_CLIENT_ERROR } from "./constants"
+import { type McpViewHost, registerMcpViewHost } from "./McpViewHost"
 import { establishStaticConnection } from "./StaticConnection"
 import { mockEndpoints } from "./testUtils"
 import type { ErrorDetails } from "./types"
@@ -622,5 +623,49 @@ describe("ConnectionManager showRetryError", () => {
     )
 
     expect(onConnectionError).not.toHaveBeenCalled()
+  })
+})
+
+describe("ConnectionManager in an MCP Apps view", () => {
+  afterEach(() => {
+    registerMcpViewHost(undefined)
+    vi.clearAllMocks()
+  })
+
+  it("connects through the host instead of a WebSocket, and sends through it", async () => {
+    const callTool = vi.fn((name: string): Promise<unknown> =>
+      name === "view_poll" ? new Promise(() => {}) : Promise.resolve({})
+    )
+    const host: McpViewHost = {
+      sessionId: Promise.resolve("s_1"),
+      callTool,
+      close: vi.fn(),
+    }
+    registerMcpViewHost(host)
+
+    const connectionManager = new ConnectionManager({
+      getLastSessionId: () => undefined,
+      endpoints: mockEndpoints(),
+      onMessage: vi.fn(),
+      onConnectionError: vi.fn(),
+      connectionStateChanged: vi.fn(),
+      claimHostAuthToken: () => Promise.resolve(undefined),
+      resetHostAuthToken: vi.fn(),
+      sendClientError: vi.fn(),
+      onHostConfigResp: vi.fn(),
+    })
+    await Promise.resolve()
+    connectionManager.sendMessage(new BackMsg({ stopScript: true }))
+    await vi.waitFor(() =>
+      expect(callTool).toHaveBeenCalledWith(
+        "view_send",
+        expect.objectContaining({ session_id: "s_1" })
+      )
+    )
+
+    expect(callTool).toHaveBeenCalledWith("view_poll", { session_id: "s_1" })
+    expect(establishStaticConnection).not.toHaveBeenCalled()
+    expect(connectionManager.getCachedMessageHashes()).toEqual([])
+    connectionManager.disconnect()
   })
 })
