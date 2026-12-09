@@ -464,7 +464,9 @@ class UvicornServer:
                 cancelled or an exception occurs.
                 """
                 nonlocal startup_exception
-                if self._server is None or self._socket is None:
+                if (
+                    self._server is None or self._socket is None
+                ):  # pragma: no cover - defensive
                     raise RuntimeError("Server or socket not initialized")
 
                 try:
@@ -521,7 +523,7 @@ class UvicornServer:
             )
             return
 
-        if last_exception is not None:
+        if last_exception is not None:  # pragma: no cover - defensive
             raise last_exception
 
     def stop(self) -> None:
