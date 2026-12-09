@@ -1195,7 +1195,9 @@ describe("calendarDateFromSegments", () => {
     ).toBe("2020-01-10")
   })
 
-  it("skips incomplete years in lenient mode", () => {
+  it("skips short years in lenient mode and returns null when no full year remains", () => {
+    // Lenient mode skips the 2-digit year and keeps reading; strict mode would
+    // abort here.
     expect(
       calendarDateFromSegments(
         [
