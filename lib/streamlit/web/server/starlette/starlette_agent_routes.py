@@ -529,11 +529,12 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
         message: mcp.Message,
         call: mcp.ToolCall,
     ) -> Response:
-        """Answer `show_view`, `view_poll`, and `view_send`, after the identity
-        check `get_data` applies.
+        """Answer `show_view`, `view_poll`, `view_send`, and `view_asset`. The
+        first three apply the identity check `get_data` applies.
 
         None of them takes the in-flight lock: `show_view` and `view_poll` run
-        no app code, and `view_send` applies its own rule.
+        no app code, `view_send` applies its own rule, and `view_asset` reads
+        a file.
         """
 
         def refusal(exc: errors.AgentRequestError) -> Response:
@@ -558,6 +559,27 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                     "invalid_request", f"`{name}` is required."
                 )
             return value
+
+        def asset_part() -> int:
+            value = call.arguments.get("part", 0)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+            raise errors.AgentRequestError(
+                "invalid_request", "`part` must be an integer."
+            )
+
+        if call.name == "view_asset":
+            # Not session data: a file of the build, read off the event loop.
+            try:
+                asset = await asyncio.to_thread(
+                    view.read_asset, required_text("name"), asset_part()
+                )
+            except errors.AgentRequestError as exc:
+                return refusal(exc)
+            return _jsonrpc_response(
+                200,
+                mcp.jsonrpc_result(message.id, mcp.tool_result(asset, is_error=False)),
+            )
 
         try:
             session_id = required_text("session_id")

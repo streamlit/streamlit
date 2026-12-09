@@ -9,6 +9,7 @@ __pycache__/
 # Distribution / packaging
 build/
 build-view/
+build-view-assets/
 dist/
 eggs/
 .eggs/

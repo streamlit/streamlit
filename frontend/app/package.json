@@ -20,7 +20,8 @@
     "formatCheck": "yarn run -T oxfmt --check --config ../.oxfmtrc.json './{src,vite-plugins}/**/*.{js,ts,jsx,tsx}'",
     "typesync": "typesync",
     "typesync:ci": "typesync --dry=fail",
-    "buildView": "env NODE_OPTIONS=--max_old_space_size=8192 vite build --config vite.view.config.ts"
+    "buildView": "env NODE_OPTIONS=--max_old_space_size=8192 vite build --config vite.view.config.ts",
+    "buildViewAssets": "env NODE_OPTIONS=--max_old_space_size=8192 node scripts/buildViewAssets.mjs"
   },
   "dependencies": {
     "@emotion-icons/emotion-icon": "^4.1.0",

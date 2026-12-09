@@ -14,7 +14,14 @@
  * limitations under the License.
  */
 
+// eslint-disable-next-line no-restricted-imports -- The assets share the whole module.
+import * as React from "react"
+
+import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/view/blobImages"
+import { adoptFontFacesOfPage } from "@streamlit/app/src/view/fontFaces"
+import { loadFontsOnUse } from "@streamlit/app/src/view/fonts"
 import { reportSize } from "@streamlit/app/src/view/reportSize"
+import { ViewAssetLoader } from "@streamlit/app/src/view/vendorLoader"
 import {
   connectToMcpViewHost,
   registerMcpViewHost,
@@ -32,3 +39,14 @@ registerMcpViewHost(host)
 overrideEmbedSearch("?embed=true")
 
 reportSize(host)
+loadBlobImagesAsDataUrls()
+adoptFontFacesOfPage()
+
+// What the document leaves out loads through the host when it is needed. The
+// build replaces the app's dynamic imports of such libraries with this call.
+// The packages that assets use from the document, which `VendorAsset.shared`
+// names.
+globalThis.__stShared = { react: React }
+const assets = new ViewAssetLoader(host)
+globalThis.__stLoadVendor = (specifier: string) => assets.loadModule(specifier)
+loadFontsOnUse(assets)
