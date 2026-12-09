@@ -295,12 +295,13 @@ export function BesideToolbar({
         hide({ strategy: "referenceHidden", padding: visibleAreaPadding }),
       ],
     })
-  // Open tooltips away from the element for vertical bars; top-end fullscreen
+  // Open tooltips on the bar's outer side, away from the element, for vertical
+  // bars (`Tooltip` flips when that side has no room). Top-end fullscreen
   // chrome keeps the default top tooltip.
   const tooltipSide: BesideToolbarTooltipSide = placement.startsWith("left")
-    ? "right"
+    ? "left"
     : placement.startsWith("right")
-      ? "left"
+      ? "right"
       : null
 
   useLayoutEffect(() => {
