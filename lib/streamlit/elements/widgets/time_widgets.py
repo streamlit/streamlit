@@ -576,7 +576,7 @@ def _resolve_today_to_selectable(
         earlier = [d for d in in_window if d < today]
         if earlier:
             return max(earlier)
-        return None  # pragma: no cover - defensive
+        return None  # pragma: no cover - today is the only listed date, returned above
 
     # Blocking every weekday makes the whole calendar empty; do not walk the
     # min/max window day by day (date.min..date.max is millions of checks).
@@ -2945,7 +2945,7 @@ class TimeWidgetsMixin:
                                 min_value=min_value,
                                 max_value=max_value,
                             )
-                        except (  # pragma: no cover - defensive
+                        except (  # pragma: no cover - implicit bounds are 10 years around the stored value
                             StreamlitValueBelowMinError,
                             StreamlitValueAboveMaxError,
                         ):
