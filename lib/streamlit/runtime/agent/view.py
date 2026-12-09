@@ -83,6 +83,11 @@ MAX_PENDING_BYTES: Final = 64_000_000
 # needs a library whole before it can run it.
 MAX_ASSET_BYTES: Final = 12_000_000
 
+# The most characters of an asset's data one ``view_asset`` result holds. A
+# larger asset comes in parts, since a host may refuse a result of several
+# megabytes. A multiple of 4, so each part of base64 data decodes on its own.
+ASSET_PART_CHARACTERS: Final = 1_000_000
+
 # The files `view_asset` serves, which the frontend build writes into the
 # static files. An asset's type is its extension, and only these are served.
 _ASSETS_DIR_NAME: Final = "view-assets"
@@ -207,6 +212,14 @@ def build_tools() -> list[dict[str, Any]]:
                         "type": "string",
                         "description": "The file name of an asset of this build.",
                     },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "Which part of a large asset to return, from 0. "
+                            "The result says how many parts there are."
+                        ),
+                    },
                 },
                 "required": ["name"],
                 "additionalProperties": False,
@@ -258,19 +271,22 @@ def read_resource() -> dict[str, Any]:
     }
 
 
-def read_asset(name: str) -> str:
-    """Answer ``view_asset``: the JSON text of the asset ``name``.
+def read_asset(name: str, part: int = 0) -> str:
+    """Answer ``view_asset``: the JSON text of part ``part`` of the asset
+    ``name``.
 
     The result has the asset's ``name``, its ``mime_type``, its ``encoding``
-    (``text`` for a script or a stylesheet, ``base64`` for a font), and its
-    ``data``. It reads a file, so a caller on the event loop runs it in a
-    thread.
+    (``text`` for a script or a stylesheet, ``base64`` for a font), the
+    ``part`` and the number of ``parts``, and the part's ``data``. Joining the
+    data of all parts gives the asset. It reads a file, so a caller on the
+    event loop runs it in a thread.
 
     Raises
     ------
     AgentRequestError
         ``invalid_request`` for a name that is not a file of this build's
-        assets, or for one that is too large to return.
+        assets, for one that is too large to return, or for a part the asset
+        does not have.
     """
     path = Path(file_util.get_static_dir()) / _ASSETS_DIR_NAME / name
     text_type = _TEXT_ASSET_TYPES.get(path.suffix)
@@ -292,8 +308,21 @@ def read_asset(name: str) -> str:
     else:
         mime_type = binary_type or ""
         encoding, data = "base64", base64.b64encode(content).decode("ascii")
+    parts = max(1, -(-len(data) // ASSET_PART_CHARACTERS))
+    if not 0 <= part < parts:
+        raise AgentRequestError(
+            "invalid_request", f"`{name}` has no part {part}; it has {parts}."
+        )
+    start = part * ASSET_PART_CHARACTERS
     return json.dumps(
-        {"name": name, "mime_type": mime_type, "encoding": encoding, "data": data}
+        {
+            "name": name,
+            "mime_type": mime_type,
+            "encoding": encoding,
+            "part": part,
+            "parts": parts,
+            "data": data[start : start + ASSET_PART_CHARACTERS],
+        }
     )
 
 

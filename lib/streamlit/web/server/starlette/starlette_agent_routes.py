@@ -560,10 +560,20 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                 )
             return value
 
+        def asset_part() -> int:
+            value = call.arguments.get("part", 0)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+            raise errors.AgentRequestError(
+                "invalid_request", "`part` must be an integer."
+            )
+
         if call.name == "view_asset":
             # Not session data: a file of the build, read off the event loop.
             try:
-                asset = await asyncio.to_thread(view.read_asset, required_text("name"))
+                asset = await asyncio.to_thread(
+                    view.read_asset, required_text("name"), asset_part()
+                )
             except errors.AgentRequestError as exc:
                 return refusal(exc)
             return _jsonrpc_response(

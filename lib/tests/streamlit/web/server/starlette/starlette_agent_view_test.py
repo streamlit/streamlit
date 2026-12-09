@@ -125,6 +125,7 @@ def test_an_unknown_resource_is_refused() -> None:
         ("view_send", {"session_id": "s"}),
         ("view_asset", {}),
         ("view_asset", {"name": 3}),
+        ("view_asset", {"name": "vega.js", "part": "0"}),
     ],
 )
 def test_a_view_tool_with_a_wrong_argument_is_an_invalid_request(

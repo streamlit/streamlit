@@ -20,12 +20,17 @@ import {
 } from "@streamlit/app/src/view/vendorAssets"
 import type { McpViewHost } from "@streamlit/connection"
 
-/** A file of the build's view assets, as `view_asset` returns it. */
+/** A file of the build's view assets. */
 export interface ViewAsset {
   name: string
   mime_type: string
   encoding: "text" | "base64"
   data: string
+}
+
+/** One part of a file, as `view_asset` returns it. */
+interface ViewAssetPart extends ViewAsset {
+  parts: number
 }
 
 declare global {
@@ -75,9 +80,25 @@ export class ViewAssetLoader {
 
   public constructor(private readonly host: McpViewHost) {}
 
-  /** The file `name` of the build's view assets. */
+  /**
+   * The file `name` of the build's view assets. The host may refuse a large
+   * result, so a large file arrives in parts.
+   */
   public async fetch(name: string): Promise<ViewAsset> {
-    return (await this.host.callTool("view_asset", { name })) as ViewAsset
+    const first = await this.fetchPart(name, 0)
+    const rest = await Promise.all(
+      Array.from({ length: first.parts - 1 }, (_, index) =>
+        this.fetchPart(name, index + 1)
+      )
+    )
+    return { ...first, data: [first, ...rest].map(part => part.data).join("") }
+  }
+
+  private async fetchPart(name: string, part: number): Promise<ViewAssetPart> {
+    return (await this.host.callTool("view_asset", {
+      name,
+      part,
+    })) as ViewAssetPart
   }
 
   /**

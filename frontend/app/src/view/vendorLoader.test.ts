@@ -26,6 +26,8 @@ describe("ViewAssetLoader", () => {
     name,
     mime_type: "text/plain",
     encoding: "text",
+    part: 0,
+    parts: 1,
     data,
   })
 
@@ -61,7 +63,10 @@ describe("ViewAssetLoader", () => {
 
     const loaded = await loader.loadModule("mermaid")
 
-    expect(callTool).toHaveBeenCalledWith("view_asset", { name: "mermaid.js" })
+    expect(callTool).toHaveBeenCalledWith("view_asset", {
+      name: "mermaid.js",
+      part: 0,
+    })
     expect(loaded).toEqual({ default: "the library" })
   })
 
@@ -120,5 +125,29 @@ describe("ViewAssetLoader", () => {
 
     await expect(loader.loadModule("mermaid")).rejects.toThrow("offline")
     await expect(loader.loadModule("mermaid")).resolves.toBe(1)
+  })
+
+  it("joins the parts of a large file", async () => {
+    const part = (index: number, data: string): unknown => ({
+      name: "big.css",
+      mime_type: "text/css",
+      encoding: "text",
+      part: index,
+      parts: 3,
+      data,
+    })
+    callTool
+      .mockResolvedValueOnce(part(0, ".a{}"))
+      .mockResolvedValueOnce(part(1, ".b{}"))
+      .mockResolvedValueOnce(part(2, ".c{}"))
+    const loader = new ViewAssetLoader(host)
+
+    const asset = await loader.fetch("big.css")
+
+    expect(asset.data).toBe(".a{}.b{}.c{}")
+    expect(callTool).toHaveBeenCalledWith("view_asset", {
+      name: "big.css",
+      part: 2,
+    })
   })
 })

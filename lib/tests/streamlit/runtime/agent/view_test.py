@@ -138,6 +138,8 @@ def test_an_asset_script_is_returned_as_text(tmp_path: Path) -> None:
         "name": "vega.js",
         "mime_type": "text/javascript",
         "encoding": "text",
+        "part": 0,
+        "parts": 1,
         "data": "window.vega = 1",
     }
 
@@ -151,6 +153,30 @@ def test_an_asset_font_is_returned_as_base64(tmp_path: Path) -> None:
     assert asset["mime_type"] == "font/woff2"
     assert asset["encoding"] == "base64"
     assert base64.b64decode(asset["data"]) == b"\x00\x01font"
+
+
+def test_a_large_asset_comes_in_parts_that_join_to_the_asset(tmp_path: Path) -> None:
+    script = "0123456789abcdefghij"
+    (_assets(tmp_path) / "big.js").write_text(script, encoding="utf-8")
+
+    with (
+        patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)),
+        patch.object(view, "ASSET_PART_CHARACTERS", 8),
+    ):
+        parts = [json.loads(view.read_asset("big.js", part)) for part in range(3)]
+
+    assert [part["parts"] for part in parts] == [3, 3, 3]
+    assert "".join(part["data"] for part in parts) == script
+
+
+def test_a_part_the_asset_does_not_have_is_refused(tmp_path: Path) -> None:
+    (_assets(tmp_path) / "vega.js").write_text("window.vega = 1", encoding="utf-8")
+
+    with (
+        patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)),
+        pytest.raises(AgentRequestError, match="no part 1"),
+    ):
+        view.read_asset("vega.js", 1)
 
 
 @pytest.mark.parametrize(
