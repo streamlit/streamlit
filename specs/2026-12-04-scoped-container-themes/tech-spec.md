@@ -155,8 +155,10 @@ Regenerate protobufs with `make protobuf`.
 
 ### Backend
 
-Add the `ThemeConfig` and `ThemeVariantConfig` `TypedDict`s and a serializer in
-`lib/streamlit/elements/lib/theme_utils.py`. Export the types from `streamlit.typing`. The
+Add the `ThemeConfig` and `ThemeVariantConfig` `TypedDict`s and a serializer in a private
+module next to `container` (`elements/layouts.py` or a sibling), because `elements/lib/` holds
+helpers that several elements share. Move it there when the page-theme command needs it.
+Export the types from `streamlit.typing`. The
 serializer must:
 
 1. Require a mapping, and reject unknown or camelCase keys with a `snake_case` suggestion.
@@ -167,7 +169,7 @@ serializer must:
 4. Reject `base`, `light`, or `dark` inside a variant mapping.
 5. Validate the notation of colors. `is_hex_color_like` checks only length and
    alphanumerics (`#GGG` passes), and `is_css_color_like` is a prefix check (`rgb(foo` passes)
-   whose docstring says not to use it for user input. Add a validator in `theme_utils.py`:
+   whose docstring says not to use it for user input. Add a validator in that module:
    hex digits must be base-16 in 3, 4, 6, or 8 digits, and a function must be one of `rgb`,
    `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, or `color` with closed
    parentheses and a body of only digits, letters, spaces, and `. , % / + -`. That rules out
@@ -179,7 +181,8 @@ serializer must:
    `StreamlitValueError` with a message that names the accepted formats ($23). Do not loosen the
    shared helpers, which other commands rely on.
 6. Validate radius literals and units, and chart palette lengths, before enqueueing. Reject a
-   bare string for a `chart_*` palette, which `Sequence[str]` would otherwise accept.
+   bare string for a `chart_*` palette, which a runtime check must catch even though the type
+   (`list[str] | tuple[str, ...]`) excludes it.
 7. Reject excluded fields rather than ignoring them.
 
 Errors use the shared types: `StreamlitValueError` for unknown keys, invalid literals, and
@@ -199,7 +202,9 @@ Also needed for the public-API checklist:
 - The agent description for `container` omits `theme` as presentation, with a reason in the
   coverage test's `_OMITTED` table.
 - AppTest builds themed containers, and the generic container `Block` exposes the override
-  as `theme`. It has no `border` attribute to mirror (see
+  as `theme`: the `snake_case` `ThemeConfig` mapping the author passed (rebuilt from the proto),
+  and `None` for both `theme=None` and `theme={}`, so tests see the author's value and not the
+  always-emitted empty message. It has no `border` attribute to mirror (see
   [Open technical decisions](#open-technical-decisions)).
 - Typing tests under `lib/tests/streamlit/typing` cover the signature and the `streamlit.typing`
   exports.
@@ -219,6 +224,8 @@ in `availableThemes`. No resolution context is needed.
 function ScopedThemeProvider({ override, children }): ReactElement {
   const parent = useEmotionTheme()
   const { availableThemes, activeTheme } = useContext(ThemeContext)
+  // A stable serialization of the override: protobuf objects change identity on rerun.
+  const overrideKey = serializeThemeOverride(override)
   const pageThemes = useMemo(
     () =>
       isPresetTheme(activeTheme)
@@ -232,15 +239,15 @@ function ScopedThemeProvider({ override, children }): ReactElement {
       isEmptyThemeOverride(override)
         ? parent
         : patchThemeFromOverride(override, parent, pageThemes),
-    [overrideKey(override), parent, pageThemes]
+    [overrideKey, parent, pageThemes]
   )
 
   return <ThemeProvider theme={emotion}>{children}</ThemeProvider>
 }
 ```
 
-The mode is not carried. It is read from the resolved `bgColor` of the enclosing layer, so it
-always matches what the user sees. A mode carried from the page instead picks the wrong section
+The provider reads the mode from the resolved `bgColor` of the enclosing layer, so it always
+matches what the user sees. A mode carried from the page instead picks the wrong section
 when a scope changes the surface's appearance without `base`, and for a configured sidebar
 that differs from the page (spike, [Mode rule](#mode-rule)).
 
@@ -252,7 +259,11 @@ sets. It never mutates the parent. In order:
 2. Merge flat `values` with `values.light` or `values.dark` for that mode. Strip all section
    fields and ignore `values.base`, using the existing `mergeWith` and
    `skipUnsetThemeValues` behavior, after `omitUnsetThemeValues` drops the defaults that
-   protobufjs exposes on the message prototype, so unset scalars do not erase shared values.
+   protobufjs exposes on the message prototype, so unset scalars do not erase shared values. Then resolve the surfaces: a `background_color`
+   with alpha is composited over the `bgColor` of the theme being patched, and a
+   `secondary_background_color` with alpha over the resulting background. The results are opaque,
+   so the flip test, derived colors, and `color-scheme` read what the user sees (product
+   decision 10). Other colors keep their alpha.
 3. Choose the theme to patch: the parent when `base` is absent; otherwise the
    page's theme for that mode, with no parent tokens. That is the configured Custom Theme
    Light or Dark if the page has one, else the single custom theme if its appearance matches
@@ -265,20 +276,25 @@ sets. It never mutates the parent. In order:
    `parent.inSidebar` either way.
 4. Palette sources. For the sources the scope sets (`primary`, `bgColor`, `secondaryBg`,
    `bodyText`), compute `createEmotionColors` for the patched theme's colors with and without
-   the change, and take the new value for each color that differs *and* still holds the
-   derived default. That finds the colors that depend on a source (muted text, fills, chart
-   palettes) without a hand-written dependency list, and keeps colors the parent customized,
-   such as a configured link or chart palette. The "without" side is cached per parent.
-   `secondary` follows `primary` only when the scope sets it.
-5. Flip. If the scope's `bgColor` has the opposite appearance of the theme being patched,
-   take the matching light or dark variant (found as in step 3, through `createSidebarTheme`
-   in the sidebar, with the same preset fallback) and use it for what the scope does not set:
-   `bodyText` and `secondaryBg` become palette sources in step 4, so muted text and fills
-   follow, and the semantic accent colors (the colored text, fill, and base tokens) are copied
-   from it, as is the link when it still follows the blue text color. Chart palettes follow
-   through step 4 only while they are still at their derived defaults, so a configured palette
-   is kept. `primary` stays. A `config.toml` theme with no `base` gets light-preset text and fills even
-   on a dark background, so there the author must set `base`; a scope has no such requirement.
+   the change. Take the new value for each color that differs between the two results *and*
+   whose current value equals the "without" result, meaning the parent still holds the derived
+   default. That finds the colors that depend on a source (muted text, fills, chart palettes)
+   without a hand-written dependency list, and keeps colors the parent customized, such as a
+   configured link or chart palette. The "without" side is cached per parent. `secondary`
+   follows `primary` only when the scope sets it.
+5. Flip. If the scope's `bgColor` has the opposite appearance of the theme being patched, find
+   the matching light or dark variant (as in step 3, through `createSidebarTheme` in the
+   sidebar, with the same preset fallback). For what the scope does not set:
+   - `bodyText` and `secondaryBg` become palette sources in step 4, so muted text and fills
+     follow.
+   - The semantic accent colors (the colored text, fill, and base tokens) are copied from the
+     variant, and so is the link when it still follows the blue text color.
+   - Chart palettes follow through step 4 only while they are still at their derived defaults,
+     so a configured palette is kept.
+   - `primary` stays.
+
+   A `config.toml` theme with no `base` gets light-preset text and fills even on a dark
+   background, so there the author must set `base`; a scope has no such requirement.
 6. Chrome (product decision 5). When the scope's `background_color`,
    `secondary_background_color`, or `primary_color` differs from the patched theme's, derive
    `borderColor`, `borderColorLight`, `dataframeBorderColor`, `codeBackgroundColor`, and
@@ -313,7 +329,11 @@ through `color2k` for derived colors. `color2k` handles the accepted notations (
 `rgb(10.5, 20, 30)`, percentage `rgb()`, and `hsl(120deg, ...)`). In `config.toml` that
 surfaces as an error dialog (`Failed to parse color`). A scope must not take the page down for
 a value in a `.py` file, so the frontend checks each color with `isColor` and a `color2k` parse, drops
-failures, and logs a warning.
+failures, and logs a warning. A color that `isColor` accepts but `color2k` cannot parse is
+dropped rather than painted, because components call `color2k` on theme colors (for example
+`transparentize` and `getLuminance`), and a throw there would take the page down. The known
+cases are listed in the docs. Normalizing such a color through the browser's computed style,
+instead of dropping it, is a possible later change.
 
 Derived colors are computed in sRGB. A value outside that gamut, such as a vivid `oklch()`, is
 painted as written but derives slightly different borders and muted text than the browser would
@@ -377,14 +397,15 @@ whichever component mounted last. Inside a scope that is the wrong theme.
   one `#vg-tooltip-element` on the page (background, text, border, font, radius, shadow).
   The rule from the chart that mounted last wins. In the spike, a page chart's hover tooltip
   took the scope's background (`rgba(27, 15, 46, 0.95)` instead of `rgba(23, 22, 20, 0.95)`).
-  The fix keeps the element and id, which E2E tests rely on, and applies the rule
-  of the chart the pointer is in: split the rule so layout and visibility stay always mounted,
-  and mount the theme-dependent properties while the pointer is inside the chart
-  (`onPointerEnter` and `onPointerLeave`, which also fire for touch). The spike gated the whole
-  rule on `ArrowVegaLiteChart` and checked in a real browser that hovering a cream scope chart
-  gave a cream tooltip with dark text (`rgba(255, 247, 230, 0.95)`, `rgb(59, 47, 30)`), and
-  hovering the page chart afterwards gave the page's dark tooltip. The `Metric` sparkline and the
-  statistics chart (inside a popover portal, where React events still bubble) take the same
+  The fix keeps the element and id, which E2E tests rely on. Each chart keeps its rule mounted
+  and, on `onPointerEnter` (which also fires for touch), bumps the `key` of its `Global`, so
+  Emotion re-inserts that chart's rule last and it wins while the pointer is in the chart.
+  Nothing unmounts on leave, so a tap-shown tooltip keeps its colors and a hiding tooltip does
+  not flash unstyled. The spike checked this on `ArrowVegaLiteChart` in a real browser: hovering
+  the page chart, then a cream scope chart, then the page chart again gave the page's dark
+  tooltip (`rgba(23, 22, 20, 0.95)`), then a cream tooltip with dark text
+  (`rgba(255, 247, 230, 0.95)`, `rgb(59, 47, 30)`), then the dark one. The `Metric` sparkline and
+  the statistics chart (inside a popover portal, where React events still bubble) take the same
   change and were not run. See [Open technical decisions](#open-technical-decisions).
 - **Scrollbars.** `globalStyles` colors the hovered scrollbar from the page's `fadedText40`,
   with `*:hover`. In a dark scope on a light page the thumb is dark on dark, and a light scope
@@ -443,10 +464,12 @@ Measured outcomes:
 | 9 | `@st.dialog` content and `st.toast` do not inherit the scope. | **Holds.** A `@st.dialog` opened from a themed container renders its primary button in the page primary (`rgb(207, 66, 80)`), not the scope's. A toast renders with the page background (`rgb(23, 22, 20)`). |
 | 10 | Patching the parent's Emotion theme instead of rebuilding it with `createTheme` (see [Patch or rebuild](#patch-or-rebuild)). | **Holds, with fewer special cases and 5 to 90 times less work.** See below. |
 | 11 | Browser behavior of the flip, explicit `base`, the sidebar, modern color formats, components, and a live mode switch. | **Holds.** See [Browser verification](#browser-verification). |
-| 12 | Vega-Lite tooltips use the theme of the chart under the pointer. | **Fails without a change; holds with hover-gated styles.** With one page chart and one scoped chart, hovering the page chart showed a tooltip with the scope's background, because both mount a global rule for the one `#vg-tooltip-element` and the later one wins. Gating the theme rule on the pointer being inside the chart gave each chart its own colors in both hover orders. See [Frontend: page-wide styles that read the theme](#frontend-page-wide-styles-that-read-the-theme). |
+| 12 | Vega-Lite tooltips use the theme of the chart under the pointer. | **Fails without a change; holds with a re-inserted rule on hover.** With one page chart and one scoped chart, hovering the page chart showed a tooltip with the scope's background, because both mount a global rule for the one `#vg-tooltip-element` and the later one wins. Bumping the `Global`'s `key` on `pointerenter` gave each chart its own colors in the order page, scope, page. See [Frontend: page-wide styles that read the theme](#frontend-page-wide-styles-that-read-the-theme). |
 | 13 | Cost of patching many themed containers. | **About 80 to 110 µs per container.** Vitest (jsdom), median of 7 runs: 200 identical scopes took 15 to 22 ms and 1000 took 76 to 106 ms (primary-only, surface colors, a flip, and an explicit `base`). That run measured higher than the per-override table under [Patch or rebuild](#patch-or-rebuild) (56 µs for `primary_color`), so the spec plans with the larger figure. Production build not measured. |
 | 14 | A themed container works inside `@st.dialog`, `st.popover`, `st.expander`, and a scrolling `st.container(height=...)`. | **Holds.** Each rendered the scope's background and text (`rgb(255, 247, 230)`, `rgb(59, 47, 30)`) and the scope's primary on its button (`rgb(194, 65, 12)`). A plain button in the same dialog kept the page primary. A themed container in a tab was not read while its tab was hidden. |
 | 15 | The theme does not change container or widget IDs, and survives caching. | **Holds.** In AppTest, a keyed container and a text input inside it kept their IDs when `theme` changed. A `@st.cache_data` function that creates a themed container replays it with its `theme` present. |
+| 16 | A translucent `background_color` is classified by what the user sees. | **Fails on the raw color; holds when resolved over the surface.** `rgba(220, 38, 38, 0.08)` has raw luminance 0.17, so on the light preset it reads as dark and flips the text. Resolved over the page it is `#fceeee` and the text stays `#2F2D2B`. A white 8% tint on the dark preset resolves to `#2a2927` with the dark text unchanged, and `#DC262614` matches the `rgba` case. Unit probe (jsdom), not run in a browser. |
+| 17 | Non-hex palettes render in the chart engines. | **Holds for Plotly, ECharts, and Vega-Lite.** A scoped `chart_categorical_colors` of `oklch(0.7 0.2 30)`, `hsl(210, 80%, 45%)`, and `oklch(0.6 0.2 150)` rendered as coral, blue, and green in Plotly, in ECharts on canvas (sampled pixels `rgb(255, 97, 77)`, `rgb(23, 115, 207)`, `rgb(0, 158, 52)`) and SVG, and in Vega-Lite. PyDeck reads the primary color, and was checked with a hex value only. |
 
 ### Derived colors and costs
 
@@ -654,8 +677,8 @@ The spike is a scratch branch and is not meant to be merged.
   sidebar container keeps sidebar colors. An explicit `base` there uses the sidebar theme for
   that mode only when it has that appearance, and otherwise the main theme.
 - Portaled content, charts, DataFrame, and components receive the scoped theme.
-- The Vega-Lite tooltip rule of the chart the pointer is in is mounted, for `ArrowVegaLiteChart`,
-  `Metric`, and the statistics chart, and the layout rule stays mounted without it.
+- Entering a Vega-Lite chart re-inserts its tooltip rule last, for `ArrowVegaLiteChart`,
+  `Metric`, and the statistics chart, and leaving does not remove any rule.
 - Transitioning a block between no override and an override does not remount descendants.
 - A host-pushed (active, non-preset) theme is used for explicit `base` and flips, with presets
   as the fallback when the configured themes are absent.
@@ -663,6 +686,11 @@ The spike is a scratch branch and is not meant to be merged.
   that sets it wins.
 - A painted surface sets `color-scheme` and, in portals, its own text color.
 - Excluded wire fields are ignored.
+- Fully and partially transparent surface colors (`rgba(...)`, 8-digit hex) resolve over the
+  surface they sit on: a light tint on a light page keeps the light variant's text, and a
+  faint white on a dark page keeps the dark variant's.
+- Non-hex palettes (`oklch()`, `hsl()`) reach Plotly, ECharts (canvas and SVG), Vega-Lite, and
+  PyDeck.
 - A color the browser or `color2k` cannot parse is ignored with a warning and does not throw.
   Modern notations such as `oklch()` resolve and derive colors.
 
@@ -729,11 +757,12 @@ payloads.
 
 ## Open technical decisions
 
-Each row has a recommendation, and the sections above assume it.
+The implementation follows these recommendations; the alternatives are recorded for context.
 
 | # | Decision | Recommendation | Alternatives |
 |---|---|---|---|
 | 1 | **Stable provider tree.** Where does the always-present provider apply, so adding or removing `theme` on a rerun never remounts the container's contents? | **B.** The backend always emits an empty `theme` message for `st.container`, and the frontend wraps only blocks whose `theme` field is present. The tree shape depends only on the command, and other flex blocks pay nothing, in line with the element-self-containment guidance. It costs two bytes per container message. Spike items 3 and 4: wrapping only when a theme is present, with no always-emit rule, remounts descendants, so that is not an option. A and B both keep the tree stable, and a pass-through wrapper costs about 6 µs, so cost does not separate them. | **A.** Wrap every `FlexBoxContainer`. One rule and no always-emit, but every flex container (columns, cards, grids, placeholders) pays for two providers and a memo. |
 | 2 | **AppTest.** Does the container node expose the override? | Yes, as a `theme` attribute on the generic container `Block` (only `Grid` and `Card` expose `border` today), so tests can assert on a container's theme. | Build themed containers without exposing the value. |
-| 3 | **Vega-Lite tooltip theme.** How does a chart's tooltip get its own colors when the tooltip is one shared element? | Mount the theme-dependent rule only while the pointer is inside the chart, with layout and visibility always mounted. It keeps `#vg-tooltip-element`, which E2E tests use, adds no dependency, and was verified for two charts in both hover orders. | One tooltip element per theme (vega-tooltip `id` option): changes the id the page uses today. Set inline styles when the tooltip shows through a custom handler: needs `vega-tooltip` as a direct dependency. |
+| 3 | **Vega-Lite tooltip theme.** How does a chart's tooltip get its own colors when the tooltip is one shared element? | Keep every chart's rule mounted, and re-insert the hovered chart's rule last by bumping its `Global`'s `key` on `pointerenter`. It keeps `#vg-tooltip-element`, which E2E tests use, adds no dependency, never unmounts a rule, and was verified for a page and a scoped chart. | Mount the theme rule only while the pointer is inside the chart: unmounting on leave can drop the colors of a tap-shown tooltip or flash a hiding one unstyled. One tooltip element per theme (vega-tooltip `id` option): changes the id the page uses today. Set inline styles when the tooltip shows through a custom handler: needs `vega-tooltip` as a direct dependency. |
 | 4 | **Sharing patched themes between identical scopes.** | No cache in v1: about 0.1 ms per container on mount, nothing on reruns (spike item 13). | A cache keyed on the parent theme and the override, if the production build shows a cost. |
+| 5 | **Field location.** `FlexContainer.theme` or `Block.theme`? | `FlexContainer.theme = 9`. Only `st.container` emits it, so the field stays with the block type that uses it and `Block` spends no field ID. | `Block.theme`: one field ID now, and no later move if a second command (for example `st.card`) takes `theme`. [Extending to other containers](#extending-to-other-containers) plans that move, with `FlexContainer.theme` kept as an alias for one release, so choosing `Block.theme` now trades a field ID for skipping the alias. |
