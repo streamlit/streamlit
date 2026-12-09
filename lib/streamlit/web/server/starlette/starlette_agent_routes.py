@@ -529,8 +529,10 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
         message: mcp.Message,
         call: mcp.ToolCall,
     ) -> Response:
-        """Answer `show_view`, `view_poll`, `view_send`, and `view_asset`. The
-        first three apply the identity check `get_data` applies.
+        """Answer `show_view`, `view_poll`, `view_send`, and `view_asset`. All
+        apply the identity check `get_data` applies, except `view_asset` for a
+        file of the build, which is not session data. With a `session_id`,
+        `view_asset` reads a media file of that session.
 
         None of them takes the in-flight lock: `show_view` and `view_poll` run
         no app code, `view_send` applies its own rule, and `view_asset` reads
@@ -560,7 +562,7 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                 )
             return value
 
-        def asset_part() -> int:
+        def part_argument() -> int:
             value = call.arguments.get("part", 0)
             if isinstance(value, int) and not isinstance(value, bool):
                 return value
@@ -568,11 +570,12 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                 "invalid_request", "`part` must be an integer."
             )
 
-        if call.name == "view_asset":
+        is_media = call.name == "view_asset" and "session_id" in call.arguments
+        if call.name == "view_asset" and not is_media:
             # Not session data: a file of the build, read off the event loop.
             try:
                 asset = await asyncio.to_thread(
-                    view.read_asset, required_text("name"), asset_part()
+                    view.read_asset, required_text("name"), part_argument()
                 )
             except errors.AgentRequestError as exc:
                 return refusal(exc)
@@ -585,9 +588,18 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             session_id = required_text("session_id")
             cursor = text_argument("cursor") if call.name == "view_poll" else None
             sent = required_text("message") if call.name == "view_send" else ""
+            media_url = required_text("name") if is_media else ""
+            media_part = part_argument() if is_media else 0
             session = session_registry.get(session_id, _user_info(request))
             app_session = session_registry.app_session(session)
-            if call.name == "view_poll":
+            if is_media:
+                text = await asyncio.to_thread(
+                    view.read_media,
+                    runtime.media_file_mgr,
+                    media_url,
+                    media_part,
+                )
+            elif call.name == "view_poll":
                 polled = await _unless_disconnected(
                     request, view.poll(session, app_session, cursor)
                 )

@@ -34,7 +34,7 @@ const MAX_RETRY_DELAY_MS = 10_000
  * sends, but a view has no server address: the host is the only way out. The
  * reserved `.invalid` domain makes a request that strays there fail at once.
  */
-const VIEW_BASE_URI = new URL("http://streamlit-view.invalid/")
+export const VIEW_BASE_URI = new URL("http://streamlit-view.invalid/")
 
 interface PollResult {
   state: "live" | "replaced" | "lost"

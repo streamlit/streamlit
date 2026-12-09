@@ -24,7 +24,8 @@ With ``server.enableAgentView`` on, the MCP endpoint also serves:
   receives the session's messages, and ``view_send`` is how it sends the user's
   actions. The model never sees them.
 - ``view_asset(name)``, an app-only tool that returns a library or font the
-  view's document leaves out, for the view to load when it needs it.
+  view's document leaves out, for the view to load when it needs it. With a
+  ``session_id`` it returns a media file of the app instead.
 - the view itself, ``ui://streamlit/view``.
 
 Everything between the view and the session travels as tool calls on the
@@ -55,10 +56,16 @@ if TYPE_CHECKING:
     from streamlit.proto.WidgetStates_pb2 import WidgetState
     from streamlit.runtime.agent.interaction import AgentSession
     from streamlit.runtime.app_session import AppSession
+    from streamlit.runtime.media_file_manager import MediaFileManager
 
 _LOGGER: Final = get_logger(__name__)
 
-VIEW_TOOL_NAMES: Final = ("show_view", "view_poll", "view_send", "view_asset")
+VIEW_TOOL_NAMES: Final = (
+    "show_view",
+    "view_poll",
+    "view_send",
+    "view_asset",
+)
 VIEW_RESOURCE_URI: Final = "ui://streamlit/view"
 VIEW_MIME_TYPE: Final = "text/html;profile=mcp-app"
 
@@ -87,6 +94,10 @@ MAX_ASSET_BYTES: Final = 12_000_000
 # larger asset comes in parts, since a host may refuse a result of several
 # megabytes. A multiple of 4, so each part of base64 data decodes on its own.
 ASSET_PART_CHARACTERS: Final = 1_000_000
+
+# The most bytes of a media file ``view_asset`` returns, in parts of
+# ``ASSET_PART_CHARACTERS`` base64 characters each.
+MAX_MEDIA_BYTES: Final = 200_000_000
 
 # The files `view_asset` serves, which the frontend build writes into the
 # static files. An asset's type is its extension, and only these are served.
@@ -124,8 +135,9 @@ _VIEW_SEND_DESCRIPTION: Final = (
     "Used by the view to send the user's action in the app. The model does not call it."
 )
 _VIEW_ASSET_DESCRIPTION: Final = (
-    "Used by the view to load a library or font that its document leaves out. "
-    "The model does not call it."
+    "Used by the view to load a library or font that its document leaves out, "
+    "or, with a `session_id`, an image, audio or video file of the app. The "
+    "model does not call it."
 )
 
 # The view's document, which the frontend build writes into the static files.
@@ -210,13 +222,23 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "The file name of an asset of this build.",
+                        "description": (
+                            "The file name of an asset of this build, or, "
+                            "with `session_id`, the URL of a media file of "
+                            "the app."
+                        ),
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": (
+                            "The session the view shows, when `name` is a media file."
+                        ),
                     },
                     "part": {
                         "type": "integer",
                         "minimum": 0,
                         "description": (
-                            "Which part of a large asset to return, from 0. "
+                            "Which part of a large file to return, from 0. "
                             "The result says how many parts there are."
                         ),
                     },
@@ -322,6 +344,51 @@ def read_asset(name: str, part: int = 0) -> str:
             "part": part,
             "parts": parts,
             "data": data[start : start + ASSET_PART_CHARACTERS],
+        }
+    )
+
+
+def read_media(media: MediaFileManager, url: str, part: int = 0) -> str:
+    """Answer ``view_asset``: the JSON text of part ``part`` of the media file
+    ``url`` names.
+
+    The result has the file's ``mime_type``, the ``part`` and the number of
+    ``parts``, and the part's base64 ``data``. Joining the data of all parts
+    gives the file. The file is read from memory, but a caller on the event
+    loop runs this in a thread, since a large file takes a while to encode.
+
+    Raises
+    ------
+    AgentRequestError
+        ``invalid_request`` for a URL that names no media file the app still
+        has, for a file that is too large to return, or for a part the file
+        does not have.
+    """
+    # Imported here, since the module that holds it does not import this one.
+    from streamlit.runtime.agent.mcp import media_file_id
+
+    file_id = media_file_id(url)
+    stored = media.read_file(file_id) if file_id is not None else None
+    if stored is None:
+        raise AgentRequestError("invalid_request", "That is not a media file.")
+    if len(stored.content) > MAX_MEDIA_BYTES:
+        raise AgentRequestError("invalid_request", "That file is too large to return.")
+    # A part is a multiple of 4 characters, so each decodes on its own.
+    part_bytes = ASSET_PART_CHARACTERS // 4 * 3
+    parts = max(1, -(-len(stored.content) // part_bytes))
+    if not 0 <= part < parts:
+        raise AgentRequestError(
+            "invalid_request", f"That file has no part {part}; it has {parts}."
+        )
+    start = part * part_bytes
+    return json.dumps(
+        {
+            "mime_type": stored.mimetype,
+            "part": part,
+            "parts": parts,
+            "data": base64.b64encode(stored.content[start : start + part_bytes]).decode(
+                "ascii"
+            ),
         }
     )
 

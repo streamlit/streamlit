@@ -20,6 +20,7 @@ import * as React from "react"
 import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/view/blobImages"
 import { adoptFontFacesOfPage } from "@streamlit/app/src/view/fontFaces"
 import { loadFontsOnUse } from "@streamlit/app/src/view/fonts"
+import { loadMediaThroughHost } from "@streamlit/app/src/view/media"
 import { reportSize } from "@streamlit/app/src/view/reportSize"
 import { ViewAssetLoader } from "@streamlit/app/src/view/vendorLoader"
 import {
@@ -41,6 +42,7 @@ overrideEmbedSearch("?embed=true")
 reportSize(host)
 loadBlobImagesAsDataUrls()
 adoptFontFacesOfPage()
+loadMediaThroughHost(host)
 
 // What the document leaves out loads through the host when it is needed. The
 // build replaces the app's dynamic imports of such libraries with this call.
