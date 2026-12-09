@@ -2837,6 +2837,64 @@ describe("DateInput single-mode active calendar (Alt+ArrowDown)", () => {
     expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
   })
 
+  it("Shift+Tab cycles backward within the active calendar", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({ default: ["2020-06-15"], min: "2000-01-01" })}
+      />
+    )
+
+    const { year } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(year)
+    await screen.findByTestId("stDateInputCalendar")
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+    const calendar = screen.getByTestId("stDateInputCalendar")
+    const selectedDay = screen.getByRole("button", { name: /June 15, 2020/ })
+    await waitFor(() => {
+      expect(selectedDay).toHaveFocus()
+    })
+
+    const prevMonthBtn = within(calendar).getByLabelText("Previous month")
+    act(() => prevMonthBtn.focus())
+
+    // From the first control, Shift+Tab wraps to the focused day cell.
+    await user.tab({ shift: true })
+    expect(selectedDay).toHaveFocus()
+
+    // From the day cell, it moves back to the header's last control.
+    await user.tab({ shift: true })
+    expect(within(calendar).getByLabelText("Next month")).toHaveFocus()
+    expect(calendar).toBeVisible()
+    expect(year).not.toHaveFocus()
+  })
+
+  it("Alt+ArrowDown opens the active calendar after Escape closed it", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps()} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(day)
+    await screen.findByTestId("stDateInputCalendar")
+    await user.keyboard("{Escape}")
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("stDateInputCalendar")
+      ).not.toBeInTheDocument()
+    })
+    expect(day).toHaveFocus()
+
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(calendar).toHaveAttribute("role", "dialog")
+    await waitFor(() => {
+      expect(calendar).toContainElement(document.activeElement as HTMLElement)
+    })
+    expect(day).not.toHaveFocus()
+  })
+
   it("Escape from active calendar returns focus to originating segment", async () => {
     const user = userEvent.setup()
     render(<DateInput {...getProps()} />)
@@ -3617,6 +3675,68 @@ describe("DateInput single-mode paste handling", () => {
         )
       ).toBe(true)
     })
+  })
+
+  it.each([
+    { segment: "day", text: "25", expected: "1970-01-25" },
+    { segment: "month", text: "6", expected: "1970-06-20" },
+    { segment: "year", text: "2021", expected: "2021-01-20" },
+  ] as const)(
+    "pasting digits into the $segment segment changes only that part",
+    async ({ segment, text, expected }) => {
+      const user = userEvent.setup()
+      const props = getProps()
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      spy.mockClear()
+
+      const segments = getSingleDateSegments(screen.getByTestId("stDateInput"))
+      await user.click(segments[segment])
+      await user.paste(text)
+
+      expect(spy).toHaveBeenCalledExactlyOnceWith(
+        props.element.id,
+        [expected],
+        expect.objectContaining({ fromUser: true })
+      )
+    }
+  )
+
+  it("rejects a pasted day that does not exist in the displayed month", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2020-02-10"] })
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    spy.mockClear()
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(day)
+    await user.paste("30")
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(day).toHaveTextContent("10")
+  })
+
+  it("ignores a paste into a focused segment once the widget is disabled", async () => {
+    const user = userEvent.setup()
+    const props = getProps()
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    const { rerender } = render(<DateInput {...props} />)
+
+    const { year, month, day } = getSingleDateSegments(
+      screen.getByTestId("stDateInput")
+    )
+    await user.click(year)
+    rerender(<DateInput {...props} disabled />)
+    expect(year).toHaveFocus()
+    spy.mockClear()
+
+    await user.paste("2024/03/15")
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(year).toHaveTextContent("1970")
+    expect(month).toHaveTextContent("01")
+    expect(day).toHaveTextContent("20")
   })
 })
 
@@ -4625,23 +4745,23 @@ describe("DateInput range-mode Escape with the calendar closed", () => {
   )
 })
 
-describe("DateInput range-mode commit-on-blur", () => {
-  /** Moves focus to a control outside the widget while the calendar is
-   * still open, so the field blur (not an outside pointerdown) closes it. */
-  const renderWithOutsideButton = (props: Props): void => {
-    render(
-      <>
-        <DateInput {...props} />
-        <button type="button">Outside</button>
-      </>
-    )
-  }
-  const focusOutsideButton = (): void => {
-    act(() => {
-      screen.getByRole("button", { name: "Outside" }).focus()
-    })
-  }
+/** Renders DateInput next to an outside button so `focusOutsideButton` can
+ * blur the field while the calendar is still open. */
+const renderWithOutsideButton = (props: Props): void => {
+  render(
+    <>
+      <DateInput {...props} />
+      <button type="button">Outside</button>
+    </>
+  )
+}
+const focusOutsideButton = (): void => {
+  act(() => {
+    screen.getByRole("button", { name: "Outside" }).focus()
+  })
+}
 
+describe("DateInput range-mode commit-on-blur", () => {
   it.each([
     ["outside a form", "", 1],
     ["inside a form", "form", 0],
@@ -4956,6 +5076,104 @@ describe("DateInput range-mode commit-on-blur", () => {
       props.element.id,
       ["2019-07-06"],
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
+    )
+  })
+})
+
+describe("DateInput single-mode commit-on-blur", () => {
+  it.each([
+    ["outside a form", "", 1],
+    ["inside a form", "form", 0],
+  ])(
+    "commits when focus moves to another control with the calendar open (%s)",
+    async (_label, formId, expectedReruns) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+      widgetMgr.setFormSubmitBehaviors("form", true)
+      const props = getProps({ formId }, { widgetMgr })
+      const spy = vi.spyOn(widgetMgr, "setStringArrayValue")
+      renderWithOutsideButton(props)
+      spy.mockClear()
+      sendRerunBackMsg.mockClear()
+
+      const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+      await typeIntoSegment(user, day, "25")
+      expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+      expect(spy).not.toHaveBeenCalled()
+
+      focusOutsideButton()
+
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("stDateInputCalendar")
+        ).not.toBeInTheDocument()
+      })
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        ["1970-01-25"],
+        expect.objectContaining({ formId, fromUser: true })
+      )
+      expect(spy).not.toHaveBeenCalledWith(
+        props.element.id,
+        [originalDateWire],
+        expect.anything()
+      )
+      expect(widgetMgr.getStringArrayValue(props.element)).toEqual([
+        "1970-01-25",
+      ])
+      await waitForRerunFlush()
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(expectedReruns)
+    }
+  )
+})
+
+describe("DateInput single-mode clear button and sidebar", () => {
+  it("does not open the calendar when the clear button receives focus", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({ default: [], value: ["2020-01-01"], setValue: true })}
+      />
+    )
+
+    act(() => {
+      screen.getByTestId("stDateInputClearButton").focus()
+    })
+    expect(screen.queryByTestId("stDateInputCalendar")).not.toBeInTheDocument()
+
+    await user.click(
+      getSingleDateSegments(screen.getByTestId("stDateInput")).year
+    )
+    expect(await screen.findByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
+  it("still opens the calendar and commits a clicked date when rendered in the sidebar", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2019-07-06"] })
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    render(
+      <IsSidebarContext.Provider value={true}>
+        <DateInput {...props} />
+      </IsSidebarContext.Provider>
+    )
+    spy.mockClear()
+
+    await user.click(
+      getSingleDateSegments(screen.getByTestId("stDateInput")).year
+    )
+    expect(await screen.findByTestId("stDateInputCalendar")).toBeVisible()
+
+    await user.click(screen.getByLabelText("Wednesday, July 10, 2019"))
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("stDateInputCalendar")
+      ).not.toBeInTheDocument()
+    })
+    expect(spy).toHaveBeenLastCalledWith(
+      props.element.id,
+      ["2019-07-10"],
+      expect.objectContaining({ fromUser: true })
     )
   })
 })
@@ -6245,6 +6463,36 @@ describe("required", () => {
       [],
       expect.anything()
     )
+  })
+
+  it("submits the last committed date when a non-clearable field is submitted while still cleared", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    setStringArrayValueSpy.mockClear()
+
+    const region = screen.getByTestId("stDateInput")
+    await clearAllSingleSegments(user, region)
+    expect(getSingleDateSegments(region).year).toHaveTextContent("yyyy")
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).toHaveBeenCalled()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+      props.element.id,
+      [],
+      expect.anything()
+    )
+    expect(widgetMgr.getStringArrayValue(props.element)).toEqual([
+      originalDateWire,
+    ])
   })
 
   it("does not submit empty after a partial-segment revert in a form", async () => {
