@@ -28,22 +28,11 @@ import { stubHeavyLibraries } from "./vite-plugins/stubHeavyLibraries.ts"
 import { vendorImports } from "./vite-plugins/vendorImports.ts"
 
 // Packages that the view neither carries nor loads. An element that needs one
-// fails when it renders. These are the deck.gl packages, whose map chart the
-// view does not support yet, and parts of other libraries that are never run
-// in the view: KaTeX is loaded through `view_asset`, and what remains are
+// fails when it renders. These are parts of libraries that are never run in
+// the view: KaTeX is loaded through `view_asset`, and what remains are
 // static imports that never need it, such as the stylesheet `Heading` imports
 // and the HTML output of `remark-math`.
-const STUBBED_PACKAGES = [
-  "@deck.gl",
-  "@loaders.gl",
-  "@luma.gl",
-  "@math.gl",
-  "@probe.gl",
-  "elkjs",
-  "@viz-js/viz",
-  "cytoscape",
-  "katex",
-]
+const STUBBED_PACKAGES = ["elkjs", "@viz-js/viz", "cytoscape", "katex"]
 
 // Font faces the view leaves out, since their files would add a megabyte to a
 // document the host has to carry. Text that would use them shows in the
@@ -53,9 +42,15 @@ const OMITTED_FONT_FACES = [
   { family: "Source Code Pro", style: "italic" },
 ] as const
 
-// Stand-ins for libraries that the app imports statically but the view loads
-// through `view_asset`. The assets' `before` lists the modules that wait.
+// Stand-ins for what the view does not carry as it is: libraries that the app
+// imports statically but the view loads through `view_asset` (the assets'
+// `before` lists the modules that wait), and an element that is not supported.
 const SHIMS = {
+  // A map needs its basemap from the network, which the host does not allow,
+  // and its libraries weigh several megabytes.
+  "~lib/components/elements/DeckGlJsonChart/DeckGlJsonChart": fileURLToPath(
+    new URL("src/view/unsupported/DeckGlJsonChart.tsx", import.meta.url)
+  ),
   echarts: fileURLToPath(
     new URL("src/view/shims/echarts.ts", import.meta.url)
   ),
