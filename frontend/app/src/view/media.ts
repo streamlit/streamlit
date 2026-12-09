@@ -22,6 +22,10 @@ import { type McpViewHost, VIEW_BASE_URI } from "@streamlit/connection"
 // `view_asset` tool and gives the element a `data:` URL with its content.
 const MEDIA_PREFIX = new URL("/media/", VIEW_BASE_URI).href
 
+// The images of the app's own interface, such as the balloons, are files of
+// the view's build instead.
+const ASSET_PREFIX = new URL("/asset/", VIEW_BASE_URI).href
+
 // The attribute of each element that can name a media file.
 const MEDIA_ATTRIBUTES: Record<string, readonly string[]> = {
   IMG: ["src"],
@@ -38,13 +42,12 @@ interface MediaPart {
 }
 
 async function readMedia(host: McpViewHost, url: string): Promise<string> {
-  const sessionId = await host.sessionId
+  // A file of the app belongs to the session; a file of the build does not.
+  const target = url.startsWith(ASSET_PREFIX)
+    ? { name: url.slice(ASSET_PREFIX.length) }
+    : { name: url, session_id: await host.sessionId }
   const fetchPart = async (part: number): Promise<MediaPart> =>
-    (await host.callTool("view_asset", {
-      session_id: sessionId,
-      name: url,
-      part,
-    })) as MediaPart
+    (await host.callTool("view_asset", { ...target, part })) as MediaPart
   const first = await fetchPart(0)
   const rest = await Promise.all(
     Array.from({ length: first.parts - 1 }, (_, index) => fetchPart(index + 1))
@@ -54,8 +57,9 @@ async function readMedia(host: McpViewHost, url: string): Promise<string> {
 }
 
 /**
- * Gives each element that names a media file of the app a `data:` URL with
- * the file's content, as the element appears or changes.
+ * Gives each element that names a media file of the app, or an image of the
+ * view's build, a `data:` URL with the file's content, as the element appears
+ * or changes.
  */
 export function loadMediaThroughHost(host: McpViewHost): void {
   const loaded = new Map<string, Promise<string>>()
@@ -95,7 +99,10 @@ export function loadMediaThroughHost(host: McpViewHost): void {
   const adopt = (element: Element): void => {
     for (const attribute of MEDIA_ATTRIBUTES[element.tagName] ?? []) {
       const url = element.getAttribute(attribute)
-      if (url?.startsWith(MEDIA_PREFIX) === true) {
+      if (
+        url !== null &&
+        (url.startsWith(MEDIA_PREFIX) || url.startsWith(ASSET_PREFIX))
+      ) {
         swapSource(element, attribute, url).catch(() => undefined)
       }
     }

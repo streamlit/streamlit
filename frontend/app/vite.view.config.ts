@@ -21,12 +21,13 @@ import { defineConfig, mergeConfig } from "vite"
 import baseConfig from "./vite.config.ts"
 import { inlineIntoHtml } from "./vite-plugins/inlineIntoHtml.ts"
 import { lightSyntaxHighlighter } from "./vite-plugins/lightSyntaxHighlighter.ts"
-import { VENDOR_ASSETS } from "./src/view/vendorAssets.ts"
+import { VENDOR_ASSETS, VIEW_IMAGES } from "./src/view/vendorAssets.ts"
 import { omitFontFaces } from "./vite-plugins/omitFontFaces.ts"
 import { shimPackages } from "./vite-plugins/shimPackages.ts"
 import { stubHeavyLibraries } from "./vite-plugins/stubHeavyLibraries.ts"
 import { vendorImports } from "./vite-plugins/vendorImports.ts"
 import { vendorStatics } from "./vite-plugins/vendorStatics.ts"
+import { viewImages } from "./vite-plugins/viewImages.ts"
 
 // Packages that the view neither carries nor loads. An element that needs one
 // fails when it renders. These are parts of libraries that are never run in
@@ -41,6 +42,7 @@ const STUBBED_PACKAGES = ["elkjs", "@viz-js/viz", "cytoscape", "katex"]
 const OMITTED_FONT_FACES = [
   { family: "Source Serif" },
   { family: "Source Code Pro", style: "italic" },
+  { family: "Material Symbols Rounded" },
 ] as const
 
 // Stand-ins for what the view does not carry as it is: libraries that the app
@@ -97,6 +99,7 @@ export default defineConfig(env =>
       vendorImports(VENDOR_SPECIFIERS, WAITS),
       shimPackages(SHIMS),
       vendorStatics(VENDOR_STATIC_SPECIFIERS),
+      viewImages(VIEW_IMAGES, "http://streamlit-view.invalid/asset/"),
       stubHeavyLibraries(STUBBED_PACKAGES),
       omitFontFaces(OMITTED_FONT_FACES),
       lightSyntaxHighlighter(),
