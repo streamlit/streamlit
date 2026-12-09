@@ -309,50 +309,76 @@ describe("Toolbar beside an element", () => {
     expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
   })
 
-  it("does not shift the bar above the element's top near the viewport bottom", async () => {
-    const viewportHeight = 768
-    // Floating UI reads the viewport size from the root element.
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
-      viewportHeight
-    )
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
-      1024
-    )
-    // ...and the floating node's size from its offset dimensions.
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
-      toolbarRect.height
-    )
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
-      toolbarRect.width
-    )
-    // The 80px bar would overflow the viewport if it stayed top-aligned.
-    const nearBottom = {
-      ...hostRect,
-      top: viewportHeight - 60,
-      bottom: viewportHeight + 40,
-      y: viewportHeight - 60,
-    }
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
-      function mockRect(this: HTMLElement) {
+  const viewportHeight = 768
+  // The app header is 3.75rem tall at the default 16px root font size.
+  const appHeaderHeight = 60
+
+  it.each([
+    {
+      // The element fits, but the 80px bar would overflow if top-aligned.
+      name: "a short element near the viewport bottom",
+      top: viewportHeight - 70,
+      height: 60,
+    },
+    {
+      // Unshifted, the bar's top would sit under the app header.
+      name: "a tall element scrolled up under the app header",
+      top: -200,
+      height: 800,
+    },
+  ])(
+    "keeps every action in the visible area beside $name",
+    async ({ top, height }) => {
+      // Floating UI reads the viewport size from the root element.
+      vi.spyOn(
+        document.documentElement,
+        "clientHeight",
+        "get"
+      ).mockReturnValue(viewportHeight)
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+        1024
+      )
+      // ...and the floating node's size from its offset dimensions.
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        toolbarRect.height
+      )
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        toolbarRect.width
+      )
+      const elementRect = {
+        ...hostRect,
+        top,
+        bottom: top + height,
+        height,
+        y: top,
+      }
+      vi.mocked(
+        HTMLElement.prototype.getBoundingClientRect
+      ).mockImplementation(function mockRect(this: HTMLElement) {
         return this.getAttribute("data-testid") === "stElementToolbar"
           ? toolbarRect
-          : nearBottom
-      }
-    )
+          : elementRect
+      })
 
-    render(
-      <ToolbarBesideContext.Provider value={true}>
-        <div data-testid="toolbar-host">
-          <Toolbar {...getToolbarProps({ locked: true })} />
-        </div>
-      </ToolbarBesideContext.Provider>
-    )
+      render(
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      )
 
-    const toolbar = await screen.findByTestId("stElementToolbar")
-    await flushFloatingUi()
-    expect(toolbar.style.transform).toContain(`${nearBottom.y}px`)
-    expect(toolbar.style.transform).toContain(`${nearBottom.y}px`)
-  })
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      const [, barTop] = /translate\([\d.-]+px, ([\d.-]+)px\)/.exec(
+        toolbar.style.transform
+      ) ?? [null, "NaN"]
+      expect(Number(barTop)).toBeGreaterThanOrEqual(appHeaderHeight)
+      expect(Number(barTop) + toolbarRect.height).toBeLessThanOrEqual(
+        viewportHeight
+      )
+    }
+  )
 
   it.each([
     // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.

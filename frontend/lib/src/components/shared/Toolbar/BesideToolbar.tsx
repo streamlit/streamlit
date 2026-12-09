@@ -17,9 +17,9 @@
 /**
  * Element toolbar rendered beside its element, used for `st.card` bodies.
  *
- * The bar lives in the shared overlay portal so it is never clipped and never
- * covers the card header or the element's own controls, and no permanent
- * gutter is reserved for it. One visually hidden entry button stays in the
+ * The bar lives in the shared overlay portal so it is never clipped by the card
+ * and never covers the element's own controls, and no permanent gutter is
+ * reserved for it. One visually hidden entry button stays in the
  * element's place in the tab order. The portaled buttons are not tabbable
  * until focus enters through that button or lands on a bar button.
  *
@@ -29,8 +29,13 @@
  * - Focusing a bar button scrolls the element into view only for keyboard
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
- * - The bar flips to the opposite side before shifting over the element, and
- *   only shifts along its alignment axis.
+ * - Placement priority: the bar never covers its own element and keeps every
+ *   action visible (in the viewport and, on the main page, below the app
+ *   header) while its element is in view. When space is tight (for example a
+ *   short element near the viewport bottom) it may briefly overlap neighboring
+ *   content, such as a card header, like a popover would. It flips to the
+ *   opposite side before overlapping the element and shifts only along its
+ *   alignment axis.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
  */
@@ -53,11 +58,10 @@ import {
 
 import {
   autoUpdate,
-  type Coords,
   flip,
   FloatingPortal,
   hide,
-  type MiddlewareState,
+  limitShift,
   offset,
   shift,
   useFloating,
@@ -107,20 +111,6 @@ function isUnderExpandedFullscreen(element: Element | null): boolean {
     element !== null &&
     element.closest(`[${FULL_SCREEN_EXPANDED_ATTR}="true"]`) !== null
   )
-}
-
-/**
- * `shift` limiter for a bar beside the element (left/right placements): the bar
- * may slide down to stay in view but never above the element's top edge, where
- * it would cover the element's header (for example a card title). Floating UI's
- * `limitShift` cannot express this: its offset also tightens the lower limit,
- * which pushes the bar above elements shorter than the bar.
- */
-const keepBesideBarBelowElementTop = {
-  fn: ({ x, y, placement, rects }: MiddlewareState): Coords =>
-    placement.startsWith("left") || placement.startsWith("right")
-      ? { x, y: Math.max(y, rects.reference.y) }
-      : { x, y },
 }
 
 /**
@@ -248,6 +238,25 @@ export function BesideToolbar({
     () => convertRemToPx(theme.spacing.twoXS),
     [theme.spacing.twoXS]
   )
+  const headerPx = useMemo(
+    () => convertRemToPx(theme.sizes.headerHeight),
+    [theme.sizes.headerHeight]
+  )
+  // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
+  const isAboveAppChrome =
+    isInDialog || isInOverlayRoot || isInExpandedFullscreen
+  // Main-page bars stack under the fixed app header, so the visible area for
+  // both the bar and its element starts below it.
+  const isUnderAppHeader = !isAboveAppChrome && !isInSidebar
+  const visibleAreaPadding = useMemo(
+    () => ({
+      top: isUnderAppHeader ? headerPx + gapPx : gapPx,
+      right: gapPx,
+      bottom: gapPx,
+      left: gapPx,
+    }),
+    [gapPx, headerPx, isUnderAppHeader]
+  )
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
     () => {
@@ -279,9 +288,11 @@ export function BesideToolbar({
             : ["left-start"],
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
-        // the reference when space is tight.
-        shift({ padding: gapPx, limiter: keepBesideBarBelowElementTop }),
-        hide({ strategy: "referenceHidden" }),
+        // the reference when space is tight. limitShift keeps the bar within
+        // one bar length of its element instead of pinning it beside other
+        // content once the element is mostly scrolled out of view.
+        shift({ padding: visibleAreaPadding, limiter: limitShift() }),
+        hide({ strategy: "referenceHidden", padding: visibleAreaPadding }),
       ],
     })
   // Open tooltips away from the element for vertical bars; top-end fullscreen
@@ -462,12 +473,11 @@ export function BesideToolbar({
   // - dialogs, popovers, expanded fullscreen: `popup` (above the frame)
   // - sidebar: `header + 2`, one above `StyledSidebar` (`header + 1`)
   // - main page: `priority`, below the app header and `st.bottom`
-  const shownZIndex =
-    isInDialog || isInOverlayRoot || isInExpandedFullscreen
-      ? theme.zIndices.popup
-      : isInSidebar
-        ? theme.zIndices.header + 2
-        : theme.zIndices.priority
+  const shownZIndex = isAboveAppChrome
+    ? theme.zIndices.popup
+    : isInSidebar
+      ? theme.zIndices.header + 2
+      : theme.zIndices.priority
 
   const applyToolbarButtonTabIndices = useCallback(
     (root: HTMLElement | null, tabbable: boolean): void => {
