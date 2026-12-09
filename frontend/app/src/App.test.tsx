@@ -8324,7 +8324,8 @@ describe("App.hasReceivedNewSession flag behavior", () => {
           scriptIsRunning: false,
         })
 
-        // Disconnecting moves the current session info to `last`.
+        // Disconnecting records the idle session in `sessionInfo.last`, which
+        // the reconnect handler checks to decide whether a rerun is needed.
         act(() => {
           getMockConnectionManagerProp("connectionStateChanged")(
             ConnectionState.PINGING_SERVER

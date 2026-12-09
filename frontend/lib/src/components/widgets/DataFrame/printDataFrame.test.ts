@@ -506,7 +506,7 @@ describe("isHiddenFromPrint", () => {
     details.remove()
   })
 
-  it("prints a dataframe when the browser cannot check visibility", () => {
+  it("treats the frame as visible when checkVisibility is unavailable", () => {
     const frame = document.createElement("div")
     Object.defineProperty(frame, "checkVisibility", { value: undefined })
     document.body.append(frame)
@@ -519,7 +519,7 @@ describe("isHiddenFromPrint", () => {
     { isVisible: false, expected: true },
     { isVisible: true, expected: false },
   ])(
-    "returns $expected when checkVisibility reports $isVisible",
+    "isHiddenFromPrint is $expected when checkVisibility returns $isVisible",
     ({ isVisible, expected }) => {
       const frame = document.createElement("div")
       const checkVisibility = vi.fn(() => isVisible)

@@ -813,7 +813,8 @@ describe("FileUploader widget tests", () => {
     })
 
     expect(screen.queryByTestId("stFileChip")).not.toBeInTheDocument()
-    // Only the initial empty value from mounting was ever committed.
+    // Mounting commits the empty value; deleting the in-flight file does not
+    // commit again.
     expect(props.widgetMgr.setFileUploaderStateValue).toHaveBeenCalledTimes(1)
   })
 

@@ -4745,8 +4745,8 @@ describe("DateInput range-mode Escape with the calendar closed", () => {
   )
 })
 
-/** Moves focus to a control outside the widget while the calendar is
- * still open, so the field blur (not an outside pointerdown) closes it. */
+/** Renders DateInput next to an outside button so `focusOutsideButton` can
+ * blur the field while the calendar is still open. */
 const renderWithOutsideButton = (props: Props): void => {
   render(
     <>
@@ -5125,7 +5125,9 @@ describe("DateInput single-mode commit-on-blur", () => {
       expect(sendRerunBackMsg).toHaveBeenCalledTimes(expectedReruns)
     }
   )
+})
 
+describe("DateInput single-mode clear button and sidebar", () => {
   it("does not open the calendar when the clear button receives focus", async () => {
     const user = userEvent.setup()
     render(
