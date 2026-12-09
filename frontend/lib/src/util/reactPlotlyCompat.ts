@@ -20,6 +20,7 @@
  * Intent:
  * - Normalize the imported module to a React component value that can be
  *   rendered reliably by PlotlyChart.
+ * - Load plotly.js on demand: the component suspends until it has loaded.
  *
  * Why this exists:
  * - `react-plotly.js` is CommonJS, and Vite 8 interop can return nested
@@ -37,10 +38,14 @@
  * - https://vite.dev/guide/migration.html
  * - https://vite.dev/config/dep-optimization-options
  */
-import type { ForwardRefExoticComponent, RefAttributes } from "react"
+import {
+  type ForwardRefExoticComponent,
+  lazy,
+  type RefAttributes,
+} from "react"
 
 import type * as Plotly from "plotly.js"
-import * as ReactPlotlyModule from "react-plotly.js"
+import type * as ReactPlotlyModule from "react-plotly.js"
 
 import { resolveDefaultExport } from "./resolveDefaultExport"
 
@@ -92,8 +97,11 @@ type ReactPlotlyComponent = ForwardRefExoticComponent<
   PlotParams & RefAttributes<HTMLDivElement>
 >
 
-const ReactPlotly = resolveDefaultExport(
-  ReactPlotlyModule
-) as ReactPlotlyComponent
+// plotly.js is several megabytes, so it loads when a chart first renders.
+const ReactPlotly = lazy(async () => ({
+  default: resolveDefaultExport(
+    await import("react-plotly.js")
+  ) as ReactPlotlyComponent,
+}))
 
 export default ReactPlotly

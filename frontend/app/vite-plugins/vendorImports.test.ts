@@ -21,9 +21,11 @@ type TransformFn = (code: string, id: string) => string | null
 function transform(
   specifiers: readonly string[],
   code: string,
-  id = "/repo/frontend/lib/src/Math.ts"
+  id = "/repo/frontend/lib/src/Math.ts",
+  waits: Record<string, string> = {}
 ): string | null {
-  const hook = vendorImports(specifiers).transform as unknown as TransformFn
+  const hook = vendorImports(specifiers, waits)
+    .transform as unknown as TransformFn
   return hook(code, id)
 }
 
@@ -76,5 +78,18 @@ describe("vendorImports", () => {
     ).toBeNull()
     expect(transform(["mermaid"], code, "/repo/style.css")).toBeNull()
     expect(transform([], code)).toBeNull()
+  })
+
+  it("keeps the import of a module that waits and delays it", () => {
+    const result = transform(
+      [],
+      'const Chart = lazy(() => import("~lib/Chart"))',
+      undefined,
+      { "~lib/Chart": "echarts" }
+    )
+
+    expect(result).toBe(
+      'const Chart = lazy(() => globalThis.__stLoadVendor("echarts").then(() => import("~lib/Chart")))'
+    )
   })
 })

@@ -19,6 +19,7 @@ import { defineConfig, mergeConfig, type Plugin } from "vite"
 import baseConfig from "./vite.config.ts"
 import {
   VENDOR_ASSETS,
+  type VendorAsset,
   type VendorAssetName,
 } from "./src/view/vendorAssets.ts"
 
@@ -64,6 +65,11 @@ export default defineConfig(env => {
   if (name === undefined || !(name in VENDOR_ASSETS)) {
     throw new Error("Set VIEW_ASSET to the name of an asset.")
   }
+  const shared: readonly string[] =
+    (VENDOR_ASSETS[name] as VendorAsset).shared ?? []
+  // A shared package and its subpaths, such as `react/jsx-runtime`.
+  const isShared = (id: string): boolean =>
+    shared.some(pkg => id === pkg || id.startsWith(`${pkg}/`))
   return mergeConfig(baseConfig(env), {
     plugins: [assetEntry(name)],
     // The public files belong to the view's document, not to its assets.
@@ -79,9 +85,12 @@ export default defineConfig(env => {
       modulePreload: false,
       rolldownOptions: {
         input: ENTRY_ID,
+        external: isShared,
         shimMissingExports: true,
         output: {
           format: "iife",
+          // The view's document provides them, on `__stShared`.
+          globals: (id: string) => `__stShared[${JSON.stringify(id)}]`,
           inlineDynamicImports: true,
           entryFileNames: `${name}.js`,
           assetFileNames: assetInfo =>

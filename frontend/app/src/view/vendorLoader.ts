@@ -39,6 +39,8 @@ declare global {
   var __stVendor: Record<string, unknown> | undefined
   // oxlint-disable-next-line no-var -- A global of the page is declared with `var`.
   var __stLoadVendor: ((specifier: string) => Promise<unknown>) | undefined
+  // oxlint-disable-next-line no-var -- A global of the page is declared with `var`.
+  var __stShared: Record<string, unknown> | undefined
 }
 
 const ASSETS: Record<string, VendorAsset> = VENDOR_ASSETS

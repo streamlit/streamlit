@@ -41,7 +41,8 @@ const MockPlot = vi.fn((_props: unknown) => (
   <div data-testid="stPlotlyChartMock" />
 ))
 
-vi.mock("react-plotly.js", () => ({
+// The real component loads plotly.js on demand, which a test has no use for.
+vi.mock("~lib/util/reactPlotlyCompat", () => ({
   default: (props: unknown) => MockPlot(props),
 }))
 

@@ -22,34 +22,50 @@ const SOURCE_FILE = /\.[cm]?[jt]sx?$/
 const escapeForRegExp = (text: string): string =>
   text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 
+const dynamicImportOf = (specifiers: readonly string[]): RegExp =>
+  new RegExp(
+    `\\bimport\\(\\s*(["'])(${specifiers.map(escapeForRegExp).join("|")})\\1\\s*\\)`,
+    "g"
+  )
+
 /**
  * Replaces the dynamic imports of the given specifiers with a call of
  * `globalThis.__stLoadVendor`, which loads the library from outside the view's
  * document. Only a dynamic import with a string literal is replaced. A
  * static import is not, so it stays part of the document.
+ *
+ * The dynamic import of a key of `waits` stays, but starts only once the
+ * library that its value names has loaded.
  */
-export function vendorImports(specifiers: readonly string[]): Plugin {
-  const dynamicImport = new RegExp(
-    `\\bimport\\(\\s*(["'])(${specifiers.map(escapeForRegExp).join("|")})\\1\\s*\\)`,
-    "g"
-  )
+export function vendorImports(
+  specifiers: readonly string[],
+  waits: Readonly<Record<string, string>> = {}
+): Plugin {
+  const dynamicImport = dynamicImportOf(specifiers)
+  const waiting = dynamicImportOf(Object.keys(waits))
   return {
     name: "vendor-imports",
     enforce: "pre",
     transform(code, id) {
       if (
-        specifiers.length === 0 ||
+        (specifiers.length === 0 && Object.keys(waits).length === 0) ||
         id.includes("node_modules") ||
         !SOURCE_FILE.test(id.split("?")[0] ?? id) ||
         !code.includes("import(")
       ) {
         return null
       }
-      const replaced = code.replaceAll(
-        dynamicImport,
-        (_, _quote: string, specifier: string) =>
-          `globalThis.__stLoadVendor(${JSON.stringify(specifier)})`
-      )
+      const replaced = code
+        .replaceAll(
+          dynamicImport,
+          (_, _quote: string, specifier: string) =>
+            `globalThis.__stLoadVendor(${JSON.stringify(specifier)})`
+        )
+        .replaceAll(
+          waiting,
+          (whole: string, _quote: string, specifier: string) =>
+            `globalThis.__stLoadVendor(${JSON.stringify(waits[specifier])}).then(() => ${whole})`
+        )
       return replaced === code ? null : replaced
     },
   }

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { fileURLToPath } from "node:url"
+
 import { defineConfig, mergeConfig } from "vite"
 
 import baseConfig from "./vite.config.ts"
@@ -21,23 +23,22 @@ import { inlineIntoHtml } from "./vite-plugins/inlineIntoHtml.ts"
 import { lightSyntaxHighlighter } from "./vite-plugins/lightSyntaxHighlighter.ts"
 import { VENDOR_ASSETS } from "./src/view/vendorAssets.ts"
 import { omitFontFaces } from "./vite-plugins/omitFontFaces.ts"
+import { shimPackages } from "./vite-plugins/shimPackages.ts"
 import { stubHeavyLibraries } from "./vite-plugins/stubHeavyLibraries.ts"
 import { vendorImports } from "./vite-plugins/vendorImports.ts"
 
-// Packages the view's document does not contain. The view has no way to load
-// most of them yet, so an element that needs one fails when it renders. KaTeX
-// is the exception: the view loads it through `view_asset`, and what remains
-// are static imports that never need it, such as the stylesheet `Heading`
-// imports and the HTML output of `remark-math`.
+// Packages that the view neither carries nor loads. An element that needs one
+// fails when it renders. These are the deck.gl packages, whose map chart the
+// view does not support yet, and parts of other libraries that are never run
+// in the view: KaTeX is loaded through `view_asset`, and what remains are
+// static imports that never need it, such as the stylesheet `Heading` imports
+// and the HTML output of `remark-math`.
 const STUBBED_PACKAGES = [
-  "plotly.js",
-  "react-plotly.js",
   "@deck.gl",
   "@loaders.gl",
   "@luma.gl",
   "@math.gl",
   "@probe.gl",
-  "echarts",
   "elkjs",
   "@viz-js/viz",
   "cytoscape",
@@ -52,6 +53,25 @@ const OMITTED_FONT_FACES = [
   { family: "Source Code Pro", style: "italic" },
 ] as const
 
+// Stand-ins for libraries that the app imports statically but the view loads
+// through `view_asset`. The assets' `before` lists the modules that wait.
+const SHIMS = {
+  echarts: fileURLToPath(
+    new URL("src/view/shims/echarts.ts", import.meta.url)
+  ),
+  "d3-graphviz": fileURLToPath(
+    new URL("src/view/shims/d3-graphviz.ts", import.meta.url)
+  ),
+}
+
+const WAITS = Object.fromEntries(
+  Object.values(VENDOR_ASSETS).flatMap(asset =>
+    "before" in asset
+      ? asset.before.map(module => [module, asset.modules[0]])
+      : []
+  )
+)
+
 // The libraries the view loads through `view_asset` when it needs them.
 const VENDOR_SPECIFIERS = Object.values(VENDOR_ASSETS).flatMap(asset => [
   ...asset.modules,
@@ -64,7 +84,8 @@ const VENDOR_SPECIFIERS = Object.values(VENDOR_ASSETS).flatMap(asset => [
 export default defineConfig(env =>
   mergeConfig(baseConfig(env), {
     plugins: [
-      vendorImports(VENDOR_SPECIFIERS),
+      vendorImports(VENDOR_SPECIFIERS, WAITS),
+      shimPackages(SHIMS),
       stubHeavyLibraries(STUBBED_PACKAGES),
       omitFontFaces(OMITTED_FONT_FACES),
       lightSyntaxHighlighter(),

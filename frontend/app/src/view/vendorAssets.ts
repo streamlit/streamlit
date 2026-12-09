@@ -23,11 +23,20 @@
  * A group of libraries that is built into one script. `modules` are the
  * specifiers the app imports dynamically, which the view build rewrites into
  * loads of the group's script. `styles` are stylesheets the app imports the
- * same way, which the group's own stylesheet replaces.
+ * same way, which the group's own stylesheet replaces. `shared` are packages
+ * the group takes from the view's document instead of carrying its own copy,
+ * as it must for React, whose hooks and contexts work only within one copy.
  */
 export interface VendorAsset {
   modules: readonly string[]
   styles?: readonly string[]
+  shared?: readonly string[]
+  /**
+   * Modules of the app that import the group's libraries statically. The view
+   * build replaces those libraries with stand-ins that read them from the
+   * loaded script, and the dynamic imports of these modules wait for it.
+   */
+  before?: readonly string[]
 }
 
 export const VENDOR_ASSETS = {
@@ -36,6 +45,15 @@ export const VENDOR_ASSETS = {
     styles: ["katex/dist/katex.min.css"],
   },
   mermaid: { modules: ["mermaid"] },
+  plotly: { modules: ["react-plotly.js"], shared: ["react"] },
+  echarts: {
+    modules: ["echarts"],
+    before: ["~lib/components/elements/EChartsChart/EChartsChart"],
+  },
+  graphviz: {
+    modules: ["d3-graphviz"],
+    before: ["~lib/components/elements/GraphVizChart/GraphVizChart"],
+  },
   wavesurfer: {
     modules: ["wavesurfer.js", "wavesurfer.js/dist/plugins/record.js"],
   },
