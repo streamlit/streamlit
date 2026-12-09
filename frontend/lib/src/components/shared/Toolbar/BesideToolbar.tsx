@@ -56,6 +56,7 @@ import {
   flip,
   FloatingPortal,
   hide,
+  limitShift,
   offset,
   shift,
   useFloating,
@@ -263,8 +264,10 @@ export function BesideToolbar({
             : ["left-start"],
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
-        // the reference when space is tight.
-        shift({ padding: gapPx }),
+        // the reference when space is tight. limitShift keeps the bar from
+        // rising above the element's top (and covering a card header) when the
+        // element sits near the bottom of the viewport.
+        shift({ padding: gapPx, limiter: limitShift() }),
         hide({ strategy: "referenceHidden" }),
       ],
     })
