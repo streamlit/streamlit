@@ -521,7 +521,7 @@ def test_get_color_encoding_invalid_color_raises() -> None:
     ids=["vertical_bar", "horizontal_bar"],
 )
 @pytest.mark.parametrize("stack", [False, True], ids=["unstacked", "stacked"])
-def test_generate_chart_groups_unstacked_bars_by_color(
+def test_generate_chart_offsets_bars_by_color_only_when_unstacked(
     chart_type: chart_utils.ChartType, offset_channel: str, stack: bool
 ) -> None:
     """Unstacked bar charts with a color column offset bars by color so they are
