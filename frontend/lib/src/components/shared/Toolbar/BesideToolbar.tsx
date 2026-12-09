@@ -53,10 +53,11 @@ import {
 
 import {
   autoUpdate,
+  type Coords,
   flip,
   FloatingPortal,
   hide,
-  limitShift,
+  type MiddlewareState,
   offset,
   shift,
   useFloating,
@@ -106,6 +107,20 @@ function isUnderExpandedFullscreen(element: Element | null): boolean {
     element !== null &&
     element.closest(`[${FULL_SCREEN_EXPANDED_ATTR}="true"]`) !== null
   )
+}
+
+/**
+ * `shift` limiter for a bar beside the element (left/right placements): the bar
+ * may slide down to stay in view but never above the element's top edge, where
+ * it would cover the element's header (for example a card title). Floating UI's
+ * `limitShift` cannot express this: its offset also tightens the lower limit,
+ * which pushes the bar above elements shorter than the bar.
+ */
+const keepBesideBarBelowElementTop = {
+  fn: ({ x, y, placement, rects }: MiddlewareState): Coords =>
+    placement.startsWith("left") || placement.startsWith("right")
+      ? { x, y: Math.max(y, rects.reference.y) }
+      : { x, y },
 }
 
 /**
@@ -264,10 +279,8 @@ export function BesideToolbar({
             : ["left-start"],
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
-        // the reference when space is tight. limitShift keeps the bar from
-        // rising above the element's top (and covering a card header) when the
-        // element sits near the bottom of the viewport.
-        shift({ padding: gapPx, limiter: limitShift() }),
+        // the reference when space is tight.
+        shift({ padding: gapPx, limiter: keepBesideBarBelowElementTop }),
         hide({ strategy: "referenceHidden" }),
       ],
     })

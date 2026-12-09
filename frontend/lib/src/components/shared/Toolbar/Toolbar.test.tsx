@@ -309,6 +309,51 @@ describe("Toolbar beside an element", () => {
     expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
   })
 
+  it("does not shift the bar above the element's top near the viewport bottom", async () => {
+    const viewportHeight = 768
+    // Floating UI reads the viewport size from the root element.
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      viewportHeight
+    )
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      1024
+    )
+    // ...and the floating node's size from its offset dimensions.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+      toolbarRect.height
+    )
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+      toolbarRect.width
+    )
+    // The 80px bar would overflow the viewport if it stayed top-aligned.
+    const nearBottom = {
+      ...hostRect,
+      top: viewportHeight - 60,
+      bottom: viewportHeight + 40,
+      y: viewportHeight - 60,
+    }
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function mockRect(this: HTMLElement) {
+        return this.getAttribute("data-testid") === "stElementToolbar"
+          ? toolbarRect
+          : nearBottom
+      }
+    )
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar.style.transform).toContain(`${nearBottom.y}px`)
+    expect(toolbar.style.transform).toContain(`${nearBottom.y}px`)
+  })
+
   it.each([
     // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
     { attribute: "aria-hidden", value: "true" },
