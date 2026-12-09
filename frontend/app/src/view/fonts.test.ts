@@ -54,6 +54,7 @@ describe("loadFontsOnUse", () => {
     created.length = 0
     document.body.removeAttribute("style")
     document.body.replaceChildren()
+    document.head.replaceChildren()
   })
 
   it("loads a family once the page uses it", async () => {
@@ -65,11 +66,10 @@ describe("loadFontsOnUse", () => {
 
     expect(fetchAsset).toHaveBeenCalledWith("source-serif-roman.woff2")
     expect(fetchAsset).toHaveBeenCalledWith("source-serif-italic.woff2")
-    expect(created).toEqual([
+    expect(created.filter(font => font.family === "Source Serif")).toEqual([
       { family: "Source Serif", style: "normal" },
       { family: "Source Serif", style: "italic" },
     ])
-    expect(add).toHaveBeenCalledTimes(2)
   })
 
   it("loads nothing while the page uses other fonts", async () => {
@@ -79,6 +79,31 @@ describe("loadFontsOnUse", () => {
     document.body.append(document.createElement("div"))
     await vi.advanceTimersByTimeAsync(50)
 
-    expect(fetchAsset).not.toHaveBeenCalled()
+    expect(fetchAsset).not.toHaveBeenCalledWith("source-serif-roman.woff2")
+  })
+
+  it("loads the icon font at the start, and hides its icons until it has", async () => {
+    let finish: (value: { data: string }) => void = () => undefined
+    fetchAsset.mockImplementation(
+      (file: string) =>
+        new Promise(resolve => {
+          if (file === "material-symbols-rounded.woff2") {
+            finish = resolve
+          }
+        })
+    )
+
+    loadFontsOnUse(loader)
+
+    expect(fetchAsset).toHaveBeenCalledWith("material-symbols-rounded.woff2")
+    expect(document.head.textContent).toContain("stIconMaterial")
+    finish({ data: btoa("font bytes") })
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(document.head.textContent).not.toContain("stIconMaterial")
+    expect(created).toContainEqual({
+      family: "Material Symbols Rounded",
+      style: "normal",
+    })
   })
 })

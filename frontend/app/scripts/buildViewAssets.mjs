@@ -16,7 +16,7 @@
 
 /**
  * Builds the files the view loads through `view_asset`: one script (and
- * stylesheet) for each vendor asset, and the fonts the view loads on demand.
+ * stylesheet) for each vendor asset, and the fonts and images the view loads on demand.
  * The output is `build-view-assets/`.
  */
 
@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url"
 
 import { build } from "vite"
 
-import { VENDOR_ASSETS, VIEW_FONTS } from "../src/view/vendorAssets.ts"
+import { VENDOR_ASSETS, VIEW_FONTS, VIEW_IMAGES } from "../src/view/vendorAssets.ts"
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), "..")
 const outDir = join(appDir, "build-view-assets")
@@ -45,4 +45,8 @@ for (const name of Object.keys(VENDOR_ASSETS)) {
 
 for (const { file, source } of VIEW_FONTS) {
   await copyFile(join(appDir, "src/assets/fonts", source), join(outDir, file))
+}
+
+for (const { file, source } of VIEW_IMAGES) {
+  await copyFile(join(appDir, "..", source), join(outDir, file))
 }

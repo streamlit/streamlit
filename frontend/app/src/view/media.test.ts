@@ -87,6 +87,23 @@ describe("loadMediaThroughHost", () => {
     })
   })
 
+  it("reads an image of the build by its name, without the session", async () => {
+    const image = document.createElement("img")
+    image.setAttribute(
+      "src",
+      "http://streamlit-view.invalid/asset/flake-0.png"
+    )
+    document.body.append(image)
+
+    await vi.waitFor(() => {
+      expect(image.getAttribute("src")).toMatch(/^data:image\/png/)
+    })
+    expect(callTool).toHaveBeenCalledWith("view_asset", {
+      name: "flake-0.png",
+      part: 0,
+    })
+  })
+
   it("leaves other URLs alone", async () => {
     const image = document.createElement("img")
     image.setAttribute("src", "data:image/gif;base64,R0lG")

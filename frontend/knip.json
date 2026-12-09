@@ -26,7 +26,7 @@
         "scripts/buildViewAssets.mjs",
         "src/view/index.ts"
       ],
-      "ignoreDependencies": ["d3-graphviz", "echarts"]
+      "ignoreDependencies": ["d3-graphviz", "echarts", "moment-timezone"]
     }
   }
 }

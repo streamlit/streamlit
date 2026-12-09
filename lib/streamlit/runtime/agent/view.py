@@ -104,7 +104,11 @@ MAX_MEDIA_BYTES: Final = 200_000_000
 _ASSETS_DIR_NAME: Final = "view-assets"
 _ASSET_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _TEXT_ASSET_TYPES: Final = {".js": "text/javascript", ".css": "text/css"}
-_BINARY_ASSET_TYPES: Final = {".woff2": "font/woff2"}
+_BINARY_ASSET_TYPES: Final = {
+    ".woff2": "font/woff2",
+    ".png": "image/png",
+    ".gif": "image/gif",
+}
 
 # The `view_send` message types. They are what a browser sends to run the app
 # and to interact with an element; the rest stay with the browser.
@@ -298,7 +302,7 @@ def read_asset(name: str, part: int = 0) -> str:
     ``name``.
 
     The result has the asset's ``name``, its ``mime_type``, its ``encoding``
-    (``text`` for a script or a stylesheet, ``base64`` for a font), the
+    (``text`` for a script or a stylesheet, ``base64`` for a font or an image), the
     ``part`` and the number of ``parts``, and the part's ``data``. Joining the
     data of all parts gives the asset. It reads a file, so a caller on the
     event loop runs it in a thread.
@@ -349,8 +353,8 @@ def read_asset(name: str, part: int = 0) -> str:
 
 
 def read_media(media: MediaFileManager, url: str, part: int = 0) -> str:
-    """Answer ``view_asset``: the JSON text of part ``part`` of the media file
-    ``url`` names.
+    """Answer ``view_asset`` when it names a media file of a session: the JSON
+    text of part ``part`` of the media file ``url`` names.
 
     The result has the file's ``mime_type``, the ``part`` and the number of
     ``parts``, and the part's base64 ``data``. Joining the data of all parts

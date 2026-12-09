@@ -21,11 +21,13 @@ import { defineConfig, mergeConfig } from "vite"
 import baseConfig from "./vite.config.ts"
 import { inlineIntoHtml } from "./vite-plugins/inlineIntoHtml.ts"
 import { lightSyntaxHighlighter } from "./vite-plugins/lightSyntaxHighlighter.ts"
-import { VENDOR_ASSETS } from "./src/view/vendorAssets.ts"
+import { VENDOR_ASSETS, VIEW_IMAGES } from "./src/view/vendorAssets.ts"
 import { omitFontFaces } from "./vite-plugins/omitFontFaces.ts"
 import { shimPackages } from "./vite-plugins/shimPackages.ts"
 import { stubHeavyLibraries } from "./vite-plugins/stubHeavyLibraries.ts"
 import { vendorImports } from "./vite-plugins/vendorImports.ts"
+import { vendorStatics } from "./vite-plugins/vendorStatics.ts"
+import { viewImages } from "./vite-plugins/viewImages.ts"
 
 // Packages that the view neither carries nor loads. An element that needs one
 // fails when it renders. These are parts of libraries that are never run in
@@ -40,6 +42,7 @@ const STUBBED_PACKAGES = ["elkjs", "@viz-js/viz", "cytoscape", "katex"]
 const OMITTED_FONT_FACES = [
   { family: "Source Serif" },
   { family: "Source Code Pro", style: "italic" },
+  { family: "Material Symbols Rounded" },
 ] as const
 
 // Stand-ins for what the view does not carry as it is: libraries that the app
@@ -50,6 +53,15 @@ const SHIMS = {
   // and its libraries weigh several megabytes.
   "~lib/components/elements/DeckGlJsonChart/DeckGlJsonChart": fileURLToPath(
     new URL("src/view/unsupported/DeckGlJsonChart.tsx", import.meta.url)
+  ),
+  // The build of the time zone library whose data covers 1970 to 2030, which
+  // is 0.6 MB smaller than the data for every year. A date outside those years
+  // gets the offset of the nearest year.
+  "moment-timezone": fileURLToPath(
+    new URL(
+      "../node_modules/moment-timezone/builds/moment-timezone-with-data-1970-2030.js",
+      import.meta.url
+    )
   ),
   echarts: fileURLToPath(
     new URL("src/view/shims/echarts.ts", import.meta.url)
@@ -67,6 +79,11 @@ const WAITS = Object.fromEntries(
   )
 )
 
+// The libraries whose static imports the view build rewrites.
+const VENDOR_STATIC_SPECIFIERS = Object.values(VENDOR_ASSETS).flatMap(asset =>
+  "staticImports" in asset ? asset.modules : []
+)
+
 // The libraries the view loads through `view_asset` when it needs them.
 const VENDOR_SPECIFIERS = Object.values(VENDOR_ASSETS).flatMap(asset => [
   ...asset.modules,
@@ -81,6 +98,8 @@ export default defineConfig(env =>
     plugins: [
       vendorImports(VENDOR_SPECIFIERS, WAITS),
       shimPackages(SHIMS),
+      vendorStatics(VENDOR_STATIC_SPECIFIERS),
+      viewImages(VIEW_IMAGES, "http://streamlit-view.invalid/asset/"),
       stubHeavyLibraries(STUBBED_PACKAGES),
       omitFontFaces(OMITTED_FONT_FACES),
       lightSyntaxHighlighter(),

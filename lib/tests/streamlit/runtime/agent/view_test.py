@@ -146,15 +146,25 @@ def test_an_asset_script_is_returned_as_text(tmp_path: Path) -> None:
     }
 
 
-def test_an_asset_font_is_returned_as_base64(tmp_path: Path) -> None:
-    (_assets(tmp_path) / "serif.woff2").write_bytes(b"\x00\x01font")
+@pytest.mark.parametrize(
+    ("name", "mime_type"),
+    [
+        ("serif.woff2", "font/woff2"),
+        ("balloon.png", "image/png"),
+        ("fireworks.gif", "image/gif"),
+    ],
+)
+def test_a_binary_asset_is_returned_as_base64(
+    tmp_path: Path, name: str, mime_type: str
+) -> None:
+    (_assets(tmp_path) / name).write_bytes(b"\x00\x01bytes")
 
     with patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)):
-        asset = json.loads(view.read_asset("serif.woff2"))
+        asset = json.loads(view.read_asset(name))
 
-    assert asset["mime_type"] == "font/woff2"
+    assert asset["mime_type"] == mime_type
     assert asset["encoding"] == "base64"
-    assert base64.b64decode(asset["data"]) == b"\x00\x01font"
+    assert base64.b64decode(asset["data"]) == b"\x00\x01bytes"
 
 
 def test_a_large_asset_comes_in_parts_that_join_to_the_asset(tmp_path: Path) -> None:
