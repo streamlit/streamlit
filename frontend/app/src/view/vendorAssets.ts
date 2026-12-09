@@ -37,6 +37,14 @@ export interface VendorAsset {
    * loaded script, and the dynamic imports of these modules wait for it.
    */
   before?: readonly string[]
+  /**
+   * Whether the view build also replaces the static imports of the group's
+   * libraries with declarations that take them from the loaded script. The
+   * modules in `before` are then the only ones that import them, and they
+   * run only once the script has loaded. Without it, the build needs a
+   * stand-in package for each library.
+   */
+  staticImports?: boolean
 }
 
 export const VENDOR_ASSETS = {
@@ -45,6 +53,12 @@ export const VENDOR_ASSETS = {
     styles: ["katex/dist/katex.min.css"],
   },
   mermaid: { modules: ["mermaid"] },
+  emoji: { modules: ["remark-emoji", "node-emoji"] },
+  vega: {
+    modules: ["vega-embed", "vega-interpreter", "vega-lite", "vega"],
+    before: ["~lib/components/elements/ArrowVegaLiteChart/ArrowVegaLiteChart"],
+    staticImports: true,
+  },
   plotly: { modules: ["react-plotly.js"], shared: ["react"] },
   echarts: {
     modules: ["echarts"],
