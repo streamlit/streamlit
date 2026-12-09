@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ClipboardEvent, MouseEvent } from "react"
+
 import {
   CalendarDate,
   type DateValue,
@@ -426,6 +428,101 @@ export function formatCalendarDate(
       return pad(date.day, 2)
     })
     .join(separator)
+}
+
+/**
+ * Formats a date field's clipboard text: each non-empty date in `format`,
+ * joined by ` – `. `parseDateFieldPaste` accepts the result. Returns null
+ * when every date is empty.
+ */
+export function formatDateFieldCopy(
+  dates: readonly (CalendarDate | null)[],
+  format: string
+): string | null {
+  const formatted = dates.flatMap(date =>
+    date ? [formatCalendarDate(date, format)] : []
+  )
+  return formatted.length > 0 ? formatted.join(" \u2013 ") : null
+}
+
+/** True when some but not all of a field's segments are empty placeholders.
+ * Matches segments by `data-type`, not role: iOS renders them as `textbox`. */
+export function isFieldPartiallyTyped(field: Element): boolean {
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
+  const placeholders = field.querySelectorAll(
+    `${SEGMENT_SELECTOR}[data-placeholder="true"]`
+  )
+  return placeholders.length > 0 && placeholders.length < segs.length
+}
+
+/** True when any date field in `container` is partially typed. A range has one
+ * `[data-range-field]` per date; otherwise the container is the one field. */
+export function hasPartiallyTypedField(
+  container: HTMLElement | null
+): boolean {
+  if (!container) return false
+  const rangeFields = container.querySelectorAll("[data-range-field]")
+  const fields = rangeFields.length > 0 ? Array.from(rangeFields) : [container]
+  return fields.some(isFieldPartiallyTyped)
+}
+
+/**
+ * Writes `text` to the clipboard in place of the default copy, which finds
+ * nothing because date segments are separate editable elements. Keeps the
+ * default copy when:
+ * - `text` is null (empty field)
+ * - a date is partially typed (display state may still hold deleted digits)
+ * - the copy comes from outside the field's DOM, such as the error tooltip
+ *   portal, whose events still bubble to the field
+ */
+export function setCopyEventText(
+  e: ClipboardEvent<HTMLElement>,
+  text: string | null
+): void {
+  if (
+    text === null ||
+    !e.currentTarget.contains(e.target as Node) ||
+    hasPartiallyTypedField(e.currentTarget)
+  ) {
+    return
+  }
+  e.preventDefault()
+  e.clipboardData.setData("text/plain", text)
+}
+
+/**
+ * Focuses the segment nearest to a press on non-interactive field chrome
+ * (range separator, padding, trailing area), so copy and paste have a
+ * target. Presses on segments, buttons, and disabled fields are left alone,
+ * as are non-primary buttons, so the context menu still opens.
+ */
+export function focusNearestSegmentOnMouseDown(
+  e: MouseEvent<HTMLElement>
+): void {
+  if (e.button !== 0) return
+  const field = e.currentTarget
+  const target = e.target as HTMLElement
+  if (field.hasAttribute("data-disabled") || !field.contains(target)) return
+  if (target.closest(`${SEGMENT_SELECTOR}, button`)) return
+
+  let nearest: HTMLElement | null = null
+  let nearestDistance = Infinity
+  for (const segment of field.querySelectorAll<HTMLElement>(
+    SEGMENT_SELECTOR
+  )) {
+    // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- One layout read per segment, only while handling a press on field chrome
+    const { left, right } = segment.getBoundingClientRect()
+    const distance = Math.max(left - e.clientX, e.clientX - right, 0)
+    if (distance < nearestDistance) {
+      nearest = segment
+      nearestDistance = distance
+    }
+  }
+  if (!nearest) return
+
+  // Keep the browser from moving focus to the body after this press.
+  e.preventDefault()
+  nearest.focus()
 }
 
 /**
