@@ -40,6 +40,8 @@ descendants.
   theme from context, so they update below a scoped provider.
 - React context crosses portals, so popovers and menus keep the creating scope even though
   their DOM mounts under a body-level host.
+- Nothing below the app shell reads `ThemeContext`'s `activeTheme` (checked in `lib`), so
+  components see the scope through the Emotion theme only.
 
 ### Known boundaries
 
@@ -140,8 +142,8 @@ message FlexContainer {
 }
 ```
 
-`Block.FlexContainer` has no field 9 yet (field 6 is also unassigned and not reused). Using it instead of a new field on `Block` keeps the
-theme out of every block type that never uses one, and it avoids spending a `Block` field ID on
+`Block.FlexContainer` has no field 9 yet (field 6 is also unassigned and is not reused). Using
+it instead of a new field on `Block` keeps the theme out of every block type that never uses one, and it avoids spending a `Block` field ID on
 a feature one command uses. `FlexContainer` is also emitted by columns, cards, grids, and
 loading placeholders, but only `st.container` sets the field. `Block.proto` imports
 `NewSession.proto` for the wrapper; the spike confirms there is no import cycle.
@@ -275,8 +277,8 @@ sets. It never mutates the parent. In order:
    follow, and the semantic accent colors (the colored text, fill, and base tokens) are copied
    from it, as is the link when it still follows the blue text color. Chart palettes follow
    through step 4 only while they are still at their derived defaults, so a configured palette
-   is kept. `primary` stays. A `config.toml` theme with no `base` gets light-preset text and fills even on a dark
-   background, so there the author must set `base`; a scope has no such requirement.
+   is kept. `primary` stays. A `config.toml` theme with no `base` gets light-preset text and fills even
+   on a dark background, so there the author must set `base`; a scope has no such requirement.
 6. Chrome (product decision 5). When the scope's `background_color`,
    `secondary_background_color`, or `primary_color` differs from the patched theme's, derive
    `borderColor`, `borderColorLight`, `dataframeBorderColor`, `codeBackgroundColor`, and
@@ -287,8 +289,9 @@ sets. It never mutates the parent. In order:
    unset dataframe border), `dataframe_*`, `code_background_color`, `code_text_color`,
    `link_color`, chart palettes, `link_underline`, and the radii through the shared
    `applyRadiiOverrides`. `show_widget_border` is the parent's on or off state unless the scope sets it:
-   `widgetBorderColor` follows the resolved `borderColor` when on, and is cleared when off. With no chrome derivation,
-   `codeTextColor` follows the scope's `text_color`, else stays as it is.
+   `widgetBorderColor` follows the resolved `borderColor` when on, and is cleared when off.
+   With no chrome derivation, `codeTextColor` follows the scope's `text_color`, else stays as
+   it is.
 
 An empty override skips all of this and passes the parent theme through, so the pass-through
 wrapper stays cheap (see spike item 4).
@@ -308,8 +311,8 @@ through `color2k` for derived colors. `color2k` handles the accepted notations (
 `hsl`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, and `color(srgb|display-p3 ...)`), but not
 `color-mix()`, and it throws on some forms the browser accepts (for example
 `rgb(10.5, 20, 30)`, percentage `rgb()`, and `hsl(120deg, ...)`). In `config.toml` that
-surfaces as an error dialog (`Failed to parse color`). A scope must not take the page down for a value in a
-`.py` file, so the frontend checks each color with `isColor` and a `color2k` parse, drops
+surfaces as an error dialog (`Failed to parse color`). A scope must not take the page down for
+a value in a `.py` file, so the frontend checks each color with `isColor` and a `color2k` parse, drops
 failures, and logs a warning.
 
 Derived colors are computed in sRGB. A value outside that gamut, such as a vivid `oklch()`, is
@@ -335,9 +338,10 @@ lost. So the provider tree must have the same shape with and without an override
 override, the provider passes the parent theme through the same `ThemeProvider` instead of
 returning `children` unwrapped.
 
-Where to apply that rule is open (see [Open technical decisions](#open-technical-decisions)).
-Wrap in `BlockNodeRenderer`, around `FlexBoxContainer`, so the container's border, radii,
-and surface use the scope.
+Where the provider applies is decision 1 in
+[Open technical decisions](#open-technical-decisions): wrap in `BlockNodeRenderer`, around
+`FlexBoxContainer`, only for blocks that carry the `theme` field, so the container's border,
+radii, and surface use the scope.
 
 ### Frontend: surface painting
 
@@ -355,12 +359,13 @@ before parent inheritance:
   controls match.
 
 A primary-only scope paints nothing, so the surrounding surface shows through. Padding and
-border follow the existing `border` behavior. Elements added later through `container.button(...)` remain
-descendants of the same block.
+border follow the existing `border` behavior. Elements added later through
+`container.button(...)` remain descendants of the same block.
 
 Portaled surfaces sit outside the container's DOM, so they do not inherit its painted `color`.
 Each one that paints a background must also set `color: theme.colors.bodyText`. The popover
-body needed it. The implementation audits the tooltip and date picker too. The select menu was checked.
+body needed it. The select menu was checked, and the implementation audits the tooltip and
+date picker.
 
 ### Frontend: page-wide styles that read the theme
 
@@ -396,8 +401,8 @@ whichever component mounted last. Inside a scope that is the wrong theme.
 - A full or fragment rerun can replace a block's override at the same delta path. A fragment
   rerun replaces only the fragment's subtree.
 - Identity does not change when a theme changes.
-- Memoize the patched theme on the override, the parent theme, and the available-theme
-  identities. The protobuf `override` object must be referentially stable, or the memo key
+- Memoize the patched theme on the override, the parent theme, and the page-theme list
+  identity. The protobuf `override` object must be referentially stable, or the memo key
   must be a stable serialization, so an enclosing rerun does not patch the theme again.
 - Theme creation is pure and does not traverse descendants. Emotion updates only consumers in
   the scoped subtree.
@@ -428,7 +433,7 @@ Measured outcomes:
 | # | Question | Result |
 |---|---|---|
 | 1 | Does a scope match a `config.toml` theme that sets the same tokens? | **Yes, except the progress-bar color and, on a flip, `primary`.** Details under [Derived colors and costs](#derived-colors-and-costs). |
-| 2 | `show_widget_border=False` over a parent scope that enabled borders clears `widgetBorderColor`. | **Holds.** A nested scope with `False` under a parent scope with `True` resolves `widgetBorderColor` to unset (probe, light and dark). In the browser, the nested input's border equaled its fill (`rgb(45, 43, 39)`) and the parent's was `rgba(237, 235, 232, 0.2)`, under the surface-only alternative from decision 5. |
+| 2 | `show_widget_border=False` over a parent scope that enabled borders clears `widgetBorderColor`. | **Holds.** A nested scope with `False` under a parent scope with `True` resolves `widgetBorderColor` to unset (probe, light and dark). In the browser, the nested input's border matched its fill (`rgb(45, 43, 39)`), while the parent scope's was `rgba(237, 235, 232, 0.2)`. |
 | 3 | Adding and removing `theme` on a block keeps focus, component iframes, and chart state. | **Holds with always-emit (option B); fails without it.** Real clicks on a `st.toggle` that adds and removes `theme`. With a message only when a theme is set, the input node is replaced, focus is lost, and an `st.iframe` reloads (its load counter went 5 to 6) in both directions. With an empty message always emitted, the input and iframe nodes stay identical and the counter does not move (stayed at 7) in both directions. Chart state was not measured; an unchanged node identity implies React keeps it. |
 | 4 | Render cost of pass-through providers, with and without the wrapper. | **Negligible once pass-through skips theme creation.** About 6 µs per wrapper at mount and 5 µs at rerender. A pass-through that still created a theme cost 0.3 ms per wrapper. Details below. |
 | 5 | A card wrapped in a themed container still fills its row height, and still counts as a direct `st.grid` cell. | **Holds (visual).** Three cards in `st.grid(3)` inside a themed container render with equal heights, and the grid lays them out as direct cells. Card box sizes were not measured numerically. |
@@ -439,7 +444,9 @@ Measured outcomes:
 | 10 | Patching the parent's Emotion theme instead of rebuilding it with `createTheme` (see [Patch or rebuild](#patch-or-rebuild)). | **Holds, with fewer special cases and 5 to 90 times less work.** See below. |
 | 11 | Browser behavior of the flip, explicit `base`, the sidebar, modern color formats, components, and a live mode switch. | **Holds.** See [Browser verification](#browser-verification). |
 | 12 | Vega-Lite tooltips use the theme of the chart under the pointer. | **Fails without a change; holds with hover-gated styles.** With one page chart and one scoped chart, hovering the page chart showed a tooltip with the scope's background, because both mount a global rule for the one `#vg-tooltip-element` and the later one wins. Gating the theme rule on the pointer being inside the chart gave each chart its own colors in both hover orders. See [Frontend: page-wide styles that read the theme](#frontend-page-wide-styles-that-read-the-theme). |
-| 13 | Cost of patching many themed containers. | **About 80 to 110 µs per container.** Node, one process, median of 7: 200 identical scopes took 15 to 22 ms and 1000 took 76 to 106 ms (primary-only, surface colors, a flip, and an explicit `base`). Production build not measured. |
+| 13 | Cost of patching many themed containers. | **About 80 to 110 µs per container.** Vitest (jsdom), median of 7 runs: 200 identical scopes took 15 to 22 ms and 1000 took 76 to 106 ms (primary-only, surface colors, a flip, and an explicit `base`). That run measured higher than the per-override table under [Patch or rebuild](#patch-or-rebuild) (56 µs for `primary_color`), so the spec plans with the larger figure. Production build not measured. |
+| 14 | A themed container works inside `@st.dialog`, `st.popover`, `st.expander`, and a scrolling `st.container(height=...)`. | **Holds.** Each rendered the scope's background and text (`rgb(255, 247, 230)`, `rgb(59, 47, 30)`) and the scope's primary on its button (`rgb(194, 65, 12)`). A plain button in the same dialog kept the page primary. A themed container in a tab was not read while its tab was hidden. |
+| 15 | The theme does not change container or widget IDs, and survives caching. | **Holds.** In AppTest, a keyed container and a text input inside it kept their IDs when `theme` changed. A `@st.cache_data` function that creates a themed container replays it with its `theme` present. |
 
 ### Derived colors and costs
 
@@ -522,7 +529,8 @@ The rebuild measured here also kept the parent's resolved chrome, which adds lit
 
 Both are well under a millisecond, and the result is memoized on the payload, so the cost is
 paid when a scope mounts or its theme changes. It matters only for apps with hundreds of themed
-containers: 200 scopes is about 50 ms rebuilt and 10 ms patched.
+containers. The ratio is what this table shows; absolute timings vary by run (spike item 13
+measured the patch at 80 to 110 µs).
 
 The patch also gives better colors where the rebuild differed:
 
@@ -619,7 +627,7 @@ The spike is a scratch branch and is not meant to be merged.
   `dark`, bare-string palette), unknown and camelCase keys, recursive sections, malformed
   colors (`#GGG`, `rgb(foo`),
   CSS keywords, `transparent`, `color-mix()`, `var()`, invalid radii, and bad palette lengths.
-- Changing the theme does not change a keyed container's ID.
+- Changing the theme does not change a keyed container's ID or its descendants' widget IDs.
 - AppTest: themed containers construct, `Block.theme` exposes the override, and existing
   traversal still works.
 - Typing tests for the signature and `streamlit.typing` exports.
@@ -667,10 +675,11 @@ The spike is a scratch branch and is not meant to be merged.
 - Hovering a page chart and a scoped chart in turn shows each one's tooltip colors.
 - A nested explicit-`base` scope.
 - A keyed widget keeps its state across a theme change.
-- A themed container inside a dialog and one inside the sidebar.
+- A themed container inside a dialog, a popover, and the sidebar.
+- A cached function that creates a themed container replays it with its theme.
 
-Run the new E2E file with `make run-e2e-test <file>`. Host-iframe coverage (`@pytest.mark.external_test`) belongs in the implementation
-PR, because a host theme takes a different resolution path (see step 3).
+Run the new E2E file with `make run-e2e-test <file>`. Host-iframe coverage
+(`@pytest.mark.external_test`) belongs in the implementation PR, because a host theme takes a different resolution path (see step 3).
 
 ## Extending to other containers
 
