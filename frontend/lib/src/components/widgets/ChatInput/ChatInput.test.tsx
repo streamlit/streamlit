@@ -1183,6 +1183,89 @@ describe("ChatInput widget", () => {
     )
   })
 
+  describe("stacked layout", () => {
+    // jsdom has no layout or text metrics, so fake both: every character is
+    // CHAR_WIDTH_PX wide and the textarea is `textareaWidth` pixels wide.
+    const CHAR_WIDTH_PX = 10
+    let textareaWidth: number
+    const resizeTextarea = new Map<Element, () => void>()
+
+    beforeEach(() => {
+      textareaWidth = 500
+      resizeTextarea.clear()
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+        () => textareaWidth
+      )
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        font: "",
+        measureText: (text: string) => ({
+          width: text.length * CHAR_WIDTH_PX,
+        }),
+      } as unknown as CanvasRenderingContext2D)
+
+      const BaseResizeObserver = globalThis.ResizeObserver
+      vi.stubGlobal(
+        "ResizeObserver",
+        class extends BaseResizeObserver {
+          constructor(callback: ResizeObserverCallback) {
+            super(callback)
+            this.observe = (target: Element) => {
+              resizeTextarea.set(target, () => callback([], this))
+            }
+          }
+        }
+      )
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    const getTextareaWrapper = (): HTMLElement => {
+      const wrapper = screen.getByTestId("stChatInputTextArea").parentElement
+      if (!wrapper) {
+        throw new Error("Expected the textarea to have a wrapper")
+      }
+      return wrapper
+    }
+
+    it("moves the textarea onto its own line once the text fills the available width", async () => {
+      const user = userEvent.setup()
+      render(<ChatInput {...getProps()} />)
+      const chatInput = screen.getByTestId("stChatInputTextArea")
+
+      await user.type(chatInput, "a".repeat(20))
+      expect(getTextareaWrapper()).toHaveStyle({ order: "0", width: "auto" })
+
+      await user.type(chatInput, "a".repeat(40))
+      expect(getTextareaWrapper()).toHaveStyle({ order: "-1", width: "100%" })
+
+      // Deleting some text keeps the stacked layout until the input is empty.
+      await user.type(chatInput, "{backspace}".repeat(50))
+      expect(getTextareaWrapper()).toHaveStyle({ order: "-1", width: "100%" })
+
+      await user.clear(chatInput)
+      expect(getTextareaWrapper()).toHaveStyle({ order: "0", width: "auto" })
+    })
+
+    it("uses the new textarea width after a resize", async () => {
+      const user = userEvent.setup()
+      render(<ChatInput {...getProps()} />)
+      const chatInput = screen.getByTestId("stChatInputTextArea")
+
+      await user.type(chatInput, "a".repeat(30))
+      expect(getTextareaWrapper()).toHaveStyle({ order: "0" })
+
+      textareaWidth = 200
+      const notifyResize = resizeTextarea.get(chatInput)
+      expect(notifyResize).toBeDefined()
+      act(() => notifyResize?.())
+
+      await user.type(chatInput, "a")
+      expect(getTextareaWrapper()).toHaveStyle({ order: "-1", width: "100%" })
+    })
+  })
+
   describe("submit_mode behavior", () => {
     it("shows submit button by default when submitMode is SUBMIT", () => {
       const props = getProps({
@@ -1935,6 +2018,35 @@ describe("ChatInput widget", () => {
     expect(await screen.findByTestId("stChatInputTextArea")).toBeVisible()
     expectWaveformNodeUnchanged()
     expect(waveform).not.toBeVisible()
+  })
+
+  it("shows a value set by the backend during a recording once it ends", async () => {
+    const user = userEvent.setup()
+    useWaveformControllerMock.mockImplementation(
+      useStatefulWaveformControllerMock
+    )
+    const props = getProps({ acceptAudio: true })
+    const { rerender } = render(<ChatInput {...props} />)
+
+    await user.click(screen.getByTestId("stChatInputMicButton"))
+    expect(await screen.findByTestId("stChatInputCancelButton")).toBeVisible()
+
+    rerender(
+      <ChatInput
+        {...props}
+        element={ChatInputProto.create({
+          ...props.element,
+          value: "Set while recording",
+          setValue: true,
+        })}
+      />
+    )
+    expect(screen.queryByTestId("stChatInputTextArea")).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId("stChatInputCancelButton"))
+    expect(await screen.findByTestId("stChatInputTextArea")).toHaveValue(
+      "Set while recording"
+    )
   })
 
   it.each([

@@ -504,6 +504,36 @@ describe("FileUploader widget tests", () => {
     expect(props.widgetMgr.setFileUploaderStateValue).toHaveBeenCalled()
   })
 
+  // Firefox reports dropped directory entries as "application/x-moz-file",
+  // which react-dropzone accepts regardless of the `accept` setting.
+  const createMozFile = (path: string): File =>
+    createFile(path, path, "application/x-moz-file")
+
+  it("rejects directory files that the dropzone accepted but have a disallowed type", async () => {
+    const props = getProps({
+      multipleFiles: true,
+      acceptDirectory: true,
+      type: [".txt"],
+    })
+    render(<FileUploader {...props} />)
+
+    dropFiles(screen.getByTestId("stFileUploaderDropzone"), [
+      createMozFile("docs/valid.txt"),
+      createMozFile("docs/image.jpg"),
+    ])
+
+    await waitFor(() =>
+      expect(props.uploadClient.uploadFile).toHaveBeenCalledTimes(1)
+    )
+    expect(props.uploadClient.fetchFileURLs).toHaveBeenCalledWith([
+      expect.objectContaining({ name: "docs/valid.txt" }),
+    ])
+    expect(screen.getAllByTestId("stFileChip")).toHaveLength(2)
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "application/x-moz-file files are not allowed."
+    )
+  })
+
   it("renders directory upload button text correctly", () => {
     const props = getProps({
       multipleFiles: true,
@@ -751,6 +781,40 @@ describe("FileUploader widget tests", () => {
       buildFileUploaderStateProto([]),
       { formId: props.element.formId, fragmentId: undefined, fromUser: false }
     )
+  })
+
+  it("does not restore a deleted file when its upload resolves afterwards", async () => {
+    const user = userEvent.setup()
+    const props = getProps()
+    let resolveUpload: () => void = () => {}
+    props.uploadClient.uploadFile = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          resolveUpload = resolve
+        })
+    )
+    vi.spyOn(props.widgetMgr, "setFileUploaderStateValue")
+    render(<FileUploader {...props} />)
+
+    await user.upload(
+      screen.getByTestId("stFileUploaderDropzoneInput"),
+      createFile()
+    )
+    expect(screen.getByTestId("stFileChipIconSpinner")).toBeVisible()
+
+    await user.click(
+      within(screen.getByTestId("stFileChipDeleteBtn")).getByRole("button")
+    )
+    expect(screen.queryByTestId("stFileChip")).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveUpload()
+      await Promise.resolve()
+    })
+
+    expect(screen.queryByTestId("stFileChip")).not.toBeInTheDocument()
+    // Only the initial empty value from mounting was ever committed.
+    expect(props.widgetMgr.setFileUploaderStateValue).toHaveBeenCalledTimes(1)
   })
 
   it("can delete file with ErrorStatus", async () => {

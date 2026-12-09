@@ -37,6 +37,7 @@ import { MetricsManager } from "@streamlit/app/src/MetricsManager"
 import {
   ConnectionManager,
   ConnectionState,
+  DefaultStreamlitEndpoints,
   type ErrorDetails,
   mockEndpoints,
   type ReceivedMessageSize,
@@ -74,13 +75,16 @@ import { mockWindowLocation } from "@streamlit/lib/testing"
 import {
   type AuthRedirect,
   type AutoRerun,
+  type BackendOperationResponse,
   Config,
   CustomThemeConfig,
   type Delta,
   type Element,
   Exception,
+  type FileURLsResponse,
   ForwardMsg,
   ForwardMsgMetadata,
+  GitInfo,
   type Logo,
   Navigation,
   type NewSession,
@@ -380,6 +384,8 @@ const NAVIGATION_JSON: Navigation.$Properties = {
   sections: [],
 }
 
+vi.mock("iframe-resizer/js/iframeResizer.contentWindow", () => ({}))
+
 // Prevent "moment-timezone requires moment" exception when mocking "moment".
 vi.mock("moment-timezone", () => ({ default: vi.fn() }))
 vi.mock("moment", () => ({
@@ -447,6 +453,9 @@ type ForwardMsgType =
   | ForwardMsg.ScriptFinishedStatus
   | AuthRedirect.$Properties
   | AutoRerun.$Properties
+  | BackendOperationResponse.$Properties
+  | FileURLsResponse.$Properties
+  | GitInfo.$Properties
   | Logo.$Properties
   | Navigation.$Properties
   | NewSession.$Properties
@@ -1757,6 +1766,103 @@ describe("App", () => {
       // Deploy button should not appear even in DEVELOPER mode when not on localhost
       expect(screen.queryByTestId("stAppDeployButton")).not.toBeInTheDocument()
     })
+
+    describe("deploy flow", () => {
+      const sendDeveloperSession = (): void => {
+        sendNewSession({
+          ...NEW_SESSION_JSON,
+          config: {
+            ...NEW_SESSION_JSON.config,
+            toolbarMode: Config.ToolbarMode.DEVELOPER,
+          },
+        })
+      }
+
+      it("requests git info and opens the deploy dialog when clicked", async () => {
+        const user = userEvent.setup()
+        renderApp(getProps())
+        sendDeveloperSession()
+        const connectionManager = getMockConnectionManager(true)
+        const metricsMgr = getStoredValue<MetricsManager>(MetricsManager)
+
+        expect(
+          screen.queryByText("Streamlit Community Cloud")
+        ).not.toBeInTheDocument()
+
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mockClear()
+        await user.click(screen.getByRole("button", { name: "Deploy" }))
+
+        expect(metricsMgr.enqueue).toHaveBeenCalledWith("menuClick", {
+          label: "deployButtonInApp",
+        })
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual({ loadGitInfo: true })
+        expect(screen.getByText("Streamlit Community Cloud")).toBeVisible()
+      })
+
+      it("shows a deploy error for a detached HEAD and re-requests git info on Try again", async () => {
+        const user = userEvent.setup()
+        renderApp(getProps())
+        sendDeveloperSession()
+        const connectionManager = getMockConnectionManager(true)
+
+        sendForwardMessage("gitInfoChanged", {
+          repository: "streamlit/app",
+          branch: "main",
+          module: "streamlit_app.py",
+          untrackedFiles: [],
+          uncommittedFiles: [],
+          state: GitInfo.GitStates.HEAD_DETACHED,
+        })
+
+        await user.click(screen.getByRole("button", { name: "Deploy" }))
+        await user.click(screen.getByRole("button", { name: "Deploy now" }))
+
+        expect(screen.getByText("Unable to deploy")).toBeVisible()
+        expect(
+          screen.getByText("This Git tree is in a detached HEAD state.")
+        ).toBeVisible()
+        // The error dialog replaces the deploy dialog.
+        expect(
+          screen.queryByText("Streamlit Community Cloud")
+        ).not.toBeInTheDocument()
+
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mockClear()
+        await user.click(screen.getByRole("button", { name: "Try again" }))
+
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual({ loadGitInfo: true })
+      })
+
+      it("does not request git info when disconnected", async () => {
+        const user = userEvent.setup()
+        const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+        try {
+          renderApp(getProps())
+          sendDeveloperSession()
+          const connectionManager = getMockConnectionManager(false)
+
+          await user.click(screen.getByRole("button", { name: "Deploy" }))
+
+          expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+          expect(logErrorSpy).toHaveBeenCalledWith(
+            "Cannot load git information when disconnected from server."
+          )
+          // The dialog still opens so the user can read the deploy options.
+          expect(screen.getByText("Streamlit Community Cloud")).toBeVisible()
+        } finally {
+          logErrorSpy.mockRestore()
+        }
+      })
+    })
   })
 
   describe("App.onHistoryChange", () => {
@@ -2139,6 +2245,49 @@ describe("App", () => {
       })
 
       expect(document.title).toBe("Jabberwocky")
+    })
+
+    it("sends the page favicon to the host when 'PageConfig.favicon' is set", () => {
+      renderApp(getProps())
+      const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
+        HostCommunicationManager
+      )
+
+      sendForwardMessage("pageConfigChanged", {
+        favicon: ":material/home:",
+      })
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "SET_PAGE_FAVICON",
+        favicon: expect.stringContaining("home"),
+      })
+    })
+
+    it("shows the About dialog from the menu and hides About once cleared", async () => {
+      const user = userEvent.setup()
+      renderApp(getProps())
+      sendNewSession(NEW_SESSION_JSON)
+
+      sendForwardMessage("pageConfigChanged", {
+        menuItems: { aboutSectionMd: "Custom about text" },
+      })
+
+      await openMenu()
+      await user.click(screen.getByRole("menuitem", { name: "About" }))
+
+      expect(screen.getByText("Custom about text")).toBeVisible()
+
+      await user.click(screen.getByRole("button", { name: /close/i }))
+      expect(screen.queryByText("Custom about text")).not.toBeInTheDocument()
+
+      sendForwardMessage("pageConfigChanged", {
+        menuItems: { clearAboutMd: true },
+      })
+
+      await openMenu()
+      expect(
+        screen.queryByRole("menuitem", { name: "About" })
+      ).not.toBeInTheDocument()
     })
   })
 
@@ -2710,6 +2859,47 @@ describe("App", () => {
         connectionManager.sendMessage.mock.calls[0][0].rerunScript
           .pageScriptHash
       ).toBe("some_other_page_hash")
+    })
+
+    it("reports a dark color scheme when the active theme has a dark background", () => {
+      const props = getProps()
+      renderApp({
+        ...props,
+        theme: { ...props.theme, activeTheme: darkTheme },
+      })
+
+      const widgetStateManager =
+        getStoredValue<WidgetStateManager>(WidgetStateManager)
+      const connectionManager = getMockConnectionManager()
+
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
+
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].rerunScript.contextInfo
+          .colorScheme
+      ).toBe("dark")
+    })
+
+    it("does not send a rerun when the websocket has no base URI", () => {
+      const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+      try {
+        renderApp(getProps())
+
+        const widgetStateManager =
+          getStoredValue<WidgetStateManager>(WidgetStateManager)
+        const connectionManager = getMockConnectionManager()
+        connectionManager.getBaseUriParts = vi.fn().mockReturnValue(undefined)
+
+        widgetStateManager.sendUpdateWidgetsMessage(undefined)
+
+        expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+        expect(logErrorSpy).toHaveBeenCalledWith(
+          "Cannot send rerun backMessage when disconnected from server."
+        )
+      } finally {
+        logErrorSpy.mockRestore()
+      }
     })
 
     it("sends cached messages if connection manager has cached messages", () => {
@@ -4703,6 +4893,124 @@ describe("App", () => {
     })
   })
 
+  describe("iframe resizer", () => {
+    let prevWindowParent: Window
+
+    beforeEach(() => {
+      prevWindowParent = window.parent
+    })
+
+    afterEach(() => {
+      window.parent = prevWindowParent
+      Reflect.deleteProperty(window, "iFrameResizer")
+    })
+
+    it("reports the bottom of the lowest tagged element as the content height", () => {
+      // Make `isInChildFrame` return true for the mount.
+      // @ts-expect-error - parent is typed as Window, not a partial
+      window.parent = { postMessage: vi.fn() }
+      renderApp(getProps())
+
+      const bottoms = [120.2, 250.4]
+      const taggedEls = bottoms.map(bottom => {
+        const el = document.createElement("div")
+        el.setAttribute("data-iframe-height", "")
+        el.getBoundingClientRect = () => ({ bottom }) as DOMRect
+        document.body.appendChild(el)
+        return el
+      })
+
+      try {
+        expect(window.iFrameResizer.heightCalculationMethod()).toBe(251)
+      } finally {
+        taggedEls.forEach(el => el.remove())
+      }
+    })
+
+    it("does not install the resizer when the app is not in a child frame", () => {
+      renderApp(getProps())
+
+      expect(window.iFrameResizer).toBeUndefined()
+    })
+  })
+
+  describe("window.streamlitDebug", () => {
+    it.each([
+      ["shutdownRuntime", { debugShutdownRuntime: true }],
+      ["disconnectWebsocket", { debugDisconnectWebsocket: true }],
+    ] as const)(
+      "%s sends the matching debug BackMsg when connected",
+      (method, expectedMsg) => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(true)
+
+        window.streamlitDebug[method]()
+
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual(expectedMsg)
+      }
+    )
+
+    it.each(["shutdownRuntime", "disconnectWebsocket"] as const)(
+      "%s does nothing when disconnected",
+      method => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(false)
+
+        window.streamlitDebug[method]()
+
+        expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+      }
+    )
+
+    describe("clearForwardMsgCache", () => {
+      let prevWindowLocation: Location
+
+      beforeEach(() => {
+        prevWindowLocation = window.location
+      })
+
+      afterEach(() => {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      })
+
+      const attachMessageCache = (): Map<string, unknown> => {
+        const messages = new Map<string, unknown>([["hash1", {}]])
+        const connectionManager = getMockConnectionManager(true)
+        Object.assign(connectionManager, {
+          websocketConnection: { cache: { messages } },
+        })
+        return messages
+      }
+
+      it("clears the websocket message cache on localhost", () => {
+        renderApp(getProps())
+        const messages = attachMessageCache()
+
+        window.streamlitDebug.clearForwardMsgCache()
+
+        expect(messages.size).toBe(0)
+      })
+
+      it("leaves the message cache untouched when not on localhost", () => {
+        renderApp(getProps())
+        const messages = attachMessageCache()
+        mockWindowLocation("myapp.streamlit.app")
+
+        window.streamlitDebug.clearForwardMsgCache()
+
+        expect(messages.size).toBe(1)
+      })
+    })
+  })
+
   describe("Logo handling", () => {
     it("adds logo on receipt of logo ForwardMsg", () => {
       renderApp(getProps())
@@ -5549,6 +5857,39 @@ describe("App", () => {
           "Connection lost. Please wait for the app to reconnect, then try again.",
       })
     })
+
+    it("resolves fetched file URLs from the fileUrlsResponse ForwardMsg", async () => {
+      renderApp(getProps())
+      const sessionInfo = getStoredValue<SessionInfo>(SessionInfo)
+      sessionInfo.setCurrent(mockSessionInfoProps())
+      const connectionManager = getMockConnectionManager(true)
+      const fileUploadClient =
+        getStoredValue<FileUploadClient>(FileUploadClient)
+
+      const fileUrlsPromise = fileUploadClient.fetchFileURLs([
+        new File([""], "file1.txt"),
+      ])
+
+      const requestId =
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].fileUrlsRequest
+          .requestId
+      const fileUrls = [
+        {
+          fileId: "file1",
+          uploadUrl: "/upload/file1",
+          deleteUrl: "/delete/file1",
+        },
+      ]
+      sendForwardMessage("fileUrlsResponse", {
+        responseId: requestId,
+        fileUrls,
+      })
+
+      await expect(fileUrlsPromise).resolves.toEqual([
+        expect.objectContaining(fileUrls[0]),
+      ])
+    })
   })
 
   describe("Test Main Menu shortcut functionality", () => {
@@ -5621,6 +5962,44 @@ describe("App", () => {
       await user.keyboard("{Escape}")
 
       expect(props.screenCast.stopRecording).toHaveBeenCalled()
+    })
+
+    it("sends setRunOnSave to the server when Auto rerun is toggled", async () => {
+      const user = userEvent.setup()
+      renderApp(getProps())
+      sendNewSession({
+        ...NEW_SESSION_JSON,
+        config: {
+          ...NEW_SESSION_JSON.config,
+          allowRunOnSave: true,
+          toolbarMode: Config.ToolbarMode.DEVELOPER,
+        },
+      })
+      const connectionManager = getMockConnectionManager(true)
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      // @ts-expect-error - sendMessage is not typed as a vitest mock
+      connectionManager.sendMessage.mockClear()
+
+      await openMenu()
+      const toggle = screen.getByRole("menuitemcheckbox", {
+        name: /Auto rerun/,
+      })
+      expect(toggle).toHaveAttribute("aria-checked", "false")
+
+      await user.click(toggle)
+
+      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].toJSON()
+      ).toStrictEqual({ setRunOnSave: true })
+      expect(
+        screen.getByRole("menuitemcheckbox", { name: /Auto rerun/ })
+      ).toHaveAttribute("aria-checked", "true")
     })
   })
 
@@ -6033,9 +6412,10 @@ describe("App", () => {
 
   describe("handles HostCommunication messaging", () => {
     function prepareHostCommunicationManager(
-      options = {}
+      options = {},
+      props = getProps()
     ): HostCommunicationManager {
-      renderApp(getProps())
+      renderApp(props)
 
       const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
         HostCommunicationManager
@@ -6267,6 +6647,216 @@ describe("App", () => {
       } finally {
         printSpy.mockRestore()
       }
+    })
+
+    it("waits for the script to finish running before printing on PRINT_APP", () => {
+      vi.useFakeTimers()
+      const printSpy = vi.spyOn(window, "print").mockImplementation(() => {})
+      try {
+        prepareHostCommunicationManager()
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: true,
+        })
+
+        fireWindowPostMessage({ type: "PRINT_APP" })
+        act(() => {
+          vi.advanceTimersByTime(500)
+        })
+        expect(printSpy).not.toHaveBeenCalled()
+
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+        act(() => {
+          vi.advanceTimersByTime(500)
+        })
+        expect(printSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        printSpy.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      ["Light", lightTheme.name],
+      ["Dark", darkTheme.name],
+    ] as const)(
+      "switches to the %s preset theme on SET_CUSTOM_THEME_CONFIG",
+      (themeName, expectedName) => {
+        const props = getProps()
+        prepareHostCommunicationManager({}, props)
+
+        fireWindowPostMessage({ type: "SET_CUSTOM_THEME_CONFIG", themeName })
+
+        expect(props.theme.setTheme).toHaveBeenCalledWith(
+          expect.objectContaining({ name: expectedName })
+        )
+        expect(props.theme.setImportedTheme).not.toHaveBeenCalled()
+      }
+    )
+
+    it("imports the host theme on SET_CUSTOM_THEME_CONFIG with themeInfo", () => {
+      const props = getProps()
+      prepareHostCommunicationManager({}, props)
+      const themeInfo = { primaryColor: "#ff00ff" }
+
+      fireWindowPostMessage({ type: "SET_CUSTOM_THEME_CONFIG", themeInfo })
+
+      expect(props.theme.setImportedTheme).toHaveBeenCalledWith(themeInfo)
+      expect(props.theme.setTheme).not.toHaveBeenCalled()
+    })
+
+    it("passes the host file upload config to the endpoints", () => {
+      prepareHostCommunicationManager()
+      const endpoints = getStoredValue<ReturnType<typeof mockEndpoints>>(
+        DefaultStreamlitEndpoints
+      )
+      endpoints.setFileUploadClientConfig = vi.fn()
+      const fileUploadConfig = {
+        prefix: "https://uploads.streamlit.test/",
+        headers: { "X-Upload-Token": "token" },
+      }
+
+      fireWindowPostMessage({
+        type: "SET_FILE_UPLOAD_CLIENT_CONFIG",
+        ...fileUploadConfig,
+      })
+
+      expect(endpoints.setFileUploadClientConfig).toHaveBeenCalledWith(
+        fileUploadConfig
+      )
+    })
+
+    it("uses the host page link base URL when building sidebar nav links", () => {
+      prepareHostCommunicationManager()
+      const endpoints = getStoredValue<ReturnType<typeof mockEndpoints>>(
+        DefaultStreamlitEndpoints
+      )
+      sendNewSession({ ...NEW_SESSION_JSON, appPages: [] })
+      sendForwardMessage("navigation", {
+        ...NAVIGATION_JSON,
+        appPages: [
+          ...(NAVIGATION_JSON.appPages ?? []),
+          { pageScriptHash: "hash2", pageName: "page2", urlPathname: "page2" },
+        ],
+      })
+      vi.mocked(endpoints.buildAppPageURL).mockClear()
+
+      fireWindowPostMessage({
+        type: "SET_PAGE_LINK_BASE_URL",
+        pageLinkBaseUrl: "https://share.streamlit.test/app",
+      })
+
+      expect(endpoints.buildAppPageURL).toHaveBeenCalledWith(
+        "https://share.streamlit.test/app",
+        expect.objectContaining({ pageName: "page2" })
+      )
+    })
+
+    it("shows developer menu items once the host reports the user is an owner", async () => {
+      const prevWindowLocation = window.location
+      try {
+        mockWindowLocation("remoteHost")
+        prepareHostCommunicationManager()
+        sendNewSession(NEW_SESSION_JSON)
+
+        await openMenu()
+        expect(getMenuLabels()).not.toContain("Rerun")
+
+        fireWindowPostMessage({ type: "SET_IS_OWNER", isOwner: true })
+
+        expect(getMenuLabels()).toContain("Rerun")
+      } finally {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      }
+    })
+
+    it.each([
+      ["RERUN_SCRIPT", "Cannot rerun script when disconnected from server."],
+      ["STOP_SCRIPT", "Cannot stop app when disconnected from server."],
+      ["CLEAR_CACHE", "Cannot clear cache: disconnected from server"],
+      [
+        "SEND_APP_HEARTBEAT",
+        "Cannot send app heartbeat: disconnected from server",
+      ],
+    ] as const)(
+      "does not send a BackMsg for %s while disconnected",
+      (type, expectedError) => {
+        const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+        try {
+          prepareHostCommunicationManager()
+          const connectionManager = getMockConnectionManager(false)
+
+          fireWindowPostMessage({ type })
+
+          expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+          expect(logErrorSpy).toHaveBeenCalledWith(expectedError)
+        } finally {
+          logErrorSpy.mockRestore()
+        }
+      }
+    )
+
+    it("ignores STOP_SCRIPT when the script is not running", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+      const connectionManager = getMockConnectionManager(true)
+
+      fireWindowPostMessage({ type: "STOP_SCRIPT" })
+
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+      expect(hostCommunicationMgr.sendMessageToHost).not.toHaveBeenCalledWith({
+        type: "SCRIPT_RUN_STATE_CHANGED",
+        scriptRunState: ScriptRunState.STOP_REQUESTED,
+      })
+    })
+
+    it("forwards websocket client errors to the host", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+
+      getMockConnectionManagerProp("sendClientError")(
+        403,
+        "Forbidden",
+        "https://devel.streamlit.test/_stcore/health"
+      )
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "CLIENT_ERROR",
+        component: "Websocket Connection",
+        error: 403,
+        message: "Forbidden",
+        source: "https://devel.streamlit.test/_stcore/health",
+      })
+    })
+
+    it("forwards endpoint client errors to the host", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+      const endpointsProps = vi
+        .mocked(DefaultStreamlitEndpoints)
+        .mock.calls.at(-1)?.[0]
+
+      expect(endpointsProps).toBeDefined()
+      endpointsProps?.sendClientError(
+        "Custom Component",
+        404,
+        "Not Found",
+        "https://devel.streamlit.test/component/index.html",
+        "my_component"
+      )
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "CLIENT_ERROR",
+        component: "Custom Component",
+        error: 404,
+        message: "Not Found",
+        source: "https://devel.streamlit.test/component/index.html",
+        customComponentName: "my_component",
+      })
     })
 
     it("fires appHeartbeat BackMsg when SEND_APP_HEARTBEAT window message has been received", () => {
@@ -7715,6 +8305,47 @@ describe("App.hasReceivedNewSession flag behavior", () => {
         // Now test that other dialog types are not affected
         // This validates that only CONNECTION_ERROR dialogs are auto-closed
       })
+
+      it("rescinds the error dialog without a rerun when reconnecting to an idle session", () => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(false)
+        const widgetStateManager =
+          getStoredValue<WidgetStateManager>(WidgetStateManager)
+
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendNewSession(NEW_SESSION_JSON)
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+
+        // Disconnecting moves the current session info to `last`.
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.PINGING_SERVER
+          )
+        })
+        triggerConnectionError(connectionManager, {
+          message: "Connection lost",
+        })
+        expect(screen.getByText("Connection error")).toBeVisible()
+
+        vi.mocked(widgetStateManager.sendUpdateWidgetsMessage).mockClear()
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+
+        expect(screen.queryByText("Connection error")).not.toBeInTheDocument()
+        expect(
+          widgetStateManager.sendUpdateWidgetsMessage
+        ).not.toHaveBeenCalled()
+      })
     })
 
     describe("reconnection behavior", () => {
@@ -9005,6 +9636,41 @@ describe("Skills install nudge", () => {
     // Both stores are written: the browser flag AND the server-side marker.
     expect(window.localStorage.getItem("stSkillsNudgeDismissed")).toBe("true")
     expect(dismissSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends Don't show again to the server and logs when it rejects the dismissal", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const logWarnSpy = vi.spyOn(LOG, "warn").mockImplementation(() => {})
+    renderApp(getProps())
+    const connectionManager = getMockConnectionManager(true)
+    sendRecommendingNewSession()
+
+    await user.click(screen.getByRole("button", { name: "Don't show again" }))
+
+    const backMsg = (connectionManager.sendMessage as Mock).mock.calls
+      .map(([msg]) => msg)
+      .find(msg => msg.type === "backendOperationRequest")
+    expect(backMsg.backendOperationRequest).toEqual(
+      expect.objectContaining({
+        sessionId: "sessionId",
+        dismissSkillsNudge: expect.anything(),
+      })
+    )
+    expect(logWarnSpy).not.toHaveBeenCalledWith(
+      "Failed to persist skills nudge dismissal",
+      expect.anything()
+    )
+
+    sendForwardMessage("backendOperationResponse", {
+      requestId: backMsg.backendOperationRequest.requestId,
+      errorMsg: "Read-only file system",
+    })
+    await flushInstall()
+
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      "Failed to persist skills nudge dismissal",
+      expect.objectContaining({ message: "Read-only file system" })
+    )
   })
 
   it("stays visible while an app toast comes and goes (coexistence)", () => {
