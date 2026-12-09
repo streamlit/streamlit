@@ -272,6 +272,8 @@ both modes. Pair it with a surface, or put colors in the `light` and `dark` sect
   shown, like any empty container.
 - **Portals.** Select menus, tooltips, and popover bodies opened inside the container keep its
   theme.
+- **Scrollbars.** Hover scrollbars keep the page's colors, so a dark scope on a light page can show
+  a low-contrast scrollbar thumb.
 - **Native controls.** A container that paints a surface also sets the browser's `color-scheme`
   for that region, so scrollbars and native form controls match its mode.
 - **Dialogs and toasts.** They are not scoped (see the table below). To theme dialog content,

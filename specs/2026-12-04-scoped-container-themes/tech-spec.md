@@ -47,6 +47,9 @@ descendants.
   document head, so neither can be scoped.
 - `st.toast` copies content into a global queue rendered outside the originating block.
 - `@st.dialog` writes to a root-level dialog block, so a scoped theme does not reach it.
+- Some components style a shared DOM node from the theme of the last component to mount, such
+  as the Vega-Lite tooltip (see
+  [Frontend: page-wide styles that read the theme](#frontend-page-wide-styles-that-read-the-theme)).
 - A scoped `backgroundColor` does not paint a surface by itself. The themed container must
   use its effective `bgColor` and `bodyText` on its flex block.
 
@@ -89,7 +92,7 @@ of the layer above, which is light when its resolved `bgColor` is light. This is
 `App.getThemeColorScheme()` and `createSidebarTheme` already use.
 
 An explicit `base` also changes where unspecified tokens come from: it starts from the page's
-theme for that mode (the matching entry in the available themes, falling back to the preset),
+theme for that mode (a matching configured or host-pushed theme, falling back to the preset),
 not from the enclosing scope. The implementation must not inherit unspecified tokens from the
 parent scope on this path.
 
@@ -206,20 +209,28 @@ Also needed for the public-API checklist:
 Add `ScopedThemeProvider` to `frontend/lib`. It wraps Emotion's `ThemeProvider`. Its inputs are
 the nearest Emotion theme from `useEmotionTheme` (the page theme at the top, the sidebar's
 theme inside the sidebar, and the enclosing scope's theme inside a nested scope) and the
-`availableThemes`, which the explicit-`base` path and the light and dark flip need. No
-resolution context is needed.
+themes available to the page, which the explicit-`base` path and the light and dark flip need.
+Those are `availableThemes` plus the active theme when it is a host-pushed one, which is not
+in `availableThemes`. No resolution context is needed.
 
 ```tsx
 function ScopedThemeProvider({ override, children }): ReactElement {
   const parent = useEmotionTheme()
-  const { availableThemes } = useContext(ThemeContext)
+  const { availableThemes, activeTheme } = useContext(ThemeContext)
+  const pageThemes = useMemo(
+    () =>
+      isPresetTheme(activeTheme)
+        ? availableThemes
+        : [...availableThemes.filter(t => t.name !== activeTheme.name), activeTheme],
+    [availableThemes, activeTheme]
+  )
 
   const emotion = useMemo(
     () =>
       isEmptyThemeOverride(override)
         ? parent
-        : patchThemeFromOverride(override, parent, availableThemes),
-    [overrideKey(override), parent, availableThemes]
+        : patchThemeFromOverride(override, parent, pageThemes),
+    [overrideKey(override), parent, pageThemes]
   )
 
   return <ThemeProvider theme={emotion}>{children}</ThemeProvider>
@@ -343,13 +354,41 @@ before parent inheritance:
   container paints, as the sidebar, app root, and Vega-Lite do, so scrollbars and native
   controls match.
 
-A primary-only scope paints nothing, so the surrounding surface shows through. Padding and border follow the
-existing `border` behavior. Elements added later through `container.button(...)` remain
+A primary-only scope paints nothing, so the surrounding surface shows through. Padding and
+border follow the existing `border` behavior. Elements added later through `container.button(...)` remain
 descendants of the same block.
 
 Portaled surfaces sit outside the container's DOM, so they do not inherit its painted `color`.
 Each one that paints a background must also set `color: theme.colors.bodyText`. The popover
 body needed it. The implementation audits the tooltip and date picker too. The select menu was checked.
+
+### Frontend: page-wide styles that read the theme
+
+Some components style a single shared DOM node or the whole document from the theme of
+whichever component mounted last. Inside a scope that is the wrong theme.
+
+- **Vega-Lite tooltips.** `ArrowVegaLiteChart`, the `Metric` sparkline, and the dataframe
+  statistics chart each mount `<Global styles={StyledVegaLiteChartTooltips}>`, which styles the
+  one `#vg-tooltip-element` on the page (background, text, border, font, radius, shadow).
+  The rule from the chart that mounted last wins. In the spike, a page chart's hover tooltip
+  took the scope's background (`rgba(27, 15, 46, 0.95)` instead of `rgba(23, 22, 20, 0.95)`).
+  The fix keeps the element and id, which E2E tests rely on, and applies the rule
+  of the chart the pointer is in: split the rule so layout and visibility stay always mounted,
+  and mount the theme-dependent properties while the pointer is inside the chart
+  (`onPointerEnter` and `onPointerLeave`, which also fire for touch). The spike gated the whole
+  rule on `ArrowVegaLiteChart` and checked in a real browser that hovering a cream scope chart
+  gave a cream tooltip with dark text (`rgba(255, 247, 230, 0.95)`, `rgb(59, 47, 30)`), and
+  hovering the page chart afterwards gave the page's dark tooltip. The `Metric` sparkline and the
+  statistics chart (inside a popover portal, where React events still bubble) take the same
+  change and were not run. See [Open technical decisions](#open-technical-decisions).
+- **Scrollbars.** `globalStyles` colors the hovered scrollbar from the page's `fadedText40`,
+  with `*:hover`. In a dark scope on a light page the thumb is dark on dark, and a light scope
+  on a dark page gets the reverse. This was read from the code, not run. A scope paints
+  `color-scheme`, which fixes native controls but not this rule. Accept it for v1, because it is
+  cosmetic and shows only on hover over scrollable content, and list it in the docs as a
+  limitation. A scoped override is possible later with a `scrollbar-color` on painted surfaces.
+- **Other `Global` styles.** The only other `<Global>` styles are the root styles in
+  `RootStyleProvider` (the page's) and font faces (not scopable, see Known boundaries).
 
 ### Updates, reruns, and cost
 
@@ -364,6 +403,11 @@ body needed it. The implementation audits the tooltip and date picker too. The s
   the scoped subtree.
 - Apps that do not use `theme` pay for the pass-through providers on the wrapped blocks. The
   spike measures that cost.
+- Each themed container pays one patch when it mounts, about 80 to 110 µs (see spike item 13).
+  A page with a thousand themed containers spends about 0.1 s on the first render, and pays
+  nothing on reruns while the override and parent theme are unchanged. Identical siblings could
+  share one patched theme through a cache keyed on the parent theme and the override. That
+  adds state and invalidation, so v1 does not do it unless the production build measures worse.
 
 ### Compatibility and security
 
@@ -394,6 +438,8 @@ Measured outcomes:
 | 9 | `@st.dialog` content and `st.toast` do not inherit the scope. | **Holds.** A `@st.dialog` opened from a themed container renders its primary button in the page primary (`rgb(207, 66, 80)`), not the scope's. A toast renders with the page background (`rgb(23, 22, 20)`). |
 | 10 | Patching the parent's Emotion theme instead of rebuilding it with `createTheme` (see [Patch or rebuild](#patch-or-rebuild)). | **Holds, with fewer special cases and 5 to 90 times less work.** See below. |
 | 11 | Browser behavior of the flip, explicit `base`, the sidebar, modern color formats, components, and a live mode switch. | **Holds.** See [Browser verification](#browser-verification). |
+| 12 | Vega-Lite tooltips use the theme of the chart under the pointer. | **Fails without a change; holds with hover-gated styles.** With one page chart and one scoped chart, hovering the page chart showed a tooltip with the scope's background, because both mount a global rule for the one `#vg-tooltip-element` and the later one wins. Gating the theme rule on the pointer being inside the chart gave each chart its own colors in both hover orders. See [Frontend: page-wide styles that read the theme](#frontend-page-wide-styles-that-read-the-theme). |
+| 13 | Cost of patching many themed containers. | **About 80 to 110 µs per container.** Node, one process, median of 7: 200 identical scopes took 15 to 22 ms and 1000 took 76 to 106 ms (primary-only, surface colors, a flip, and an explicit `base`). Production build not measured. |
 
 ### Derived colors and costs
 
@@ -552,6 +598,8 @@ Emotion theme removes that failure mode, since the sidebar's own theme is the pa
 
 - Host-pushed themes delivered through `postMessage`, and the Streamlit theme menu, in a
   browser (see [Browser verification](#browser-verification)).
+- The tooltip change on the `Metric` sparkline and the dataframe statistics chart, and the
+  scrollbar color in a scope.
 - `color-scheme` on painted surfaces.
 - E2E and visual snapshot tests, and a production-build timing.
 - Public API surface beyond the signature: AppTest, typing tests, agent coverage table, and
@@ -575,6 +623,9 @@ The spike is a scratch branch and is not meant to be merged.
 - AppTest: themed containers construct, `Block.theme` exposes the override, and existing
   traversal still works.
 - Typing tests for the signature and `streamlit.typing` exports.
+- Every `CustomThemeConfig` field is either a `ThemeVariantConfig` key or in an explicit
+  unsupported set, so a new `config.toml` theme option forces a decision about scopes instead
+  of being silently left out (the frontend's list of ignored wire fields uses the same set).
 - The agent description coverage test, with `theme` in the omitted table.
 
 ### Frontend unit tests
@@ -595,6 +646,8 @@ The spike is a scratch branch and is not meant to be merged.
   sidebar container keeps sidebar colors. An explicit `base` there uses the sidebar theme for
   that mode only when it has that appearance, and otherwise the main theme.
 - Portaled content, charts, DataFrame, and components receive the scoped theme.
+- The Vega-Lite tooltip rule of the chart the pointer is in is mounted, for `ArrowVegaLiteChart`,
+  `Metric`, and the statistics chart, and the layout rule stays mounted without it.
 - Transitioning a block between no override and an override does not remount descendants.
 - A host-pushed (active, non-preset) theme is used for explicit `base` and flips, with presets
   as the fallback when the configured themes are absent.
@@ -611,6 +664,7 @@ The spike is a scratch branch and is not meant to be merged.
 - A mode-aware scope switches variants when the Streamlit theme changes, with no rerun, and an
   explicit `base` does not.
 - A themed popover body and select menu, and a chart palette.
+- Hovering a page chart and a scoped chart in turn shows each one's tooltip colors.
 - A nested explicit-`base` scope.
 - A keyed widget keeps its state across a theme change.
 - A themed container inside a dialog and one inside the sidebar.
@@ -672,3 +726,5 @@ Each row has a recommendation, and the sections above assume it.
 |---|---|---|---|
 | 1 | **Stable provider tree.** Where does the always-present provider apply, so adding or removing `theme` on a rerun never remounts the container's contents? | **B.** The backend always emits an empty `theme` message for `st.container`, and the frontend wraps only blocks whose `theme` field is present. The tree shape depends only on the command, and other flex blocks pay nothing, in line with the element-self-containment guidance. It costs two bytes per container message. Spike items 3 and 4: wrapping only when a theme is present, with no always-emit rule, remounts descendants, so that is not an option. A and B both keep the tree stable, and a pass-through wrapper costs about 6 µs, so cost does not separate them. | **A.** Wrap every `FlexBoxContainer`. One rule and no always-emit, but every flex container (columns, cards, grids, placeholders) pays for two providers and a memo. |
 | 2 | **AppTest.** Does the container node expose the override? | Yes, as a `theme` attribute on the generic container `Block` (only `Grid` and `Card` expose `border` today), so tests can assert on a container's theme. | Build themed containers without exposing the value. |
+| 3 | **Vega-Lite tooltip theme.** How does a chart's tooltip get its own colors when the tooltip is one shared element? | Mount the theme-dependent rule only while the pointer is inside the chart, with layout and visibility always mounted. It keeps `#vg-tooltip-element`, which E2E tests use, adds no dependency, and was verified for two charts in both hover orders. | One tooltip element per theme (vega-tooltip `id` option): changes the id the page uses today. Set inline styles when the tooltip shows through a custom handler: needs `vega-tooltip` as a direct dependency. |
+| 4 | **Sharing patched themes between identical scopes.** | No cache in v1: about 0.1 ms per container on mount, nothing on reruns (spike item 13). | A cache keyed on the parent theme and the override, if the production build shows a cost. |
