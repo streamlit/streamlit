@@ -49,6 +49,9 @@ export interface McpViewHost {
    */
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>
 
+  /** Tell the host how tall the view's content is, in pixels. */
+  notifySizeChanged(height: number): void
+
   /** Stop listening to the host. */
   close(): void
 }
@@ -196,6 +199,9 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
         )
       }
       return body
+    },
+    notifySizeChanged(height) {
+      post({ method: "ui/notifications/size-changed", params: { height } })
     },
     close() {
       closed = true

@@ -29,6 +29,13 @@ export const BUSY_RETRY_DELAY_MS = 300
 const MIN_RETRY_DELAY_MS = 1000
 const MAX_RETRY_DELAY_MS = 10_000
 
+/**
+ * The base URI the app sees in a view. The app needs one to build the paths it
+ * sends, but a view has no server address: the host is the only way out. The
+ * reserved `.invalid` domain makes a request that strays there fail at once.
+ */
+const VIEW_BASE_URI = new URL("http://streamlit-view.invalid/")
+
 interface PollResult {
   state: "live" | "replaced" | "lost"
   cursor: string | null
@@ -108,6 +115,10 @@ export class McpBridgeConnection {
       this.queue.push(msg)
     }
     void this.send()
+  }
+
+  public getBaseUriParts(): URL {
+    return VIEW_BASE_URI
   }
 
   public disconnect(): void {

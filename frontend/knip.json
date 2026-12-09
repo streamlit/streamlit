@@ -18,6 +18,9 @@
   "workspaces": {
     ".": {
       "entry": ["vitest.setup.ts", "vitest-jest-dom.d.ts"]
+    },
+    "app": {
+      "entry": ["vite.view.config.ts", "src/view/index.ts"]
     }
   }
 }

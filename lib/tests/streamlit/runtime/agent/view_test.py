@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,6 +29,9 @@ from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import view
 from streamlit.runtime.agent.errors import AgentRequestError
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _delta(label: str = "") -> ForwardMsg:
@@ -97,13 +100,25 @@ def test_tools_split_between_the_model_and_the_view() -> None:
         assert tools[name]["_meta"]["ui"] == {"visibility": ["app"]}
 
 
-def test_the_view_resource_is_listed_and_readable() -> None:
-    [listed] = view.list_resources()["resources"]
-    [content] = view.read_resource()["contents"]
+def test_the_view_resource_is_listed_and_serves_the_built_document(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "view.html").write_text("<html>the view</html>", encoding="utf-8")
+
+    with patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)):
+        [listed] = view.list_resources()["resources"]
+        [content] = view.read_resource()["contents"]
 
     assert listed["uri"] == content["uri"] == view.VIEW_RESOURCE_URI
     assert content["mimeType"] == view.VIEW_MIME_TYPE
-    assert "view_poll" in content["text"]
+    assert content["text"] == "<html>the view</html>"
+
+
+def test_a_build_without_the_view_serves_a_page_that_says_so(tmp_path: Path) -> None:
+    with patch.object(view.file_util, "get_static_dir", return_value=str(tmp_path)):
+        [content] = view.read_resource()["contents"]
+
+    assert "make frontend-fast" in content["text"]
 
 
 @pytest.mark.anyio

@@ -271,6 +271,13 @@ frontend:
 	# Move manifest.json to a location that can actually be served by the
 	# server's static asset handler.
 	mv lib/streamlit/static/.vite/manifest.json lib/streamlit/static
+	$(MAKE) frontend-view
+
+.PHONY: frontend-view
+# Build the view that an MCP Apps host shows, into the static files.
+frontend-view:
+	cd frontend/ ; yarn workspace @streamlit/app buildView
+	cp frontend/app/build-view/view.html lib/streamlit/static/view.html
 
 .PHONY: frontend-with-profiler
 # Build the frontend with the profiler enabled.
@@ -288,6 +295,7 @@ frontend-fast:
 	cd frontend/ ; yarn workspaces foreach --recursive --topological --parallel --from @streamlit/app --exclude @streamlit/lib run build
 	rsync -av --delete --delete-excluded --exclude=reports \
 		frontend/app/build/ lib/streamlit/static/
+	$(MAKE) frontend-view
 
 .PHONY: frontend-dev
 # Start the frontend development server.

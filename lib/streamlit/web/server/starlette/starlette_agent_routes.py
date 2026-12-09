@@ -649,7 +649,7 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             )
         return mcp.jsonrpc_result(message.id, view.list_resources())
 
-    def read_resource(message: mcp.Message) -> dict[str, Any]:
+    async def read_resource(message: mcp.Message) -> dict[str, Any]:
         """Answer `resources/read`: the MCP Apps view, when it is on."""
         params = message.params
         uri = params.get("uri") if isinstance(params, dict) else None
@@ -661,7 +661,9 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             return mcp.jsonrpc_error(
                 message.id, mcp.INVALID_PARAMS, "Unknown resource `uri`."
             )
-        return mcp.jsonrpc_result(message.id, view.read_resource())
+        return mcp.jsonrpc_result(
+            message.id, await asyncio.to_thread(view.read_resource)
+        )
 
     async def answer_schema(request: Request) -> Response:  # noqa: RUF029 - endpoints are async
         """Serve the OpenAPI document, whether or not the API is on.
@@ -816,7 +818,7 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
             if message.method == "resources/list":
                 return _jsonrpc_response(200, list_resources(message))
             if message.method == "resources/read":
-                return _jsonrpc_response(200, read_resource(message))
+                return _jsonrpc_response(200, await read_resource(message))
             return _jsonrpc_response(
                 200,
                 mcp.answer(
