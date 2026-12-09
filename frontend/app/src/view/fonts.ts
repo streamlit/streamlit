@@ -15,6 +15,10 @@
  */
 
 import {
+  bytesFromBase64,
+  registerFont,
+} from "@streamlit/app/src/view/fontFaces"
+import {
   VIEW_FONTS,
   type ViewFont,
 } from "@streamlit/app/src/view/vendorAssets"
@@ -22,15 +26,6 @@ import type { ViewAssetLoader } from "@streamlit/app/src/view/vendorLoader"
 
 // The elements whose font is the theme's body, heading and code font.
 const PROBES = ["body", "h1, h2, h3", "code"]
-
-function toBytes(base64: string): ArrayBuffer {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index)
-  }
-  return bytes.buffer
-}
 
 function pageUses(family: string): boolean {
   return PROBES.some(selector => {
@@ -46,13 +41,10 @@ async function loadFont(
   font: ViewFont
 ): Promise<void> {
   const asset = await loader.fetch(font.file)
-  const face = new FontFace(font.family, toBytes(asset.data), {
+  await registerFont(font.family, bytesFromBase64(asset.data), {
     style: font.style,
     weight: "100 900",
-    display: "swap",
   })
-  await face.load()
-  document.fonts.add(face)
 }
 
 /** Starts loading each waiting family the page uses; true once none waits. */

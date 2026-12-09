@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { adoptFontFaces } from "@streamlit/app/src/view/fontFaces"
 import {
   VENDOR_ASSETS,
   type VendorAsset,
@@ -67,7 +68,7 @@ function runScript(source: string): void {
 
 function addStyle(source: string): void {
   const style = document.createElement("style")
-  style.textContent = source
+  style.textContent = adoptFontFaces(source)
   document.head.append(style)
 }
 

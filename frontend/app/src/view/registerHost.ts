@@ -15,6 +15,7 @@
  */
 
 import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/view/blobImages"
+import { adoptFontFacesOfPage } from "@streamlit/app/src/view/fontFaces"
 import { loadFontsOnUse } from "@streamlit/app/src/view/fonts"
 import { reportSize } from "@streamlit/app/src/view/reportSize"
 import { ViewAssetLoader } from "@streamlit/app/src/view/vendorLoader"
@@ -36,6 +37,7 @@ overrideEmbedSearch("?embed=true")
 
 reportSize(host)
 loadBlobImagesAsDataUrls()
+adoptFontFacesOfPage()
 
 // What the document leaves out loads through the host when it is needed. The
 // build replaces the app's dynamic imports of such libraries with this call.
