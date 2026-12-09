@@ -3761,6 +3761,104 @@ def test_close_script_event_loop_cancels_pending_tasks() -> None:
     assert task.cancelled() or isinstance(task.exception(), asyncio.CancelledError)
 
 
+def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
+    """Closing an already closed loop is a no-op instead of failing to drain it."""
+    script_loop = asyncio.new_event_loop()
+    script_loop.close()
+
+    _close_script_event_loop(script_loop)
+
+    assert script_loop.is_closed()
+
+
+@pytest.mark.parametrize(
+    ("is_running_results", "close_error"),
+    [
+        pytest.param([False, True], None, id="started_after_drain"),
+        pytest.param(
+            [False, False, True],
+            RuntimeError("Cannot close a running event loop"),
+            id="started_during_close",
+        ),
+    ],
+)
+def test_close_script_event_loop_defers_when_loop_starts_running(
+    is_running_results: list[bool], close_error: RuntimeError | None
+) -> None:
+    """If another thread starts the loop during teardown, closure is deferred
+    with a warning instead of raising.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.side_effect = is_running_results
+    script_loop.close.side_effect = close_error
+
+    with (
+        patch("streamlit.runtime.app_session.asyncio.all_tasks", return_value=set()),
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(spec=asyncio.AbstractEventLoop),
+        ),
+        patch.object(app_session, "_LOGGER") as patched_logger,
+    ):
+        _close_script_event_loop(script_loop)
+
+    assert script_loop.close.call_count == (0 if close_error is None else 1)
+    patched_logger.warning.assert_called_once()
+    assert (
+        "Deferring script event loop closure"
+        in patched_logger.warning.call_args.args[0]
+    )
+
+
+def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
+    """A rerun_script BackMsg requests a rerun with the message's client state."""
+    session = _create_test_session()
+    msg = BackMsg()
+    msg.rerun_script.query_string = "foo=bar"
+    msg.rerun_script.page_script_hash = "page_hash"
+
+    with patch.object(session, "request_rerun") as request_rerun:
+        session.handle_backmsg(msg)
+
+    request_rerun.assert_called_once_with(msg.rerun_script)
+
+
+def test_enqueue_forward_msg_notifies_message_enqueued_callback() -> None:
+    """Enqueuing a message invokes the session's message_enqueued_callback."""
+    callback = MagicMock()
+    session = _create_test_session(message_enqueued_callback=callback)
+    msg = ForwardMsg()
+    msg.script_finished = ForwardMsg.FINISHED_SUCCESSFULLY
+
+    session._enqueue_forward_msg(msg)
+
+    callback.assert_called_once_with()
+    assert session._browser_queue._queue == [msg]
+
+
+def test_create_exception_message_survives_marshalling_failure() -> None:
+    """A failure while marshalling an exception is logged and an empty message
+    is returned instead of replacing the original failure.
+    """
+    session = _create_test_session()
+
+    with (
+        patch.object(
+            app_session.exception_utils,
+            "marshall",
+            side_effect=RuntimeError("marshall failed"),
+        ),
+        patch.object(app_session, "_LOGGER") as patched_logger,
+    ):
+        msg = session._create_exception_message(ValueError("original"))
+
+    patched_logger.exception.assert_called_once_with(
+        "Failed to marshall exception for the frontend"
+    )
+    assert not msg.HasField("delta")
+
+
 # ---- Tests for the settle signal ----
 
 

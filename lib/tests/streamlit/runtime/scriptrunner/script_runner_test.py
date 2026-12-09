@@ -76,7 +76,7 @@ from streamlit.runtime.state.session_state import SessionState
 from tests import testutil
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from streamlit.proto.Delta_pb2 import Delta
     from streamlit.proto.Element_pb2 import Element
@@ -2820,3 +2820,105 @@ def test_parallel_fragment_wait_errors_dont_replace_the_scripts_exception() -> N
         raise StopException
 
     assert ctx.shared.parallel_fragments.add_wait_time.call_count == 2
+
+
+@pytest.fixture
+def mock_runtime() -> Iterator[MagicMock]:
+    """Install a mocked Runtime singleton, which script runs read."""
+    runtime_instance = MagicMock(spec=Runtime)
+    runtime_instance.media_file_mgr = MediaFileManager(
+        MemoryMediaFileStorage("/mock/media")
+    )
+    Runtime._instance = runtime_instance
+    yield runtime_instance
+    Runtime._instance = None
+
+
+def test_get_script_run_ctx_raises_without_a_context_on_the_script_thread() -> None:
+    """_get_script_run_ctx raises when the script thread has no ScriptRunContext."""
+    runner = TestScriptRunner("not_a_script.py")
+
+    with (
+        patch.object(runner, "_is_in_script_thread", return_value=True),
+        patch.object(script_runner_module, "get_script_run_ctx", return_value=None),
+        pytest.raises(RuntimeError, match="null ScriptRunContext"),
+    ):
+        runner._get_script_run_ctx()
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_shutdown_is_sent_when_building_the_final_client_state_fails() -> None:
+    """A failure while snapshotting the client state at shutdown is logged and
+    SHUTDOWN is still sent, without a client state.
+    """
+    runner = TestScriptRunner("good_script.py")
+    runner.request_stop()
+
+    with (
+        patch.object(
+            script_runner_module, "ClientState", side_effect=RuntimeError("boom")
+        ),
+        patch.object(script_runner_module, "_LOGGER") as mock_logger,
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    assert runner.events == [ScriptRunnerEvent.SHUTDOWN]
+    assert runner.event_data[-1]["client_state"] is None
+    mock_logger.exception.assert_called_once_with(
+        "Failed to build client state during ScriptRunner shutdown"
+    )
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_unresolved_page_sends_page_not_found_and_runs_main_script() -> None:
+    """When no script matches the requested page, the runner tells the frontend
+    the page was not found and runs the main script instead.
+    """
+    runner = TestScriptRunner("good_script.py")
+    runner.request_rerun(RerunData(page_name="missing_page"))
+
+    with patch.object(
+        runner._pages_manager, "get_initial_active_script", return_value=None
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    page_not_found_names = [
+        msg.page_not_found.page_name
+        for msg in runner.forward_msgs()
+        if msg.HasField("page_not_found")
+    ]
+    assert page_not_found_names == ["missing_page"]
+    assert runner.text_deltas() == [text_utf]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_page_profile_failure_does_not_affect_the_script_run() -> None:
+    """A failure while creating the page profile is logged and the run still
+    finishes successfully without a page profile message.
+    """
+    runner = TestScriptRunner("good_script.py")
+    runner.request_rerun(RerunData())
+
+    with (
+        testutil.patch_config_options({"browser.gatherUsageStats": True}),
+        patch.object(
+            script_runner_module,
+            "create_page_profile_message",
+            side_effect=RuntimeError("telemetry bug"),
+        ),
+        patch.object(script_runner_module, "_LOGGER") as mock_logger,
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in runner.events
+    assert not any(msg.HasField("page_profile") for msg in runner.forward_msgs())
+    assert runner.text_deltas() == [text_utf]
+    assert "Failed to create page profile" in [
+        logged.args[0] for logged in mock_logger.debug.call_args_list
+    ]

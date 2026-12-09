@@ -253,6 +253,14 @@ graph LR
             'flowchart TD\n    A["accTitle: Label"]\n    A --> B',
             [],
         ),
+        # Blank lines between the diagram type and a directive are skipped.
+        (
+            "flowchart TD\n\n   \naccTitle: Spaced\nA --> B",
+            ["accTitle: Spaced"],
+        ),
+        # A body with only a preamble has no diagram type to scan after.
+        ("%% just a comment", []),
+        ("---\naccTitle: InFrontmatter\n---", []),
     ],
 )
 def test_find_author_accessibility_directives(body: str, expected: list[str]) -> None:
@@ -344,6 +352,24 @@ def test_apply_alt_marker_preserves_frontmatter_and_labels() -> None:
 )
 def test_apply_alt_marker_skips_preamble(body: str, expected: str) -> None:
     """%% stAlt precedes the diagram type after comments, init, and frontmatter."""
+    assert _apply_alt_marker(body, "Named") == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("%% comment", "%% comment\n%% stAlt: Named\n"),
+        (
+            "%%{init: {'theme': 'dark'}}%%",
+            "%%{init: {'theme': 'dark'}}%%\n%% stAlt: Named\n",
+        ),
+    ],
+    ids=["comment_only", "init_only"],
+)
+def test_apply_alt_marker_preamble_without_trailing_newline(
+    body: str, expected: str
+) -> None:
+    """A newline is added after a final preamble line so the marker gets its own line."""
     assert _apply_alt_marker(body, "Named") == expected
 
 

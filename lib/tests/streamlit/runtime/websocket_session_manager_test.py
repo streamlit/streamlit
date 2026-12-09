@@ -15,17 +15,21 @@
 from __future__ import annotations
 
 import unittest
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-from streamlit.runtime.app_session import AppSessionState
+from streamlit.runtime.app_session import AppSession, AppSessionState
 from streamlit.runtime.script_data import ScriptData
 from streamlit.runtime.session_manager import SessionStorage
 from streamlit.runtime.stats import CounterStat, GaugeStat, Stat
 from streamlit.runtime.websocket_session_manager import WebsocketSessionManager
 from streamlit.testing.v1.util import patch_config_options
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class MockSessionStorage(SessionStorage):
@@ -1272,3 +1276,111 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
             series = self._user_event_series(self.session_mgr.get_stats())
         email = ("email", "alice@example.com")
         assert series[frozenset({email, ("type", "disconnect")})] == 1
+
+
+_ALICE = {"email": "alice@example.com"}
+
+
+@pytest.fixture
+def session_mgr() -> Iterator[WebsocketSessionManager]:
+    """Return a WebsocketSessionManager whose sessions run no scripts or file
+    watchers.
+    """
+    with (
+        patch("streamlit.runtime.app_session.asyncio.get_running_loop"),
+        patch("streamlit.runtime.app_session.LocalSourcesWatcher"),
+        patch("streamlit.runtime.app_session.ScriptRunner"),
+        patch.object(AppSession, "request_script_stop"),
+        patch.object(AppSession, "disconnect_file_watchers"),
+        patch.object(AppSession, "register_file_watchers"),
+    ):
+        yield WebsocketSessionManager(
+            session_storage=MockSessionStorage(),
+            uploaded_file_manager=MagicMock(),
+            script_cache=MagicMock(),
+            message_enqueued_callback=MagicMock(),
+        )
+
+
+def _connect(
+    session_mgr: WebsocketSessionManager, *, existing_session_id: str | None = None
+) -> str:
+    return session_mgr.connect_session(
+        client=MagicMock(),
+        script_data=ScriptData("/fake/script_path.py", is_hello=False),
+        user_info=_ALICE,
+        existing_session_id=existing_session_id,
+    )
+
+
+@pytest.mark.parametrize("disconnected", [False, True], ids=["active", "stored"])
+def test_logout_after_the_unlocked_resume_check_blocks_the_reconnect(
+    session_mgr: WebsocketSessionManager, disconnected: bool
+) -> None:
+    """A logout that lands just after connect_session's first logged-out check
+    still gives the same user a new session, and leaves the original session
+    where it was without stopping it.
+    """
+    session_id = _connect(session_mgr)
+    if disconnected:
+        session_mgr.disconnect_session(session_id)
+    original_info = session_mgr.get_session_info(session_id)
+    assert original_info is not None
+    request_script_stop = original_info.session.request_script_stop
+    assert isinstance(request_script_stop, MagicMock)
+    request_script_stop.reset_mock()
+
+    resume_forbidden = session_mgr._session_resume_forbidden
+
+    def logout_after_check(checked_session_id: str) -> bool:
+        forbidden = resume_forbidden(checked_session_id)
+        session_mgr.mark_session_nonresumable(checked_session_id)
+        return forbidden
+
+    with (
+        patch.object(
+            session_mgr, "_session_resume_forbidden", side_effect=logout_after_check
+        ),
+        patch("streamlit.runtime.websocket_session_manager._LOGGER.warning") as warning,
+    ):
+        new_session_id = _connect(session_mgr, existing_session_id=session_id)
+
+    assert new_session_id != session_id
+    assert session_mgr.get_session_info(session_id) is original_info
+    assert session_mgr.is_active_session(session_id) is not disconnected
+    assert session_mgr._reconnect_count == 0
+    request_script_stop.assert_not_called()
+    warning.assert_called_once_with(
+        "Ignoring reconnect to logged-out session id %s. "
+        "Connecting to a new session instead.",
+        session_id,
+    )
+
+
+@pytest.mark.parametrize(
+    ("end_session", "event_type"),
+    [("disconnect_session", "disconnect"), ("close_session", "close")],
+)
+def test_per_user_event_failure_on_session_end_is_logged_and_swallowed(
+    session_mgr: WebsocketSessionManager, end_session: str, event_type: str
+) -> None:
+    """A failure recording a per-user disconnect or close event is logged, and
+    the session still ends with its other stats and identity cache updated.
+    """
+    broken_counts = MagicMock()
+    broken_counts.__getitem__.side_effect = RuntimeError("telemetry broke")
+
+    with patch_config_options(_USER_ATTRS):
+        session_id = _connect(session_mgr)
+        with (
+            patch.object(session_mgr, "_user_event_counts", broken_counts),
+            patch("streamlit.runtime.websocket_session_manager._LOGGER.debug") as debug,
+        ):
+            getattr(session_mgr, end_session)(session_id)
+
+    assert not session_mgr.is_active_session(session_id)
+    assert session_mgr._disconnect_count == 1
+    assert session_id not in session_mgr._session_user_labels
+    debug.assert_any_call(
+        "Failed to record per-user %s event", event_type, exc_info=True
+    )

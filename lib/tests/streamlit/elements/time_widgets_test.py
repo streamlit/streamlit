@@ -16,27 +16,42 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from streamlit.elements.widgets.time_widgets import (
     TimeInputSerde,
+    _as_real_calendar_date,
     _convert_datetimelike_to_datetime,
+    _convert_numpy_datetime64_to_date,
+    _DateAvailability,
     _DateInputValues,
     _DateTimeInputValues,
+    _is_date_selectable,
+    _normalize_date_filter,
+    _parse_date_filter_entry,
     _parse_max_date,
     _parse_min_date,
+    _resolve_today_to_selectable,
+    _validate_date_availability,
+    _validate_date_value,
 )
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitInvalidMinMaxError,
     StreamlitInvalidParameterTypeError,
 )
+from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from streamlit.elements.widgets.time_widgets import DateWidgetReturn
 
 
 @pytest.mark.parametrize("parse_fn", [_parse_min_date, _parse_max_date])
@@ -144,3 +159,163 @@ def test_time_input_serde_serialize(
     """Test that a datetime serializes to its time component and ``None`` to ``None``."""
     serde = TimeInputSerde(value=None, step=900)
     assert serde.serialize(value) == expected
+
+
+_FRIDAY = date(2024, 3, 8)
+_SATURDAY = date(2024, 3, 9)
+_SUNDAY = date(2024, 3, 10)
+
+
+def _weekends_blocked() -> _DateAvailability:
+    return _normalize_date_filter(
+        ["saturday", "sunday"],
+        "disabled_dates",
+        DateInputProto.AvailabilityMode.BLOCK,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.datetime64("2024-03-09"), _SATURDAY),
+        (np.datetime64("2024-03-09T23:59", "ns"), _SATURDAY),
+        (np.datetime64("NaT", "D"), None),
+        # Beyond Python's ``date`` range: pandas and the ISO-text fallback both fail.
+        (np.datetime64("20000-01-01"), None),
+        ("2024-03-09", None),
+    ],
+    ids=["day", "nanoseconds", "nat", "out_of_range", "not_datetime64"],
+)
+def test_convert_numpy_datetime64_to_date(value: object, expected: date | None) -> None:
+    """Test that NumPy datetime64 values convert to dates and unusable values to ``None``."""
+    assert _convert_numpy_datetime64_to_date(value) == expected
+
+
+def test_convert_numpy_datetime64_falls_back_to_iso_text() -> None:
+    """Test that the ISO-text fallback is used when pandas cannot convert the value."""
+    with patch("pandas.Timestamp", side_effect=TypeError("unsupported")):
+        result = _convert_numpy_datetime64_to_date(np.datetime64("2024-03-09T10:00"))
+    assert result == _SATURDAY
+
+
+def test_as_real_calendar_date_rejects_date_subclass_with_invalid_fields() -> None:
+    """Test that a ``date`` subclass reporting an invalid year is rejected, not raised."""
+
+    class _YearZeroDate(date):
+        @property
+        def year(self) -> int:  # type: ignore[override]
+            return 0
+
+    assert _as_real_calendar_date(_YearZeroDate(2024, 3, 9)) is None
+
+
+def test_parse_date_filter_entry_accepts_numpy_datetime64() -> None:
+    """Test that a NumPy datetime64 filter entry parses as an exact date."""
+    assert _parse_date_filter_entry(np.datetime64("2024-03-09"), "enabled_dates") == (
+        _SATURDAY,
+        None,
+        False,
+    )
+
+
+def test_parse_date_filter_entry_rejects_unsupported_entry() -> None:
+    """Test that a non-date, non-string filter entry raises a type error."""
+    with pytest.raises(StreamlitInvalidParameterTypeError, match="Could not parse 42"):
+        _parse_date_filter_entry(42, "disabled_dates")
+
+
+def test_date_availability_without_mode_allows_every_date() -> None:
+    """Test that an availability config with no mode does not restrict any date."""
+    availability = replace(
+        _weekends_blocked(), mode=DateInputProto.AvailabilityMode.NONE
+    )
+    assert availability.is_available(_SATURDAY)
+
+
+@pytest.mark.parametrize(
+    ("value", "availability", "expected"),
+    [
+        (date(2023, 12, 31), None, False),
+        (date(2025, 1, 1), None, False),
+        (_SATURDAY, None, True),
+        (_SATURDAY, _weekends_blocked(), False),
+        (_FRIDAY, _weekends_blocked(), True),
+    ],
+    ids=[
+        "below_min",
+        "above_max",
+        "no_availability",
+        "blocked_weekday",
+        "allowed_weekday",
+    ],
+)
+def test_is_date_selectable(
+    value: date, availability: _DateAvailability | None, expected: bool
+) -> None:
+    """Test that a date must be in bounds and allowed by availability to be selectable."""
+    assert (
+        _is_date_selectable(value, date(2024, 1, 1), date(2024, 12, 31), availability)
+        is expected
+    )
+
+
+def test_resolve_today_walks_back_over_multiple_unavailable_days() -> None:
+    """Test that today snaps to the nearest earlier selectable date past several blocked days."""
+    result = _resolve_today_to_selectable(
+        _SUNDAY, date(2024, 1, 1), _SUNDAY, _weekends_blocked()
+    )
+    assert result == _FRIDAY
+
+
+_SINGLE_VALUES = _DateInputValues(
+    value=[_FRIDAY], is_range=False, min=date(2024, 1, 1), max=date(2024, 12, 31)
+)
+_RANGE_VALUES = _DateInputValues(
+    value=[date(2024, 3, 4), _FRIDAY],
+    is_range=True,
+    min=date(2024, 1, 1),
+    max=date(2024, 12, 31),
+)
+
+
+@pytest.mark.parametrize(
+    ("current_value", "parsed_values", "expected"),
+    [
+        (_FRIDAY, _RANGE_VALUES, (date(2024, 3, 4), _FRIDAY)),
+        ((), _RANGE_VALUES, (date(2024, 3, 4), _FRIDAY)),
+        ((date(2024, 3, 4), _FRIDAY), _SINGLE_VALUES, _FRIDAY),
+    ],
+    ids=["single_for_range", "empty_range", "range_for_single"],
+)
+def test_validate_date_value_resets_value_not_matching_widget_mode(
+    current_value: DateWidgetReturn,
+    parsed_values: _DateInputValues,
+    expected: DateWidgetReturn,
+) -> None:
+    """Test that a stored value whose shape does not match the widget mode resets to the default."""
+    assert _validate_date_value(
+        current_value, parsed_values, has_explicit_bounds=True
+    ) == (expected, True)
+
+
+@pytest.mark.parametrize(
+    ("current_value", "parsed_values", "expected"),
+    [
+        (
+            ("2024-03-04", "2024-03-05"),
+            _RANGE_VALUES,
+            (date(2024, 3, 4), _FRIDAY),
+        ),
+        ((date(2024, 3, 4), _FRIDAY), _SINGLE_VALUES, _FRIDAY),
+    ],
+    ids=["string_range_endpoints", "range_for_single"],
+)
+def test_validate_date_availability_resets_uncheckable_value(
+    current_value: DateWidgetReturn,
+    parsed_values: _DateInputValues,
+    expected: DateWidgetReturn,
+) -> None:
+    """Test that values that cannot be checked against availability reset to the default."""
+    assert _validate_date_availability(
+        current_value, parsed_values, _weekends_blocked()
+    ) == (expected, True)

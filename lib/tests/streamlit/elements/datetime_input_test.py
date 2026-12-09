@@ -36,6 +36,7 @@ from streamlit.errors import (
     StreamlitValueOutOfRangeError,
 )
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
+from streamlit.runtime.state import get_session_state
 from streamlit.testing.v1.app_test import AppTest
 from streamlit.testing.v1.element_tree import DateTimeInput
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -856,6 +857,26 @@ class DateTimeInputBindQueryParamsTest(DeltaGeneratorTestCase):
         c = self.get_delta_from_queue().new_element.date_time_input
         assert c.query_param_key == "my_key"
         assert list(c.default) == []
+
+    def test_bind_query_params_out_of_bounds_value_is_cleared(self) -> None:
+        """Test that an out-of-bounds bound value resets and drops its query param."""
+        st.session_state["dt"] = datetime(2020, 1, 1, 10, 0)
+        with get_session_state().query_params() as qp:
+            qp.set_initial_query_params("dt=2020-01-01T10:00")
+
+        result = st.datetime_input(
+            "the label",
+            value=datetime(2024, 6, 1, 12, 0),
+            min_value=datetime(2024, 1, 1, 0, 0),
+            key="dt",
+            bind="query-params",
+        )
+
+        assert result == datetime(2024, 6, 1, 12, 0)
+        assert st.session_state.dt == datetime(2024, 6, 1, 12, 0)
+        assert "dt" not in st.query_params
+        c = self.get_delta_from_queue().new_element.date_time_input
+        assert list(c.value) == ["2024-06-01T12:00"]
 
 
 class TestDateTimeInputSerdeISO:
