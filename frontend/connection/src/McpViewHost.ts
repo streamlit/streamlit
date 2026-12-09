@@ -52,6 +52,12 @@ export interface McpViewHost {
   /** Tell the host how tall the view's content is, in pixels. */
   notifySizeChanged(height: number): void
 
+  /**
+   * Call `listener` once, as soon as a tool call finds that the session no
+   * longer exists, or at once if one already has.
+   */
+  onSessionEnded(listener: () => void): void
+
   /** Stop listening to the host. */
   close(): void
 }
@@ -102,6 +108,8 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
   const pending = new Map<number, PendingRequest>()
   let nextId = 1
   let closed = false
+  let sessionEnded = false
+  const sessionEndedListeners: (() => void)[] = []
   let resolveSessionId: (sessionId: string) => void = () => {}
   const sessionId = new Promise<string>(resolve => {
     resolveSessionId = resolve
@@ -193,12 +201,23 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
         const error = (
           body as { error?: { code?: string; message?: string } } | null
         )?.error
+        if (error?.code === "unknown_session" && !sessionEnded) {
+          sessionEnded = true
+          sessionEndedListeners.splice(0).forEach(listener => listener())
+        }
         throw new McpToolError(
           error?.code ?? "unknown",
           error?.message ?? "The tool failed."
         )
       }
       return body
+    },
+    onSessionEnded(listener) {
+      if (sessionEnded) {
+        listener()
+      } else {
+        sessionEndedListeners.push(listener)
+      }
     },
     notifySizeChanged(height) {
       post({ method: "ui/notifications/size-changed", params: { height } })

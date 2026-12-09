@@ -22,6 +22,7 @@ import { adoptFontFacesOfPage } from "@streamlit/app/src/view/fontFaces"
 import { loadFontsOnUse } from "@streamlit/app/src/view/fonts"
 import { loadMediaThroughHost } from "@streamlit/app/src/view/media"
 import { reportSize } from "@streamlit/app/src/view/reportSize"
+import { showNoticeWhenSessionEnds } from "@streamlit/app/src/view/sessionEnded"
 import { ViewAssetLoader } from "@streamlit/app/src/view/vendorLoader"
 import {
   connectToMcpViewHost,
@@ -40,6 +41,7 @@ registerMcpViewHost(host)
 overrideEmbedSearch("?embed=true")
 
 reportSize(host)
+showNoticeWhenSessionEnds(host)
 loadBlobImagesAsDataUrls()
 adoptFontFacesOfPage()
 loadMediaThroughHost(host)

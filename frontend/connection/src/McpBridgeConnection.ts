@@ -151,12 +151,14 @@ export class McpBridgeConnection {
         })) as PollResult
       } catch (error) {
         if (error instanceof McpToolError) {
-          this.setState(ConnectionState.DISCONNECTED_FOREVER, {
-            message:
-              error.code === "unknown_session"
-                ? "The session has ended. Ask the assistant to show the app again."
-                : error.message,
-          })
+          // The view tells the user that the session ended, which the host
+          // notices from this very call, so no error is reported for it.
+          this.setState(
+            ConnectionState.DISCONNECTED_FOREVER,
+            error.code === "unknown_session"
+              ? undefined
+              : { message: error.message }
+          )
           return
         }
         failures += 1

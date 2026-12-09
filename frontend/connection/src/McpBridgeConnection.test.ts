@@ -60,6 +60,7 @@ function makeHost(handler: Handler): { host: McpViewHost; calls: Call[] } {
       return await handler(call)
     },
     notifySizeChanged: vi.fn(),
+    onSessionEnded: vi.fn(),
     close: vi.fn(),
   }
   return { host, calls }
@@ -208,7 +209,7 @@ describe("McpBridgeConnection", () => {
       ])
     })
 
-    it("ends with a message when the session no longer exists", async () => {
+    it("ends without an error when the session no longer exists", async () => {
       const polls = pollQueue()
       const { states, onConnectionError } = setup(polls.handler)
       await flush()
@@ -216,9 +217,7 @@ describe("McpBridgeConnection", () => {
       await flush()
 
       expect(states.at(-1)).toBe(ConnectionState.DISCONNECTED_FOREVER)
-      expect(onConnectionError.mock.calls[0][0].message).toContain(
-        "The session has ended"
-      )
+      expect(onConnectionError).not.toHaveBeenCalled()
     })
 
     it("retries a failed call after a delay", async () => {
