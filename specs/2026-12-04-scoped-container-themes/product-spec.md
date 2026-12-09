@@ -368,10 +368,11 @@ three follow `config.toml`; the last does not:
   `primary_color` stays. With `base` set, `base="dark"` and a light `background_color` is also a
   flip: text and fills come from the light theme, so the text is dark on that light surface.
 - The progress-bar color follows `primary_color` only when the scope sets it.
-- `show_widget_border` keeps the enclosing scope's on or off state unless the scope sets it.
+- `show_widget_border` keeps the enclosing scope's on or off state unless the scope sets it or
+  sets `base`.
 
 Apart from that chrome re-derivation and the flip, a token the page or an enclosing scope
-customized, such as `link_color` or a chart palette, is kept unless this scope sets it. Setting
+customized, such as `link_color` or a chart palette, is kept unless this scope sets it. A value equal to the stock default is not told apart from an unset one, so a flip can replace it. Setting
 `base` starts over from the page's theme for that mode, so enclosing tokens are not kept.
 
 Every other `config.toml` theme option is not supported in a scope. Passing one raises
@@ -414,6 +415,10 @@ A container that sets `background_color` paints that color itself. A future
 `st.container(background=...)` ([#14683](https://github.com/streamlit/streamlit/pull/14683))
 and `st.card(background=...)` keep the meaning they have today: swap the surrounding theme's
 colors. A scoped theme changes which colors are swapped, not what `background` means.
+
+For per-card colors in `st.grid`, wrap each card in its own themed container with
+`height="stretch"`. The wrapper is the grid cell, and without that setting it takes its
+content's height, so cards of different lengths stop lining up.
 
 ## Behavioral contract
 

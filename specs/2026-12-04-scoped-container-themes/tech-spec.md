@@ -278,27 +278,31 @@ sets. It never mutates the parent. In order:
    the mode applies, but only if the result has the requested appearance. A dark configured
    sidebar on a light page cannot serve `base="light"`, so the main theme is used. Keep
    `parent.inSidebar` either way.
-4. Palette sources. For the sources the scope sets (`primary`, `bgColor`, `secondaryBg`,
-   `bodyText`), compute `createEmotionColors` for the patched theme's colors with and without
-   the change. Take the new value for each color that differs between the two results *and*
-   whose value on the theme being patched equals the result computed without the scope's change,
-   meaning that color is still a derived default. That finds the colors that depend on a source (muted text, fills, chart palettes)
-   without a hand-written dependency list, and keeps colors the parent customized, such as a
-   configured link or chart palette. The "without" side is cached per parent. `secondary`
-   follows `primary` only when the scope sets it.
-5. Flip. If the scope's `bgColor` has the opposite appearance of the theme being patched, find
-   the matching light or dark variant (as in step 3, through `createSidebarTheme` in the
-   sidebar, with the same preset fallback). For what the scope does not set:
-   - `bodyText` and `secondaryBg` become palette sources in step 4, so muted text and fills
-     follow.
+4. Flip. If the scope's `bgColor` (from `background_color`, composited in step 2) has the
+   opposite appearance of the theme being patched, find the matching light or dark variant (as
+   in step 3, through `createSidebarTheme` in the sidebar, with the same preset fallback). For
+   what the scope does not set:
+   - `bodyText` and `secondaryBg` come from the variant and join the palette sources in step 5,
+     so muted text and fills follow.
    - The semantic accent colors (the colored text, fill, and base tokens) are copied from the
      variant, and so is the link when it still follows the blue text color.
-   - Chart palettes follow through step 4 only while they are still at their derived defaults,
-     so a configured palette is kept.
+   - Chart palettes follow through step 5, only while they are still at their derived
+     defaults, so a configured palette is kept.
    - `primary` stays.
 
    A `config.toml` theme with no `base` gets light-preset text and fills even on a dark
    background, so there the author must set `base`; a scope has no such requirement.
+5. Palette sources. For the sources the scope sets, plus the variant's `bodyText` and
+   `secondaryBg` from step 4 (`primary`, `bgColor`, `secondaryBg`, `bodyText`), compute
+   `createEmotionColors` for the patched theme's colors with and without the change. Take the
+   new value for each color that differs between the two results *and* whose value on the
+   theme being patched equals the result computed without the scope's change, meaning that color
+   is still a derived default. That finds the colors that depend on a source (muted text,
+   fills, chart palettes) without a hand-written dependency list, and keeps colors the parent
+   customized, such as a configured link or chart palette. The test cannot tell a derived
+   default from a configured value that happens to equal it (a page that sets `link_color` to
+   the stock link color); such a value is replaced on a flip like a default. The "without" side
+   is cached per parent. `secondary` follows `primary` only when the scope sets it.
 6. Chrome (product decision 5). When the scope's `background_color`,
    `secondary_background_color`, or `primary_color` differs from the patched theme's, derive
    `borderColor`, `borderColorLight`, `dataframeBorderColor`, `codeBackgroundColor`, and
@@ -308,7 +312,8 @@ sets. It never mutates the parent. In order:
 7. Explicit tokens, which win over derived ones: `border_color` (and its light variant and an
    unset dataframe border), `dataframe_*`, `code_background_color`, `code_text_color`,
    `link_color`, chart palettes, `link_underline`, and the radii through the shared
-   `applyRadiiOverrides`. `show_widget_border` is the parent's on or off state unless the scope sets it:
+   `applyRadiiOverrides`. `show_widget_border` is the on or off state of the theme chosen in step 3 (the parent, or the
+   page's theme for the mode when `base` is set) unless the scope sets it:
    `widgetBorderColor` follows the resolved `borderColor` when on, and is cleared when off.
    With no chrome derivation, `codeTextColor` follows the scope's `text_color`, else stays as
    it is.
@@ -462,7 +467,7 @@ Measured outcomes:
 | 2 | `show_widget_border=False` over a parent scope that enabled borders clears `widgetBorderColor`. | **Holds.** A nested scope with `False` under a parent scope with `True` resolves `widgetBorderColor` to unset (probe, light and dark). In the browser, the nested input's border matched its fill (`rgb(45, 43, 39)`), while the parent scope's was `rgba(237, 235, 232, 0.2)`. |
 | 3 | Adding and removing `theme` on a block keeps focus, component iframes, and chart state. | **Holds with always-emit (option B); fails without it.** Real clicks on a `st.toggle` that adds and removes `theme`. With a message only when a theme is set, the input node is replaced, focus is lost, and an `st.iframe` reloads (its load counter went 5 to 6) in both directions. With an empty message always emitted, the input and iframe nodes stay identical and the counter does not move (stayed at 7) in both directions. Chart state was not measured; an unchanged node identity implies React keeps it. |
 | 4 | Render cost of pass-through providers, with and without the wrapper. | **Negligible once pass-through skips theme creation.** About 6 µs per wrapper at mount and 5 µs at rerender. A pass-through that still created a theme cost 0.3 ms per wrapper. Details below. |
-| 5 | A card wrapped in a themed container still fills its row height, and still counts as a direct `st.grid` cell. | **Holds (visual).** Three cards in `st.grid(3)` inside a themed container render with equal heights, and the grid lays them out as direct cells. Card box sizes were not measured numerically. |
+| 5 | A card wrapped in a themed container still fills its row height, and still counts as a direct `st.grid` cell. | **Holds when the wrapper stretches; fails with the default wrapper height.** Three cards in `st.grid(3)` inside one themed container render with equal heights (260 px each). With a separate themed container around each card, as per-card colors need, the short cards measure 94 px beside a 260 px card, because the wrapper is the grid cell and defaults to content height. `height="stretch"` on each wrapper gives 260 px for all three. |
 | 6 | ECharts, Plotly, Vega-Lite, DataFrame, popover, and select-menu content pick up the scoped theme. | **Holds.** All pick up the scope's background and text. The popover body needs to set its own text color (see [Frontend: surface painting](#frontend-surface-painting)). PyDeck and Components v1 and v2 are covered under [Browser verification](#browser-verification). |
 | 7 | An explicit-`base` scope inside a themed container resets to the page's theme and paints readably. | **Holds.** Inside a pink scope, an explicit `base="light"` paints white with dark text, and `base="dark"` paints near-black with light text. Probe: an explicit base resolves to the preset's chrome (for example `#DCD8D4` borders in light) with none of the enclosing scope's tokens. A single custom theme, named light and dark themes, and the sidebar are covered under [Browser verification](#browser-verification). |
 | 8 | `Block.proto` importing `NewSession.proto` compiles without a cycle, and `FlexContainer` field 9 is free. | **Holds.** `make protobuf` succeeds with `Block.proto` importing `NewSession.proto`, and `FlexContainer` field 9 was free. |
@@ -696,6 +701,10 @@ The spike is a scratch branch and is not meant to be merged.
   faint white on a dark page keeps the dark variant's.
   A nested scope with an explicit `base` and a translucent background composites over its
   enclosing scope, not over the page theme.
+- A nested scope with `base` takes `show_widget_border` from the page's theme for that mode,
+  not from an enclosing scope that turned it off.
+- A themed wrapper with `height="stretch"` around each card in `st.grid` keeps equal card
+  heights.
 - Non-hex palettes (`oklch()`, `hsl()`) reach Plotly, ECharts (canvas and SVG), Vega-Lite, and
   PyDeck.
 - A color the browser or `color2k` cannot parse is ignored with a warning and does not throw.
@@ -730,7 +739,8 @@ field to a single `Block.theme` and have `BlockNodeRenderer` wrap any block that
 keeping `FlexContainer.theme` as a deprecated alias for one release. Until then, wrapping
 already works: a themed container around a card, a tab set, or an expander themes its header
 and content, and a card inside a themed container keeps stretch height and grid placement
-(spike item 5). Surfaces that wrapping cannot reach are the sidebar itself and page-wide
+(spike item 5). A themed wrapper around each card in a grid needs `height="stretch"`, because the
+wrapper becomes the grid cell and defaults to content height. Surfaces that wrapping cannot reach are the sidebar itself and page-wide
 themes, which belong to the runtime follow-up spec.
 
 ## Alternatives considered
