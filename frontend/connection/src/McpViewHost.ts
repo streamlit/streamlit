@@ -1,0 +1,207 @@
+/**
+ * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { getLogger } from "loglevel"
+
+const LOG = getLogger("McpViewHost")
+
+/**
+ * The view's side of an MCP Apps host: the JSON-RPC conversation over
+ * `postMessage` that lets the view call the MCP server's tools through the
+ * host.
+ */
+
+/** A tool the MCP server refused, with the `code` of its `error`. */
+export class McpToolError extends Error {
+  public readonly code: string
+
+  public constructor(code: string, message: string) {
+    super(message)
+    this.name = "McpToolError"
+    this.code = code
+  }
+}
+
+export interface McpViewHost {
+  /**
+   * The `session_id` the host passed to the tool call that the view shows.
+   * It settles when the host sends that tool call's input.
+   */
+  readonly sessionId: Promise<string>
+
+  /**
+   * Call a tool of the MCP server through the host and return its JSON text.
+   * Rejects with `McpToolError` when the tool answers with an error, and with
+   * a plain `Error` when the call itself fails.
+   */
+  callTool(name: string, args: Record<string, unknown>): Promise<unknown>
+
+  /** Stop listening to the host. */
+  close(): void
+}
+
+interface JsonRpcMessage {
+  jsonrpc?: string
+  id?: number | string
+  method?: string
+  params?: Record<string, unknown>
+  result?: unknown
+  error?: { message?: string }
+}
+
+interface PendingRequest {
+  resolve: (result: unknown) => void
+  reject: (error: Error) => void
+}
+
+interface ToolResult {
+  isError?: boolean
+  content?: { type: string; text?: string }[]
+}
+
+let registeredHost: McpViewHost | undefined
+
+/**
+ * Make the view's host the one the app's `ConnectionManager` connects through,
+ * in place of a WebSocket. The view's entry point calls this before it renders
+ * the app.
+ */
+export function registerMcpViewHost(host: McpViewHost | undefined): void {
+  registeredHost = host
+}
+
+/** The host of the view the app runs in, if it runs in one. */
+export function getRegisteredMcpViewHost(): McpViewHost | undefined {
+  return registeredHost
+}
+
+const PROTOCOL_VERSION = "2026-01-26"
+
+/**
+ * Connect to the host that embeds the view, which is the parent window.
+ * Starts the MCP Apps handshake right away.
+ */
+export function connectToMcpViewHost(win: Window = window): McpViewHost {
+  const host = win.parent
+  const pending = new Map<number, PendingRequest>()
+  let nextId = 1
+  let closed = false
+  let resolveSessionId: (sessionId: string) => void = () => {}
+  const sessionId = new Promise<string>(resolve => {
+    resolveSessionId = resolve
+  })
+
+  const post = (message: JsonRpcMessage): void => {
+    host.postMessage({ jsonrpc: "2.0", ...message }, "*")
+  }
+
+  const request = (
+    method: string,
+    params: Record<string, unknown>
+  ): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const id = nextId++
+      pending.set(id, { resolve, reject })
+      post({ id, method, params })
+    })
+
+  const onHostMessage = (event: MessageEvent): void => {
+    if (event.source !== host) {
+      return
+    }
+    const message = event.data as JsonRpcMessage | null
+    if (message?.jsonrpc !== "2.0") {
+      return
+    }
+
+    if (message.method === undefined) {
+      // The answer to one of our requests.
+      const entry =
+        typeof message.id === "number" ? pending.get(message.id) : undefined
+      if (entry === undefined) {
+        return
+      }
+      pending.delete(message.id as number)
+      if (message.error) {
+        entry.reject(new Error(message.error.message ?? "The host refused."))
+      } else {
+        entry.resolve(message.result)
+      }
+      return
+    }
+
+    if (message.id !== undefined) {
+      // A request from the host, such as a ping or the teardown.
+      post({ id: message.id, result: {} })
+      return
+    }
+
+    if (message.method === "ui/notifications/tool-input") {
+      const args = message.params?.arguments as
+        | Record<string, unknown>
+        | undefined
+      if (typeof args?.session_id === "string") {
+        resolveSessionId(args.session_id)
+      }
+    }
+  }
+
+  win.addEventListener("message", onHostMessage)
+
+  const handshake = async (): Promise<void> => {
+    try {
+      await request("ui/initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientInfo: { name: "streamlit-view", version: "0" },
+        appCapabilities: {},
+      })
+      post({ method: "ui/notifications/initialized", params: {} })
+    } catch (error) {
+      if (!closed) {
+        LOG.error("The host did not accept the view:", error)
+      }
+    }
+  }
+  void handshake()
+
+  return {
+    sessionId,
+    async callTool(name, args) {
+      const result = (await request("tools/call", {
+        name,
+        arguments: args,
+      })) as ToolResult
+      const text = result.content?.[0]?.text ?? "null"
+      const body: unknown = JSON.parse(text)
+      if (result.isError === true) {
+        const error = (
+          body as { error?: { code?: string; message?: string } } | null
+        )?.error
+        throw new McpToolError(
+          error?.code ?? "unknown",
+          error?.message ?? "The tool failed."
+        )
+      }
+      return body
+    },
+    close() {
+      closed = true
+      win.removeEventListener("message", onHostMessage)
+      pending.forEach(entry => entry.reject(new Error("The view closed.")))
+      pending.clear()
+    },
+  }
+}

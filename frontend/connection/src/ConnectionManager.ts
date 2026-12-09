@@ -20,6 +20,8 @@ import type { BackMsg } from "@streamlit/protobuf"
 
 import { ConnectionState } from "./ConnectionState"
 import { MAX_RETRIES_BEFORE_CLIENT_ERROR } from "./constants"
+import { McpBridgeConnection } from "./McpBridgeConnection"
+import { getRegisteredMcpViewHost } from "./McpViewHost"
 import { establishStaticConnection } from "./StaticConnection"
 import type {
   ErrorDetails,
@@ -92,6 +94,9 @@ export class ConnectionManager {
 
   private websocketConnection?: WebsocketConnection | null
 
+  /** The connection of an MCP Apps view, which has no WebSocket. */
+  private mcpBridgeConnection?: McpBridgeConnection
+
   private connectionState: ConnectionState = ConnectionState.INITIAL
 
   /**
@@ -128,6 +133,10 @@ export class ConnectionManager {
   }
 
   public sendMessage(obj: BackMsg): void {
+    if (this.mcpBridgeConnection) {
+      this.mcpBridgeConnection.sendMessage(obj)
+      return
+    }
     if (
       this.websocketConnection instanceof WebsocketConnection &&
       this.isConnected()
@@ -180,9 +189,17 @@ export class ConnectionManager {
    * based on query params.
    */
   private async connect(): Promise<void> {
+    const mcpViewHost = getRegisteredMcpViewHost()
     const staticAppId = this.checkStaticConnection()
 
-    if (staticAppId) {
+    if (mcpViewHost) {
+      this.mcpBridgeConnection = new McpBridgeConnection({
+        host: mcpViewHost,
+        onMessage: this.props.onMessage,
+        onConnectionStateChange: this.setConnectionState,
+        onConnectionError: this.props.onConnectionError,
+      })
+    } else if (staticAppId) {
       // Establish a static connection
       // eslint-disable-next-line @typescript-eslint/no-floating-promises -- TODO: Fix this
       establishStaticConnection(
@@ -218,6 +235,7 @@ export class ConnectionManager {
 
   disconnect(): void {
     this.clearHeartbeatAckTimeout()
+    this.mcpBridgeConnection?.disconnect()
     this.websocketConnection?.disconnect()
   }
 
