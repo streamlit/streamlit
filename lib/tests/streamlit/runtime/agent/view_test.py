@@ -30,6 +30,8 @@ from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import view
 from streamlit.runtime.agent.errors import AgentRequestError
+from streamlit.runtime.media_file_storage import MediaFileKind
+from streamlit.runtime.memory_media_file_storage import MemoryFile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -177,6 +179,70 @@ def test_a_part_the_asset_does_not_have_is_refused(tmp_path: Path) -> None:
         pytest.raises(AgentRequestError, match="no part 1"),
     ):
         view.read_asset("vega.js", 1)
+
+
+_MEDIA_ID = "0123456789abcdef0123456789abcdef"
+
+
+def _media(content: bytes, mimetype: str = "audio/wav") -> MagicMock:
+    stored = MemoryFile(
+        content=content, mimetype=mimetype, kind=MediaFileKind.MEDIA, filename=None
+    )
+    manager = MagicMock()
+    manager.read_file.side_effect = lambda file_id: (
+        stored if file_id == _MEDIA_ID else None
+    )
+    return manager
+
+
+def test_a_media_file_is_returned_as_base64_by_its_url() -> None:
+    media = _media(b"\x00\x01sound")
+
+    result = json.loads(view.read_media(media, f"../../media/{_MEDIA_ID}.wav"))
+
+    assert result["mime_type"] == "audio/wav"
+    assert (result["part"], result["parts"]) == (0, 1)
+    assert base64.b64decode(result["data"]) == b"\x00\x01sound"
+
+
+def test_a_large_media_file_comes_in_parts_that_join_to_the_file() -> None:
+    content = bytes(range(256)) * 13
+    media = _media(content)
+
+    with patch.object(view, "ASSET_PART_CHARACTERS", 1_000):
+        parts = [
+            json.loads(view.read_media(media, _MEDIA_ID, part)) for part in range(5)
+        ]
+
+    assert {part["parts"] for part in parts} == {5}
+    joined = b"".join(base64.b64decode(part["data"]) for part in parts)
+    assert joined == content
+
+
+@pytest.mark.parametrize(
+    ("url", "part"),
+    [
+        ("../../media/missing.png", 0),
+        (f"https://example.com/other/{_MEDIA_ID}.wav", 0),
+        (_MEDIA_ID, 1),
+        (_MEDIA_ID, -1),
+    ],
+)
+def test_media_that_is_not_there_or_a_part_it_lacks_is_refused(
+    url: str, part: int
+) -> None:
+    with pytest.raises(AgentRequestError) as raised:
+        view.read_media(_media(b"data"), url, part)
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_a_media_file_over_the_size_limit_is_refused() -> None:
+    with (
+        patch.object(view, "MAX_MEDIA_BYTES", 3),
+        pytest.raises(AgentRequestError, match="too large"),
+    ):
+        view.read_media(_media(b"four"), _MEDIA_ID)
 
 
 @pytest.mark.parametrize(

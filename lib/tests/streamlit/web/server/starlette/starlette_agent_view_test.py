@@ -126,6 +126,8 @@ def test_an_unknown_resource_is_refused() -> None:
         ("view_asset", {}),
         ("view_asset", {"name": 3}),
         ("view_asset", {"name": "vega.js", "part": "0"}),
+        ("view_asset", {"session_id": "s"}),
+        ("view_asset", {"session_id": "s", "name": "abc", "part": "0"}),
     ],
 )
 def test_a_view_tool_with_a_wrong_argument_is_an_invalid_request(
@@ -156,6 +158,36 @@ def test_an_asset_needs_no_session_and_an_unknown_one_is_refused(
     assert _text(found)["data"] == "window.vega = 1"
     assert unknown["isError"] is True
     assert _text(unknown)["error"]["code"] == "invalid_request"
+
+
+def test_the_view_reads_a_media_file_of_its_session(tmp_path: Path) -> None:
+    script = """
+        import streamlit as st
+
+        st.audio(b"RIFFsound", format="audio/wav")
+    """
+    with agent_served_app.served_app(tmp_path, script, dict(_ON)) as client:
+        snapshot = _text(_call(client, "interact", {}))
+        session_id = snapshot["session_id"]
+        [audio] = [
+            element
+            for element in snapshot["tree"]["children"][0]["children"]
+            if element["type"] == "audio"
+        ]
+        url = audio["props"]["url"]
+        read = _call(client, "view_asset", {"session_id": session_id, "name": url})
+        refused = _call(
+            client, "view_asset", {"session_id": session_id, "name": "../../media/nope"}
+        )
+        no_session = _call(client, "view_asset", {"session_id": "nobody", "name": url})
+
+    assert read["isError"] is False
+    media = _text(read)
+    assert media["mime_type"] == "audio/wav"
+    assert base64.b64decode(media["data"]) == b"RIFFsound"
+    assert refused["isError"] is True
+    assert _text(refused)["error"]["code"] == "invalid_request"
+    assert _text(no_session)["error"]["code"] == "unknown_session"
 
 
 def test_a_view_tool_needs_an_existing_session() -> None:

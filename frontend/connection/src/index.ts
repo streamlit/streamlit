@@ -18,6 +18,7 @@ export { ConnectionManager } from "./ConnectionManager"
 export { ConnectionState } from "./ConnectionState"
 export { IS_DEV_ENV } from "./constants"
 export { DefaultStreamlitEndpoints } from "./DefaultStreamlitEndpoints"
+export { VIEW_BASE_URI } from "./McpBridgeConnection"
 export {
   connectToMcpViewHost,
   McpToolError,
