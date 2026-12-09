@@ -2259,7 +2259,8 @@ describe("App", () => {
 
       expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
         type: "SET_PAGE_FAVICON",
-        favicon: expect.stringContaining("home"),
+        favicon:
+          "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/home/default/24px.svg",
       })
     })
 
