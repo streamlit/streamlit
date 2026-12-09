@@ -203,8 +203,8 @@ def load_proposals() -> pd.DataFrame:
         }
     )
     frame["flags"] = [
-        [flag for flag, checked in zip(FLAGS, row, strict=True) if checked]
-        for row in checks[FLAGS].itertuples(index=False, name=None)
+        [flag for flag, checked in zip(FLAGS, values, strict=True) if checked]
+        for values in checks[FLAGS].itertuples(index=False, name=None)
     ]
     frame["low_risk"] = (frame["value"] <= policy["auto_approve"]) & ~checks.any(axis=1)
     return frame
