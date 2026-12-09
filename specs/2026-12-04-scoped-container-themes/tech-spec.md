@@ -1,0 +1,674 @@
+---
+author: lukasmasuch, mayagbarnes
+created: 2026-12-04
+---
+
+# Scoped container themes
+
+## Summary
+
+Implement `st.container(theme=...)` as a partial theme layer over the theme already in
+effect. The backend validates a `ThemeConfig` mapping and serializes it into the container's
+block message. The frontend wraps that block's React subtree in a nested Emotion theme
+provider built from the override, so descendants, portals, charts, and custom components
+read the scoped theme through the same context they use for the page theme.
+
+This covers the container only. See the [product spec](./product-spec.md) for behavior and
+the decisions this design assumes. A page-level runtime override is out of scope and needs
+its own spec.
+
+## Problem
+
+`RootStyleProvider` gives the app one Emotion theme, derived from `NewSession.custom_theme`
+and the user's selection. The sidebar nests its own provider (`ThemedSidebar`). Ordinary
+blocks carry no theme data, so a backend block cannot describe a partial theme for its
+descendants.
+
+## Feasibility findings
+
+### Existing primitives
+
+- `ThemeProvider` (`frontend/lib/src/components/core/ThemeProvider.tsx`) is Emotion-only: it
+  takes `theme` and `children`. `ThemedSidebar` shows that a full derived theme can be
+  confined to a subtree this way.
+- `createTheme` and `createEmotionTheme` complete a partial `CustomThemeConfig` from a base
+  theme and recompute derived colors, radii, and chart palettes.
+- `handleSectionInheritance` merges shared, light, and dark inputs and skips unset values
+  through `omitUnsetThemeValues` and `skipUnsetThemeValues` in `theme/utils.ts`. Scoped
+  resolution reuses those merge rules against a dynamic base.
+- Plotly, Vega-Lite, PyDeck, ECharts, DataFrame, and Components v1 and v2 read the Emotion
+  theme from context, so they update below a scoped provider.
+- React context crosses portals, so popovers and menus keep the creating scope even though
+  their DOM mounts under a body-level host.
+
+### Known boundaries
+
+- `baseFontSize` is applied by root `Global` styles to `html`, and font sources live in the
+  document head, so neither can be scoped.
+- `st.toast` copies content into a global queue rendered outside the originating block.
+- `@st.dialog` writes to a root-level dialog block, so a scoped theme does not reach it.
+- A scoped `backgroundColor` does not paint a surface by itself. The themed container must
+  use its effective `bgColor` and `bodyText` on its flex block.
+
+### Behavior of `createEmotionTheme` that shapes the design
+
+`createEmotionTheme` starts from a base theme and derives border, code, and dataframe-header
+colors from the new surfaces whenever the new `backgroundColor`, `secondaryBackgroundColor`,
+or `primaryColor` differs from the base palette (`shouldDeriveUnsetChrome`). In that case an
+unset `codeTextColor` becomes the green text color. `createTheme` also picks the light or dark
+set of status colors and link from the new `backgroundColor`'s brightness, so a `config.toml`
+theme with a dark background already gets the dark set. Its text and secondary background
+still come from the `base` it was given, which is light by default, so such a theme must also
+set `base` or `text_color`. A scope follows the same rules, so it behaves like a `config.toml`
+theme that sets the same tokens (product decision 5).
+
+The differences are deliberate:
+
+- `createEmotionTheme` sets `secondary` (the progress-bar color) to the primary for every
+  custom theme, while a scope changes it only when it sets `primary_color`.
+- A scope inherits from its parent, not from a preset, so it re-derives a border the parent
+  had configured when the scope changes a surface or the primary color.
+- On a light and dark flip a scope takes text and secondary background from the matching
+  theme, so it needs no `base`. `primary` stays.
+
+## Proposal
+
+### Theme layers
+
+```text
+Page theme: preset → config.toml → user selection or host theme   (already resolved)
+        ↓
+Nearest ancestor st.container(theme=...)
+        ↓
+Nested st.container(theme=...)
+```
+
+Each layer is partial. Unspecified tokens come from the layer above. A layer's `light` or
+`dark` section is chosen by its mode: the wrapper's explicit `base`, otherwise the appearance
+of the layer above, which is light when its resolved `bgColor` is light. This is the rule
+`App.getThemeColorScheme()` and `createSidebarTheme` already use.
+
+An explicit `base` also changes where unspecified tokens come from: it starts from the page's
+theme for that mode (the matching entry in the available themes, falling back to the preset),
+not from the enclosing scope. The implementation must not inherit unspecified tokens from the
+parent scope on this path.
+
+### Protobuf
+
+Define a wrapper next to `CustomThemeConfig` in `NewSession.proto`:
+
+```protobuf
+message ThemeOverride {
+  // Presence distinguishes an inherited mode from an explicit LIGHT value.
+  optional CustomThemeConfig.BaseTheme base = 1;
+  // Flat values are shared; values.light and values.dark override them per mode.
+  CustomThemeConfig values = 2;
+}
+```
+
+The wrapper exists only because `CustomThemeConfig.base` is a non-optional proto3 enum whose
+unset value is indistinguishable from `LIGHT`. The serializer never sets `values.base`, and
+the frontend must ignore it, because `skipUnsetThemeValues` does not skip enum `0` and a
+stray `LIGHT` would otherwise be read as a set value. Mode comes only from the wrapper's
+`base`.
+
+Presence of the visual tokens falls into three groups:
+
+- Proto3 `optional` scalars (`show_widget_border`, `link_underline`, `base_radius`,
+  `border_color`, and the other later-added tokens): presence distinguishes an explicit
+  `false` or empty value from an omitted field.
+- Plain proto3 strings (`primary_color`, `secondary_background_color`, `background_color`,
+  `text_color`): no presence. An unset field decodes as `""`, which `skipUnsetThemeValues`
+  already treats as unset. The serializer rejects empty color strings.
+- Repeated palettes: an empty list is skipped, and a non-empty list replaces the parent's
+  atomically.
+
+Do not add `optional` to the four core color fields. An empty string already means unset, and
+the change would turn their generated TypeScript type into `string | null` for every theme
+consumer, including the host-to-guest `postMessage` path.
+
+Add the override to the container's own message:
+
+```protobuf
+message FlexContainer {
+  // Existing fields...
+  // Partial theme for this container and its descendants. Absent means none.
+  ThemeOverride theme = 9;
+}
+```
+
+`Block.FlexContainer` has no field 9 yet (field 6 is also unassigned and not reused). Using it instead of a new field on `Block` keeps the
+theme out of every block type that never uses one, and it avoids spending a `Block` field ID on
+a feature one command uses. `FlexContainer` is also emitted by columns, cards, grids, and
+loading placeholders, but only `st.container` sets the field. `Block.proto` imports
+`NewSession.proto` for the wrapper; the spike confirms there is no import cycle.
+
+Moving `CustomThemeConfig` into a shared `Theme.proto` would keep the wire format but change
+its generated import path for Python and JavaScript consumers, so keep it where it is.
+
+Regenerate protobufs with `make protobuf`.
+
+### Backend
+
+Add the `ThemeConfig` and `ThemeVariantConfig` `TypedDict`s and a serializer in
+`lib/streamlit/elements/lib/theme_utils.py`. Export the types from `streamlit.typing`. The
+serializer must:
+
+1. Require a mapping, and reject unknown or camelCase keys with a `snake_case` suggestion.
+2. Map `base` `"light"` and `"dark"` to the wrapper's optional enum, leave it unset when it
+   is omitted, reject any other value, and never populate `values.base`.
+3. Populate shared fields in `values`, and the optional `values.light` and `values.dark`
+   messages with the same field schema.
+4. Reject `base`, `light`, or `dark` inside a variant mapping.
+5. Validate the notation of colors. `is_hex_color_like` checks only length and
+   alphanumerics (`#GGG` passes), and `is_css_color_like` is a prefix check (`rgb(foo` passes)
+   whose docstring says not to use it for user input. Add a validator in `theme_utils.py`:
+   hex digits must be base-16 in 3, 4, 6, or 8 digits, and a function must be one of `rgb`,
+   `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, or `color` with closed
+   parentheses and a body of only digits, letters, spaces, and `. , % / + -`. That rules out
+   `color-mix()`, `var()`, `calc()`, and nested functions. Python does not check the numbers
+   inside a function: a full parser for every notation would need a dependency, and the
+   browser is the authority (see
+   [Frontend: color validation](#frontend-color-validation)). Reject everything else,
+   including CSS keywords, `transparent`, and `currentColor`, with
+   `StreamlitValueError` with a message that names the accepted formats ($23). Do not loosen the
+   shared helpers, which other commands rely on.
+6. Validate radius literals and units, and chart palette lengths, before enqueueing. Reject a
+   bare string for a `chart_*` palette, which `Sequence[str]` would otherwise accept.
+7. Reject excluded fields rather than ignoring them.
+
+Errors use the shared types: `StreamlitValueError` for unknown keys, invalid literals, and
+invalid colors, and `StreamlitInvalidParameterTypeError` when `theme` is not a mapping, a
+color is not a string, `show_widget_border` or `link_underline` is not a bool, `light` or
+`dark` is not a mapping, or a palette is a bare string or not a sequence.
+Colors use `StreamlitValueError`, not `StreamlitInvalidColorError`, whose fixed message lists
+tuples and hex only.
+
+`st.container` always writes `block_proto.flex_container.theme`: the serialized override, or
+an empty message for `None` and `{}` (see
+[Open technical decisions](#open-technical-decisions)). The theme must not take part in the
+block ID or descendant widget IDs.
+
+Also needed for the public-API checklist:
+
+- The agent description for `container` omits `theme` as presentation, with a reason in the
+  coverage test's `_OMITTED` table.
+- AppTest builds themed containers, and the generic container `Block` exposes the override
+  as `theme`. It has no `border` attribute to mirror (see
+  [Open technical decisions](#open-technical-decisions)).
+- Typing tests under `lib/tests/streamlit/typing` cover the signature and the `streamlit.typing`
+  exports.
+- The `st.container` docstring documents `theme`, including that `None` and `{}` are the same
+  and that dialogs and toasts are not scoped.
+
+### Frontend: scoped provider
+
+Add `ScopedThemeProvider` to `frontend/lib`. It wraps Emotion's `ThemeProvider`. Its inputs are
+the nearest Emotion theme from `useEmotionTheme` (the page theme at the top, the sidebar's
+theme inside the sidebar, and the enclosing scope's theme inside a nested scope) and the
+`availableThemes`, which the explicit-`base` path and the light and dark flip need. No
+resolution context is needed.
+
+```tsx
+function ScopedThemeProvider({ override, children }): ReactElement {
+  const parent = useEmotionTheme()
+  const { availableThemes } = useContext(ThemeContext)
+
+  const emotion = useMemo(
+    () =>
+      isEmptyThemeOverride(override)
+        ? parent
+        : patchThemeFromOverride(override, parent, availableThemes),
+    [overrideKey(override), parent, availableThemes]
+  )
+
+  return <ThemeProvider theme={emotion}>{children}</ThemeProvider>
+}
+```
+
+The mode is not carried. It is read from the resolved `bgColor` of the enclosing layer, so it
+always matches what the user sees. A mode carried from the page instead picks the wrong section
+when a scope changes the surface's appearance without `base`, and for a configured sidebar
+that differs from the page (spike, [Mode rule](#mode-rule)).
+
+`patchThemeFromOverride` copies the parent's Emotion theme and changes only what the scope
+sets. It never mutates the parent. In order:
+
+1. Determine the mode: the wrapper's `base` when it is `"light"` or `"dark"`, otherwise the
+   appearance of the parent's resolved `bgColor`.
+2. Merge flat `values` with `values.light` or `values.dark` for that mode. Strip all section
+   fields and ignore `values.base`, using the existing `mergeWith` and
+   `skipUnsetThemeValues` behavior, after `omitUnsetThemeValues` drops the defaults that
+   protobufjs exposes on the message prototype, so unset scalars do not erase shared values.
+3. Choose the theme to patch: the parent when `base` is absent; otherwise the
+   page's theme for that mode, with no parent tokens. That is the configured Custom Theme
+   Light or Dark if the page has one, else the single custom theme if its appearance matches
+   the mode, else Streamlit's preset. A host-pushed theme counts as a custom theme: it is not in
+   `availableThemes`, so `ScopedThemeProvider` adds the active theme to the list it passes when
+   that theme is not a preset (a config theme of the same name is replaced). Inside
+   the sidebar, run `createSidebarTheme` on that theme, so a `[theme.sidebar]` configured for
+   the mode applies, but only if the result has the requested appearance. A dark configured
+   sidebar on a light page cannot serve `base="light"`, so the main theme is used. Keep
+   `parent.inSidebar` either way.
+4. Palette sources. For the sources the scope sets (`primary`, `bgColor`, `secondaryBg`,
+   `bodyText`), compute `createEmotionColors` for the patched theme's colors with and without
+   the change, and take the new value for each color that differs *and* still holds the
+   derived default. That finds the colors that depend on a source (muted text, fills, chart
+   palettes) without a hand-written dependency list, and keeps colors the parent customized,
+   such as a configured link or chart palette. The "without" side is cached per parent.
+   `secondary` follows `primary` only when the scope sets it.
+5. Flip. If the scope's `bgColor` has the opposite appearance of the theme being patched,
+   take the matching light or dark variant (found as in step 3, through `createSidebarTheme`
+   in the sidebar, with the same preset fallback) and use it for what the scope does not set:
+   `bodyText` and `secondaryBg` become palette sources in step 4, so muted text and fills
+   follow, and the semantic accent colors (the colored text, fill, and base tokens) are copied
+   from it, as is the link when it still follows the blue text color. Chart palettes follow
+   through step 4 only while they are still at their derived defaults, so a configured palette
+   is kept. `primary` stays. A `config.toml` theme with no `base` gets light-preset text and fills even on a dark
+   background, so there the author must set `base`; a scope has no such requirement.
+6. Chrome (product decision 5). When the scope's `background_color`,
+   `secondary_background_color`, or `primary_color` differs from the patched theme's, derive
+   `borderColor`, `borderColorLight`, `dataframeBorderColor`, `codeBackgroundColor`, and
+   `dataframeHeaderBackgroundColor` from the new colors (`fadedText10`, `fadedText05`,
+   `bgMix`), and `codeTextColor` from the green text color. These are the formulas
+   `createEmotionTheme` uses for a custom theme. Otherwise leave them as they are.
+7. Explicit tokens, which win over derived ones: `border_color` (and its light variant and an
+   unset dataframe border), `dataframe_*`, `code_background_color`, `code_text_color`,
+   `link_color`, chart palettes, `link_underline`, and the radii through the shared
+   `applyRadiiOverrides`. `show_widget_border` is the parent's on or off state unless the scope sets it:
+   `widgetBorderColor` follows the resolved `borderColor` when on, and is cleared when off. With no chrome derivation,
+   `codeTextColor` follows the scope's `text_color`, else stays as it is.
+
+An empty override skips all of this and passes the parent theme through, so the pass-through
+wrapper stays cheap (see spike item 4).
+
+Selecting the variant before applying color overrides prevents a mode-dependent color from
+flipping the variant selection back and forth.
+
+Ignore excluded `CustomThemeConfig` fields on the wire (`font_faces`, `font_sources`,
+typography, `sidebar`, and other out-of-scope tokens), as defense in depth. The app author is
+trusted and the server validates strictly, but the frontend also re-validates colors, so a
+malformed or forwarded message cannot reopen the font and resource-loading path.
+
+#### Frontend: color validation
+
+`config.toml` colors go through `isColor`, which asks the browser's CSS parser, and then
+through `color2k` for derived colors. `color2k` handles the accepted notations (checked for
+`hsl`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, and `color(srgb|display-p3 ...)`), but not
+`color-mix()`, and it throws on some forms the browser accepts (for example
+`rgb(10.5, 20, 30)`, percentage `rgb()`, and `hsl(120deg, ...)`). In `config.toml` that
+surfaces as an error dialog (`Failed to parse color`). A scope must not take the page down for a value in a
+`.py` file, so the frontend checks each color with `isColor` and a `color2k` parse, drops
+failures, and logs a warning.
+
+Derived colors are computed in sRGB. A value outside that gamut, such as a vivid `oklch()`, is
+painted as written but derives slightly different borders and muted text than the browser would
+suggest. That is cosmetic and matches `config.toml`.
+
+#### Changes to the existing theme code
+
+- Extract the radii block of `createEmotionTheme` into an exported `applyRadiiOverrides`, and
+  export `validateChartColors`, `colorsMatchAsHex`, `omitUnsetThemeValues`, and
+  `skipUnsetThemeValues`. Behavior is unchanged.
+- Extract the chrome rule and formulas of step 6 into one helper that both
+  `createEmotionTheme` and the patch call, so a scope and a `config.toml` theme cannot drift
+  apart.
+- Make no behavior change to `createTheme`. Scopes follow its rule, so existing `config.toml`
+  themes render unchanged.
+
+### Frontend: stable tree
+
+If a container gains or loses `theme` on a rerun, the React parent of its contents must not
+change, or the subtree remounts: component iframes reload, chart state resets, and focus is
+lost. So the provider tree must have the same shape with and without an override. With no
+override, the provider passes the parent theme through the same `ThemeProvider` instead of
+returning `children` unwrapped.
+
+Where to apply that rule is open (see [Open technical decisions](#open-technical-decisions)).
+Wrap in `BlockNodeRenderer`, around `FlexBoxContainer`, so the container's border, radii,
+and surface use the scope.
+
+### Frontend: surface painting
+
+The container paints from the tokens its own layer sets, computed after variant selection and
+before parent inheritance:
+
+- `backgroundColor: theme.colors.bgColor` when the layer sets `background_color`, including
+  a value supplied only in the active `light` or `dark` section.
+- `color: theme.colors.bodyText` when the layer sets `text_color` or `background_color`.
+  Markdown and other text that inherits its CSS color would otherwise keep the surrounding
+  color on the new surface (see spike finding "Text paints with the background").
+- Both, always, when the wrapper has an explicit `base`.
+- `color-scheme` (`light` or `dark`, from the resolved background) on every surface the
+  container paints, as the sidebar, app root, and Vega-Lite do, so scrollbars and native
+  controls match.
+
+A primary-only scope paints nothing, so the surrounding surface shows through. Padding and border follow the
+existing `border` behavior. Elements added later through `container.button(...)` remain
+descendants of the same block.
+
+Portaled surfaces sit outside the container's DOM, so they do not inherit its painted `color`.
+Each one that paints a background must also set `color: theme.colors.bodyText`. The popover
+body needed it. The implementation audits the tooltip and date picker too. The select menu was checked.
+
+### Updates, reruns, and cost
+
+- Scoped providers are pure render-tree data. No store, no cleanup, no rerun.
+- A full or fragment rerun can replace a block's override at the same delta path. A fragment
+  rerun replaces only the fragment's subtree.
+- Identity does not change when a theme changes.
+- Memoize the patched theme on the override, the parent theme, and the available-theme
+  identities. The protobuf `override` object must be referentially stable, or the memo key
+  must be a stable serialization, so an enclosing rerun does not patch the theme again.
+- Theme creation is pure and does not traverse descendants. Emotion updates only consumers in
+  the scoped subtree.
+- Apps that do not use `theme` pay for the pass-through providers on the wrapped blocks. The
+  spike measures that cost.
+
+### Compatibility and security
+
+- Older frontends ignore the unknown field, and older backends never send it.
+- No CSS text or selectors cross the protocol. Values are validated and go through Emotion's
+  structured style generation.
+- Font URLs are not accepted, so no resource-loading or CSP path is added.
+- SiS, Community Cloud, embedded apps, and local apps share the render-tree path. A host theme
+  message changes layer 3 of the page theme, and scopes resolve against whatever it
+  currently is. An explicit `base` resolves to the host theme only when its appearance
+  matches.
+
+## Validation spike
+
+A container-only prototype was built on a scratch branch from `develop`.
+Measured outcomes:
+
+| # | Question | Result |
+|---|---|---|
+| 1 | Does a scope match a `config.toml` theme that sets the same tokens? | **Yes, except the progress-bar color and, on a flip, `primary`.** Details under [Derived colors and costs](#derived-colors-and-costs). |
+| 2 | `show_widget_border=False` over a parent scope that enabled borders clears `widgetBorderColor`. | **Holds.** A nested scope with `False` under a parent scope with `True` resolves `widgetBorderColor` to unset (probe, light and dark). In the browser, the nested input's border equaled its fill (`rgb(45, 43, 39)`) and the parent's was `rgba(237, 235, 232, 0.2)`, under the surface-only alternative from decision 5. |
+| 3 | Adding and removing `theme` on a block keeps focus, component iframes, and chart state. | **Holds with always-emit (option B); fails without it.** Real clicks on a `st.toggle` that adds and removes `theme`. With a message only when a theme is set, the input node is replaced, focus is lost, and an `st.iframe` reloads (its load counter went 5 to 6) in both directions. With an empty message always emitted, the input and iframe nodes stay identical and the counter does not move (stayed at 7) in both directions. Chart state was not measured; an unchanged node identity implies React keeps it. |
+| 4 | Render cost of pass-through providers, with and without the wrapper. | **Negligible once pass-through skips theme creation.** About 6 µs per wrapper at mount and 5 µs at rerender. A pass-through that still created a theme cost 0.3 ms per wrapper. Details below. |
+| 5 | A card wrapped in a themed container still fills its row height, and still counts as a direct `st.grid` cell. | **Holds (visual).** Three cards in `st.grid(3)` inside a themed container render with equal heights, and the grid lays them out as direct cells. Card box sizes were not measured numerically. |
+| 6 | ECharts, Plotly, Vega-Lite, DataFrame, popover, and select-menu content pick up the scoped theme. | **Holds.** All pick up the scope's background and text. The popover body needs to set its own text color (see [Frontend: surface painting](#frontend-surface-painting)). PyDeck and Components v1 and v2 are covered under [Browser verification](#browser-verification). |
+| 7 | An explicit-`base` scope inside a themed container resets to the page's theme and paints readably. | **Holds.** Inside a pink scope, an explicit `base="light"` paints white with dark text, and `base="dark"` paints near-black with light text. Probe: an explicit base resolves to the preset's chrome (for example `#DCD8D4` borders in light) with none of the enclosing scope's tokens. A single custom theme, named light and dark themes, and the sidebar are covered under [Browser verification](#browser-verification). |
+| 8 | `Block.proto` importing `NewSession.proto` compiles without a cycle, and `FlexContainer` field 9 is free. | **Holds.** `make protobuf` succeeds with `Block.proto` importing `NewSession.proto`, and `FlexContainer` field 9 was free. |
+| 9 | `@st.dialog` content and `st.toast` do not inherit the scope. | **Holds.** A `@st.dialog` opened from a themed container renders its primary button in the page primary (`rgb(207, 66, 80)`), not the scope's. A toast renders with the page background (`rgb(23, 22, 20)`). |
+| 10 | Patching the parent's Emotion theme instead of rebuilding it with `createTheme` (see [Patch or rebuild](#patch-or-rebuild)). | **Holds, with fewer special cases and 5 to 90 times less work.** See below. |
+| 11 | Browser behavior of the flip, explicit `base`, the sidebar, modern color formats, components, and a live mode switch. | **Holds.** See [Browser verification](#browser-verification). |
+
+### Derived colors and costs
+
+- **Row 1.** `createTheme` changes 9 colors for a primary-only theme: `primary`, `secondary`,
+  `borderColor`, `borderColorLight`, `widgetBorderColor`, `dataframeBorderColor`,
+  `dataframeHeaderBackgroundColor`, `codeBackgroundColor`, and `codeTextColor` (neutral to
+  green). The scope was compared with `createTheme` given the preset as base, on the light
+  and dark presets, for 11 overrides: primary, link, text, background, a light background on
+  the dark preset, secondary background, a full set, border, code text, widget border off,
+  and a primary equal to the parent's. Colors were equal in every case except `secondary`
+  (the scope keeps the parent's unless it sets `primary_color`) and, on a flip, `primary`. On
+  a flip, text, secondary background, status colors, link, and chart palettes equal
+  `createTheme` given the matching `base` (checked in both directions, with and without a
+  set primary, text, or secondary background). Two alternatives were
+  measured: deriving chrome only for surface changes leaves a primary-only scope changing just
+  `primary` and `secondary`; keeping the parent's resolved chrome keeps `#F7F7F6` code blocks
+  on a green scope after a background change. The sidebar is covered under [Browser verification](#browser-verification).
+- **Row 4.** jsdom micro-benchmark, 2000 wrappers, median of 7: mount 23 ms plain vs 35 ms
+  wrapped, rerender 8.8 ms vs 18.8 ms. A pass-through that still created a theme cost 614 ms
+  to mount, so the empty-override early return is required. A 600-container stress app in the
+  dev build reran in 1.1 to 3 s with and without wrappers, indistinguishable from noise.
+  Wrapping every `FlexBoxContainer` (option A) was not run separately; the extra wrappers
+  (columns, cards, grids, placeholders) cost the same per wrapper. Production build not
+  measured.
+- **Row 6.** The popover body took the scoped background but kept the page's text color
+  (`rgb(237, 235, 232)` on `rgb(232, 245, 238)`), because its portal sits outside the container
+  whose CSS `color` is painted. Series palettes follow the surface's light or dark appearance
+  when the scope flips it, and otherwise stay the parent's unless the scope sets `chart_*`
+  colors.
+
+### Browser verification
+
+Run in Chrome against `make debug` on the prototype, reading computed styles of probe
+containers on a page with the stock presets, a single custom theme (`[theme]` only, with a
+dark `[theme.sidebar]`), and named `[theme.light]` and `[theme.dark]` themes. The OS
+appearance decided Auto, and `embed_options=light_theme` forced light.
+
+| Check | Result |
+|---|---|
+| Flip, a scope with only `background_color` on the opposite appearance | **Holds.** Background, text, secondary background, link, and chrome follow the matching theme on the stock presets and on the named themes. On the single custom theme (light), a dark background takes the dark preset. Markdown text needs the container to paint text with the background: see "Text paints with the background" below. |
+| Explicit `base`, single custom theme | **Holds.** `base="light"` gives the custom theme (its background, text, and primary). `base="dark"` gives the dark preset, because the single custom theme is light. |
+| Explicit `base`, named themes | **Holds.** Each mode resolves to Custom Theme Light or Dark, on a light page and on a dark page. |
+| Explicit `base` in the sidebar | **Holds.** With stock themes, `base="dark"` gives the stock dark sidebar surface. With a dark `[theme.sidebar]` on a light single custom theme, `createSidebarTheme` of the light theme is dark, so using it for `base="light"` would paint a dark surface with light text. Falling back to the main theme when the sidebar's appearance does not match gives a light surface with dark text. |
+| Modern color formats | **Holds.** `oklch()` and `hsl()` primaries applied. A scoped `oklch()` chart palette rendered in Vega-Lite. `oklch(foo)` and `rgb(10.5, 20, 30)` were ignored, with a `console.warn`, leaving the parent's value. |
+| Derivation on a stock light page | **Holds.** A primary-only scope re-derives borders and code fills and makes inline code text green, as a `config.toml` theme does. A dark flip gives dark chrome and the dark green text. |
+| Components v1, v2, and PyDeck | **Holds.** A v1 component received the scope's `backgroundColor`, `primaryColor`, and `textColor`, and a v2 component read the scope's primary and background through its `--st-*` variables, in inherit, `base="dark"`, `base="light"`, and primary-only scopes. PyDeck drew its default layer color in the scope's primary and chose the dark basemap for `base="dark"` on a light page. |
+| Mode-aware scope on a live OS switch | **Holds.** With `light` and `dark` sections, emulating the OS from light to dark changed the scope's background and text with no backend activity. |
+
+Not exercised in a browser: the host `postMessage` path and the Streamlit theme menu (an OS
+switch stood in for a user selection). A host theme is only the active theme, not in
+`availableThemes`. A unit probe showed that, with the active theme added to the list, explicit
+`base` and a flip resolve against a host-style custom theme (with the presets absent) and fall
+back to the presets for the other mode.
+
+### Patch or rebuild
+
+The spike also built the alternative: rebuild each scope with `createTheme` from the parent's
+resolved colors plus the scope's tokens. It needed workarounds: reading configured input back
+from the parent, restoring `secondary` and the light borders, and tracking a context of the
+configured theme input so the sidebar did not take the main area's input.
+`patchThemeFromOverride` needs none of that: it copies the parent theme and applies steps 4 to
+7 above.
+
+Same override on the same parent, rebuild versus patch. jsdom, 2000 runs each, per override.
+The rebuild measured here also kept the parent's resolved chrome, which adds little next to
+`createTheme`:
+
+| Override | Rebuild | Patch |
+|---|---|---|
+| `primary_color` | 277 µs | 56 µs |
+| `link_color` | 250 µs | 3 µs |
+| `text_color` | 265 µs | 54 µs |
+| `background_color` | 237 µs | 54 µs |
+| `secondary_background_color` | 276 µs | 52 µs |
+| background, text, and secondary together | 229 µs | 65 µs |
+| `border_color` and `code_background_color` | 260 µs | 4 µs |
+| `show_widget_border=False` | 262 µs | 5 µs |
+| `base_radius` and `button_radius` | 252 µs | 4 µs |
+| `chart_categorical_colors` | 231 µs | 9 µs |
+
+Both are well under a millisecond, and the result is memoized on the payload, so the cost is
+paid when a scope mounts or its theme changes. It matters only for apps with hundreds of themed
+containers: 200 scopes is about 50 ms rebuilt and 10 ms patched.
+
+The patch also gives better colors where the rebuild differed:
+
+- **Chart palettes after a light or dark flip.** A dark background on a light page gives the
+  dark palette with the patch. The rebuild kept the light palette, because it passed the
+  parent's palette back in as if it were configured.
+- **`borderColorLight` on a custom-theme parent.** The patch keeps the parent's. The rebuild
+  recomputed it, so an unrelated `link_color` changed the tab and expander borders.
+
+Nested scopes and the sidebar need no extra state: the parent theme and `availableThemes` are
+the only inputs. In the browser, a scope that sets a light background and text color on a dark page resolves its
+link to the light variant (`rgb(36, 79, 180)` instead of the page's `rgb(133, 184, 248)`),
+checked as a computed style.
+
+### Mode rule
+
+The spike compared carrying the page's mode through nested scopes with reading the mode from
+the enclosing surface's resolved background. Both rules pick the same section for ordinary
+nesting. They differ when the painted appearance and the carried mode disagree. Inner scope
+sets `light` (green) and `dark` (purple) sections:
+
+| Case | Carried page mode | Enclosing surface's appearance |
+|---|---|---|
+| Dark page, outer scope paints a light background (no `base`) | dark (purple) | **light (green)** |
+| Light page, outer `base="dark"` with a light `background_color` | dark (purple) | **light (green)** |
+| Light page, outer `base="dark"` | dark (purple) | dark (purple) |
+| Light page, outer scope paints a dark background (no `base`) | light (green) | **dark (purple)** |
+| Light custom page with a configured dark sidebar, scope in the sidebar | light (green) | **dark (purple)** |
+
+Every disagreement leaves the carried-mode rule selecting colors for the opposite appearance of
+the surface they land on. The sidebar case needs no unusual scopes, only
+`theme.sidebar.backgroundColor` in `config.toml`. Using the page's mode for the sidebar would
+be wrong there, and using the sidebar's own luminance is the surface-appearance rule again.
+`createSidebarTheme` already derives the sidebar's base that way for every theme except the
+named custom light and dark themes. The
+spec therefore uses the surface-appearance rule. Its remaining edge is the `getLuminance(bg) >
+0.5` threshold, which the page and sidebar already share, so a mid-tone background flips at the
+same point everywhere.
+
+The same probe showed that building scopes from the main area's theme input paints the main
+background (`#fafaf0` instead of `#111111`) in a scoped sidebar container. Patching the nearest
+Emotion theme removes that failure mode, since the sidebar's own theme is the parent.
+
+### Spike findings
+
+- **Chrome needs an explicit rule.** Reading resolved colors back from the parent into
+  `createTheme` blocks derivation after a background change. The scope therefore applies the
+  `config.toml` derivation itself, from the colors it changes (see the
+  `patchThemeFromOverride` steps and product decision 5).
+- **Modern color formats work in `config.toml`, but not `color-mix()`.** In a browser, a
+  `config.toml` theme with `oklch()` background, primary, and chart palette rendered correctly,
+  including Vega-Lite charts. A `color-mix()` primary produced a `Bad message format: Failed to
+  parse color` dialog. `color2k` parses the other notations listed above. This is why the
+  scope accepts a fixed list of notations and guards the frontend parse.
+- **Text paints with the background.** A scope with a flipped background took the flipped text
+  color for widgets, but markdown kept the surrounding color, because it inherits its CSS
+  `color` from the container (dark text on `rgb(23, 22, 20)`). So the container paints text
+  whenever it paints a background.
+- **A configured sidebar can contradict `base`.** `createSidebarTheme` follows the sidebar's own
+  background, so for a dark `[theme.sidebar]` the sidebar theme of a light page is dark. The
+  explicit-base path uses it only when its appearance matches the requested mode.
+- **Pass-through must be cheap.** An empty override returns the parent theme without patching it.
+- **Portaled content must set its own text color.** Anything that renders in a portal and
+  paints only a background (the popover body was one) needs `color: theme.colors.bodyText`.
+- **Contrast is the app's job beyond the flip.** A flat `text_color` with no background leaves
+  the same text color in both modes, so it is unreadable where the surface has the same
+  appearance. This matches product decision 6, and the docs should show a full `light` and
+  `dark` mapping for this case.
+- **Rebuilding with `createTheme` costs more code and gives worse results than patching.** See
+  [Patch or rebuild](#patch-or-rebuild).
+
+### Not covered by the spike
+
+- Host-pushed themes delivered through `postMessage`, and the Streamlit theme menu, in a
+  browser (see [Browser verification](#browser-verification)).
+- `color-scheme` on painted surfaces.
+- E2E and visual snapshot tests, and a production-build timing.
+- Public API surface beyond the signature: AppTest, typing tests, agent coverage table, and
+  docstring.
+
+The spike is a scratch branch and is not meant to be merged.
+
+## Testing plan
+
+### Python unit tests
+
+- Serialize every supported key, plus shared and light and dark sections.
+- `None` and `{}` emit an empty message. `values.base` is never set. `base` is present for
+  `"light"` and `"dark"` and absent when omitted. Any other value is rejected.
+- Accept hex and each listed color function (any case), including in `chart_*` palettes.
+- Reject wrongly typed values (non-string color, non-bool flags, non-mapping `light` or
+  `dark`, bare-string palette), unknown and camelCase keys, recursive sections, malformed
+  colors (`#GGG`, `rgb(foo`),
+  CSS keywords, `transparent`, `color-mix()`, `var()`, invalid radii, and bad palette lengths.
+- Changing the theme does not change a keyed container's ID.
+- AppTest: themed containers construct, `Block.theme` exposes the override, and existing
+  traversal still works.
+- Typing tests for the signature and `streamlit.typing` exports.
+- The agent description coverage test, with `theme` in the omitted table.
+
+### Frontend unit tests
+
+- A themed block updates its descendants but not siblings or ancestors.
+- A scope's colors equal `createTheme`'s for the same tokens on the light and dark presets,
+  except `secondary`, and `primary` on a light and dark flip.
+- A scope that sets `background_color` paints background and text, and one that sets only
+  `text_color` paints text, including from only the active `light` or `dark` section. A
+  primary-only scope does not paint. An explicit `base` always paints both.
+- Nested scopes inherit unspecified tokens. An explicit `base` does not inherit from the
+  enclosing scope, and resolves to the named custom themes, then a single custom theme or
+  host-pushed theme of matching appearance, then the preset.
+- Light and dark sections follow the enclosing surface's appearance and switch when it
+  changes. An explicit `base` stays fixed. A scope that paints a light background without
+  `base` selects the `light` section for scopes nested inside it.
+- A scope in the sidebar inherits the sidebar theme and keeps `inSidebar`. An unthemed
+  sidebar container keeps sidebar colors. An explicit `base` there uses the sidebar theme for
+  that mode only when it has that appearance, and otherwise the main theme.
+- Portaled content, charts, DataFrame, and components receive the scoped theme.
+- Transitioning a block between no override and an override does not remount descendants.
+- A host-pushed (active, non-preset) theme is used for explicit `base` and flips, with presets
+  as the fallback when the configured themes are absent.
+- A nested scope without `show_widget_border` keeps the parent's widget-border state, and one
+  that sets it wins.
+- A painted surface sets `color-scheme` and, in portals, its own text color.
+- Excluded wire fields are ignored.
+- A color the browser or `color2k` cannot parse is ignored with a warning and does not throw.
+  Modern notations such as `oklch()` resolve and derive colors.
+
+### E2E tests
+
+- Scoped primary buttons beside an unchanged button, in light and dark.
+- A mode-aware scope switches variants when the Streamlit theme changes, with no rerun, and an
+  explicit `base` does not.
+- A themed popover body and select menu, and a chart palette.
+- A nested explicit-`base` scope.
+- A keyed widget keeps its state across a theme change.
+- A themed container inside a dialog and one inside the sidebar.
+
+Run the new E2E file with `make run-e2e-test <file>`. Host-iframe coverage (`@pytest.mark.external_test`) belongs in the implementation
+PR, because a host theme takes a different resolution path (see step 3).
+
+## Extending to other containers
+
+The v1 scope is `st.container` only (product decision 7). The pieces are reusable:
+`ThemeOverride`, the serializer, `patchThemeFromOverride`, and `ScopedThemeProvider` do not
+depend on the command. Only two things are container-specific: the `FlexContainer.theme`
+field and the hookup in `BlockNodeRenderer`.
+
+Commands that render through their own component (`st.card`, `st.expander`, `st.tabs`) are not
+`FlexBoxContainer` blocks, so each one would need its own `theme` field typed as
+`ThemeOverride` and a provider around its component. If two or more commands need it, move the
+field to a single `Block.theme` and have `BlockNodeRenderer` wrap any block that carries it,
+keeping `FlexContainer.theme` as a deprecated alias for one release. Until then, wrapping
+already works: a themed container around a card, a tab set, or an expander themes its header
+and content, and a card inside a themed container keeps stretch height and grid placement
+(spike item 5). Surfaces that wrapping cannot reach are the sidebar itself and page-wide
+themes, which belong to the runtime follow-up spec.
+
+## Alternatives considered
+
+### Dedicated `st.theme` block
+
+A transparent block could wrap children in `ScopedThemeProvider` without a DOM node. It is
+feasible, but adds a public container-like primitive and makes `st.theme(...)` ambiguous
+between local and app-wide behavior. `st.container(theme=...)` reuses existing composition
+and gives `background_color` a concrete surface.
+
+### `theme` field on `Block` for any block type
+
+Simplest to wire from every command, but it spends a `Block` field ID on a feature only
+`st.container` uses, and invites per-command parameters that the product spec rejects.
+
+### Rebuild each scope with `createTheme`
+
+Merge the parent's configured input with the scope's tokens and call `createTheme`. It reuses
+the `config.toml` rules, so a scope behaves like a custom theme with the same tokens. The
+catch is that resolved colors can't be read back into `createTheme` without freezing chrome,
+so the rebuild must track the parent's configured input in a context, and it needs
+fixes for `secondary` and the light borders. It is also 5 to 90 times slower and keeps the
+parent's chart palette on a light or dark flip. See [Patch or rebuild](#patch-or-rebuild).
+
+### CSS variables on a keyed wrapper
+
+Lightweight, but components consume typed Emotion themes and derived tokens. Reimplementing
+derivation as CSS variables would miss charts, canvas renderers, and custom-component
+payloads.
+
+## Open technical decisions
+
+Each row has a recommendation, and the sections above assume it.
+
+| # | Decision | Recommendation | Alternatives |
+|---|---|---|---|
+| 1 | **Stable provider tree.** Where does the always-present provider apply, so adding or removing `theme` on a rerun never remounts the container's contents? | **B.** The backend always emits an empty `theme` message for `st.container`, and the frontend wraps only blocks whose `theme` field is present. The tree shape depends only on the command, and other flex blocks pay nothing, in line with the element-self-containment guidance. It costs two bytes per container message. Spike items 3 and 4: wrapping only when a theme is present, with no always-emit rule, remounts descendants, so that is not an option. A and B both keep the tree stable, and a pass-through wrapper costs about 6 µs, so cost does not separate them. | **A.** Wrap every `FlexBoxContainer`. One rule and no always-emit, but every flex container (columns, cards, grids, placeholders) pays for two providers and a memo. |
+| 2 | **AppTest.** Does the container node expose the override? | Yes, as a `theme` attribute on the generic container `Block` (only `Grid` and `Card` expose `border` today), so tests can assert on a container's theme. | Build themed containers without exposing the value. |
