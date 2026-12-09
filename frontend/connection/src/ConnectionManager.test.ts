@@ -640,6 +640,7 @@ describe("ConnectionManager in an MCP Apps view", () => {
       sessionId: Promise.resolve("s_1"),
       callTool,
       notifySizeChanged: vi.fn(),
+      onSessionEnded: vi.fn(),
       close: vi.fn(),
     }
     registerMcpViewHost(host)

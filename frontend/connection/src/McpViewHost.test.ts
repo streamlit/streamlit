@@ -142,6 +142,70 @@ describe("connectToMcpViewHost", () => {
     await expect(call).rejects.toBeInstanceOf(McpToolError)
   })
 
+  describe("onSessionEnded", () => {
+    const unknownSession = (id: number): object =>
+      result(id, {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: '{"error":{"code":"unknown_session","message":"gone"}}',
+          },
+        ],
+      })
+
+    it("notifies a listener once when a call finds the session gone", async () => {
+      const { win, posted, fromHost } = fakeWindow()
+      const host = connectToMcpViewHost(win)
+      const listener = vi.fn()
+      host.onSessionEnded(listener)
+
+      for (let i = 0; i < 2; i++) {
+        const call = host.callTool("view_poll", {})
+        fromHost(unknownSession(lastId(posted)))
+        await expect(call).rejects.toBeInstanceOf(McpToolError)
+      }
+
+      expect(listener).toHaveBeenCalledTimes(1)
+    })
+
+    it("notifies a listener that arrives after the session ended", async () => {
+      const { win, posted, fromHost } = fakeWindow()
+      const host = connectToMcpViewHost(win)
+      const call = host.callTool("view_poll", {})
+      fromHost(unknownSession(lastId(posted)))
+      await expect(call).rejects.toBeInstanceOf(McpToolError)
+
+      const listener = vi.fn()
+      host.onSessionEnded(listener)
+
+      expect(listener).toHaveBeenCalledTimes(1)
+    })
+
+    it("ignores other tool errors", async () => {
+      const { win, posted, fromHost } = fakeWindow()
+      const host = connectToMcpViewHost(win)
+      const listener = vi.fn()
+      host.onSessionEnded(listener)
+
+      const call = host.callTool("view_send", {})
+      fromHost(
+        result(lastId(posted), {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: '{"error":{"code":"session_busy","message":"busy"}}',
+            },
+          ],
+        })
+      )
+      await expect(call).rejects.toBeInstanceOf(McpToolError)
+
+      expect(listener).not.toHaveBeenCalled()
+    })
+  })
+
   it("rejects a call the host answers with an error", async () => {
     const { win, posted, fromHost } = fakeWindow()
     const host = connectToMcpViewHost(win)
