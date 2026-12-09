@@ -69,7 +69,16 @@ METHOD_NOT_FOUND: Final = -32601
 INVALID_PARAMS: Final = -32602
 INTERNAL_ERROR: Final = -32603
 
-_METHODS: Final = frozenset({"initialize", "ping", "tools/list", "tools/call"})
+_METHODS: Final = frozenset(
+    {
+        "initialize",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+    }
+)
 
 # The probe that clients of the draft `2026-07-28` revision send first.
 # `request_refusal` answers it with HTTP 400 and -32600, an answer those
@@ -271,7 +280,11 @@ def request_refusal(
 
 
 def answer(
-    message: Message, *, instructions: str, tools: list[dict[str, Any]]
+    message: Message,
+    *,
+    instructions: str,
+    tools: list[dict[str, Any]],
+    resources: bool = False,
 ) -> dict[str, Any]:
     """The response to ``initialize``, ``ping``, or ``tools/list``, none of
     which runs anything.
@@ -294,7 +307,11 @@ def answer(
         message.id,
         {
             "protocolVersion": negotiate(params.get("protocolVersion")),
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {
+                "tools": {"listChanged": False},
+                # Only for the MCP Apps view, which `resources/read` serves.
+                **({"resources": {}} if resources else {}),
+            },
             # No title: Streamlit has no reliable source for an app's title.
             "serverInfo": {
                 "name": _SERVER_NAME,
@@ -305,7 +322,9 @@ def answer(
     )
 
 
-def tool_call(message: Message) -> ToolCall | None:
+def tool_call(
+    message: Message, *, extra_names: tuple[str, ...] = ()
+) -> ToolCall | None:
     """The tool a ``tools/call`` request names and its arguments, or None
     when its ``params`` name no tool of this server or give arguments that
     are not an object.
@@ -313,7 +332,8 @@ def tool_call(message: Message) -> ToolCall | None:
     A call without ``arguments``, or with ``null`` for them, has ``{}``.
     """
     params = message.params
-    if not isinstance(params, dict) or params.get("name") not in TOOL_NAMES:
+    names = (*TOOL_NAMES, *extra_names)
+    if not isinstance(params, dict) or params.get("name") not in names:
         return None
     arguments = params.get("arguments")
     if arguments is None:

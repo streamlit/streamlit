@@ -42,7 +42,7 @@ from streamlit.runtime.state import SCRIPT_RUN_WITHOUT_ERRORS_KEY
 from streamlit.runtime.state.common import is_element_id, user_key_from_element_id
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from google.protobuf.message import Message
 
@@ -593,6 +593,7 @@ def build_snapshot(
     messages: list[ForwardMsg],
     session_state: SessionState | None,
     query_params: dict[str, list[str]],
+    notices: Sequence[str] = (),
 ) -> Snapshot:
     """Build the snapshot document for the run that just settled.
 
@@ -602,7 +603,8 @@ def build_snapshot(
     to keep a fired ``st.chat_input`` or ``st.menu_button`` value. ``page`` and
     ``pages`` come from the run's ``new_session`` message; a later
     ``navigation`` message replaces that page list. Pass those messages or the
-    fields stay empty.
+    fields stay empty. ``notices`` are Streamlit's own notes about the snapshot,
+    which the document carries as ``notices`` when there are any.
     """
     root = tree.merge_deltas(messages)
     builder = _SnapshotBuilder(session_state)
@@ -650,6 +652,9 @@ def build_snapshot(
         "tree": {"type": "root", "children": children},
         "actions": builder.actions,
     }
+
+    if notices:
+        document["notices"] = list(notices)
 
     if builder.undescribed_types:
         # Commands that have not been given an agent-API description yet.

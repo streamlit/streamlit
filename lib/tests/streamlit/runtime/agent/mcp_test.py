@@ -197,8 +197,10 @@ def test_discover_is_always_refused_with_400_echoing_the_id(header: str | None) 
         ("tools/call", "2026-07-28", 400),
         ("ping", "2025-03-26", 400),
         ("initialize", "2026-07-28", None),
-        ("resources/list", None, 200),
-        ("resources/list", "2026-07-28", 200),
+        ("resources/list", None, None),
+        ("resources/list", "2026-07-28", 400),
+        ("prompts/list", None, 200),
+        ("prompts/list", "2026-07-28", 200),
     ],
 )
 def test_request_refusal_reads_the_method_then_the_version_header(

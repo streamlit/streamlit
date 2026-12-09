@@ -36,7 +36,7 @@ import time
 import zoneinfo
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 from streamlit import config, util
@@ -130,6 +130,13 @@ class _RequestContext:
         return None
 
 
+class _Viewer(Protocol):
+    """A browser that shows an agent session to the user."""
+
+    def send(self, msg: ForwardMsg) -> None:
+        """Send a message the session produced."""
+
+
 class AgentSessionClient(SessionClient):
     """A session client that accumulates messages instead of sending them.
 
@@ -178,6 +185,9 @@ class AgentSessionClient(SessionClient):
         self.query_string_update: str | None = None
         # The request the current interaction is serving, as `st.context` sees it.
         self.request_context: _RequestContext | None = None
+        # A browser attached to this session to show it to the user, if any:
+        # it gets every message the session produces. See `agent.view`.
+        self.viewer: _Viewer | None = None
 
     def write_forward_msg(self, msg: ForwardMsg) -> None:
         """Buffer a message. Never raises.
@@ -190,6 +200,15 @@ class AgentSessionClient(SessionClient):
             self._write(msg)
         except Exception:
             _LOGGER.exception("Agent session client failed to buffer a message.")
+        viewer = self.viewer
+        if viewer is not None:
+            try:
+                viewer.send(msg)
+            except Exception:
+                # A viewer that cannot keep up or has left is dropped. The
+                # session goes on without it.
+                _LOGGER.debug("Dropping the session's viewer.", exc_info=True)
+                self.viewer = None
 
     @property
     def messages(self) -> list[ForwardMsg]:
@@ -353,6 +372,15 @@ MAX_LOCALE_LENGTH: Final = 64
 LANGUAGE_TAG: Final = re.compile(r"[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
 
 
+# Streamlit's own note in a snapshot after the user changed the app in a view.
+# Fixed text: what changed is app content, which the model reads from the
+# snapshot itself.
+VIEW_CHANGED_NOTICE: Final = (
+    "The user changed the app in the view since your last call. This snapshot "
+    "shows its current state. Read the widget values before you write."
+)
+
+
 @functools.cache
 def _known_timezones() -> frozenset[str]:
     return frozenset(zoneinfo.available_timezones())
@@ -428,6 +456,11 @@ class AgentSession:
     # An interaction that outlasted the wait timeout and whose result nobody has
     # collected yet. Its run keeps going, and a retry waits for it.
     timed_out: _Interaction | None = None
+    # How many times the user changed the app in a view (see `agent.view`), and
+    # how many of those a snapshot has already reported to the model. A snapshot
+    # that finds more changes than it reported says so in its `notices`.
+    view_changes: int = 0
+    view_changes_reported: int = 0
 
 
 class AgentSessionRegistry:
@@ -1010,6 +1043,8 @@ async def _wait_and_build(
 
     _keep_query_string(session, interaction)
 
+    changes = session.view_changes
+    notices = (VIEW_CHANGED_NOTICE,) if changes > session.view_changes_reported else ()
     # Built and encoded off the event loop, because it reads every table's
     # Arrow data and runs the app's `format_func`s, which would stall every
     # session on the server. Safe while the session is claimed and settled: no
@@ -1026,10 +1061,11 @@ async def _wait_and_build(
             messages=session.client.messages,
             session_state=app_session.session_state,
             query_params=parse_qs(session.query_string, keep_blank_values=True),
+            notices=notices,
         )
     )
     try:
-        return await asyncio.shield(build)
+        built = await asyncio.shield(build)
     except asyncio.CancelledError:
         # The client left while the snapshot was built. The run has settled, so
         # its retry collects it, exactly as for a client that left earlier. The
@@ -1040,7 +1076,11 @@ async def _wait_and_build(
         await _wait_ignoring_cancellation(build)
         if not build.cancelled() and build.exception() is None:
             interaction.built = build.result()
+            session.view_changes_reported = changes
         raise
+    # Reported once the snapshot exists, so a failed build reports them next time.
+    session.view_changes_reported = changes
+    return built
 
 
 def _keep_query_string(session: AgentSession, interaction: _Interaction) -> None:
@@ -1094,6 +1134,7 @@ def _build_in_worker(
     messages: list[ForwardMsg],
     session_state: SessionState,
     query_params: dict[str, list[str]],
+    notices: tuple[str, ...] = (),
 ) -> _EncodedSnapshot:
     """Build and encode a snapshot with ``ctx`` as the thread's script context.
 
@@ -1107,6 +1148,7 @@ def _build_in_worker(
             messages=messages,
             session_state=session_state,
             query_params=query_params,
+            notices=notices,
         )
         return _EncodedSnapshot(
             snapshot=built_snapshot, body=encode(built_snapshot.document)

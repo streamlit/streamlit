@@ -1,0 +1,333 @@
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tests for `streamlit.runtime.agent.view`."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from streamlit.proto.BackMsg_pb2 import BackMsg
+from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.proto.WidgetStates_pb2 import WidgetState
+from streamlit.runtime.agent import view
+from streamlit.runtime.agent.errors import AgentRequestError
+
+
+def _delta(label: str = "") -> ForwardMsg:
+    msg = ForwardMsg()
+    msg.delta.new_element.text.body = label
+    return msg
+
+
+def _slider(widget_id: str, value: float) -> ForwardMsg:
+    msg = ForwardMsg()
+    msg.delta.new_element.slider.id = widget_id
+    msg.delta.new_element.slider.value.append(value)
+    return msg
+
+
+def _kind(msg: ForwardMsg) -> str | None:
+    return msg.WhichOneof("type")
+
+
+def _decode(encoded: list[str]) -> list[ForwardMsg]:
+    messages = []
+    for item in encoded:
+        msg = ForwardMsg()
+        msg.ParseFromString(base64.b64decode(item))
+        messages.append(msg)
+    return messages
+
+
+def _session(messages: list[ForwardMsg] | None = None) -> Any:
+    return SimpleNamespace(
+        client=SimpleNamespace(messages=messages or [], viewer=None),
+        busy=False,
+        last_used=0.0,
+        view_changes=0,
+        element_states={"x": 1},
+    )
+
+
+def _app_session(states: list[WidgetState] | None = None) -> Any:
+    app_session = MagicMock()
+    app_session.session_state.get_widget_states.return_value = states or []
+    return app_session
+
+
+def _encoded(back_msg: BackMsg) -> str:
+    return base64.b64encode(back_msg.SerializeToString()).decode()
+
+
+def _rerun(*, with_widgets: bool) -> BackMsg:
+    back_msg = BackMsg()
+    back_msg.rerun_script.query_string = ""
+    if with_widgets:
+        widget = back_msg.rerun_script.widget_states.widgets.add()
+        widget.id = "w"
+        widget.int_value = 3
+    return back_msg
+
+
+def test_tools_split_between_the_model_and_the_view() -> None:
+    tools = {tool["name"]: tool for tool in view.build_tools()}
+
+    assert tuple(tools) == view.VIEW_TOOL_NAMES
+    assert tools["show_view"]["_meta"]["ui"] == {"resourceUri": view.VIEW_RESOURCE_URI}
+    for name in ("view_poll", "view_send"):
+        # A host renders a view for each call of a tool that names the resource.
+        assert tools[name]["_meta"]["ui"] == {"visibility": ["app"]}
+
+
+def test_the_view_resource_is_listed_and_readable() -> None:
+    [listed] = view.list_resources()["resources"]
+    [content] = view.read_resource()["contents"]
+
+    assert listed["uri"] == content["uri"] == view.VIEW_RESOURCE_URI
+    assert content["mimeType"] == view.VIEW_MIME_TYPE
+    assert "view_poll" in content["text"]
+
+
+@pytest.mark.anyio
+async def test_a_poll_without_a_cursor_replays_the_session_in_browser_order() -> None:
+    new_session, finished = ForwardMsg(), ForwardMsg()
+    new_session.new_session.SetInParent()
+    finished.script_finished = ForwardMsg.FINISHED_SUCCESSFULLY
+    # The buffer holds them out of order.
+    session = _session([_delta("a"), finished, new_session, _delta("b")])
+
+    result = await view.poll(session, _app_session(), None, wait=0)
+
+    assert result.state == "live"
+    assert [_kind(msg) for msg in _decode(result.messages)] == [
+        "new_session",
+        "delta",
+        "delta",
+        "script_finished",
+    ]
+    assert result.cursor is not None
+    assert result.cursor.endswith(".4")
+
+
+@pytest.mark.anyio
+async def test_a_replayed_widget_carries_the_sessions_value() -> None:
+    state = WidgetState()
+    state.id = "s"
+    state.double_array_value.data.append(7.0)
+    session = _session([_slider("s", 1.0)])
+
+    result = await view.poll(session, _app_session([state]), None, wait=0)
+
+    [msg] = _decode(result.messages)
+    slider = msg.delta.new_element.slider
+    assert list(slider.value) == [7.0]
+    assert slider.set_value is True
+    assert msg.delta.new_element.has_one_shot_effect is True
+
+
+@pytest.mark.anyio
+async def test_a_poll_returns_what_came_after_its_cursor() -> None:
+    session = _session([_delta("first")])
+    app_session = _app_session()
+    first = await view.poll(session, app_session, None, wait=0)
+
+    session.client.viewer.send(_delta("second"))
+    second = await view.poll(session, app_session, first.cursor, wait=0)
+    third = await view.poll(session, app_session, second.cursor, wait=0)
+
+    assert [m.delta.new_element.text.body for m in _decode(second.messages)] == [
+        "second"
+    ]
+    assert third.state == "live"
+    assert third.messages == []
+    assert third.cursor == second.cursor
+
+
+@pytest.mark.anyio
+async def test_polling_keeps_the_session_in_use() -> None:
+    session = _session()
+    app_session = _app_session()
+    assert session.last_used == 0.0
+
+    first = await view.poll(session, app_session, None, wait=0)
+    after_attaching = session.last_used
+    await view.poll(session, app_session, first.cursor, wait=0)
+
+    assert after_attaching > 0
+    assert session.last_used >= after_attaching
+
+
+@pytest.mark.anyio
+async def test_a_poll_waits_for_the_next_message() -> None:
+    session = _session()
+    app_session = _app_session()
+    first = await view.poll(session, app_session, None, wait=0)
+
+    waiting = asyncio.ensure_future(
+        view.poll(session, app_session, first.cursor, wait=5)
+    )
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    session.client.viewer.send(_delta("late"))
+    result = await asyncio.wait_for(waiting, timeout=1)
+
+    assert len(result.messages) == 1
+
+
+@pytest.mark.anyio
+async def test_a_new_viewer_replaces_the_old_one() -> None:
+    session = _session([_delta("a")])
+    app_session = _app_session()
+    old = await view.poll(session, app_session, None, wait=0)
+    new = await view.poll(session, app_session, None, wait=0)
+    stale = await view.poll(session, app_session, old.cursor, wait=0)
+
+    assert stale.state == "replaced"
+    assert stale.messages == []
+    assert new.state == "live"
+    assert new.cursor != old.cursor
+
+
+@pytest.mark.anyio
+async def test_a_poll_without_a_viewer_is_lost() -> None:
+    result = await view.poll(_session(), _app_session(), "abc.3", wait=0)
+
+    assert result.state == "lost"
+
+
+@pytest.mark.anyio
+async def test_a_viewer_that_stopped_polling_is_dropped_by_the_session() -> None:
+    session = _session()
+    await view.poll(session, _app_session(), None, wait=0)
+
+    with (
+        patch.object(view, "VIEWER_TIMEOUT_SECONDS", -1.0),
+        pytest.raises(view.ViewerGone),
+    ):
+        session.client.viewer.send(_delta())
+
+
+@pytest.mark.anyio
+async def test_a_viewer_too_far_behind_must_start_over() -> None:
+    session = _session()
+    app_session = _app_session()
+    first = await view.poll(session, app_session, None, wait=0)
+
+    with patch.object(view, "MAX_PENDING_BYTES", 10):
+        session.client.viewer.send(_delta("a message longer than ten bytes"))
+    result = await view.poll(session, app_session, first.cursor, wait=0)
+    restarted = await view.poll(session, app_session, None, wait=0)
+
+    assert result.state == "lost"
+    assert session.client.viewer is not None
+    assert restarted.state == "live"
+
+
+@pytest.mark.anyio
+async def test_a_poll_batches_by_size_and_still_sends_one_large_message() -> None:
+    session = _session([_delta("x" * 100), _delta("y" * 100), _delta("z" * 100)])
+    app_session = _app_session()
+
+    with patch.object(view, "MAX_POLL_CHARACTERS", 150):
+        first = await view.poll(session, app_session, None, wait=0)
+        second = await view.poll(session, app_session, first.cursor, wait=0)
+        third = await view.poll(session, app_session, second.cursor, wait=0)
+
+    assert [len(r.messages) for r in (first, second, third)] == [1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "cursor", ["", "nodot", "abc.", ".3", "abc.-1", "abc.x", "abc.\u0661"]
+)
+@pytest.mark.anyio
+async def test_a_malformed_cursor_is_an_invalid_request(cursor: str) -> None:
+    with pytest.raises(AgentRequestError) as raised:
+        await view.poll(_session(), _app_session(), cursor, wait=0)
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_send_passes_an_allowed_message_to_the_app() -> None:
+    handled: list[BackMsg] = []
+    session = _session()
+
+    view.send(session, handled.append, _encoded(_rerun(with_widgets=False)))
+
+    assert [_kind(m) for m in handled] == ["rerun_script"]
+    assert session.last_used > 0
+    assert session.view_changes == 0
+    assert session.element_states == {"x": 1}
+
+
+def test_a_widget_change_is_counted_and_forgets_the_models_reads() -> None:
+    handled: list[BackMsg] = []
+    session = _session()
+
+    view.send(session, handled.append, _encoded(_rerun(with_widgets=True)))
+
+    assert len(handled) == 1
+    assert session.view_changes == 1
+    assert session.element_states == {}
+
+
+def test_send_refuses_while_the_model_interacts() -> None:
+    handled: list[BackMsg] = []
+    session = _session()
+    session.busy = True
+
+    with pytest.raises(AgentRequestError) as raised:
+        view.send(session, handled.append, _encoded(_rerun(with_widgets=True)))
+
+    assert raised.value.code == "session_busy"
+    assert handled == []
+    assert session.view_changes == 0
+
+
+def test_send_refuses_a_type_a_browser_keeps() -> None:
+    back_msg = BackMsg()
+    back_msg.clear_cache = True
+
+    with pytest.raises(AgentRequestError) as raised:
+        view.send(_session(), lambda _: None, _encoded(back_msg))
+
+    assert raised.value.code == "invalid_request"
+    assert "rerun_script" in raised.value.message
+
+
+@pytest.mark.parametrize("message", ["not base64!", "////", _encoded(BackMsg())])
+def test_send_refuses_what_is_not_a_backmsg(message: str) -> None:
+    with pytest.raises(AgentRequestError) as raised:
+        view.send(_session(), lambda _: None, message)
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_send_refuses_a_message_over_the_widget_state_limit() -> None:
+    with (
+        patch(
+            "streamlit.runtime.runtime_util.get_max_widget_state_size_bytes",
+            return_value=100,
+        ),
+        pytest.raises(AgentRequestError) as raised,
+    ):
+        view.send(_session(), lambda _: None, "A" * 1000)
+
+    assert raised.value.code == "request_too_large"
