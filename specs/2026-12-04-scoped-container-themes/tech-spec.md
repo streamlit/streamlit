@@ -113,8 +113,8 @@ message ThemeOverride {
 
 The wrapper exists only because `CustomThemeConfig.base` is a non-optional proto3 enum whose
 unset value is indistinguishable from `LIGHT`. The serializer never sets `values.base`, and
-the frontend must ignore it, because `skipUnsetThemeValues` does not skip enum `0` and a
-stray `LIGHT` would otherwise be read as a set value. Mode comes only from the wrapper's
+the frontend must ignore it, because `skipUnsetThemeValues` does not skip enum `0` and the
+merge in `patchThemeFromOverride` would treat a stray `LIGHT` as an explicit value. Mode comes only from the wrapper's
 `base`.
 
 Presence of the visual tokens falls into three groups:
@@ -143,8 +143,8 @@ message FlexContainer {
 ```
 
 `Block.FlexContainer` has no field 9 yet (field 6 is also unassigned and is not reused). Using
-it instead of a new field on `Block` keeps the theme out of every block type that never uses one, and it avoids spending a `Block` field ID on
-a feature one command uses. `FlexContainer` is also emitted by columns, cards, grids, and
+it instead of a new field on `Block` keeps the theme out of every block type that never uses
+one, and it avoids spending a `Block` field ID on a feature one command uses. `FlexContainer` is also emitted by columns, cards, grids, and
 loading placeholders, but only `st.container` sets the field. `Block.proto` imports
 `NewSession.proto` for the wrapper; the spike confirms there is no import cycle.
 
@@ -158,8 +158,9 @@ Regenerate protobufs with `make protobuf`.
 Add the `ThemeConfig` and `ThemeVariantConfig` `TypedDict`s and a serializer in a private
 module next to `container` (`elements/layouts.py` or a sibling), because `elements/lib/` holds
 helpers that several elements share. Move it there when the page-theme command needs it.
-Export the types from `streamlit.typing`. The
-serializer must:
+Export the types from `streamlit.typing`. Python's `ThemeConfig` is the author-facing partial
+mapping. It is unrelated to the frontend `ThemeConfig` type in `frontend/lib/src/theme/types.ts`,
+which is a fully resolved theme. The serializer must:
 
 1. Require a mapping, and reject unknown or camelCase keys with a `snake_case` suggestion.
 2. Map `base` `"light"` and `"dark"` to the wrapper's optional enum, leave it unset when it
@@ -224,7 +225,8 @@ in `availableThemes`. No resolution context is needed.
 function ScopedThemeProvider({ override, children }): ReactElement {
   const parent = useEmotionTheme()
   const { availableThemes, activeTheme } = useContext(ThemeContext)
-  // A stable serialization of the override: protobuf objects change identity on rerun.
+  // The override as a JSON string of its plain object ("" when empty). Protobuf objects
+  // change identity on rerun, and a string key lets the memo list complete dependencies.
   const overrideKey = serializeThemeOverride(override)
   const pageThemes = useMemo(
     () =>
@@ -236,9 +238,9 @@ function ScopedThemeProvider({ override, children }): ReactElement {
 
   const emotion = useMemo(
     () =>
-      isEmptyThemeOverride(override)
+      overrideKey === ""
         ? parent
-        : patchThemeFromOverride(override, parent, pageThemes),
+        : patchThemeFromOverride(JSON.parse(overrideKey), parent, pageThemes),
     [overrideKey, parent, pageThemes]
   )
 
@@ -260,10 +262,12 @@ sets. It never mutates the parent. In order:
    fields and ignore `values.base`, using the existing `mergeWith` and
    `skipUnsetThemeValues` behavior, after `omitUnsetThemeValues` drops the defaults that
    protobufjs exposes on the message prototype, so unset scalars do not erase shared values. Then resolve the surfaces: a `background_color`
-   with alpha is composited over the `bgColor` of the theme being patched, and a
-   `secondary_background_color` with alpha over the resulting background. The results are opaque,
-   so the flip test, derived colors, and `color-scheme` read what the user sees (product
-   decision 10). Other colors keep their alpha.
+   with alpha is composited over the parent's resolved `bgColor`, the surface the scope sits on,
+   and a `secondary_background_color` with alpha over the resulting background. Step 3's choice
+   of theme does not change the backdrop, so a nested scope with an explicit `base` still
+   composites over its enclosing scope and not over the page theme. The opaque results replace
+   the values: the painted background looks the same, and the flip test, derived colors, and
+   `color-scheme` read what the user sees (product decision 10). Other colors keep their alpha.
 3. Choose the theme to patch: the parent when `base` is absent; otherwise the
    page's theme for that mode, with no parent tokens. That is the configured Custom Theme
    Light or Dark if the page has one, else the single custom theme if its appearance matches
@@ -277,8 +281,8 @@ sets. It never mutates the parent. In order:
 4. Palette sources. For the sources the scope sets (`primary`, `bgColor`, `secondaryBg`,
    `bodyText`), compute `createEmotionColors` for the patched theme's colors with and without
    the change. Take the new value for each color that differs between the two results *and*
-   whose current value equals the "without" result, meaning the parent still holds the derived
-   default. That finds the colors that depend on a source (muted text, fills, chart palettes)
+   whose value on the theme being patched equals the result computed without the scope's change,
+   meaning that color is still a derived default. That finds the colors that depend on a source (muted text, fills, chart palettes)
    without a hand-written dependency list, and keeps colors the parent customized, such as a
    configured link or chart palette. The "without" side is cached per parent. `secondary`
    follows `primary` only when the scope sets it.
@@ -375,8 +379,9 @@ before parent inheritance:
   color on the new surface (see spike finding "Text paints with the background").
 - Both, always, when the wrapper has an explicit `base`.
 - `color-scheme` (`light` or `dark`, from the resolved background) on every surface the
-  container paints, as the sidebar, app root, and Vega-Lite do, so scrollbars and native
-  controls match.
+  container paints, as the sidebar, app root, and Vega-Lite do, so native form controls and
+  native scrollbars match. Streamlit's own `*:hover` scrollbar stays on the page theme (see the
+  Scrollbars bullet below), so this is not a rule that all scrollbars match.
 
 A primary-only scope paints nothing, so the surrounding surface shows through. Padding and
 border follow the existing `border` behavior. Elements added later through
@@ -468,7 +473,7 @@ Measured outcomes:
 | 13 | Cost of patching many themed containers. | **About 80 to 110 µs per container.** Vitest (jsdom), median of 7 runs: 200 identical scopes took 15 to 22 ms and 1000 took 76 to 106 ms (primary-only, surface colors, a flip, and an explicit `base`). That run measured higher than the per-override table under [Patch or rebuild](#patch-or-rebuild) (56 µs for `primary_color`), so the spec plans with the larger figure. Production build not measured. |
 | 14 | A themed container works inside `@st.dialog`, `st.popover`, `st.expander`, and a scrolling `st.container(height=...)`. | **Holds.** Each rendered the scope's background and text (`rgb(255, 247, 230)`, `rgb(59, 47, 30)`) and the scope's primary on its button (`rgb(194, 65, 12)`). A plain button in the same dialog kept the page primary. A themed container in a tab was not read while its tab was hidden. |
 | 15 | The theme does not change container or widget IDs, and survives caching. | **Holds.** In AppTest, a keyed container and a text input inside it kept their IDs when `theme` changed. A `@st.cache_data` function that creates a themed container replays it with its `theme` present. |
-| 16 | A translucent `background_color` is classified by what the user sees. | **Fails on the raw color; holds when resolved over the surface.** `rgba(220, 38, 38, 0.08)` has raw luminance 0.17, so on the light preset it reads as dark and flips the text. Resolved over the page it is `#fceeee` and the text stays `#2F2D2B`. A white 8% tint on the dark preset resolves to `#2a2927` with the dark text unchanged, and `#DC262614` matches the `rgba` case. Unit probe (jsdom), not run in a browser. |
+| 16 | A translucent `background_color` is classified by what the user sees. | **Fails on the raw color; holds when resolved over the surface.** `rgba(220, 38, 38, 0.08)` has raw luminance 0.17, so on the light preset it reads as dark and flips the text. Resolved over the page it is `#fceeee` and the text stays `#2F2D2B`. A white 8% tint on the dark preset resolves to `#2a2927` with the dark text unchanged, and `#DC262614` matches the `rgba` case. Unit probe (jsdom) for a scope that is not nested, not run in a browser. |
 | 17 | Non-hex palettes render in the chart engines. | **Holds for Plotly, ECharts, and Vega-Lite.** A scoped `chart_categorical_colors` of `oklch(0.7 0.2 30)`, `hsl(210, 80%, 45%)`, and `oklch(0.6 0.2 150)` rendered as coral, blue, and green in Plotly, in ECharts on canvas (sampled pixels `rgb(255, 97, 77)`, `rgb(23, 115, 207)`, `rgb(0, 158, 52)`) and SVG, and in Vega-Lite. PyDeck reads the primary color, and was checked with a hex value only. |
 
 ### Derived colors and costs
@@ -689,6 +694,8 @@ The spike is a scratch branch and is not meant to be merged.
 - Fully and partially transparent surface colors (`rgba(...)`, 8-digit hex) resolve over the
   surface they sit on: a light tint on a light page keeps the light variant's text, and a
   faint white on a dark page keeps the dark variant's.
+  A nested scope with an explicit `base` and a translucent background composites over its
+  enclosing scope, not over the page theme.
 - Non-hex palettes (`oklch()`, `hsl()`) reach Plotly, ECharts (canvas and SVG), Vega-Lite, and
   PyDeck.
 - A color the browser or `color2k` cannot parse is ignored with a warning and does not throw.
@@ -765,4 +772,4 @@ The implementation follows these recommendations; the alternatives are recorded 
 | 2 | **AppTest.** Does the container node expose the override? | Yes, as a `theme` attribute on the generic container `Block` (only `Grid` and `Card` expose `border` today), so tests can assert on a container's theme. | Build themed containers without exposing the value. |
 | 3 | **Vega-Lite tooltip theme.** How does a chart's tooltip get its own colors when the tooltip is one shared element? | Keep every chart's rule mounted, and re-insert the hovered chart's rule last by bumping its `Global`'s `key` on `pointerenter`. It keeps `#vg-tooltip-element`, which E2E tests use, adds no dependency, never unmounts a rule, and was verified for a page and a scoped chart. | Mount the theme rule only while the pointer is inside the chart: unmounting on leave can drop the colors of a tap-shown tooltip or flash a hiding one unstyled. One tooltip element per theme (vega-tooltip `id` option): changes the id the page uses today. Set inline styles when the tooltip shows through a custom handler: needs `vega-tooltip` as a direct dependency. |
 | 4 | **Sharing patched themes between identical scopes.** | No cache in v1: about 0.1 ms per container on mount, nothing on reruns (spike item 13). | A cache keyed on the parent theme and the override, if the production build shows a cost. |
-| 5 | **Field location.** `FlexContainer.theme` or `Block.theme`? | `FlexContainer.theme = 9`. Only `st.container` emits it, so the field stays with the block type that uses it and `Block` spends no field ID. | `Block.theme`: one field ID now, and no later move if a second command (for example `st.card`) takes `theme`. [Extending to other containers](#extending-to-other-containers) plans that move, with `FlexContainer.theme` kept as an alias for one release, so choosing `Block.theme` now trades a field ID for skipping the alias. |
+| 5 | **Field location.** `FlexContainer.theme` or `Block.theme`? | `FlexContainer.theme = 9`. Only `st.container` emits it, so the field stays with the block type that uses it and `Block` spends no field ID. | `Block.theme`: one field ID now, and no later move if a second command (for example `st.card`) takes `theme`. [Extending to other containers](#extending-to-other-containers) plans that move, with `FlexContainer.theme` kept as an alias for one release, so choosing `Block.theme` now consumes one `Block` field ID but avoids moving the field, and keeping a one-release `FlexContainer.theme` alias, if another command later adopts `theme`. |
