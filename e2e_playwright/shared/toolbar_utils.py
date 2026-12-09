@@ -30,16 +30,12 @@ FLOATING_OVERLAY_PORTAL_ID = "stFloatingOverlayPortal"
 
 
 def get_element_toolbar(app: Page, widget_element: Locator) -> Locator:
-    """Return the toolbar for an element.
+    """Return the revealed toolbar for an element (callers must hover or lock it first).
 
-    Floating toolbars are descendants of the element. Beside toolbars inside
-    cards are portaled to ``#stFloatingOverlayPortal`` and linked to the
-    in-tree anchor via ``data-st-toolbar-id``. Callers must hover or lock the
-    element first so the bar is revealed (computed opacity 1).
-
-    Playwright's ``:visible`` treats ``opacity: 0`` as visible, so the portal
-    path waits for the matching bar's computed opacity to become ``1`` rather
-    than relying on ``:visible``.
+    Returns the in-tree toolbar when present. Otherwise returns the beside
+    toolbar portaled to ``#stFloatingOverlayPortal`` that matches the element's
+    ``data-st-toolbar-id``. Waits for ``opacity: 1``, because Playwright's
+    ``:visible`` ignores opacity.
     """
     in_tree = widget_element.get_by_test_id("stElementToolbar")
     anchor = widget_element.get_by_test_id("stElementToolbarAnchor")

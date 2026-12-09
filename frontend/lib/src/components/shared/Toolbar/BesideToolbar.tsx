@@ -15,31 +15,24 @@
  */
 
 /**
- * Beside (vertical) element toolbar.
+ * Element toolbar rendered beside its element, used for `st.card` bodies.
  *
- * Product constraints that lock this design (do not re-litigate without
- * product sign-off):
- * - Must not cover a card header or other fixed chrome above the element.
- * - Must not cover interactive chrome inside the element (map/DF controls).
- * - Must not reserve a permanent content gutter for the bar.
- * - Must stay fully keyboard- and screen-reader-accessible.
+ * The bar lives in the shared overlay portal so it is never clipped and never
+ * covers the card header or the element's own controls, and no permanent
+ * gutter is reserved for it. One visually hidden entry button stays in the
+ * element's place in the tab order. The portaled buttons are not tabbable
+ * until focus enters through that button or lands on a bar button.
  *
- * Those rules leave one viable layout: a Floating UI portal beside the
- * element, with a single in-tree entry sentinel that holds the bar's place
- * in the page tab order. Portaled buttons stay tabindex=-1 until focus
- * enters through that sentinel (or lands on a bar button).
- *
- * Frozen keyboard / layout model:
- * - One entry sentinel in the element's DOM place; no before/after parking.
- * - `isKeyboardInToolbar` gates bar button tab indices; host focus-open uses
- *   `:focus-visible` so mouse clicks do not stick the bar open.
- * - `scrollIntoView` on bar focus only when the target matches `:focus-visible`
- *   (mouse mousedown must not move the fixed bar before mouseup).
- * - Empty bars (`hasActions` false) render the anchor only — no sentinel/portal.
- * - Flip to the opposite side before shifting over the element; no crossAxis
- *   shift that would cover interactive chrome.
- * - Stay mounted through element fullscreen: raise z-index to `popup` and use
- *   top-end placement so the bar is not remounted into the overlay toolbar.
+ * Behavior to preserve:
+ * - Host focus opens the bar only for `:focus-visible` focus, so a mouse click
+ *   on the element does not leave it stuck open.
+ * - Focusing a bar button scrolls the element into view only for keyboard
+ *   focus. A mouse press must not move the fixed bar before the click ends.
+ * - A bar without actions renders only the in-tree anchor.
+ * - The bar flips to the opposite side before shifting over the element, and
+ *   only shifts along its alignment axis.
+ * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
+ *   becomes a horizontal bar at the top-end of the frame.
  */
 
 import {
@@ -106,10 +99,20 @@ function isFocusVisibleTarget(target: EventTarget | null): target is Element {
   return target instanceof Element && target.matches(":focus-visible")
 }
 
+/** True when `element` is inside an expanded element-fullscreen frame. */
+function isUnderExpandedFullscreen(element: Element | null): boolean {
+  return (
+    element !== null &&
+    element.closest(`[${FULL_SCREEN_EXPANDED_ATTR}="true"]`) !== null
+  )
+}
+
 /**
  * Next or previous tabbable in document order relative to `from`.
  * Skips portaled beside bars (bridged by the in-tree entry sentinel) but keeps
- * in-tree floating toolbars in the normal sequence.
+ * in-tree floating toolbars in the normal sequence. Any `tabIndex >= 0` element
+ * counts as tabbable, so radio-group roving focus and shadow DOM are not
+ * modeled.
  */
 function findAdjacentTabbable(
   from: HTMLElement | null,
@@ -175,12 +178,13 @@ export interface BesideToolbarProps {
 }
 
 /**
- * Renders a vertical toolbar to the right of its element in the floating
- * overlay portal, so clipping ancestors (sidebar, narrow columns) can't cut it
- * off. The element is the parent of the in-tree anchor span. The bar and the
- * element live in separate DOM subtrees, so hover is tracked on `document`.
- * Keyboard users reach the bar through an in-tree entry sentinel that holds
- * its place in the tab order.
+ * Renders the element's toolbar in the floating overlay portal beside the
+ * element (right by default, left when space is tight, top-end in
+ * fullscreen), so clipping ancestors such as the sidebar and narrow columns
+ * can't cut it off. The element is the parent of the in-tree anchor span. The
+ * bar and the element live in separate DOM subtrees, so hover is tracked on
+ * `document`. Keyboard users reach the bar through an in-tree entry button
+ * that holds its place in the tab order.
  */
 export function BesideToolbar({
   locked,
@@ -214,8 +218,7 @@ export function BesideToolbar({
   // body, so the bar must stack at `popup` to stay above it.
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
   // True when the reference sits under an expanded fullscreen frame. The bar
-  // stays beside (no remount) but uses `popup` + top-end placement so it paints
-  // above the frame and keeps familiar fullscreen chrome position.
+  // then stacks at `popup` and sits at the top-end as a horizontal bar.
   const [isInExpandedFullscreen, setIsInExpandedFullscreen] = useState(false)
   // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
   // background card toolbars drop out of the a11y tree while `st.dialog` is open.
@@ -278,11 +281,7 @@ export function BesideToolbar({
     elementRef.current = element
     refs.setReference(element)
     setIsInOverlayRoot(element?.closest("[data-st-overlay-root]") !== null)
-    setIsInExpandedFullscreen(
-      element?.closest(
-        `[data-testid="stFullScreenFrame"][${FULL_SCREEN_EXPANDED_ATTR}="true"]`
-      ) !== null
-    )
+    setIsInExpandedFullscreen(isUnderExpandedFullscreen(element))
     // Measure before paint so a locked bar on a zero-size host (inactive tab,
     // collapsed expander) does not briefly stick at the viewport origin.
     if (element) {
@@ -291,34 +290,6 @@ export function BesideToolbar({
       setHasSize(rect.width > 0 && rect.height > 0)
     }
   }, [refs])
-
-  // Track fullscreen expand/collapse on ancestor frames without remounting.
-  useEffect(() => {
-    const element = elementRef.current
-    if (!element) {
-      return undefined
-    }
-    const syncFullscreen = (): void => {
-      setIsInExpandedFullscreen(
-        element.closest(
-          `[data-testid="stFullScreenFrame"][${FULL_SCREEN_EXPANDED_ATTR}="true"]`
-        ) !== null
-      )
-    }
-    syncFullscreen()
-    const observer = new MutationObserver(syncFullscreen)
-    let node: Node | null = element
-    while (node) {
-      if (node instanceof Element) {
-        observer.observe(node, {
-          attributes: true,
-          attributeFilter: [FULL_SCREEN_EXPANDED_ATTR],
-        })
-      }
-      node = node.parentNode
-    }
-    return () => observer.disconnect()
-  }, [])
 
   // Recompute as soon as the bar opens so the first paint is not stale after
   // a layout shift that happened while it was hidden.
@@ -441,26 +412,29 @@ export function BesideToolbar({
     return () => observer.disconnect()
   }, [])
 
-  // Keep the portaled bar inert whenever its reference sits under an inert or
-  // aria-hidden ancestor (e.g. the page behind an open `st.dialog`).
+  // Follow ancestor state that changes without remounting the bar:
+  // - an expanded fullscreen frame (the bar stacks above it), and
+  // - an inert or aria-hidden ancestor (e.g. the page behind an open
+  //   `st.dialog`), which keeps the portaled bar inert too.
   useEffect(() => {
     const element = elementRef.current
     if (!element) {
       return undefined
     }
-    const syncInert = (): void => {
+    const syncAncestorState = (): void => {
+      setIsInExpandedFullscreen(isUnderExpandedFullscreen(element))
       setIsReferenceInert(
         element.closest('[inert], [aria-hidden="true"]') !== null
       )
     }
-    syncInert()
-    const observer = new MutationObserver(syncInert)
+    syncAncestorState()
+    const observer = new MutationObserver(syncAncestorState)
     let node: Node | null = element
     while (node) {
       if (node instanceof Element) {
         observer.observe(node, {
           attributes: true,
-          attributeFilter: ["inert", "aria-hidden"],
+          attributeFilter: [FULL_SCREEN_EXPANDED_ATTR, "inert", "aria-hidden"],
         })
       }
       node = node.parentNode
@@ -470,7 +444,7 @@ export function BesideToolbar({
 
   // Stack the bar with its surroundings:
   // - dialogs, popovers, expanded fullscreen: `popup` (above the frame)
-  // - sidebar: one above `StyledSidebar` (`header + 1`)
+  // - sidebar: `header + 2`, one above `StyledSidebar` (`header + 1`)
   // - main page: `priority`, below the app header and `st.bottom`
   const shownZIndex =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
@@ -497,13 +471,12 @@ export function BesideToolbar({
     []
   )
 
-  // Stable ref callback. Passing refs.setFloating directly trips
-  // @typescript-eslint/unbound-method. Read tabbable state from a ref so this
-  // callback identity does not change when focus enters or leaves the bar.
+  // Initialize button tab indices when the portal attaches (the tab-index
+  // effect can run before the node exists). The tabbable state is read from a
+  // ref so this callback stays stable as focus enters or leaves the bar.
   const setFloatingRef = useCallback(
     (node: HTMLDivElement | null): void => {
       refs.setFloating(node)
-      // Apply on attach: the tab-index effect can run before the ref exists.
       applyToolbarButtonTabIndices(node, isKeyboardInToolbarRef.current)
     },
     [refs, applyToolbarButtonTabIndices]
@@ -525,8 +498,6 @@ export function BesideToolbar({
     button?.focus()
   }
 
-  // Record the last Tab direction so the entry sentinel focuses the first
-  // action (Tab) or the last action (Shift+Tab).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Tab") {
@@ -555,10 +526,11 @@ export function BesideToolbar({
     applyToolbarButtonTabIndices,
   ])
 
-  // Focused actions can unmount without a `focusout` (e.g. Clear selection).
-  // Drop keyboard-in-toolbar state so remaining buttons don't sit in
-  // document-end tab order. Skip while focus is still on the entry sentinel
-  // (activation focuses a button on a microtask).
+  // The portal can unmount without a `focusout`: a focused action may be
+  // removed (e.g. Clear selection), or the host may shrink to zero size. Drop
+  // keyboard-in-toolbar state so remaining buttons don't sit in document-end
+  // tab order. Skip while focus is still on the entry sentinel (activation
+  // focuses a button on a microtask).
   useEffect(() => {
     if (!isKeyboardInToolbar) {
       return
@@ -572,7 +544,7 @@ export function BesideToolbar({
       return
     }
     leaveToolbar()
-  }, [children, isKeyboardInToolbar, refs.floating])
+  }, [children, hasSize, isKeyboardInToolbar, refs.floating])
 
   const activateToolbarFromSentinel = (which: "first" | "last"): void => {
     // Drop inert before the microtask focus so the button can take it.
@@ -697,8 +669,8 @@ export function BesideToolbar({
             >
               <BesideToolbarTooltipContext.Provider value={tooltipSide}>
                 <StyledToolbar
-                  // Fullscreen chrome uses a horizontal bar at top-end.
-                  isBeside={!isInExpandedFullscreen}
+                  // Vertical beside the element; horizontal in fullscreen.
+                  isVertical={!isInExpandedFullscreen}
                   data-testid="stElementToolbarButtonContainer"
                 >
                   {children}

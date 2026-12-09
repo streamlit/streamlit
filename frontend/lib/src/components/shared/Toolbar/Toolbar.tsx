@@ -178,8 +178,8 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     reactNodeHasElement(children) ||
     showFullscreenButton ||
     showCloseFullscreenButton
-  // Card bodies keep the beside portal through element fullscreen. Stacking and
-  // placement adjust inside BesideToolbar (popup z-index + top-end).
+  // Card bodies set this so the toolbar renders beside the element (see
+  // `BesideToolbar`).
   const isPlacedBeside = useContext(ToolbarBesideContext)
 
   const actions = (

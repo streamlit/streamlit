@@ -27,6 +27,7 @@ import { userEvent } from "@testing-library/user-event"
 import { Dataframe as DataframeProto } from "@streamlit/protobuf"
 
 import { DATAFRAME_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Quiver } from "~lib/dataframes/Quiver"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import * as UseScrollbarGutterSize from "~lib/hooks/useScrollbarGutterSize"
@@ -1228,6 +1229,45 @@ describe("DataFrame widget", () => {
 
     fireEvent.blur(container, { relatedTarget: null })
     expect(currentCell()).toBeUndefined()
+  })
+
+  it("keeps the cell selection when focus moves to its own beside toolbar", () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <DataFrame {...props} />
+      </ToolbarBesideContext.Provider>
+    )
+
+    act(() => {
+      invokeDataEditorCallback("onGridSelectionChange", cellSelection())
+    })
+    act(() => {
+      invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
+    })
+    const container = screen.getByTestId("stDataFrame")
+    const ownToolbarId = container
+      .querySelector("[data-st-toolbar-id]")
+      ?.getAttribute("data-st-toolbar-id")
+    expect(ownToolbarId).toBeTruthy()
+
+    // A portaled bar lives outside the dataframe container, so `contains()`
+    // cannot see it. Matching `data-st-toolbar-id` keeps the selection only for
+    // this dataframe's own toolbar.
+    const ownToolbarAction = document.createElement("button")
+    ownToolbarAction.setAttribute("data-st-toolbar-id", ownToolbarId ?? "")
+    const otherToolbarAction = document.createElement("button")
+    otherToolbarAction.setAttribute("data-st-toolbar-id", "other-toolbar")
+    document.body.append(ownToolbarAction, otherToolbarAction)
+    try {
+      fireEvent.blur(container, { relatedTarget: ownToolbarAction })
+      expect(currentCell()).toEqual([1, 0])
+
+      fireEvent.blur(container, { relatedTarget: otherToolbarAction })
+      expect(currentCell()).toBeUndefined()
+    } finally {
+      ownToolbarAction.remove()
+      otherToolbarAction.remove()
+    }
   })
 
   it("keeps the cell selection on blur while the pointer is over the grid", () => {

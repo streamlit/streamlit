@@ -266,36 +266,16 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     expect(get_vega_graphics_document(below_chart)).to_be_attached()
     app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
     expect(below_chart).not_to_be_in_viewport()
-    below_anchor = below.get_by_test_id("stElementToolbarAnchor")
-    expect(below_anchor).to_be_attached()
-    below_anchor.evaluate(
-        """anchor => {
-          const host = anchor.parentElement
-          if (!host || !host.parentElement) {
-            throw new Error("missing below-fold toolbar host")
-          }
-          const probe = document.createElement("button")
-          probe.type = "button"
-          probe.textContent = "probe"
-          probe.style.position = "fixed"
-          probe.style.top = "0"
-          probe.style.left = "0"
-          host.parentElement.insertBefore(probe, host)
-          probe.focus({ preventScroll: true })
-          window.__stToolbarProbe = probe
-        }"""
+    expect(below.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    # `preventScroll` keeps the chart clipped below the fold while focus moves.
+    get_element_by_key(app, "before_grid").get_by_role("button").evaluate(
+        "button => button.focus({ preventScroll: true })"
     )
     app.keyboard.press("Tab")
     below_toolbar = get_element_toolbar(app, below)
     expect(below_toolbar.locator(":focus")).to_have_count(1)
     expect(below_toolbar).to_have_css("opacity", "1")
     expect(below_toolbar).to_have_css("visibility", "visible")
-    app.evaluate(
-        """() => {
-          window.__stToolbarProbe?.remove()
-          delete window.__stToolbarProbe
-        }"""
-    )
 
 
 def test_card_element_toolbar_beside_fullscreen_click(app: Page):

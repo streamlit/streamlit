@@ -99,13 +99,13 @@ export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   }
 )
 
-export const StyledToolbar = styled.div<{ isBeside?: boolean }>(
-  ({ theme, isBeside = false }) => ({
+export const StyledToolbar = styled.div<{ isVertical?: boolean }>(
+  ({ theme, isVertical = false }) => ({
     color: hasLightBackgroundColor(theme)
       ? theme.colors.fadedText60
       : theme.colors.bodyText,
     display: "flex",
-    flexDirection: isBeside ? "column" : "row",
+    flexDirection: isVertical ? "column" : "row",
     alignItems: "center",
     justifyContent: "flex-end",
     boxShadow: theme.shadows.toolbar,
