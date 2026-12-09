@@ -207,7 +207,8 @@ with st.container(border=True, theme=card_theme):
 
 ### Precedence and inheritance
 
-A scope is resolved in layers. Each layer overrides only the tokens it sets:
+A scope is resolved in layers. Each layer overrides the tokens it sets, plus the colors derived
+from them (decision 5):
 
 1. Streamlit's built-in preset, light or dark.
 2. The `config.toml` theme: shared values, then `[theme.light]` or `[theme.dark]`, plus
