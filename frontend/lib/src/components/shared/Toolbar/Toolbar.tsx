@@ -39,7 +39,11 @@ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/Streamli
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 
-import { BesideToolbar, BesideToolbarTooltipContext } from "./BesideToolbar"
+import {
+  BesideToolbar,
+  BesideToolbarTooltipContext,
+  type BesideToolbarTooltipSide,
+} from "./BesideToolbar"
 import {
   StyledToolbar,
   StyledToolbarWrapper,
@@ -73,7 +77,7 @@ function reactNodeHasElement(node: ReactNode): boolean {
 }
 
 function toolbarActionTooltipPlacement(
-  side: "left" | "right" | null
+  side: BesideToolbarTooltipSide
 ): Placement {
   if (side === "left") {
     return Placement.LEFT
@@ -178,9 +182,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     reactNodeHasElement(children) ||
     showFullscreenButton ||
     showCloseFullscreenButton
-  // Card bodies set this so the toolbar renders beside the element (see
-  // `BesideToolbar`).
-  const isPlacedBeside = useContext(ToolbarBesideContext)
+  const isBeside = useContext(ToolbarBesideContext)
 
   const actions = (
     <>
@@ -204,7 +206,7 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     </>
   )
 
-  if (isPlacedBeside) {
+  if (isBeside) {
     return (
       <BesideToolbar
         locked={locked || isFullScreen}

@@ -19,9 +19,14 @@
  *
  * The bar lives in the shared overlay portal so it is never clipped by the card
  * and never covers the element's own controls, and no permanent gutter is
- * reserved for it. One visually hidden entry button stays in the
- * element's place in the tab order. The portaled buttons are not tabbable
- * until focus enters through that button or lands on a bar button.
+ * reserved for it. One visually hidden entry tab stop stays in the element's
+ * place in the tab order. The portaled buttons are not tabbable until focus
+ * enters through that tab stop or lands on a bar button.
+ *
+ * Why a portal instead of an in-tree `position: fixed` bar: an in-tree bar
+ * would get native tab order, but ancestor stacking contexts and `transform` /
+ * `contain` containing blocks would clip or mis-place it. The portal avoids
+ * that and needs the entry tab stop and the tab-order handling below.
  *
  * Behavior to preserve:
  * - Host focus opens the bar only for `:focus-visible` focus, so a mouse click
@@ -29,13 +34,11 @@
  * - Focusing a bar button scrolls the element into view only for keyboard
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
- * - Placement priority: the bar never covers its own element and keeps every
- *   action visible (in the viewport and, on the main page, below the app
- *   header) while its element is in view. When space is tight (for example a
- *   short element near the viewport bottom) it may briefly overlap neighboring
- *   content, such as a card header, like a popover would. It flips to the
- *   opposite side before overlapping the element and shifts only along its
- *   alignment axis.
+ * - Placement: the bar never covers its own element. It flips to the opposite
+ *   side before overlapping it and shifts only along its alignment axis. While
+ *   the element is in view, every action stays in the viewport (and below the
+ *   app header on the main page), even if that briefly overlaps neighboring
+ *   content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
  */
@@ -115,7 +118,7 @@ function isUnderExpandedFullscreen(element: Element | null): boolean {
 
 /**
  * Next or previous tabbable in document order relative to `from`.
- * Skips portaled beside bars (bridged by the in-tree entry sentinel) but keeps
+ * Skips portaled beside bars (bridged by the in-tree entry tab stop) but keeps
  * in-tree floating toolbars in the normal sequence. Any `tabIndex >= 0` element
  * counts as tabbable, so radio-group roving focus and shadow DOM are not
  * modeled.
@@ -141,7 +144,7 @@ function findAdjacentTabbable(
         if (node.tabIndex < 0) {
           return NodeFilter.FILTER_SKIP
         }
-        // Only portaled beside bars are bridged by the entry sentinel; in-tree
+        // Only portaled beside bars are bridged by the entry tab stop; in-tree
         // floating toolbars must stay in the normal tab sequence.
         if (
           node.closest(`#${FLOATING_OVERLAY_PORTAL_ID} .stElementToolbar`) !==
@@ -152,6 +155,8 @@ function findAdjacentTabbable(
         if ("disabled" in node && (node as HTMLButtonElement).disabled) {
           return NodeFilter.FILTER_SKIP
         }
+        // Skip elements hidden with the HTML `hidden` attribute, including
+        // `hidden="until-found"` (`hidden` is `boolean | "until-found"`).
         if (node.hidden !== false) {
           return NodeFilter.FILTER_SKIP
         }
@@ -189,7 +194,7 @@ export interface BesideToolbarProps {
  * fullscreen), so clipping ancestors such as the sidebar and narrow columns
  * can't cut it off. The element is the parent of the in-tree anchor span. The
  * bar and the element live in separate DOM subtrees, so hover is tracked on
- * `document`. Keyboard users reach the bar through an in-tree entry button
+ * `document`. Keyboard users reach the bar through an in-tree entry tab stop
  * that holds its place in the tab order.
  */
 export function BesideToolbar({
@@ -206,7 +211,7 @@ export function BesideToolbar({
   const toolbarId = toolbarIdProp ?? generatedToolbarId
   const anchorRef = useRef<HTMLSpanElement>(null)
   const entryTabStopRef = useRef<HTMLButtonElement>(null)
-  // Record the last Tab direction so the entry sentinel focuses the first
+  // Record the last Tab direction so the entry tab stop focuses the first
   // action (Tab) or the last action (Shift+Tab).
   const lastTabDirectionRef = useRef<"forward" | "backward" | null>(null)
   const elementRef = useRef<HTMLElement | null>(null)
@@ -233,6 +238,7 @@ export function BesideToolbar({
   // inactive tab or collapsed expander), so unmount the bar in that case.
   // Otherwise a locked bar sticks to the viewport's top-left corner.
   const [hasSize, setHasSize] = useState(true)
+  /** True while the hover-close timer runs, so further outside mouseovers don't restart the delay. */
   const closePendingRef = useRef(false)
   const gapPx = useMemo(
     () => convertRemToPx(theme.spacing.twoXS),
@@ -245,17 +251,20 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // Main-page bars stack under the fixed app header, so the visible area for
-  // both the bar and its element starts below it.
-  const isUnderAppHeader = !isAboveAppChrome && !isInSidebar
+  // Main-page bars stay below the fixed app header, so their visible area (for
+  // `shift` and `hide`) starts under it. Sidebar, dialog, popover, and
+  // fullscreen bars stack above it. The inset assumes a visible header: in a
+  // bare embed the header band is transparent, which costs at most a slightly
+  // lower bar.
+  const shouldClearAppHeader = !isAboveAppChrome && !isInSidebar
   const visibleAreaPadding = useMemo(
     () => ({
-      top: isUnderAppHeader ? headerPx + gapPx : gapPx,
+      top: shouldClearAppHeader ? headerPx + gapPx : gapPx,
       right: gapPx,
       bottom: gapPx,
       left: gapPx,
     }),
-    [gapPx, headerPx, isUnderAppHeader]
+    [gapPx, headerPx, shouldClearAppHeader]
   )
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
@@ -269,7 +278,7 @@ export function BesideToolbar({
 
   const isShown = locked || isHovered || isFocusWithin
 
-  // Position only; tab order uses an in-tree sentinel instead of Floating UI's
+  // Position only; tab order uses an in-tree entry tab stop instead of Floating UI's
   // preserveTabOrder guards (those leave always-mounted portal content reachable
   // from the end of document.body).
   const { refs, floatingStyles, middlewareData, update, placement } =
@@ -541,7 +550,7 @@ export function BesideToolbar({
   }
 
   // Keep portaled buttons out of the tab order until focus enters the bar
-  // through the entry sentinel or lands on a bar button. Mouse clicks still
+  // through the entry tab stop or lands on a bar button. Mouse clicks still
   // work while hover or lock shows the bar.
   useEffect(() => {
     applyToolbarButtonTabIndices(refs.floating.current, isKeyboardInToolbar)
@@ -556,7 +565,7 @@ export function BesideToolbar({
   // The portal can unmount without a `focusout`: a focused action may be
   // removed (e.g. Clear selection), or the host may shrink to zero size. Drop
   // keyboard-in-toolbar state so remaining buttons don't sit in document-end
-  // tab order. Skip while focus is still on the entry sentinel (activation
+  // tab order. Skip while focus is still on the entry tab stop (activation
   // focuses a button on a microtask).
   useEffect(() => {
     if (!isKeyboardInToolbar) {
@@ -573,7 +582,7 @@ export function BesideToolbar({
     leaveToolbar()
   }, [children, hasSize, isKeyboardInToolbar, refs.floating])
 
-  const activateToolbarFromSentinel = (which: "first" | "last"): void => {
+  const activateToolbarFromEntryTabStop = (which: "first" | "last"): void => {
     // Drop inert before the microtask focus so the button can take it.
     refs.floating.current?.removeAttribute("inert")
     setIsFocusWithin(true)
@@ -583,8 +592,8 @@ export function BesideToolbar({
     })
   }
 
-  // The entry sentinel holds the bar's tab stop in the element's place in the
-  // tab order and forwards focus right away: Tab enters the first action,
+  // The entry tab stop holds the bar's place in the tab order, next to the
+  // element, and forwards focus right away: Tab enters the first action,
   // Shift+Tab the last. Leaving the bar moves focus to the adjacent in-tree
   // control, or blurs at the start of the page.
   const handleEntryTabStopFocus = (
@@ -594,7 +603,7 @@ export function BesideToolbar({
       // Leave focus for a following click (screen-reader / mouse activate).
       return
     }
-    activateToolbarFromSentinel(
+    activateToolbarFromEntryTabStop(
       lastTabDirectionRef.current === "backward" ? "last" : "first"
     )
   }
@@ -638,7 +647,7 @@ export function BesideToolbar({
   }
 
   // Keep the bar mounted while the element has size and at least one action.
-  // A bar with no actions renders neither the sentinel nor the portal.
+  // A bar with no actions renders neither the entry tab stop nor the portal.
   return (
     <>
       {/* In-tree marker: its parent is the element the bar is positioned beside and hovered with. */}
@@ -657,11 +666,11 @@ export function BesideToolbar({
             type="button"
             ref={entryTabStopRef}
             tabIndex={isKeyboardInToolbar ? -1 : 0}
-            aria-label={toolbarActionAriaLabel("Toolbar", labelContext)}
+            aria-label={toolbarActionAriaLabel("Show toolbar", labelContext)}
             data-st-toolbar-tabstop="entry"
             data-st-toolbar-id={toolbarId}
             onFocus={handleEntryTabStopFocus}
-            onClick={() => activateToolbarFromSentinel("first")}
+            onClick={() => activateToolbarFromEntryTabStop("first")}
           />
           <FloatingPortal
             id={FLOATING_OVERLAY_PORTAL_ID}

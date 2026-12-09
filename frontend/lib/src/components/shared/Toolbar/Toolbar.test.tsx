@@ -627,7 +627,7 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
-  it("opens the beside toolbar from an entry-sentinel click", async () => {
+  it("opens the beside toolbar from an entry-tab-stop click", async () => {
     render(
       <ToolbarBesideContext.Provider value={true}>
         <div data-testid="toolbar-host">
@@ -640,7 +640,9 @@ describe("Toolbar beside an element", () => {
 
     await flushFloatingUi()
 
-    const entryStop = screen.getByRole("button", { name: "Toolbar: Chart" })
+    const entryStop = screen.getByRole("button", {
+      name: "Show toolbar: Chart",
+    })
     await userEvent.click(entryStop)
 
     await waitFor(() => {
@@ -797,7 +799,7 @@ describe("Toolbar beside an element", () => {
     })
   })
 
-  it("omits entry sentinel and portal when the beside toolbar has no actions", async () => {
+  it("omits entry tab stop and portal when the beside toolbar has no actions", async () => {
     render(
       <>
         <button type="button">before</button>
@@ -960,7 +962,7 @@ describe("Toolbar beside an element", () => {
       ).toBeNull()
     })
     expect(document.activeElement).not.toBe(entryStop)
-    // Entry sentinel stays available so the next Tab can re-enter the bar.
+    // Entry tab stop stays available so the next Tab can re-enter the bar.
     expect(entryStop.tabIndex).toBe(0)
     await flushFloatingUi()
   })
