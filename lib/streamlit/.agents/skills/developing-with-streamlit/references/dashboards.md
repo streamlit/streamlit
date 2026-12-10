@@ -70,7 +70,7 @@ with st.container(border=True):
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
 ```
 
-- A label that is only an icon makes an icon-only trigger without a chevron. Screen readers announce its purpose, not the icon name:
+- A label that is only one of the following icons makes an icon-only trigger without a chevron. Screen readers announce its purpose, not the icon name:
   - `:material/more_vert:` or `:material/more_horiz:`: "More options"
   - `:material/menu:`: "Menu"
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
