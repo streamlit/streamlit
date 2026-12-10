@@ -7,12 +7,11 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`:
+Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. `st.card` is bordered by default:
 
 ```python
 # Container card
 with st.container(border=True):
-    st.subheader("Sales Overview")
     st.line_chart(sales_data, alt="Sales over time")
 
 # Metric card
@@ -26,23 +25,21 @@ for col in st.columns(3, border=True):
 
 ## Card labels
 
-Add context to cards with headers or bold text:
+Use `st.card` for a titled card. Its header shows the label with an optional icon, caption, and help tooltip. Cards stretch to the height of their row by default, so cards side by side line up:
 
 ```python
-# With subheader
-with st.container(border=True):
-    st.subheader("Monthly Trends")
+with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 months"):
     st.line_chart(data, alt="Monthly trends over time")
-
-# With bold label
-with st.container(border=True):
-    st.markdown("**Top Products**")
-    st.dataframe(top_products, alt="Top products")
 ```
+
+- Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
+- Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
+- Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 
 ## Card headers and menus
 
-In BI dashboards, give every card the same header: a bold title, an optional caption, and controls aligned right. Mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+The public `st.card` API has no header slots for widgets. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 def card_header(title: str, caption: str | None = None, *, certified: bool = False):
@@ -72,7 +69,7 @@ with st.container(border=True):
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
 ```
 
-- A label that is only `:material/more_vert:` (or `:material/more_horiz:` or `:material/menu:`) makes an icon-only trigger without a chevron.
+- A label that is only `:material/more_vert:` or `:material/more_horiz:` (announced as "More options"), or `:material/menu:` (announced as "Menu"), makes an icon-only trigger without a chevron. Screen readers use that purpose name, not the icon name.
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
 - Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
@@ -147,19 +144,14 @@ with st.container(horizontal=True):
 
 # Charts row
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")
-        st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
+with col1.card("Revenue by region"):
+    st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
 
-with col2:
-    with st.container(border=True):
-        st.subheader("Monthly Trend")
-        st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
+with col2.card("Monthly trend"):
+    st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
 
 # Data table
-with st.container(border=True):
-    st.subheader("Recent Orders")
+with st.card("Recent orders"):
     st.dataframe(orders_df, hide_index=True, alt="Recent orders")
 ```
 
