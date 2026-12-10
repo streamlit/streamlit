@@ -41,6 +41,9 @@ class CacheTotals:
     compute_time: float = 0.0
     wait_time: float = 0.0
     overhead_time: float = 0.0
+    # Compute time of the longest single miss. add() keeps the max across
+    # threads, while it sums compute_time. 0 when no miss was recorded.
+    longest_compute_time: float = 0.0
 
     def add(self, other: CacheTotals) -> None:
         self.calls += other.calls
@@ -50,6 +53,9 @@ class CacheTotals:
         self.compute_time += other.compute_time
         self.wait_time += other.wait_time
         self.overhead_time += other.overhead_time
+        self.longest_compute_time = max(
+            self.longest_compute_time, other.longest_compute_time
+        )
 
 
 @dataclass(slots=True)
