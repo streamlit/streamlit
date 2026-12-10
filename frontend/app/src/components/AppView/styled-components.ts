@@ -59,7 +59,7 @@ export const StyledSkipToContentLink = styled.a(({ theme }) => ({
   padding: 0,
   margin: "-1px",
   overflow: "hidden",
-  clip: "rect(0, 0, 0, 0)",
+  clipPath: "inset(50%)",
   whiteSpace: "nowrap",
   border: 0,
 
@@ -72,7 +72,7 @@ export const StyledSkipToContentLink = styled.a(({ theme }) => ({
     margin: 0,
     padding: `${theme.spacing.sm} ${theme.spacing.md}`,
     overflow: "visible",
-    clip: "auto",
+    clipPath: "none",
     whiteSpace: "normal",
     zIndex: theme.zIndices.popup,
     backgroundColor: theme.colors.bgColor,
