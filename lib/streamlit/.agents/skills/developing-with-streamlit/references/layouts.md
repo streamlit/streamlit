@@ -320,7 +320,7 @@ Use `border=True` on containers for visual grouping. For a titled panel, use `st
 with st.container(border=True):
     st.write("Grouped content here")
 
-with st.card("Section title"):
+with st.card("Monthly trends"):
     st.write("Grouped content here")
 ```
 

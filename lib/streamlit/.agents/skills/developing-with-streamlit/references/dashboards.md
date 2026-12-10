@@ -40,7 +40,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 
 ## Card headers and menus
 
-The public `st.card` API has no header slots for widgets. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+`st.card` can't hold widgets in its header. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 def card_header(title: str, caption: str | None = None, *, certified: bool = False):
@@ -70,7 +70,9 @@ with st.container(border=True):
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
 ```
 
-- A label that is only `:material/more_vert:` or `:material/more_horiz:` (announced as "More options"), or `:material/menu:` (announced as "Menu"), makes an icon-only trigger without a chevron. Screen readers use that purpose name, not the icon name.
+- A label that is only an icon makes an icon-only trigger without a chevron. Screen readers announce its purpose, not the icon name:
+  - `:material/more_vert:` or `:material/more_horiz:`: "More options"
+  - `:material/menu:`: "Menu"
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
 - Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
@@ -203,16 +205,12 @@ def orders_body():
 
 
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")  # Drawn by the main script
-        with st.skeleton(height=260):  # Holds the slot until the chart arrives
-            revenue_body()
-with col2:
-    with st.container(border=True):
-        st.subheader("Recent Orders")
-        with st.skeleton(height=260):
-            orders_body()
+with col1.card("Revenue by region"):  # Drawn by the main script
+    with st.skeleton(height=260):  # Holds the slot until the chart arrives
+        revenue_body()
+with col2.card("Recent orders"):
+    with st.skeleton(height=260):
+        orders_body()
 ```
 
 Draw each card's frame and title in the main script, and call its parallel fragment inside `with st.skeleton(height=...)`. The main script sends every card's title and skeleton with the layout, so each card has its final size while the queries run. The fragment's first visible element replaces the skeleton, so draw that element first. On reruns that hit the cache, each chart updates in place without a skeleton; on a cache miss, the skeleton covers the old chart at its size after half a second. A cached function's custom `show_spinner` text appears on the skeleton.
@@ -229,8 +227,7 @@ def live_orders():
         st.bar_chart(load_live_orders(), height=340, alt="Orders per minute")
 
 
-with st.container(border=True):
-    st.markdown("**Live orders**")
+with st.card("Live orders"):
     with st.skeleton(height=340):  # Sizes the first load
         live_orders()
 ```
@@ -251,8 +248,7 @@ Cache the loaders (`@st.cache_data`) so cards render instantly on later reruns. 
 When cards depend on each other, such as a chart selection that filters a table, they can't be independent fragments. Paint the layout first anyway: draw each card's frame, header, and a standalone `st.skeleton()` placeholder, then load the data once and fill each placeholder. On reruns, a placeholder keeps its previous content until the new content arrives, and the skeleton covers it only after half a second. The load runs outside any skeleton block, so a cached loader's spinner would show as its own element: cache it with `show_spinner=False`.
 
 ```python
-with st.container(border=True):
-    st.markdown("**Accounts**")
+with st.card("Accounts"):
     table_slot = st.skeleton(height=400)  # Drawn before any data loads
 
 accounts = load_accounts()

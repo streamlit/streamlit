@@ -158,6 +158,10 @@ Use bordered containers for visual grouping and `st.card` for a titled panel.
 with st.container(border=True):
     st.metric("Revenue", "$1.2M", delta="8%")
     st.caption("Last 30 days")
+
+with st.card("Revenue"):
+    st.metric("Revenue", "$1.2M", delta="8%")
+    st.caption("Last 30 days")
 ```
 
 ## Navigation and pages
