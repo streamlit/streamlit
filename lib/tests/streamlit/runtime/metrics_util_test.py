@@ -1714,9 +1714,10 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
     assert usage.cache_usage.cache_data.compute_time == 1_750_000
 
 
-def test_page_profile_longest_times_keep_the_main_script_share() -> None:
-    """The page longest is the max over every thread. The main script's longest
-    stays available when a parallel fragment holds the longer call.
+def test_page_profile_reports_main_script_longest_times_separately() -> None:
+    """The page-level longest times are the max over every thread, and the main
+    script's longest times are still reported when a parallel fragment has the
+    longer call.
     """
     ctx = create_mock_script_run_ctx()
     main = ctx.shared.stats.current_thread_stats()

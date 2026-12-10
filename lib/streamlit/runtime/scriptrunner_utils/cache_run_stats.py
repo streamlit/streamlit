@@ -41,8 +41,8 @@ class CacheTotals:
     compute_time: float = 0.0
     wait_time: float = 0.0
     overhead_time: float = 0.0
-    # Longest single recorded miss's compute time. Combined across threads
-    # with max, while compute_time is summed. 0 when no miss was recorded.
+    # Compute time of the longest single miss. add() keeps the max across
+    # threads, while it sums compute_time. 0 when no miss was recorded.
     longest_compute_time: float = 0.0
 
     def add(self, other: CacheTotals) -> None:

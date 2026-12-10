@@ -46,8 +46,8 @@ class QueryTotals:
     time: float = 0.0
     time_in_cache: float = 0.0
     time_in_commands: float = 0.0
-    # Longest single timed query. Combined across threads with max, while time
-    # is summed. Untimed queries leave it unchanged. 0 when no query was timed.
+    # Time of the longest single timed query. add() keeps the max across
+    # threads, while it sums time. 0 when no query was timed.
     longest_time: float = 0.0
 
     def add(self, other: QueryTotals) -> None:

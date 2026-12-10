@@ -993,10 +993,10 @@ def _fill_parallel_fragment_usage(
             overflow_queries,
         )
     _copy_cache_totals(all_runs_cache, usage.cache_usage)
-    # The page totals include fragment workers. The longest on the main
-    # script's side is the max over every thread that isn't one of those
-    # workers. A thread a fragment attaches has its own stats and stays on
-    # that side.
+    # The page-level longest times include the fragment workers, and the main
+    # script's longest can't be recovered from them, so take the max over every
+    # other thread. A thread a fragment attaches has its own stats, so it counts
+    # toward the main script.
     fragment_stat_ids = {id(run.stats) for run in runs}
     main_cache_data_longest = 0.0
     main_cache_resource_longest = 0.0

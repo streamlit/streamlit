@@ -22,8 +22,8 @@ its list of Snowflake queries.
 
 Only hooks the libraries provide are used, and the cursors, engines and
 sessions an app gets are never replaced or wrapped, so some queries aren't
-recorded. The page profile reports one total, and the longest timed query,
-across these sources:
+recorded. The page profile reports one total across these sources, and the
+time of the longest timed query:
 
 - Snowflake connector: ``SnowflakeConnection.query()``, timed around its
   ``execute`` call. The connector has no query hook, so queries the app runs

@@ -107,14 +107,7 @@ Async cached calls awaited concurrently on one event loop each count the wall-cl
 
 The overlap is measured only within one thread. Times from different threads are added together, so when cached calls on several threads run at the same time, the totals can exceed the time the run took. `parallel_fragment_usage` reports the parallel fragments' share. Other threads the app attaches have no such breakdown, so subtracting their cache times from `exec_time` can give a negative user code time.
 
-`longest_compute_time`, on `cache_data` and on `cache_resource`, bounds the time saved if that type's recorded misses had run at the same time: at most `compute_time` minus this value. The timer measures it the same way as `compute_time` (listed commands during the miss left out, a nested call counted in the outer miss). `CacheTotals.add` keeps the max while it sums `compute_time`, including misses on parallel fragment workers, so the longest never exceeds `compute_time`.
-
-The bound overstates the saving when:
-
-- one miss needs another's result, so the two cannot run together
-- the misses already overlapped, on different threads, in async tasks on one thread, or in parallel fragments
-
-The fragments' longest misses are on `parallel_fragment_usage.cache_usage`. For the main script's longest, see [Parallel fragments](#parallel-fragments).
+`longest_compute_time`, on `cache_data` and on `cache_resource`, is the compute time of the run's longest single miss of that type. Next to `compute_time`, it shows whether the run's miss time came from one slow call or from several. It's measured the same way as `compute_time`: listed commands during the miss are left out, and a nested cached call counts as part of the outer miss. `CacheTotals.add` keeps the max across threads, including parallel fragment workers, so it's never more than `compute_time`. For the fragments' and the main script's longest misses, see [Parallel fragments](#parallel-fragments).
 
 Each thread records into its own `ThreadRunStats` (`lib/streamlit/runtime/scriptrunner_utils/run_stats.py`) without a lock, which keeps a cache hit's added cost to one or two microseconds. The record holds the thread's listed command time, its `ThreadCacheStats` and its `QueryTotals`, and new per-thread values belong there too. A thread takes `RunStats`'s lock only once per run, to register, and a parallel fragment once per fragment run. `create_page_profile_message` combines the threads' totals. A thread the script doesn't join can still be adding to its totals while they're read, so its calls can be partly included.
 
@@ -124,19 +117,19 @@ Fragments with `parallel=True` run on worker threads alongside the main script, 
 
 - When it started, measured from the start of the script run, and its wall-clock time. A run still going when the page profile is built counts up to then.
 - Its listed-command time, its cache time, and its query time, including the parts inside recorded cached calls and listed commands. `RunStats.recording_into` gives the worker thread the fragment run's own `ThreadRunStats` while the fragment runs, because one worker thread can run several fragments one after another. Threads the fragment attaches get their own records, so only the worker counts toward the fragment.
-- `longest_query_time`: the longest timed query in that run, measured the same way as `query_time`.
+- `longest_query_time`: the time of its longest timed query, measured the same way as `query_time`.
 - Its worker thread's CPU time. See [CPU time](#cpu-time).
 
-The first `_MAX_PARALLEL_FRAGMENT_RUNS` (25) runs to start are listed individually. Later runs are combined into `overflow`, which sums their times and keeps the longest `longest_query_time`. `run_count` and `cache_usage` cover every run, so each `longest_compute_time` in that `cache_usage` is the longest miss across all fragment runs. `wait_time` is how long the script thread waited for the fragments after the script ended. Normally that's `ParallelFragmentCoordinator.join()`. When the script ends early, for example with `st.stop()`, a rerun or an uncaught exception, it's `drain()`. If `join()` itself raises, both count, because `drain()` runs after it.
+The first `_MAX_PARALLEL_FRAGMENT_RUNS` (25) runs to start are listed individually. Later runs are combined into `overflow`, which sums their times, except `longest_query_time`, which is the longest across those runs. `run_count` and `cache_usage` cover every run, so each `longest_compute_time` in that `cache_usage` is the longest miss across all fragment runs. `wait_time` is how long the script thread waited for the fragments after the script ended. Normally that's `ParallelFragmentCoordinator.join()`. When the script ends early, for example with `st.stop()`, a rerun or an uncaught exception, it's `drain()`. If `join()` itself raises, both count, because `drain()` runs after it.
 
 The fragments' commands, cached calls and queries are also in the top-level `commands`, `cache_usage` and `query_usage`. A fragment's user code time is its `exec_time` minus its command and cache times. Its `query_time - query_time_in_cache - query_time_in_commands` is the part of that spent in queries. The main script's is `exec_time - prep_time - wait_time`, minus the top-level command and cache times less the fragments'. Threads that a fragment attaches with `add_script_run_ctx` count toward the main script. Their time usually overlaps `wait_time`, while the script thread waits for the fragment, so subtracting both can make the main script's user code time negative. A nested parallel fragment is a run of its own, and its parent doesn't wait for it.
 
-The main script's longest miss and longest query cannot be derived from the page totals. Those totals include fragment workers, and subtracting the fragments' longest from a max does not give the main script's value, so `ParallelFragmentUsage` stores it directly:
+The page-level longest times include the fragment workers. A total minus the fragments' part gives the main script's total, but that doesn't work for a longest time, so `ParallelFragmentUsage` reports the main script's longest times directly:
 
-- `main_cache_data_longest_compute_time` and `main_cache_resource_longest_compute_time` are the longest recorded misses on the main script's side
-- `main_longest_query_time` is the longest timed query on that side
+- `main_cache_data_longest_compute_time` and `main_cache_resource_longest_compute_time`: its longest miss of each cache type.
+- `main_longest_query_time`: its longest timed query.
 
-`_fill_parallel_fragment_usage` takes each max over every thread that is not a fragment worker. A thread a fragment attaches with `add_script_run_ctx` stays on the main script's side. When no fragment ran, `parallel_fragment_usage` is unset and the page-level longest values are the main script's.
+`_fill_parallel_fragment_usage` takes each max over every thread except the fragment workers, so threads a fragment attaches with `add_script_run_ctx` count toward the main script. When no parallel fragment ran, `parallel_fragment_usage` is unset, and the page-level longest times are the main script's.
 
 ## Query totals
 
@@ -149,7 +142,7 @@ The main script's longest miss and longest query cannot be derived from the page
 How queries are counted:
 
 - **What's timed**: only the driver's execute call, not fetching results.
-- **Longest query**: `longest_time` bounds the time saved if the run's timed queries had run together: at most `time` minus this value. `QueryTotals.add` keeps the max while it sums `time`, including queries on other threads and parallel fragment workers, so the longest never exceeds `time`. An untimed Snowpark query changes neither number. The bound overstates the saving when one query needs another's result, or the queries already overlapped. Each fragment run reports its own longest as `longest_query_time`. The main script's longest is in [Parallel fragments](#parallel-fragments).
+- **Longest query**: `longest_time` is the time of the run's longest single timed query. Next to `time`, it shows whether the run's query time came from one slow query or from several. `QueryTotals.add` keeps the max across threads, including parallel fragment workers, so it's never more than `time`. Untimed Snowpark queries don't affect it. For the fragments' and the main script's longest queries, see [Parallel fragments](#parallel-fragments).
 - **Cache hits and retries**: a cache hit runs no query, so nothing is recorded for it. Each retry counts as its own query.
 - **Overlap with commands and cache**: each timed query's time also counts toward at most one overlap total: `time_in_commands` if it ran inside a listed command, otherwise `time_in_cache` if a recorded cached call was open on its thread (`ThreadCacheStats.is_in_call`). That's the test command time uses, so it matches everything the call's times include: its computation, the cache's own work such as `hash_funcs`, and in async code, other tasks' queries while it awaits. Analysis can then subtract query time without counting it twice.
 - **Failed commands**: the overlap is decided when the query runs. A listed command that raises is listed with time 0, and its time stays in user code, but its queries' time still counts in `time_in_commands`. In runs where a command fails, part of the user code time can be query time.

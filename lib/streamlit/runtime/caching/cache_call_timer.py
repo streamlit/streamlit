@@ -49,8 +49,8 @@ A recorded call's time is split into waiting for another caller's computation,
 computing the value, and the remaining overhead (hashing the arguments, reading
 the result, and replaying cached elements). Listed commands that run during the
 call, such as ``st.*`` calls inside the cached function or the cache write, are
-left out of all three. The totals also keep the longest single miss's compute
-time, taken from that same compute time.
+left out of all three. The totals also keep the compute time of the longest
+single miss.
 
 Async cached calls awaited at the same time on one event loop each count the
 time they share. Their times aren't changed; the run's cache time

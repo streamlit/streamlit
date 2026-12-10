@@ -154,8 +154,8 @@ message QueryUsage {
   // Time of the queries inside a listed command, which the command's time
   // already includes.
   int64 time_in_commands = 7;
-  // Longest single timed query. Measured the same way as time, so it is never
-  // more than time. 0 when no query was timed.
+  // Time of the longest single timed query, measured the same way as time, so
+  // it's never more than time. 0 when no query was timed.
   int64 longest_time = 8;
 }
 
@@ -210,8 +210,8 @@ message CacheTypeUsage {
   // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
   // and _MAX_TRACKED_PER_COMMAND in metrics_util.py) left it out of commands.
   int64 overhead_time = 7;
-  // Longest single recorded miss's compute time. Measured the same way as
-  // compute_time, so it is never more than compute_time. 0 when no miss was
+  // Compute time of the longest single miss, measured the same way as
+  // compute_time, so it's never more than compute_time. 0 when no miss was
   // recorded.
   int64 longest_compute_time = 15;
 }
@@ -242,9 +242,10 @@ message ParallelFragmentUsage {
   // an uncaught exception. Part of exec_time, but not of the main script's user
   // code.
   int64 wait_time = 5;
-  // Longest recorded cache_data miss, cache_resource miss, and timed query on
-  // the main script's side, in microseconds. 0 when that side recorded no miss
-  // or timed no query.
+  // The longest cache_data miss, cache_resource miss and timed query outside
+  // the parallel fragments' worker threads, in microseconds. The page-level
+  // longest times include those workers, so these are needed to get the main
+  // script's own values. 0 when there was no such miss or timed query.
   int64 main_cache_data_longest_compute_time = 6;
   int64 main_cache_resource_longest_compute_time = 7;
   int64 main_longest_query_time = 8;
@@ -274,8 +275,8 @@ message ParallelFragmentRun {
   optional int64 cpu_time = 10;
   // This run's cache time, computed the same way as CacheUsage.time.
   int64 cache_time = 12;
-  // Longest single timed query in this run. Measured the same way as
-  // query_time, so it is never more than query_time.
+  // Time of the longest single timed query in this run, measured the same way
+  // as query_time, so it's never more than query_time.
   int64 longest_query_time = 13;
 }
 
