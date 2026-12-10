@@ -67,7 +67,6 @@ from streamlit.logger import get_logger
 from streamlit.runtime.caching.cache_miss_reason import (
     CacheMissClassification,
     CacheMissReason,
-    CacheMissStaleness,
 )
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -101,7 +100,7 @@ class CacheCallTimer:
     _is_stale: bool = False
     _is_miss: bool = False
     _miss_reason: CacheMissReason = "new"
-    _miss_staleness: CacheMissStaleness | None = None
+    _miss_staleness_ttls: float | None = None
     _waited: bool = False
     _wait_start: float | None = None
     _wait_time: float = 0.0
@@ -164,7 +163,7 @@ class CacheCallTimer:
             classification = CacheMissClassification("new")
         self._metrics.record_miss()
         self._miss_reason = classification.reason
-        self._miss_staleness = classification.staleness
+        self._miss_staleness_ttls = classification.staleness_ttls
         self._compute_start = time.perf_counter()
         if self._thread_stats is None:
             return
@@ -256,13 +255,7 @@ class CacheCallTimer:
             totals.misses += 1
             if self._miss_reason == "expired":
                 totals.expired_misses += 1
-                totals.expired_miss_compute_time += compute_time
-                if self._miss_staleness == "within_ttl":
-                    totals.expired_within_ttl_compute_time += compute_time
-                elif self._miss_staleness == "within_two_ttls":
-                    totals.expired_within_two_ttls_compute_time += compute_time
-                # Time more than two ttls past expiry, or with no bucket, counts
-                # only toward expired_miss_compute_time.
+                totals.add_expired_compute_time(self._miss_staleness_ttls, compute_time)
             elif self._miss_reason == "evicted":
                 totals.evicted_misses += 1
                 totals.evicted_miss_compute_time += compute_time

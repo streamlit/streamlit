@@ -165,7 +165,6 @@ class FunctionCacheMetrics:
             self._hits += 1
 
     def record_miss(self) -> None:
-        """Count a miss."""
         with self._lock:
             self._misses += 1
 

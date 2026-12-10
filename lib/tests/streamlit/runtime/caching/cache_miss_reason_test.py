@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any
@@ -40,6 +41,9 @@ from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
     InMemoryCacheStorageWrapper,
 )
 from streamlit.runtime.metrics_util import create_page_profile_message
+from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
+    EXPIRED_STALENESS_BUCKETS,
+)
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
 )
@@ -86,17 +90,11 @@ def _totals(run_ctx, cache_name: str):
     return totals.cache_data if cache_name == "cache_data" else totals.cache_resource
 
 
-def _assert_window_time(totals: Any, bucket: str | None) -> None:
-    """The expired compute time is in ``bucket``, or in neither window."""
-    within = totals.expired_within_ttl_compute_time
-    two = totals.expired_within_two_ttls_compute_time
-    if bucket is None:
-        assert within == 0
-        assert two == 0
-        return
-    assert getattr(totals, bucket) == pytest.approx(totals.expired_miss_compute_time)
-    other = two if bucket == "expired_within_ttl_compute_time" else within
-    assert other == 0
+def _expired_time_in(bucket: int, seconds: float = 1.0) -> list[float]:
+    """Expired compute time that all fell in one staleness bucket."""
+    times = [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+    times[bucket] = seconds
+    return times
 
 
 def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
@@ -125,28 +123,26 @@ def test_removal_log_cap_drops_the_oldest_record() -> None:
     assert _classify(log, "c").reason == "evicted"
 
 
-def test_removal_log_buckets_staleness_against_the_freshness_ttl() -> None:
+def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
     """Staleness is how far past the freshness ttl the entry was, not the hard ttl."""
     log = RemovedKeyLog()
     log.record("k", "expired", 20.0)
 
     # Hard expiry is 20 and freshness expiry is 10. Age is measured from then.
-    within = _classify(log, "k", now=20.0, storage_ttl=20.0, fresh_ttl=10.0)
-    two = _classify(log, "k", now=30.0, storage_ttl=20.0, fresh_ttl=10.0)
-    beyond = _classify(log, "k", now=31.0, storage_ttl=20.0, fresh_ttl=10.0)
+    one = _classify(log, "k", now=20.0, storage_ttl=20.0, fresh_ttl=10.0)
+    later = _classify(log, "k", now=31.0, storage_ttl=20.0, fresh_ttl=10.0)
 
-    assert (within.reason, within.staleness) == ("expired", "within_ttl")
-    assert two.staleness == "within_two_ttls"
-    assert beyond.staleness == "beyond_two_ttls"
+    assert one.reason == "expired"
+    assert one.staleness_ttls == pytest.approx(1.0)
+    assert later.staleness_ttls == pytest.approx(2.1)
     # Equal ttls use the stored expiry. With no freshness ttl, a positive age
-    # is beyond the window rather than counted as still inside it.
+    # is past every window rather than counted as inside one.
+    assert _classify(
+        log, "k", now=30.0, storage_ttl=10.0, fresh_ttl=10.0
+    ).staleness_ttls == pytest.approx(1.0)
     assert (
-        _classify(log, "k", now=30.0, storage_ttl=10.0, fresh_ttl=10.0).staleness
-        == "within_ttl"
-    )
-    assert (
-        _classify(log, "k", now=30.0, storage_ttl=None, fresh_ttl=None).staleness
-        == "beyond_two_ttls"
+        _classify(log, "k", now=30.0, storage_ttl=None, fresh_ttl=None).staleness_ttls
+        == math.inf
     )
 
 
@@ -174,9 +170,12 @@ def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
 @pytest.mark.parametrize(
     ("now", "bucket"),
     [
-        (11, "expired_within_ttl_compute_time"),
-        (21, "expired_within_two_ttls_compute_time"),
-        (31, None),
+        # ttl=10 and the entry expired at 10, so these are 0.1, 1.1, 2.1 and
+        # 17.1 ttls past expiry.
+        (11, 0),
+        (21, 1),
+        (31, 2),
+        (181, 5),
     ],
 )
 def test_ttl_expiry_is_classified_before_cleanup(
@@ -185,9 +184,9 @@ def test_ttl_expiry_is_classified_before_cleanup(
     name: str,
     decorator,
     now: int,
-    bucket: str | None,
+    bucket: int,
 ) -> None:
-    """A miss of an expired entry that is still stored is expired, in ttl-sized windows."""
+    """A miss of an expired entry that is still stored is expired, in ttl-sized buckets."""
     clock = _Clock()
     monkeypatch.setattr(time, "perf_counter", clock)
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
@@ -206,18 +205,24 @@ def test_ttl_expiry_is_classified_before_cleanup(
     assert totals.misses == 2
     assert totals.expired_misses == 1
     assert totals.evicted_misses == 0
-    assert totals.expired_miss_compute_time == pytest.approx(1.0)
-    _assert_window_time(totals, bucket)
+    assert totals.expired_compute_time_by_staleness == pytest.approx(
+        _expired_time_in(bucket)
+    )
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
-def test_reaped_expiry_is_classified_on_a_later_miss(ctx, name: str, decorator) -> None:
+def test_reaped_expiry_is_classified_on_a_later_miss(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
     """Once cleanup removes an entry, a later miss still sees that it expired."""
+    clock = _Clock()
+    monkeypatch.setattr(time, "perf_counter", clock)
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
         timer.return_value = 0
 
         @decorator(ttl=10, show_spinner=False)
         def load(x: int) -> int:
+            clock.advance(1.0)
             return x
 
         load(1)
@@ -228,10 +233,10 @@ def test_reaped_expiry_is_classified_on_a_later_miss(ctx, name: str, decorator) 
     totals = _totals(ctx, name)
     assert totals.misses == 3
     assert totals.expired_misses == 1
-    assert totals.expired_within_two_ttls_compute_time == pytest.approx(
-        totals.expired_miss_compute_time
+    # 1.5 ttls past expiry.
+    assert totals.expired_compute_time_by_staleness == pytest.approx(
+        _expired_time_in(1)
     )
-    assert totals.expired_within_ttl_compute_time == 0
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
@@ -291,8 +296,12 @@ def test_global_budget_eviction_is_an_evicted_miss(ctx) -> None:
     assert totals.expired_misses == 0
 
 
-def test_expired_global_budget_victim_is_an_expired_miss(ctx) -> None:
+def test_expired_global_budget_victim_is_an_expired_miss(
+    ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An already-expired entry removed by the global budget misses as expired."""
+    clock = _Clock()
+    monkeypatch.setattr(time, "perf_counter", clock)
     budget = GlobalCacheBudget(max_bytes=1)
     with (
         patch(
@@ -306,6 +315,7 @@ def test_expired_global_budget_victim_is_an_expired_miss(ctx) -> None:
 
         @st.cache_data(ttl=10, show_spinner=False)
         def expiring() -> int:
+            clock.advance(1.0)
             return 1
 
         @st.cache_data(show_spinner=False)
@@ -321,8 +331,8 @@ def test_expired_global_budget_victim_is_an_expired_miss(ctx) -> None:
     assert totals.expired_misses == 1
     assert totals.evicted_misses == 0
     assert totals.misses == 3
-    assert totals.expired_within_ttl_compute_time == pytest.approx(
-        totals.expired_miss_compute_time
+    assert totals.expired_compute_time_by_staleness == pytest.approx(
+        _expired_time_in(0)
     )
 
 
@@ -516,9 +526,10 @@ def test_background_stale_hit_is_not_a_miss(
 @pytest.mark.parametrize(
     ("now", "bucket"),
     [
-        (20, "expired_within_ttl_compute_time"),
-        (25, "expired_within_two_ttls_compute_time"),
-        (31, None),
+        # Freshness expiry is 10, so these are 1.0, 1.5 and 2.1 ttls past it.
+        (20, 0),
+        (25, 1),
+        (31, 2),
     ],
 )
 def test_background_hard_expiry_uses_the_freshness_ttl(
@@ -527,13 +538,13 @@ def test_background_hard_expiry_uses_the_freshness_ttl(
     name: str,
     decorator,
     now: int,
-    bucket: str | None,
+    bucket: int,
 ) -> None:
     """A miss after the hard ttl is expired relative to the decorator ttl.
 
     The default hard ttl is two freshness ttls, so a miss at that instant is one
     ttl past freshness: the default stale window. Later misses fall into the
-    wider windows. Time more than two ttls past expiry stays in the expired total.
+    wider buckets.
     """
     clock = _Clock()
     monkeypatch.setattr(time, "perf_counter", clock)
@@ -558,11 +569,12 @@ def test_background_hard_expiry_uses_the_freshness_ttl(
     totals = _totals(ctx, name)
     assert totals.expired_misses == 1
     assert totals.stale_hits == 0
-    assert totals.expired_miss_compute_time == pytest.approx(1.0)
-    _assert_window_time(totals, bucket)
+    assert totals.expired_compute_time_by_staleness == pytest.approx(
+        _expired_time_in(bucket)
+    )
 
 
-def test_page_profile_reports_expired_miss_compute_time(
+def test_page_profile_reports_expired_compute_time_by_staleness(
     ctx, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Expired-miss compute time reaches the page profile, in microseconds."""
@@ -585,17 +597,15 @@ def test_page_profile_reports_expired_miss_compute_time(
     totals = _totals(ctx, "cache_data")
     assert totals.misses == 2
     assert totals.expired_misses == 1
-    assert totals.expired_within_ttl_compute_time == pytest.approx(2.5)
-    assert totals.expired_within_two_ttls_compute_time == 0
-    assert totals.expired_miss_compute_time == pytest.approx(2.5)
+    assert totals.expired_compute_time_by_staleness == pytest.approx(
+        _expired_time_in(0, 2.5)
+    )
     assert totals.compute_time == pytest.approx(4.0)
 
     message = create_page_profile_message([], 0, 0)
     usage = message.page_profile.cache_usage.cache_data
     assert usage.expired_misses == 1
-    assert usage.expired_within_ttl_compute_time == 2_500_000
-    assert usage.expired_within_two_ttls_compute_time == 0
-    assert usage.expired_miss_compute_time == 2_500_000
+    assert list(usage.expired_compute_time_by_staleness) == [2_500_000, 0, 0, 0, 0, 0]
     assert usage.compute_time == 4_000_000
 
 

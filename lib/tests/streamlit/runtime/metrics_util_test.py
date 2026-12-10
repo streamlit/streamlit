@@ -1481,8 +1481,7 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     stats.cache_data.misses = 1
     stats.cache_data.stale_hits = 1
     stats.cache_data.expired_misses = 1
-    stats.cache_data.expired_miss_compute_time = 1.5
-    stats.cache_data.expired_within_two_ttls_compute_time = 1.5
+    stats.cache_data.add_expired_compute_time(1.5, 1.5)
     stats.cache_data.compute_time = 1.5
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
@@ -1499,15 +1498,38 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     assert usage.cache_data.stale_hits == 1
     assert usage.cache_data.expired_misses == 1
     assert usage.cache_data.evicted_misses == 0
-    assert usage.cache_data.expired_miss_compute_time == 1_500_000
     assert usage.cache_data.evicted_miss_compute_time == 0
-    assert usage.cache_data.expired_within_ttl_compute_time == 0
-    assert usage.cache_data.expired_within_two_ttls_compute_time == 1_500_000
+    assert list(usage.cache_data.expired_compute_time_by_staleness) == [
+        0,
+        1_500_000,
+        0,
+        0,
+        0,
+        0,
+    ]
     assert usage.cache_data.compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
     # The compute, wait and overhead times minus the async overlap.
     assert usage.time == pytest.approx(1_626_000, abs=1)
+
+
+def test_create_page_profile_message_sends_no_staleness_without_expired_misses() -> (
+    None
+):
+    """A cache type with no expired misses sends an empty staleness list."""
+    ctx = create_mock_script_run_ctx()
+    stats = ctx.shared.stats.current_thread_stats().cache
+    stats.cache_resource.calls = 1
+    stats.cache_resource.misses = 1
+    stats.cache_resource.compute_time = 0.5
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    usage = msg.page_profile.cache_usage.cache_resource
+    assert usage.misses == 1
+    assert list(usage.expired_compute_time_by_staleness) == []
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:

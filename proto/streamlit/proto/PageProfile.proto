@@ -214,19 +214,17 @@ message CacheTypeUsage {
   // Misses whose entry was evicted by max_entries, max_size, the global memory
   // budget, or a failed validate.
   int64 evicted_misses = 10;
-  // Compute time of expired misses, in microseconds. Part of compute_time.
-  // Time more than two ttls past expiry is this minus the two fields below.
-  int64 expired_miss_compute_time = 11;
   // Compute time of evicted misses, in microseconds. Part of compute_time.
-  int64 evicted_miss_compute_time = 12;
-  // Compute time of expired misses at most one ttl past expiry, in
-  // microseconds. Part of expired_miss_compute_time. The default background
-  // stale window, one extra ttl, covers these.
-  int64 expired_within_ttl_compute_time = 13;
-  // Compute time of expired misses more than one ttl and at most two ttls past
-  // expiry, in microseconds. Part of expired_miss_compute_time. Added to
-  // expired_within_ttl_compute_time, this is what a two-ttl window would save.
-  int64 expired_within_two_ttls_compute_time = 14;
+  int64 evicted_miss_compute_time = 11;
+  // Compute time of expired misses, in microseconds, by how many ttls past
+  // expiry each entry was. Part of compute_time. Entries 0 to 4 cover up to
+  // 1, 2, 4, 8 and 16 ttls past expiry, each starting where the one before
+  // ends, and entry 5 covers anything further. The entries sum to all
+  // expired-miss compute time. A stale window of 1, 2, 4, 8 or 16 ttls would
+  // have saved the entries up to that bound; entry 0 alone is the default
+  // background window of one extra ttl. Empty when there were no expired
+  // misses.
+  repeated int64 expired_compute_time_by_staleness = 12;
 }
 
 // Times of the parallel fragments (st.fragment(parallel=True)) in one script

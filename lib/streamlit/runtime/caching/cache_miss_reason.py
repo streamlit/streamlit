@@ -17,7 +17,7 @@
 A miss is expired when the entry was removed because its ttl elapsed, evicted
 when it was dropped to make room or rejected by ``validate``, and new when
 there is no record (never cached, explicitly cleared, or dropped past the cap).
-Expired misses also say how far past the freshness ttl the entry was.
+Expired misses also say how many freshness ttls past expiry the entry was.
 
 The hit path does not use this module. Misses, writes, cleanup passes, and
 evictions may each do one dict operation under the lock the caller already
@@ -41,13 +41,6 @@ from typing import Literal, TypeAlias
 REMOVAL_RECORD_CAP: int = 2048
 
 CacheMissReason: TypeAlias = Literal["expired", "evicted", "new"]
-# How far past the freshness ttl an expired entry was at the miss.
-# ``within_ttl`` is at most one extra ttl, which is the default background
-# stale window. ``within_two_ttls`` is more than one and at most two.
-# ``beyond_two_ttls`` is anything further.
-CacheMissStaleness: TypeAlias = Literal[
-    "within_ttl", "within_two_ttls", "beyond_two_ttls"
-]
 _RemovalReason: TypeAlias = Literal["expired", "evicted"]
 
 
@@ -56,7 +49,8 @@ class CacheMissClassification:
     """The reason a miss ran the cached function, and the staleness of an expiry."""
 
     reason: CacheMissReason
-    staleness: CacheMissStaleness | None = None
+    # For an expired miss, how many freshness ttls past expiry the entry was.
+    staleness_ttls: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,18 +82,12 @@ def _freshness_expiry(
     return storage_expiry - storage_ttl + fresh_ttl
 
 
-def _staleness_bucket(
-    age_seconds: float, fresh_ttl: float | None
-) -> CacheMissStaleness:
-    """Bucket ``age_seconds`` past freshness expiry in multiples of ``fresh_ttl``."""
+def _staleness_in_ttls(age_seconds: float, fresh_ttl: float | None) -> float:
+    """Return ``age_seconds`` past freshness expiry in multiples of ``fresh_ttl``."""
     if fresh_ttl is None or not math.isfinite(fresh_ttl) or fresh_ttl <= 0:
         # A non-positive ttl has no stale window to compare against.
-        return "within_ttl" if age_seconds <= 0 else "beyond_two_ttls"
-    if age_seconds <= fresh_ttl:
-        return "within_ttl"
-    if age_seconds <= fresh_ttl * 2:
-        return "within_two_ttls"
-    return "beyond_two_ttls"
+        return 0.0 if age_seconds <= 0 else math.inf
+    return age_seconds / fresh_ttl
 
 
 class RemovedKeyLog:
@@ -190,5 +178,5 @@ class RemovedKeyLog:
         freshness_expiry = _freshness_expiry(expiry, storage_ttl, fresh_ttl)
         return CacheMissClassification(
             "expired",
-            _staleness_bucket(now - freshness_expiry, fresh_ttl),
+            _staleness_in_ttls(now - freshness_expiry, fresh_ttl),
         )

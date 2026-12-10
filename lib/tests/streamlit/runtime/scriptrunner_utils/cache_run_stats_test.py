@@ -14,9 +14,12 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
+    EXPIRED_STALENESS_BUCKETS,
     CacheTotals,
     RunCacheTotals,
     ThreadCacheStats,
@@ -216,8 +219,7 @@ def test_totals_add_every_count_and_time() -> None:
             misses=1,
             stale_hits=1,
             expired_misses=1,
-            expired_miss_compute_time=0.5,
-            expired_within_ttl_compute_time=0.25,
+            expired_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0, 0.0],
         ),
         cache_resource=CacheTotals(
             calls=1,
@@ -239,8 +241,7 @@ def test_totals_add_every_count_and_time() -> None:
         misses=2,
         stale_hits=2,
         expired_misses=2,
-        expired_miss_compute_time=1.0,
-        expired_within_ttl_compute_time=0.5,
+        expired_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
     )
     assert totals.cache_resource == CacheTotals(
         calls=2,
@@ -251,6 +252,36 @@ def test_totals_add_every_count_and_time() -> None:
         evicted_miss_compute_time=4.0,
     )
     assert totals.async_overlap_time == 0.5
+
+
+@pytest.mark.parametrize(
+    ("staleness_ttls", "bucket"),
+    [
+        (0.0, 0),
+        (1.0, 0),
+        (1.01, 1),
+        (2.0, 1),
+        (4.0, 2),
+        (8.0, 3),
+        (16.0, 4),
+        (16.01, 5),
+        (math.inf, 5),
+        (math.nan, 5),
+        (None, 5),
+    ],
+)
+def test_expired_compute_time_goes_in_its_staleness_bucket(
+    staleness_ttls: float | None, bucket: int
+) -> None:
+    """Bounds are inclusive. Further or unknown staleness is in the last bucket."""
+    assert EXPIRED_STALENESS_BUCKETS == (1.0, 2.0, 4.0, 8.0, 16.0)
+    totals = CacheTotals()
+
+    totals.add_expired_compute_time(staleness_ttls, 0.5)
+
+    expected = [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+    expected[bucket] = 0.5
+    assert totals.expired_compute_time_by_staleness == expected
 
 
 def test_time_counts_overlapping_async_time_once() -> None:

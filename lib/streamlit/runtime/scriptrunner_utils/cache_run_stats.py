@@ -22,11 +22,26 @@ lock. The totals are combined when the run's page profile is built.
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+# Inclusive upper bounds, in freshness ttls past expiry, of the buckets in
+# CacheTypeUsage.expired_compute_time_by_staleness. One more bucket holds
+# anything further, including an expired miss with unknown staleness, so no
+# stale window claims that time. Changing the bounds changes what stored
+# telemetry means.
+EXPIRED_STALENESS_BUCKETS: Final[tuple[float, ...]] = (1.0, 2.0, 4.0, 8.0, 16.0)
+
+
+def _expired_staleness_bucket(staleness_ttls: float | None) -> int:
+    # `not <=` also sends NaN to the last bucket.
+    if staleness_ttls is None or not staleness_ttls <= EXPIRED_STALENESS_BUCKETS[-1]:
+        return len(EXPIRED_STALENESS_BUCKETS)
+    return bisect.bisect_left(EXPIRED_STALENESS_BUCKETS, staleness_ttls)
 
 
 @dataclass(slots=True)
@@ -45,12 +60,20 @@ class CacheTotals:
     # misses minus these two counts.
     expired_misses: int = 0
     evicted_misses: int = 0
-    # Subsets of compute_time, in seconds. Time more than two freshness ttls
-    # past expiry is expired_miss_compute_time minus the two window times.
-    expired_miss_compute_time: float = 0.0
+    # Subset of compute_time, in seconds.
     evicted_miss_compute_time: float = 0.0
-    expired_within_ttl_compute_time: float = 0.0
-    expired_within_two_ttls_compute_time: float = 0.0
+    # Compute time of expired misses, in seconds, in the buckets of
+    # EXPIRED_STALENESS_BUCKETS. Also a subset of compute_time.
+    expired_compute_time_by_staleness: list[float] = field(
+        default_factory=lambda: [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+    )
+
+    def add_expired_compute_time(
+        self, staleness_ttls: float | None, seconds: float
+    ) -> None:
+        """Add an expired miss's compute time to its staleness bucket."""
+        bucket = _expired_staleness_bucket(staleness_ttls)
+        self.expired_compute_time_by_staleness[bucket] += seconds
 
     def add(self, other: CacheTotals) -> None:
         self.calls += other.calls
@@ -62,12 +85,9 @@ class CacheTotals:
         self.overhead_time += other.overhead_time
         self.expired_misses += other.expired_misses
         self.evicted_misses += other.evicted_misses
-        self.expired_miss_compute_time += other.expired_miss_compute_time
         self.evicted_miss_compute_time += other.evicted_miss_compute_time
-        self.expired_within_ttl_compute_time += other.expired_within_ttl_compute_time
-        self.expired_within_two_ttls_compute_time += (
-            other.expired_within_two_ttls_compute_time
-        )
+        for bucket, seconds in enumerate(other.expired_compute_time_by_staleness):
+            self.expired_compute_time_by_staleness[bucket] += seconds
 
 
 @dataclass(slots=True)
