@@ -878,6 +878,7 @@ def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> N
                 to_microseconds(seconds)
                 for seconds in totals.expired_compute_time_by_staleness
             )
+        usage.longest_compute_time = to_microseconds(totals.longest_compute_time)
     if recorded:
         cache_usage.time = to_microseconds(run_totals.time)
 
@@ -914,6 +915,7 @@ def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
     usage.time = to_microseconds(totals.time)
     usage.time_in_cache = to_microseconds(totals.time_in_cache)
     usage.time_in_commands = to_microseconds(totals.time_in_commands)
+    usage.longest_time = to_microseconds(totals.longest_time)
 
 
 def _fill_snowflake_queries(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
@@ -950,6 +952,7 @@ def _set_parallel_fragment_run_times(
     entry.query_time = to_microseconds(queries.time)
     entry.query_time_in_cache = to_microseconds(queries.time_in_cache)
     entry.query_time_in_commands = to_microseconds(queries.time_in_commands)
+    entry.longest_query_time = to_microseconds(queries.longest_time)
 
 
 def _fill_parallel_fragment_usage(
@@ -1000,6 +1003,32 @@ def _fill_parallel_fragment_usage(
             overflow_queries,
         )
     _copy_cache_totals(all_runs_cache, usage.cache_usage)
+    # The page-level longest times include the fragment workers, and the main
+    # script's longest can't be recovered from them, so take the max over every
+    # other thread. A thread a fragment attaches has its own stats, so it counts
+    # toward the main script.
+    fragment_stat_ids = {id(run.stats) for run in runs}
+    main_cache_data_longest = 0.0
+    main_cache_resource_longest = 0.0
+    main_query_longest = 0.0
+    for stats in ctx.shared.stats.all_thread_stats():
+        if id(stats) in fragment_stat_ids:
+            continue
+        main_cache_data_longest = max(
+            main_cache_data_longest, stats.cache.cache_data.longest_compute_time
+        )
+        main_cache_resource_longest = max(
+            main_cache_resource_longest,
+            stats.cache.cache_resource.longest_compute_time,
+        )
+        main_query_longest = max(main_query_longest, stats.query.longest_time)
+    usage.main_cache_data_longest_compute_time = to_microseconds(
+        main_cache_data_longest
+    )
+    usage.main_cache_resource_longest_compute_time = to_microseconds(
+        main_cache_resource_longest
+    )
+    usage.main_longest_query_time = to_microseconds(main_query_longest)
 
 
 def _fill_cpu_times(

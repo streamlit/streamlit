@@ -44,6 +44,11 @@ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constant
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+import {
+  focusNearestSegmentOnMouseDown,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
   SHIFT_VIEWPORT_PADDING,
@@ -61,12 +66,12 @@ import {
   applyPartialSegmentToDate,
   calendarDateToIso,
   datesEqual,
+  formatDateFieldCopy,
   getSafeLocale,
   isSegmentCleared,
   isValidSegmentValue,
   parseDateFieldPaste,
   readCalendarDateFromField,
-  SEGMENT_SELECTOR,
 } from "./dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
@@ -632,6 +637,14 @@ function SingleDateInput({
     [disabled, format, onChange, displayValue, minDate]
   )
 
+  // Copies the displayed date in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(e, formatDateFieldCopy([displayValue], format))
+    },
+    [displayValue, format]
+  )
+
   // Passive preview stays open on Tab to the calendar button; closes on leave.
   // Alt+ArrowDown opens the active calendar.
   const handleFieldKeyDown = useCallback(
@@ -792,6 +805,8 @@ function SingleDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDown={handleFieldKeyDown}
       >

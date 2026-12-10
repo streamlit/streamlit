@@ -395,6 +395,7 @@ describe("metrics helpers", () => {
               hits: 2,
               misses: 3,
               computeTime: 1500,
+              longestComputeTime: 900,
               overheadTime: 40,
               expiredMisses: 1,
               evictedMisses: 1,
@@ -423,6 +424,7 @@ describe("metrics helpers", () => {
         hits: "2",
         misses: "3",
         computeTime: "1500",
+        longestComputeTime: "900",
         overheadTime: "40",
         expiredMisses: "1",
         evictedMisses: "1",
@@ -447,10 +449,24 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           parallelFragmentUsage: {
-            runs: [{ startTime: 10, execTime: 900, cacheTime: 600 }],
+            runs: [
+              {
+                startTime: 10,
+                execTime: 900,
+                cacheTime: 600,
+                longestQueryTime: 250,
+              },
+            ],
+            overflow: { queryTime: 200, longestQueryTime: 80 },
             runCount: 1,
-            cacheUsage: { cacheData: { misses: 1 }, time: 600 },
+            cacheUsage: {
+              cacheData: { misses: 1, longestComputeTime: 500 },
+              time: 600,
+            },
             waitTime: 700,
+            mainCacheDataLongestComputeTime: 300,
+            mainCacheResourceLongestComputeTime: 40,
+            mainLongestQueryTime: 120,
           },
         })
       )
@@ -460,10 +476,24 @@ describe("metrics helpers", () => {
       .toJSON()
 
     expect(withUsage.parallelFragmentUsage).toStrictEqual({
-      runs: [{ startTime: "10", execTime: "900", cacheTime: "600" }],
+      runs: [
+        {
+          startTime: "10",
+          execTime: "900",
+          cacheTime: "600",
+          longestQueryTime: "250",
+        },
+      ],
+      overflow: { queryTime: "200", longestQueryTime: "80" },
       runCount: "1",
-      cacheUsage: { cacheData: { misses: "1" }, time: "600" },
+      cacheUsage: {
+        cacheData: { misses: "1", longestComputeTime: "500" },
+        time: "600",
+      },
       waitTime: "700",
+      mainCacheDataLongestComputeTime: "300",
+      mainCacheResourceLongestComputeTime: "40",
+      mainLongestQueryTime: "120",
     })
     expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
   })
@@ -520,6 +550,7 @@ describe("metrics helpers", () => {
             time: 3000,
             timeInCache: 2500,
             timeInCommands: 500,
+            longestTime: 1800,
           },
         })
       )
@@ -534,6 +565,7 @@ describe("metrics helpers", () => {
       time: "3000",
       timeInCache: "2500",
       timeInCommands: "500",
+      longestTime: "1800",
     })
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })

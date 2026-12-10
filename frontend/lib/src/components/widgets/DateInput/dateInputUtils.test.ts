@@ -35,6 +35,7 @@ import {
   findAvailableOnOrAfter,
   findAvailableOnOrBefore,
   formatCalendarDate,
+  formatDateFieldCopy,
   getFocusedDateFallback,
   getInitialFocusedDate,
   getIsoWeekday,
@@ -293,6 +294,42 @@ describe("formatCalendarDate", () => {
     expect(formatCalendarDate(date, "DD.MM.YYYY")).toBe("05.03.2024")
     expect(formatCalendarDate(date, "MM-DD-YYYY")).toBe("03-05-2024")
   })
+})
+
+describe("formatDateFieldCopy", () => {
+  const start = new CalendarDate(2026, 11, 1)
+  const end = new CalendarDate(2026, 11, 30)
+
+  it("formats a single date and a range", () => {
+    expect(formatDateFieldCopy([start], "DD.MM.YYYY")).toBe("01.11.2026")
+    expect(formatDateFieldCopy([start, end], "DD.MM.YYYY")).toBe(
+      "01.11.2026 \u2013 30.11.2026"
+    )
+  })
+
+  it("skips empty endpoints and returns null when there is nothing to copy", () => {
+    expect(formatDateFieldCopy([start, null], "YYYY/MM/DD")).toBe("2026/11/01")
+    expect(formatDateFieldCopy([null, null], "YYYY/MM/DD")).toBeNull()
+    expect(formatDateFieldCopy([], "YYYY/MM/DD")).toBeNull()
+  })
+
+  it.each(["YYYY/MM/DD", "DD.MM.YYYY", "MM-DD-YYYY", "YYYY-MM-DD"])(
+    "output round-trips through parseDateFieldPaste for %s",
+    format => {
+      expect(
+        parseDateFieldPaste(
+          formatDateFieldCopy([start, end], format) ?? "",
+          format,
+          {
+            allowRangePaste: true,
+          }
+        )
+      ).toEqual({ kind: "range", start, end })
+      expect(
+        parseDateFieldPaste(formatDateFieldCopy([start], format) ?? "", format)
+      ).toEqual({ kind: "date", date: start })
+    }
+  )
 })
 
 describe("createDateErrorMessage", () => {

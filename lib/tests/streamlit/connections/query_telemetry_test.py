@@ -268,7 +268,51 @@ def test_record_query_records_count_and_time(
     totals = _totals(ctx)
     assert totals.queries == 1
     assert totals.time == pytest.approx(0.5)
+    assert totals.longest_time == pytest.approx(0.5)
     assert totals.time_in_cache == totals.time_in_commands == 0
+
+
+def test_longest_time_is_the_longest_timed_query(
+    ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """Several timed queries keep the longest, and an untimed query adds nothing
+    to it.
+    """
+    _timed_query(clock, 0.25)
+    _timed_query(clock, 1.25)
+    _timed_query(clock, 0.5)
+    query_telemetry.record_untimed_query()
+
+    totals = _totals(ctx)
+    assert totals.queries == 4
+    assert totals.time == pytest.approx(2.0)
+    assert totals.longest_time == pytest.approx(1.25)
+
+
+def test_longest_query_is_the_max_across_threads_and_fragments(
+    ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """Queries on another thread and in a parallel fragment add their time, and
+    the longest is the max.
+    """
+    _timed_query(clock, 0.4)
+
+    def worker() -> None:
+        _timed_query(clock, 0.2)
+
+    thread = add_script_run_ctx(threading.Thread(target=worker), ctx)
+    thread.start()
+    thread.join(5)
+
+    with ctx.shared.parallel_fragments.recording_run() as run:
+        _timed_query(clock, 1.5)
+
+    assert run.stats.query.time == pytest.approx(1.5)
+    assert run.stats.query.longest_time == pytest.approx(1.5)
+    totals = _totals(ctx)
+    assert totals.queries == 3
+    assert totals.time == pytest.approx(2.1)
+    assert totals.longest_time == pytest.approx(1.5)
 
 
 def test_record_query_records_failed_query_and_reraises(

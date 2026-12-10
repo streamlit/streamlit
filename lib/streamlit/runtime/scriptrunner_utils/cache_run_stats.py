@@ -70,6 +70,9 @@ class CacheTotals:
     expired_compute_time_by_staleness: list[float] = field(
         default_factory=lambda: [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     )
+    # Compute time of the longest single miss. add() keeps the max across
+    # threads, while it sums compute_time. 0 when no miss was recorded.
+    longest_compute_time: float = 0.0
 
     def add_expired_compute_time(
         self, staleness_ttls: float | None, seconds: float
@@ -91,6 +94,9 @@ class CacheTotals:
         self.evicted_miss_compute_time += other.evicted_miss_compute_time
         for bucket, seconds in enumerate(other.expired_compute_time_by_staleness):
             self.expired_compute_time_by_staleness[bucket] += seconds
+        self.longest_compute_time = max(
+            self.longest_compute_time, other.longest_compute_time
+        )
 
 
 @dataclass(slots=True)

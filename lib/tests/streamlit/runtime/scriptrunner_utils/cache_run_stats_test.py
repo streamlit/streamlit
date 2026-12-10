@@ -210,7 +210,7 @@ def test_is_in_cache_code_is_false_while_waiting_or_computing() -> None:
 
 
 def test_totals_add_every_count_and_time() -> None:
-    """Adding run totals sums every count and time, and the overlap."""
+    """Adding run totals sums every count and time, and keeps the longer miss."""
     totals = RunCacheTotals()
     other = RunCacheTotals(
         cache_data=CacheTotals(
@@ -220,6 +220,7 @@ def test_totals_add_every_count_and_time() -> None:
             stale_hits=1,
             expired_misses=1,
             expired_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0],
+            longest_compute_time=1.25,
         ),
         cache_resource=CacheTotals(
             calls=1,
@@ -228,6 +229,7 @@ def test_totals_add_every_count_and_time() -> None:
             overhead_time=0.5,
             evicted_misses=1,
             evicted_miss_compute_time=2.0,
+            longest_compute_time=2.0,
         ),
         async_overlap_time=0.25,
     )
@@ -242,6 +244,7 @@ def test_totals_add_every_count_and_time() -> None:
         stale_hits=2,
         expired_misses=2,
         expired_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0],
+        longest_compute_time=1.25,
     )
     assert totals.cache_resource == CacheTotals(
         calls=2,
@@ -250,6 +253,7 @@ def test_totals_add_every_count_and_time() -> None:
         overhead_time=1.0,
         evicted_misses=2,
         evicted_miss_compute_time=4.0,
+        longest_compute_time=2.0,
     )
     assert totals.async_overlap_time == 0.5
 

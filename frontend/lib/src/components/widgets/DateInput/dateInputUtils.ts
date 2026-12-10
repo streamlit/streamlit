@@ -26,18 +26,14 @@ import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
+import { SEGMENT_SELECTOR } from "~lib/components/widgets/segmentedField"
+
 /**
  * Date utilities using `@internationalized/date`. Wire format is always
  * ISO 8601 (`YYYY-MM-DD`). `element.format` controls display order only.
  */
 
 type FormatToken = "Y" | "M" | "D"
-
-/**
- * Editable segments. Matched on `data-type` rather than `role`, which React Aria
- * replaces with `textbox` on iOS. Literals are the separators between segments.
- */
-export const SEGMENT_SELECTOR = '[data-type]:not([data-type="literal"])'
 
 const TOKEN_TO_SEGMENT_TYPE: Record<FormatToken, "year" | "month" | "day"> = {
   Y: "year",
@@ -426,6 +422,21 @@ export function formatCalendarDate(
       return pad(date.day, 2)
     })
     .join(separator)
+}
+
+/**
+ * Formats a date field's clipboard text: each non-empty date in `format`,
+ * joined by ` – `. `parseDateFieldPaste` accepts the result. Returns null
+ * when every date is empty.
+ */
+export function formatDateFieldCopy(
+  dates: readonly (CalendarDate | null)[],
+  format: string
+): string | null {
+  const formatted = dates.flatMap(date =>
+    date ? [formatCalendarDate(date, format)] : []
+  )
+  return formatted.length > 0 ? formatted.join(" \u2013 ") : null
 }
 
 /**
