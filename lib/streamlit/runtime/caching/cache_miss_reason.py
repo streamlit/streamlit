@@ -16,17 +16,25 @@
 
 A miss is expired when the entry was removed because its ttl elapsed, evicted
 when it was dropped to make room or rejected by ``validate``, and new when
-there is no record (never cached, explicitly cleared, or dropped past the cap).
-Expired misses also say how many freshness ttls past expiry the entry was.
+there is no record (never cached, explicitly cleared, dropped past the cap, or
+past the record lifetime). Expired misses also say how many freshness ttls
+past expiry the entry was.
 
 The hit path does not use this module. Misses, writes, cleanup passes, and
 evictions may each do one dict operation under a lock held only for that
 operation. The record stores the key, the reason, and the cache's expiry
 timestamp, not the cached value.
 
+A record lasts until its entry is ``RECORD_LIFETIME_TTLS`` (16) freshness
+ttls past expiry, the last staleness bucket's bound, so a later miss is new.
+Records of caches without a ttl don't expire. Lookups drop expired records
+from the oldest end, as ``TTLCache.expire`` does, stopping at the first live
+one. Functions with different ttls share the records, so an expired record
+can wait behind a live one until that expires or the cap drops it.
+
 All function caches in the process share ``REMOVAL_RECORD_CAP`` records
 (4096), so the telemetry's memory doesn't grow with the number of cached
-functions. A record is about 300 bytes, so the records stay around 1.2MB. Past
+functions. A record is about 330 bytes, so the records stay around 1.3MB. Past
 the cap the oldest record in the process is dropped, whichever function it
 belongs to, and a later miss for that key is new.
 """
@@ -38,11 +46,17 @@ import math
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Literal, TypeAlias
+from typing import Final, Literal, TypeAlias
+
+from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
+    EXPIRED_STALENESS_BUCKETS,
+)
 
 # Shared by every function cache in the process. See the module docstring for
 # the cost.
 REMOVAL_RECORD_CAP: int = 4096
+# Freshness ttls past expiry after which a record no longer classifies a miss.
+RECORD_LIFETIME_TTLS: Final[float] = EXPIRED_STALENESS_BUCKETS[-1]
 
 CacheMissReason: TypeAlias = Literal["expired", "evicted", "new"]
 _RemovalReason: TypeAlias = Literal["expired", "evicted"]
@@ -66,6 +80,9 @@ class _Removal:
     # The log's clear generation when this was recorded. A record from before
     # the log's last clear is ignored.
     generation: int
+    # When lookups may drop the record. Measured in storage ttls, which are at
+    # least the freshness ttl, so it's never before the lifetime ends.
+    drop_after: float
 
 
 class RemovalRecords:
@@ -96,9 +113,16 @@ class RemovalRecords:
         with self._lock:
             self._records.pop(record_key, None)
 
-    def get(self, record_key: tuple[int, str]) -> _Removal | None:
+    def get(self, record_key: tuple[int, str], now: float) -> _Removal | None:
+        """Return the record, after dropping expired records from the oldest end."""
         with self._lock:
-            return self._records.get(record_key)
+            records = self._records
+            while records:
+                oldest_key = next(iter(records))
+                if not (records[oldest_key].drop_after < now):
+                    break
+                del records[oldest_key]
+            return records.get(record_key)
 
 
 _PROCESS_RECORDS = RemovalRecords()
@@ -149,7 +173,13 @@ class RemovedKeyLog:
     the cache, so it stays within the cache's entry count.
     """
 
-    def __init__(self, records: RemovalRecords | None = None) -> None:
+    def __init__(
+        self, storage_ttl: float | None, records: RemovalRecords | None = None
+    ) -> None:
+        """``storage_ttl`` is the ttl the cache stores entries for: the hard
+        ttl in background mode, and None or inf without a ttl.
+        """
+        self._storage_ttl = storage_ttl
         self._records = _PROCESS_RECORDS if records is None else records
         self._id = next(_log_ids)
         # Bumped by clear(), so this log's older records stop matching without
@@ -166,8 +196,15 @@ class RemovedKeyLog:
         if key in self._suppress:
             self._suppress.discard(key)
             return
+        storage_ttl = self._storage_ttl
+        drop_after = (
+            storage_expiry + RECORD_LIFETIME_TTLS * max(storage_ttl, 0.0)
+            if storage_ttl is not None and math.isfinite(storage_ttl)
+            else math.inf
+        )
         self._records.add(
-            (self._id, key), _Removal(reason, storage_expiry, self._generation)
+            (self._id, key),
+            _Removal(reason, storage_expiry, self._generation, drop_after),
         )
 
     def forget(self, key: str) -> None:
@@ -197,7 +234,6 @@ class RemovedKeyLog:
         key: str,
         *,
         now: float,
-        storage_ttl: float | None,
         fresh_ttl: float | None,
         stored_expiry: float | None,
         stored_alive: bool,
@@ -208,10 +244,12 @@ class RemovedKeyLog:
         already past its ttl is expired: the read treated it as missing, and
         the cleanup pass has not removed it yet. ``stored_alive`` is the
         cache's own membership check; a live entry is not classified from it.
+        Either way, a miss more than ``RECORD_LIFETIME_TTLS`` freshness ttls
+        past the entry's expiry is new.
         """
         if key in self._suppress:
             return CacheMissClassification("new")
-        removal = self._records.get((self._id, key))
+        removal = self._records.get((self._id, key), now)
         if removal is not None and removal.generation != self._generation:
             removal = None
         expiry = removal.storage_expiry if removal is not None else None
@@ -223,10 +261,12 @@ class RemovedKeyLog:
             expiry = stored_expiry
         if reason is None or expiry is None:
             return CacheMissClassification("new")
+        freshness_expiry = _freshness_expiry(expiry, self._storage_ttl, fresh_ttl)
+        staleness = _staleness_in_ttls(now - freshness_expiry, fresh_ttl)
+        # Evictions get the same lifetime. One whose entry hadn't expired yet
+        # has a negative staleness.
+        if not staleness <= RECORD_LIFETIME_TTLS:
+            return CacheMissClassification("new")
         if reason == "evicted":
             return CacheMissClassification("evicted")
-        freshness_expiry = _freshness_expiry(expiry, storage_ttl, fresh_ttl)
-        return CacheMissClassification(
-            "expired",
-            _staleness_in_ttls(now - freshness_expiry, fresh_ttl),
-        )
+        return CacheMissClassification("expired", staleness)

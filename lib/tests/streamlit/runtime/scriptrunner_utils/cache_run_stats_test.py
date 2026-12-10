@@ -219,7 +219,7 @@ def test_totals_add_every_count_and_time() -> None:
             misses=1,
             stale_hits=1,
             expired_misses=1,
-            expired_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0, 0.0],
+            expired_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0],
         ),
         cache_resource=CacheTotals(
             calls=1,
@@ -241,7 +241,7 @@ def test_totals_add_every_count_and_time() -> None:
         misses=2,
         stale_hits=2,
         expired_misses=2,
-        expired_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
+        expired_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0],
     )
     assert totals.cache_resource == CacheTotals(
         calls=2,
@@ -264,22 +264,24 @@ def test_totals_add_every_count_and_time() -> None:
         (4.0, 2),
         (8.0, 3),
         (16.0, 4),
-        (16.01, 5),
-        (math.inf, 5),
-        (math.nan, 5),
-        (None, 5),
+        (16.01, 4),
+        (math.inf, 4),
+        (math.nan, 4),
+        (None, 4),
     ],
 )
 def test_expired_compute_time_goes_in_its_staleness_bucket(
     staleness_ttls: float | None, bucket: int
 ) -> None:
-    """Bounds are inclusive. Further or unknown staleness is in the last bucket."""
+    """Bounds are inclusive. Any other staleness stays in the last bucket, so the
+    buckets sum to all expired-miss compute time.
+    """
     assert EXPIRED_STALENESS_BUCKETS == (1.0, 2.0, 4.0, 8.0, 16.0)
     totals = CacheTotals()
 
     totals.add_expired_compute_time(staleness_ttls, 0.5)
 
-    expected = [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+    expected = [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     expected[bucket] = 0.5
     assert totals.expired_compute_time_by_staleness == expected
 

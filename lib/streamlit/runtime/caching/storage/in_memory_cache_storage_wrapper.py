@@ -127,7 +127,9 @@ class InMemoryCacheStorageWrapper(CacheStorage):
         # Disk persistence reloads an entry on its next read, so a memory drop
         # is not a cache miss and is not recorded.
         self._removal_log: RemovedKeyLog | None = (
-            None if context.persist is not None else RemovedKeyLog()
+            None
+            if context.persist is not None
+            else RemovedKeyLog(storage_ttl=self.ttl_seconds)
         )
         self._mem_cache: TTLCache[str, bytes] = TTLCache[str, bytes](
             maxsize=self.max_entries,
@@ -354,7 +356,6 @@ class InMemoryCacheStorageWrapper(CacheStorage):
         self,
         key: str,
         *,
-        storage_ttl: float | None,
         fresh_ttl: float | None,
     ) -> CacheMissClassification:
         """Classify a miss for ``key``. Disk caches have no removal log."""
@@ -365,7 +366,6 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             return removal_log.classify(
                 key,
                 now=cache_utils.TTLCACHE_TIMER(),
-                storage_ttl=storage_ttl,
                 fresh_ttl=fresh_ttl,
                 stored_expiry=self._mem_cache.expiration(key),
                 stored_alive=key in self._mem_cache,

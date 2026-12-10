@@ -797,7 +797,7 @@ class ResourceCache(Cache[R]):
         self._metrics = cache_metrics.get_cache_metrics().get_function_metrics(
             CacheType.RESOURCE, display_name
         )
-        self._removal_log = RemovedKeyLog()
+        self._removal_log = RemovedKeyLog(storage_ttl=ttl_seconds)
         # A bound method stored on the TTL cache would cycle back to this cache
         # and keep its resources alive until cyclic GC.
         cache_ref = weakref.ref(self)
@@ -867,7 +867,6 @@ class ResourceCache(Cache[R]):
             return self._removal_log.classify(
                 value_key,
                 now=cache_utils.TTLCACHE_TIMER(),
-                storage_ttl=self.ttl_seconds,
                 fresh_ttl=self.fresh_ttl_seconds,
                 stored_expiry=self._mem_cache.expiration(value_key),
                 stored_alive=value_key in self._mem_cache,

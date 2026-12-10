@@ -23,6 +23,7 @@ lock. The totals are combined when the run's page profile is built.
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
@@ -30,18 +31,20 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 # Inclusive upper bounds, in freshness ttls past expiry, of the buckets in
-# CacheTypeUsage.expired_compute_time_by_staleness. One more bucket holds
-# anything further, including an expired miss with unknown staleness, so no
-# stale window claims that time. Changing the bounds changes what stored
-# telemetry means.
+# CacheTypeUsage.expired_compute_time_by_staleness. A miss later than the last
+# bound counts as new (see RECORD_LIFETIME_TTLS in cache_miss_reason.py).
+# Changing the bounds changes what stored telemetry means.
 EXPIRED_STALENESS_BUCKETS: Final[tuple[float, ...]] = (1.0, 2.0, 4.0, 8.0, 16.0)
 
 
 def _expired_staleness_bucket(staleness_ttls: float | None) -> int:
-    # `not <=` also sends NaN to the last bucket.
-    if staleness_ttls is None or not staleness_ttls <= EXPIRED_STALENESS_BUCKETS[-1]:
-        return len(EXPIRED_STALENESS_BUCKETS)
-    return bisect.bisect_left(EXPIRED_STALENESS_BUCKETS, staleness_ttls)
+    last = len(EXPIRED_STALENESS_BUCKETS) - 1
+    # Expired misses always have a staleness within the last bound. Keep any
+    # other value in the last bucket, so the buckets still sum to all
+    # expired-miss compute time.
+    if staleness_ttls is None or math.isnan(staleness_ttls):
+        return last
+    return min(bisect.bisect_left(EXPIRED_STALENESS_BUCKETS, staleness_ttls), last)
 
 
 @dataclass(slots=True)
@@ -65,7 +68,7 @@ class CacheTotals:
     # Compute time of expired misses, in seconds, in the buckets of
     # EXPIRED_STALENESS_BUCKETS. Also a subset of compute_time.
     expired_compute_time_by_staleness: list[float] = field(
-        default_factory=lambda: [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+        default_factory=lambda: [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     )
 
     def add_expired_compute_time(

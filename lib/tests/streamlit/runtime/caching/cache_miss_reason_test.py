@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,6 +28,7 @@ import streamlit as st
 from streamlit.runtime import Runtime
 from streamlit.runtime.caching import cache_metrics, cache_miss_reason
 from streamlit.runtime.caching.cache_miss_reason import (
+    RECORD_LIFETIME_TTLS,
     REMOVAL_RECORD_CAP,
     RemovalRecords,
     RemovedKeyLog,
@@ -93,15 +94,20 @@ def _totals(run_ctx, cache_name: str):
 
 def _expired_time_in(bucket: int, seconds: float = 1.0) -> list[float]:
     """Expired compute time that all fell in one staleness bucket."""
-    times = [0.0] * (len(EXPIRED_STALENESS_BUCKETS) + 1)
+    times = [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     times[bucket] = seconds
     return times
+
+
+def _log(
+    storage_ttl: float | None = 10.0, records: RemovalRecords | None = None
+) -> RemovedKeyLog:
+    return RemovedKeyLog(storage_ttl, RemovalRecords() if records is None else records)
 
 
 def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
     params = {
         "now": 0.0,
-        "storage_ttl": 10.0,
         "fresh_ttl": 10.0,
         "stored_expiry": None,
         "stored_alive": False,
@@ -113,7 +119,7 @@ def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
 def test_removal_log_cap_drops_the_oldest_record() -> None:
     """Past the cap, the oldest key is forgotten and classifies as new."""
     assert REMOVAL_RECORD_CAP == 4096
-    log = RemovedKeyLog(RemovalRecords(max_records=2))
+    log = _log(records=RemovalRecords(max_records=2))
     log.record("a", "evicted", 1.0)
     log.record("b", "expired", 2.0)
     log.record("a", "expired", 3.0)
@@ -124,10 +130,56 @@ def test_removal_log_cap_drops_the_oldest_record() -> None:
     assert _classify(log, "c").reason == "evicted"
 
 
+@pytest.mark.parametrize("reason", ["expired", "evicted"])
+def test_misses_past_the_record_lifetime_are_new(
+    reason: Literal["expired", "evicted"],
+) -> None:
+    """A record classifies misses up to 16 freshness ttls past expiry."""
+    assert RECORD_LIFETIME_TTLS == EXPIRED_STALENESS_BUCKETS[-1] == 16
+    log = _log()
+    log.record("k", reason, 10.0)
+
+    assert _classify(log, "k", now=170.0).reason == reason
+    assert _classify(log, "k", now=171.0).reason == "new"
+
+
+def test_background_records_live_16_freshness_ttls() -> None:
+    """The lifetime is measured in freshness ttls, not the longer hard ttl."""
+    # Hard ttl 20 and freshness ttl 10: hard expiry 20 is freshness expiry 10.
+    log = _log(storage_ttl=20.0)
+    log.record("k", "expired", 20.0)
+
+    assert _classify(log, "k", now=170.0).reason == "expired"
+    assert _classify(log, "k", now=171.0).reason == "new"
+
+
+def test_records_without_a_ttl_do_not_expire() -> None:
+    """Evictions from a cache without a ttl stay until the cap drops them."""
+    log = _log(storage_ttl=math.inf)
+    log.record("k", "evicted", math.inf)
+
+    assert _classify(log, "k", now=1e12, fresh_ttl=None).reason == "evicted"
+
+
+def test_lookups_drop_expired_records_from_the_oldest_end() -> None:
+    """Expired records are dropped until the first live one, like TTLCache.expire."""
+    records = RemovalRecords()
+    short, long_ = _log(storage_ttl=1.0, records=records), _log(100.0, records)
+    short.record("a", "expired", 0.0)
+    long_.record("b", "expired", 0.0)
+    short.record("c", "expired", 0.0)
+
+    # "a" and "c" can go after 16 seconds, "b" after 1600.
+    _classify(long_, "b", now=20.0)
+    assert list(records._records) == [(long_._id, "b"), (short._id, "c")]
+    _classify(long_, "b", now=1601.0)
+    assert not records._records
+
+
 def test_function_caches_share_one_cap() -> None:
     """One function's removals push out another's oldest record."""
     records = RemovalRecords(max_records=2)
-    first, second = RemovedKeyLog(records), RemovedKeyLog(records)
+    first, second = _log(records=records), _log(records=records)
     first.record("a", "evicted", 1.0)
     second.record("b", "evicted", 2.0)
     second.record("c", "evicted", 3.0)
@@ -140,7 +192,7 @@ def test_function_caches_share_one_cap() -> None:
 def test_function_caches_keep_their_own_records_for_a_shared_key() -> None:
     """Keys hash only the arguments, so two functions can share one."""
     records = RemovalRecords()
-    first, second = RemovedKeyLog(records), RemovedKeyLog(records)
+    first, second = _log(records=records), _log(records=records)
     first.record("k", "expired", 1.0)
     second.record("k", "evicted", 1.0)
 
@@ -160,30 +212,29 @@ def test_function_caches_keep_their_own_records_for_a_shared_key() -> None:
 
 def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
     """Staleness is how far past the freshness ttl the entry was, not the hard ttl."""
-    log = RemovedKeyLog()
+    log = _log(storage_ttl=20.0)
     log.record("k", "expired", 20.0)
 
     # Hard expiry is 20 and freshness expiry is 10. Age is measured from then.
-    one = _classify(log, "k", now=20.0, storage_ttl=20.0, fresh_ttl=10.0)
-    later = _classify(log, "k", now=31.0, storage_ttl=20.0, fresh_ttl=10.0)
+    one = _classify(log, "k", now=20.0)
+    later = _classify(log, "k", now=31.0)
 
     assert one.reason == "expired"
     assert one.staleness_ttls == pytest.approx(1.0)
     assert later.staleness_ttls == pytest.approx(2.1)
-    # Equal ttls use the stored expiry. With no freshness ttl, a positive age
-    # is past every window rather than counted as inside one.
-    assert _classify(
-        log, "k", now=30.0, storage_ttl=10.0, fresh_ttl=10.0
-    ).staleness_ttls == pytest.approx(1.0)
-    assert (
-        _classify(log, "k", now=30.0, storage_ttl=None, fresh_ttl=None).staleness_ttls
-        == math.inf
-    )
+    # Equal ttls use the stored expiry.
+    foreground = _log()
+    foreground.record("k", "expired", 20.0)
+    assert _classify(foreground, "k", now=30.0).staleness_ttls == pytest.approx(1.0)
+    # Without a freshness ttl, a positive age has no window to fall in.
+    untimed = _log(storage_ttl=None)
+    untimed.record("k", "expired", 20.0)
+    assert _classify(untimed, "k", now=30.0, fresh_ttl=None).reason == "new"
 
 
 def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
     """A cleared key that cleanup has not reaped yet is new, and stays new."""
-    log = RemovedKeyLog()
+    log = _log()
     log.record("k", "expired", 10.0)
     log.note_explicit_clear("k", expired_entry_remains=True)
 
@@ -206,11 +257,11 @@ def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
     ("now", "bucket"),
     [
         # ttl=10 and the entry expired at 10, so these are 0.1, 1.1, 2.1 and
-        # 17.1 ttls past expiry.
+        # 15.1 ttls past expiry.
         (11, 0),
         (21, 1),
         (31, 2),
-        (181, 5),
+        (161, 4),
     ],
 )
 def test_ttl_expiry_is_classified_before_cleanup(
@@ -243,6 +294,31 @@ def test_ttl_expiry_is_classified_before_cleanup(
     assert totals.expired_compute_time_by_staleness == pytest.approx(
         _expired_time_in(bucket)
     )
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+@pytest.mark.parametrize("reap_before_miss", [False, True])
+def test_expiry_past_the_record_lifetime_is_new(
+    ctx, name: str, decorator, reap_before_miss: bool
+) -> None:
+    """A miss more than 16 ttls after expiry is new, whether or not it was reaped."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        timer.return_value = 171
+        if reap_before_miss:
+            # Another key's write reaps the expired entry into a record.
+            load(2)
+        load(1)
+
+    totals = _totals(ctx, name)
+    assert totals.expired_misses == 0
+    assert totals.misses == (3 if reap_before_miss else 2)
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
@@ -664,7 +740,7 @@ def test_page_profile_reports_expired_compute_time_by_staleness(
     message = create_page_profile_message([], 0, 0)
     usage = message.page_profile.cache_usage.cache_data
     assert usage.expired_misses == 1
-    assert list(usage.expired_compute_time_by_staleness) == [2_500_000, 0, 0, 0, 0, 0]
+    assert list(usage.expired_compute_time_by_staleness) == [2_500_000, 0, 0, 0, 0]
     assert usage.compute_time == 4_000_000
 
 
@@ -683,6 +759,4 @@ def test_disk_persistence_does_not_record_memory_removals() -> None:
     storage.set("a", b"a")
     storage.set("b", b"b")
 
-    assert (
-        storage.classify_removed_key("a", storage_ttl=10, fresh_ttl=10).reason == "new"
-    )
+    assert storage.classify_removed_key("a", fresh_ttl=10).reason == "new"

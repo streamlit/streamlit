@@ -965,11 +965,7 @@ class DataCache(Cache[R]):
         storage = self.storage
         if not isinstance(storage, InMemoryCacheStorageWrapper):
             return CacheMissClassification("new")
-        return storage.classify_removed_key(
-            value_key,
-            storage_ttl=self.ttl_seconds,
-            fresh_ttl=self.fresh_ttl_seconds,
-        )
+        return storage.classify_removed_key(value_key, fresh_ttl=self.fresh_ttl_seconds)
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.

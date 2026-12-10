@@ -1505,7 +1505,6 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
         0,
         0,
         0,
-        0,
     ]
     assert usage.cache_data.compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
