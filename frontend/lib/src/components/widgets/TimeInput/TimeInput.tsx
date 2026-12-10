@@ -48,7 +48,7 @@ import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLa
 import {
   focusNearestSegmentOnMouseDown,
   setCopyEventText,
-} from "~lib/components/widgets/DateInput/dateInputUtils"
+} from "~lib/components/widgets/segmentedField"
 import {
   snapTimeParts,
   stepIncludesSeconds,
