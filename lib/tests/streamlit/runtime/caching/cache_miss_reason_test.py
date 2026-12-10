@@ -29,6 +29,7 @@ from streamlit.runtime import Runtime
 from streamlit.runtime.caching import cache_metrics, cache_miss_reason
 from streamlit.runtime.caching.cache_miss_reason import (
     REMOVAL_RECORD_CAP,
+    RemovalRecords,
     RemovedKeyLog,
 )
 from streamlit.runtime.caching.global_cache_budget import GlobalCacheBudget
@@ -111,8 +112,8 @@ def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
 
 def test_removal_log_cap_drops_the_oldest_record() -> None:
     """Past the cap, the oldest key is forgotten and classifies as new."""
-    assert REMOVAL_RECORD_CAP == 2048
-    log = RemovedKeyLog(max_records=2)
+    assert REMOVAL_RECORD_CAP == 4096
+    log = RemovedKeyLog(RemovalRecords(max_records=2))
     log.record("a", "evicted", 1.0)
     log.record("b", "expired", 2.0)
     log.record("a", "expired", 3.0)
@@ -121,6 +122,40 @@ def test_removal_log_cap_drops_the_oldest_record() -> None:
     assert _classify(log, "b").reason == "new"
     assert _classify(log, "a").reason == "expired"
     assert _classify(log, "c").reason == "evicted"
+
+
+def test_function_caches_share_one_cap() -> None:
+    """One function's removals push out another's oldest record."""
+    records = RemovalRecords(max_records=2)
+    first, second = RemovedKeyLog(records), RemovedKeyLog(records)
+    first.record("a", "evicted", 1.0)
+    second.record("b", "evicted", 2.0)
+    second.record("c", "evicted", 3.0)
+
+    assert _classify(first, "a").reason == "new"
+    assert _classify(second, "b").reason == "evicted"
+    assert _classify(second, "c").reason == "evicted"
+
+
+def test_function_caches_keep_their_own_records_for_a_shared_key() -> None:
+    """Keys hash only the arguments, so two functions can share one."""
+    records = RemovalRecords()
+    first, second = RemovedKeyLog(records), RemovedKeyLog(records)
+    first.record("k", "expired", 1.0)
+    second.record("k", "evicted", 1.0)
+
+    assert _classify(first, "k").reason == "expired"
+    assert _classify(second, "k").reason == "evicted"
+    first.forget("k")
+    assert _classify(first, "k").reason == "new"
+    assert _classify(second, "k").reason == "evicted"
+    second.clear()
+    first.record("k", "expired", 1.0)
+    assert _classify(second, "k").reason == "new"
+    assert _classify(first, "k").reason == "expired"
+    # A record after a clear counts again.
+    second.record("k", "evicted", 2.0)
+    assert _classify(second, "k").reason == "evicted"
 
 
 def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
@@ -449,6 +484,30 @@ def test_records_past_the_cap_classify_as_new(
     assert totals.evicted_misses == 1
     assert totals.expired_misses == 0
     assert totals.misses == 5
+
+
+def test_both_cache_types_share_the_process_cap(
+    ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache_resource eviction pushes out a cache_data function's record."""
+    monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 1)
+
+    @st.cache_data(max_entries=1, show_spinner=False)
+    def load_data(x: int) -> int:
+        return x
+
+    @st.cache_resource(max_entries=1, show_spinner=False)
+    def load_resource(x: int) -> int:
+        return x
+
+    load_data(1)
+    load_data(2)
+    load_resource(1)
+    load_resource(2)
+    load_data(1)
+
+    assert _totals(ctx, "cache_data").evicted_misses == 0
+    assert _totals(ctx, "cache_data").misses == 3
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)

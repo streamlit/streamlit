@@ -125,7 +125,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             else None
         )
         # Disk persistence reloads an entry on its next read, so a memory drop
-        # is not a cache miss and is not recorded. The log is per function.
+        # is not a cache miss and is not recorded.
         self._removal_log: RemovedKeyLog | None = (
             None if context.persist is not None else RemovedKeyLog()
         )

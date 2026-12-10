@@ -20,25 +20,29 @@ there is no record (never cached, explicitly cleared, or dropped past the cap).
 Expired misses also say how many freshness ttls past expiry the entry was.
 
 The hit path does not use this module. Misses, writes, cleanup passes, and
-evictions may each do one dict operation under the lock the caller already
-holds. The record stores the key, the reason, and the cache's expiry
+evictions may each do one dict operation under a lock held only for that
+operation. The record stores the key, the reason, and the cache's expiry
 timestamp, not the cached value.
 
-Each function cache keeps at most ``REMOVAL_RECORD_CAP`` records (2048). A
-record is a hash key plus a reason and a timestamp, on the order of 200 bytes,
-so one function stays around 400KB. Past the cap the oldest records are
-dropped and a later miss for that key is new.
+All function caches in the process share ``REMOVAL_RECORD_CAP`` records
+(4096), so the telemetry's memory doesn't grow with the number of cached
+functions. A record is about 300 bytes, so the records stay around 1.2MB. Past
+the cap the oldest record in the process is dropped, whichever function it
+belongs to, and a later miss for that key is new.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
 
-# Per function cache, not process-wide. See the module docstring for the cost.
-REMOVAL_RECORD_CAP: int = 2048
+# Shared by every function cache in the process. See the module docstring for
+# the cost.
+REMOVAL_RECORD_CAP: int = 4096
 
 CacheMissReason: TypeAlias = Literal["expired", "evicted", "new"]
 _RemovalReason: TypeAlias = Literal["expired", "evicted"]
@@ -59,6 +63,46 @@ class _Removal:
     # Expiry timestamp in the cache's own timer, which is the storage ttl
     # (the hard ttl in background mode), not necessarily the freshness ttl.
     storage_expiry: float
+    # The log's clear generation when this was recorded. A record from before
+    # the log's last clear is ignored.
+    generation: int
+
+
+class RemovalRecords:
+    """Removal records of many function caches, oldest first, under one cap.
+
+    Thread-safe. Its lock is held only inside each method and nothing is
+    called while holding it, so callers may already hold their cache's lock.
+    """
+
+    def __init__(self, max_records: int | None = None) -> None:
+        self._max_records = max_records
+        self._lock = threading.Lock()
+        # Keyed by (log id, cache key): cache keys hash only the arguments, so
+        # two functions can share one. A repeat record moves to the end.
+        self._records: OrderedDict[tuple[int, str], _Removal] = OrderedDict()
+
+    def add(self, record_key: tuple[int, str], removal: _Removal) -> None:
+        max_records = (
+            REMOVAL_RECORD_CAP if self._max_records is None else self._max_records
+        )
+        with self._lock:
+            self._records.pop(record_key, None)
+            self._records[record_key] = removal
+            while len(self._records) > max_records:
+                self._records.popitem(last=False)
+
+    def pop(self, record_key: tuple[int, str]) -> None:
+        with self._lock:
+            self._records.pop(record_key, None)
+
+    def get(self, record_key: tuple[int, str]) -> _Removal | None:
+        with self._lock:
+            return self._records.get(record_key)
+
+
+_PROCESS_RECORDS = RemovalRecords()
+_log_ids = itertools.count()
 
 
 def _freshness_expiry(
@@ -91,10 +135,13 @@ def _staleness_in_ttls(age_seconds: float, fresh_ttl: float | None) -> float:
 
 
 class RemovedKeyLog:
-    """Bounded, oldest-first record of keys removed by ttl or eviction.
+    """One function cache's keys removed by ttl or eviction.
 
-    Not thread-safe. Callers hold the cache lock they already take for the
-    mutation or the miss lookup.
+    The records live in a ``RemovalRecords`` shared with other function caches
+    (by default, the whole process), which bounds them all together.
+
+    The log's own state is not thread-safe. Callers hold the cache lock they
+    already take for the mutation or the miss lookup.
 
     An explicit clear of a key that is expired but not yet reaped is remembered
     in ``_suppress`` until the cleanup pass removes it, so that pass does not
@@ -102,10 +149,12 @@ class RemovedKeyLog:
     the cache, so it stays within the cache's entry count.
     """
 
-    def __init__(self, max_records: int | None = None) -> None:
-        self._max_records = REMOVAL_RECORD_CAP if max_records is None else max_records
-        # Oldest record first. A repeat record for a key moves it to the end.
-        self._records: OrderedDict[str, _Removal] = OrderedDict()
+    def __init__(self, records: RemovalRecords | None = None) -> None:
+        self._records = _PROCESS_RECORDS if records is None else records
+        self._id = next(_log_ids)
+        # Bumped by clear(), so this log's older records stop matching without
+        # scanning the shared records. They age out under the cap.
+        self._generation = 0
         self._suppress: set[str] = set()
 
     def record(self, key: str, reason: _RemovalReason, storage_expiry: float) -> None:
@@ -117,14 +166,13 @@ class RemovedKeyLog:
         if key in self._suppress:
             self._suppress.discard(key)
             return
-        self._records.pop(key, None)
-        self._records[key] = _Removal(reason, storage_expiry)
-        while len(self._records) > self._max_records:
-            self._records.popitem(last=False)
+        self._records.add(
+            (self._id, key), _Removal(reason, storage_expiry, self._generation)
+        )
 
     def forget(self, key: str) -> None:
         """Drop ``key`` because it was written again."""
-        self._records.pop(key, None)
+        self._records.pop((self._id, key))
         self._suppress.discard(key)
 
     def note_explicit_clear(self, key: str, *, expired_entry_remains: bool) -> None:
@@ -133,7 +181,7 @@ class RemovedKeyLog:
         ``expired_entry_remains`` is true when the entry is past its ttl but
         still stored, waiting for the cleanup pass. That pass must not record it.
         """
-        self._records.pop(key, None)
+        self._records.pop((self._id, key))
         if expired_entry_remains:
             self._suppress.add(key)
         else:
@@ -141,7 +189,7 @@ class RemovedKeyLog:
 
     def clear(self) -> None:
         """Drop every record. Used when the whole cache is cleared."""
-        self._records.clear()
+        self._generation += 1
         self._suppress.clear()
 
     def classify(
@@ -163,7 +211,9 @@ class RemovedKeyLog:
         """
         if key in self._suppress:
             return CacheMissClassification("new")
-        removal = self._records.get(key)
+        removal = self._records.get((self._id, key))
+        if removal is not None and removal.generation != self._generation:
+            removal = None
         expiry = removal.storage_expiry if removal is not None else None
         reason: _RemovalReason | None = removal.reason if removal is not None else None
         if reason is None and (
