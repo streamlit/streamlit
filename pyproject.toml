@@ -202,8 +202,10 @@ integration = [
   # Used by type_util tests:
   "sympy",
   # Used by the agent API's MCP endpoint conformance test, against the
-  # official MCP client:
-  "mcp",
+  # official MCP client. Skipped on PyPy because mcp>=1.30 requires pywin32,
+  # which has no PyPy wheels, so the resolver would otherwise fall back to an
+  # old, vulnerable mcp release for PyPy:
+  "mcp; platform_python_implementation != 'PyPy'",
 ]
 
 # =============================================================================
