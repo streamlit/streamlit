@@ -73,7 +73,7 @@ describe("setCopyEventText", () => {
   })
 
   it.each(["spinbutton", "textbox"])(
-    "leaves the default copy alone while a date is partially typed (role %s)",
+    "leaves the default copy alone while a field is partially typed (role %s)",
     role => {
       render(
         createElement(

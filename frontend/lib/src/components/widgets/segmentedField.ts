@@ -27,18 +27,21 @@ import type { ClipboardEvent, MouseEvent } from "react"
  */
 export const SEGMENT_SELECTOR = '[data-type]:not([data-type="literal"])'
 
-/** True when some but not all of a field's segments are empty placeholders.
- * Matches segments by `data-type`, not role: iOS renders them as `textbox`. */
+/** True when some but not all of a field's segments are empty placeholders. */
 export function isFieldPartiallyTyped(field: Element): boolean {
-  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
+  const segments = field.querySelectorAll(SEGMENT_SELECTOR)
   const placeholders = field.querySelectorAll(
     `${SEGMENT_SELECTOR}[data-placeholder="true"]`
   )
-  return placeholders.length > 0 && placeholders.length < segs.length
+  return placeholders.length > 0 && placeholders.length < segments.length
 }
 
-/** True when any field in `container` is partially typed. A range has one
- * `[data-range-field]` per date; otherwise the container is the one field. */
+/**
+ * True when any field in `container` is partially typed.
+ *
+ * Date-range inputs mark each endpoint with `[data-range-field]`. Other
+ * fields are a single control, so the container itself is the field.
+ */
 export function hasPartiallyTypedField(
   container: HTMLElement | null
 ): boolean {
