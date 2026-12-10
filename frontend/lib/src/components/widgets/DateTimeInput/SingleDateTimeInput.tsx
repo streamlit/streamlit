@@ -49,17 +49,18 @@ import {
   CalendarPopoverHeader,
   DATE_INPUT_HEADER_PICKER_POPOVER_CLASS,
 } from "~lib/components/widgets/DateInput/CalendarPopoverHeader"
-import {
-  focusNearestSegmentOnMouseDown,
-  getSafeLocale,
-  setCopyEventText,
-} from "~lib/components/widgets/DateInput/dateInputUtils"
+import { getSafeLocale } from "~lib/components/widgets/DateInput/dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
   isConcreteOutsideLeave,
   usePopoverInteractionFlag,
 } from "~lib/components/widgets/DateInput/focusLeave"
 import { ReorderedSegments } from "~lib/components/widgets/DateInput/ReorderedSegments"
+import {
+  focusNearestSegmentOnMouseDown,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { stepIncludesSeconds } from "~lib/components/widgets/timeStepSnap"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
@@ -79,7 +80,6 @@ import {
   getTypedDateFromDom,
   getTypedTimeFromDom,
   parsePastedDateTime,
-  SEGMENT_SELECTOR,
   validateDateTime,
 } from "./dateTimeInputUtils"
 import {
