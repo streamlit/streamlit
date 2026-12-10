@@ -22,7 +22,7 @@ The proto field comments are the source of truth for each field's meaning. The f
 | Commands | `commands` | Tracked `st.*` commands in call order: name, arguments (keyword, type name, position, and `len:<n>` or `val:<bool>` metadata) and time. See [Command tracking](#command-tracking). |
 | Run timing | `exec_time`, `prep_time` | Microseconds. See [Run timing](#run-timing). |
 | Run type | `is_fragment_run` | Whether the run was fragment-only. |
-| Cache | `cache_usage` | For `st.cache_data` and `st.cache_resource` separately, the run's hits, misses and stale hits, and the time spent computing on misses, waiting for another caller's computation and on other cache overhead; and the run's total cache time across both. See [Cache totals](#cache-totals). |
+| Cache | `cache_usage` | For `st.cache_data` and `st.cache_resource` separately, the run's hits, misses and stale hits, and the time spent computing on misses, waiting for another caller's computation and on other cache overhead; how many misses had expired or been evicted, with their compute time; and the run's total cache time across both. See [Cache totals](#cache-totals) and [Cache miss reasons](#cache-miss-reasons). |
 | Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's start, wall-clock, CPU, command, cache and query times, and how long the script thread waited for them. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
 | CPU time | `script_cpu_time`, `command_cpu_time`, `parallel_fragment_cpu_time`, `process_cpu_time` | Microseconds of CPU time of the script thread, listed commands, parallel fragment runs and the whole process. `optional`, so 0 is still sent. See [CPU time](#cpu-time). |
 | Queries | `query_usage` | The run's query count across the Snowflake connector, SQLAlchemy and Snowpark, and their time, with the time inside listed commands and cached functions. Unset when no query was recorded. See [Query totals](#query-totals). |
@@ -108,6 +108,21 @@ Async cached calls awaited concurrently on one event loop each count the wall-cl
 The overlap is measured only within one thread. Times from different threads are added together, so when cached calls on several threads run at the same time, the totals can exceed the time the run took. `parallel_fragment_usage` reports the parallel fragments' share. Other threads the app attaches have no such breakdown, so subtracting their cache times from `exec_time` can give a negative user code time.
 
 Each thread records into its own `ThreadRunStats` (`lib/streamlit/runtime/scriptrunner_utils/run_stats.py`) without a lock, which keeps a cache hit's added cost to one or two microseconds. The record holds the thread's listed command time, its `ThreadCacheStats` and its `QueryTotals`, and new per-thread values belong there too. A thread takes `RunStats`'s lock only once per run, to register, and a parallel fragment once per fragment run. `create_page_profile_message` combines the threads' totals. A thread the script doesn't join can still be adding to its totals while they're read, so its calls can be partly included.
+
+### Cache miss reasons
+
+`expired_misses` and `evicted_misses` split a cache type's misses by why the function ran, so analysis can estimate what a longer `ttl`, a stale window or more cache space would save. The rest are new: `misses - expired_misses - evicted_misses`.
+
+How a miss is classified:
+
+- **The removal record.** Each in-memory function cache keeps a `RemovedKeyLog` (`lib/streamlit/runtime/caching/cache_miss_reason.py`) of keys it removed, each with the reason and expiry timestamp, never the value. A ttl cleanup records an expiry. `max_entries`, `max_size`, the global memory budget and a failed `validate` record an eviction. Writing the key again or clearing it drops its record, and clearing the whole cache drops every record.
+- **The miss.** A miss looks up its key once, before computing. An entry still stored but past its ttl, which the cleanup pass hasn't removed yet, also counts as expired. Hits never read the record.
+- **Always new.** Misses on keys that were never cached or were explicitly cleared, misses whose record fell past the cap, misses in `persist="disk"` caches, which keep no record, and the first misses after a process restart.
+- **Cost.** A record is about 200 bytes, and each function keeps at most `REMOVAL_RECORD_CAP` (2048), dropping the oldest, so about 400 KB per function at most. Writes, cleanups and evictions each add one dict operation under the lock they already hold.
+
+Expired misses also measure staleness: how long past expiry the entry was, in multiples of the decorator's `ttl`. With `refresh_mode="background"`, the cache stores each entry until a hard expiry later than the `ttl`, so staleness is measured from when the entry stopped being fresh, not from when it was removed. `expired_compute_time_by_staleness` splits expired misses' compute time into buckets of up to 1, 2, 4, 8 and 16 ttls past expiry and one for anything further (`EXPIRED_STALENESS_BUCKETS` in `cache_run_stats.py`). The buckets add up to all expired-miss compute time, so the buckets up to a bound give what a stale window of that many ttls would have saved. For a cache without background refresh, the first bucket alone is what the default background window would have saved. The bucket edges are part of the field's meaning, so changing them needs a new field.
+
+`evicted_miss_compute_time` and the staleness buckets are parts of `compute_time`, and like it leave out listed command time. `parallel_fragment_usage.cache_usage` has the same fields for the fragments' share. The server metrics don't report miss reasons.
 
 ## Parallel fragments
 
