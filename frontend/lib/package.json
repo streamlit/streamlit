@@ -60,7 +60,7 @@
     "@glideapps/glide-data-grid-cells": "6.0.4-alpha24",
     "@glideapps/glide-data-grid-source": "6.0.4-alpha24",
     "@internationalized/date": "^3.12.4",
-    "@loaders.gl/core": "^5.0.4",
+    "@loaders.gl/core": "^5.0.5",
     "@loaders.gl/csv": "^4.5.5",
     "@loaders.gl/gltf": "^4.5.5",
     "@luma.gl/core": "^9.4.2",
@@ -144,7 +144,7 @@
     "not op_mini all"
   ],
   "devDependencies": {
-    "@swc/plugin-emotion": "^20.0.3",
+    "@swc/plugin-emotion": "^20.0.4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
