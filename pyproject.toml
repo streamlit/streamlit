@@ -202,9 +202,9 @@ integration = [
   # Used by type_util tests:
   "sympy",
   # Used by the agent API's MCP endpoint conformance test, against the
-  # official MCP client. Skipped on PyPy because mcp>=1.30 requires pywin32,
-  # which has no PyPy wheels, so the resolver would otherwise fall back to an
-  # old, vulnerable mcp release for PyPy:
+  # official MCP client. Skipped on PyPy because mcp 1.11+ depends on pywin32
+  # on Windows, which has no PyPy wheels, so uv's PyPy fork would otherwise
+  # lock the vulnerable mcp 1.10.1:
   "mcp; platform_python_implementation != 'PyPy'",
 ]
 
