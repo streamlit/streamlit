@@ -82,15 +82,13 @@ if __name__ == "__main__":
     app.run()
 ```
 
-Use `app.run(config={...})` for programmatic config overrides that would otherwise be
-passed as `streamlit run` flags:
+Like `streamlit run`, `App.run()` and an `st.App` served by an ASGI server read `.streamlit/config.toml` and `STREAMLIT_*` environment variables, and environment variables override `config.toml`.
+Use `app.run(config={...})` for programmatic overrides that would otherwise be passed as `streamlit run` flags. They override both:
 
 ```python
 if __name__ == "__main__":
     app.run(config={"server.port": 8502, "server.address": "0.0.0.0"})
 ```
-
-Like `streamlit run`, `App.run()` and an `st.App` served by an ASGI server read `.streamlit/config.toml` and `STREAMLIT_*` environment variables. Environment variables override `config.toml`, and `App.run(config=...)` overrides both.
 
 This pairs well with inline script dependencies when launched with `uv run app.py`:
 the wrapper can declare `streamlit` and any launcher-only dependencies in a PEP 723

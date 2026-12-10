@@ -7,7 +7,7 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. `st.card` is bordered by default:
+Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. For a card with a title, use [`st.card`](#titled-cards), which is bordered by default.
 
 ```python
 # Container card
@@ -23,7 +23,7 @@ for col in st.columns(3, border=True):
         st.metric("Users", "1.2k")
 ```
 
-## Card labels
+## Titled cards
 
 Use `st.card` for a titled card. Its header shows the label with an optional icon, caption, and help tooltip. Cards stretch to the height of their row by default, so cards side by side line up:
 
@@ -36,6 +36,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
+- A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
 
