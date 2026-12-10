@@ -126,6 +126,30 @@ import "@glideapps/glide-data-grid-cells/dist/index.css"
 // in the data grid.
 const SCROLLBAR_FALLBACK_SIZE_REM = "0.5rem"
 
+/**
+ * True when `target` is inside the toolbar that belongs to `container`.
+ * A beside toolbar is portaled outside the container, so `contains()` cannot
+ * see it. The container's in-tree toolbar anchor and the toolbar's buttons
+ * share a `data-st-toolbar-id`, which this matches. Other elements' toolbars
+ * have different ids.
+ */
+function isInOwnToolbar(
+  container: Element,
+  target: EventTarget | null
+): boolean {
+  if (!(target instanceof Element)) {
+    return false
+  }
+  const ownToolbarId = container
+    .querySelector("[data-st-toolbar-id]")
+    ?.getAttribute("data-st-toolbar-id")
+  return (
+    notNullOrUndefined(ownToolbarId) &&
+    target.closest(`[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`) !==
+      null
+  )
+}
+
 export interface DataFrameProps {
   element: DataframeProto
   elementHash?: string
@@ -1066,28 +1090,18 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // Keep the selection when focus moves to this dataframe's toolbar.
-        // - The beside toolbar is portaled, so `contains()` misses it. Match
-        //   `data-st-toolbar-id` on the in-tree anchor.
-        // - Ignore other elements' toolbars.
-        // - Safari can report a null `relatedTarget`, and neither check can
-        //   see where focus went in that case.
+        // Keep the selection when focus moves to this dataframe's own toolbar,
+        // which a beside toolbar portals outside the container. Safari can
+        // report a null `relatedTarget`, and neither check can see where focus
+        // went in that case. The toolbar lookup runs last, only once the
+        // cheaper checks say the selection would be cleared.
         const relatedTarget = event.relatedTarget
-        const ownToolbarId = event.currentTarget
-          .querySelector("[data-st-toolbar-id]")
-          ?.getAttribute("data-st-toolbar-id")
-        const focusMovedToOwnToolbar =
-          notNullOrUndefined(ownToolbarId) &&
-          relatedTarget instanceof Element &&
-          relatedTarget.closest(
-            `[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`
-          ) !== null
         if (
           !isFocused &&
           !isTouchDevice &&
           !event.currentTarget.contains(relatedTarget) &&
-          !focusMovedToOwnToolbar &&
-          !isCellSelectionActivated
+          !isCellSelectionActivated &&
+          !isInOwnToolbar(event.currentTarget, relatedTarget)
         ) {
           // Clear cell selections, but keep row & column selections.
           clearSelection(true, true)

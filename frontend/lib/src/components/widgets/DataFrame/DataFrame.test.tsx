@@ -1231,44 +1231,69 @@ describe("DataFrame widget", () => {
     expect(currentCell()).toBeUndefined()
   })
 
-  it("keeps the cell selection when focus moves to its own beside toolbar", () => {
-    render(
-      <ToolbarBesideContext.Provider value={true}>
-        <DataFrame {...props} />
-      </ToolbarBesideContext.Provider>
-    )
+  it.each([
+    { placement: "overlay", isBeside: false },
+    { placement: "beside", isBeside: true },
+  ])(
+    "keeps the cell selection when focus moves to its own $placement toolbar only",
+    async ({ isBeside }) => {
+      if (isBeside) {
+        // A beside bar only mounts for an element with a size, which jsdom
+        // does not lay out.
+        vi.spyOn(
+          HTMLElement.prototype,
+          "getBoundingClientRect"
+        ).mockReturnValue({
+          top: 0,
+          right: 100,
+          bottom: 100,
+          left: 0,
+          width: 100,
+          height: 100,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        })
+      }
+      render(
+        <ToolbarBesideContext.Provider value={isBeside}>
+          <DataFrame {...props} />
+        </ToolbarBesideContext.Provider>
+      )
 
-    act(() => {
-      invokeDataEditorCallback("onGridSelectionChange", cellSelection())
-    })
-    act(() => {
-      invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
-    })
-    const container = screen.getByTestId("stDataFrame")
-    const ownToolbarId = container
-      .querySelector("[data-st-toolbar-id]")
-      ?.getAttribute("data-st-toolbar-id")
-    expect(ownToolbarId).toBeTruthy()
+      act(() => {
+        invokeDataEditorCallback("onGridSelectionChange", cellSelection())
+      })
+      act(() => {
+        invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
+      })
+      const container = screen.getByTestId("stDataFrame")
+      const ownAction = await waitFor(() => {
+        const button = document.querySelector<HTMLButtonElement>(
+          '[data-testid="stElementToolbar"] button'
+        )
+        expect(button).not.toBeNull()
+        return button as HTMLButtonElement
+      })
+      // The portaled bar sits outside the container, so `contains()` alone
+      // cannot see it.
+      expect(container.contains(ownAction)).toBe(!isBeside)
 
-    // A portaled bar lives outside the dataframe container, so `contains()`
-    // cannot see it. Matching `data-st-toolbar-id` keeps the selection only for
-    // this dataframe's own toolbar.
-    const ownToolbarAction = document.createElement("button")
-    ownToolbarAction.setAttribute("data-st-toolbar-id", ownToolbarId ?? "")
-    const otherToolbarAction = document.createElement("button")
-    otherToolbarAction.setAttribute("data-st-toolbar-id", "other-toolbar")
-    document.body.append(ownToolbarAction, otherToolbarAction)
-    try {
-      fireEvent.blur(container, { relatedTarget: ownToolbarAction })
-      expect(currentCell()).toEqual([1, 0])
+      // Another element's toolbar must not keep this selection.
+      const otherToolbarAction = document.createElement("button")
+      otherToolbarAction.setAttribute("data-st-toolbar-id", "other-toolbar")
+      document.body.append(otherToolbarAction)
+      try {
+        fireEvent.blur(container, { relatedTarget: ownAction })
+        expect(currentCell()).toEqual([1, 0])
 
-      fireEvent.blur(container, { relatedTarget: otherToolbarAction })
-      expect(currentCell()).toBeUndefined()
-    } finally {
-      ownToolbarAction.remove()
-      otherToolbarAction.remove()
+        fireEvent.blur(container, { relatedTarget: otherToolbarAction })
+        expect(currentCell()).toBeUndefined()
+      } finally {
+        otherToolbarAction.remove()
+      }
     }
-  })
+  )
 
   it("keeps the cell selection on blur while the pointer is over the grid", () => {
     render(<DataFrame {...props} />)

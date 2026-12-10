@@ -17,19 +17,14 @@
 import {
   createContext,
   type FC,
-  Fragment,
-  isValidElement,
   type PropsWithChildren,
   type ReactElement,
-  type ReactNode,
   useContext,
   useId,
 } from "react"
 
 import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
-
-import { isNullOrUndefined } from "@streamlit/utils"
 
 import Button, {
   BaseButtonKind,
@@ -44,6 +39,7 @@ import {
   BesideToolbarTooltipContext,
   type BesideToolbarTooltipSide,
 } from "./BesideToolbar"
+import { reactNodeHasElement } from "./reactNodeHasElement"
 import {
   StyledToolbar,
   StyledToolbarWrapper,
@@ -58,23 +54,6 @@ import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
  */
 export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"
-
-/** True when `node` contains at least one renderable React element (e.g. ToolbarAction). */
-function reactNodeHasElement(node: ReactNode): boolean {
-  if (isNullOrUndefined(node) || typeof node === "boolean") {
-    return false
-  }
-  if (Array.isArray(node)) {
-    return node.some(reactNodeHasElement)
-  }
-  if (!isValidElement(node)) {
-    return false
-  }
-  if (node.type === Fragment) {
-    return reactNodeHasElement((node.props as PropsWithChildren).children)
-  }
-  return true
-}
 
 function toolbarActionTooltipPlacement(
   side: BesideToolbarTooltipSide
@@ -178,10 +157,6 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
     onCollapse !== undefined && !disableFullscreenMode && isFullScreen
-  const hasActions =
-    reactNodeHasElement(children) ||
-    showFullscreenButton ||
-    showCloseFullscreenButton
   const isBeside = useContext(ToolbarBesideContext)
 
   const actions = (
@@ -210,7 +185,11 @@ const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
     return (
       <BesideToolbar
         locked={locked || isFullScreen}
-        hasActions={hasActions}
+        hasActions={
+          showFullscreenButton ||
+          showCloseFullscreenButton ||
+          reactNodeHasElement(children)
+        }
         toolbarId={toolbarId}
         labelContext={labelContext}
       >
