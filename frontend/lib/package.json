@@ -165,7 +165,7 @@
     "@types/xxhashjs": "^0.2.2",
     "@vitejs/plugin-react-swc": "^4.3.3",
     "timezone-mock": "^1.4.3",
-    "typesync": "^0.14.3",
+    "typesync": "^0.15.0",
     "vite": "^8.4.1",
     "vite-plugin-dts": "^5.1.2",
     "vitest": "^5.1.2",
