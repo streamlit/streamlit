@@ -29,6 +29,8 @@ import { PageProfile } from "@streamlit/protobuf"
 import {
   DEFAULT_METRICS_CONFIG,
   LEGACY_METRICS_CONFIG_CACHE_KEY,
+  MAX_CONTEXT_TITLE_LENGTH,
+  MAX_CONTEXT_URL_LENGTH,
   METRICS_CONFIG_CACHE_KEY,
   METRICS_CONFIG_TTL_MS,
   MetricsManager,
@@ -1197,5 +1199,110 @@ describe("getAnonymousId reuse", () => {
 
     expect(mm.anonymousId).toEqual("raw-stored-id")
     expect(document.cookie).toContain("ajs_anonymous_id=raw-stored-id")
+  })
+})
+
+describe("page context bounds", () => {
+  const originalHref = window.location.href
+  const originalTitle = document.title
+  const { origin } = window.location
+  const longState = "a".repeat(MAX_CONTEXT_URL_LENGTH + 1000)
+
+  const setReferrer = (referrer: string): void => {
+    vi.spyOn(document, "referrer", "get").mockReturnValue(referrer)
+  }
+
+  const buildViewReport = async (): Promise<MetricsEvent> => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+    return mm.buildEventProto("viewReport")
+  }
+
+  afterEach(() => {
+    window.history.replaceState(null, "", originalHref)
+    document.title = originalTitle
+    vi.restoreAllMocks()
+  })
+
+  it("sends normal-sized values unchanged", async () => {
+    window.history.replaceState(null, "", "/app/page?foo=bar#section")
+    setReferrer("https://example.com/from?x=1")
+    document.title = "My app"
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toBe(`${origin}/app/page?foo=bar#section`)
+    expect(event.contextPageSearch).toBe("?foo=bar")
+    expect(event.contextPageReferrer).toBe("https://example.com/from?x=1")
+    expect(event.contextPageTitle).toBe("My app")
+  })
+
+  it("drops the query string from an oversized URL and truncates the search", async () => {
+    const search = `?state=${longState}`
+    window.history.replaceState(null, "", `/app/page${search}#section`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
+    expect(event.contextPagePath).toBe("/app/page")
+    expect(event.contextPageSearch).toBe(
+      search.slice(0, MAX_CONTEXT_URL_LENGTH)
+    )
+    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+  })
+
+  it("drops the query string from an oversized same-origin referrer", async () => {
+    setReferrer(`${origin}/other?state=${longState}#top`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
+  })
+
+  it("only truncates an oversized cross-origin referrer", async () => {
+    const referrer = `https://example.com/other?state=${longState}`
+    setReferrer(referrer)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageReferrer).toBe(
+      referrer.slice(0, MAX_CONTEXT_URL_LENGTH)
+    )
+    expect(event.contextPageReferrer).toContain("?state=")
+  })
+
+  it("truncates a URL that is still too long without its query string", async () => {
+    window.history.replaceState(null, "", `/app?x=1#${longState}`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageUrl.startsWith(`${origin}/app#aaa`)).toBe(true)
+    expect(event.contextPageUrl).not.toContain("?x=1")
+    expect(event.contextPageSearch).toBe("?x=1")
+  })
+
+  it("truncates a long title", async () => {
+    document.title = "t".repeat(MAX_CONTEXT_TITLE_LENGTH + 100)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageTitle).toBe("t".repeat(MAX_CONTEXT_TITLE_LENGTH))
+  })
+
+  it("bounds the context strings sent via postMessage", async () => {
+    window.history.replaceState(null, "", `/app?state=${longState}`)
+    document.title = "t".repeat(MAX_CONTEXT_TITLE_LENGTH + 100)
+    const mm = getMetricsManager(undefined, "postMessage")
+    await mm.initialize({ gatherUsageStats: true })
+
+    mm.enqueue("viewReport")
+
+    expect(mm.track).not.toHaveBeenCalled()
+    expect(mm.postMessageEvent).toHaveBeenCalledTimes(1)
+    const event = mm.postMessageEvent.mock.calls[0][1]
+    expect(event.contextPageUrl).toBe(`${origin}/app`)
+    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageTitle).toHaveLength(MAX_CONTEXT_TITLE_LENGTH)
   })
 })

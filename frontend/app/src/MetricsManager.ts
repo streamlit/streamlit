@@ -46,6 +46,16 @@ export const LEGACY_METRICS_CONFIG_CACHE_KEY = "stMetricsConfig"
 /** How long a cached metrics.json response is reused before refetching. */
 export const METRICS_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
+/**
+ * Maximum length of the page URL, referrer and query string in metrics
+ * events. Browsers allow URLs of megabytes, which would push events toward
+ * the telemetry pipeline's size limit.
+ */
+export const MAX_CONTEXT_URL_LENGTH = 2000
+
+/** Maximum length of the page title in metrics events. */
+export const MAX_CONTEXT_TITLE_LENGTH = 500
+
 const LOG = getLogger("MetricsManager")
 
 type EventName = "viewReport" | "updateReport" | "pageProfile" | "menuClick"
@@ -475,11 +485,14 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: window.location.href,
-      contextPageTitle: document.title,
+      contextPageUrl: boundContextUrl(window.location.href),
+      contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
-      contextPageReferrer: document.referrer,
-      contextPageSearch: window.location.search,
+      contextPageReferrer: boundContextUrl(document.referrer),
+      contextPageSearch: window.location.search.slice(
+        0,
+        MAX_CONTEXT_URL_LENGTH
+      ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
     }
@@ -530,6 +543,29 @@ export class MetricsManager {
       }
     }
   }
+}
+
+/**
+ * Bound a page URL to `MAX_CONTEXT_URL_LENGTH`. URLs within the limit are
+ * returned unchanged. An oversized same-origin URL first drops its query
+ * string, which events already carry in `contextPageSearch`; the result is
+ * then truncated if it's still too long.
+ */
+function boundContextUrl(url: string): string {
+  if (url.length <= MAX_CONTEXT_URL_LENGTH) {
+    return url
+  }
+  let bounded = url
+  try {
+    const parsed = new URL(url)
+    if (parsed.origin === window.location.origin) {
+      parsed.search = ""
+      bounded = parsed.href
+    }
+  } catch {
+    // Not a parseable URL, so only truncate it.
+  }
+  return bounded.slice(0, MAX_CONTEXT_URL_LENGTH)
 }
 
 function isWebdriver(): boolean {
