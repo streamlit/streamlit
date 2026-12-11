@@ -4119,9 +4119,7 @@ class Card(Block):
     @property
     def header_extras(self) -> Block:
         """The right-aligned ``header_extras`` slot of this card."""
-        from streamlit.proto.Block_pb2 import Block as BlockMessage
-
-        child = self.children[BlockMessage.Card.Child.HEADER_EXTRAS]
+        child = self.children[self.proto.Child.HEADER_EXTRAS]
         if not isinstance(child, Block):
             raise TypeError("Card header_extras is missing.")
         return child

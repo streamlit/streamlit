@@ -112,6 +112,8 @@ class CardMixin:
         or other extras to the right side of the header, write to the
         ``header_extras`` attribute of the returned object. Button-like
         widgets there use the ``"xsmall"`` size unless you set ``size``.
+        Use ``label_visibility="collapsed"`` for labeled widgets there, and
+        move extra controls into an ``st.popover`` when the card is narrow.
 
         Parameters
         ----------
@@ -389,8 +391,8 @@ class CardMixin:
 
         # The body and the header slot are always created, with the body first
         # at ``BlockProto.Card.Child.BODY``, so every child keeps its place
-        # whether or not the slot is written. The agent API treats them as
-        # transparent, so it reports the body's content as the card's own.
+        # whether or not the slot is written. The agent API treats both blocks
+        # as transparent and reports their elements as the card's own children.
         slot_agent_props = agent_spec.block("container", transparent=True)
         body = cast(
             "CardContainer",

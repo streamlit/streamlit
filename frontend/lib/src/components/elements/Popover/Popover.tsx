@@ -502,9 +502,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             $calculatedWidth={calculatedWidth}
           >
             {/*
-              A card's header_extras sets DefaultButtonSizeContext to xsmall for
-              the trigger. Reset it here so widgets inside the panel keep their
-              normal size; React context would otherwise pass through the portal.
+              Widgets in the panel use their normal size even when a parent
+              (such as a card's header_extras) gives the trigger a compact
+              default. React context would otherwise pass through the portal.
             */}
             <DefaultButtonSizeContext.Provider value={undefined}>
               {children}

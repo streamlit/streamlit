@@ -139,9 +139,9 @@ const Card = ({
     [background, theme]
   )
 
-  // Body toolbars sit beside their element so they can't cover the header
-  // slots. A fixed-height card keeps the floating toolbar and reserves room for
-  // it with top padding on the scroll body instead.
+  // Body toolbars sit beside their element so they can't cover the header. A
+  // fixed-height card keeps the floating toolbar and reserves room for it with
+  // top padding on the scroll body instead.
   const isToolbarBeside = !hasFixedHeight
 
   const bodyContent = (
