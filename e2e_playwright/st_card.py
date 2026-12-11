@@ -132,34 +132,66 @@ with st.card("Outer", background=True, key="nested_outer"):
 # Keep this section below the sections that have snapshots. Adding content
 # above them shifts their page offsets.
 st.header("Header extras")
-extras_columns = st.columns(3)
+# Two wide columns so dashboard-style extras stay on the title row.
+extras_columns = st.columns(2)
 with extras_columns[0]:
+    # Dashboard-style header: view switch + menu on the right of the title.
     with st.card(
-        "Accounts",
-        caption="Needs review",
-        help="Open accounts",
-        key="extras_buttons",
+        "MRR by plan",
+        icon=":material/area_chart:",
+        caption="Monthly recurring revenue",
+        help="Share toggles the chart units",
+        key="extras_mrr",
     ) as card:
-        card.header_extras.button(
-            "Refresh", icon=":material/refresh:", key="extras_refresh"
+        view = card.header_extras.segmented_control(
+            "View",
+            ["$", "%"],
+            default="$",
+            label_visibility="collapsed",
+            key="extras_mrr_view",
         )
-        card.header_extras.button("Large", size="large", key="extras_large")
+        card.header_extras.menu_button(
+            "More",
+            ["Export", "Open report"],
+            type="tertiary",
+            key="extras_mrr_menu",
+        )
+        st.write(f"View: {view}")
         st.button("Body button", key="extras_body_button")
 with extras_columns[1]:
-    with st.card("Range", key="extras_segmented") as card:
-        extras_range = card.header_extras.segmented_control(
-            "Range",
-            ["1M", "6M"],
-            default="1M",
+    # Filters as pills; a popover holds denser filter UI at body size.
+    with st.card(
+        "Conversion funnel",
+        icon=":material/filter_alt:",
+        caption="Visit to paid",
+        key="extras_funnel",
+    ) as card:
+        channel = card.header_extras.pills(
+            "Channel",
+            ["All", "Self-serve", "Sales"],
+            default="All",
             label_visibility="collapsed",
-            key="extras_range",
+            key="extras_funnel_channel",
         )
-        st.write(f"Range: {extras_range}")
-with extras_columns[2]:
-    with st.card("Narrow", width=240, key="extras_narrow") as card:
-        for name in ("First", "Second", "Third"):
-            card.header_extras.button(name, key=f"extras_narrow_{name.lower()}")
-        st.write("Body")
+        with card.header_extras.popover("Filters", key="extras_funnel_filters"):
+            st.selectbox("Region", ["US", "EU", "APAC"], key="extras_funnel_region")
+            st.button("Apply", key="extras_funnel_apply")
+        st.write(f"Channel: {channel}")
+
+# Narrow card: extras wrap under the title as a horizontal row, not a
+# vertical stack in a squeezed right column.
+with st.card("Narrow", width=240, key="extras_narrow") as card:
+    for name in ("First", "Second", "Third"):
+        card.header_extras.button(name, key=f"extras_narrow_{name.lower()}")
+    st.write("Body")
+
+# Size defaults: xsmall in the slot unless size is set; body stays large.
+with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
+    card.header_extras.button(
+        "Refresh", icon=":material/refresh:", key="extras_refresh"
+    )
+    card.header_extras.button("Large", size="large", key="extras_large")
+    st.button("Body size button", key="extras_body_size_button")
 
 with st.sidebar:
     with st.container(key="sidebar_surfaces"):

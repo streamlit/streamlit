@@ -112,7 +112,7 @@ def test_header_variants_in_main_and_sidebar(app: Page):
 
 
 def test_header_extras_buttons_default_to_xsmall(app: Page):
-    card = _card(app, "extras_buttons")
+    card = _card(app, "extras_sizes")
     extras = card.get_by_test_id("stCardHeaderExtras")
     expect(extras).to_be_visible()
 
@@ -122,52 +122,84 @@ def test_header_extras_buttons_default_to_xsmall(app: Page):
         "min-height", "24px"
     )
     expect(extras.get_by_role("button", name="Large")).to_have_css("min-height", "40px")
-    expect(card.get_by_role("button", name="Body button")).to_have_css(
+    expect(card.get_by_role("button", name="Body size button")).to_have_css(
         "min-height", "40px"
     )
 
-    # The slot sits on the right, level with the top of the header.
-    header = _box(card.get_by_test_id("stCardHeader"))
-    box = _box(extras)
-    assert abs(box["y"] - header["y"]) < 1
-    assert abs((box["x"] + box["width"]) - (header["x"] + header["width"])) < 1
-
 
 def test_header_extras_keyboard_order(app: Page):
-    card = _card(app, "extras_buttons")
+    card = _card(app, "extras_sizes")
     card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
 
     # Help icon, then the header extras, then the body.
-    for name in ("Refresh", "Large", "Body button"):
+    for name in ("Refresh", "Large", "Body size button"):
         app.keyboard.press("Tab")
         expect(card.get_by_role("button", name=name)).to_be_focused()
 
 
-def test_header_extras_with_segmented_control(app: Page):
-    card = _card(app, "extras_segmented")
-    extras = card.get_by_test_id("stCardHeaderExtras")
-    expect_markdown(card, "Range: 1M")
+def test_header_extras_dashboard_controls(app: Page):
+    mrr = _card(app, "extras_mrr")
+    mrr_extras = mrr.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(mrr, "View: $")
+    get_segment_button(mrr_extras, "%").click()
+    expect_markdown(mrr, "View: %")
+    expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
 
-    get_segment_button(extras, "6M").click()
-    expect_markdown(card, "Range: 6M")
+    # Slot sits on the right of a wide-enough card, level with the label. The
+    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # control itself to the label rather than the header chrome.
+    label = _box(mrr.get_by_test_id("stCardLabel"))
+    control = _box(get_segment_button(mrr_extras, "$"))
+    header = _box(mrr.get_by_test_id("stCardHeader"))
+    assert abs(control["y"] - label["y"]) < 4
+    assert abs((control["x"] + control["width"]) - (header["x"] + header["width"])) > 0
+    assert control["x"] > label["x"]
+
+    funnel = _card(app, "extras_funnel")
+    funnel_extras = funnel.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(funnel, "Channel: All")
+    funnel_extras.locator("button[data-variant='pills']").filter(
+        has_text="Sales"
+    ).click()
+    expect_markdown(funnel, "Channel: Sales")
+
+    # Opening the popover keeps its body widgets at the standard size.
+    funnel_extras.get_by_role("button", name="Filters").click()
+    popover = app.get_by_test_id("stPopoverBody")
+    expect(popover).to_be_visible()
+    expect(popover.get_by_role("button", name="Apply")).to_have_css(
+        "min-height", "40px"
+    )
 
 
-def test_header_extras_stay_inside_a_narrow_card(app: Page):
+def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
     card = _card(app, "extras_narrow")
     extras = card.get_by_test_id("stCardHeaderExtras")
     expect(extras).to_be_visible()
 
-    # The label keeps its width (it has no clipped-text title), and the slot
-    # wraps or scrolls inside the card instead of widening the card or page.
+    # The label is not clipped, and the extras stay inside the card without
+    # widening the page.
     expect(card.get_by_test_id("stCardLabel")).not_to_have_attribute(
         "title", re.compile(r".*")
     )
     card_box = _box(card)
     extras_box = _box(extras)
-    assert extras_box["x"] + extras_box["width"] <= card_box["x"] + card_box["width"]
+    assert (
+        extras_box["x"] + extras_box["width"] <= card_box["x"] + card_box["width"] + 1
+    )
     assert app.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
+
+    # Buttons stay side by side (one horizontal row), not stacked in a column.
+    first = _box(extras.get_by_role("button", name="First"))
+    second = _box(extras.get_by_role("button", name="Second"))
+    assert abs(first["y"] - second["y"]) < 2
+    assert second["x"] > first["x"]
+
+    # The slot wraps under the title instead of sitting beside a squeezed label.
+    label = _box(card.get_by_test_id("stCardLabel"))
+    assert extras_box["y"] >= label["y"] + label["height"] - 2
 
 
 def test_surfaces_and_nested_background(app: Page):

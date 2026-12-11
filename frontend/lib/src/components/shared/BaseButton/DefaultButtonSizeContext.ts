@@ -19,9 +19,8 @@ import { createContext } from "react"
 import type { ButtonControlSize } from "./buttonSize"
 
 /**
- * Default size for button-like controls when the proto size is unspecified.
- * A parent such as a card header slot can set this so dense layouts don't need
- * every button to pass ``size=`` explicitly. An explicit proto size still wins.
+ * Lets a parent, such as a card's `header_extras` slot, choose the default
+ * size of button-like widgets inside it. An explicit `size` still wins.
  */
 export const DefaultButtonSizeContext = createContext<
   ButtonControlSize | undefined

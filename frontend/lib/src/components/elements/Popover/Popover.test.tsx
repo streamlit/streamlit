@@ -14,12 +14,15 @@
  * limitations under the License.
  */
 
+import { type ReactElement, useContext } from "react"
+
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { iconSizes } from "~lib/theme/primitives/iconSizes"
@@ -117,6 +120,31 @@ describe("Popover container", () => {
 
       expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
         `min-height: ${minHeight}`
+      )
+    })
+
+    it("uses a parent default for the trigger but resets it inside the body", async () => {
+      const user = userEvent.setup()
+      const SizeProbe = (): ReactElement => (
+        <span data-testid="popover-body-size">
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
+
+      render(
+        <DefaultButtonSizeContext.Provider value="xsmall">
+          <Popover {...getProps()}>
+            <SizeProbe />
+          </Popover>
+        </DefaultButtonSizeContext.Provider>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 1.5rem"
+      )
+      await user.click(screen.getByText("label"))
+      expect(screen.getByTestId("popover-body-size")).toHaveTextContent(
+        "unset"
       )
     })
   })

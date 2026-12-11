@@ -66,9 +66,12 @@ export const StyledCard = styled.div<StyledCardProps>(
 /** Title cluster on the left, `header_extras` on the right. */
 export const StyledCardHeader = styled.div(({ theme }) => ({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "flex-start",
-  justifyContent: "space-between",
-  gap: theme.spacing.sm,
+  // Pack the title to the left; `header_extras` uses margin-left: auto.
+  justifyContent: "flex-start",
+  columnGap: theme.spacing.sm,
+  rowGap: theme.spacing.sm,
   // The header keeps its height when the card has a fixed height.
   flexShrink: 0,
   minWidth: 0,
@@ -87,9 +90,9 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   columnGap: theme.spacing.sm,
   // The caption sits directly under the label row, with no gap.
   rowGap: theme.spacing.none,
-  // Keeps the label row's minimum width, so a wide `header_extras` slot shrinks
-  // (and then scrolls) instead of squeezing the label.
-  flex: "1 0 min(8rem, 100%)",
+  // Keeps the label row's minimum width. A wide `header_extras` wraps under the
+  // title instead of squeezing the label.
+  flex: "1 1 min(8rem, 100%)",
   minWidth: 0,
 }))
 
@@ -142,9 +145,9 @@ export const StyledCardHelp = styled.span({
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
- * cluster, below the label. It has the secondary
- * opacity of `st.caption`, set here rather than on the text so the ellipsis of
- * a clipped caption is muted too.
+ * cluster, below the label. It has the secondary opacity of `st.caption`, set
+ * here rather than on the text so the ellipsis of a clipped caption is muted
+ * too.
  */
 export const StyledCardCaption = styled.div(({ theme }) => ({
   flexBasis: "100%",
@@ -163,17 +166,28 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   },
 }))
 
-/** Right column that holds `header_extras`. It scrolls instead of widening the page. */
-export const StyledCardHeaderExtras = styled.div({
+/**
+ * Right column for `header_extras`. It does not shrink below its content width,
+ * so the whole slot wraps under the title as a horizontal row instead of
+ * stacking buttons in a squeezed column. If a single control is still wider
+ * than the card, the slot scrolls horizontally.
+ */
+export const StyledCardHeaderExtras = styled.div(({ theme }) => ({
   display: "flex",
-  flex: "0 1 auto",
+  flex: "0 0 auto",
+  marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
   overflowX: "auto",
+  overflowY: "hidden",
+  // overflowY:hidden clips the focus ring; padding makes room and the negative
+  // margin keeps the outer layout the same (see StyledToggleButtonGroup).
+  paddingBlock: theme.sizes.focusRingWidth,
+  marginBlock: `-${theme.sizes.focusRingWidth}`,
   "@media print": {
     overflowX: "visible",
   },
-})
+}))
 
 /**
  * Body of a card with an integer height. The header stays pinned while this

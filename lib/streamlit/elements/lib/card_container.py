@@ -40,7 +40,7 @@ class CardContainer(DeltaGenerator):
         block_type: str | None,
     ) -> None:
         super().__init__(root_container, cursor, parent, block_type)
-        # `st.card` creates the header slot container and assigns it here.
+        # Set by `st.card` right after it creates the slot block.
         self._header_extras: DeltaGenerator | None = None
 
     @property
