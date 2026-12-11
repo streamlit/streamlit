@@ -611,8 +611,8 @@ export const BlockNodeRenderer = (
 
   if (node.deltaBlock.card) {
     keyClassOnWrapper = true
-    // The card's children are its body, then its `header_extras` slot (1) and
-    // `actions` slot (2). Empty slots render nothing.
+    // The card's children are its body, then its `header_extras` slot. An
+    // empty slot renders nothing.
     const renderCardSlot = (index: number): ReactNode => {
       const slot = node.children[index]
       if (!(slot instanceof BlockNode) || slot.isEmpty) {
@@ -632,8 +632,7 @@ export const BlockNodeRenderer = (
         {...getHeightContextProps(node.deltaBlock.heightConfig)}
         {...getWidthContextProps(node.deltaBlock.widthConfig)}
         isStale={isStale}
-        headerExtras={renderCardSlot(1)}
-        actions={renderCardSlot(2)}
+        headerExtras={renderCardSlot(BlockProto.Card.Child.HEADER_EXTRAS)}
         body={renderCardSlot(BlockProto.Card.Child.BODY)}
       />
     )

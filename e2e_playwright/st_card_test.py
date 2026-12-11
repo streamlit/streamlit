@@ -17,7 +17,12 @@ import re
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
-from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
+from e2e_playwright.shared.app_utils import (
+    expect_help_tooltip,
+    expect_markdown,
+    get_element_by_key,
+    get_segment_button,
+)
 from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
 from e2e_playwright.shared.toolbar_utils import (
     FLOATING_OVERLAY_PORTAL_ID,
@@ -104,6 +109,98 @@ def test_header_variants_in_main_and_sidebar(app: Page):
     expect(caption).to_have_css("font-size", "14px")
     assert abs(_css_px(label, "lineHeight") - 20) < 0.1
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
+
+
+def test_header_extras_buttons_default_to_xsmall(app: Page):
+    card = _card(app, "extras_sizes")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # xsmall is 1.5rem (24px) and large is 2.5rem (40px) at the default root
+    # size. An explicit size wins, and buttons in the body keep the standard size.
+    expect(extras.get_by_role("button", name="Refresh")).to_have_css(
+        "min-height", "24px"
+    )
+    expect(extras.get_by_role("button", name="Large")).to_have_css("min-height", "40px")
+    expect(card.get_by_role("button", name="Body size button")).to_have_css(
+        "min-height", "40px"
+    )
+
+
+def test_header_extras_keyboard_order(app: Page):
+    card = _card(app, "extras_sizes")
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
+
+    # Help icon, then the header extras, then the body.
+    for name in ("Refresh", "Large", "Body size button"):
+        app.keyboard.press("Tab")
+        expect(card.get_by_role("button", name=name)).to_be_focused()
+
+
+def test_header_extras_dashboard_controls(app: Page):
+    mrr = _card(app, "extras_mrr")
+    mrr_extras = mrr.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(mrr, "View: $")
+    get_segment_button(mrr_extras, "%").click()
+    expect_markdown(mrr, "View: %")
+    expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
+
+    # Slot sits on the right of a wide-enough card, level with the label. The
+    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # controls themselves to the label and header rather than the wrapper box.
+    label = _box(mrr.get_by_test_id("stCardLabel"))
+    control = _box(get_segment_button(mrr_extras, "$"))
+    more = _box(mrr_extras.get_by_role("button", name="More"))
+    header = _box(mrr.get_by_test_id("stCardHeader"))
+    assert abs(control["y"] - label["y"]) < 4
+    assert control["x"] > label["x"]
+    assert abs((more["x"] + more["width"]) - (header["x"] + header["width"])) < 6
+
+    funnel = _card(app, "extras_funnel")
+    funnel_extras = funnel.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(funnel, "Channel: All")
+    funnel_extras.locator("button[data-variant='pills']").filter(
+        has_text="Sales"
+    ).click()
+    expect_markdown(funnel, "Channel: Sales")
+
+    # Opening the popover keeps its body widgets at the standard size.
+    funnel_extras.get_by_role("button", name="Filters").click()
+    popover = app.get_by_test_id("stPopoverBody")
+    expect(popover).to_be_visible()
+    expect(popover.get_by_role("button", name="Apply")).to_have_css(
+        "min-height", "40px"
+    )
+
+
+def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
+    card = _card(app, "extras_narrow")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # The label is not clipped, and the extras stay inside the card without
+    # widening the page.
+    expect(card.get_by_test_id("stCardLabel")).not_to_have_attribute(
+        "title", re.compile(r".*")
+    )
+    card_box = _box(card)
+    extras_box = _box(extras)
+    assert (
+        extras_box["x"] + extras_box["width"] <= card_box["x"] + card_box["width"] + 1
+    )
+    assert app.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+
+    # Buttons stay side by side (one horizontal row), not stacked in a column.
+    first = _box(extras.get_by_role("button", name="First"))
+    second = _box(extras.get_by_role("button", name="Second"))
+    assert abs(first["y"] - second["y"]) < 2
+    assert second["x"] > first["x"]
+
+    # The slot wraps under the title instead of sitting beside a squeezed label.
+    label = _box(card.get_by_test_id("stCardLabel"))
+    assert extras_box["y"] >= label["y"] + label["height"] - 2
 
 
 def test_surfaces_and_nested_background(app: Page):

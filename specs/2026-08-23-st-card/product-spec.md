@@ -7,14 +7,14 @@ created: 2026-08-23
 
 ## Summary
 
-Add `st.card`, a titled panel for dashboards. A card has a header with slots for status
+Add `st.card`, a titled panel for dashboards. A card has a header with a slot for status
 chips and controls, and a body for any elements. Cards fill the height of their row by
 default, so card bottoms line up. Chart tops line up when cards in the row use the same
 header fields.
 
 ```python
 with st.card("MRR by plan", caption="Monthly recurring revenue") as card:
-    view = card.actions.segmented_control(
+    view = card.header_extras.segmented_control(
         "View",
         ["$", "%"],
         default="$",
@@ -90,7 +90,7 @@ The helper works, but:
 
 1. **Chart panels** with a time range or view switch in the header.
 2. **Table panels** with a filter badge, a toggle, or a row count.
-3. **Detail panels** with a status chip or favorite beside the title.
+3. **Detail panels** with a status chip or favorite in the header.
 
 Galleries and entity cards still work by composing `st.image` and text in the body, but
 this design does not optimize for them.
@@ -108,10 +108,10 @@ this design does not optimize for them.
 - A styling API (custom colors, shadows, outline styles). Theming is a follow-up.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
-- Compact widget density
-  ([#6867](https://github.com/streamlit/streamlit/issues/6867)). Controls use the standard
-  widget height (`2.5rem`). Tighter padding is a
-  [follow-up](#compact-density).
+- Compact density for widgets other than buttons
+  ([#6867](https://github.com/streamlit/streamlit/issues/6867)). Button-like widgets in
+  `header_extras` default to `xsmall`; other widgets use the standard height (`2.5rem`).
+  Tighter padding is a [follow-up](#compact-density).
 - A rerun scope on the card. Widgets in a card rerun what they were created in, as in any
   container; `@st.fragment` limits reruns. See
   [Loading and fragments](#loading-and-fragments).
@@ -166,15 +166,15 @@ revenue_card = st.card("Revenue")
 revenue_card.line_chart(revenue)
 ```
 
-The card has two header slots. `card.header_extras` and `card.actions` each return the
-same container every time you access them. Unused slots take no space. Slot positions
-are stable across reruns, so a chart in the body isn't remounted when a slot is written
-or skipped.
+The card has one header slot, `card.header_extras`. It returns the same container every
+time you access it. An unused slot takes no space. The slot's position is stable across
+reruns, so a chart in the body isn't remounted when the slot is written or skipped.
 
 | Slot | Holds |
 | --- | --- |
-| `card.header_extras` | Status chips and small items in the title cluster, after the label and help icon |
-| `card.actions` | Controls on the right of the title row |
+| `card.header_extras` | Controls, status chips, and small items on the right of the title row |
+
+A slot for items beside the title is a [follow-up](#header-slot-beside-the-title).
 
 A content-height card with an empty body shows only its header. A card whose height is
 already known keeps that height, and its body stays blank once the built-in skeleton
@@ -184,12 +184,11 @@ pending body content counts as content, so the body keeps its space while data l
 ### Header
 
 ```
-[icon] [label] [help] [header_extras]          [actions]
-       [wrapped extras]
+[icon] [label] [help]                          [header_extras]
        [caption]
 ```
 
-The header is two columns: the title cluster on the left, and `actions` on the right,
+The header is two columns: the title cluster on the left, and `header_extras` on the right,
 top-aligned with the label. It must work in a card about `12.5rem` wide (200 pixels at
 the default font size), the default minimum column width of `st.grid`.
 
@@ -199,38 +198,35 @@ the default font size), the default minimum column width of `st.grid`.
   page's heading outline.
 - **Caption:** up to two lines, then an ellipsis. It looks like `st.caption`: 14px at
   the secondary text opacity, with a 1.2 line height.
-- **`header_extras`:** `st.badge`, icon buttons such as a favorite, and short inline
-  text, in the title cluster after the label. Not for body-changing controls (use
-  `actions`) or a second row of details (use `caption` or the body). An empty extras slot
-  takes no width.
-- **`actions`:** a horizontal, right-aligned, content-width slot for buttons, menus,
-  popovers, segmented controls, pills, and toggles. It stays on the right, top-aligned
-  with the label. Card filters go in an `st.popover`. Widgets use
-  `label_visibility="collapsed"`. Other elements are allowed, but taller or full-width
-  elements can push the header out of alignment.
-  If they don't fit on one row, they wrap inside the actions column — still on the right,
-  still top-aligned — not as a full-width row under the caption. An empty `card.actions`
-  takes no width and adds no row.
+- **`header_extras`:** a horizontal, right-aligned, content-width slot for buttons, menus,
+  popovers, segmented controls, pills, toggles, `st.badge`, and short inline text. It
+  stays on the right, top-aligned with the label. Card filters go in an `st.popover`.
+  Widgets use `label_visibility="collapsed"`. Other elements are allowed, but taller or
+  full-width elements can push the header out of alignment.
+  If the slot and the title don't fit on one row, the whole slot wraps under the title
+  cluster as a horizontal row (still side by side, not a vertical stack in a squeezed
+  right column). An empty `card.header_extras` takes no width and adds no row.
 - **Height:** the header height follows its content, as in the Figma design, so a
-  label-only header is as tall as its label. Widgets in the header slots default to a
-  smaller button size than in the body (see the button sizes added for this purpose), so
-  adding a control doesn't make the header taller than the design. A control taller than
-  the label extends down beside the caption instead of pushing the caption down.
-- **Hover toolbars** from body elements don't cover either slot.
-- **Write order:** slots can be filled before or after the body, for example a row count
-  after the data loads.
+  label-only header is as tall as its label. Button-like widgets in `header_extras`
+  (`st.button`, `st.download_button`, `st.link_button`, `st.form_submit_button`,
+  `st.menu_button`, `st.popover`, `st.segmented_control`, and `st.pills`)
+  default to `size="xsmall"` (1.5rem) instead of the standard height, so adding a control
+  doesn't make the header taller than the design. An explicit `size` wins. Other widgets
+  keep their standard height (see [Compact density](#compact-density)). A control taller
+  than the label extends down beside the caption instead of pushing the caption down.
+- **Hover toolbars** from body elements don't cover the slot.
+- **Write order:** the slot can be filled before or after the body, for example a row
+  count after the data loads.
 
 When the row is too narrow:
 
 1. The label truncates, down to a minimum width (about `8rem`; the final value comes
    from design).
-2. `header_extras` wrap below the label and help, still in the left cluster and still
-   above the caption.
-3. `actions` stay on the right, top-aligned with the label. They wrap only inside that
-   right column.
-4. If they still don't fit, the actions slot scrolls horizontally inside itself, the
-   same way a segmented control with `wrap=False` scrolls inside its own row. The label
-   does not shrink below its minimum.
+2. If the title and `header_extras` no longer fit on one row, the whole slot wraps under
+   the title cluster as a horizontal row. Controls stay side by side.
+3. If a single control is still wider than the card, the slot scrolls horizontally
+   inside itself, the same way a segmented control with `wrap=False` scrolls inside its
+   own row. The label does not shrink below its minimum.
    The page never scrolls horizontally because of a card header. The docstring
    recommends moving extra controls into an `st.popover` for cards near the `12.5rem`
    minimum.
@@ -248,7 +244,7 @@ body.
 
 **Cards in a row line up only when their headers match.** `height="stretch"` equalizes
 outer heights, so card bottoms line up. Chart *tops* follow the header. A caption (none,
-one, or two lines) and wrapped extras change that height. Use the same header fields —
+one, or two lines) and a tall `header_extras` change that height. Use the same header fields —
 including caption present or absent — on every card in a row. Matching header heights
 when captions differ is a [follow-up](#layout).
 
@@ -258,7 +254,7 @@ with st.card("gtmhub", caption="go/gtmhub · 289 clicks") as card:
     card.header_extras.button(
         ":material/favorite_border:", type="tertiary", help="Add to favorites"
     )
-    card.actions.link_button("Visit", url, icon=":material/open_in_new:")
+    card.header_extras.link_button("Visit", url, icon=":material/open_in_new:")
 ```
 
 The same placement and truncation apply to the single `action` proposed for `st.metric`
@@ -283,7 +279,7 @@ The built-in skeleton behaves like `st.skeleton`:
 - It appears after 0.5s, so fast or cached cards don't flash.
 - It clears on the first visible body element, when the body raises, or when the run
   that created the card ends.
-- Writes to `header_extras` and `actions`, `st.empty()`, and spinners don't clear it.
+- Writes to `header_extras`, `st.empty()`, and spinners don't clear it.
 - On reruns, the previous body stays visible, and the skeleton covers it only after 0.5s.
 - An explicit `st.skeleton` in the body replaces the built-in skeleton, and only the
   author's skeleton is shown.
@@ -315,7 +311,7 @@ Widgets in a card rerun the script or fragment they were created in, as in any c
 Cards compose with fragments the same way:
 
 - **A fragment-only rerun isn't covered by the card's skeleton.** A rerun triggered from
-  `card.actions` doesn't re-enter the block around the card. Wrap a slow fragment body in
+  `card.header_extras` doesn't re-enter the block around the card. Wrap a slow fragment body in
   `st.skeleton`, as
   [layout-first loading](https://github.com/streamlit/streamlit/pull/17756) describes.
 - **Header controls can rerun just the body.** Give the body fragment a `key` and trigger
@@ -323,12 +319,12 @@ Cards compose with fragments the same way:
   [event-scoped rerun](../2026-06-23-event-scoped-fragment-reruns/product-spec.md). The
   fragment reads the control's value from session state.
 - **Data-dependent actions need the card inside the fragment.** A parallel fragment
-  cannot write to containers created outside it, including `card.header_extras` and
-  `card.actions`. To add a row count after the data loads, create the card inside the
-  fragment, or use a regular (non-parallel) fragment. A regular fragment can write to
-  those slots on a later fragment-only rerun only if the last full run also wrote to
-  that slot. If the full run skips the write (for example `if rows:` while the data is
-  empty), the next fragment rerun that writes to the slot raises
+  cannot write to containers created outside it, including `card.header_extras`. To add a
+  row count after the data loads, create the card inside the fragment, or use a regular
+  (non-parallel) fragment. A regular fragment can write to the slot on a later
+  fragment-only rerun only if the last full run also wrote to it. If the full run
+  skips the write (for example `if rows:` while the data is empty), the next
+  fragment rerun that writes to the slot raises
   `StreamlitInvalidLayoutContextError`. Write to the slot on every full run (for
   example `card.header_extras.empty()`), or keep the card inside the fragment.
 
@@ -342,7 +338,7 @@ def mrr_body():
 
 
 with st.card("MRR by plan", caption="Monthly recurring revenue") as card:
-    card.actions.segmented_control(
+    card.header_extras.segmented_control(
         "View",
         ["$", "%"],
         default="$",
@@ -430,11 +426,11 @@ that chart a pixel height.
 - The card is not a heading or a landmark region. A dashboard can hold a dozen or more
   cards, and listing each one would crowd the page's heading and landmark lists. Headings
   such as `st.subheader` above a group of cards give the page a structure to skim.
-- The card itself is not focusable. Widgets in `header_extras`, `actions`, and the body
+- The card itself is not focusable. Widgets in `header_extras` and the body
   keep their own names and keyboard behavior. A widget with
   `label_visibility="collapsed"` still has that label as its accessible name.
-- Keyboard focus order is the help icon (when `help` is set), `header_extras`,
-  `actions`, then the body. The label is not a tab stop; it is the group's accessible
+- Keyboard focus order is the help icon (when `help` is set), `header_extras`, then the
+  body. The label is not a tab stop; it is the group's accessible
   name. Visual order matches DOM order.
 - Truncated text follows the tooltip rules in [Header](#header). The truncation tooltip
   is a separate target from `help` and does not apply on touch.
@@ -447,7 +443,7 @@ that chart a pixel height.
 
 - **Placement:** works in the sidebar, dialogs, tabs, expanders, popovers, forms, and
   cached functions. Display content in a cached function is replayed from the cache, but
-  a widget in `card.header_extras` or `card.actions` created inside one is only created
+  a widget in `card.header_extras` created inside one is only created
   on cache misses and emits the usual `CachedWidgetWarning`. Create slot widgets outside
   cached functions. In forms, use `st.form_submit_button` instead of `st.button`. Nested
   cards are allowed; use `border=False` on the inner card if both would otherwise draw a
@@ -459,9 +455,10 @@ that chart a pixel height.
   exposes the caption and help strings as `caption_text` and `help_text`, because
   `caption` and `help` already name the collections of caption and help elements inside
   a block. `at.card[0]` exposes `label`, `icon`, `caption_text`, `help_text`, `key`,
-  `border`, and `background`, plus the `header_extras` and `actions` slots as blocks.
+  `border`, and `background`, plus the `header_extras` slot as a block.
   The agent API reports `label`, `icon`,
-  `caption`, `help`, `key`, and which slots have content. Like other block
+  `caption`, `help`, `key`, and reports elements written to `header_extras` or the body
+  as the card's children. Like other block
   descriptions, it leaves out presentation values such as `width` and `height`.
 - **Cost:** apps that don't call `st.card` pay nothing.
 
@@ -481,7 +478,9 @@ KPI with a menu:
 
 ```python
 kpi = st.card("ARR", caption="Annual recurring revenue")
-choice = kpi.actions.menu_button("Actions", ["Export", "Open report"], type="tertiary")
+choice = kpi.header_extras.menu_button(
+    "Actions", ["Export", "Open report"], type="tertiary"
+)
 if choice == "Export":
     st.toast("Exported")
 kpi.metric("ARR", "$4.2M", "+8%", label_visibility="collapsed")
@@ -497,12 +496,12 @@ kpi.metric("ARR", "$4.2M", "+8%", label_visibility="collapsed")
 
 ### Option B: Extend `st.container`
 
-For example, `st.container(border=True, label=..., caption=...)` with `.actions` on every
+For example, `st.container(border=True, label=..., caption=...)` with `.header_extras` on every
 container.
 
 - **Pros:** No new command.
 - **Cons:** A header does not fit horizontal containers, and every container would carry
-  an actions slot. The card's defaults (outline, stretch height, pinned header) differ
+  a header slot. The card's defaults (outline, stretch height, pinned header) differ
   from the container's. `st.expander` is the precedent for a labeled container with its
   own command.
 
@@ -512,9 +511,9 @@ container.
 - **Cons:** Three nested containers per panel. There is no truncation contract, toolbar
   protection, or accessible name, and every app reinvents the helper.
 
-### Header actions: slot vs. parameter
+### Header controls: slot vs. parameter
 
-**A `card.actions` slot is preferred.** It accepts stateful controls and display
+**A `card.header_extras` slot is preferred.** It accepts stateful controls and display
 elements, and it can be filled after the body loads.
 
 - **An `actions=["Export", ...]` parameter** that returns the clicked label covers only
@@ -523,24 +522,25 @@ elements, and it can be filled after the body loads.
 - **A `header, body = st.card(...)` tuple**, like `st.columns`, is awkward with `with`.
   Every card would also pay for a header container it may not use.
 
-The slot is named `actions`, matching the header `action` slot of MUI's `CardHeader` and
-the `action` proposed for `st.metric` in
-[#13212](https://github.com/streamlit/streamlit/pull/13212). `card.header` is taken, since every
-container exposes `st.header` as a method. `toolbar` would be confused with element
-toolbars.
+The slot is named `header_extras` because it holds controls, status chips, and small
+items, which a name like `actions` would exclude. `card.header` is taken, since every
+container exposes `st.header` as a method, and `status` is taken by `st.status`.
+`toolbar` would be confused with element toolbars. `meta` suggests a second row, and
+`suffix` suggests a position.
 
-### `header_extras` vs. putting chips in `actions`
+### One header slot vs. two
 
-**A separate `header_extras` slot is preferred** for status chips and icon buttons that
-sit after the label, not in the right-aligned control cluster.
+**One right-aligned slot is preferred for v1.** Controls and chips share the right edge.
+The slot wraps and scrolls as a group (see [Header](#header)), and button-like widgets
+in it default to the compact `xsmall` size.
 
-- **`header` and `status`** are taken by `st.header` and `st.status`.
-- **`label_extras`** reads like a label setting, as `label_visibility` does.
-- **`meta`** suggests a second row. **`suffix`** suggests a position.
+- **A second slot beside the title** for status chips and icon buttons, after the label.
+  It would keep chips out of the control cluster and let them wrap below the label. It
+  adds a second set of wrapping, focus, and truncation rules before apps show they need
+  it, so it waits for demand
+  ([follow-up](#header-slot-beside-the-title)).
 - **A slot before the label, or a badge in `icon`:** the leading spot belongs to the
   icon, and `icon` means a glyph everywhere else.
-- **Only `actions`:** chips then compete with segmented controls for the right edge, and
-  wrap as one group instead of extras wrapping below the label, above the caption.
 - **Markdown badges in the label:** labels already render `:color-badge[...]`, so a
   static chip works today, for example
   `st.card("gtmhub :green-badge[:material/public: Public]")`. But the chip truncates with
@@ -673,7 +673,7 @@ Each follow-up is additive, so code written against v1 keeps working.
   [#17756](https://github.com/streamlit/streamlit/pull/17756). v1
   does not do this, because it replaces the author's `icon`.
 - **Selectable title.** Some dashboards make the title a dropdown that switches the
-  shown metric, such as "Developers ▾". Today a selectbox goes in `actions` or the body.
+  shown metric, such as "Developers ▾". Today a selectbox goes in `header_extras` or the body.
   A later version could let the label position hold a compact selector.
 - **Edge-to-edge tables.** A dataframe in a card draws its own frame inside the card's
   outline. A `border` parameter on `st.dataframe`, like `st.table(border=...)`, would let
@@ -683,8 +683,9 @@ Each follow-up is additive, so code written against v1 keeps working.
 
 ### Compact density
 
-A shorter min-height (about `2rem`) for buttons, segmented controls, and pills in header
-slots, so they sit on the title line
+Button-like widgets in `header_extras` already default to `size="xsmall"`. This follow-up
+gives the other header widgets (selectboxes, toggles, inputs) a compact height too, so
+they sit on the title line
 ([#6867](https://github.com/streamlit/streamlit/issues/6867),
 [#8822](https://github.com/streamlit/streamlit/issues/8822)). Widgets in the body stay
 at `2.5rem`. This is a presentation change, not a new card parameter. Shipping it later
@@ -692,6 +693,14 @@ changes how existing card headers look, so its release notes should call that ou
 Click targets stay at least 24 by 24 pixels. Metric actions
 ([#13212](https://github.com/streamlit/streamlit/pull/13212)) should use the same
 density.
+
+### Header slot beside the title
+
+A second header slot, in the title cluster after the label and help icon, for status
+chips and icon buttons such as a favorite. Extras there would wrap below the label and
+stay above the caption. The name is open (for example `label_extras`, though that reads
+like a label setting, as `label_visibility` does). Adding it appends a child to the card
+block, so nothing needs reserving now.
 
 ### Surface follow-ups
 

@@ -97,8 +97,8 @@ class CardTest(DeltaGeneratorTestCase):
         assert block.width_config.use_content is True
         assert block.height_config.use_content is True
 
-    def test_children_are_body_then_two_slots(self) -> None:
-        """A card has three children in a fixed order, even if unused."""
+    def test_children_are_body_then_header_extras(self) -> None:
+        """A card has two children in a fixed order, even if unused."""
         st.card("Revenue")
         messages = [m for m in self.forward_msg_queue._queue if m.HasField("delta")]
 
@@ -106,23 +106,21 @@ class CardTest(DeltaGeneratorTestCase):
             [0, 0],
             [0, 0, 0],
             [0, 0, 1],
-            [0, 0, 2],
         ]
-        # The body is the child that the frontend looks up by name.
+        # The frontend looks both children up by these indices.
         assert list(messages[1].metadata.delta_path)[-1] == BlockProto.Card.Child.BODY
-        body, extras, actions = (m.delta.add_block for m in messages[1:])
-        for slot in (extras, actions):
-            assert slot.flex_container.direction == (
-                BlockProto.FlexContainer.Direction.HORIZONTAL
-            )
-            assert slot.width_config.use_content is True
-            assert slot.allow_empty is False
+        assert (
+            list(messages[2].metadata.delta_path)[-1]
+            == BlockProto.Card.Child.HEADER_EXTRAS
+        )
+        body, extras = (m.delta.add_block for m in messages[1:])
+        assert extras.flex_container.direction == (
+            BlockProto.FlexContainer.Direction.HORIZONTAL
+        )
+        assert extras.width_config.use_content is True
+        assert extras.allow_empty is False
         assert (
             extras.flex_container.justify
-            == BlockProto.FlexContainer.Justify.JUSTIFY_START
-        )
-        assert (
-            actions.flex_container.justify
             == BlockProto.FlexContainer.Justify.JUSTIFY_END
         )
         assert body.flex_container.direction == (
@@ -146,13 +144,17 @@ class CardTest(DeltaGeneratorTestCase):
 
         assert paths == [[0, 0, 0, 0], [0, 0, 0, 1]]
 
-    def test_header_slots_keep_their_position(self) -> None:
-        """Writing to a slot doesn't move the body."""
+    def test_header_extras_returns_the_same_container(self) -> None:
+        """``header_extras`` is a stable property, not a new container per access."""
         card = st.card("Revenue")
-        assert card._actions is not None
-        assert card._header_extras is not None
-        card._actions.text("action")
-        card._header_extras.text("extra")
+
+        assert card.header_extras is card.header_extras
+        assert card.header_extras is not card
+
+    def test_header_extras_does_not_move_the_body(self) -> None:
+        """Writing to the slot leaves the body at its own path."""
+        card = st.card("Revenue")
+        card.header_extras.text("extra")
         card.text("body")
         paths = {
             m.delta.new_element.text.body: list(m.metadata.delta_path)
@@ -160,19 +162,23 @@ class CardTest(DeltaGeneratorTestCase):
             if m.delta.WhichOneof("type") == "new_element"
         }
 
-        assert paths == {
-            "action": [0, 0, 2, 0],
-            "extra": [0, 0, 1, 0],
-            "body": [0, 0, 0, 0],
-        }
+        assert paths == {"extra": [0, 0, 1, 0], "body": [0, 0, 0, 0]}
 
-    def test_two_cards_do_not_share_slots(self) -> None:
-        """Each card owns its own slot containers."""
+    def test_two_cards_do_not_share_header_extras(self) -> None:
+        """Each card owns its own slot container."""
         first = st.card("One")
         second = st.card("Two")
 
-        assert first._actions is not second._actions
-        assert first._header_extras is not second._header_extras
+        assert first.header_extras is not second.header_extras
+
+    def test_header_extras_unavailable_without_a_slot(self) -> None:
+        """A container that ``st.card`` didn't set up raises a tagged error."""
+        card = st.card("Revenue")
+        card._header_extras = None
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            _ = card.header_extras
+        assert exc_info.value.error_id == "card-header-extras-unavailable"
 
     def test_key_sets_block_id(self) -> None:
         """``key`` gives the block an id for the CSS class."""
@@ -307,7 +313,6 @@ class CardTest(DeltaGeneratorTestCase):
             [0, 1],
             [0, 1, 0],
             [0, 1, 1],
-            [0, 1, 2],
             [0, 1, 0, 0],
         ]
         assert messages[0].delta.add_block.card.label == "Cached"
