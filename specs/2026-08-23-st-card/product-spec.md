@@ -476,7 +476,9 @@ KPI with a menu:
 
 ```python
 kpi = st.card("ARR", caption="Annual recurring revenue")
-choice = kpi.header_extras.menu_button("Actions", ["Export", "Open report"], type="tertiary")
+choice = kpi.header_extras.menu_button(
+    "Actions", ["Export", "Open report"], type="tertiary"
+)
 if choice == "Export":
     st.toast("Exported")
 kpi.metric("ARR", "$4.2M", "+8%", label_visibility="collapsed")
