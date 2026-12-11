@@ -17,6 +17,7 @@
 import type { ComponentSelector } from "@emotion/serialize"
 import styled from "@emotion/styled"
 
+import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
 import { getOverlayToolbarTopDistance } from "./overlayToolbarSpacing"
@@ -29,10 +30,37 @@ type StyledComponentSelector = ComponentSelector & { toString(): string }
 export interface StyledToolbarWrapperProps {
   locked?: boolean
   target?: StyledComponentSelector
+  /**
+   * Vertical bar portaled beside its element. Floating UI sets the position
+   * and `BesideToolbar` sets the z-index; this branch only handles visibility
+   * and pointer events.
+   */
+  isBeside?: boolean
+  /** Whether a beside bar is revealed (hover, lock, or focus-within). */
+  isShown?: boolean
+  /**
+   * Makes the portaled bar non-interactive and hides it from assistive tech
+   * while it is hidden or its element is under an inert/aria-hidden ancestor.
+   * Declared here because `inert` is missing from this project's React types.
+   */
+  inert?: "" | undefined
 }
 
+/** Visually hidden in-tree button that holds a beside bar's place in tab order. */
+export const StyledToolbarEntryTabStop = styled.button(VISUALLY_HIDDEN_STYLES)
+
 export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
-  ({ theme, locked = false, target }) => {
+  ({ theme, locked = false, target, isBeside = false, isShown = false }) => {
+    if (isBeside) {
+      return {
+        opacity: isShown ? 1 : 0,
+        pointerEvents: isShown ? ("auto" as const) : ("none" as const),
+        // Portaled bars are not descendants of the dataframe print rule.
+        "@media print": {
+          display: "none",
+        },
+      }
+    }
     const topDistance = getOverlayToolbarTopDistance(theme)
     // The shown toolbar overlaps the bottom of the preceding element. Use the
     // same z-index as raised content there (e.g. the selected segmented
@@ -71,20 +99,22 @@ export const StyledToolbarWrapper = styled.div<StyledToolbarWrapperProps>(
   }
 )
 
-export const StyledToolbar = styled.div(({ theme }) => ({
-  color: hasLightBackgroundColor(theme)
-    ? theme.colors.fadedText60
-    : theme.colors.bodyText,
-  display: "flex",
-  flexDirection: "row",
-  alignItems: "center",
-  justifyContent: "flex-end",
-  boxShadow: theme.shadows.toolbar,
-  borderRadius: theme.radii.default,
-  backgroundColor: theme.colors.lightenedBg05,
-  width: "fit-content",
-  padding: theme.spacing.twoXS,
-}))
+export const StyledToolbar = styled.div<{ isVertical?: boolean }>(
+  ({ theme, isVertical = false }) => ({
+    color: hasLightBackgroundColor(theme)
+      ? theme.colors.fadedText60
+      : theme.colors.bodyText,
+    display: "flex",
+    flexDirection: isVertical ? "column" : "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    boxShadow: theme.shadows.toolbar,
+    borderRadius: theme.radii.default,
+    backgroundColor: theme.colors.lightenedBg05,
+    width: "fit-content",
+    padding: theme.spacing.twoXS,
+  })
+)
 
 export const StyledToolbarElementContainer = styled.div<{
   width?: number | string

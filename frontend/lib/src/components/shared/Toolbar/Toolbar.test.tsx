@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 
+import type { ReactNode } from "react"
+
 import { Info } from "@emotion-icons/material-outlined"
-import { act, screen } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
+import IsDialogContext from "~lib/components/core/IsDialogContext"
+import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import { render } from "~lib/test_util"
+import { zIndices } from "~lib/theme/primitives/zIndices"
 
 import { TOP_DISTANCE } from "./styled-components"
 import Toolbar, {
   ToolbarAction,
   type ToolbarActionProps,
+  ToolbarBesideContext,
   type ToolbarProps,
 } from "./Toolbar"
 
@@ -50,30 +58,221 @@ const getToolbarActionsProps = (
   ...propOverrides,
 })
 
-describe("Toolbar element", () => {
+const VIEWPORT = { width: 1024, height: 768 }
+const hostRect = {
+  top: 40,
+  right: 200,
+  bottom: 140,
+  left: 20,
+  width: 180,
+  height: 100,
+  x: 20,
+  y: 40,
+  toJSON: () => ({}),
+}
+const toolbarRect = {
+  top: 40,
+  right: 236,
+  bottom: 120,
+  left: 204,
+  width: 32,
+  height: 80,
+  x: 204,
+  y: 40,
+  toJSON: () => ({}),
+}
+
+/** Flush Floating UI's async `computePosition().then(flushSync)` writes. */
+async function flushFloatingUi(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 0)
+    })
+  })
+}
+
+/**
+ * Gives a beside bar what it needs under jsdom: the shared overlay host that
+ * `FloatingPortal` mounts into, and non-zero rects (Floating UI measures both
+ * the reference and the floating node, and a zero-size host unmounts the bar).
+ */
+function mockBesideLayout(): void {
+  document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
+  // Match production: App mounts the shared overlay host for FloatingPortal.
+  const host = document.createElement("div")
+  host.id = FLOATING_OVERLAY_PORTAL_ID
+  document.body.appendChild(host)
+  // Floating UI reads the viewport size from the root element; a zero-size
+  // viewport would flag the element as scrolled out of view.
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    VIEWPORT.height
+  )
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+    VIEWPORT.width
+  )
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function mockRect(this: HTMLElement) {
+      if (this.getAttribute("data-testid") === "stElementToolbar") {
+        return toolbarRect
+      }
+      return hostRect
+    }
+  )
+}
+
+async function cleanUpBesideLayout(): Promise<void> {
+  await flushFloatingUi()
+  document.getElementById(FLOATING_OVERLAY_PORTAL_ID)?.remove()
+  vi.restoreAllMocks()
+}
+
+/**
+ * The contract every placement shares: the same actions, fullscreen buttons,
+ * and accessible names. Placement-specific behavior is tested below.
+ */
+describe.each([
+  { placement: "overlay", isBeside: false },
+  { placement: "beside", isBeside: true },
+])("Toolbar element ($placement)", ({ isBeside }) => {
   beforeEach(() => {
     vi.clearAllMocks()
+    if (isBeside) {
+      mockBesideLayout()
+    }
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers()
+    if (isBeside) {
+      await cleanUpBesideLayout()
+    }
   })
 
-  it("renders a Toolbar", () => {
+  /** Renders the toolbar in the placement under test and returns its root. */
+  async function renderToolbar(
+    props: Partial<ToolbarProps> = {},
+    children?: ReactNode
+  ): Promise<HTMLElement> {
     render(
-      <Toolbar {...getToolbarProps()}>
-        <ToolbarAction {...getToolbarActionsProps()} />
-      </Toolbar>
+      <ToolbarBesideContext.Provider value={isBeside}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps(props)}>{children}</Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    if (isBeside) {
+      await flushFloatingUi()
+    }
+    return toolbar
+  }
+
+  it("renders a Toolbar", async () => {
+    const toolbar = await renderToolbar(
+      {},
+      <ToolbarAction {...getToolbarActionsProps()} />
     )
 
-    const toolbar = screen.getByTestId("stElementToolbar")
     expect(toolbar).toBeInTheDocument()
     expect(toolbar).toBeVisible()
     expect(toolbar).toHaveClass("stElementToolbar")
 
-    // Check if toolbar buttons are rendered:
-    const toolbarButton = screen.getAllByTestId("stElementToolbarButton")
-    expect(toolbarButton).toHaveLength(2)
+    // The custom action plus the Fullscreen action.
+    expect(within(toolbar).getAllByRole("button")).toHaveLength(2)
+  })
+
+  it("allows expanding into fullscreen mode", async () => {
+    const user = userEvent.setup()
+    const toolbar = await renderToolbar(
+      {},
+      <ToolbarAction {...getToolbarActionsProps()} />
+    )
+
+    // A locked toolbar is always visible.
+    expect(toolbar).toBeVisible()
+
+    const toolbarButtons = within(toolbar).getAllByRole("button")
+    expect(toolbarButtons).toHaveLength(2)
+    // The second button is Fullscreen.
+    await user.click(toolbarButtons[1])
+
+    expect(onExpand).toHaveBeenCalled()
+  })
+
+  it("adapts to fullscreen mode", async () => {
+    const user = userEvent.setup()
+    const toolbar = await renderToolbar(
+      { locked: false, isFullScreen: true },
+      <ToolbarAction {...getToolbarActionsProps()} />
+    )
+
+    // Toolbar is always visible in fullscreen:
+    expect(toolbar).toBeVisible()
+
+    const toolbarButtons = within(toolbar).getAllByRole("button")
+    expect(toolbarButtons).toHaveLength(2)
+    // The second button is Close fullscreen.
+    await user.click(toolbarButtons[1])
+
+    expect(onCollapse).toHaveBeenCalled()
+  })
+
+  it("deactivates fullscreen mode via props", async () => {
+    const toolbar = await renderToolbar(
+      { locked: false, disableFullscreenMode: true },
+      <ToolbarAction {...getToolbarActionsProps()} />
+    )
+
+    // Only the custom action remains; the fullscreen actions are gone.
+    expect(within(toolbar).getAllByRole("button")).toHaveLength(1)
+  })
+
+  it("uses a plain Fullscreen aria-label when labelContext is omitted", async () => {
+    await renderToolbar()
+
+    expect(
+      screen.getByRole("button", { name: /^Fullscreen$/ })
+    ).toBeInTheDocument()
+  })
+
+  it("composes labelContext into the Fullscreen aria-label but not the tooltip", async () => {
+    await renderToolbar({ labelContext: "Revenue table" })
+
+    expect(
+      screen.getByRole("button", {
+        name: /^Fullscreen: Revenue table$/,
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /^Fullscreen$/ })
+    ).not.toBeInTheDocument()
+
+    vi.useFakeTimers()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.hover(screen.getByTestId("stTooltipHoverTarget"))
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    // Tooltip stays the short action label.
+    expect(screen.getByTestId("stTooltipContent")).toHaveTextContent(
+      "Fullscreen"
+    )
+  })
+
+  it("composes labelContext into the Close fullscreen aria-label", async () => {
+    await renderToolbar({ isFullScreen: true, labelContext: "Revenue table" })
+
+    expect(
+      screen.getByRole("button", {
+        name: /^Close fullscreen: Revenue table$/,
+      })
+    ).toBeInTheDocument()
+  })
+})
+
+describe("Toolbar element (overlay)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
   })
 
   it("styles toolbar & buttons correctly", () => {
@@ -108,113 +307,848 @@ describe("Toolbar element", () => {
     expect(toolbar).toHaveStyle("z-index: 0")
   })
 
-  it("allows expanding into fullscreen mode", async () => {
-    const user = userEvent.setup()
+  it("does not lock in-tree toolbars for app-wide fullscreen alone", () => {
     render(
-      <Toolbar {...getToolbarProps()}>
-        <ToolbarAction {...getToolbarActionsProps()} />
-      </Toolbar>
-    )
-
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(toolbar).toBeInTheDocument()
-    // Toolbar is always visible in fullscreen:
-    expect(toolbar).toBeVisible()
-
-    const toolbarButton = screen.getAllByRole("button")
-    expect(toolbarButton).toHaveLength(2)
-    // Clicking the second button should close the fullscreen mode
-    await user.click(toolbarButton[1])
-
-    // Check that onCollapse was clicked
-    expect(onExpand).toHaveBeenCalled()
-  })
-
-  it("adapts to fullscreen mode", async () => {
-    const user = userEvent.setup()
-    render(
-      <Toolbar {...getToolbarProps({ locked: false, isFullScreen: true })}>
-        <ToolbarAction {...getToolbarActionsProps()} />
-      </Toolbar>
-    )
-
-    const toolbar = screen.getByTestId("stElementToolbar")
-    expect(toolbar).toBeInTheDocument()
-    // Toolbar is always visible in fullscreen:
-    expect(toolbar).toBeVisible()
-
-    const toolbarButton = screen.getAllByRole("button")
-    expect(toolbarButton).toHaveLength(2)
-    // Clicking the second button should close the fullscreen mode
-    await user.click(toolbarButton[1])
-
-    // Check that onCollapse was clicked
-    expect(onCollapse).toHaveBeenCalled()
-  })
-
-  it("deactivates fullscreen mode via props", () => {
-    render(
-      <Toolbar
-        {...getToolbarProps({ locked: false, disableFullscreenMode: true })}
+      <ViewStateContext.Provider
+        value={{ isFullScreen: true, setFullScreen: vi.fn() }}
       >
-        <ToolbarAction {...getToolbarActionsProps()} />
-      </Toolbar>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ isFullScreen: false, locked: false })}
+          />
+        </div>
+      </ViewStateContext.Provider>
     )
 
-    // Check that there is only one toolbar button.
-    // The fullscreen actions should not be visible.
-    const toolbarButton = screen.getAllByTestId("stElementToolbarButton")
-    expect(toolbarButton).toHaveLength(1)
+    const toolbar = screen.getByTestId("stElementToolbar")
+    // App fullscreen only affects beside placement, not the hover lock.
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+  })
+})
+
+describe("Toolbar beside an element", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockBesideLayout()
   })
 
-  it("uses a plain Fullscreen aria-label when labelContext is omitted", () => {
-    render(<Toolbar {...getToolbarProps()} />)
-
-    expect(
-      screen.getByRole("button", { name: /^Fullscreen$/ })
-    ).toBeInTheDocument()
+  afterEach(async () => {
+    vi.useRealTimers()
+    await cleanUpBesideLayout()
   })
 
-  it("composes labelContext into the Fullscreen aria-label but not the tooltip", async () => {
+  it("portals a vertical toolbar beside the element", async () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })}>
+            <ToolbarAction {...getToolbarActionsProps()} />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    // The bar renders in the overlay portal, outside its element.
+    expect(screen.getByTestId("toolbar-host")).not.toContainElement(toolbar)
+    expect(toolbar).toHaveStyle({ position: "fixed" })
+    // Main-page beside bars stay below app chrome (same layer as in-tree toolbars).
+    expect(toolbar).toHaveStyle({ zIndex: "1" })
+    expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
+      flexDirection: "column",
+    })
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
+  })
+
+  const viewportHeight = VIEWPORT.height
+  // The app header is 3.75rem tall at the default 16px root font size.
+  const appHeaderHeight = 60
+
+  it.each([
+    {
+      // The element fits, but the 80px bar would overflow if top-aligned.
+      name: "a short element near the viewport bottom",
+      top: viewportHeight - 70,
+      height: 60,
+    },
+    {
+      // Unshifted, the bar's top would sit under the app header.
+      name: "a tall element scrolled up under the app header",
+      top: -200,
+      height: 800,
+    },
+  ])(
+    "keeps every action in the visible area beside $name",
+    async ({ top, height }) => {
+      // Floating UI reads the floating node's size from its offset dimensions.
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        toolbarRect.height
+      )
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        toolbarRect.width
+      )
+      const elementRect = {
+        ...hostRect,
+        top,
+        bottom: top + height,
+        height,
+        y: top,
+      }
+      vi.mocked(
+        HTMLElement.prototype.getBoundingClientRect
+      ).mockImplementation(function mockRect(this: HTMLElement) {
+        return this.getAttribute("data-testid") === "stElementToolbar"
+          ? toolbarRect
+          : elementRect
+      })
+
+      render(
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      )
+
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      const [, barTop] = /translate\([\d.-]+px, ([\d.-]+)px\)/.exec(
+        toolbar.style.transform
+      ) ?? [null, "NaN"]
+      expect(Number(barTop)).toBeGreaterThanOrEqual(appHeaderHeight)
+      expect(Number(barTop) + toolbarRect.height).toBeLessThanOrEqual(
+        viewportHeight
+      )
+    }
+  )
+
+  it.each([
+    // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+    { attribute: "aria-hidden", value: "true" },
+    { attribute: "inert", value: "" },
+  ])(
+    "marks the portaled bar inert when an ancestor sets $attribute",
+    async ({ attribute, value }) => {
+      render(
+        <div data-testid="root">
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })} />
+            </div>
+          </ToolbarBesideContext.Provider>
+        </div>
+      )
+
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      expect(toolbar).not.toHaveAttribute("inert")
+
+      act(() => {
+        screen.getByTestId("root").setAttribute(attribute, value)
+      })
+      await waitFor(() => {
+        expect(toolbar).toHaveAttribute("inert")
+      })
+    }
+  )
+
+  it("keeps the same portaled bar through element fullscreen enter and exit", async () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="stFullScreenFrame">
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    const buttonContainer = screen.getByTestId(
+      "stElementToolbarButtonContainer"
+    )
+    await flushFloatingUi()
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
+    expect(toolbar).toHaveStyle({ zIndex: String(zIndices.priority) })
+    expect(buttonContainer).toHaveStyle({ flexDirection: "column" })
+
+    // Entering fullscreen marks the frame: the bar stacks above it as a
+    // horizontal bar, without remounting.
+    act(() => {
+      screen
+        .getByTestId("stFullScreenFrame")
+        .setAttribute("data-st-expanded", "true")
+    })
+    await waitFor(() => {
+      expect(toolbar).toHaveStyle({ zIndex: String(zIndices.popup) })
+    })
+    expect(buttonContainer).toHaveStyle({ flexDirection: "row" })
+    expect(screen.getByTestId("stElementToolbar")).toBe(toolbar)
+
+    act(() => {
+      screen
+        .getByTestId("stFullScreenFrame")
+        .removeAttribute("data-st-expanded")
+    })
+    await waitFor(() => {
+      expect(toolbar).toHaveStyle({ zIndex: String(zIndices.priority) })
+    })
+    expect(buttonContainer).toHaveStyle({ flexDirection: "column" })
+    expect(screen.getByTestId("stElementToolbar")).toBe(toolbar)
+  })
+
+  it("keeps bars outside the expanded frame under it", async () => {
+    // Another element is fullscreen (app-wide), but this bar's host is not
+    // inside the frame, so it must not be raised above it.
+    render(
+      <ViewStateContext.Provider
+        value={{ isFullScreen: true, setFullScreen: vi.fn() }}
+      >
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      </ViewStateContext.Provider>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar.closest(`#${FLOATING_OVERLAY_PORTAL_ID}`)).not.toBeNull()
+    expect(toolbar).toHaveStyle({ zIndex: String(zIndices.priority) })
+    expect(screen.getByTestId("stElementToolbarButtonContainer")).toHaveStyle({
+      flexDirection: "column",
+    })
+  })
+
+  it.each([
+    {
+      name: "sidebar",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <IsSidebarContext.Provider value={true}>
+          {children}
+        </IsSidebarContext.Provider>
+      ),
+      zIndex: String(zIndices.header + 2),
+    },
+    {
+      name: "dialog",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <IsDialogContext.Provider value={true}>
+          {children}
+        </IsDialogContext.Provider>
+      ),
+      zIndex: String(zIndices.popup),
+    },
+  ])(
+    "stacks the beside toolbar above $name chrome",
+    async ({ wrapper: Wrapper, zIndex }) => {
+      render(
+        <Wrapper>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })}>
+                <ToolbarAction {...getToolbarActionsProps()} />
+              </Toolbar>
+            </div>
+          </ToolbarBesideContext.Provider>
+        </Wrapper>
+      )
+
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      expect(toolbar).toHaveStyle({ zIndex })
+    }
+  )
+
+  it("shows on hover of the element when unlocked and hides after leave", async () => {
     vi.useFakeTimers()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-
-    render(<Toolbar {...getToolbarProps({ labelContext: "Revenue table" })} />)
-
-    const fullscreen = screen.getByRole("button", {
-      name: /^Fullscreen: Revenue table$/,
-    })
-    expect(fullscreen).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: /^Fullscreen$/ })
-    ).not.toBeInTheDocument()
-
-    const tooltipTarget = screen.getByTestId("stTooltipHoverTarget")
-    await user.hover(tooltipTarget)
-    act(() => {
-      vi.advanceTimersByTime(1000)
-    })
-    // Tooltip stays the short action label.
-    expect(screen.getByTestId("stTooltipContent")).toHaveTextContent(
-      "Fullscreen"
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
     )
+
+    // Stay mounted for keyboard access; hide until hover/focus/lock.
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
+
+    await user.hover(screen.getByTestId("toolbar-host"))
+    expect(toolbar).toHaveStyle({ opacity: "1" })
+    // computePosition resolves on the real macrotask queue even with fake timers
+    // for userEvent; switch briefly so Floating UI's then() runs inside act.
+    vi.useRealTimers()
+    await flushFloatingUi()
+    vi.useFakeTimers()
+
+    await user.unhover(screen.getByTestId("toolbar-host"))
+    act(() => {
+      vi.advanceTimersByTime(120)
+    })
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+    vi.useRealTimers()
+    await flushFloatingUi()
   })
 
-  it("composes labelContext into the Close fullscreen aria-label", () => {
+  it("shows when a toolbar button receives keyboard focus", async () => {
     render(
-      <Toolbar
-        {...getToolbarProps({
-          isFullScreen: true,
-          labelContext: "Revenue table",
-        })}
-      />
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
     )
 
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+
+    // jsdom does not set :focus-visible on .focus(); treat the focused node as
+    // keyboard-focused so the beside bar matches production Tab behavior.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    // The bar stays mounted while the element has size; tabindex is -1 until
+    // keyboard focus enters, but programmatic focus still works.
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    act(() => {
+      fullscreen.focus()
+    })
+    expect(fullscreen).toHaveFocus()
+    expect(toolbar).toHaveStyle({ opacity: "1" })
+    // Focused bars stay visible even if hide middleware still reports clipped.
+    expect(toolbar).toHaveStyle({ visibility: "visible" })
+    await flushFloatingUi()
+  })
+
+  it("keeps portaled buttons out of the tab order until focus enters the bar", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <button type="button">host control</button>
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    expect(fullscreen).toHaveAttribute("tabindex", "-1")
+
+    // Keyboard focus on the host shows the bar, but its actions stay out of the
+    // tab order (they are reached through the entry button instead).
+    const hostControl = screen.getByRole("button", { name: "host control" })
+    act(() => {
+      hostControl.focus()
+    })
+    expect(hostControl).toHaveFocus()
+    expect(fullscreen).toHaveAttribute("tabindex", "-1")
+    await flushFloatingUi()
+  })
+
+  it("opens the beside toolbar from an entry-tab-stop click", async () => {
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({ locked: false, labelContext: "Chart" })}
+          />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const entryStop = screen.getByRole("button", {
+      name: "Show toolbar: Chart",
+    })
+    await userEvent.click(entryStop)
+
+    await waitFor(() => {
+      expect(
+        document.activeElement?.closest('[data-testid="stElementToolbar"]')
+      ).not.toBeNull()
+    })
+    expect(screen.getByRole("button", { name: /^Fullscreen/ })).toHaveFocus()
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
+    await flushFloatingUi()
+  })
+
+  it("keeps mouse-focused beside actions in tab order until Tab leaves the bar", async () => {
+    // Mouse focus: :focus-visible does not match.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return false
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: false })}>
+              <ToolbarAction
+                {...getToolbarActionsProps({ label: "Download" })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const download = screen.getByRole("button", { name: "Download" })
+    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    act(() => {
+      download.focus()
+    })
+    expect(download).toHaveFocus()
+    expect(download).not.toHaveAttribute("tabindex", "-1")
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
+
+    act(() => {
+      download.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+    // From a non-last mouse-focused button, Tab stays among portaled actions
+    // (now tabbable) rather than jumping via document-end portal order.
+    expect(fullscreen.tabIndex).not.toBe(-1)
+
+    act(() => {
+      fullscreen.focus()
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "after" })).toHaveFocus()
+    })
+    await flushFloatingUi()
+  })
+
+  it("drops keyboard tab order when a focused beside action unmounts", async () => {
+    const { rerender } = render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({
+              locked: true,
+              onExpand: undefined,
+              onCollapse: undefined,
+            })}
+          >
+            <ToolbarAction
+              {...getToolbarActionsProps({ label: "Keep", onClick: vi.fn() })}
+            />
+            <ToolbarAction
+              {...getToolbarActionsProps({
+                label: "Clear selection",
+                onClick: vi.fn(),
+              })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const clear = document.querySelector(
+      'button[aria-label="Clear selection"]'
+    ) as HTMLButtonElement
+    expect(clear).toBeTruthy()
+    act(() => {
+      clear.focus()
+    })
+    await waitFor(() => {
+      expect(clear).toHaveFocus()
+      expect(clear.tabIndex).not.toBe(-1)
+    })
+
+    rerender(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar
+            {...getToolbarProps({
+              locked: true,
+              onExpand: undefined,
+              onCollapse: undefined,
+            })}
+          >
+            <ToolbarAction
+              {...getToolbarActionsProps({ label: "Keep", onClick: vi.fn() })}
+            />
+          </Toolbar>
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    await waitFor(() => {
+      const keep = document.querySelector(
+        'button[aria-label="Keep"]'
+      ) as HTMLButtonElement
+      expect(keep.tabIndex).toBe(-1)
+      const entryStop = document.querySelector(
+        '[data-st-toolbar-tabstop="entry"]'
+      ) as HTMLElement
+      expect(entryStop.tabIndex).toBe(0)
+    })
+  })
+
+  it("omits entry tab stop and portal when the beside toolbar has no actions", async () => {
+    render(
+      <>
+        <button type="button">before</button>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar
+              {...getToolbarProps({
+                locked: false,
+                onExpand: undefined,
+                onCollapse: undefined,
+              })}
+            />
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
     expect(
-      screen.getByRole("button", {
-        name: /^Close fullscreen: Revenue table$/,
+      document.querySelector("[data-st-toolbar-tabstop]")
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    expect(screen.getByTestId("stElementToolbarAnchor")).toBeInTheDocument()
+  })
+
+  it("round-trips Tab into the bar and Shift+Tab back from the next control", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <>
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: false })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+        <button type="button">after</button>
+      </>
+    )
+
+    await flushFloatingUi()
+
+    const entryStop = document.querySelector(
+      '[data-st-toolbar-tabstop="entry"]'
+    ) as HTMLElement
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+      )
+      entryStop.focus()
+    })
+
+    const fullscreen = await waitFor(() => {
+      const button = screen.getByRole("button", { name: /^Fullscreen$/ })
+      expect(button).toHaveFocus()
+      return button
+    })
+    // Tab onto the entry button forwards focus into the revealed bar.
+    expect(screen.getByTestId("stElementToolbar")).toHaveStyle({
+      opacity: "1",
+    })
+
+    act(() => {
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "after" })).toHaveFocus()
+    })
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+        })
+      )
+      entryStop.focus()
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Fullscreen$/ })
+      ).toHaveFocus()
+    })
+    await flushFloatingUi()
+  })
+
+  it("blurs on Shift+Tab from the first beside action when nothing precedes it", async () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return document.activeElement === this
+      }
+      return matches.call(this, selectors)
+    })
+
+    // No earlier in-flow control: Shift+Tab must not follow portal order.
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await flushFloatingUi()
+
+    const entryStop = document.querySelector(
+      '[data-st-toolbar-tabstop="entry"]'
+    ) as HTMLElement
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+      )
+      entryStop.focus()
+    })
+
+    const fullscreen = await waitFor(() => {
+      const button = screen.getByRole("button", { name: /^Fullscreen$/ })
+      expect(button).toHaveFocus()
+      return button
+    })
+
+    act(() => {
+      fullscreen.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(
+        document.activeElement?.closest('[data-testid="stElementToolbar"]')
+      ).toBeNull()
+    })
+    expect(document.activeElement).not.toBe(entryStop)
+    // Entry tab stop stays available so the next Tab can re-enter the bar.
+    expect(entryStop.tabIndex).toBe(0)
+    await flushFloatingUi()
+  })
+
+  it("does not show on mouse focus inside the element", async () => {
+    // Simulate pointer focus: :focus-visible does not match.
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      if (selectors === ":focus-visible") {
+        return false
+      }
+      return matches.call(this, selectors)
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <button type="button">host control</button>
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = screen.getByTestId("stElementToolbar")
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+
+    const hostControl = screen.getByRole("button", { name: "host control" })
+    act(() => {
+      hostControl.focus()
+    })
+    expect(hostControl).toHaveFocus()
+    // Without :focus-visible (mouse focus), the beside bar stays hidden.
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+    await flushFloatingUi()
+  })
+
+  it("does not render a locked bar for a zero-size element", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("stElementToolbar")).not.toBeInTheDocument()
+    })
+    await flushFloatingUi()
+  })
+
+  it("resets keyboard tab order when the host is hidden with focus in the bar", async () => {
+    // Capture every observer (Floating UI creates its own) to fire them by hand.
+    const resizeCallbacks: Array<(entries: unknown[]) => void> = []
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: (entries: unknown[]) => void) {
+          resizeCallbacks.push(callback)
+        }
+        observe = vi.fn()
+        unobserve = vi.fn()
+        disconnect = vi.fn()
+      }
+    )
+    const rectSpy = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+    const notifyResize = (): void => {
+      act(() => {
+        resizeCallbacks.forEach(callback => callback([]))
       })
-    ).toBeInTheDocument()
+    }
+
+    try {
+      render(
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })}>
+              <ToolbarAction
+                {...getToolbarActionsProps({ label: "Download" })}
+              />
+            </Toolbar>
+          </div>
+        </ToolbarBesideContext.Provider>
+      )
+      await flushFloatingUi()
+
+      // Query by selector: a locked bar is clip-hidden under jsdom's rects.
+      const getDownload = (): HTMLButtonElement =>
+        document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Download"]'
+        ) as HTMLButtonElement
+      const download = getDownload()
+      act(() => {
+        download.focus()
+      })
+      await waitFor(() => {
+        expect(download.tabIndex).not.toBe(-1)
+      })
+
+      // Hiding the host unmounts the portal without a focusout.
+      rectSpy.mockReturnValue({
+        ...hostRect,
+        width: 0,
+        height: 0,
+        toJSON: () => ({}),
+      })
+      notifyResize()
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("stElementToolbar")
+        ).not.toBeInTheDocument()
+      })
+
+      // When the host returns, the bar is not left in document-end tab order.
+      rectSpy.mockReturnValue(hostRect)
+      notifyResize()
+      await flushFloatingUi()
+      await waitFor(() => {
+        expect(getDownload().tabIndex).toBe(-1)
+      })
+      expect(
+        document.querySelector<HTMLElement>(
+          '[data-st-toolbar-tabstop="entry"]'
+        )?.tabIndex
+      ).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
