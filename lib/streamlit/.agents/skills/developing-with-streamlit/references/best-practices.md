@@ -152,10 +152,14 @@ revenue_col.metric("Revenue", "$1.2M", "+8%", border=True, height="stretch")
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 ```
 
-Use bordered containers for visual grouping.
+Use bordered containers for visual grouping and `st.card` for a titled panel.
 
 ```python
 with st.container(border=True):
+    st.metric("Revenue", "$1.2M", delta="8%")
+    st.caption("Last 30 days")
+
+with st.card("Revenue"):
     st.metric("Revenue", "$1.2M", delta="8%")
     st.caption("Last 30 days")
 ```

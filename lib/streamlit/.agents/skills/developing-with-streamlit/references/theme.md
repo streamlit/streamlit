@@ -189,7 +189,7 @@ Prefer these over CSS beyond the classic five (`primaryColor`, `backgroundColor`
 primaryColor = "#0969da"           # Buttons, links, active elements
 backgroundColor = "#ffffff"        # Main content background
 secondaryBackgroundColor = "#f6f8fa"  # Widget backgrounds
-textColor = "#1F2328"              # Body text
+textColor = "#1F2328"              # Body text; charts derive axis text and gridlines from it
 
 linkColor = "#0969da"              # Defaults to blueTextColor
 codeTextColor = "#1F2328"          # Unset follows body text; greenTextColor when surfaces/primary differ
@@ -219,7 +219,7 @@ greenTextColor = "#116329"
 
 ### Chart colors
 
-Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly, Altair, and Vega-Lite (ECharts does not read `chartDivergingColors`). Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override.
+Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly, Altair, and Vega-Lite (ECharts does not read `chartDivergingColors`). Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins.
 
 ```toml
 [theme]
