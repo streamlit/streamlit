@@ -147,7 +147,8 @@ The functions take exactly these forms:
   as percentages, comma-separated, with an optional alpha as an unsigned decimal number
   (`hsl(210, 80%, 45%)`).
 
-Python checks the notation, not the ranges. v1 accepts only this comma-separated form. The
+Python also checks ranges: `rgb` channels 0 to 255, saturation and lightness 0 to 100, alpha
+0 to 1, and any hue (it wraps). v1 accepts only this comma-separated form. The
 space-separated syntax (`rgb(255 0 0 / 0.5)`) is not in v1 even though the frontend's color
 parser handles it, so every accepted literal is one the frontend reads the same way ($4). It
 can be added later. Fractional or percentage `rgb()` channels, a `%` alpha, signed values, and
