@@ -22,7 +22,7 @@ import unittest
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -2069,3 +2069,34 @@ class DataEditorOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.dataframe
         assert c.ignore_rerun is True
+
+
+@pytest.mark.parametrize("error_type", [TypeError, ValueError, OverflowError])
+def test_apply_row_additions_skips_row_rejected_on_assignment(
+    error_type: type[Exception],
+) -> None:
+    """A row pandas rejects on assignment is skipped and does not consume an index."""
+    df = pd.DataFrame({"col": [1, 2, 3]})
+    dataframe_schema = determine_dataframe_schema(df, _get_arrow_schema(df))
+    loc_indexer_type = type(df.loc)
+    original_setitem = loc_indexer_type.__setitem__
+    rejected_rows: list[Any] = []
+
+    def reject_first_row(indexer: Any, key: Any, value: Any) -> None:
+        if not rejected_rows:
+            rejected_rows.append(value)
+            raise error_type("rejected")
+        original_setitem(indexer, key, value)
+
+    with (
+        patch.object(loc_indexer_type, "__setitem__", reject_first_row),
+        patch("streamlit.elements.widgets.data_editor._LOGGER") as mock_logger,
+    ):
+        _apply_row_additions(df, [{"col": 4}, {"col": 5}], dataframe_schema)
+
+    assert rejected_rows == [{"col": 4}]
+    assert df.index.tolist() == [0, 1, 2, 3]
+    assert df["col"].tolist() == [1, 2, 3, 5]
+    mock_logger.warning.assert_called_once_with(
+        "Failed to add row. Row addition skipped.", exc_info=ANY
+    )

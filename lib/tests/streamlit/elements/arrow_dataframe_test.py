@@ -31,12 +31,15 @@ import streamlit as st
 from streamlit.dataframe.lazy_df_source import InMemoryDataframeSource
 from streamlit.dataframe_util import (
     convert_arrow_bytes_to_pandas_df,
+    convert_arrow_table_to_arrow_bytes,
     is_pandas_version_less_than,
 )
+from streamlit.elements import arrow
 from streamlit.elements.arrow import (
     DataframeSelectionSerde,
     DataframeSelectionState,
     DataframeState,
+    _lazy_dataframe_data,
     _validate_selection_state,
     parse_selection_mode,
 )
@@ -50,6 +53,7 @@ from streamlit.errors import (
     StreamlitIncompatibleParametersError,
     StreamlitValueError,
 )
+from streamlit.proto.ArrowData_pb2 import ArrowData as ArrowDataProto
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
 from streamlit.proto.Dataframe_pb2 import LazyDataframe as LazyDataframeProto
 from streamlit.testing.v1 import AppTest
@@ -1712,6 +1716,18 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
 
         assert mgr.get_source_count() == source_count
 
+    def test_lazy_true_without_runtime_falls_back_to_eager(self) -> None:
+        """Without a runtime to serve chunks, lazy=True renders the data eagerly."""
+        df = pd.DataFrame({"a": np.arange(5_000)})
+        with patch("streamlit.runtime.exists", return_value=False):
+            st.dataframe(df, lazy=True)
+
+        proto = self._last_dataframe_proto()
+        assert not proto.HasField("lazy_data")
+        pd.testing.assert_frame_equal(
+            convert_arrow_bytes_to_pandas_df(proto.arrow_data.data), df
+        )
+
     def test_lazy_column_config_applied(self):
         """Column configuration is applied to lazy dataframes."""
         df = pd.DataFrame({"a": np.arange(5_000), "b": np.arange(5_000)})
@@ -1721,3 +1737,74 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
         assert proto.HasField("lazy_data")
         assert list(proto.column_order) == ["b", "a"]
         assert proto.columns != ""
+
+
+def test_dataframe_state_missing_key_raises() -> None:
+    """Keys other than ``selection`` use the read-only base lookup."""
+    state = DataframeState({"selection": {"rows": [], "columns": [], "cells": []}})
+
+    with pytest.raises(KeyError):
+        state["missing"]
+    with pytest.raises(AttributeError, match="missing"):
+        _ = state.missing
+
+
+def _lazy_proto(row_count: int | None) -> LazyDataframeProto:
+    """Build a lazy dataframe proto whose first chunk holds two rows."""
+    lazy_data = LazyDataframeProto()
+    lazy_data.initial_chunk.data = convert_arrow_table_to_arrow_bytes(
+        pa.table({"a": [1, 2]})
+    )
+    if row_count is not None:
+        lazy_data.row_count = row_count
+    return lazy_data
+
+
+@pytest.mark.parametrize(
+    ("row_count", "expected_row_count"),
+    [(10_000, 10_000), (None, None)],
+    ids=["known_row_count", "unknown_row_count"],
+)
+def test_lazy_dataframe_data_reports_source_row_count(
+    row_count: int | None, expected_row_count: int | None
+) -> None:
+    """The agent data uses the source's row count, never the first chunk's."""
+    data = _lazy_dataframe_data(_lazy_proto(row_count))
+
+    assert data is not None
+    assert data["unavailable"] == "lazy_loading"
+    # The first chunk is fully previewed, but it is not the whole table.
+    assert data["complete"] is False
+    assert data.get("row_count") == expected_row_count
+
+
+def test_lazy_dataframe_data_returns_none_for_unreadable_chunk() -> None:
+    """An unreadable first chunk yields no agent data."""
+    lazy_data = LazyDataframeProto()
+    lazy_data.initial_chunk.data = b"not an arrow stream"
+
+    assert _lazy_dataframe_data(lazy_data) is None
+
+
+@pytest.mark.parametrize("default_uuid", [None, 123], ids=["none", "int"])
+def test_marshall_styler_requires_string_default_uuid(default_uuid: Any) -> None:
+    """Marshalling a Styler without a string default UUID raises."""
+    styler = pd.DataFrame({"a": [1, 2]}).style
+    proto = ArrowDataProto()
+
+    with pytest.raises(StreamlitAPIException, match="Default UUID must be a string"):
+        arrow.marshall(proto, styler, default_uuid=default_uuid)
+    assert proto.data == b""
+
+
+def test_marshall_styler_keeps_styler_uuid_and_data() -> None:
+    """A Styler is marshalled with its own UUID, its styling, and the data."""
+    df = pd.DataFrame({"a": [1, 2]})
+    styler = df.style.highlight_max()
+    proto = ArrowDataProto()
+
+    arrow.marshall(proto, styler, default_uuid="fallback-uuid")
+
+    assert proto.styler.uuid == styler.uuid
+    assert proto.styler.styles != ""
+    pd.testing.assert_frame_equal(convert_arrow_bytes_to_pandas_df(proto.data), df)

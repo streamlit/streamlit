@@ -711,6 +711,55 @@ def test_sqlalchemy_events_without_context_record_nothing(
     assert _totals(ctx) == QueryTotals()
 
 
+def test_sqlalchemy_events_without_usage_stats_record_nothing(
+    ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """In a run that doesn't gather usage stats, SQLAlchemy events leave the
+    execution context untouched and record nothing.
+    """
+    ctx.gather_usage_stats = False
+
+    context = _sqlalchemy_execute(clock)
+
+    assert vars(context) == {}
+    assert _totals(ctx) == QueryTotals()
+
+
+class AttributeRejectingContext:
+    """A SQLAlchemy execution context whose attributes can't be read or set."""
+
+    def __getattribute__(self, name: str) -> Any:
+        raise RuntimeError("no attributes")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise RuntimeError("no attributes")
+
+
+def test_sqlalchemy_context_failures_are_logged_and_swallowed(
+    ctx: ScriptRunContext,
+) -> None:
+    """An execution context the timer can't be stored on or read from makes
+    every SQLAlchemy event log the failure instead of raising into SQLAlchemy.
+    """
+    context = AttributeRejectingContext()
+
+    with patch.object(query_telemetry._LOGGER, "debug") as debug:
+        query_telemetry._before_cursor_execute(None, object(), "", {}, context, False)
+        query_telemetry._after_cursor_execute(None, object(), "", {}, context, False)
+        query_telemetry._handle_sqlalchemy_error(
+            types.SimpleNamespace(
+                execution_context=context, original_exception=FakeSnowflakeError()
+            )
+        )
+
+    assert [call.args[0] for call in debug.call_args_list] == [
+        "Failed to start query telemetry",
+        "Failed to record query telemetry",
+        "Failed to record query telemetry",
+    ]
+    assert _totals(ctx) == QueryTotals()
+
+
 @pytest.fixture
 def fake_sqlalchemy(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Install a fake ``sqlalchemy`` and return its ``event`` module."""
@@ -896,6 +945,40 @@ def test_snowpark_watch_failure_is_swallowed(
     query_telemetry.watch_snowpark_session(object())  # type: ignore[arg-type]
 
 
+def test_run_start_with_old_snowpark_doesnt_look_for_a_session(
+    ctx: ScriptRunContext, snowpark: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run start doesn't look for the active session when the installed
+    Snowpark has no QueryListener.
+    """
+    monkeypatch.delattr(
+        sys.modules["snowflake.snowpark.query_history"], "QueryListener"
+    )
+
+    query_telemetry.install_hooks_for_run()
+
+    snowpark.get_active_session.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_run_start_failure_is_logged_and_swallowed(
+    ctx: ScriptRunContext, snowpark: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure while watching the active session at run start is logged
+    instead of raising into the script run.
+    """
+    error = RuntimeError("telemetry broke")
+    monkeypatch.setattr(
+        query_telemetry,
+        "_watch_active_snowpark_session",
+        MagicMock(side_effect=error),
+    )
+
+    with patch.object(query_telemetry._LOGGER, "debug") as debug:
+        query_telemetry.install_hooks_for_run()
+
+    debug.assert_called_once_with("Failed to install query telemetry", exc_info=error)
+
+
 def test_connection_session_is_watched(
     ctx: ScriptRunContext, snowpark: types.ModuleType
 ) -> None:
@@ -1061,6 +1144,20 @@ def test_listed_queries_record_where_they_ran(
 
     (query,) = _snowflake_queries(app_ctx.shared.stats)
     assert query.run_location == expected
+
+
+def test_listed_query_without_thread_state_ran_in_the_main_script(
+    app_ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """A listed query on a thread with a ScriptRunContext but no ThreadState is
+    recorded as in the main script, with its app frames.
+    """
+    contextvars.Context().run(_snowflake_query, clock, "query")
+
+    (query,) = _snowflake_queries(app_ctx.shared.stats)
+    assert query.run_location == SnowflakeQuery.MAIN_SCRIPT
+    # The listing-failure fallback also reports MAIN_SCRIPT, but without frames.
+    assert query.app_frames != ()
 
 
 def test_queries_past_the_limit_are_counted_as_dropped(

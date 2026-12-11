@@ -465,7 +465,9 @@ class UvicornServer:
                 """
                 nonlocal startup_exception
                 if self._server is None or self._socket is None:
-                    raise RuntimeError("Server or socket not initialized")
+                    raise RuntimeError(
+                        "Server or socket not initialized"
+                    )  # pragma: no cover - assigned before serve_with_signal runs
 
                 try:
                     # Initialize config and lifespan (normally done in _serve)
@@ -522,7 +524,7 @@ class UvicornServer:
             return
 
         if last_exception is not None:
-            raise last_exception
+            raise last_exception  # pragma: no cover - the port loop returns or raises
 
     def stop(self) -> None:
         """Signal the server to stop."""
