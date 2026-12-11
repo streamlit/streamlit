@@ -147,13 +147,14 @@ def test_header_extras_dashboard_controls(app: Page):
 
     # Slot sits on the right of a wide-enough card, level with the label. The
     # extras wrapper has a few pixels of focus-ring padding, so compare the
-    # control itself to the label rather than the header chrome.
+    # controls themselves to the label and header rather than the wrapper box.
     label = _box(mrr.get_by_test_id("stCardLabel"))
     control = _box(get_segment_button(mrr_extras, "$"))
+    more = _box(mrr_extras.get_by_role("button", name="More"))
     header = _box(mrr.get_by_test_id("stCardHeader"))
     assert abs(control["y"] - label["y"]) < 4
-    assert abs((control["x"] + control["width"]) - (header["x"] + header["width"])) > 0
     assert control["x"] > label["x"]
+    assert abs((more["x"] + more["width"]) - (header["x"] + header["width"])) < 6
 
     funnel = _card(app, "extras_funnel")
     funnel_extras = funnel.get_by_test_id("stCardHeaderExtras")

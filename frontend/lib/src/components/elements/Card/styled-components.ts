@@ -167,10 +167,10 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
 }))
 
 /**
- * Right column for `header_extras`. It does not shrink below its content width,
- * so the whole slot wraps under the title as a horizontal row instead of
- * stacking buttons in a squeezed column. If a single control is still wider
- * than the card, the slot scrolls horizontally.
+ * Right-aligned `header_extras` slot. It keeps its content width, so when the
+ * title and slot don't fit on one row, the whole slot wraps under the title
+ * instead of squeezing its controls into a column. A single control wider than
+ * the card scrolls horizontally.
  */
 export const StyledCardHeaderExtras = styled.div(({ theme }) => ({
   display: "flex",
