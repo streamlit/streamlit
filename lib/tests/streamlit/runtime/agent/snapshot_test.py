@@ -168,6 +168,20 @@ class SnapshotBuilderTest(SnapshotCase):
             "second",
         ]
 
+    def test_card_header_extras_widgets_belong_to_the_card(self) -> None:
+        """The card's body and header slot are transparent: both report as the card."""
+        card = st.card("Accounts", key="accounts")
+        card.header_extras.button("Refresh", key="refresh")
+        card.markdown("body")
+
+        result = self._build()
+        card_node = _one_keyed(result.document, "card", "accounts")
+        assert [child["type"] for child in card_node["children"]] == [
+            "markdown",
+            "button",
+        ]
+        assert [action["key"] for action in result.document["actions"]] == ["refresh"]
+
     def test_grid_keeps_cells_in_source_order(self) -> None:
         """Direct children and grouped cells nest under the grid, unflattened."""
         grid = st.grid(3, key="kpis", row_height=120, dense=True)

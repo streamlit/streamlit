@@ -129,6 +129,38 @@ with st.card("Outer", background=True, key="nested_outer"):
     with st.card("Inner", border=False, background=True, key="nested_inner"):
         st.write("Inner body")
 
+# Keep this section below the sections that have snapshots. Adding content
+# above them shifts their page offsets.
+st.header("Header extras")
+extras_columns = st.columns(3)
+with extras_columns[0]:
+    with st.card(
+        "Accounts",
+        caption="Needs review",
+        help="Open accounts",
+        key="extras_buttons",
+    ) as card:
+        card.header_extras.button(
+            "Refresh", icon=":material/refresh:", key="extras_refresh"
+        )
+        card.header_extras.button("Large", size="large", key="extras_large")
+        st.button("Body button", key="extras_body_button")
+with extras_columns[1]:
+    with st.card("Range", key="extras_segmented") as card:
+        extras_range = card.header_extras.segmented_control(
+            "Range",
+            ["1M", "6M"],
+            default="1M",
+            label_visibility="collapsed",
+            key="extras_range",
+        )
+        st.write(f"Range: {extras_range}")
+with extras_columns[2]:
+    with st.card("Narrow", width=240, key="extras_narrow") as card:
+        for name in ("First", "Second", "Third"):
+            card.header_extras.button(name, key=f"extras_narrow_{name.lower()}")
+        st.write("Body")
+
 with st.sidebar:
     with st.container(key="sidebar_surfaces"):
         for name, border, background in SURFACES:

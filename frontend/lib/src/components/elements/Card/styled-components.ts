@@ -63,7 +63,7 @@ export const StyledCard = styled.div<StyledCardProps>(
   }
 )
 
-/** Title cluster on the left, `actions` on the right. */
+/** Title cluster on the left, `header_extras` on the right. */
 export const StyledCardHeader = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "flex-start",
@@ -75,9 +75,8 @@ export const StyledCardHeader = styled.div(({ theme }) => ({
 }))
 
 /**
- * Icon, label, help icon, `header_extras`, and caption. The label row keeps a
- * minimum width, and the extras wrap below it when the card is narrow. Rows
- * pack at the top so the label sits at the same place with or without a
+ * Icon, label, help icon, and caption. The label row keeps a minimum width.
+ * Rows pack at the top so the label sits at the same place with or without a
  * caption.
  */
 export const StyledCardTitleCluster = styled.div(({ theme }) => ({
@@ -88,7 +87,9 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   columnGap: theme.spacing.sm,
   // The caption sits directly under the label row, with no gap.
   rowGap: theme.spacing.none,
-  flex: "1 1 0",
+  // Keeps the label row's minimum width, so a wide `header_extras` slot shrinks
+  // (and then scrolls) instead of squeezing the label.
+  flex: "1 0 min(8rem, 100%)",
   minWidth: 0,
 }))
 
@@ -96,7 +97,7 @@ export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.twoXS,
-  // Shrinks with the card down to a minimum width, then the extras wrap.
+  // Shrinks with the card down to a minimum width.
   flex: "0 1 auto",
   minWidth: "min(8rem, 100%)",
   maxWidth: "100%",
@@ -141,7 +142,7 @@ export const StyledCardHelp = styled.span({
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
- * cluster, below the label and any wrapped extras. It has the secondary
+ * cluster, below the label. It has the secondary
  * opacity of `st.caption`, set here rather than on the text so the ellipsis of
  * a clipped caption is muted too.
  */
@@ -162,8 +163,8 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   },
 }))
 
-/** Right column that holds `actions`. It scrolls instead of widening the page. */
-export const StyledCardActions = styled.div({
+/** Right column that holds `header_extras`. It scrolls instead of widening the page. */
+export const StyledCardHeaderExtras = styled.div({
   display: "flex",
   flex: "0 1 auto",
   minWidth: 0,

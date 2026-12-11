@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { useContext } from "react"
+import { type ReactElement, useContext } from "react"
 
-import { screen } from "@testing-library/react"
+import { screen, within } from "@testing-library/react"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
@@ -24,6 +24,7 @@ import {
   FlexContext,
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
@@ -47,7 +48,6 @@ const getProps = (
   hasFixedWidth: false,
   isStale: false,
   headerExtras: null,
-  actions: null,
   body: <div>body</div>,
   ...props,
 })
@@ -115,29 +115,53 @@ describe("Card", () => {
   })
 
   describe("slots", () => {
-    it("renders the extras, actions, and body", () => {
+    it("renders the header extras and body", () => {
+      render(
+        <Card
+          {...getProps(
+            {},
+            { headerExtras: <button type="button">act</button> }
+          )}
+        />
+      )
+
+      expect(
+        within(screen.getByTestId("stCardHeaderExtras")).getByRole("button", {
+          name: "act",
+        })
+      ).toBeVisible()
+      expect(screen.getByText("body")).toBeVisible()
+    })
+
+    it("renders no wrapper for an empty header extras slot", () => {
+      render(<Card {...getProps()} />)
+
+      expect(
+        screen.queryByTestId("stCardHeaderExtras")
+      ).not.toBeInTheDocument()
+      expect(screen.getByTestId("stCardHeader")).toBeVisible()
+    })
+
+    it("defaults button size to xsmall in the header extras only", () => {
+      const SizeProbe = ({ name }: { name: string }): ReactElement => (
+        <span data-testid={name}>
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
       render(
         <Card
           {...getProps(
             {},
             {
-              headerExtras: <span>extras</span>,
-              actions: <button type="button">act</button>,
+              headerExtras: <SizeProbe name="extras-size" />,
+              body: <SizeProbe name="body-size" />,
             }
           )}
         />
       )
 
-      expect(screen.getByText("extras")).toBeVisible()
-      expect(screen.getByRole("button", { name: "act" })).toBeVisible()
-      expect(screen.getByText("body")).toBeVisible()
-    })
-
-    it("renders no actions wrapper for an empty actions slot", () => {
-      render(<Card {...getProps()} />)
-
-      expect(screen.queryByTestId("stCardActions")).not.toBeInTheDocument()
-      expect(screen.getByTestId("stCardHeader")).toBeVisible()
+      expect(screen.getByTestId("extras-size")).toHaveTextContent("xsmall")
+      expect(screen.getByTestId("body-size")).toHaveTextContent("unset")
     })
   })
 

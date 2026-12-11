@@ -4076,8 +4076,9 @@ class Grid(Block):
 class Card(Block):
     """A representation of ``st.card``.
 
-    The card's children are its header slots and its body. Query the card to
-    find the elements inside it, for example ``at.card[0].markdown``.
+    The card's children are its body and its ``header_extras`` slot. Query the
+    card to find the elements inside it, for example ``at.card[0].markdown``.
+    Use ``header_extras`` to query only the right-aligned header slot.
 
     The card's own caption and help text are ``caption_text`` and
     ``help_text``, because ``caption`` and ``help`` are the collections of
@@ -4114,6 +4115,16 @@ class Card(Block):
         # Width and height live on the parent block, same as the block id.
         self.width = _public_width(None if block is None else block.width_config)
         self.height = _public_height(None if block is None else block.height_config)
+
+    @property
+    def header_extras(self) -> Block:
+        """The right-aligned ``header_extras`` slot of this card."""
+        from streamlit.proto.Block_pb2 import Block as BlockMessage
+
+        child = self.children[BlockMessage.Card.Child.HEADER_EXTRAS]
+        if not isinstance(child, Block):
+            raise TypeError("Card header_extras is missing.")
+        return child
 
 
 @dataclass(repr=False)
