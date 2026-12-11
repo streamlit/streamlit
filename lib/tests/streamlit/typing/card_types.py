@@ -40,6 +40,9 @@ if TYPE_CHECKING:
     with card("Revenue") as ctx:
         assert_type(ctx, CardContainer)
 
+    # header_extras is a DeltaGenerator slot
+    assert_type(card("Revenue").header_extras, DeltaGenerator)
+
     # Header parameters accept str or None
     assert_type(card("Revenue", icon=None, caption=None, help=None), CardContainer)
     assert_type(

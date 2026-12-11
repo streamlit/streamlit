@@ -306,8 +306,8 @@ class CardMixin:
         **Example 4: Header extras**
 
         Write compact controls to ``header_extras``, which sits on the right
-        side of the header. Buttons there are ``"xsmall"`` unless you set
-        ``size``.
+        side of the header. Button-like widgets there use ``size="xsmall"``
+        unless you set ``size``.
 
         .. code-block:: python
             :filename: streamlit_app.py
@@ -316,8 +316,12 @@ class CardMixin:
 
             with st.card("Accounts", caption="Needs review") as card:
                 if card.header_extras.button("Refresh", icon=":material/refresh:"):
-                    st.rerun()
+                    st.toast("Refreshed")
                 st.write("12 accounts need review.")
+
+        .. output::
+            https://doc-card4.streamlit.app/
+            height: 250px
 
         """
         if label is None:

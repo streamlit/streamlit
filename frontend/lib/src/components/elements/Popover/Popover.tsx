@@ -38,6 +38,7 @@ import BaseButton, {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
@@ -500,7 +501,14 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             $stretchWidth={stretchWidth}
             $calculatedWidth={calculatedWidth}
           >
-            {children}
+            {/*
+              A card's header_extras sets DefaultButtonSizeContext to xsmall for
+              the trigger. Reset it here so widgets inside the panel keep their
+              normal size; React context would otherwise pass through the portal.
+            */}
+            <DefaultButtonSizeContext.Provider value={undefined}>
+              {children}
+            </DefaultButtonSizeContext.Provider>
           </StyledPopoverBody>
         </FloatingPortal>
       )}

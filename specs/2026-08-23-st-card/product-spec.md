@@ -203,9 +203,9 @@ the default font size), the default minimum column width of `st.grid`.
   stays on the right, top-aligned with the label. Card filters go in an `st.popover`.
   Widgets use `label_visibility="collapsed"`. Other elements are allowed, but taller or
   full-width elements can push the header out of alignment.
-  If they don't fit on one row, they wrap inside the `header_extras` column — still on the
-  right, still top-aligned — not as a full-width row under the caption. An empty
-  `card.header_extras` takes no width and adds no row.
+  If the slot and the title don't fit on one row, the whole slot wraps under the title
+  cluster as a horizontal row (still side by side, not a vertical stack in a squeezed
+  right column). An empty `card.header_extras` takes no width and adds no row.
 - **Height:** the header height follows its content, as in the Figma design, so a
   label-only header is as tall as its label. Button-like widgets in `header_extras`
   (`st.button`, `st.download_button`, `st.link_button`, `st.form_submit_button`,
@@ -222,11 +222,11 @@ When the row is too narrow:
 
 1. The label truncates, down to a minimum width (about `8rem`; the final value comes
    from design).
-2. `header_extras` stay on the right, top-aligned with the label. They wrap only inside
-   that right column.
-3. If they still don't fit, the slot scrolls horizontally inside itself, the same way a
-   segmented control with `wrap=False` scrolls inside its own row. The label does not
-   shrink below its minimum.
+2. If the title and `header_extras` no longer fit on one row, the whole slot wraps under
+   the title cluster as a horizontal row. Controls stay side by side.
+3. If a single control is still wider than the card, the slot scrolls horizontally
+   inside itself, the same way a segmented control with `wrap=False` scrolls inside its
+   own row. The label does not shrink below its minimum.
    The page never scrolls horizontally because of a card header. The docstring
    recommends moving extra controls into an `st.popover` for cards near the `12.5rem`
    minimum.
@@ -322,8 +322,9 @@ Cards compose with fragments the same way:
   cannot write to containers created outside it, including `card.header_extras`. To add a
   row count after the data loads, create the card inside the fragment, or use a regular
   (non-parallel) fragment. A regular fragment can write to the slot on a later
-  fragment-only rerun only if the last full run also wrote to it. If the full run skips the write (for example `if rows:` while the data is
-  empty), the next fragment rerun that writes to the slot raises
+  fragment-only rerun only if the last full run also wrote to it. If the full run
+  skips the write (for example `if rows:` while the data is empty), the next
+  fragment rerun that writes to the slot raises
   `StreamlitInvalidLayoutContextError`. Write to the slot on every full run (for
   example `card.header_extras.empty()`), or keep the card inside the fragment.
 
@@ -456,7 +457,8 @@ that chart a pixel height.
   a block. `at.card[0]` exposes `label`, `icon`, `caption_text`, `help_text`, `key`,
   `border`, and `background`, plus the `header_extras` slot as a block.
   The agent API reports `label`, `icon`,
-  `caption`, `help`, `key`, and whether the slot has content. Like other block
+  `caption`, `help`, `key`, and reports elements written to `header_extras` or the body
+  as the card's children. Like other block
   descriptions, it leaves out presentation values such as `width` and `height`.
 - **Cost:** apps that don't call `st.card` pay nothing.
 
@@ -529,8 +531,8 @@ container exposes `st.header` as a method, and `status` is taken by `st.status`.
 ### One header slot vs. two
 
 **One right-aligned slot is preferred for v1.** Controls and chips share the right edge.
-The slot wraps and scrolls as a group (see [Header](#header)), and every widget in it
-takes the compact button size.
+The slot wraps and scrolls as a group (see [Header](#header)), and button-like widgets
+in it default to the compact `xsmall` size.
 
 - **A second slot beside the title** for status chips and icon buttons, after the label.
   It would keep chips out of the control cluster and let them wrap below the label. It

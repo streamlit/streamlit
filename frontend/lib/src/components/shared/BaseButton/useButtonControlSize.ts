@@ -22,9 +22,9 @@ import { type ButtonControlSize, mapProtoButtonSize } from "./buttonSize"
 import { DefaultButtonSizeContext } from "./DefaultButtonSizeContext"
 
 /**
- * Resolves a button-like proto size, using a parent default when the size is
- * unspecified. Falls back to ``fallback`` (usually ``"large"``) when no parent
- * default is set.
+ * Resolves a button-like control's size. An explicit size wins; an unspecified
+ * size uses the nearest `DefaultButtonSizeContext` value, or `fallback` (the
+ * element's standard height) when no parent sets one.
  */
 export function useButtonControlSize(
   size: streamlit.ButtonLikeSize | null | undefined,
