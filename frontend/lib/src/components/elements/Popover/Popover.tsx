@@ -38,8 +38,8 @@ import BaseButton, {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
-import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import {
   DynamicIcon,
@@ -163,6 +163,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // When wrap resolves to no-wrap, reveal the full label on hover via a native
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
+  const controlSize = useButtonControlSize(element.size)
   const addTitleTooltip = !wrap && !element.help
 
   // Timestamp of the last open action — used by the outside-click handler to
@@ -448,7 +449,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             data-testid="stPopoverButton"
             kind={kind}
             size={BaseButtonSize.SMALL}
-            controlSize={mapProtoButtonSize(element.size)}
+            controlSize={controlSize}
             disabled={
               (empty && isNullOrEmptyString(widgetId)) || element.disabled
             }

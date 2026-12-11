@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, Self
 
 from streamlit.delta_generator import DeltaGenerator
+from streamlit.errors import StreamlitAPIException
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -39,10 +40,23 @@ class CardContainer(DeltaGenerator):
         block_type: str | None,
     ) -> None:
         super().__init__(root_container, cursor, parent, block_type)
-        # `st.card` creates the header slot containers before the body and
-        # assigns them here.
+        # `st.card` creates the header slot container and assigns it here.
         self._header_extras: DeltaGenerator | None = None
-        self._actions: DeltaGenerator | None = None
+
+    @property
+    def header_extras(self) -> DeltaGenerator:
+        """The right-aligned header slot for compact controls and other extras.
+
+        Returns the same container every time. An empty slot takes no space.
+        Button-like widgets written here default to ``size="xsmall"`` when
+        ``size`` is left unset.
+        """
+        if self._header_extras is None:
+            raise StreamlitAPIException(
+                "This card's header_extras slot is not available.",
+                error_id="card-header-extras-unavailable",
+            )
+        return self._header_extras
 
     def __enter__(self) -> Self:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         super().__enter__()
