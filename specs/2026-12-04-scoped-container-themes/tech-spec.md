@@ -74,8 +74,9 @@ A scope follows the border and fill chrome rules, and deliberately differs on tw
   custom theme, while a scope changes it only when it sets `primary_color`.
 - A scope inherits from its parent, not from a preset, so it re-derives a border the parent
   had configured when the scope changes a surface or the primary color.
-- Unset inline code text keeps the parent's `codeTextColor` (or follows the scope's
-  `text_color`); it does not snap to `greenTextColor`.
+- Unset inline code text follows the scope's `code_text_color`, else the resolved `bodyText`
+  when the scope sets `text_color` or flips, else keeps the parent's `codeTextColor`. It does
+  not snap to `greenTextColor`.
 - On a light and dark flip a scope takes text and secondary background from the matching
   theme, so it needs no `base`. `primary` stays.
 
@@ -195,7 +196,7 @@ color is not a string, `show_widget_border` or `link_underline` is not a bool, `
 Colors use `StreamlitValueError`, not `StreamlitInvalidColorError`, whose fixed message lists
 tuples and hex only.
 
-`st.container` always writes `block_proto.flex_container.theme`: the serialized override, or
+`st.container` always writes `block_proto.theme`: the serialized override, or
 an empty message for `None` and `{}` (see
 [Open technical decisions](#open-technical-decisions)). The theme must not take part in the
 block ID or descendant widget IDs.
@@ -318,8 +319,10 @@ sets. It never mutates the parent. In order:
    `applyRadiiOverrides`. `show_widget_border` is the on or off state of the theme chosen in
    step 3 (the parent, or the page's theme for the mode when `base` is set) unless the scope
    sets it: `widgetBorderColor` follows the resolved `borderColor` when on, and is cleared
-   when off. `codeTextColor` follows the scope's `code_text_color`, else its `text_color`,
-   else stays as on the theme being patched.
+   when off. `codeTextColor` follows the scope's `code_text_color`; else, when the scope sets
+   `text_color` or flips (step 4), the resolved `bodyText` from step 5, because
+   `createEmotionColors` copies `codeTextColor` unchanged and a flipped surface would otherwise
+   keep the other mode's dark or light code text; else it stays as on the theme being patched.
 
 An empty override skips all of this and passes the parent theme through, so the pass-through
 wrapper stays cheap (see spike item 4).
@@ -460,7 +463,7 @@ Measured outcomes:
 
 | # | Question | Result |
 |---|---|---|
-| 1 | Does a scope match a `config.toml` theme that sets the same tokens? | **Yes, except the progress-bar color and, on a flip, `primary`.** Details under [Derived colors and costs](#derived-colors-and-costs). |
+| 1 | Does a scope match a `config.toml` theme that sets the same tokens? | **Yes, except the progress-bar color, on a flip `primary`, and inline code text.** The spike measured parity including `codeTextColor` snapping to green; decision 5 now drops that snap on purpose, so a scope's code text follows the rule in step 7. The new rule was not re-measured in the spike. Details under [Derived colors and costs](#derived-colors-and-costs). |
 | 2 | `show_widget_border=False` over a parent scope that enabled borders clears `widgetBorderColor`. | **Holds.** A nested scope with `False` under a parent scope with `True` resolves `widgetBorderColor` to unset (probe, light and dark). In the browser, the nested input's border matched its fill (`rgb(45, 43, 39)`), while the parent scope's was `rgba(237, 235, 232, 0.2)`. |
 | 3 | Adding and removing `theme` on a block keeps focus, component iframes, and chart state. | **Holds with always-emit (option B); fails without it.** Real clicks on a `st.toggle` that adds and removes `theme`. With a message only when a theme is set, the input node is replaced, focus is lost, and an `st.iframe` reloads (its load counter went 5 to 6) in both directions. With an empty message always emitted, the input and iframe nodes stay identical and the counter does not move (stayed at 7) in both directions. Chart state was not measured; an unchanged node identity implies React keeps it. |
 | 4 | Render cost of pass-through providers, with and without the wrapper. | **Negligible once pass-through skips theme creation.** About 6 µs per wrapper at mount and 5 µs at rerender. A pass-through that still created a theme cost 0.3 ms per wrapper. Details below. |
@@ -672,7 +675,9 @@ The spike is a scratch branch and is not meant to be merged.
 
 - A themed block updates its descendants but not siblings or ancestors.
 - A scope's colors equal `createTheme`'s for the same tokens on the light and dark presets,
-  except `secondary`, and `primary` on a light and dark flip.
+  except `secondary`, `primary` on a light and dark flip, and `codeTextColor` (a scope does not
+  snap it to green; it follows `code_text_color`, the resolved body text on a `text_color` or
+  flip, else the parent).
 - A scope that sets `background_color` paints background and text, and one that sets only
   `text_color` paints text, including from only the active `light` or `dark` section. A
   primary-only scope does not paint. An explicit `base` always paints both.
@@ -704,8 +709,9 @@ The spike is a scratch branch and is not meant to be merged.
   not from an enclosing scope that turned it off.
 - A themed wrapper with `height="stretch"` around each card in `st.grid` keeps equal card
   heights.
-- A primary-only scope re-derives border and fill chrome but does not snap inline code text to
-  green.
+- A primary-only scope re-derives border and fill chrome but keeps the parent's inline code
+  text. A background-only flip (for example `#171614` on the light preset) gives light code
+  text on the dark fill, and the reverse for a light background on the dark preset.
 - Numeric `hsl()` palettes reach Plotly, ECharts (canvas and SVG), Vega-Lite, and PyDeck.
   (`oklch()` is out of the v1 grammar; widen tests when the grammar widens.)
 - A color the browser or `color2k` cannot parse is ignored with a warning and does not throw.

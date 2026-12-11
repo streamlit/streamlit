@@ -37,7 +37,7 @@ trade-offs.
 | 2 | **Bad values.** What happens on an unknown key, wrong type, or malformed color? | Raise for an unknown key, a wrong type, and any color outside the v1 grammar (decision 1), including `oklch(...)`, fractional or percentage `rgb()`, `hsl(120deg, ...)`, and CSS keywords ($4, $23). Authors and agents see the failure in the terminal. The frontend still re-checks as defense in depth and ignores a bad wire value with a console warning. See [Colors](#colors). | Accept the broad `config.toml` list and ignore frontend-unparseable values with a console warning only. Parse every notation in Python (needs a parser or a new dependency). Warn and fall back for all color values. |
 | 3 | **`base`.** Does an explicit `base` both select the mode and reset inheritance? | Yes. Outer colors belong to the outer mode, so they cannot carry into the other mode. | Split mode selection from inheritance reset ($46). |
 | 4 | **Surface painting.** When does a themed container paint its own background and text? | When the scope sets `background_color`, it paints the background and the text color together, because text such as markdown inherits its CSS color and would otherwise keep the surrounding color on the new surface. A scope that sets only `text_color` paints text only. An explicit `base` always paints both. | Always paint the effective colors; never paint (descendants only). |
-| 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills) follow? | **Yes for borders and fills, as `config.toml` does.** Inside a scope that sets a surface or primary color, configured border and code/dataframe fills are replaced unless the scope sets them. Unset inline code text does **not** snap to the green text color (a compatibility leftover in `createEmotionTheme` from the opaque-chrome theme update); it keeps the parent's code text unless the scope sets `code_text_color` or `text_color`. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change). | Derive only when a surface changes. Keep the parent's resolved chrome always. Also snap unset inline code to green, matching today's `config.toml` custom themes exactly. |
+| 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills) follow? | **Yes for borders and fills, as `config.toml` does.** Inside a scope that sets a surface or primary color, configured border and code/dataframe fills are replaced unless the scope sets them. Unset inline code text does **not** snap to the green text color (a compatibility leftover in `createEmotionTheme` from the opaque-chrome theme update); it follows `code_text_color`, else the resolved body text when the scope sets `text_color` or flips, else the parent's code text. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change). | Derive only when a surface changes. Keep the parent's resolved chrome always. Also snap unset inline code to green, matching today's `config.toml` custom themes exactly. |
 | 6 | **Contrast** ($49). What does v1 do about unreadable combinations? | Document it, and derive muted text and borders from the scope's own colors. No automatic enforcement. A flat `background_color` is readable in both modes because unset text and fills follow the flip (decision 5). Two failures remain likely: a flat `text_color` alone is unreadable for a viewer whose mode puts the scope on a surface of the same appearance, and a `link_color` or chart palette configured on the page is kept on a flipped surface, where it can be hard to read. The docs show a full `light` and `dark` pair, and `link_color` in the scope, for these cases. | A development-time warning for a failing pair set in one scope. |
 | 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container` only. Everything else composes by wrapping. | Also `st.card`, `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
 | 8 | **Unset mode.** For a scope without `base`, is the mode the page's mode or the enclosing surface's appearance? | The enclosing surface's appearance, from its background. Spike: a page-mode rule picks the section for the opposite appearance of the surface it lands on in four of five nested cases, including a dark sidebar on a light page. | The page's mode, carried through nested scopes. |
@@ -335,15 +335,15 @@ Every key below is set on a scope. Tokens not listed under a key are not recolor
 **Chrome** means borders (including widget and dataframe borders) and the code block and
 dataframe-header fills. Re-deriving chrome does **not** change inline code text to the green
 text color: that snap in `createEmotionTheme` is a compatibility leftover from the opaque
-default-theme update, not a rule that primary controls code color. Unset inline code keeps the
-parent's code text; `text_color` still moves it with body text, and `code_text_color` sets it
-explicitly. The `st.container` docstring states that a scope replaces configured border and
+default-theme update, not a rule that primary controls code color. Unset inline code follows `code_text_color` when set, else the resolved body text when the
+scope sets `text_color` or flips (so a dark fill never keeps dark code text), else the
+enclosing scope's code text. The `st.container` docstring states that a scope replaces configured border and
 fill chrome when it sets a surface or primary color.
 
 | Key | Changes | Also follows |
 |---|---|---|
 | `primary_color` | Accent: primary buttons, sliders, selected states, progress bar. | Border and fill chrome is re-derived, as in `config.toml`. Inline code text is not snapped to green. Set the chrome keys to keep specific values. |
-| `background_color` | The container's background and the page color for everything inside. | Border and fill chrome is re-derived from the new surfaces. Inline code text is not snapped to green. A flip between light and dark takes the matching values for tokens the scope does not set (see below). |
+| `background_color` | The container's background and the page color for everything inside. | Border and fill chrome is re-derived from the new surfaces. A flip between light and dark takes the matching values, including inline code text, for tokens the scope does not set (see below). |
 | `secondary_background_color` | Widget and block fills. | The same chrome re-derivation as `background_color`. |
 | `text_color` | Body, heading, and inline code text. | Muted text (captions, placeholders, disabled) and the dataframe header text. Alone, it does not recolor borders or fills. Inline code follows `text_color` when set; a surface or `primary_color` alone does not snap it to green. |
 | `link_color`, `link_underline` | Links. | Nothing else. |
@@ -355,8 +355,9 @@ fill chrome when it sets a surface or primary color.
 | `chart_categorical_colors`, `chart_sequential_colors`, `chart_diverging_colors` | Chart series and scales. | Nothing else. |
 | `base`, `light`, `dark` | Mode and per-mode values. See [Light and dark](#light-and-dark). | |
 
-A key the scope does not set keeps the enclosing scope's value, with these exceptions. The first
-three follow `config.toml`; the last does not:
+A key the scope does not set keeps the enclosing scope's value, with these exceptions. Border and
+fill chrome follows `config.toml`; the flip, the progress-bar rule, and inline code text
+deliberately differ:
 
 - Border and fill chrome is re-derived when the scope sets `background_color`,
   `secondary_background_color`, or `primary_color`, even if the page or an enclosing scope
@@ -370,8 +371,13 @@ three follow `config.toml`; the last does not:
   `primary_color` stays. With `base` set, `base="dark"` and a light `background_color` is also a
   flip: text and fills come from the light theme, so the text is dark on that light surface.
 - The progress-bar color follows `primary_color` only when the scope sets it.
-- `show_widget_border` keeps the enclosing scope's on or off state unless the scope sets it or
-  sets `base`.
+- Inline code text follows `code_text_color` when set. Otherwise, when the scope sets
+  `text_color` or flips, it follows the resolved body text, so a dark fill never keeps dark
+  code text. Otherwise it keeps the enclosing scope's value. It is never snapped to the green
+  text color that a `config.toml` custom theme gets.
+
+`show_widget_border` follows ordinary inheritance: it keeps the enclosing scope's on or off
+state unless the scope sets it or sets `base`.
 
 Apart from that chrome re-derivation and the flip, a token the page or an enclosing scope
 customized, such as `link_color` or a chart palette, is kept unless this scope sets it. A value equal to the stock default is not told apart from an unset one, so a flip can replace it. Setting
