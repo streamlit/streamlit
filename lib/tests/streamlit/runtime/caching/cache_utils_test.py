@@ -375,7 +375,7 @@ class _DictCache(Cache[Any]):
 def test_read_result_and_freshness_is_never_stale_by_default() -> None:
     """A cache that doesn't override ``_is_stale`` reports every entry as fresh,
     and a missing key still raises ``CacheKeyNotFoundError``."""
-    cache = _DictCache(fresh_ttl_seconds=0)
+    cache = _DictCache()
     cache.write_result("vk", 42, [])
 
     read = cache.read_result_and_freshness("vk")

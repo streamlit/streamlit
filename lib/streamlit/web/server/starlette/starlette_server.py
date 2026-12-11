@@ -465,9 +465,9 @@ class UvicornServer:
                 """
                 nonlocal startup_exception
                 if self._server is None or self._socket is None:
-                    raise RuntimeError(  # pragma: no cover - defensive
+                    raise RuntimeError(
                         "Server or socket not initialized"
-                    )
+                    )  # pragma: no cover - assigned before serve_with_signal runs
 
                 try:
                     # Initialize config and lifespan (normally done in _serve)

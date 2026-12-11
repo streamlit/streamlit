@@ -292,7 +292,7 @@ def test_validate_date_value_resets_value_not_matching_widget_mode(
     parsed_values: _DateInputValues,
     expected: DateWidgetReturn,
 ) -> None:
-    """Test that a stored value whose shape does not match the widget mode resets to the default."""
+    """A stored value that is not a single date, or not a non-empty range, resets to the default."""
     assert _validate_date_value(
         current_value, parsed_values, has_explicit_bounds=True
     ) == (expected, True)
@@ -310,12 +310,12 @@ def test_validate_date_value_resets_value_not_matching_widget_mode(
     ],
     ids=["string_range_endpoints", "range_for_single"],
 )
-def test_validate_date_availability_resets_uncheckable_value(
+def test_validate_date_availability_resets_values_it_cannot_compare(
     current_value: DateWidgetReturn,
     parsed_values: _DateInputValues,
     expected: DateWidgetReturn,
 ) -> None:
-    """Test that values that cannot be checked against availability reset to the default."""
+    """Values that cannot be checked against availability reset to the default."""
     assert _validate_date_availability(
         current_value, parsed_values, _weekends_blocked()
     ) == (expected, True)
