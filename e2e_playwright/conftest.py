@@ -1249,6 +1249,21 @@ def browser(
         browser.close()
 
 
+@pytest.fixture
+def page(page: Page, browser_name: str) -> Page:
+    """Override pytest-playwright's page fixture to keep Firefox file choosers intercepted.
+
+    Playwright only intercepts file choosers while the page has a ``filechooser``
+    listener. In Firefox, removing the one-shot listener of ``expect_file_chooser``
+    can race with the picker creation and open the native picker instead, which
+    blocks every later file chooser on that input. A permanent no-op listener keeps
+    interception enabled (https://github.com/microsoft/playwright/issues/44143).
+    """
+    if browser_name == "firefox":
+        page.on("filechooser", lambda _: None)
+    return page
+
+
 @pytest.fixture(params=["light_theme", "dark_theme"])
 def app_theme(request: pytest.FixtureRequest) -> str:
     """Fixture that returns the theme name."""
