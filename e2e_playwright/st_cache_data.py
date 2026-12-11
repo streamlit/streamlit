@@ -109,13 +109,13 @@ _STATIC_DIR = Path(__file__).parent / "static"
 
 @st.cache_data
 def audio():
-    st.audio((_STATIC_DIR / "cat-purr.mp3").read_bytes())
+    st.audio((_STATIC_DIR / "cat-purr.mp3").read_bytes(), format="audio/mpeg")
 
 
 @st.cache_data
 def video():
-    # A width that yields a whole-pixel video height keeps the elements below it
-    # on whole pixels, so their snapshots keep a stable size.
+    # sintel-short.mp4 is 720x306, so width=360 makes the player exactly 153px tall.
+    # That keeps the st.code block below on whole pixels and its snapshot at 300x200.
     st.video((_STATIC_DIR / "sintel-short.mp4").read_bytes(), width=360)
 
 
