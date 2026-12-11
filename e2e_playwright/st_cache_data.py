@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
-import requests
 
 import streamlit as st
 
@@ -105,18 +104,19 @@ if st.session_state.get("run_async_cache_data_e2e_scenario", False):
     asyncio.run(render_async_cache_data_value())
 
 
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
 @st.cache_data
 def audio():
-    url = "https://www.w3schools.com/html/horse.ogg"
-    file = requests.get(url).content
-    st.audio(file)
+    st.audio((_STATIC_DIR / "cat-purr.mp3").read_bytes())
 
 
 @st.cache_data
 def video():
-    url = "https://www.w3schools.com/html/mov_bbb.mp4"
-    file = requests.get(url).content
-    st.video(file)
+    # A width that yields a whole-pixel video height keeps the elements below it
+    # on whole pixels, so their snapshots keep a stable size.
+    st.video((_STATIC_DIR / "sintel-short.mp4").read_bytes(), width=360)
 
 
 @st.cache_data
