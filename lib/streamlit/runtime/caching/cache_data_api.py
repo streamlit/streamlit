@@ -37,6 +37,7 @@ from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValu
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -65,6 +66,9 @@ from streamlit.runtime.caching.storage.cache_storage_protocol import (
 )
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
+)
+from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
+    InMemoryCacheStorageWrapper,
 )
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.stats import (
@@ -951,6 +955,17 @@ class DataCache(Cache[R]):
             return entry
         except pickle.UnpicklingError as exc:
             raise CacheError(f"Failed to unpickle {value_key}") from exc
+
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the storage's removal log. Hits do not call this.
+
+        The in-memory wrapper classifies from its removal log. Disk persistence
+        has no log, and a custom storage has no classifier, so both report new.
+        """
+        storage = self.storage
+        if not isinstance(storage, InMemoryCacheStorageWrapper):
+            return CacheMissClassification("new")
+        return storage.classify_removed_key(value_key, fresh_ttl=self.fresh_ttl_seconds)
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.

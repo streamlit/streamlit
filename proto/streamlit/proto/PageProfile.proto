@@ -184,9 +184,12 @@ message CacheUsage {
 }
 
 // Recorded calls for one cache type, with times in microseconds. stale_hits
-// are also counted in hits. Calls that fail or stop before reading or
-// computing a value, for example on an unhashable argument or a rerun while
-// waiting for another caller, are neither hits nor misses.
+// are also counted in hits. expired_misses and evicted_misses are also counted
+// in misses. A miss counted in neither was never cached, was explicitly
+// cleared, fell out of the removal-record cap, or came more than 16 ttls after
+// its entry expired. Calls that fail or stop
+// before reading or computing a value, for example on an unhashable argument
+// or a rerun while waiting for another caller, are neither hits nor misses.
 message CacheTypeUsage {
   reserved 1, 8;
   reserved "calls", "waits";
@@ -210,6 +213,21 @@ message CacheTypeUsage {
   // the cache write when the limits on tracked commands (_MAX_TRACKED_COMMANDS
   // and _MAX_TRACKED_PER_COMMAND in metrics_util.py) left it out of commands.
   int64 overhead_time = 7;
+  // Misses whose entry was removed because its ttl elapsed.
+  int64 expired_misses = 9;
+  // Misses whose entry was evicted by max_entries, max_size, the global memory
+  // budget, or a failed validate.
+  int64 evicted_misses = 10;
+  // Compute time of evicted misses, in microseconds. Part of compute_time.
+  int64 evicted_miss_compute_time = 11;
+  // Compute time of expired misses, in microseconds, by how many ttls past
+  // expiry each entry was. Part of compute_time. Entries 0 to 4 cover up to
+  // 1, 2, 4, 8 and 16 ttls past expiry, each starting where the one before
+  // ends. The entries sum to all expired-miss compute time. A stale window of
+  // 1, 2, 4, 8 or 16 ttls would have saved the entries up to that bound;
+  // entry 0 alone is the default background window of one extra ttl. Empty
+  // when there were no expired misses.
+  repeated int64 expired_compute_time_by_staleness = 12;
   // Compute time of the longest single miss, measured the same way as
   // compute_time, so it's never more than compute_time. 0 when no miss was
   // recorded.

@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import threading
 import unittest
+import weakref
 from unittest.mock import Mock, patch
 
 import pytest
@@ -1131,3 +1132,20 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         # its resource released rather than repopulating the ended session's cache.
         captured[0]()
         assert released == [1, 2]
+
+
+def test_removal_callback_does_not_pin_resource_cache() -> None:
+    """The removal callback does not keep the cache alive until cyclic GC."""
+    cache: ResourceCache[int] = ResourceCache(
+        key="pin",
+        max_entries=float("inf"),
+        ttl_seconds=10,
+        validate=None,
+        display_name="pin",
+        on_release=lambda _value: None,
+    )
+    cache_ref = weakref.ref(cache)
+
+    del cache
+
+    assert cache_ref() is None

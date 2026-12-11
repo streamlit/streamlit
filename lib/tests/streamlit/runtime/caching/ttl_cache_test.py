@@ -692,3 +692,44 @@ def test_on_evict_ignores_explicit_removals() -> None:
 
     assert evictions == []
     assert len(cache) == 0
+
+
+def test_on_removed_reports_ttl_and_capacity_but_not_explicit_deletes() -> None:
+    """Automatic removals report the key, reason, and expiry. Explicit ones do not."""
+    clock = _FakeClock()
+    removed: list[tuple[str, str, float]] = []
+    cache: TTLCache[str, bytes] = TTLCache(
+        maxsize=2,
+        ttl=10,
+        timer=clock,
+        on_removed=lambda key, reason, expiry: removed.append((key, reason, expiry)),
+    )
+    cache["a"] = b"a"
+    assert cache.expiration("a") == 10
+
+    clock.now = 11
+    cache["b"] = b"b"
+    cache["c"] = b"c"
+    cache["d"] = b"d"
+    del cache["d"]
+
+    assert removed == [("a", "ttl", 10.0), ("b", "max_entries", 21.0)]
+
+
+def test_on_removed_reports_max_size_evictions() -> None:
+    """Entries dropped for max_total_size are reported as max_size."""
+    removed: list[tuple[str, str]] = []
+    cache: TTLCache[str, bytes] = TTLCache(
+        maxsize=math.inf,
+        ttl=100,
+        timer=_FakeClock(),
+        max_total_size=4,
+        getsizeof=len,
+        on_removed=lambda key, reason, _expiry: removed.append((key, reason)),
+    )
+    cache["a"] = b"aa"
+    cache["b"] = b"bb"
+    # Four bytes does not fit beside either existing entry, so both are evicted.
+    cache["c"] = b"cccc"
+
+    assert removed == [("a", "max_size"), ("b", "max_size")]

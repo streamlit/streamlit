@@ -47,6 +47,9 @@ _T = TypeVar("_T")
 # "max_entries" and "max_size" for capacity evictions on write.
 TTLCacheEvictionReason: TypeAlias = Literal["ttl", "max_entries", "max_size"]
 OnEvict: TypeAlias = Callable[[TTLCacheEvictionReason, int], None]
+# key, reason, and the entry's expiry timestamp. Not called for explicit
+# removals (del, pop, popitem, clear, or replacing a key on write).
+OnRemoved: TypeAlias = Callable[[K, TTLCacheEvictionReason, float], None]
 
 # Sentinel used to detect whether a default was passed to pop().
 _MISSING: Final = object()
@@ -64,6 +67,7 @@ class TTLCache(MutableMapping[K, V]):
         getsizeof: Callable[[V], int] | None = None,
         on_remove: Callable[[K, V], None] | None = None,
         on_evict: OnEvict | None = None,
+        on_removed: OnRemoved[K] | None = None,
     ) -> None:
         """Create a new TTLCache.
 
@@ -91,6 +95,10 @@ class TTLCache(MutableMapping[K, V]):
             ``maxsize`` or ``max_total_size``. Entries removed explicitly
             (``del``, ``pop``, ``popitem``, ``clear``) are not reported, but
             expired entries reaped during those calls are.
+        on_removed : OnRemoved[K] | None
+            Callback invoked per entry with the key, the reason, and the
+            entry's expiry timestamp for the same automatic removals as
+            ``on_evict``. Explicit removals are not reported.
         """
         if (max_total_size is None) != (getsizeof is None):
             raise ValueError("max_total_size and getsizeof must be provided together")
@@ -99,6 +107,7 @@ class TTLCache(MutableMapping[K, V]):
         self._getsizeof = getsizeof
         self._on_remove = on_remove
         self._on_evict = on_evict
+        self._on_removed = on_removed
         self._curr_total_size = 0
         self._sizes: dict[K, int] | None = (
             {} if self._max_total_size is not None else None
@@ -164,6 +173,14 @@ class TTLCache(MutableMapping[K, V]):
                 f"curr_total_size={self._curr_total_size!r}"
             )
         return f"{representation})"
+
+    def expiration(self, key: K) -> float | None:
+        """Return the expiry timestamp of a stored entry.
+
+        Includes an entry that is expired but not yet reaped. Does not reorder
+        or remove entries.
+        """
+        return self._expirations.get(key)
 
     def __contains__(self, key: object) -> bool:
         # Membership never reorders entries and never reaps expired ones, which
@@ -310,9 +327,19 @@ class TTLCache(MutableMapping[K, V]):
         after calling super(), so the eviction is reported even if the release
         raises.
         """
-        # Call the base popitem() directly so a subclass popitem() override
-        # doesn't release the value before the eviction is reported.
-        _, value = TTLCache.popitem(self)
+        # Remove the entry here instead of through popitem(). A subclass
+        # popitem() releases the value, and that release must run only after
+        # the eviction is reported (see TTLCleanupCache._evict_lru). expire()
+        # still runs first, matching popitem().
+        self.expire()
+        try:
+            key = next(iter(self._data))
+        except StopIteration:
+            raise KeyError(f"{type(self).__name__} is empty") from None
+        expiry = self._expirations[key]
+        value = self._remove(key)
+        if self._on_removed is not None:
+            self._on_removed(key, reason, expiry)
         if self._on_evict is not None:
             self._on_evict(reason, 1)
         return value
@@ -337,8 +364,11 @@ class TTLCache(MutableMapping[K, V]):
             expired_keys.append(key)
         removed: list[tuple[K, V]] = []
         for key in expired_keys:
+            expiry = self._expirations[key]
             value = self._remove(key)
             removed.append((key, value))
+            if self._on_removed is not None:
+                self._on_removed(key, "ttl", expiry)
         if removed and self._on_evict is not None:
             self._on_evict("ttl", len(removed))
         return removed

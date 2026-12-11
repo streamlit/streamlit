@@ -865,9 +865,19 @@ def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> N
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
+        usage.expired_misses = totals.expired_misses
+        usage.evicted_misses = totals.evicted_misses
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
+        usage.evicted_miss_compute_time = to_microseconds(
+            totals.evicted_miss_compute_time
+        )
+        if totals.expired_misses:
+            usage.expired_compute_time_by_staleness.extend(
+                to_microseconds(seconds)
+                for seconds in totals.expired_compute_time_by_staleness
+            )
         usage.longest_compute_time = to_microseconds(totals.longest_compute_time)
     if recorded:
         cache_usage.time = to_microseconds(run_totals.time)

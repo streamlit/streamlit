@@ -67,6 +67,7 @@ from streamlit.runtime.caching.cache_errors import (
     UnserializableReturnValueError,
     get_cached_func_name_md,
 )
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cached_message_replay import (
     CachedMessageReplayContext,
     CachedResult,
@@ -454,6 +455,15 @@ class Cache(Generic[R]):
         """
         result = self.read_result(value_key)
         return CacheReadResult(result, is_stale=self._is_stale(result))
+
+    def classify_miss(self, value_key: str) -> CacheMissClassification:  # noqa: ARG002
+        """Classify a miss for ``value_key``.
+
+        Called only when a call is about to run the function. Hits do not call
+        this. Caches that keep removal records override it; otherwise the miss
+        is new.
+        """
+        return CacheMissClassification("new")
 
     # Positional-only so subclasses can name the parameter freely (e.g. result).
     def _is_stale(self, _result: CachedResult[R], /) -> bool:
@@ -958,7 +968,8 @@ class CachedFunc(Generic[P, R]):
                 pass
 
             # We acquired the lock before any other thread. Compute the value!
-            call_timer.begin_compute()
+            # Classify before the write below drops this key's removal record.
+            call_timer.begin_compute(cache.classify_miss(value_key))
             try:
                 with self._info.cached_message_replay_ctx.calling_cached_function(
                     self._info.func
@@ -1151,7 +1162,8 @@ class CachedFunc(Generic[P, R]):
                     raise RuntimeError(
                         "Async computation owner has no invalidation token"
                     )
-                call_timer.begin_compute()
+                # Classify before the write below drops this key's removal record.
+                call_timer.begin_compute(cache.classify_miss(value_key))
                 try:
                     with self._info.cached_message_replay_ctx.calling_cached_function(
                         self._info.func

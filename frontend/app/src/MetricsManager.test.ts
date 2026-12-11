@@ -393,10 +393,14 @@ describe("metrics helpers", () => {
           cacheUsage: {
             cacheData: {
               hits: 2,
-              misses: 1,
+              misses: 3,
               computeTime: 1500,
               longestComputeTime: 900,
               overheadTime: 40,
+              expiredMisses: 1,
+              evictedMisses: 1,
+              evictedMissComputeTime: 500,
+              expiredComputeTimeByStaleness: [700, 0, 0, 0, 0],
             },
             time: 1540,
           },
@@ -413,14 +417,19 @@ describe("metrics helpers", () => {
       )
       .toJSON()
 
-    // Unset cache types and zero values are left out.
+    // Unset cache types and zero values are left out, except inside repeated
+    // fields, where each position is a staleness bucket.
     expect(withUsage.cacheUsage).toStrictEqual({
       cacheData: {
         hits: "2",
-        misses: "1",
+        misses: "3",
         computeTime: "1500",
         longestComputeTime: "900",
         overheadTime: "40",
+        expiredMisses: "1",
+        evictedMisses: "1",
+        evictedMissComputeTime: "500",
+        expiredComputeTimeByStaleness: ["700", "0", "0", "0", "0"],
       },
       time: "1540",
     })
