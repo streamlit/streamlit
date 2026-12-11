@@ -33,11 +33,11 @@ trade-offs.
 
 | # | Decision | Recommendation | Alternatives |
 |---|---|---|---|
-| 1 | **Color values.** What strings does a color token accept? | Hex and CSS color functions (`rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`), the notations `config.toml` accepts. CSS keywords such as `"green"` are rejected: they collide with Streamlit's semantic palette names, and accepting them would block the named palette ($45) later. | Also CSS keywords (matches `config.toml` fully). Also the named palette (`"blue"`, `"primary"`) per $45. Only hex, `rgb()`, and `rgba()`, which is simpler to validate and can be loosened later. |
-| 2 | **Bad values.** What happens on an unknown key, wrong type, or malformed color? | Raise for an unknown key, a wrong type, and a color that is not hex or a color function with a plausible body (`#GGG`, `rgb(foo`, `"green"`) ($4, $23). A value that passes that check but that Streamlit's frontend cannot parse, such as `oklch(foo)`, is ignored with a console warning, because Python has no full CSS color parser. See [Colors](#colors). | Parse every notation in Python (needs a parser or a new dependency). Warn and fall back for all color values. Accept only what Python can fully check in v1 (hex and numeric `rgb()`, `rgba()`, `hsl()`, `hsla()`): no frontend-only failures, and loosening later is compatible. |
+| 1 | **Color values.** What strings does a color token accept? | Hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and numeric `rgb()`, `rgba()`, `hsl()`, and `hsla()` — the set Python can fully check in v1. CSS keywords such as `"green"` are rejected: they collide with Streamlit's semantic palette names and would block the named palette ($45) later. Modern notations (`oklch()`, `lab()`, …) and the broader `config.toml` list can be added when backend and frontend validation agree. | The full `config.toml` color-function list (`hwb`, `lab`, `lch`, `oklab`, `oklch`, `color`, …), with frontend-only failures for some forms. Also CSS keywords. Also the named palette (`"blue"`, `"primary"`) per $45. |
+| 2 | **Bad values.** What happens on an unknown key, wrong type, or malformed color? | Raise for an unknown key, a wrong type, and any color outside the v1 grammar (decision 1), including `oklch(...)`, fractional or percentage `rgb()`, `hsl(120deg, ...)`, and CSS keywords ($4, $23). Authors and agents see the failure in the terminal. The frontend still re-checks as defense in depth and ignores a bad wire value with a console warning. See [Colors](#colors). | Accept the broad `config.toml` list and ignore frontend-unparseable values with a console warning only. Parse every notation in Python (needs a parser or a new dependency). Warn and fall back for all color values. |
 | 3 | **`base`.** Does an explicit `base` both select the mode and reset inheritance? | Yes. Outer colors belong to the outer mode, so they cannot carry into the other mode. | Split mode selection from inheritance reset ($46). |
 | 4 | **Surface painting.** When does a themed container paint its own background and text? | When the scope sets `background_color`, it paints the background and the text color together, because text such as markdown inherits its CSS color and would otherwise keep the surrounding color on the new surface. A scope that sets only `text_color` paints text only. An explicit `base` always paints both. | Always paint the effective colors; never paint (descendants only). |
-| 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills, inline code text) follow? | **Yes, as `config.toml` does.** Inside a scope that sets a surface or primary color, configured chrome is replaced unless the scope sets it. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change) for the rules. | Derive only when a surface changes, so a primary-only scope changes just the accent. Keep the parent's resolved chrome always. Re-derive only chrome still at its derived default. |
+| 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills) follow? | **Yes for borders and fills, as `config.toml` does.** Inside a scope that sets a surface or primary color, configured border and code/dataframe fills are replaced unless the scope sets them. Unset inline code text does **not** snap to the green text color (a compatibility leftover in `createEmotionTheme` from the opaque-chrome theme update); it keeps the parent's code text unless the scope sets `code_text_color` or `text_color`. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change). | Derive only when a surface changes. Keep the parent's resolved chrome always. Also snap unset inline code to green, matching today's `config.toml` custom themes exactly. |
 | 6 | **Contrast** ($49). What does v1 do about unreadable combinations? | Document it, and derive muted text and borders from the scope's own colors. No automatic enforcement. A flat `background_color` is readable in both modes because unset text and fills follow the flip (decision 5). Two failures remain likely: a flat `text_color` alone is unreadable for a viewer whose mode puts the scope on a surface of the same appearance, and a `link_color` or chart palette configured on the page is kept on a flipped surface, where it can be hard to read. The docs show a full `light` and `dark` pair, and `link_color` in the scope, for these cases. | A development-time warning for a failing pair set in one scope. |
 | 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container` only. Everything else composes by wrapping. | Also `st.card`, `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
 | 8 | **Unset mode.** For a scope without `base`, is the mode the page's mode or the enclosing surface's appearance? | The enclosing surface's appearance, from its background. Spike: a page-mode rule picks the section for the opposite appearance of the surface it lands on in four of five nested cases, including a dark sidebar on a light page. | The page's mode, carried through nested scopes. |
@@ -117,32 +117,32 @@ are left out and why. More tokens can be added later without changing the comman
 
 ### Colors
 
-Color tokens accept hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and CSS color functions:
-`rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, and
-`color()`. Function names are case-insensitive. These are notations `config.toml` accepts, and
-chart palettes take the same ones. For example, `"oklch(0.6 0.2 30)"` is valid. Hex needs its
-leading `#`, which `config.toml` does not require.
+Color tokens accept hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and numeric `rgb()`,
+`rgba()`, `hsl()`, and `hsla()`. Function names are case-insensitive. Hex needs its leading
+`#`, which `config.toml` does not require. Chart palettes take the same grammar. For example,
+`"hsl(210, 80%, 45%)"` and `"rgba(220, 38, 38, 0.08)"` are valid.
 
-CSS keywords such as `"green"`, `transparent`, and `currentColor` are rejected, even though
-`config.toml` accepts them. The keywords collide with Streamlit's semantic palette names
-(`red`, `orange`, `green`, and so on, used by markdown, badges, and dataframes). Accepting
-them would make `"blue"` mean CSS blue for good and block the named palette ($45), which is
-compatible with this API and can be added later. Literal colors are a deliberate deviation
-from $45 for now, because a theme token defines a palette color rather than picking one. See
-decision 1.
+This is narrower than `config.toml`, which also accepts `hwb()`, `lab()`, `lch()`, `oklab()`,
+`oklch()`, `color()`, and CSS keywords. v1 sticks to what Python can fully check so a bad
+literal fails on the call ($4, $23). The broader set can be added later when backend and
+frontend validation agree; loosening is compatible.
+
+CSS keywords such as `"green"`, `transparent`, and `currentColor` are rejected. They collide
+with Streamlit's semantic palette names (`red`, `orange`, `green`, and so on). Accepting them
+would make `"blue"` mean CSS blue for good and block the named palette ($45). Literal colors
+are a deliberate deviation from $45 for now. See decision 1.
 
 A `background_color` or `secondary_background_color` may have alpha. The scope resolves it
 over the surface it sits on, so `"rgba(220, 38, 38, 0.08)"` on a light page is a light surface
 and keeps the page's dark text. The surface it sits on is the enclosing scope's background,
 also when `base` is set. Decision 10.
 
-Python checks the notation, not the numbers: hex digits must be valid, and a function must be
-one of the names above with a plausible body. Streamlit's frontend decides whether the rest
-parses. A value it rejects (for example `oklch(foo)`, or `rgb(10.5, 20, 30)`) is ignored with a
-console warning. See decision 2. The forms known to be dropped are fractional `rgb()` values,
-percentage `rgb()` values, and angle units such as `hsl(120deg, ...)`. Because the warning
-appears only in the browser console, the docs list them. Palettes for `chart_sequential_colors` and
-`chart_diverging_colors` need exactly 10 colors, as in `config.toml`.
+Python validates the full v1 grammar: hex digits must be base-16 in 3, 4, 6, or 8 digits, and
+`rgb`/`rgba`/`hsl`/`hsla` bodies must be numeric (no `deg`, no fractional `rgb()` channels
+outside what the checker accepts, no percentage `rgb()`). Anything else, including
+`oklch(...)`, raises `StreamlitValueError` on the call. Decision 2. Palettes for
+`chart_sequential_colors` and `chart_diverging_colors` need exactly 10 colors, as in
+`config.toml`.
 
 ### Scoped themes with `st.container`
 
@@ -332,19 +332,20 @@ both modes. Pair it with a surface, or put colors in the `light` and `dark` sect
 ### What a scope can and cannot change
 
 Every key below is set on a scope. Tokens not listed under a key are not recolored by it.
-**Chrome** means borders (including widget and dataframe borders), the code block and
-dataframe-header fills, and inline code text. Re-deriving chrome also sets inline code text to
-the theme's green text color, including when `primary_color` is not green. The `st.container`
-docstring states that a scope replaces configured chrome. Re-deriving only chrome that still
-holds its derived default would not help stock pages, because the stock presets' borders and
-code fills are not the derived values.
+**Chrome** means borders (including widget and dataframe borders) and the code block and
+dataframe-header fills. Re-deriving chrome does **not** change inline code text to the green
+text color: that snap in `createEmotionTheme` is a compatibility leftover from the opaque
+default-theme update, not a rule that primary controls code color. Unset inline code keeps the
+parent's code text; `text_color` still moves it with body text, and `code_text_color` sets it
+explicitly. The `st.container` docstring states that a scope replaces configured border and
+fill chrome when it sets a surface or primary color.
 
 | Key | Changes | Also follows |
 |---|---|---|
-| `primary_color` | Accent: primary buttons, sliders, selected states, progress bar. | Chrome is re-derived, as in `config.toml`. Set the chrome keys to keep specific values. |
-| `background_color` | The container's background and the page color for everything inside. | Chrome is re-derived from the new surfaces. A flip between light and dark takes the matching values for tokens the scope does not set (see below). |
+| `primary_color` | Accent: primary buttons, sliders, selected states, progress bar. | Border and fill chrome is re-derived, as in `config.toml`. Inline code text is not snapped to green. Set the chrome keys to keep specific values. |
+| `background_color` | The container's background and the page color for everything inside. | Border and fill chrome is re-derived from the new surfaces. Inline code text is not snapped to green. A flip between light and dark takes the matching values for tokens the scope does not set (see below). |
 | `secondary_background_color` | Widget and block fills. | The same chrome re-derivation as `background_color`. |
-| `text_color` | Body, heading, and inline code text. | Muted text (captions, placeholders, disabled) and the dataframe header text. Alone, it does not recolor borders or fills. With a surface or `primary_color`, the chrome re-derivation also sets inline code text, as in `config.toml`. |
+| `text_color` | Body, heading, and inline code text. | Muted text (captions, placeholders, disabled) and the dataframe header text. Alone, it does not recolor borders or fills. Inline code follows `text_color` when set; a surface or `primary_color` alone does not snap it to green. |
 | `link_color`, `link_underline` | Links. | Nothing else. |
 | `code_text_color`, `code_background_color` | Inline code and code blocks. | Nothing else. |
 | `border_color` | Borders, tab and expander borders, widget borders. | The lighter border variant and an unset `dataframe_border_color`. |
@@ -357,10 +358,11 @@ code fills are not the derived values.
 A key the scope does not set keeps the enclosing scope's value, with these exceptions. The first
 three follow `config.toml`; the last does not:
 
-- Chrome is re-derived when the scope sets `background_color`, `secondary_background_color`,
-  or `primary_color`, even if the page or an enclosing scope configured it (so a primary-only
-  scope on a configured page replaces its border and code colors and its inline code text).
-  Set the chrome keys to override the derived values.
+- Border and fill chrome is re-derived when the scope sets `background_color`,
+  `secondary_background_color`, or `primary_color`, even if the page or an enclosing scope
+  configured it (so a primary-only scope on a configured page replaces its border and code
+  fills). Inline code text is not snapped to green. Set the chrome keys to override the
+  derived values.
 - When the scope flips (see [Light and dark](#light-and-dark)), text, secondary background, and
   the semantic colors (`red`, `orange`, `yellow`, `blue`, `green`, `violet`, `gray`, with their
   background and text variants) come from the matching light or dark theme. The link and the
@@ -428,12 +430,11 @@ content's height, so cards of different lengths stop lining up.
   replaces only the fragment's contents; an enclosing themed container stays in place.
 - **Failures.** Raises when the call is wrong the same way on every run: `theme` is not a
   mapping (`StreamlitInvalidParameterTypeError`), a key is unknown, `base` is invalid, or a
-  radius or chart palette is malformed (`StreamlitValueError`), or a color is not hex or a
-  color function (`StreamlitValueError`). A value of the wrong type raises
+  radius or chart palette is malformed (`StreamlitValueError`), or a color is outside the v1
+  grammar (`StreamlitValueError`). A value of the wrong type raises
   `StreamlitInvalidParameterTypeError`: a color that is not a string, `show_widget_border` or
   `link_underline` that is not a bool, `light` or `dark` that is not a mapping, or a palette
-  that is a bare string. A color the frontend cannot parse is ignored with a console warning.
-  Decision 2.
+  that is a bare string. Decision 2.
 - **Accessibility.** No change to DOM structure, ARIA, focus order, or keyboard behavior.
   Focus rings, links, and widget states follow the scope's tokens. Apps are responsible for
   sufficient contrast between the colors they set. Decision 6.
@@ -527,4 +528,4 @@ Nothing in this spec depends on those answers.
 | No new dependencies | ✅ |
 | Metrics collected | `st.container` `theme` usage only; never theme values. |
 | Any security/legal impact? | No raw CSS, selectors, fonts, or remote resources cross the protocol. Values are validated colors, radii, and palettes. |
-| Any docs changes needed? | `st.container` docstring and a theming guide section: precedence, accepted color formats and the forms the frontend drops, light and dark, `base`, the chrome a scope re-derives, the `theme=None` difference from charts, and a note that apps are responsible for contrast. Update the `streamlit.typing` module docstring (it says its types are not constructed directly), and the embedded Streamlit skill's `api-reference.md` (public annotation types) and `theme.md`. |
+| Any docs changes needed? | `st.container` docstring and a theming guide section: precedence, the v1 color grammar (and that it is narrower than `config.toml`), light and dark, `base`, the border/fill chrome a scope re-derives (and that inline code is not snapped to green), the `theme=None` difference from charts, and a note that apps are responsible for contrast. Update the `streamlit.typing` module docstring (it says its types are not constructed directly), and the embedded Streamlit skill's `api-reference.md` (public annotation types) and `theme.md`. |
