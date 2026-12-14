@@ -1589,6 +1589,14 @@ describe("DataFrame widget", () => {
       expect(resizable.style.height).toBe("120px")
     })
 
+    it("prevents the default of the mousedown that starts a drag", () => {
+      const { handle } = renderResizableDataFrame()
+
+      // fireEvent returns false when a handler called preventDefault().
+      expect(fireEvent.mouseDown(handle)).toBe(false)
+      expect(fireEvent.mouseDown(screen.getByTestId("stDataFrame"))).toBe(true)
+    })
+
     it("adds the border width when dragged to the maximum height", async () => {
       const user = userEvent.setup()
       const { resizable, handle } = renderResizableDataFrame()
