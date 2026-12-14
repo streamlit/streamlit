@@ -163,6 +163,33 @@ describe("Card", () => {
       expect(screen.getByTestId("extras-size")).toHaveTextContent("xsmall")
       expect(screen.getByTestId("body-size")).toHaveTextContent("unset")
     })
+
+    it("clears an inherited compact default in the body", () => {
+      const SizeProbe = ({ name }: { name: string }): ReactElement => (
+        <span data-testid={name}>
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
+      // Nested card under another card's header_extras (or any compact parent).
+      render(
+        <DefaultButtonSizeContext.Provider value="xsmall">
+          <Card
+            {...getProps(
+              {},
+              {
+                headerExtras: <SizeProbe name="nested-extras-size" />,
+                body: <SizeProbe name="nested-body-size" />,
+              }
+            )}
+          />
+        </DefaultButtonSizeContext.Provider>
+      )
+
+      expect(screen.getByTestId("nested-extras-size")).toHaveTextContent(
+        "xsmall"
+      )
+      expect(screen.getByTestId("nested-body-size")).toHaveTextContent("unset")
+    })
   })
 
   describe("surface", () => {

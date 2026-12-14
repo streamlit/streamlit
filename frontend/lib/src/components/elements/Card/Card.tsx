@@ -145,19 +145,23 @@ const Card = ({
   const isToolbarBeside = !hasFixedHeight
 
   const bodyContent = (
-    <ToolbarBesideContext.Provider value={isToolbarBeside}>
-      <FlexContextProvider
-        direction={Direction.VERTICAL}
-        hasFixedHeight={hasFixedHeight}
-        hasStretchHeight={hasStretchHeight}
-        parentWidth={parentWidth}
-        hasContentWidth={hasContentWidth}
-        hasFixedWidth={hasFixedWidth}
-        parentContext={parentContext}
-      >
-        {body}
-      </FlexContextProvider>
-    </ToolbarBesideContext.Provider>
+    // Clear any inherited compact default (for example a card nested in
+    // another card's header_extras) so body widgets keep their normal size.
+    <DefaultButtonSizeContext.Provider value={undefined}>
+      <ToolbarBesideContext.Provider value={isToolbarBeside}>
+        <FlexContextProvider
+          direction={Direction.VERTICAL}
+          hasFixedHeight={hasFixedHeight}
+          hasStretchHeight={hasStretchHeight}
+          parentWidth={parentWidth}
+          hasContentWidth={hasContentWidth}
+          hasFixedWidth={hasFixedWidth}
+          parentContext={parentContext}
+        >
+          {body}
+        </FlexContextProvider>
+      </ToolbarBesideContext.Provider>
+    </DefaultButtonSizeContext.Provider>
   )
 
   const headerContent = (
