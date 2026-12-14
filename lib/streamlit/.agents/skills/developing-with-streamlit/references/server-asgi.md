@@ -33,7 +33,7 @@ Use `st.App` for:
 
 Do not use it just to set ports, headless mode, theme options, or regular Streamlit config. Use `.streamlit/config.toml` or `streamlit run` flags for those.
 
-To let an MCP client such as Claude or Cursor use the app, don't build an MCP route with `st.App`. Set `server.enableAgentApi = true` and add `<app URL>/_stcore/agent/mcp` as a remote MCP server. The API is experimental, and callers get the same access a browser has.
+To let an MCP client such as Claude or Cursor use the app, don't build an MCP route with `st.App`. Enable `server.enableAgentApi` on the deployment the MCP client will reach (the API is then served wherever that app runs), and add `<app URL>/_stcore/agent/mcp` as a remote MCP server. The API is experimental, and callers get no more access than the app gives a browser.
 
 ## Basic ASGI wrapper
 
