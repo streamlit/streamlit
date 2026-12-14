@@ -169,11 +169,12 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
 /**
  * Right-aligned `header_extras` slot. It keeps its content width (`margin-left:
  * auto`), so when the title and slot don't fit on one row, the whole slot wraps
- * under the title instead of squeezing its controls into a column.
+ * to its own row below the title and stays right-aligned, instead of squeezing
+ * its controls into a column beside a short label.
  *
  * Horizontal scrolling lives on the inner `wrap=False` flex container (see
- * FlexBoxContainer), not here: a second overflow port would nest scrollers and
- * double the focus-ring padding. This wrapper only positions and clamps the
+ * FlexBoxContainer). A second scroll container here would nest scrollers and
+ * double the focus-ring padding, so this wrapper only positions and clamps the
  * slot.
  */
 export const StyledCardHeaderExtras = styled.div({

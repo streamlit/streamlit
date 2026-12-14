@@ -111,7 +111,7 @@ def test_header_variants_in_main_and_sidebar(app: Page):
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
 
 
-def test_header_extras_buttons_default_to_xsmall(app: Page):
+def test_header_extras_sizes_and_keyboard_order(app: Page):
     card = _card(app, "extras_sizes")
     extras = card.get_by_test_id("stCardHeaderExtras")
     expect(extras).to_be_visible()
@@ -126,12 +126,8 @@ def test_header_extras_buttons_default_to_xsmall(app: Page):
         "min-height", "40px"
     )
 
-
-def test_header_extras_keyboard_order(app: Page):
-    card = _card(app, "extras_sizes")
-    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
-
     # Help icon, then the header extras, then the body.
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
     for name in ("Refresh", "Large", "Body size button"):
         app.keyboard.press("Tab")
         expect(card.get_by_role("button", name=name)).to_be_focused()

@@ -188,9 +188,10 @@ pending body content counts as content, so the body keeps its space while data l
        [caption]
 ```
 
-The header is two columns: the title cluster on the left, and `header_extras` on the right,
-top-aligned with the label. It must work in a card about `12.5rem` wide (200 pixels at
-the default font size), the default minimum column width of `st.grid`.
+The title cluster sits on the left and `header_extras` on the right, top-aligned with the
+label. When they don't fit side by side, `header_extras` wraps to its own row (see below).
+It must work in a card about `12.5rem` wide (200 pixels at the default font size), the
+default minimum column width of `st.grid`.
 
 - **Label:** one line, ending in an ellipsis. The icon and help icon stay visible. The
   label is the card's accessible name. It is 20px with font-weight 700 (the `extrabold`
@@ -203,9 +204,10 @@ the default font size), the default minimum column width of `st.grid`.
   stays on the right, top-aligned with the label. Card filters go in an `st.popover`.
   Widgets use `label_visibility="collapsed"`. Other elements are allowed, but taller or
   full-width elements can push the header out of alignment.
-  If the slot and the title don't fit on one row, the whole slot wraps under the title
-  cluster as a horizontal row (still side by side, not a vertical stack in a squeezed
-  right column). An empty `card.header_extras` takes no width and adds no row.
+  If the slot and the title don't fit on one row, the whole slot wraps to its own row
+  below the title, still right-aligned, as a horizontal row (controls stay side by side,
+  not a vertical stack in a squeezed right column). An empty `card.header_extras` takes
+  no width and adds no row.
 - **Height:** the header height follows its content, as in the Figma design, so a
   label-only header is as tall as its label. Button-like widgets in `header_extras`
   (`st.button`, `st.download_button`, `st.link_button`, `st.form_submit_button`,
@@ -222,8 +224,8 @@ When the row is too narrow:
 
 1. The label truncates, down to a minimum width (about `8rem`; the final value comes
    from design).
-2. If the title and `header_extras` no longer fit on one row, the whole slot wraps under
-   the title cluster as a horizontal row. Controls stay side by side.
+2. If the title and `header_extras` no longer fit on one row, the whole slot wraps to its
+   own row below the title, still right-aligned. Controls stay side by side.
 3. If a single control is still wider than the card, the slot scrolls horizontally
    inside itself, the same way a segmented control with `wrap=False` scrolls inside its
    own row. The label does not shrink below its minimum.
@@ -757,6 +759,6 @@ block, so nothing needs reserving now.
 | Works on SiS, Cloud, etc? | ✅ Uses existing container and skeleton patterns |
 | No breaking API changes | ✅ New command |
 | No new dependencies | ✅ |
-| Metrics collected | ✅ Command usage and which slots are used |
+| Metrics collected | ✅ Command usage |
 | Any security/legal impact? | ✅ Same Markdown handling as existing labels |
 | Any docs changes needed? | ✅ Layout API reference, dashboard examples, and bundled agent guidance |
