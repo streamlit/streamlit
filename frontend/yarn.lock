@@ -8467,21 +8467,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"get-tsconfig@npm:4.14.6":
+"get-tsconfig@npm:4.14.6, get-tsconfig@npm:^4.14.3":
   version: 4.14.6
   resolution: "get-tsconfig@npm:4.14.6"
   dependencies:
     resolve-pkg-maps: "npm:^1.0.0"
   checksum: 10c0/c30bc12725942d0de55c06f5f73560fb66d8abcf6fc1ff47a16e1e4e0fee1cb77b1b1c761e5a89cff68361f77cead0647d552cdd91250c5be5c49569909e3941
-  languageName: node
-  linkType: hard
-
-"get-tsconfig@npm:^4.14.3":
-  version: 4.14.4
-  resolution: "get-tsconfig@npm:4.14.4"
-  dependencies:
-    resolve-pkg-maps: "npm:^1.0.0"
-  checksum: 10c0/02605fc9bc1af8d4afeb314be84f3d7ddf2bb47ac77198d0e11f010854fc9e8802ae5b208eb959a244128010d8d98479b549cf35c03f13b69c06bdf68e6f7f95
   languageName: node
   linkType: hard
 
