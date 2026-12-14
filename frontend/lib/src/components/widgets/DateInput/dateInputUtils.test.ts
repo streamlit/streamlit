@@ -784,9 +784,9 @@ describe("quick-select availability snapping", () => {
     ).toBeNull()
   })
 
-  it("findAvailable helpers stop at the calendar's supported limits", () => {
+  it("findAvailableOnOrAfter/OnOrBefore return null at the calendar's year limits", () => {
     // CalendarDate clamps at its limits, so stepping past them returns the same
-    // date; the walk must stop rather than loop forever.
+    // date. findAvailable stops there instead of looping forever.
     const latest = new CalendarDate(9999, 12, 31)
     expect(
       findAvailableOnOrAfter(latest, minDate, undefined, () => true)

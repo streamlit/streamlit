@@ -137,7 +137,7 @@ describe("fillDataFramePrintSlot", () => {
     expect(slot.querySelector("th")?.textContent).toBe("")
   })
 
-  it("prefixes column titles with their group, like the grid's group row", () => {
+  it("prefixes column titles with their group and omits an empty group or title", () => {
     fillDataFramePrintSlot(
       slot,
       [

@@ -55,6 +55,11 @@ const createFile = (
   return file
 }
 
+// Firefox reports dropped directory entries as "application/x-moz-file",
+// which react-dropzone accepts regardless of the `accept` setting.
+const createMozFile = (path: string): File =>
+  createFile(path, path, "application/x-moz-file")
+
 /**
  * Dispatch a drag-and-drop of `files` onto a dropzone container. `userEvent.upload`
  * only targets `<input>` elements, so it cannot simulate drops on arbitrary dropzone
@@ -503,11 +508,6 @@ describe("FileUploader widget tests", () => {
     // Only valid .txt files should be uploaded - verify widget state was updated
     expect(props.widgetMgr.setFileUploaderStateValue).toHaveBeenCalled()
   })
-
-  // Firefox reports dropped directory entries as "application/x-moz-file",
-  // which react-dropzone accepts regardless of the `accept` setting.
-  const createMozFile = (path: string): File =>
-    createFile(path, path, "application/x-moz-file")
 
   it("rejects directory files that the dropzone accepted but have a disallowed type", async () => {
     const props = getProps({

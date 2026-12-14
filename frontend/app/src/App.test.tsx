@@ -4907,7 +4907,7 @@ describe("App", () => {
     })
 
     it("reports the bottom of the lowest tagged element as the content height", () => {
-      // Make `isInChildFrame` return true for the mount.
+      // Simulate running inside an iframe so App installs window.iFrameResizer on mount.
       // @ts-expect-error - parent is typed as Window, not a partial
       window.parent = { postMessage: vi.fn() }
       renderApp(getProps())
@@ -9640,7 +9640,7 @@ describe("Skills install nudge", () => {
     expect(dismissSpy).toHaveBeenCalledTimes(1)
   })
 
-  it("sends Don't show again to the server and logs when it rejects the dismissal", async () => {
+  it("persists 'Don't show again' through the server and logs a warning when the server rejects it", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const logWarnSpy = vi.spyOn(LOG, "warn").mockImplementation(() => {})
     renderApp(getProps())

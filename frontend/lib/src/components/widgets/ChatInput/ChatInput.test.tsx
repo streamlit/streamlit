@@ -1184,8 +1184,8 @@ describe("ChatInput widget", () => {
   })
 
   describe("stacked layout", () => {
-    // jsdom has no layout or text metrics, so fake both: every character is
-    // CHAR_WIDTH_PX wide and the textarea is `textareaWidth` pixels wide.
+    // jsdom has no layout or text metrics. Every element reports clientWidth
+    // as textareaWidth, and each character measures CHAR_WIDTH_PX.
     const CHAR_WIDTH_PX = 10
     let textareaWidth: number
     const resizeTextarea = new Map<Element, () => void>()
@@ -2020,7 +2020,7 @@ describe("ChatInput widget", () => {
     expect(waveform).not.toBeVisible()
   })
 
-  it("shows a value set by the backend during a recording once it ends", async () => {
+  it("shows a value set by the backend during a recording once the recording is cancelled", async () => {
     const user = userEvent.setup()
     useWaveformControllerMock.mockImplementation(
       useStatefulWaveformControllerMock
