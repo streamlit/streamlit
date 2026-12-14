@@ -144,9 +144,9 @@ test = [
   # Install the same optional dependency sets users get from these extras, so tests
   # exercise the real extra dependency graphs instead of a hand-maintained copy:
   #   - auth -> Authlib, httpx
-  #   - charts -> matplotlib, graphviz, plotly, orjson
+  #   - charts -> matplotlib, graphviz, plotly
   #   - pdf -> streamlit-pdf
-  #   - performance -> httptools, orjson, uvloop
+  #   - performance -> httptools, uvloop
   "streamlit[auth,charts,pdf,performance]",
   # Test-only packages not provided by any extra:
   "seaborn",
