@@ -101,9 +101,9 @@ Do not cache live async clients or connections bound to the event loop that crea
 
 ### Bound cache growth
 
-**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. Use `ttl` to expire stale results.
-Use `max_entries` when the workload gives a practical entry-count bound. For `st.cache_resource`, this is the available count-based limit.
-For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determine a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. Combine limits when they address different risks. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
+**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. One limit (`ttl`, `max_entries`, or `max_size`) is usually enough — don't add `max_entries` to a cached function that already has `ttl` by default. Limits can still be combined in specific situations to address different risks (for example, `ttl` for freshness plus `max_entries` for high-cardinality arguments growing within a long `ttl`).
+Use `ttl` to expire stale results, and `max_entries` when the workload gives a practical entry-count bound (the count-based limit on `st.cache_resource`, which has no `max_size`).
+For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determine a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
 
 ```python
 # BAD: No growth bound
@@ -112,8 +112,8 @@ def get_user_data(user_id):
     return fetch_user(user_id)
 
 
-# GOOD: Bound by age and the app's 1,000-entry cache budget
-@st.cache_data(ttl="1h", max_entries=1000)
+# GOOD: One limit is usually enough (e.g., ttl alone, or max_entries alone)
+@st.cache_data(ttl="1h")
 def get_user_data(user_id):
     return fetch_user(user_id)
 
