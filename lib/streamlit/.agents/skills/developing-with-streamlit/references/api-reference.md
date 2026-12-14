@@ -113,7 +113,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.segmented_control` | Display a segmented control widget. Use it for compact mutually exclusive choices, especially mode or view switching. |
 | `st.select_slider` | Display a slider widget to select items from a list. Use it when options are ordered but not necessarily numeric. |
 | `st.selectbox` | Display a select widget. Use it for selecting one item from a medium or large set. |
-| `st.set_option` | Set a configuration option. Use sparingly because not all options are safe or meaningful to change after startup. |
+| `st.set_option` | Set a configuration option. Only a few `client.*` options (such as `client.toolbarMode` and `client.showErrorDetails`) can be set from a script; any other option raises `StreamlitAPIException`. |
 | `st.set_page_config` | Configure the default settings of the page. Prefer calling it near the top of the script; repeated calls are additive and override only the parameters you specify. |
 | `st.skeleton` | Display a skeleton loading placeholder. Use it standalone (like `st.empty`) to reserve space and replace it with content later, or as a context manager whose content fills the skeleton's slot. |
 | `st.slider` | Display a slider widget. Use it for numeric ranges, dates, times, or other ordered values. |
