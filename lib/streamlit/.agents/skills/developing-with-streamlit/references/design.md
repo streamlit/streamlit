@@ -201,7 +201,7 @@ with st.expander("Settings", icon=":material/settings:"):
     st.write("Configure your preferences")
 ```
 
-Other elements like `st.button` and `st.tabs` also support icons—worth considering when it adds clarity.
+Other elements like `st.button`, `st.tabs`, and input fields (`st.text_input`, `st.number_input`, `st.selectbox`) also support icons—worth considering when it adds clarity.
 
 ## References
 
