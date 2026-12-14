@@ -27,7 +27,7 @@ on:
         description: "Model to use for the triage and fix"
         required: false
         type: string
-        default: "claude-opus-5-5-high"
+        default: "gemini-4-neon-high"
       dry_run:
         description: "Run without rerunning the nightly or creating a PR"
         type: boolean
@@ -35,7 +35,7 @@ on:
         default: false
 
 env:
-  MODEL: ${{ inputs.model || 'claude-opus-5-5-high' }}
+  MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
   # Reruns stop once a nightly run has this many attempts, counting the original.
   MAX_RUN_ATTEMPTS: 3
 
