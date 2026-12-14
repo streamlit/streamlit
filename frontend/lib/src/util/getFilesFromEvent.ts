@@ -33,9 +33,9 @@ interface CapturedItem {
  * that walk (for example `.ini` on Windows and `.url` everywhere). The Entry
  * API walk returns them but throws for some folders dragged from Windows
  * Explorer (https://github.com/react-dropzone/file-selector/issues/130).
- * So drops that contain a directory are walked with the Entry API first, and
- * with the File System Access API only if that throws. Every other event goes
- * straight to file-selector.
+ * So this walks drops that contain a directory with the Entry API first, and
+ * falls back to the File System Access API only if that throws. Every other
+ * event goes straight to file-selector.
  */
 export function getFilesFromEvent(
   event: DropEvent | FileSystemFileHandle[]
@@ -58,11 +58,18 @@ export function getFilesFromEvent(
     handle: getFileSystemHandle(item),
   }))
 
-  return walkCapturedDrop(captured, false).catch(() =>
-    walkCapturedDrop(captured, true)
+  return walkCapturedDrop(captured, { useFsAccessApi: false }).catch(
+    (error: unknown) => {
+      // Without a handle, the fallback would repeat the same Entry API walk.
+      if (!captured.some(({ handle }) => handle !== undefined)) {
+        throw error
+      }
+      return walkCapturedDrop(captured, { useFsAccessApi: true })
+    }
   )
 }
 
+/** Returns the file items of a drop event, or an empty list for any other event. */
 function getDroppedFileItems(
   event: DropEvent | FileSystemFileHandle[]
 ): DataTransferItem[] {
@@ -80,9 +87,9 @@ function getDroppedFileItems(
 }
 
 /**
- * Starts resolving the item's File System Access handle. Skipped outside
- * secure contexts, as file-selector does, because the call has crashed Chrome
- * there.
+ * Starts resolving the item's File System Access handle. Skips the call
+ * outside secure contexts, as file-selector does, because it has crashed
+ * Chrome there.
  */
 function getFileSystemHandle(
   item: DataTransferItem
@@ -93,27 +100,41 @@ function getFileSystemHandle(
   if (!globalThis.isSecureContext || !getAsFileSystemHandle) {
     return undefined
   }
-  return getAsFileSystemHandle.call(item)
+  const handle = getAsFileSystemHandle.call(item)
+  // Only the fallback awaits the handle, so a rejection would otherwise be
+  // reported as unhandled after a successful Entry API walk.
+  void handle.catch(() => null)
+  return handle
 }
 
 /**
- * Runs file-selector over a stand-in for the original drop event, built from
- * the captured values. Without a File System Access handle, file-selector
- * walks directories with the Entry API.
+ * Walks the captured drop with file-selector. With `useFsAccessApi` false,
+ * the stand-in drop event hides the handles, so file-selector uses the Entry
+ * API; with it true, file-selector uses the File System Access API.
  */
 function walkCapturedDrop(
   captured: CapturedItem[],
-  useFsAccessApi: boolean
+  { useFsAccessApi }: { useFsAccessApi: boolean }
 ): Promise<(File | DataTransferItem)[]> {
   return fromEvent({
     type: "drop",
     dataTransfer: {
-      items: captured.map(({ entry, file, handle }) => ({
-        kind: "file",
-        webkitGetAsEntry: () => entry,
-        getAsFile: () => file,
-        getAsFileSystemHandle: () => (useFsAccessApi ? handle : undefined),
-      })),
+      items: captured.map(({ entry, file, handle }) => {
+        // file-selector defines non-configurable properties on each File it
+        // returns, so each walk needs its own copy of a dropped file.
+        const walkFile =
+          file &&
+          new File([file], file.name, {
+            type: file.type,
+            lastModified: file.lastModified,
+          })
+        return {
+          kind: "file",
+          webkitGetAsEntry: () => entry,
+          getAsFile: () => walkFile,
+          getAsFileSystemHandle: () => (useFsAccessApi ? handle : undefined),
+        }
+      }),
     },
   })
 }

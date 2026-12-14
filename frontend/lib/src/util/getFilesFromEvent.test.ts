@@ -37,6 +37,11 @@ const dropAndRead = (
   return files
 }
 
+const URI_MALFORMED = new DOMException(
+  "A URI supplied to the API was malformed.",
+  "EncodingError"
+)
+
 const namesOf = (files: (File | DataTransferItem)[]): string[] =>
   files.map(file => (file as File).name).toSorted()
 
@@ -50,28 +55,43 @@ describe("getFilesFromEvent", () => {
   })
 
   it("keeps files that the File System Access walk omits from a dropped folder", async () => {
-    const files = await dropAndRead([makeFile("readme.txt"), CONFIG_FOLDER])
+    const files = await dropAndRead([CONFIG_FOLDER])
 
-    expect(namesOf(files)).toEqual([
-      "deep.ini",
-      "notes.txt",
-      "readme.txt",
-      "settings.ini",
-    ])
+    expect(namesOf(files)).toEqual(["deep.ini", "notes.txt", "settings.ini"])
   })
 
   it("falls back to the File System Access walk when the Entry API walk fails", async () => {
     const files = await dropAndRead([CONFIG_FOLDER], {
-      entryApiError: new DOMException(
-        "A URI supplied to the API was malformed.",
-        "EncodingError"
-      ),
+      entryApiError: URI_MALFORMED,
     })
 
     // The fallback can only see what Chromium's File System Access walk
     // returns, so the blocklisted .ini files are absent.
     expect(namesOf(files)).toEqual(["notes.txt"])
   })
+
+  it.each([
+    {
+      walk: "Entry API walk",
+      entryApiError: undefined,
+      expected: ["deep.ini", "notes.txt", "readme.txt", "settings.ini"],
+    },
+    {
+      walk: "File System Access fallback",
+      entryApiError: URI_MALFORMED,
+      expected: ["notes.txt", "readme.txt"],
+    },
+  ])(
+    "reads loose files dropped alongside a folder with the $walk",
+    async ({ entryApiError, expected }) => {
+      const files = await dropAndRead(
+        [makeFile("readme.txt"), CONFIG_FOLDER],
+        { entryApiError }
+      )
+
+      expect(namesOf(files)).toEqual(expected)
+    }
+  )
 
   it("rejects when the Entry API walk fails and there is no handle to fall back to", async () => {
     vi.stubGlobal("isSecureContext", false)
@@ -81,7 +101,7 @@ describe("getFilesFromEvent", () => {
     ).rejects.toThrow("walk failed")
   })
 
-  it("applies file-selector's handling to files read with the Entry API", async () => {
+  it("skips .DS_Store and guesses a MIME type for typeless files", async () => {
     const files = await dropAndRead([
       {
         name: "docs",
@@ -93,7 +113,7 @@ describe("getFilesFromEvent", () => {
     expect(files[0]).toMatchObject({ name: "guide.md", type: "text/markdown" })
   })
 
-  it("reads a drop without folders like file-selector", async () => {
+  it("passes a drop without folders straight to file-selector", async () => {
     const files = await dropAndRead([makeFile("settings.ini", "")])
 
     expect(namesOf(files)).toEqual(["settings.ini"])

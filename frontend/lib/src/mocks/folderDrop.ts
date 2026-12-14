@@ -33,8 +33,9 @@ interface MockDrop {
 }
 
 /**
- * Chromium's File System Access walk silently omits blocklisted names, such as
- * `.ini` on Windows. The Entry API walk returns them.
+ * Stands in for Chromium's blocklist by omitting `.ini` files from the File
+ * System Access walk, as Chromium does on Windows. The Entry API walk returns
+ * them.
  */
 const isBlockedByChromium = (name: string): boolean => name.endsWith(".ini")
 
