@@ -230,7 +230,7 @@ st.dataframe(
 )
 
 # GOOD: Styler for colors only + column_config for formatting
-styled = df.style.highlight_max(subset=["revenue"], color="lightgreen")
+styled = df.style.highlight_max(subset=["revenue"])
 st.dataframe(
     styled,
     column_config={
