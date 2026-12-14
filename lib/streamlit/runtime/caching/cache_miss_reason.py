@@ -29,8 +29,11 @@ A record lasts until its entry is ``RECORD_LIFETIME_TTLS`` (16) freshness
 ttls past expiry, the last staleness bucket's bound, so a later miss is new.
 Records of caches without a ttl don't expire. Lookups drop expired records
 from the oldest end, as ``TTLCache.expire`` does, stopping at the first live
-one. Functions with different ttls share the records, so an expired record
-can wait behind a live one until that expires or the cap drops it.
+one or after ``MAX_DROPS_PER_LOOKUP`` (500), and leave the rest to later
+lookups. Functions with different ttls share the records, so an expired
+record can wait behind a live one until that expires or the cap drops it.
+Classification checks the lifetime itself, so an expired record that hasn't
+been dropped yet still gives a new miss.
 
 All function caches in the process share ``REMOVAL_RECORD_CAP`` records
 (4096), so the telemetry's memory doesn't grow with the number of cached
@@ -57,6 +60,8 @@ from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
 REMOVAL_RECORD_CAP: int = 4096
 # Freshness ttls past expiry after which a record no longer classifies a miss.
 RECORD_LIFETIME_TTLS: Final[float] = EXPIRED_STALENESS_BUCKETS[-1]
+# Bounds the time a miss spends dropping expired records under the cache lock.
+MAX_DROPS_PER_LOOKUP: int = 500
 
 CacheMissReason: TypeAlias = Literal["expired", "evicted", "new"]
 _RemovalReason: TypeAlias = Literal["expired", "evicted"]
@@ -117,7 +122,9 @@ class RemovalRecords:
         """Return the record, after dropping expired records from the oldest end."""
         with self._lock:
             records = self._records
-            while records:
+            for _ in range(MAX_DROPS_PER_LOOKUP):
+                if not records:
+                    break
                 oldest_key = next(iter(records))
                 if not (records[oldest_key].drop_after < now):
                     break

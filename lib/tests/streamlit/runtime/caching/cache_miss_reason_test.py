@@ -176,6 +176,22 @@ def test_lookups_drop_expired_records_from_the_oldest_end() -> None:
     assert not records._records
 
 
+def test_lookups_drop_a_bounded_number_of_expired_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lookup leaves expired records past the bound, which still give new misses."""
+    monkeypatch.setattr(cache_miss_reason, "MAX_DROPS_PER_LOOKUP", 2)
+    records = RemovalRecords()
+    log = _log(storage_ttl=1.0, records=records)
+    for key in ("a", "b", "c"):
+        log.record(key, "expired", 0.0)
+
+    assert _classify(log, "c", now=20.0, fresh_ttl=1.0).reason == "new"
+    assert list(records._records) == [(log._id, "c")]
+    _classify(log, "c", now=20.0, fresh_ttl=1.0)
+    assert not records._records
+
+
 def test_function_caches_share_one_cap() -> None:
     """One function's removals push out another's oldest record."""
     records = RemovalRecords(max_records=2)
