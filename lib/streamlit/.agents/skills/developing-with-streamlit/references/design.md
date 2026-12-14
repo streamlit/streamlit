@@ -201,7 +201,7 @@ with st.expander("Settings", icon=":material/settings:"):
     st.write("Configure your preferences")
 ```
 
-Other elements like `st.button`, `st.tabs`, and input fields (`st.text_input`, `st.number_input`, `st.selectbox`) also support icons—worth considering when it adds clarity.
+`st.button`, `st.text_input`, `st.number_input`, and `st.selectbox` accept `icon=`; prefer it over an emoji in the label. In `st.tabs`, put a Material icon in the tab label when it adds clarity.
 
 ## References
 
