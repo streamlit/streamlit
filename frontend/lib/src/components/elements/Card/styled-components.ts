@@ -151,6 +151,7 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   lineHeight: theme.lineHeights.headings,
   minWidth: 0,
   display: "-webkit-box",
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
   WebkitBoxOrient: "vertical",
   WebkitLineClamp: 2,
   overflow: "hidden",

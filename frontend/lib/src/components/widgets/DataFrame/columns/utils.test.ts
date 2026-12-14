@@ -691,7 +691,7 @@ describe("toJsonString", () => {
     [{ arr: [1, 2, { x: "y" }] }, '{"arr":[1,2,{"x":"y"}]}'],
     // BigInt handling
     [BigInt(123), "123"],
-    [{ big: BigInt(9007199254740991) }, '{"big":9007199254740991}'],
+    [{ bigint: BigInt(9007199254740991) }, '{"bigint":9007199254740991}'],
     // Already stringified JSON
     ['{"test":123}', '{"test":123}'],
     // Circular reference (should use toSafeString fallback)
