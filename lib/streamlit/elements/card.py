@@ -48,15 +48,18 @@ _LOGGER: Final = logger.get_logger(__name__)
 
 
 def _header_extras_proto() -> BlockProto:
-    """Build the horizontal header slot that packs its content to the right.
+    """Build the horizontal header slot for controls beside the title.
 
     Every card child is a plain flex container, so the frontend lays out slot
     and body content like any other container. A child with no content isn't
     rendered.
 
-    The slot itself does not wrap: controls stay on one row and scroll inside
-    the card when they overflow. The outer card header wraps the whole slot
-    under the title when the title and slot no longer fit side by side.
+    The slot itself does not wrap: controls stay on one row and scroll when
+    they overflow. Justify is start, not end: end-justified overflow spills
+    off the start edge where it cannot be scrolled into view. The outer
+    header wrapper right-aligns the slot with margin-left: auto, and wraps
+    the whole slot under the title when the title and slot no longer fit
+    side by side.
     """
     block_proto = BlockProto()
     block_proto.allow_empty = False
@@ -65,7 +68,7 @@ def _header_extras_proto() -> BlockProto:
     flex.gap_config.CopyFrom(get_gap_config("xsmall"))
     flex.direction = BlockProto.FlexContainer.Direction.HORIZONTAL
     flex.wrap = False
-    flex.justify = get_justify("right")
+    flex.justify = get_justify("left")
     flex.align = get_align("center")
     block_proto.width_config.CopyFrom(get_width_config("content"))
     block_proto.height_config.CopyFrom(get_height_config("content"))

@@ -167,27 +167,22 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
 }))
 
 /**
- * Right-aligned `header_extras` slot. It keeps its content width, so when the
- * title and slot don't fit on one row, the whole slot wraps under the title
- * instead of squeezing its controls into a column. A single control wider than
- * the card scrolls horizontally.
+ * Right-aligned `header_extras` slot. It keeps its content width (`margin-left:
+ * auto`), so when the title and slot don't fit on one row, the whole slot wraps
+ * under the title instead of squeezing its controls into a column.
+ *
+ * Horizontal scrolling lives on the inner `wrap=False` flex container (see
+ * FlexBoxContainer), not here: a second overflow port would nest scrollers and
+ * double the focus-ring padding. This wrapper only positions and clamps the
+ * slot.
  */
-export const StyledCardHeaderExtras = styled.div(({ theme }) => ({
+export const StyledCardHeaderExtras = styled.div({
   display: "flex",
   flex: "0 0 auto",
   marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
-  overflowX: "auto",
-  overflowY: "hidden",
-  // overflowY:hidden clips the focus ring; padding makes room and the negative
-  // margin keeps the outer layout the same (see StyledToggleButtonGroup).
-  paddingBlock: theme.sizes.focusRingWidth,
-  marginBlock: `-${theme.sizes.focusRingWidth}`,
-  "@media print": {
-    overflowX: "visible",
-  },
-}))
+})
 
 /**
  * Body of a card with an integer height. The header stays pinned while this

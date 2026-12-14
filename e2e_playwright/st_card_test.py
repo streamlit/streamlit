@@ -193,13 +193,15 @@ def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
     )
 
     # Wide controls stay on one row (scrolling inside the slot if needed),
-    # not stacked into multiple rows under the title.
+    # not stacked into multiple rows under the title. Start-side controls must
+    # stay reachable: end-justified overflow would clip them with no scroll.
     first = _box(extras.get_by_role("button", name="Export report"))
     second = _box(extras.get_by_role("button", name="Open filters"))
     third = _box(extras.get_by_role("button", name="More options"))
     assert abs(first["y"] - second["y"]) < 2
     assert abs(second["y"] - third["y"]) < 2
     assert second["x"] > first["x"]
+    assert first["x"] >= card_box["x"] - 1
 
     # The slot wraps under the title instead of sitting beside a squeezed label.
     label = _box(card.get_by_test_id("stCardLabel"))
