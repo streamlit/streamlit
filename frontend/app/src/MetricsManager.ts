@@ -47,9 +47,9 @@ export const LEGACY_METRICS_CONFIG_CACHE_KEY = "stMetricsConfig"
 export const METRICS_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * Maximum length of the page URL, referrer and query string in metrics
- * events. Browsers allow URLs of megabytes, which would push events toward
- * the telemetry pipeline's size limit.
+ * Maximum length, in characters, of the page URL, referrer and query string
+ * in metrics events. Browsers allow megabyte-long URLs, which can push an
+ * event over the telemetry pipeline's size limit.
  */
 export const MAX_CONTEXT_URL_LENGTH = 2000
 
@@ -539,10 +539,13 @@ export class MetricsManager {
 }
 
 /**
- * Bound a page URL to `MAX_CONTEXT_URL_LENGTH`. URLs within the limit are
- * returned unchanged. An oversized same-origin URL first drops its query
- * string, which events already carry in `contextPageSearch`; the result is
- * then truncated if it's still too long.
+ * Cap a metrics page URL or referrer at `MAX_CONTEXT_URL_LENGTH`. Values
+ * within the limit are returned unchanged.
+ *
+ * - Same-origin: drop the query string, then truncate if still too long.
+ *   The current page's query stays in `contextPageSearch`; a referrer's
+ *   query is discarded.
+ * - Cross-origin or unparseable: truncate only.
  */
 function boundContextUrl(url: string): string {
   if (url.length <= MAX_CONTEXT_URL_LENGTH) {
