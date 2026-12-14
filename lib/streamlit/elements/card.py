@@ -53,6 +53,10 @@ def _header_extras_proto() -> BlockProto:
     Every card child is a plain flex container, so the frontend lays out slot
     and body content like any other container. A child with no content isn't
     rendered.
+
+    The slot itself does not wrap: controls stay on one row and scroll inside
+    the card when they overflow. The outer card header wraps the whole slot
+    under the title when the title and slot no longer fit side by side.
     """
     block_proto = BlockProto()
     block_proto.allow_empty = False
@@ -60,7 +64,7 @@ def _header_extras_proto() -> BlockProto:
     flex.border = False
     flex.gap_config.CopyFrom(get_gap_config("xsmall"))
     flex.direction = BlockProto.FlexContainer.Direction.HORIZONTAL
-    flex.wrap = True
+    flex.wrap = False
     flex.justify = get_justify("right")
     flex.align = get_align("center")
     block_proto.width_config.CopyFrom(get_width_config("content"))

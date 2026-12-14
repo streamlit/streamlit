@@ -178,11 +178,15 @@ with extras_columns[1]:
             st.button("Apply", key="extras_funnel_apply")
         st.write(f"Channel: {channel}")
 
-# Narrow card: extras wrap under the title as a horizontal row, not a
-# vertical stack in a squeezed right column.
+# Narrow card: the whole extras slot wraps under the title; controls stay on
+# one row (and scroll if they still overflow) instead of stacking.
 with st.card("Narrow", width=240, key="extras_narrow") as card:
-    for name in ("First", "Second", "Third"):
-        card.header_extras.button(name, key=f"extras_narrow_{name.lower()}")
+    for name, key in (
+        ("Export report", "export"),
+        ("Open filters", "filters"),
+        ("More options", "more"),
+    ):
+        card.header_extras.button(name, key=f"extras_narrow_{key}")
     st.write("Body")
 
 # Size defaults: xsmall in the slot unless size is set; body stays large.

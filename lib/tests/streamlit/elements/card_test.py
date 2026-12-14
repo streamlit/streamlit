@@ -117,6 +117,8 @@ class CardTest(DeltaGeneratorTestCase):
         assert extras.flex_container.direction == (
             BlockProto.FlexContainer.Direction.HORIZONTAL
         )
+        # Controls stay on one row; overflow scrolls inside the slot.
+        assert extras.flex_container.wrap is False
         assert extras.width_config.use_content is True
         assert extras.allow_empty is False
         assert (
