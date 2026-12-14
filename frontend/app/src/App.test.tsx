@@ -3262,6 +3262,39 @@ describe("App", () => {
         // The host is still told, so embedding apps stay in sync.
         expect(getSetQueryParamMessages()).toEqual(["?page=a"])
       })
+
+      it("keeps query params when a sidebar link to the current page is clicked", async () => {
+        await renderSamePageLink("/?foo=bar", "page=a")
+        sendForwardMessage("navigation", {
+          appPages: [
+            {
+              pageScriptHash: "toppage_hash",
+              pageName: "streamlit app",
+              urlPathname: "streamlit_app",
+              isDefault: true,
+            },
+            {
+              pageScriptHash: "other_hash",
+              pageName: "other page",
+              urlPathname: "other_page",
+              isDefault: false,
+            },
+          ],
+          pageScriptHash: "toppage_hash",
+          sections: [],
+          position: Navigation.Position.SIDEBAR,
+        })
+        const user = userEvent.setup()
+
+        await user.click(
+          await screen.findByRole("link", { name: "streamlit app" })
+        )
+
+        // A sidebar click passes no query string, so the current params stay.
+        expect(getLastRerun().queryString).toBe("foo=bar")
+        expect(pushStateSpy).not.toHaveBeenCalled()
+        expect(getSetQueryParamMessages()).toEqual([])
+      })
     })
   })
 

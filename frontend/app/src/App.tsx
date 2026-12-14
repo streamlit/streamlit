@@ -365,7 +365,7 @@ export class App extends PureComponent<Props, State> {
    * History-navigation PageInfo should use replaceState, not pushState, so the
    * restored back/forward entry is not duplicated. Only relevant when the
    * backend changes the query string during a history rerun; an unchanged
-   * query string never reaches the history API (see handlePageInfoChanged).
+   * query string never reaches the history API (see applyQueryStringToUrl).
    *
    * Attribution is best-effort (PageInfo has no run id):
    * - {@link rerunEpoch}: increments on every rerun request the frontend sends.
@@ -1328,6 +1328,9 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Writes the query string to the address bar, local state, and the host.
+   *
+   * Skips the history API when the query string is unchanged, and uses
+   * replaceState instead of pushState during a history-navigation rerun.
    */
   applyQueryStringToUrl = (queryString: string): void => {
     const targetUrl =
@@ -1342,19 +1345,15 @@ export class App extends PureComponent<Props, State> {
       if (this.historyNavigationEpoch !== null) {
         // PageInfo can arrive in multiple messages during one history rerun.
         // replaceState keeps the address bar and host query params aligned
-        // without polluting the back stack.
+        // without polluting the back stack. A same-page `st.page_link` clicked
+        // while that rerun is still running also takes this path.
         window.history.replaceState({}, "", targetUrl)
       } else {
         window.history.pushState({}, "", targetUrl)
       }
     }
 
-    this.setState({ queryParams: queryString })
-
-    this.hostCommunicationMgr.sendMessageToHost({
-      type: "SET_QUERY_PARAM",
-      queryParams: queryString ? `?${queryString}` : "",
-    })
+    this.syncQueryParams(queryString)
   }
 
   onPageNotFound = (pageName?: string): void => {
@@ -2534,8 +2533,10 @@ export class App extends PureComponent<Props, State> {
       // The user specified exactly which page to run. We can simply use this
       // value in the BackMsg we send to the server.
       const isPageChange = pageScriptHash !== currentPageScriptHash
-      // A link to the current page (e.g. `st.page_link`) carries the query
-      // string to apply, so it navigates like a page change does.
+      // Only `st.page_link` passes a query string for the current page. It
+      // always passes a string ("" when `query_params` is omitted), which
+      // replaces unbound params like a page change does. Callers that omit the
+      // argument, such as the sidebar, keep the current params.
       const isSamePageNavigation =
         !isPageChange && queryStringOverride !== undefined
       if (
@@ -2549,10 +2550,10 @@ export class App extends PureComponent<Props, State> {
         )
         queryString = getQueryString(queryStringOverride, filteredParams)
         if (isPageChange) {
-          // The URL is pushed once the new page's name arrives.
+          // maybeUpdatePageUrl pushes the URL once the new page's name arrives.
           this.syncQueryParams(queryString)
         } else {
-          // The page name stays the same, so nothing else updates the URL.
+          // maybeUpdatePageUrl skips same-page runs, so update the URL here.
           this.applyQueryStringToUrl(queryString)
         }
       }
