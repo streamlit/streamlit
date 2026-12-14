@@ -1740,7 +1740,7 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
 
 
 def test_dataframe_state_missing_key_raises() -> None:
-    """Keys other than ``selection`` use the read-only base lookup."""
+    """Unknown keys raise ``KeyError`` for item access and ``AttributeError`` for attribute access."""
     state = DataframeState({"selection": {"rows": [], "columns": [], "cells": []}})
 
     with pytest.raises(KeyError):

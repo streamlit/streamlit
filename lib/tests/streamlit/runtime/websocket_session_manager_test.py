@@ -1314,7 +1314,7 @@ def _connect(
 
 
 @pytest.mark.parametrize("disconnected", [False, True], ids=["active", "stored"])
-def test_logout_after_the_unlocked_resume_check_blocks_the_reconnect(
+def test_logout_during_reconnect_starts_a_new_session(
     session_mgr: WebsocketSessionManager, disconnected: bool
 ) -> None:
     """A logout that lands just after connect_session's first logged-out check
@@ -1348,7 +1348,7 @@ def test_logout_after_the_unlocked_resume_check_blocks_the_reconnect(
 
     assert new_session_id != session_id
     assert session_mgr.get_session_info(session_id) is original_info
-    assert session_mgr.is_active_session(session_id) is not disconnected
+    assert session_mgr.is_active_session(session_id) == (not disconnected)
     assert session_mgr._reconnect_count == 0
     request_script_stop.assert_not_called()
     warning.assert_called_once_with(

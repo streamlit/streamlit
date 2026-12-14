@@ -859,7 +859,7 @@ class DateTimeInputBindQueryParamsTest(DeltaGeneratorTestCase):
         assert list(c.default) == []
 
     def test_bind_query_params_out_of_bounds_value_is_cleared(self) -> None:
-        """A stored datetime before min_value, and its query param, reset; the query param is removed."""
+        """A stored datetime before min_value resets to the default and its query param is removed."""
         st.session_state["dt"] = datetime(2020, 1, 1, 10, 0)
         with get_session_state().query_params() as qp:
             qp.set_initial_query_params("dt=2020-01-01T10:00")

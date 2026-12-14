@@ -3774,7 +3774,7 @@ def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
 @pytest.mark.parametrize(
     ("is_running_results", "close_error"),
     [
-        pytest.param([False, True], None, id="started_after_drain"),
+        pytest.param([False, True], None, id="started_before_close"),
         pytest.param(
             [False, False, True],
             RuntimeError("Cannot close a running event loop"),

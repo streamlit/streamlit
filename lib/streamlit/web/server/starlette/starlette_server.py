@@ -464,10 +464,9 @@ class UvicornServer:
                 cancelled or an exception occurs.
                 """
                 nonlocal startup_exception
-                if self._server is None or self._socket is None:
-                    raise RuntimeError(
-                        "Server or socket not initialized"
-                    )  # pragma: no cover - assigned before serve_with_signal runs
+                # Defensive: run() assigns both before scheduling serve_with_signal.
+                if self._server is None or self._socket is None:  # pragma: no cover
+                    raise RuntimeError("Server or socket not initialized")
 
                 try:
                     # Initialize config and lifespan (normally done in _serve)
