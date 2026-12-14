@@ -44,7 +44,7 @@ def query_params_page() -> None:
     # "number" value.
     st.button("Switch to History", on_click=st.switch_page, args=(history,))
 
-    # Links to the current page, which apply their query params in place.
+    # Links to this page. A click updates the URL query params without leaving the page.
     st.page_link(bound_page, label="Show A", query_params={"view": "a"})
     st.page_link(bound_page, label="Show B", query_params={"view": "b"})
     st.page_link(bound_page, label="Clear params")
