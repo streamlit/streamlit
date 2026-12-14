@@ -66,9 +66,11 @@ const FileDropzone = ({
     accept={getAccept(acceptedTypes)}
     maxSize={maxSizeBytes}
     disabled={disabled}
-    // react-dropzone v12+ uses the File System Access API by default,
-    // causing the bug described in https://github.com/streamlit/streamlit/issues/6176.
+    // Use the <input> file picker instead of showOpenFilePicker, which
+    // causes https://github.com/streamlit/streamlit/issues/6176.
     useFsAccessApi={false}
+    // Keep every file of a dropped directory, including Chromium-blocklisted
+    // names.
     getFilesFromEvent={getFilesFromEvent}
   >
     {({ getRootProps, getInputProps, isDragActive }) => {

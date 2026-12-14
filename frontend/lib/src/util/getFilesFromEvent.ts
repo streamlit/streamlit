@@ -119,22 +119,19 @@ function walkCapturedDrop(
   return fromEvent({
     type: "drop",
     dataTransfer: {
-      items: captured.map(({ entry, file, handle }) => {
+      items: captured.map(({ entry, file, handle }) => ({
+        kind: "file",
+        webkitGetAsEntry: () => entry,
         // file-selector defines non-configurable properties on each File it
         // returns, so each walk needs its own copy of a dropped file.
-        const walkFile =
+        getAsFile: () =>
           file &&
           new File([file], file.name, {
             type: file.type,
             lastModified: file.lastModified,
-          })
-        return {
-          kind: "file",
-          webkitGetAsEntry: () => entry,
-          getAsFile: () => walkFile,
-          getAsFileSystemHandle: () => (useFsAccessApi ? handle : undefined),
-        }
-      }),
+          }),
+        getAsFileSystemHandle: () => (useFsAccessApi ? handle : undefined),
+      })),
     },
   })
 }

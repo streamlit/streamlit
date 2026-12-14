@@ -93,12 +93,45 @@ describe("getFilesFromEvent", () => {
     }
   )
 
-  it("rejects when the Entry API walk fails and there is no handle to fall back to", async () => {
+  it("rejects with the Entry API error, without walking again, when there is no handle to fall back to", async () => {
     vi.stubGlobal("isSecureContext", false)
+    const entryApiError = new Error("walk failed")
+    const { dataTransfer, endDrop } = mockFolderDrop([CONFIG_FOLDER], {
+      entryApiError,
+    })
+    const folderEntry = dataTransfer.items[0].webkitGetAsEntry()
+    const createReader = vi.spyOn(
+      folderEntry as FileSystemDirectoryEntry,
+      "createReader"
+    )
 
-    await expect(
-      dropAndRead([CONFIG_FOLDER], { entryApiError: new Error("walk failed") })
-    ).rejects.toThrow("walk failed")
+    const files = getFilesFromEvent({
+      type: "drop",
+      dataTransfer,
+    } as DragEvent)
+    endDrop()
+
+    await expect(files).rejects.toBe(entryApiError)
+    expect(createReader).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not report an unread handle rejection when the Entry API walk succeeds", async () => {
+    const onUnhandledRejection = vi.fn()
+    process.on("unhandledRejection", onUnhandledRejection)
+    try {
+      const files = await dropAndRead([CONFIG_FOLDER], {
+        fsAccessApiError: new DOMException("Denied.", "NotAllowedError"),
+      })
+      // Node reports unhandled rejections after the current task.
+      await new Promise(resolve => {
+        setTimeout(resolve, 0)
+      })
+
+      expect(namesOf(files)).toEqual(["deep.ini", "notes.txt", "settings.ini"])
+      expect(onUnhandledRejection).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", onUnhandledRejection)
+    }
   })
 
   it("skips .DS_Store and guesses a MIME type for typeless files", async () => {

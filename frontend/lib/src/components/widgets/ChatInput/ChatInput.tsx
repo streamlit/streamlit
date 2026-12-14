@@ -670,9 +670,10 @@ function ChatInput({
     accept: getAccept(element.fileType),
     maxSize: maxFileSize,
     disabled: disabled || isDisabledDuringRun,
-    // Disable the File System Access API to avoid browser-specific issues
-    // with drag-and-drop uploads (see issue #6176 and FileDropzone usage).
+    // Use the <input> file picker instead of showOpenFilePicker (see #6176).
     useFsAccessApi: false,
+    // Keep every file of a dropped directory, including Chromium-blocklisted
+    // names.
     getFilesFromEvent,
   })
 

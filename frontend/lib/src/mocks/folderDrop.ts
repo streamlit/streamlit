@@ -24,6 +24,8 @@ export interface MockFolder {
 interface MockDropOptions {
   /** Makes the Entry API walk fail, as it does for some Windows Explorer drops. */
   entryApiError?: Error
+  /** Makes `getAsFileSystemHandle` reject. */
+  fsAccessApiError?: Error
 }
 
 interface MockDrop {
@@ -37,12 +39,12 @@ interface MockDrop {
  * System Access walk, as Chromium does on Windows. The Entry API walk returns
  * them.
  */
-const isBlockedByChromium = (name: string): boolean => name.endsWith(".ini")
+const isOmittedIniFile = (name: string): boolean => name.endsWith(".ini")
 
 /**
  * Browsers return a new `File` on every read. file-selector defines
- * non-configurable properties on each one, so sharing instances would leak
- * between reads.
+ * non-configurable properties on each one, so reusing one instance makes the
+ * second read throw `Cannot redefine property`.
  */
 const readFile = (file: File): File =>
   new File([file], file.name, {
@@ -108,7 +110,7 @@ const toDirectoryHandle = (folder: MockFolder): object => ({
   values: () =>
     [
       ...folder.files
-        .filter(file => !isBlockedByChromium(file.name))
+        .filter(file => !isOmittedIniFile(file.name))
         .map(toFileHandle),
       ...(folder.folders ?? []).map(toDirectoryHandle),
     ].values(),
@@ -120,7 +122,7 @@ const toDirectoryHandle = (folder: MockFolder): object => ({
  */
 export function mockFolderDrop(
   sources: (File | MockFolder)[],
-  { entryApiError }: MockDropOptions = {}
+  { entryApiError, fsAccessApiError }: MockDropOptions = {}
 ): MockDrop {
   let isLive = true
   const items = sources.map(source => {
@@ -134,7 +136,10 @@ export function mockFolderDrop(
       type: isFile ? source.type : "",
       webkitGetAsEntry: () => (isLive ? entry : null),
       getAsFile: () => (isLive && isFile ? readFile(source) : null),
-      getAsFileSystemHandle: () => Promise.resolve(isLive ? handle : null),
+      getAsFileSystemHandle: () =>
+        fsAccessApiError
+          ? Promise.reject(fsAccessApiError)
+          : Promise.resolve(isLive ? handle : null),
     }
   })
   return {
