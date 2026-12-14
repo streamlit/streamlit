@@ -19,15 +19,11 @@ import { CalendarDate, CalendarDateTime, Time } from "@internationalized/date"
 import type { DateTimeInput as DateTimeInputProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
-import {
-  parseFormatOrder,
-  SEGMENT_SELECTOR,
-} from "~lib/components/widgets/DateInput/dateInputUtils"
+import { parseFormatOrder } from "~lib/components/widgets/DateInput/dateInputUtils"
+import { SEGMENT_SELECTOR } from "~lib/components/widgets/segmentedField"
 import { snapTimeParts } from "~lib/components/widgets/timeStepSnap"
 import type { ValueWithSource } from "~lib/hooks/useBasicWidgetState"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
-
-export { SEGMENT_SELECTOR }
 
 function pad(value: number, length: number): string {
   return String(Math.abs(value)).padStart(length, "0")

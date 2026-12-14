@@ -108,6 +108,8 @@ with st.card("Content width", width="content", key="content_width"):
     st.write("Fits the content")
 
 st.header("Grid")
+# Focus anchor directly before the first grid card (below-the-fold Tab check).
+st.button("Before grid", key="before_grid")
 grid = st.grid(2, row_height=320)
 with grid.card("Trend", key="grid_trend", caption="Last six months"):
     st.line_chart(df, x="month", y="revenue", height="stretch")
@@ -132,3 +134,6 @@ with st.sidebar:
         for name, border, background in SURFACES:
             surface_card("sidebar", name, border, background)
     header_cards("sidebar", [st.sidebar] * 3, with_chart=False)
+
+# Trailing control for page-boundary Tab checks (beside bars must not steal focus).
+st.button("After cards", key="after_cards")

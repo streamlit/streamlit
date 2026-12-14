@@ -34,6 +34,7 @@ import { Direction } from "~lib/components/core/Layout/utils"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
@@ -140,18 +141,25 @@ const Card = ({
     [background, theme]
   )
 
+  // Body toolbars sit beside their element so they can't cover the header
+  // slots. A fixed-height card keeps the floating toolbar and reserves room for
+  // it with top padding on the scroll body instead.
+  const isToolbarBeside = !hasFixedHeight
+
   const bodyContent = (
-    <FlexContextProvider
-      direction={Direction.VERTICAL}
-      hasFixedHeight={hasFixedHeight}
-      hasStretchHeight={hasStretchHeight}
-      parentWidth={parentWidth}
-      hasContentWidth={hasContentWidth}
-      hasFixedWidth={hasFixedWidth}
-      parentContext={parentContext}
-    >
-      {body}
-    </FlexContextProvider>
+    <ToolbarBesideContext.Provider value={isToolbarBeside}>
+      <FlexContextProvider
+        direction={Direction.VERTICAL}
+        hasFixedHeight={hasFixedHeight}
+        hasStretchHeight={hasStretchHeight}
+        parentWidth={parentWidth}
+        hasContentWidth={hasContentWidth}
+        hasFixedWidth={hasFixedWidth}
+        parentContext={parentContext}
+      >
+        {body}
+      </FlexContextProvider>
+    </ToolbarBesideContext.Provider>
   )
 
   const headerContent = (

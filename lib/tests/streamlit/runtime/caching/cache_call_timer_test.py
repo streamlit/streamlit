@@ -151,6 +151,63 @@ def _command_names(ctx: ScriptRunContext) -> list[str]:
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_several_misses_keep_the_longest_compute_time(
+    ctx: ScriptRunContext, clock: FakeClock, name: str, decorator: Callable[..., Any]
+) -> None:
+    """Several misses sum their compute time and keep the longest one."""
+
+    @decorator(show_spinner=False)
+    def load(x: int) -> int:
+        clock.advance({1: 0.25, 2: 1.5, 3: 0.5}[x])
+        return x
+
+    assert [load(x) for x in (1, 2, 3)] == [1, 2, 3]
+    assert load(2) == 2
+
+    totals = _cache_totals_for(ctx, name)
+    assert (totals.misses, totals.hits) == (3, 1)
+    assert totals.compute_time == pytest.approx(2.25)
+    assert totals.longest_compute_time == pytest.approx(1.5)
+
+
+def test_longest_compute_time_is_the_max_across_threads(
+    ctx: ScriptRunContext, clock: FakeClock
+) -> None:
+    """Misses on another thread and in a parallel fragment add their compute
+    time, and the longest is the max.
+    """
+
+    @st.cache_data(show_spinner=False)
+    def load(x: int) -> int:
+        clock.advance(0.5 if x == 0 else 1.25)
+        return x
+
+    assert load(0) == 0
+
+    def worker() -> None:
+        assert load(1) == 1
+
+    thread = add_script_run_ctx(threading.Thread(target=worker), ctx)
+    thread.start()
+    thread.join(5)
+
+    with ctx.shared.parallel_fragments.recording_run() as run:
+
+        @st.cache_data(show_spinner=False)
+        def fragment_load() -> int:
+            clock.advance(2.0)
+            return 1
+
+        assert fragment_load() == 1
+
+    totals = _cache_totals_for(ctx, "cache_data")
+    assert totals.compute_time == pytest.approx(3.75)
+    assert totals.longest_compute_time == pytest.approx(2.0)
+    assert run.stats.cache.cache_data.longest_compute_time == pytest.approx(2.0)
+    assert run.stats.cache.cache_data.compute_time == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_miss_then_hit(
     ctx: ScriptRunContext, clock: FakeClock, name: str, decorator: Callable[..., Any]
 ) -> None:
@@ -172,6 +229,7 @@ def test_miss_then_hit(
         0,
     )
     assert totals.compute_time == pytest.approx(2.0)
+    assert totals.longest_compute_time == pytest.approx(2.0)
     assert totals.wait_time == pytest.approx(0.0)
     assert totals.overhead_time == pytest.approx(0.0)
     other = _cache_totals_for(
@@ -573,6 +631,7 @@ def test_listed_commands_inside_cached_function_are_not_compute_time(
 
     totals = _cache_totals_for(ctx, "cache_data")
     assert totals.compute_time == pytest.approx(0.5)
+    assert totals.longest_compute_time == pytest.approx(0.5)
     assert totals.overhead_time == pytest.approx(0.25)
     command = next(
         command
@@ -682,6 +741,7 @@ def test_nested_cached_calls_count_only_the_outermost(
     data = _cache_totals_for(ctx, "cache_data")
     assert (data.calls, data.misses) == (1, 1)
     assert data.compute_time == pytest.approx(1.5)
+    assert data.longest_compute_time == pytest.approx(1.5)
     assert _cache_totals_for(ctx, "cache_resource").calls == 0
     # Per function, the server's metrics still count the inner calls.
     assert _server_counts(inner) == (1, 1, 1, 0)

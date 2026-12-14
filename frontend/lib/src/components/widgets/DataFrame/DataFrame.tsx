@@ -71,7 +71,7 @@ import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined } from "~lib/util/utils"
+import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -125,6 +125,30 @@ import "@glideapps/glide-data-grid-cells/dist/index.css"
 // a scrollbar size of ~8px to prevent clicks on the scrollbar to be applied
 // in the data grid.
 const SCROLLBAR_FALLBACK_SIZE_REM = "0.5rem"
+
+/**
+ * True when `target` is inside the toolbar that belongs to `container`.
+ * A beside toolbar is portaled outside the container, so `contains()` cannot
+ * see it. The container's in-tree toolbar anchor and the toolbar's buttons
+ * share a `data-st-toolbar-id`, which this matches. Other elements' toolbars
+ * have different ids.
+ */
+function isInOwnToolbar(
+  container: Element,
+  target: EventTarget | null
+): boolean {
+  if (!(target instanceof Element)) {
+    return false
+  }
+  const ownToolbarId = container
+    .querySelector("[data-st-toolbar-id]")
+    ?.getAttribute("data-st-toolbar-id")
+  return (
+    notNullOrUndefined(ownToolbarId) &&
+    target.closest(`[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`) !==
+      null
+  )
+}
 
 export interface DataFrameProps {
   element: DataframeProto
@@ -1066,14 +1090,18 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // We also don't want to clear the selection if the user clicks on
-        // on the toolbar by checking that relatedTarget is not a children of
-        // this element. Unfortunately, this check isn't working reliably in Safari.
+        // Keep the selection when focus moves to this dataframe's own toolbar,
+        // which a beside toolbar portals outside the container. Safari can
+        // report a null `relatedTarget`, and neither check can see where focus
+        // went in that case. The toolbar lookup runs last, only once the
+        // cheaper checks say the selection would be cleared.
+        const relatedTarget = event.relatedTarget
         if (
           !isFocused &&
           !isTouchDevice &&
-          !event.currentTarget.contains(event.relatedTarget) &&
-          !isCellSelectionActivated
+          !event.currentTarget.contains(relatedTarget) &&
+          !isCellSelectionActivated &&
+          !isInOwnToolbar(event.currentTarget, relatedTarget)
         ) {
           // Clear cell selections, but keep row & column selections.
           clearSelection(true, true)

@@ -22,7 +22,8 @@ its list of Snowflake queries.
 
 Only hooks the libraries provide are used, and the cursors, engines and
 sessions an app gets are never replaced or wrapped, so some queries aren't
-recorded. The page profile reports one total across these sources:
+recorded. The page profile reports one total across these sources, and the
+time of the longest timed query:
 
 - Snowflake connector: ``SnowflakeConnection.query()``, timed around its
   ``execute`` call. The connector has no query hook, so queries the app runs
@@ -156,6 +157,7 @@ class QueryTimer:
         elapsed = time.perf_counter() - self._start
         totals = self._totals
         totals.time += elapsed
+        totals.longest_time = max(totals.longest_time, elapsed)
         if self._in_command:
             totals.time_in_commands += elapsed
         elif self._in_cache:

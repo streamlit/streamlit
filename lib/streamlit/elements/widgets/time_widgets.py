@@ -82,6 +82,8 @@ from streamlit.string_util import to_help_str
 from streamlit.time_util import adjust_years
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from streamlit.delta_generator import DeltaGenerator
 
 # Type for things that point to a specific time (even if a default time, though not None).
@@ -340,7 +342,7 @@ def _convert_numpy_datetime64_to_date(value: object) -> date | None:
         # Prefer pandas when available: handles datetime64[ns] and DatetimeArray entries.
         import pandas as pd
 
-        converted = pd.Timestamp(value).date()  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        converted = pd.Timestamp(cast("np.datetime64", value)).date()
         return _as_real_calendar_date(converted)
     except Exception:
         try:

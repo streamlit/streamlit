@@ -51,6 +51,13 @@ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constant
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+import {
+  focusNearestSegmentOnMouseDown,
+  hasPartiallyTypedField,
+  isFieldPartiallyTyped,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
   SHIFT_VIEWPORT_PADDING,
@@ -69,19 +76,14 @@ import {
   calendarDateToIso,
   datesEqual,
   filterQuickSelectPresets,
-  focusNearestSegmentOnMouseDown,
   formatDateFieldCopy,
   getQuickSelectPresets,
   getSafeLocale,
-  hasPartiallyTypedField,
-  isFieldPartiallyTyped,
   isSegmentCleared,
   isValidSegmentValue,
   noop,
   parseDateFieldPaste,
   readCalendarDateFromField,
-  SEGMENT_SELECTOR,
-  setCopyEventText,
   validateDate,
 } from "./dateInputUtils"
 import {

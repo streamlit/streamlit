@@ -24,6 +24,7 @@ import {
   FlexContext,
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
@@ -275,6 +276,32 @@ describe("Card", () => {
       expect(screen.getByTestId("probe")).toHaveTextContent(
         mockTheme.emotion.colors.bgColor
       )
+    })
+  })
+
+  describe("element toolbars", () => {
+    const BesideProbe = (): React.ReactElement => {
+      const beside = useContext(ToolbarBesideContext)
+      return <div data-testid="probe">{String(beside)}</div>
+    }
+
+    it("enables ToolbarBesideContext for the body", () => {
+      render(<Card {...getProps({}, { body: <BesideProbe /> })} />)
+
+      expect(screen.getByTestId("probe")).toHaveTextContent("true")
+    })
+
+    it("keeps the floating toolbar for a fixed-height card", () => {
+      render(
+        <Card
+          {...getProps({}, { hasFixedHeight: true, body: <BesideProbe /> })}
+        />
+      )
+
+      expect(screen.getByTestId("probe")).toHaveTextContent("false")
+      expect(screen.getByTestId("stCardScrollBody")).toHaveStyle({
+        paddingTop: expect.stringMatching(/calc/),
+      })
     })
   })
 
