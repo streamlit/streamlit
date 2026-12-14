@@ -1323,7 +1323,13 @@ export class App extends PureComponent<Props, State> {
   }
 
   handlePageInfoChanged = (pageInfo: PageInfo): void => {
-    const { queryString } = pageInfo
+    this.applyQueryStringToUrl(pageInfo.queryString)
+  }
+
+  /**
+   * Writes the query string to the address bar, local state, and the host.
+   */
+  applyQueryStringToUrl = (queryString: string): void => {
     const targetUrl =
       document.location.pathname + (queryString ? `?${queryString}` : "")
     const currentSearch = normalizeQueryString(document.location.search)
@@ -2527,21 +2533,28 @@ export class App extends PureComponent<Props, State> {
     if (pageScriptHash) {
       // The user specified exactly which page to run. We can simply use this
       // value in the BackMsg we send to the server.
+      const isPageChange = pageScriptHash !== currentPageScriptHash
+      // A link to the current page (e.g. `st.page_link`) carries the query
+      // string to apply, so it navigates like a page change does.
+      const isSamePageNavigation =
+        !isPageChange && queryStringOverride !== undefined
       if (
-        pageScriptHash !== currentPageScriptHash &&
+        (isPageChange || isSamePageNavigation) &&
         preserveQueryParams !== true
       ) {
-        // When switching pages, preserve only embed params and widget-bound params.
+        // When navigating, preserve only embed params and widget-bound params.
         // All other params (like ?foo=bar) should be cleared.
         const filteredParams = this.widgetMgr.filterParamsForPageChange(
           preserveEmbedQueryParams()
         )
         queryString = getQueryString(queryStringOverride, filteredParams)
-        this.setState({ queryParams: queryString })
-        this.hostCommunicationMgr.sendMessageToHost({
-          type: "SET_QUERY_PARAM",
-          queryParams: queryString ? `?${queryString}` : "",
-        })
+        if (isPageChange) {
+          // The URL is pushed once the new page's name arrives.
+          this.syncQueryParams(queryString)
+        } else {
+          // The page name stays the same, so nothing else updates the URL.
+          this.applyQueryStringToUrl(queryString)
+        }
       }
     } else if (currentPageScriptHash) {
       // The user didn't specify which page to run, which happens when they
