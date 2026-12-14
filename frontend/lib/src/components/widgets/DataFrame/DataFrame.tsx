@@ -1249,7 +1249,15 @@ function DataFrame({
         }}
         grid={[1, rowHeight]}
         snapGap={rowHeight / 3}
-        onResizeStart={() => {
+        onResizeStart={event => {
+          // Stop the mousedown from starting a text selection or a native drag
+          // of selected text: re-resizable adds its page-covering drag overlay
+          // only after the first mouse move, and during a native drag WebKit
+          // stops sending the mousemove and mouseup events the resize needs.
+          // Touch is skipped because React registers touchstart as passive.
+          if (event.type === "mousedown") {
+            event.preventDefault()
+          }
           // Start the drag in pixels. re-resizable resizes in the unit of the
           // size prop, and a percentage height ("100%" for stretch) can't grow
           // the parent, so the table would overflow it during the drag.
