@@ -201,7 +201,7 @@ with st.expander("Settings", icon=":material/settings:"):
     st.write("Configure your preferences")
 ```
 
-Other elements like `st.button` and `st.tabs` also support icons—worth considering when it adds clarity.
+Many other commands take `icon=` too, including `st.button`, `st.popover`, `st.text_input`, `st.number_input`, and `st.selectbox`. Pass the icon there instead of typing it into the label. `st.tabs` has no `icon=`, so put the icon in the tab label: `st.tabs([":material/home: Home", ":material/settings: Settings"])`.
 
 ## References
 
