@@ -1,7 +1,7 @@
 
 # Using Streamlit session state
 
-Streamlit reruns scripts top-to-bottom on every interaction. Without session state, variables reset each time. Use `st.session_state` to persist values across reruns.
+By default, changing a widget reruns the full script; widgets inside a fragment rerun only that fragment. Each rerun recreates the variables in the code it runs, so use `st.session_state` to persist values across reruns.
 
 ## Basic usage
 

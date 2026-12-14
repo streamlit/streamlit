@@ -250,7 +250,7 @@ Note: `parallel=True` applies to full-app reruns; `run_every` triggers fragment-
 
 ## Forms to batch interactions
 
-By default, a widget outside a fragment reruns the full script whenever its value changes. Use `st.form` to batch multiple inputs and only rerun on submit.
+By default, changing a widget reruns the full script; widgets inside a fragment rerun only that fragment. Use `st.form` to batch multiple inputs and only rerun on submit.
 
 ```python
 # BAD: Reruns on every keystroke and selection
