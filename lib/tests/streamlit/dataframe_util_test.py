@@ -1874,6 +1874,25 @@ def test_convert_pandas_df_to_arrow_bytes_keeps_nan_text_in_pandas_metadata() ->
     assert metadata["column_indexes"][0]["name"] is None
 
 
+@pytest.mark.skipif(
+    dataframe_util.is_pyarrow_version_less_than("19.0.0"),
+    reason="pyarrow < 19 writes a NaN column label as the string 'nan'.",
+)
+def test_nan_column_label_reads_back_as_missing_label() -> None:
+    """A NaN column label reads back from the Arrow bytes as a missing label.
+
+    With a string-dtype column index (pandas 3), the label comes back as NaN.
+    With an object-dtype column index (pandas 2), pyarrow takes the label from
+    the metadata, where it is null, so it comes back as None.
+    """
+    arrow_bytes = dataframe_util.convert_pandas_df_to_arrow_bytes(
+        _df_with_nan_column_label()
+    )
+    labels = list(dataframe_util.convert_arrow_bytes_to_pandas_df(arrow_bytes).columns)
+    assert labels[0] == "x"
+    assert pd.isna(labels[1])
+
+
 @pytest.mark.parametrize(
     ("schema", "expected"),
     [

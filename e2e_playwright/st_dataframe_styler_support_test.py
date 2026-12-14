@@ -34,9 +34,9 @@ def test_dataframe_pd_styler(themed_app: Page, assert_snapshot: ImageCompareFunc
     assert_snapshot(elements.nth(5), name="st_dataframe-column_config_over_styler")
     assert_snapshot(elements.nth(6), name="st_dataframe-styler_text_color")
 
-
-def test_dataframe_pd_styler_with_nan_column_label(app: Page):
-    """Test that a Styler with a NaN column label renders instead of an error."""
-    container = get_element_by_key(app, "styler_nan_column_label")
-    expect(container.get_by_test_id("stDataFrame")).to_be_visible()
-    expect(container.get_by_test_id("stAlertContentError")).not_to_be_attached()
+    # A NaN column label renders the dataframe instead of a JSON parse error.
+    nan_label_container = get_element_by_key(themed_app, "styler_nan_column_label")
+    expect(nan_label_container.get_by_test_id("stDataFrame")).to_be_visible()
+    expect(
+        nan_label_container.get_by_test_id("stAlertContentError")
+    ).not_to_be_attached()
