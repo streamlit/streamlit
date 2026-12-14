@@ -171,7 +171,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for video URLs, paths, or media values that users should be able to play inline. |
 | **Public namespaces** | |
 | `st.column_config` | Namespace of column configuration helpers for `st.dataframe` and `st.data_editor`. See the `st.column_config` helper rows above and inspect helpers such as `st.column_config.NumberColumn` for exact parameters. |
-| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1` is deprecated for new work. |
+| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`. |
 | `st.typing` | Curated namespace of public Streamlit-owned types for annotations. Prefer imports from `streamlit.typing` over internal implementation modules. |
 
 ## Public annotation types
