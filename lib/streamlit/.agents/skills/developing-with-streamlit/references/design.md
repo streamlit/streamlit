@@ -109,7 +109,7 @@ st.markdown(":orange-background[:orange[Pending]]")
 - **Page / sidebar chrome:** `paddingTop` (gap under the header, or before the first sidebar widget) and `paddingBottom` (bottom inset) in `.streamlit/config.toml` — see Content padding in `theme.md`. Do not inject CSS for `.block-container`.
 - **Between widgets or sections:** see below (and `layouts.md` for container `gap`).
 
-Dividers (`st.divider()` or `---`) look heavy. Just remove them—Streamlit's default spacing is usually enough. When a divider is needed, `st.divider(gap="small")` (or `"xsmall"`) tightens the space around it; `---` can't.
+Dividers (`st.divider()` or `---`) look heavy. Just remove them—Streamlit's default spacing is usually enough. If you do need one, use `st.divider(gap="small")` or `gap="xsmall"` to tighten the space around it; `---` always keeps the default spacing.
 
 ```python
 # BAD
