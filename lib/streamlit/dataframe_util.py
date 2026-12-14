@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import inspect
+import json
 import logging
 import re
 import warnings
@@ -901,6 +902,27 @@ def _downcast_large_list_schema(schema: pa.Schema) -> pa.Schema:
     return pa.schema(new_fields, metadata=schema.metadata)
 
 
+def _make_pandas_metadata_json_compliant(table: pa.Table) -> pa.Table:
+    """Replace ``NaN`` and ``Infinity`` in the pandas schema metadata with ``null``.
+
+    pyarrow writes this metadata with Python's ``json.dumps``, which emits bare
+    ``NaN``, ``Infinity``, and ``-Infinity`` for a NaN column label or axis name
+    and for non-finite ``DataFrame.attrs`` values. These tokens aren't valid JSON,
+    so the frontend can't parse the table.
+    """
+    metadata = table.schema.metadata
+    pandas_metadata = metadata.get(b"pandas") if metadata else None
+    # Skip the JSON round trip for the common case without any such token.
+    if pandas_metadata is None or (
+        b"NaN" not in pandas_metadata and b"Infinity" not in pandas_metadata
+    ):
+        return table
+    parsed = json.loads(pandas_metadata, parse_constant=lambda _: None)
+    return table.replace_schema_metadata(
+        {**metadata, b"pandas": json.dumps(parsed).encode("utf-8")}
+    )
+
+
 def convert_arrow_table_to_arrow_bytes(table: pa.Table) -> bytes:
     """Serialize pyarrow.Table to Arrow IPC bytes."""
 
@@ -909,6 +931,8 @@ def convert_arrow_table_to_arrow_bytes(table: pa.Table) -> bytes:
     # Downcast large_list -> list if needed (Arrow JS doesn't support large_list)
     if _has_large_list_type(table.schema):
         table = table.cast(_downcast_large_list_schema(table.schema))
+
+    table = _make_pandas_metadata_json_compliant(table)
 
     # Convert table to bytes
     sink = pa.BufferOutputStream()
