@@ -1326,9 +1326,10 @@ def test_logout_after_the_unlocked_resume_check_blocks_the_reconnect(
         session_mgr.disconnect_session(session_id)
     original_info = session_mgr.get_session_info(session_id)
     assert original_info is not None
-    request_script_stop = original_info.session.request_script_stop
-    assert isinstance(request_script_stop, MagicMock)
-    request_script_stop.reset_mock()
+    # Instance mock: the fixture patches AppSession.request_script_stop for
+    # every session, so a class-level mock would also see the new session.
+    request_script_stop = MagicMock()
+    original_info.session.request_script_stop = request_script_stop
 
     resume_forbidden = session_mgr._session_resume_forbidden
 
