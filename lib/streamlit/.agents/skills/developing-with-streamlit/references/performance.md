@@ -1,6 +1,6 @@
 # Streamlit performance
 
-Each interaction reruns the script from top to bottom. That rerun is cheap when expensive work is cached, runs only when the content that needs it is shown, or sits in a fragment that reruns on its own. Slowness comes from expensive work left in the rerun path, so find that work before choosing a fix.
+You control how much code an interaction reruns: the full script, a single fragment, or nothing until the user submits a form. Keep each rerun cheap by caching expensive work and running it only when the content that needs it is shown. Slowness comes from expensive work left in the rerun path, so find that work before choosing a fix.
 
 ## Find where time goes
 
@@ -250,7 +250,7 @@ Note: `parallel=True` applies to full-app reruns; `run_every` triggers fragment-
 
 ## Forms to batch interactions
 
-By default, every widget interaction triggers a full rerun. Use `st.form` to batch multiple inputs and only rerun on submit.
+By default, a widget outside a fragment reruns the full script whenever its value changes. Use `st.form` to batch multiple inputs and only rerun on submit.
 
 ```python
 # BAD: Reruns on every keystroke and selection
