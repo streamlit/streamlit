@@ -1864,12 +1864,14 @@ def test_convert_pandas_df_to_arrow_bytes_writes_valid_json_pandas_metadata(
 
 def test_convert_pandas_df_to_arrow_bytes_keeps_nan_text_in_pandas_metadata() -> None:
     """Strings that spell NaN or Infinity are not replaced."""
-    df = pd.DataFrame({"NaN": [1.0], "x": [np.nan]})
-    df.attrs = {"note": "-Infinity", "inf": np.inf}
+    df = pd.DataFrame({"NaN": [1.0], "-Infinity": [np.nan]})
+    # The NaN axis name puts a bare NaN token in the metadata on all supported
+    # pyarrow versions, so the metadata is rewritten.
+    df.columns.name = np.nan
     arrow_bytes = dataframe_util.convert_pandas_df_to_arrow_bytes(df)
     metadata = _read_pandas_metadata_as_strict_json(arrow_bytes)
-    assert [column["name"] for column in metadata["columns"]] == ["NaN", "x"]
-    assert metadata["attributes"] == {"note": "-Infinity", "inf": None}
+    assert [column["name"] for column in metadata["columns"]] == ["NaN", "-Infinity"]
+    assert metadata["column_indexes"][0]["name"] is None
 
 
 @pytest.mark.parametrize(
