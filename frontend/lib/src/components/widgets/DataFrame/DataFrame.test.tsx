@@ -1589,12 +1589,25 @@ describe("DataFrame widget", () => {
       expect(resizable.style.height).toBe("120px")
     })
 
-    it("prevents the default of the mousedown that starts a drag", () => {
-      const { handle } = renderResizableDataFrame()
+    it("prevents the default of the mousedown that starts a drag", async () => {
+      const user = userEvent.setup()
+      const { resizable, handle } = renderResizableDataFrame()
+      const defaultPrevented: boolean[] = []
+      const recordDefaultPrevented = (event: MouseEvent): void => {
+        defaultPrevented.push(event.defaultPrevented)
+      }
+      // A document listener runs after React's root listener.
+      document.addEventListener("mousedown", recordDefaultPrevented)
 
-      // fireEvent returns false when a handler called preventDefault().
-      expect(fireEvent.mouseDown(handle)).toBe(false)
-      expect(fireEvent.mouseDown(screen.getByTestId("stDataFrame"))).toBe(true)
+      try {
+        await user.pointer({ keys: "[MouseLeft>]", target: handle })
+        await user.pointer({ keys: "[/MouseLeft]" })
+        await user.pointer({ keys: "[MouseLeft]", target: resizable })
+      } finally {
+        document.removeEventListener("mousedown", recordDefaultPrevented)
+      }
+
+      expect(defaultPrevented).toEqual([true, false])
     })
 
     it("adds the border width when dragged to the maximum height", async () => {
