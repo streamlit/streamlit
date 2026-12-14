@@ -26,6 +26,7 @@ import BaseButton, {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
+import { getFilesFromEvent } from "~lib/util/getFilesFromEvent"
 
 import FileDropzoneInstructions from "./FileDropzoneInstructions"
 import {
@@ -68,6 +69,7 @@ const FileDropzone = ({
     // react-dropzone v12+ uses the File System Access API by default,
     // causing the bug described in https://github.com/streamlit/streamlit/issues/6176.
     useFsAccessApi={false}
+    getFilesFromEvent={getFilesFromEvent}
   >
     {({ getRootProps, getInputProps, isDragActive }) => {
       const inputProps: DropzoneInputProps = getInputProps({

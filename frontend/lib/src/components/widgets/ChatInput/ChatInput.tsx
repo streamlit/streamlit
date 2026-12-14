@@ -73,6 +73,7 @@ import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementStat
 import { ScriptRunState } from "~lib/ScriptRunState"
 import { convertRemToPx } from "~lib/theme/utils"
 import { FileSize, sizeConverter } from "~lib/util/FileHelper"
+import { getFilesFromEvent } from "~lib/util/getFilesFromEvent"
 import { isEnterKeyPressed } from "~lib/util/inputUtils"
 import {
   AcceptFileValue,
@@ -672,6 +673,7 @@ function ChatInput({
     // Disable the File System Access API to avoid browser-specific issues
     // with drag-and-drop uploads (see issue #6176 and FileDropzone usage).
     useFsAccessApi: false,
+    getFilesFromEvent,
   })
 
   const submitChatInput = useCallback(
