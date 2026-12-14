@@ -58,7 +58,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.container` | Insert a multi-element container. Use it to group elements, control layout, or append content to a specific location. |
 | `st.data_editor` | Display a data editor widget. Use it when users need to edit rows or cells and the app needs the edited data back in Python. |
 | `st.dataframe` | Display a dataframe as an interactive table. Supports column configuration, selection, sizing, sorting, and efficient data exploration. |
-| `st.date_input` | Display a date input widget. It can return a single date or a date range depending on the initial value. |
+| `st.date_input` | Display a date input widget. It can return a single date or a date range depending on the initial value. Use `enabled_dates` or `disabled_dates` to block weekends, holidays, or other unavailable days. |
 | `st.datetime_input` | Display a date and time input widget. Use it when users need to choose precise timestamps rather than dates alone. |
 | `st.dialog` | Function decorator to create a modal dialog or a modal side drawer. Use it to isolate short workflows while preserving Streamlit's rerun model. |
 | `st.divider` | Display a horizontal rule. Use it to separate sections without adding a heavy layout container. |
