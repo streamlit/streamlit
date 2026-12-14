@@ -153,7 +153,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.column_config.BarChartColumn` | Configure a bar chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row comparisons or small sequences of numeric values. |
 | `st.column_config.ButtonColumn` | Configure a button column in `st.dataframe` or `st.data_editor`. Use it when each row needs an action trigger. |
 | `st.column_config.CheckboxColumn` | Configure a checkbox column in `st.dataframe` or `st.data_editor`. Use it for boolean values, especially editable true/false fields. |
-| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for label, width, help text, visibility, disabled state, pinned state, and other shared column metadata. |
+| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for shared column settings such as label, width, help text, and pinning. To hide a column, set its `column_config` entry to `None`. |
 | `st.column_config.DateColumn` | Configure a date column in `st.dataframe` or `st.data_editor`. Use it for date-only display or editing with optional formatting and bounds. |
 | `st.column_config.DatetimeColumn` | Configure a datetime column in `st.dataframe` or `st.data_editor`. Use it for timestamp display or editing with optional formatting, timezone-aware values, and bounds. |
 | `st.column_config.ImageColumn` | Configure an image column in `st.dataframe` or `st.data_editor`. Use it for image URLs or data URLs (SVG or Base64) that should display visually instead of as text. |
