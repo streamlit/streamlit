@@ -607,12 +607,9 @@ describe("FlexBoxContainer layout props", () => {
           direction === BlockProto.FlexContainer.Direction.VERTICAL
             ? "stVerticalBlock"
             : "stHorizontalBlock"
-        const element = screen.getByTestId(testId)
-        if (expected) {
-          expect(element).toHaveAttribute(PRINT_FIXED_HEIGHT_ATTRIBUTE)
-        } else {
-          expect(element).not.toHaveAttribute(PRINT_FIXED_HEIGHT_ATTRIBUTE)
-        }
+        expect(
+          screen.getByTestId(testId).hasAttribute(PRINT_FIXED_HEIGHT_ATTRIBUTE)
+        ).toBe(expected)
       }
     )
 
