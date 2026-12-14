@@ -168,7 +168,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.column_config.SelectboxColumn` | Configure a selectbox column in `st.dataframe` or `st.data_editor`. Use it when each row should choose exactly one option from a known set. |
 | `st.column_config.TextColumn` | Configure a text column in `st.dataframe` or `st.data_editor`. Use it for strings with optional validation, length bounds, and text-specific display or editing behavior. |
 | `st.column_config.TimeColumn` | Configure a time column in `st.dataframe` or `st.data_editor`. Use it for time-of-day display or editing with optional formatting and bounds. |
-| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for video URLs or Base64 data URLs that users should be able to play inline. |
+| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for direct video file URLs or Base64 data URLs (not YouTube links) that users should be able to play inline. |
 | **Public namespaces** | |
 | `st.column_config` | Namespace of column configuration helpers for `st.dataframe` and `st.data_editor`. See the `st.column_config` helper rows above and inspect helpers such as `st.column_config.NumberColumn` for exact parameters. |
 | `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1` is deprecated for new work. |
