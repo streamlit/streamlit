@@ -33,6 +33,7 @@ from streamlit import config
 from streamlit.runtime.runtime import Runtime
 from streamlit.runtime.secrets import Secrets
 from streamlit.web import bootstrap
+from streamlit.web.server.starlette import starlette_agent_routes
 from streamlit.web.server.starlette.starlette_app import create_streamlit_middleware
 from tests import testutil
 from tests.testutil import patch_config_options
@@ -1199,3 +1200,163 @@ def test_global_skills_update_errors_never_escape() -> None:
     mock_logger.debug.assert_called_once_with(
         "Could not start the global skills update", exc_info=True
     )
+
+
+def test_print_url_omits_agent_api_when_disabled(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When server.enableAgentApi is False, startup output omits agent endpoints."""
+    with (
+        patch("streamlit.net_util.get_internal_ip", return_value="internal-ip"),
+        patch_config_options(
+            {
+                "server.enableAgentApi": False,
+                "server.headless": False,
+                "server.port": 8501,
+                "global.developmentMode": False,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert "Local URL: http://localhost:8501" in out
+    assert "Agent API:" not in out
+    assert "MCP Server:" not in out
+    assert "_stcore/agent/" not in out
+
+
+@pytest.mark.parametrize(
+    ("config_options", "manually_set", "expected_base"),
+    [
+        pytest.param(
+            {"server.headless": False, "server.port": 8501},
+            {"browser.serverAddress": False, "server.address": False},
+            "http://localhost:8501",
+            id="default-local",
+        ),
+        pytest.param(
+            {"server.headless": True, "server.port": 8501},
+            {"browser.serverAddress": False, "server.address": False},
+            "http://localhost:8501",
+            id="default-headless",
+        ),
+        pytest.param(
+            {
+                "server.headless": True,
+                "server.address": "127.0.0.1",
+                "server.port": 8766,
+            },
+            {"browser.serverAddress": False, "server.address": True},
+            "http://127.0.0.1:8766",
+            id="specific-address-headless",
+        ),
+        pytest.param(
+            {
+                "server.headless": False,
+                "server.baseUrlPath": "myapp",
+                "server.port": 9988,
+                "server.sslCertFile": "/tmp/cert.pem",
+                "server.sslKeyFile": "/tmp/key.pem",
+            },
+            {"browser.serverAddress": False, "server.address": False},
+            "https://localhost:9988/myapp",
+            id="base-url-path-and-ssl",
+        ),
+        pytest.param(
+            {"browser.serverAddress": "app.example.com", "server.port": 8501},
+            {"browser.serverAddress": True, "server.address": False},
+            "http://app.example.com:8501",
+            id="configured-browser-server-address",
+        ),
+    ],
+)
+def test_print_url_includes_agent_api_when_enabled(
+    capsys: pytest.CaptureFixture[str],
+    config_options: dict[str, Any],
+    manually_set: dict[str, bool],
+    expected_base: str,
+) -> None:
+    """When server.enableAgentApi is True, startup output prints OpenAPI and MCP URLs."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(manually_set)
+
+    with (
+        patch("streamlit.net_util.get_internal_ip", return_value="internal-ip"),
+        patch("streamlit.net_util.get_external_ip", return_value="external-ip"),
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+        patch_config_options(
+            {
+                "server.enableAgentApi": True,
+                "global.developmentMode": False,
+                **config_options,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert f"Agent API: {expected_base}/_stcore/agent/openapi.json" in out
+    assert f"MCP Server: {expected_base}/_stcore/agent/mcp" in out
+    # Print agent endpoints once against the primary URL, not per network or external IP.
+    assert out.count("_stcore/agent/openapi.json") == 1
+    assert out.count("_stcore/agent/mcp") == 1
+
+
+@pytest.mark.parametrize(
+    ("base_url_path", "expected_prefix"),
+    [
+        pytest.param("", "", id="no-base-path"),
+        pytest.param("myapp", "/myapp", id="with-base-path"),
+    ],
+)
+def test_print_url_uses_relative_agent_api_paths_for_unix_socket(
+    capsys: pytest.CaptureFixture[str],
+    base_url_path: str,
+    expected_prefix: str,
+) -> None:
+    """Unix socket servers print relative agent API paths instead of socket URLs."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(
+        {"browser.serverAddress": False, "server.address": True}
+    )
+
+    with (
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+        patch_config_options(
+            {
+                "server.enableAgentApi": True,
+                "server.address": "unix://mysocket.sock",
+                "server.baseUrlPath": base_url_path,
+                "global.developmentMode": False,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert "Unix Socket: unix://mysocket.sock" in out
+    assert f"Agent API: {expected_prefix}/_stcore/agent/openapi.json" in out
+    assert f"MCP Server: {expected_prefix}/_stcore/agent/mcp" in out
+    assert "unix://mysocket.sock/_stcore/agent/" not in out
+
+
+def test_print_url_agent_api_hidden_when_welcome_message_hidden(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """logger.hideWelcomeMessage suppresses agent API lines along with the banner."""
+    with patch_config_options(
+        {
+            "logger.hideWelcomeMessage": True,
+            "server.enableAgentApi": True,
+        }
+    ):
+        bootstrap._print_url(False)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_agent_api_banner_paths_match_starlette_routes() -> None:
+    """Startup banner paths stay in sync with the registered Starlette agent routes."""
+    assert (
+        bootstrap._AGENT_API_SCHEMA_PATH == starlette_agent_routes._ROUTE_AGENT_SCHEMA
+    )
+    assert bootstrap._AGENT_API_MCP_PATH == starlette_agent_routes._ROUTE_AGENT_MCP
