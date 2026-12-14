@@ -150,16 +150,6 @@ def test_misses_past_the_record_lifetime_are_new(
     assert _classify(log, "k", now=171.0).reason == "new"
 
 
-def test_background_records_live_16_freshness_ttls() -> None:
-    """The lifetime is measured in freshness ttls, not the longer hard ttl."""
-    # Hard ttl 20 and freshness ttl 10: hard expiry 20 is freshness expiry 10.
-    log = _log(storage_ttl=20.0)
-    log.record("k", "expired", 20.0)
-
-    assert _classify(log, "k", now=170.0).reason == "expired"
-    assert _classify(log, "k", now=171.0).reason == "new"
-
-
 def test_records_without_a_ttl_do_not_expire() -> None:
     """Evictions from a cache without a ttl stay until the cap drops them."""
     log = _log(storage_ttl=math.inf)
@@ -234,7 +224,7 @@ def test_function_caches_keep_their_own_records_for_a_shared_key() -> None:
 
 
 def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
-    """Staleness is how far past the freshness ttl the entry was, not the hard ttl."""
+    """Staleness and the record lifetime count freshness ttls, not the hard ttl."""
     log = _log(storage_ttl=20.0)
     log.record("k", "expired", 20.0)
 
@@ -245,6 +235,8 @@ def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
     assert one.reason == "expired"
     assert one.staleness_ttls == pytest.approx(1.0)
     assert later.staleness_ttls == pytest.approx(2.1)
+    assert _classify(log, "k", now=170.0).reason == "expired"
+    assert _classify(log, "k", now=171.0).reason == "new"
     # Equal ttls use the stored expiry.
     foreground = _log()
     foreground.record("k", "expired", 20.0)
@@ -266,13 +258,6 @@ def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
     # is gone after that pass, so the following miss is new.
     log.record("k", "expired", 10.0)
     assert _classify(log, "k", now=20.0).reason == "new"
-
-    log.record("k", "evicted", 10.0)
-    log.forget("k")
-    assert _classify(log, "k").reason == "new"
-    log.record("k", "evicted", 10.0)
-    log.clear()
-    assert _classify(log, "k").reason == "new"
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
@@ -518,48 +503,54 @@ def test_raising_release_during_clear_still_classifies_the_next_miss_as_new(
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_clear_makes_the_next_miss_new(ctx, name: str, decorator) -> None:
-    """A miss after clear is new, including an entry that had already expired."""
+    """A miss is new after clearing the cache, a removed key, or an expired key."""
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
         timer.return_value = 0
 
-        @decorator(ttl=10, show_spinner=False)
+        @decorator(ttl=10, max_entries=1, show_spinner=False)
         def load(x: int) -> int:
             return x
 
         load(1)
-        timer.return_value = 11
+        # Evicts 1, so it has a record when the whole cache is cleared.
+        load(2)
         load.clear()
         load(1)
+        # Evicts 1 again. Clearing just that key drops its record.
         load(2)
-        load.clear(2)
-        load(2)
+        load.clear(1)
+        load(1)
+        # 1 has expired but cleanup hasn't removed it yet.
+        timer.return_value = 11
+        load.clear(1)
+        load(1)
 
     totals = _totals(ctx, name)
     assert totals.expired_misses == 0
     assert totals.evicted_misses == 0
-    # load(1), load(1) after clear, load(2), and load(2) after clear(2).
-    assert totals.misses == 4
+    assert totals.misses == 6
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_rewrite_drops_the_removal_record(ctx, name: str, decorator) -> None:
-    """Writing a key again forgets why it was missing, so a later clear is new."""
+    """Writing a key again forgets its eviction, so its next miss can be an expiry."""
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
         timer.return_value = 0
 
-        @decorator(ttl=10, show_spinner=False)
-        def load() -> int:
-            return 1
+        @decorator(ttl=10, max_entries=1, show_spinner=False)
+        def load(x: int) -> int:
+            return x
 
-        load()
+        load(1)
+        load(2)
+        load(1)
         timer.return_value = 11
-        load()
-        load.clear()
-        load()
+        load(1)
 
     totals = _totals(ctx, name)
+    assert totals.misses == 4
+    assert totals.evicted_misses == 1
     assert totals.expired_misses == 1
-    assert totals.misses == 3
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
@@ -603,8 +594,11 @@ def test_both_cache_types_share_the_process_cap(
     load_data(2)
     load_resource(1)
     load_resource(2)
+    # The resource record is the one left.
+    load_resource(1)
     load_data(1)
 
+    assert _totals(ctx, "cache_resource").evicted_misses == 1
     assert _totals(ctx, "cache_data").evicted_misses == 0
     assert _totals(ctx, "cache_data").misses == 3
 

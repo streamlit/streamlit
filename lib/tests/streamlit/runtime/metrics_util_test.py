@@ -1476,14 +1476,16 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     ctx = create_mock_script_run_ctx()
     stats = ctx.shared.stats.current_thread_stats().cache
     stats.open_call(0.0)
-    stats.cache_data.calls = 3
+    stats.cache_data.calls = 5
     stats.cache_data.hits = 2
-    stats.cache_data.misses = 1
+    stats.cache_data.misses = 3
     stats.cache_data.stale_hits = 1
     stats.cache_data.expired_misses = 1
-    stats.cache_data.add_expired_compute_time(1.5, 1.5)
+    stats.cache_data.add_expired_compute_time(1.5, 1.0)
+    stats.cache_data.evicted_misses = 2
+    stats.cache_data.evicted_miss_compute_time = 0.5
     stats.cache_data.compute_time = 1.5
-    stats.cache_data.longest_compute_time = 1.5
+    stats.cache_data.longest_compute_time = 1.0
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
     stats.close_call(2.0, 1.751)
@@ -1495,20 +1497,20 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     usage = msg.page_profile.cache_usage
     assert not usage.HasField("cache_resource")
     assert usage.cache_data.hits == 2
-    assert usage.cache_data.misses == 1
+    assert usage.cache_data.misses == 3
     assert usage.cache_data.stale_hits == 1
     assert usage.cache_data.expired_misses == 1
-    assert usage.cache_data.evicted_misses == 0
-    assert usage.cache_data.evicted_miss_compute_time == 0
+    assert usage.cache_data.evicted_misses == 2
+    assert usage.cache_data.evicted_miss_compute_time == 500_000
     assert list(usage.cache_data.expired_compute_time_by_staleness) == [
         0,
-        1_500_000,
+        1_000_000,
         0,
         0,
         0,
     ]
     assert usage.cache_data.compute_time == 1_500_000
-    assert usage.cache_data.longest_compute_time == 1_500_000
+    assert usage.cache_data.longest_compute_time == 1_000_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
     # The compute, wait and overhead times minus the async overlap.
