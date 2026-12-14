@@ -407,6 +407,10 @@ describe("parsePastedDate", () => {
     expect(parsePastedDate("2024/04/31", "YYYY/MM/DD")).toBeNull()
   })
 
+  it("returns null when the format has no token for one of the parts", () => {
+    expect(parsePastedDate("2024/01/15", "YYYY/MM")).toBeNull()
+  })
+
   it("accepts valid day-of-month at month boundary (April 30)", () => {
     expect(parsePastedDate("2024/04/30", "YYYY/MM/DD")).toEqual(
       new CalendarDate(2024, 4, 30)
@@ -688,6 +692,22 @@ describe("quick-select availability snapping", () => {
     })
   })
 
+  it.each([
+    {
+      description: "end is before minDate",
+      start: new CalendarDate(2019, 12, 1),
+      end: new CalendarDate(2019, 12, 8),
+    },
+    {
+      description: "start is after its end",
+      start: new CalendarDate(2024, 3, 15),
+      end: new CalendarDate(2024, 3, 8),
+    },
+  ])("drops a preset whose $description", ({ start, end }) => {
+    const preset = { id: "pastWeek", label: "Past Week", start, end }
+    expect(snapQuickSelectPreset(preset, minDate, maxDate, null)).toBeNull()
+  })
+
   it("drops a preset whose start is after maxDate", () => {
     const tightMax = new CalendarDate(2024, 3, 1)
     const preset = {
@@ -761,6 +781,20 @@ describe("quick-select availability snapping", () => {
         maxDate,
         () => true
       )
+    ).toBeNull()
+  })
+
+  it("findAvailableOnOrAfter/OnOrBefore return null at the calendar's year limits", () => {
+    // CalendarDate clamps at its limits, so stepping past them returns the same
+    // date. findAvailable stops there instead of looping forever.
+    const latest = new CalendarDate(9999, 12, 31)
+    expect(
+      findAvailableOnOrAfter(latest, minDate, undefined, () => true)
+    ).toBeNull()
+
+    const earliest = new CalendarDate("BC", 9999, 1, 1)
+    expect(
+      findAvailableOnOrBefore(earliest, earliest, undefined, () => true)
     ).toBeNull()
   })
 })
@@ -895,6 +929,13 @@ describe("readCalendarDateFromField", () => {
   it("returns null for a missing field", () => {
     expect(readCalendarDateFromField(null)).toBeNull()
   })
+
+  it("returns null for a field without date segments", () => {
+    expect(
+      readCalendarDateFromField(makeField([{ type: "literal", text: "/" }]))
+    ).toBeNull()
+    expect(readCalendarDateFromField(makeField([]))).toBeNull()
+  })
 })
 
 describe("calendarDateFromSegments", () => {
@@ -932,6 +973,32 @@ describe("calendarDateFromSegments", () => {
         { lenient: true }
       )?.toString()
     ).toBe("2020-01-10")
+  })
+
+  it("skips short years in lenient mode and returns null when no full year remains", () => {
+    // Lenient mode skips the 2-digit year and keeps reading; strict mode would
+    // abort here.
+    expect(
+      calendarDateFromSegments(
+        [
+          makeSegment("year", "20"),
+          makeSegment("year", "2020"),
+          makeSegment("month", "01"),
+          makeSegment("day", "10"),
+        ],
+        { lenient: true }
+      )?.toString()
+    ).toBe("2020-01-10")
+    expect(
+      calendarDateFromSegments(
+        [
+          makeSegment("year", "20"),
+          makeSegment("month", "01"),
+          makeSegment("day", "10"),
+        ],
+        { lenient: true }
+      )
+    ).toBeNull()
   })
 
   it("aborts on a non-numeric segment in strict mode", () => {
