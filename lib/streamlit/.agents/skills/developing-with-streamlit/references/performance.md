@@ -2,40 +2,19 @@
 
 You control how much code an interaction reruns: the full script, a single fragment, or nothing until the user submits a form. Keep each rerun cheap by caching expensive work and running it only when the content that needs it is shown. Slowness comes from expensive work left in the rerun path, so find that work before choosing a fix.
 
-## Find where time goes
+## Find where time goes, then choose a fix
 
-Measure before changing code. Time the calls you suspect with standard Python and print the result, which appears in the server's console output:
-
-```python
-import time
-
-start = time.perf_counter()
-df = load_sales(region)
-print(f"load_sales: {time.perf_counter() - start:.2f}s")
-```
-
-Time the whole script first, then narrow down to the slow statements. Repeat the slow interaction a few times, in the browser or with the agent API (see `testing.md`). To see what's slow inside one call, profile it with Python's `cProfile`. Read the timings like this:
-
-- **Slow on every rerun:** the work isn't cached, or its cache misses because an argument changes each run (the `Running func(...)` spinner appears every time). A very large cached value also costs time on every hit, because `st.cache_data` returns a copy.
-- **Slow only on first load or after `ttl` expires:** the cache is empty or expired. Render the layout first, show loading states, and consider background refresh or pre-computation.
-- **Slow I/O (queries, API calls):** cache it, and overlap independent waits with parallel fragments.
-- **Slow compute (pandas, models):** cache it or pre-compute it. On standard (GIL) Python builds, parallel fragments don't overlap pure-Python compute.
-- **Python is fast but the page is slow:** the browser is the bottleneck, often a chart or table with too many rows.
-
-## Choose a fix by concern
-
-Each row lists the sections below that address a concern. A feature can appear in several rows.
+Before changing code, use standard Python timing to find which statements are slow. Then pick the row that matches what you see; each row lists the sections below that address it, and a feature can appear in several rows.
 
 | Concern | Sections |
 |---------|----------|
 | **Slow first load:** lots of data, but the first load shouldn't be frustrating | [Render stable UI before slow work](#render-stable-ui-before-slow-work), [Parallel fragments](#parallel-fragments), [Perceived performance](#perceived-performance-loading-states), [Conditional rendering](#conditional-rendering), [Pre-computation](#pre-computation), [Charts with large data](#charts-with-large-data) |
 | **Slow interactions:** the app doesn't feel snappy | [Caching](#caching), [Conditional rendering](#conditional-rendering), [Fragments](#fragments), [Keyed reruns](#keyed-reruns--target-a-fragment-from-a-callback), [Forms](#forms-to-batch-interactions), [Skip reruns on individual widgets](#skip-reruns-on-individual-widgets-advanced), [Client-side validation](#client-side-validation) |
 | **Freshness versus cost:** load data only when needed | [TTL for fresh data](#ttl-for-fresh-data), [Background refresh](#background-refresh-serve-stale-while-updating), [Bound cache growth](#bound-cache-growth), [Pre-computation](#pre-computation) |
-| **Memory and many users:** the app slows down or crashes as users join or uptime grows | [Bound cache growth](#bound-cache-growth), [@st.cache_resource for connections](#stcache_resource-for-connections) |
+| **Memory and many users:** the app slows down or crashes as users join or uptime grows | [Bound cache growth](#bound-cache-growth), [@st.cache_resource for connections](#stcache_resource-for-connections); keep large datasets out of `st.session_state`, where each session holds its own copy |
 | **Live data:** the app needs real-time updates | [Fragments](#fragments) with `run_every`, [TTL for fresh data](#ttl-for-fresh-data), [Background refresh](#background-refresh-serve-stale-while-updating), [Keyed reruns](#keyed-reruns--target-a-fragment-from-a-callback) |
-| **Can't tell why it's slow** | [Find where time goes](#find-where-time-goes) |
-
-For memory, also keep large datasets out of `st.session_state`. Each session holds its own copy, so store keys or filters there and load the data through a cache.
+| **Cached work is still slow on every rerun:** an argument changes each run (the `Running func(...)` spinner appears every time), or the value is so large that the copy `st.cache_data` returns on each hit is expensive | [@st.cache_data for data](#stcache_data-for-data), [Pre-computation](#pre-computation) |
+| **Python is fast, but the page is slow:** the browser is the bottleneck, often a chart or table with too many rows | [Charts with large data](#charts-with-large-data) |
 
 ## Caching
 
@@ -61,6 +40,11 @@ Use for connections, API clients, ML models—objects that can't be serialized. 
 
 ```python
 @st.cache_resource
+def get_client():
+    return OpenAI(api_key=st.secrets["openai_key"])
+
+
+@st.cache_resource
 def load_model():
     return torch.load("model.pt")
 ```
@@ -70,12 +54,17 @@ Note: `st.connection()` already handles caching internally — don't wrap it in 
 ### TTL for fresh data
 
 ```python
-@st.cache_data(ttl="5m")
+@st.cache_data(ttl="5m")  # 5 minutes
 def get_metrics():
     return api.fetch()
+
+
+@st.cache_data(ttl="1h")  # 1 hour
+def load_reference_data():
+    return pd.read_csv("large_reference.csv")
 ```
 
-Pick `ttl` by how stale the data can be: `"1m"` or less for real-time dashboards, `"5m"` to `"15m"` for metrics and reports, `"1h"` or more for reference data, and no `ttl` for static data.
+**Guidelines:** real-time dashboards → `ttl="1m"` or less; metrics/reports → `ttl="5m"` to `ttl="15m"`; reference data → `ttl="1h"` or more; static data → no TTL.
 
 ### Background refresh (serve stale while updating)
 
@@ -149,13 +138,27 @@ def get_large_report(report_id):
 Use `@st.fragment` to isolate reruns for self-contained UI pieces.
 
 ```python
-# GOOD: Typing reruns only this fragment, not the whole app
+# BAD: Full app reruns
+st.metric("Users", get_count())
+st.button("Refresh")
+query = st.text_input("Search", type="search", live=True)
+st.dataframe(search(query))
+
+
+# GOOD: Only fragment reruns
+@st.fragment
+def live_metrics():
+    st.metric("Users", get_count())
+    st.button("Refresh")
+
+
 @st.fragment
 def live_search():
     query = st.text_input("Search", type="search", live=True)
     st.dataframe(search(query))
 
 
+live_metrics()
 live_search()
 ```
 
@@ -203,8 +206,28 @@ st.button("Refresh all", on_click=lambda: st.rerun(["charts", "table"]))
 Use `parallel=True` to run independent fragments concurrently during full app reruns. Each parallel fragment is dispatched to a thread pool, so multiple slow operations overlap instead of running sequentially. To paint the page's layout and every card's size first, call each fragment inside `with st.skeleton(height=...)` from the main script. That block covers only full-app runs, so if a fragment's own reruns, such as `run_every` refreshes, can be slow, also wrap its body in `with st.skeleton()` (see "Layout-first loading" in `dashboards.md`).
 
 ```python
-# Each query takes ~3s. These overlap (~3s total) instead of running one after
-# another (~9s total).
+# BAD: Three slow queries run sequentially (~9s total)
+@st.fragment
+def revenue():
+    st.metric("Revenue", query_revenue())  # ~3s
+
+
+@st.fragment
+def users():
+    st.metric("Users", query_users())  # ~3s
+
+
+@st.fragment
+def orders():
+    st.metric("Orders", query_orders())  # ~3s
+
+
+revenue()
+users()
+orders()
+
+
+# GOOD: Three slow queries run concurrently (~3s total)
 @st.fragment(parallel=True)
 def revenue():
     st.metric("Revenue", query_revenue())
@@ -225,20 +248,11 @@ users()
 orders()
 ```
 
-**When to use `parallel=True`:**
+**When to use `parallel=True`:** independent, slow operations (DB queries, API calls, model inference) in multiple fragments that don't depend on each other's output.
 
-- Independent, slow operations (DB queries, API calls, model inference)
-- Multiple fragments that don't depend on each other's output
+**When NOT to use:** fragments that depend on each other's Session State writes, or pure-Python CPU-bound work on standard (GIL) Python builds: threads share the GIL, so it doesn't overlap, and busy workers can delay the page's first paint.
 
-**When NOT to use:**
-
-- Fragments that depend on each other's Session State writes
-- Pure-Python CPU-bound work on standard (GIL) Python builds: threads share the GIL, so it doesn't overlap, and busy workers can delay the page's first paint
-
-**Thread safety rules:**
-
-- Each parallel fragment should write to its own Session State keys
-- Avoid unsynchronized mutations of shared mutable objects across fragments
+**Thread safety rules:** each parallel fragment should write to its own Session State keys. Avoid unsynchronized mutations of shared mutable objects across fragments.
 
 **Where to put controls during a long load.** Put a control in the main script when it must stay responsive while one fragment is much slower than the rest.
 
@@ -280,11 +294,7 @@ with st.form("invite", border=False):
         st.form_submit_button("Invite")
 ```
 
-**When to use forms:**
-
-- Multiple related inputs (signup, filters, settings)
-- Text inputs where typing triggers expensive operations
-- Any UI where "submit" semantics make sense
+**When to use forms:** multiple related inputs (signup, filters, settings), text inputs where typing triggers expensive operations, and any UI where "submit" semantics make sense.
 
 **When NOT to use forms:** If inputs depend on each other (e.g., selecting a country should update available cities), forms won't work since there's no rerun until submit. See [Skip reruns on individual widgets](#skip-reruns-on-individual-widgets-advanced) for an alternative.
 
