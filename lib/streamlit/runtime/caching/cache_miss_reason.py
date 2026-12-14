@@ -40,6 +40,9 @@ All function caches in the process share ``REMOVAL_RECORD_CAP`` records
 functions. A record is about 330 bytes, so the records stay around 1.3MB. Past
 the cap the oldest record in the process is dropped, whichever function it
 belongs to, and a later miss for that key is new.
+
+Only the page profile reads the records, so with ``browser.gatherUsageStats``
+off the caches keep none.
 """
 
 from __future__ import annotations
@@ -51,9 +54,13 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Final, Literal, TypeAlias
 
+from streamlit import config
+from streamlit.logger import get_logger
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
     EXPIRED_STALENESS_BUCKETS,
 )
+
+_LOGGER: Final = get_logger(__name__)
 
 # Shared by every function cache in the process. See the module docstring for
 # the cost.
@@ -178,6 +185,10 @@ class RemovedKeyLog:
     in ``_suppress`` until the cleanup pass removes it, so that pass does not
     record the key as an expiry. ``_suppress`` only holds keys still stored in
     the cache, so it stays within the cache's entry count.
+
+    A log created while ``browser.gatherUsageStats`` is off is disabled: it
+    keeps no records and classifies every miss as new. Caches skip installing
+    their removal callback for a disabled log.
     """
 
     def __init__(
@@ -186,6 +197,7 @@ class RemovedKeyLog:
         """``storage_ttl`` is the ttl the cache stores entries for: the hard
         ttl in background mode, and None or inf without a ttl.
         """
+        self.enabled: Final[bool] = bool(config.get_option("browser.gatherUsageStats"))
         self._storage_ttl = storage_ttl
         self._records = _PROCESS_RECORDS if records is None else records
         self._id = next(_log_ids)
@@ -200,22 +212,31 @@ class RemovedKeyLog:
         A key that was explicitly cleared is not recorded: the cleanup pass
         that finally removes it would otherwise make the next miss look expired.
         """
+        if not self.enabled:
+            return
         if key in self._suppress:
             self._suppress.discard(key)
             return
-        storage_ttl = self._storage_ttl
-        drop_after = (
-            storage_expiry + RECORD_LIFETIME_TTLS * max(storage_ttl, 0.0)
-            if storage_ttl is not None and math.isfinite(storage_ttl)
-            else math.inf
-        )
-        self._records.add(
-            (self._id, key),
-            _Removal(reason, storage_expiry, self._generation, drop_after),
-        )
+        try:
+            storage_ttl = self._storage_ttl
+            drop_after = (
+                storage_expiry + RECORD_LIFETIME_TTLS * max(storage_ttl, 0.0)
+                if storage_ttl is not None and math.isfinite(storage_ttl)
+                else math.inf
+            )
+            self._records.add(
+                (self._id, key),
+                _Removal(reason, storage_expiry, self._generation, drop_after),
+            )
+        except Exception as ex:
+            # This runs inside cache expiry and eviction, which must still
+            # release the removed values.
+            _LOGGER.debug("Failed to record a cache removal", exc_info=ex)
 
     def forget(self, key: str) -> None:
         """Drop ``key`` because it was written again."""
+        if not self.enabled:
+            return
         self._records.pop((self._id, key))
         self._suppress.discard(key)
 
@@ -225,6 +246,8 @@ class RemovedKeyLog:
         ``expired_entry_remains`` is true when the entry is past its ttl but
         still stored, waiting for the cleanup pass. That pass must not record it.
         """
+        if not self.enabled:
+            return
         self._records.pop((self._id, key))
         if expired_entry_remains:
             self._suppress.add(key)
@@ -254,7 +277,7 @@ class RemovedKeyLog:
         Either way, a miss more than ``RECORD_LIFETIME_TTLS`` freshness ttls
         past the entry's expiry is new.
         """
-        if key in self._suppress:
+        if not self.enabled or key in self._suppress:
             return CacheMissClassification("new")
         removal = self._records.get((self._id, key), now)
         if removal is not None and removal.generation != self._generation:

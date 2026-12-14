@@ -969,7 +969,7 @@ class CachedFunc(Generic[P, R]):
 
             # We acquired the lock before any other thread. Compute the value!
             # Classify before the write below drops this key's removal record.
-            call_timer.begin_compute(cache.classify_miss(value_key))
+            call_timer.begin_compute(functools.partial(cache.classify_miss, value_key))
             try:
                 with self._info.cached_message_replay_ctx.calling_cached_function(
                     self._info.func
@@ -1163,7 +1163,9 @@ class CachedFunc(Generic[P, R]):
                         "Async computation owner has no invalidation token"
                     )
                 # Classify before the write below drops this key's removal record.
-                call_timer.begin_compute(cache.classify_miss(value_key))
+                call_timer.begin_compute(
+                    functools.partial(cache.classify_miss, value_key)
+                )
                 try:
                     with self._info.cached_message_replay_ctx.calling_cached_function(
                         self._info.func

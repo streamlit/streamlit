@@ -145,7 +145,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             ),
             on_removed=(
                 _create_on_removed_callback(self)
-                if self._removal_log is not None
+                if self._removal_log is not None and self._removal_log.enabled
                 else None
             ),
         )

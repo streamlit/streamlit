@@ -1134,6 +1134,7 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         assert released == [1, 2]
 
 
+@patch_config_options({"browser.gatherUsageStats": True})
 def test_removal_callback_does_not_pin_resource_cache() -> None:
     """The removal callback does not keep the cache alive until cyclic GC."""
     cache: ResourceCache[int] = ResourceCache(
@@ -1144,6 +1145,7 @@ def test_removal_callback_does_not_pin_resource_cache() -> None:
         display_name="pin",
         on_release=lambda _value: None,
     )
+    assert cache._mem_cache._on_removed is not None
     cache_ref = weakref.ref(cache)
 
     del cache

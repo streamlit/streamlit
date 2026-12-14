@@ -65,10 +65,6 @@ import time
 from typing import TYPE_CHECKING, Final
 
 from streamlit.logger import get_logger
-from streamlit.runtime.caching.cache_miss_reason import (
-    CacheMissClassification,
-    CacheMissReason,
-)
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
@@ -77,7 +73,13 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from streamlit.runtime.caching.cache_metrics import FunctionCacheMetrics
+    from streamlit.runtime.caching.cache_miss_reason import (
+        CacheMissClassification,
+        CacheMissReason,
+    )
     from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
         CacheTotals,
         ThreadCacheStats,
@@ -153,18 +155,24 @@ class CacheCallTimer:
         self._enter_cache_code()
 
     def begin_compute(
-        self, classification: CacheMissClassification | None = None
+        self, classify_miss: Callable[[], CacheMissClassification] | None = None
     ) -> None:
         """Start timing the cached function, and count the call as a miss.
 
-        ``classification`` is the cache layer's miss reason. Without one, the
-        miss is new.
+        ``classify_miss`` returns the cache layer's miss reason. It runs only
+        when the page profile records the call. Without it, or if it raises,
+        the miss is new.
         """
-        if classification is None:
-            classification = CacheMissClassification("new")
         self._metrics.record_miss()
-        self._miss_reason = classification.reason
-        self._miss_staleness_ttls = classification.staleness_ttls
+        if self._thread_stats is not None and classify_miss is not None:
+            try:
+                classification = classify_miss()
+            except Exception as ex:
+                # Telemetry must never reach the cached function's caller.
+                _LOGGER.debug("Failed to classify a cache miss", exc_info=ex)
+            else:
+                self._miss_reason = classification.reason
+                self._miss_staleness_ttls = classification.staleness_ttls
         self._compute_start = time.perf_counter()
         if self._thread_stats is None:
             return

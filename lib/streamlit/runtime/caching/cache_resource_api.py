@@ -815,7 +815,7 @@ class ResourceCache(Cache[R]):
             timer=cache_utils.TTLCACHE_TIMER,
             on_release=wrapped_on_release,
             on_evict=self._metrics.record_evictions,
-            on_removed=on_removed,
+            on_removed=on_removed if self._removal_log.enabled else None,
         )
         self._mem_cache_lock = threading.Lock()
         self.validate = validate

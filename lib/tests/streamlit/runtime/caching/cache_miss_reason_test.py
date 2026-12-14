@@ -49,7 +49,7 @@ from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
 )
-from tests.testutil import create_mock_script_run_ctx
+from tests.testutil import create_mock_script_run_ctx, patch_config_options
 
 CACHE_DECORATORS: list[tuple[str, Any]] = [
     ("cache_data", st.cache_data),
@@ -66,6 +66,13 @@ class _Clock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+@pytest.fixture(autouse=True)
+def _gather_usage_stats():
+    """Turn usage stats on, which the test config turns off, so caches keep records."""
+    with patch_config_options({"browser.gatherUsageStats": True}):
+        yield
 
 
 @pytest.fixture
@@ -776,3 +783,103 @@ def test_disk_persistence_does_not_record_memory_removals() -> None:
     storage.set("b", b"b")
 
     assert storage.classify_removed_key("a", fresh_ttl=10).reason == "new"
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_usage_stats_off_keeps_no_removal_records(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
+    """With browser.gatherUsageStats off, caches neither store nor look up records."""
+    ctx.gather_usage_stats = False
+    record_calls: list[str] = []
+    for method_name in ("add", "pop", "get"):
+        monkeypatch.setattr(
+            RemovalRecords,
+            method_name,
+            lambda *_args, _name=method_name, **_kwargs: record_calls.append(_name),
+        )
+
+    with patch_config_options({"browser.gatherUsageStats": False}):
+
+        @decorator(max_entries=1, show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        load(2)
+        assert load(1) == 1
+
+    assert record_calls == []
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_unrecorded_misses_are_not_classified(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
+    """A miss that the page profile doesn't record skips classification."""
+    ctx.gather_usage_stats = False
+    classified: list[str] = []
+    monkeypatch.setattr(
+        RemovedKeyLog,
+        "classify",
+        lambda _self, key, **_kwargs: classified.append(key),
+    )
+
+    @decorator(max_entries=1, show_spinner=False)
+    def load(x: int) -> int:
+        return x
+
+    load(1)
+    load(2)
+    load(1)
+
+    assert classified == []
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_failed_classification_counts_a_new_miss(
+    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+) -> None:
+    """An error while classifying a miss doesn't reach the caller, and the miss is new."""
+
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("classify failed")
+
+    monkeypatch.setattr(RemovedKeyLog, "classify", fail)
+
+    @decorator(max_entries=1, show_spinner=False)
+    def load(x: int) -> int:
+        return x
+
+    load(1)
+    load(2)
+    assert load(1) == 1
+
+    totals = _totals(ctx, name)
+    assert totals.misses == 3
+    assert totals.evicted_misses == 0
+
+
+def test_failed_record_still_releases_the_expired_resource(
+    ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error while recording a removal doesn't stop the cleanup pass."""
+
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("record failed")
+
+    monkeypatch.setattr(RemovalRecords, "add", fail)
+    released: list[int] = []
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @st.cache_resource(ttl=10, on_release=released.append, show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        timer.return_value = 11
+        # Writing 2 reaps the expired entry for 1.
+        assert load(2) == 2
+
+    assert released == [1]
