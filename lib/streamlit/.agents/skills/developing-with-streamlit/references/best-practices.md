@@ -170,8 +170,18 @@ import streamlit as st
 
 page = st.navigation(
     [
-        st.Page("app_pages/home.py", title="Home", icon=":material/home:"),
-        st.Page("app_pages/sales.py", title="Sales", icon=":material/analytics:"),
+        st.Page(
+            "app_pages/home.py",
+            title="Home",
+            icon=":material/home:",
+            help="Overview of key metrics and recent activity.",
+        ),
+        st.Page(
+            "app_pages/sales.py",
+            title="Sales",
+            icon=":material/analytics:",
+            help="Sales trends by region and product.",
+        ),
     ]
 )
 
