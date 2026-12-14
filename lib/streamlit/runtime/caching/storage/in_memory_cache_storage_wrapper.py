@@ -32,7 +32,7 @@ from streamlit.runtime.caching.storage.cache_storage_protocol import (
     CacheStorageContext,
     CacheStorageKeyNotFoundError,
 )
-from streamlit.runtime.caching.ttl_cache import TTLCache, TTLCacheEvictionReason
+from streamlit.runtime.caching.ttl_cache import TTLCache
 from streamlit.runtime.stats import CACHE_MEMORY_FAMILY, CacheStat
 
 if TYPE_CHECKING:
@@ -54,24 +54,6 @@ def _create_on_remove_callback(
             live_storage._on_mem_cache_remove(key, value)
 
     return on_remove
-
-
-def _create_on_removed_callback(
-    storage: InMemoryCacheStorageWrapper,
-) -> Callable[[str, TTLCacheEvictionReason, float], None]:
-    """Create an automatic-removal callback that does not keep its storage alive.
-
-    A bound method stored on the TTL cache would cycle back to the wrapper, so
-    the wrapper would stay alive until cyclic GC.
-    """
-    storage_ref = weakref.ref(storage)
-
-    def on_removed(key: str, reason: TTLCacheEvictionReason, expiry: float) -> None:
-        live_storage = storage_ref()
-        if live_storage is not None:
-            live_storage._record_automatic_removal(key, reason, expiry)
-
-    return on_removed
 
 
 class InMemoryCacheStorageWrapper(CacheStorage):
@@ -143,8 +125,9 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 if self._eviction_metrics is not None
                 else None
             ),
+            # Bound to the log, which holds no reference back to this wrapper.
             on_removed=(
-                _create_on_removed_callback(self)
+                self._removal_log.record_automatic_removal
                 if self._removal_log is not None and self._removal_log.enabled
                 else None
             ),
@@ -311,7 +294,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             removals = self._take_pending_removals()
             self._report_removals(removals)
             if self._removal_log is not None:
-                self._removal_log.note_explicit_clear(key, expired_entry_remains=False)
+                self._removal_log.forget(key)
 
     def _on_mem_cache_remove(self, key: str, _value: bytes) -> None:
         generation = self._generations.pop(key, None)
@@ -341,16 +324,6 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             self._global_budget.activate_storage_entries(
                 self._global_storage_id, entries
             )
-
-    def _record_automatic_removal(
-        self, key: str, reason: TTLCacheEvictionReason, expiry: float
-    ) -> None:
-        """Record a ttl or capacity removal. Called under ``_mem_cache_lock``."""
-        if self._removal_log is None:
-            return
-        self._removal_log.record(
-            key, "expired" if reason == "ttl" else "evicted", expiry
-        )
 
     def classify_removed_key(
         self,

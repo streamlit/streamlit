@@ -313,12 +313,20 @@ class TTLCache(MutableMapping[K, V]):
 
     def popitem(self) -> tuple[K, V]:
         """Remove and return the least-recently-used non-expired ``(key, value)``."""
+        key, _, value = self._pop_lru()
+        return key, value
+
+    def _pop_lru(self) -> tuple[K, float, V]:
+        """Reap expired entries, then remove the least-recently-used entry and
+        return its key, expiry, and value.
+        """
         self.expire()
         try:
             key = next(iter(self._data))
         except StopIteration:
             raise KeyError(f"{type(self).__name__} is empty") from None
-        return key, self._remove(key)
+        expiry = self._expirations[key]
+        return key, expiry, self._remove(key)
 
     def _evict_lru(self, reason: TTLCacheEvictionReason) -> V:
         """Evict the least-recently-used entry to make room for a write.
@@ -327,17 +335,9 @@ class TTLCache(MutableMapping[K, V]):
         after calling super(), so the eviction is reported even if the release
         raises.
         """
-        # Remove the entry here instead of through popitem(). A subclass
-        # popitem() releases the value, and that release must run only after
-        # the eviction is reported (see TTLCleanupCache._evict_lru). expire()
-        # still runs first, matching popitem().
-        self.expire()
-        try:
-            key = next(iter(self._data))
-        except StopIteration:
-            raise KeyError(f"{type(self).__name__} is empty") from None
-        expiry = self._expirations[key]
-        value = self._remove(key)
+        # Not popitem(): a subclass popitem() releases the value, which must
+        # happen only after the eviction is reported.
+        key, expiry, value = self._pop_lru()
         if self._on_removed is not None:
             self._on_removed(key, reason, expiry)
         if self._on_evict is not None:

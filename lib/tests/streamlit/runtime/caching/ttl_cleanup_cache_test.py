@@ -161,6 +161,21 @@ class TestTTLCleanupCache:
         assert released_items == [11, 13]
         assert list(test_cache.keys()) == [0, 2, 4]
 
+    def test_safe_del_releases_an_expired_entry_and_ignores_a_missing_key(self):
+        """safe_del() removes and releases an entry that expired but wasn't reaped."""
+        released_items = []
+        # ttl=0 means the entry is expired the moment it is written.
+        test_cache = TTLCleanupCache(
+            maxsize=500, ttl=0, timer=fake_timer, on_release=released_items.append
+        )
+        test_cache[0] = 10
+
+        test_cache.safe_del(0)
+        test_cache.safe_del(1)
+
+        assert released_items == [10]
+        assert test_cache.expiration(0) is None
+
     def test_on_evict_is_forwarded(self):
         """Automatic evictions are reported; release-hook clears are not."""
         evictions: list[tuple[str, int]] = []

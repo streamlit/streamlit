@@ -123,10 +123,13 @@ def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
     return log.classify(key, **params)
 
 
-def test_removal_log_cap_drops_the_oldest_record() -> None:
+def test_removal_log_cap_drops_the_oldest_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Past the cap, the oldest key is forgotten and classifies as new."""
     assert REMOVAL_RECORD_CAP == 4096
-    log = _log(records=RemovalRecords(max_records=2))
+    monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 2)
+    log = _log()
     log.record("a", "evicted", 1.0)
     log.record("b", "expired", 2.0)
     log.record("a", "expired", 3.0)
@@ -189,9 +192,10 @@ def test_lookups_drop_a_bounded_number_of_expired_records(
     assert not records._records
 
 
-def test_function_caches_share_one_cap() -> None:
+def test_function_caches_share_one_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     """One function's removals push out another's oldest record."""
-    records = RemovalRecords(max_records=2)
+    monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 2)
+    records = RemovalRecords()
     first, second = _log(records=records), _log(records=records)
     first.record("a", "evicted", 1.0)
     second.record("b", "evicted", 2.0)
@@ -245,19 +249,6 @@ def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
     untimed = _log(storage_ttl=None)
     untimed.record("k", "expired", 20.0)
     assert _classify(untimed, "k", now=30.0, fresh_ttl=None).reason == "new"
-
-
-def test_explicit_clear_hides_an_expired_entry_that_is_still_stored() -> None:
-    """A cleared key that cleanup has not reaped yet is new, and stays new."""
-    log = _log()
-    log.record("k", "expired", 10.0)
-    log.note_explicit_clear("k", expired_entry_remains=True)
-
-    assert _classify(log, "k", now=20.0, stored_expiry=10.0).reason == "new"
-    # Cleanup consumes the suppression and does not record the key. The entry
-    # is gone after that pass, so the following miss is new.
-    log.record("k", "expired", 10.0)
-    assert _classify(log, "k", now=20.0).reason == "new"
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
@@ -621,7 +612,6 @@ def test_hits_do_not_touch_removal_records(
         "record",
         "forget",
         "clear",
-        "note_explicit_clear",
         "classify",
     ):
         monkeypatch.setattr(

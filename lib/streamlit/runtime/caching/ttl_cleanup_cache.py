@@ -109,10 +109,8 @@ class TTLCleanupCache(TTLCache[K, V]):
                 break
 
     def safe_del(self, key: K) -> None:
-        """Delete that calls _on_release."""
-        has_value = key in self
-        old_value = self.get(key)
-        del self[key]
-        # Check has_value, not None, to allow for None values.
-        if has_value:
-            self._on_release(old_value)
+        """Delete ``key`` and release its value, including an expired entry
+        that has not been reaped yet. Does nothing for a key that isn't stored.
+        """
+        if self.expiration(key) is not None:
+            self._on_release(self._remove(key))
