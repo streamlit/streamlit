@@ -133,8 +133,8 @@ class _Candidate:
     env_root: Path | None = None
     # Why running this interpreter could cause trouble; such a candidate never runs.
     skip_reason: str = ""
-    # Not tied to the project (this script's or a PATH Python), so its Streamlit
-    # may not be the one the app runs with.
+    # Not tied to the project (an unrelated active env, this script's Python,
+    # or a PATH Python), so its Streamlit may not be the one the app runs with.
     outside_project: bool = False
 
 
@@ -371,6 +371,15 @@ def _canonical_path(path: str | Path) -> str:
     return os.path.normcase(os.path.realpath(os.path.expanduser(str(path))))
 
 
+def _is_within(path: Path, directory: Path) -> bool:
+    """Whether ``path`` is ``directory`` or inside it."""
+    canonical_path = _canonical_path(path)
+    canonical_dir = _canonical_path(directory)
+    with contextlib.suppress(ValueError):
+        return os.path.commonpath([canonical_path, canonical_dir]) == canonical_dir
+    return False
+
+
 def _project_environments(dirs: list[Path], project_dir: Path) -> Iterator[_Candidate]:
     """Yield uv's selected environment, then those in the project and its parents."""
     # uv uses this instead of `.venv`, which may be stale or belong to another
@@ -441,12 +450,15 @@ def _poetry_environment(dirs: list[Path], deadline: float) -> Iterator[_Candidat
         yield _env_candidate("Poetry environment", Path(path))
 
 
-def _active_and_path_interpreters() -> Iterator[_Candidate]:
+def _active_and_path_interpreters(project_dir: Path) -> Iterator[_Candidate]:
     """Yield activated environments, this script's interpreter, and PATH Pythons."""
     for variable in ("VIRTUAL_ENV", "CONDA_PREFIX"):
         value = os.environ.get(variable)
         if value:
-            yield _env_candidate(f"${variable}", Path(value))
+            env_root = Path(value)
+            candidate = _env_candidate(f"${variable}", env_root)
+            candidate.outside_project = not _is_within(env_root, project_dir)
+            yield candidate
     if sys.executable:
         candidate = _python_candidate(
             "Python running this script", Path(sys.executable)
@@ -482,7 +494,7 @@ def _candidates(project_dir: Path, deadline: float) -> Iterator[_Candidate]:
         _project_environments(dirs, project_dir),
         _recorded_environments(dirs),
         _poetry_environment(dirs, deadline),
-        _active_and_path_interpreters(),
+        _active_and_path_interpreters(project_dir),
     )
     for section in sections:
         # A lookup that fails (for example, on a folder the user cannot read)
@@ -572,17 +584,18 @@ def _install_step(
         f'"streamlit>={_FIRST_VERSION_WITH_SKILLS}"' if upgrade else "streamlit"
     )
     manager_command = _manager_install_command(project_dir, requirement)
-    # Never suggest installing into an outside-project Python (such as one on
-    # PATH) when the project has no environment or lockfile; suggest a new
-    # project environment instead, regardless of that Python's version.
+    # An outside-project Python (such as an unrelated active env or one on
+    # PATH) may not be the app's, so without a project-managed install command,
+    # suggest a new project environment instead of installing into it, whatever
+    # its Python version.
     if not upgrade and candidate.outside_project and manager_command is None:
         return (
-            "If this task sets up a new app or project environment (or the "
-            "user agrees), create a project environment and install Streamlit "
-            "first (before writing app code), then re-run this script "
-            "(for example, `uv init && uv add streamlit` or `uv venv && "
-            "uv pip install streamlit`, or create a `.venv` and install "
-            "`streamlit` into it)."
+            "If this task sets up a new app or project environment, or the "
+            "user agrees, create a project environment with Python 3.10 or "
+            "newer and install Streamlit in it before writing app code. For "
+            "example, run `uv init --bare && uv add streamlit` or "
+            "`uv venv && uv pip install --python .venv streamlit`, or create "
+            "a `.venv` and install `streamlit` into it. Then re-run this script."
         )
     # A package manager picks the Python for the environment it creates, so an
     # old Python outside any project environment (such as the launcher's) is no
@@ -593,6 +606,13 @@ def _install_step(
     with contextlib.suppress(ValueError):
         python = tuple(int(part) for part in result.python.split("."))
         if python < _MIN_PYTHON_WITH_SKILLS and not manager_picks_python:
+            if candidate.outside_project:
+                return (
+                    f"This environment uses Python {result.python}, and "
+                    "Streamlit releases with the bundled skill need Python "
+                    "3.10 or newer, so it cannot be upgraded in place to a "
+                    "release with the bundled skill."
+                )
             return (
                 f"This environment uses Python {result.python}, and Streamlit "
                 "releases with the bundled skill need Python 3.10 or newer. Only "
@@ -613,10 +633,16 @@ def _install_step(
             "Only if the user asked for it or agrees, upgrade Streamlit, then "
             f"re-run this script:\n     {command}"
         )
+    if candidate.outside_project:
+        return (
+            "If this task sets up the project's environment (such as creating "
+            "a new app or syncing a lockfile) or the user agrees, install "
+            "Streamlit before writing app code, then re-run this script:\n"
+            f"     {command}"
+        )
     return (
-        "If this task already requires installing Streamlit (such as creating "
-        "a new app) or the user agrees, install it before writing app code, "
-        f"then re-run this script:\n     {command}"
+        "Only if the user asked for it or agrees, install Streamlit before "
+        f"writing app code, then re-run this script:\n     {command}"
     )
 
 
@@ -672,10 +698,10 @@ def _report_found(
     steps: list[str] = []
     if candidate.outside_project:
         steps.append(
-            "This Streamlit is outside the project. If this task sets up a new "
-            "app or project environment, create that environment with Streamlit "
-            "first (before writing app code), then re-run this script instead "
-            "of modifying the interpreter above."
+            "This Streamlit is outside the project, so do not modify it. If "
+            "this task sets up a new app or project environment, create that "
+            "environment with Python 3.10 or newer and Streamlit before writing "
+            "app code, then re-run this script."
         )
     steps.append(_install_step(result, candidate, project_dir, upgrade=True))
     _print_error(
