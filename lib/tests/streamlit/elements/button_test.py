@@ -39,9 +39,11 @@ from streamlit.navigation.page import Page
 from streamlit.proto.ButtonLikeIconPosition_pb2 import (
     ButtonLikeIconPosition as ProtoButtonLikeIconPosition,
 )
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.DownloadButton_pb2 import (
     DownloadButton as DownloadButtonProto,
 )
+from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -581,6 +583,131 @@ class ButtonTest(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitDuplicateElementId):
             st.button("same label", wrap=False)
 
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+        ]
+    )
+    def test_button_default_size_is_unspecified_in_proto(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+        command()
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            (name, command, size, proto_value)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+            for size, proto_value in [
+                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+                ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+                ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+                ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+            ]
+        ]
+    )
+    def test_button_size_is_forwarded_to_proto(
+        self, name: str, command: Callable[..., Any], size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+        command(size=size)
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == proto_value
+
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+        ]
+    )
+    def test_button_invalid_size_error_lists_all_options(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            command(size="huge")
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    @parameterized.expand(
+        [
+            ("button", lambda **kwargs: st.button("retry label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("retry label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "retry label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
+        ]
+    )
+    def test_button_invalid_size_does_not_register_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed command after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            command(size=[])
+        command()
+
+    @parameterized.expand(
+        [
+            ("button", lambda **kwargs: st.button("same label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("same label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "same label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
+        ]
+    )
+    def test_button_size_changes_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """`size` is part of the element ID, like `width`.
+
+        Otherwise identical unkeyed buttons that differ only in size don't collide.
+        """
+        command()
+        unset_id = getattr(self.get_delta_from_queue().new_element, name).id
+        command(size="small")
+        small_id = getattr(self.get_delta_from_queue().new_element, name).id
+        command(size="large")
+        large_id = getattr(self.get_delta_from_queue().new_element, name).id
+        assert unset_id
+        assert len({unset_id, small_id, large_id}) == 3
+
+    def test_unkeyed_buttons_with_same_label_and_size_raise_duplicate_id(self):
+        """Unkeyed buttons with the same label and size still collide."""
+        st.button("same label", size="small")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.button("same label", size="small")
+
+    def test_page_link_does_not_support_size(self):
+        """st.page_link is intentionally excluded from the size parameter."""
+        with pytest.raises(TypeError):
+            st.page_link("https://example.com", label="Example", size="small")
+
     def test_page_link_does_not_support_wrap(self):
         """st.page_link is intentionally excluded from the wrap parameter."""
         with pytest.raises(TypeError):
@@ -929,3 +1056,26 @@ class ButtonTest(DeltaGeneratorTestCase):
         """Invalid on_click values report on_click, not on_change."""
         with pytest.raises(StreamlitValueError, match="Invalid `on_click` value"):
             st.link_button("test", url="https://example.com", on_click=123)  # type: ignore[arg-type]
+
+
+def test_size_is_available_on_apptest_elements() -> None:
+    """AppTest exposes the size of every button command on the element proto."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.button("Button", size="xsmall")
+        st.download_button("Download", "data", size="small")
+        st.link_button("Link", "https://example.com", size="large")
+        with st.form("form"):
+            st.form_submit_button("Submit", size="medium")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    sizes = ButtonLikeSizeProto
+    # st.form_submit_button renders as a button element, after st.button.
+    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
+    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
+    assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM

@@ -1,0 +1,33 @@
+/**!
+ * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package streamlit;
+
+// Shared size preset (height and padding) for button-like elements.
+// Values are prefixed because protobuf enum values share the package scope,
+// and GapSize already defines SMALL and MEDIUM.
+enum ButtonLikeSize {
+  // The caller omitted `size`. The frontend renders this at the element's
+  // standard height: LARGE for buttons, MEDIUM for pills and segmented controls.
+  // Keeping it distinct lets a containing component supply a contextual default.
+  BUTTON_LIKE_SIZE_UNSPECIFIED = 0;
+  BUTTON_LIKE_SIZE_XSMALL = 1;
+  BUTTON_LIKE_SIZE_SMALL = 2;
+  BUTTON_LIKE_SIZE_MEDIUM = 3;
+  BUTTON_LIKE_SIZE_LARGE = 4;
+}

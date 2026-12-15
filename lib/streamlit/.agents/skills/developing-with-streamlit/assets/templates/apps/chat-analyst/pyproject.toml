@@ -1,7 +1,7 @@
 [project]
-name = "dashboard-compute"
+name = "chat-analyst"
 version = "1.0.0"
-description = "A compute/resource consumption dashboard with multiple metric breakdowns"
+description = "A chat analyst that shows its steps, streams its answers, and lists recent chats"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26.0",

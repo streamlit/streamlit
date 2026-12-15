@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest"
 import { Block as BlockProto } from "@streamlit/protobuf"
 
 import { Direction } from "~lib/components/core/Layout/utils"
+import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
 import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import { render } from "~lib/test_util"
 
@@ -31,6 +32,7 @@ import {
   StyledColumn,
   StyledElementContainer,
   StyledFlexContainerBlock,
+  StyledGridCell,
   StyledLayoutWrapper,
 } from "./styled-components"
 
@@ -83,6 +85,16 @@ describe("StyledFlexContainerBlock print layout", () => {
     expect(css).not.toContain("container-type")
     expect(css).toContain(":not([data-st-inactive] *)")
     expect(css).toContain("details:not([open])")
+    expect(css).toMatch(
+      new RegExp(
+        `:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):has\\(> ?\\.stColumn :is`
+      )
+    )
+    // The fixed-height exclusion is on the row, not on the chart or table, so
+    // an outer row of fixed-height chart cards still stacks.
+    expect(css).not.toContain(
+      `details:not([open]) *):not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *)`
+    )
     expect(css).not.toContain("data-testid")
     expect(css).toContain(">.stColumn")
     expect(css).toContain("display:block")
@@ -91,6 +103,10 @@ describe("StyledFlexContainerBlock print layout", () => {
     expect(css).toContain(".stVerticalBlock{display:block")
     expect(css).toContain("margin-bottom:1rem")
     expect(css).toContain(">.stColumn{display:block;width:100%;min-width:0")
+    // A stacked column has no side-by-side gap, so it draws no divider.
+    expect(css).toMatch(
+      />\.stColumn:not\(:first-of-type\)::before\{display:none/
+    )
   })
 
   it("emits a fit-content rule for stacked columns with an intrinsic-width chart", () => {
@@ -132,10 +148,14 @@ describe("StyledFlexContainerBlock print layout", () => {
     // `.stColumn` rule. Each stacked child keeps its own width, capped to
     // the container, and the gap becomes a bottom margin.
     expect(css).toMatch(
-      /:not\(:has\(> ?\.stColumn\)\):has\(:is\(\.stPrintFixedWidth[^{]*\{display:block;height:auto;overflow:visible/
+      new RegExp(
+        `:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):not\\(:has\\(> ?\\.stColumn\\)\\):has\\(:is\\(\\.stPrintFixedWidth[^{]*\\{display:block;height:auto;overflow:visible`
+      )
     )
     expect(css).toMatch(
-      /:not\(:has\(> ?\.stColumn\)\):has\([^{]*> ?\*\{max-width:100%;min-width:0/
+      new RegExp(
+        `:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):not\\(:has\\(> ?\\.stColumn\\)\\):has\\([^{]*> ?\\*\\{max-width:100%;min-width:0`
+      )
     )
     expect(css).not.toMatch(
       /:not\(:has\(> ?\.stColumn\)\):has\([^{]*> ?\*\{[^}]*(?<!max-|min-)width:100%/
@@ -187,7 +207,7 @@ describe("StyledFlexContainerBlock print layout", () => {
     // The whole row only stays together while it is not stacked.
     expect(css).toMatch(
       new RegExp(
-        `:has\\(>\\s?\\.stColumn\\.${PRINT_BORDERED_COLUMN_CLASS}\\):not\\(:has\\(>\\s?\\.stColumn :is\\(\\.stPrintFixedWidth[^{]*\\{break-inside:avoid`
+        `:has\\(>\\s?\\.stColumn\\.${PRINT_BORDERED_COLUMN_CLASS}\\):not\\(:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):has\\(>\\s?\\.stColumn :is\\(\\.stPrintFixedWidth[^{]*\\{break-inside:avoid`
       )
     )
     // A single bordered chart column is kept together by StyledColumn.
@@ -240,7 +260,7 @@ describe("StyledFlexContainerBlock print layout", () => {
     expect(css).not.toMatch(/\.css-[\w-]+ ?> ?:not\(:last-child\)/)
   })
 
-  it("releases a fixed height around a descendant row that stacks in print", () => {
+  it("releases a fixed height only when the descendant row can stack in print", () => {
     const css = cssOf(
       render(
         createElement(StyledFlexContainerBlock, {
@@ -253,16 +273,21 @@ describe("StyledFlexContainerBlock print layout", () => {
       )
     )
 
-    // Print cannot scroll, so the stacked row would be cut off at the
-    // fixed height. The block grows to fit it as a block box.
+    // A definite-height block without the fixed-height print marker, such as a
+    // fixed-row grid cell, grows to fit a stacked row because print cannot
+    // scroll.
     expect(css).toMatch(
-      /:has\(\.stHorizontalBlock :is\(\.stPrintFixedWidth[^{]*\{height:auto;max-height:none;overflow:visible;display:block/
+      new RegExp(
+        `:has\\(\\.stHorizontalBlock:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\) :is\\(\\.stPrintFixedWidth[^{]*\\{height:auto;max-height:none;overflow:visible;display:block`
+      )
     )
     expect(css).toContain("margin-bottom:17px")
     // A stretch-height element was sized by the fixed height through size
     // containment. It drops containment so it keeps its content's height.
     expect(css).toMatch(
-      /:has\(\.stHorizontalBlock [^{]*>[^{]*\{contain:none;?\}/
+      new RegExp(
+        `:has\\(\\.stHorizontalBlock:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\)[^{]*>[^{]*\\{contain:none;?\\}`
+      )
     )
 
     const centered = cssOf(
@@ -276,7 +301,9 @@ describe("StyledFlexContainerBlock print layout", () => {
       )
     )
     expect(centered).toMatch(
-      /:has\(\.stHorizontalBlock [^{]*\{height:auto;max-height:none;overflow:visible;?\}/
+      new RegExp(
+        `:has\\(\\.stHorizontalBlock:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\)[^{]*\\{height:auto;max-height:none;overflow:visible;?\\}`
+      )
     )
     expect(centered).not.toContain("display:block")
 
@@ -406,6 +433,58 @@ describe("StyledElementContainer print layout", () => {
   })
 })
 
+/**
+ * Matches the rule that hides a retained copy unless a descendant matches
+ * `:focus-visible` or focus is inside an isolated component's shadow root.
+ */
+const RETAINED_HIDE_RULE =
+  /:not\(:has\(:focus-visible\)\):not\(:has\(\.stBidiComponentIsolated:focus-within\)\)\{display:none;?\}/
+
+describe("retained element styles", () => {
+  it("hides a retained element container unless focus should keep it visible", () => {
+    const elementContainerProps = {
+      isStale: false,
+      width: "100%",
+      height: "auto",
+      elementType: "buttonGroup",
+      overflow: "visible",
+    }
+    const retained = cssOf(
+      render(
+        createElement(StyledElementContainer, {
+          ...elementContainerProps,
+          isRetained: true,
+        })
+      )
+    )
+    // A widget focused by the click that triggered the rerun only matches
+    // `:focus-within`, so that must not keep it visible.
+    expect(retained).toMatch(RETAINED_HIDE_RULE)
+    expect(retained).not.toContain(":not(:focus-within)")
+
+    const current = cssOf(
+      render(createElement(StyledElementContainer, elementContainerProps))
+    )
+    expect(current).not.toContain("display:none")
+  })
+
+  it("hides a retained grid cell unless focus should keep it visible", () => {
+    const cellProps = {
+      verticalAlignment: BlockProto.GridContainer.VerticalAlignment.TOP,
+      $showBorder: false,
+    }
+    const retained = cssOf(
+      render(
+        createElement(StyledGridCell, { ...cellProps, $isRetained: true })
+      )
+    )
+    expect(retained).toMatch(RETAINED_HIDE_RULE)
+
+    const current = cssOf(render(createElement(StyledGridCell, cellProps)))
+    expect(current).not.toContain("display:none")
+  })
+})
+
 describe("StyledColumn print layout", () => {
   it("gives a plain column no print rule of its own", () => {
     const css = cssOf(
@@ -439,6 +518,91 @@ describe("StyledColumn print layout", () => {
     expect(css).toMatch(
       /@media print\{[^}]*:has\(\.stPrintGraphic[^{]*:not\(:has\(\.stPrintFixedWidth[^{]*\{break-inside:avoid/
     )
+  })
+})
+
+describe("StyledColumn divider", () => {
+  it("draws a divider before every column except the first", () => {
+    const css = cssOf(
+      render(
+        createElement(StyledColumn, {
+          weight: 0.5,
+          gap: undefined,
+          showBorder: false,
+          showDivider: true,
+        })
+      )
+    )
+
+    expect(css).toContain(":not(:first-of-type)::before")
+    expect(css).toMatch(/border-left:1px solid/)
+    expect(css).toContain("top:0")
+  })
+
+  it("draws no divider by default", () => {
+    const css = cssOf(
+      render(
+        createElement(StyledColumn, {
+          weight: 0.5,
+          gap: undefined,
+          showBorder: false,
+          showDivider: false,
+        })
+      )
+    )
+
+    expect(css).not.toContain("::before")
+  })
+
+  it("centers the divider in the gap of a bordered column", () => {
+    const css = cssOf(
+      render(
+        createElement(StyledColumn, {
+          weight: 0.5,
+          gap: undefined,
+          showBorder: true,
+          showDivider: true,
+        })
+      )
+    )
+
+    // The line is offset from the padding box, so it moves out by the
+    // column's own border and spans the border box.
+    expect(css).toMatch(/left:calc\(-1 \* \([^)]*\+ 1px\)\)/)
+    expect(css).toContain("top:calc(-1 * 1px)")
+  })
+
+  it("hides dividers when wrapping columns stack", () => {
+    const css = cssOf(
+      render(
+        createElement(StyledColumn, {
+          weight: 0.5,
+          gap: undefined,
+          showBorder: false,
+          showDivider: true,
+          $wrap: true,
+        })
+      )
+    )
+
+    expect(css).toMatch(/@media \(max-width:[^)]+\)[\s\S]*display:none/)
+  })
+
+  it("keeps dividers when wrap is disabled", () => {
+    const css = cssOf(
+      render(
+        createElement(StyledColumn, {
+          weight: 0.5,
+          gap: undefined,
+          showBorder: false,
+          showDivider: true,
+          $wrap: false,
+        })
+      )
+    )
+
+    expect(css).toContain(":not(:first-of-type)::before")
+    expect(css).not.toMatch(/@media \(max-width:[^)]+\)[\s\S]*display:none/)
   })
 })
 
@@ -486,7 +650,9 @@ describe("StyledLayoutWrapper print layout", () => {
 
     // The row can be the wrapper's own container or nested inside it.
     expect(css).toMatch(
-      /:has\(\.stHorizontalBlock :is\(\.stPrintFixedWidth[^{]*\{display:block;[^}]*flex:0 0 auto;height:auto;max-height:none/
+      new RegExp(
+        `:has\\(\\.stHorizontalBlock:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\) :is\\(\\.stPrintFixedWidth[^{]*\\{display:block;[^}]*flex:0 0 auto;height:auto;max-height:none`
+      )
     )
     expect(css).not.toContain(":has(> .stHorizontalBlock")
   })

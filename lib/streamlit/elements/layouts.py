@@ -23,6 +23,7 @@ from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import (
     EXPANDABLE_TYPE_TO_PROTO_MAPPING,
+    ButtonLikeSize,
     ExpandableType,
     Gap,
     Height,
@@ -31,6 +32,7 @@ from streamlit.elements.lib.layout_utils import (
     Width,
     WidthWithoutContent,
     get_align,
+    get_button_like_size_proto,
     get_gap_config,
     get_height_config,
     get_justify,
@@ -509,6 +511,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator]: ...
@@ -521,6 +524,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator]: ...
@@ -533,6 +537,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator, DeltaGenerator]: ...
@@ -545,6 +550,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator, DeltaGenerator, DeltaGenerator]: ...
@@ -557,6 +563,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[
@@ -575,6 +582,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[
@@ -595,6 +603,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator]: ...
@@ -607,6 +616,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator]: ...
@@ -619,6 +629,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator, DeltaGenerator]: ...
@@ -631,6 +642,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[DeltaGenerator, DeltaGenerator, DeltaGenerator, DeltaGenerator]: ...
@@ -643,6 +655,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[
@@ -668,6 +681,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> tuple[
@@ -687,6 +701,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> list[DeltaGenerator]: ...
@@ -702,6 +717,7 @@ class LayoutsMixin:
         gap: Gap | None = "small",
         vertical_alignment: Literal["top", "center", "bottom"] = "top",
         border: bool = False,
+        divider: bool = False,
         width: WidthWithoutContent = "stretch",
         wrap: bool = True,
     ) -> Sequence[DeltaGenerator]:
@@ -757,6 +773,16 @@ class LayoutsMixin:
             Whether to show a border around the column containers. If this is
             ``False`` (default), no border is shown. If this is ``True``, a
             border is shown around each column.
+
+        divider : bool
+            Whether to show a vertical line between adjacent columns. If this
+            is ``False`` (default), no lines are shown. If this is ``True``, a
+            line in the theme's border color is shown between adjacent
+            columns. The lines are hidden when the columns stack: on a narrow
+            screen when ``wrap=True``, and in print when the row contains a
+            chart, dataframe, or table. You can combine ``divider`` with
+            ``border``. Unlike ``divider`` in ``st.header``, this parameter
+            only accepts a boolean, and the line always uses the border color.
 
         width : "stretch" or int
             The width of the column group. This can be one of the following:
@@ -895,7 +921,18 @@ class LayoutsMixin:
             https://doc-columns-borders.streamlit.app/
             height: 250px
 
-        **Example 6: Disable wrapping for a thumbnail row**
+        **Example 6: Add vertical dividers**
+
+        Show vertical lines between columns without a border around each one.
+
+        >>> import streamlit as st
+        >>>
+        >>> left, middle, right = st.columns(3, divider=True)
+        >>> left.metric("Users", "1.2k")
+        >>> middle.metric("Revenue", "$1.2M")
+        >>> right.metric("Conversion", "3.4%")
+
+        **Example 7: Disable wrapping for a thumbnail row**
 
         Use ``wrap=False`` to keep columns in one row and scroll horizontally
         when they do not fit.
@@ -945,6 +982,7 @@ class LayoutsMixin:
             raise StreamlitInvalidColumnSpecError()
 
         validate_wrap(wrap)
+        validate_bool_arg("divider", divider)
 
         vertical_alignment_mapping: dict[
             str, BlockProto.Column.VerticalAlignment.ValueType
@@ -971,6 +1009,7 @@ class LayoutsMixin:
                 vertical_alignment
             ]
             col_proto.column.show_border = border
+            col_proto.column.show_divider = divider
             col_proto.allow_empty = True
             return col_proto
 
@@ -2325,6 +2364,7 @@ class LayoutsMixin:
         use_container_width: bool | None = None,
         width: Width = "content",
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         key: Key | None = None,
         on_change: Literal["ignore", "rerun"] | WidgetCallback = "ignore",
         args: WidgetArgs | None = None,
@@ -2469,6 +2509,25 @@ class LayoutsMixin:
             ``help`` is set, hovering reveals the full label. The icon and
             chevron remain visible.
 
+        size : "xsmall", "small", "medium", "large", or None
+            The minimum height of the popover button. This can be one of
+            the following:
+
+            - ``None`` (default): The popover button uses the standard
+              height, which looks the same as ``"large"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the
+            popover button taller. ``size`` doesn't change what ``width``
+            means, but with ``width="content"`` smaller sizes make the
+            popover button narrower. Use ``"xsmall"`` and ``"small"`` for
+            dense desktop toolbars, because touch screens need larger
+            targets.
+
         key : str, int, or None
             An optional string or integer to use as the unique key for
             the widget. If this is ``None`` (default), a key will be
@@ -2610,6 +2669,8 @@ class LayoutsMixin:
                 "type", ["'primary'", "'secondary'", "'tertiary'"]
             )
 
+        size_proto = get_button_like_size_proto(size)
+
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -2636,6 +2697,7 @@ class LayoutsMixin:
 
             ctx = get_script_run_ctx()
 
+            # `size` stays out of the ID so the open state survives a size change.
             element_id = compute_and_register_element_id(
                 "popover",
                 user_key=key,
@@ -2678,6 +2740,7 @@ class LayoutsMixin:
         popover_proto.disabled = disabled
         popover_proto.type = type
         popover_proto.open = current_open
+        popover_proto.size = size_proto
         if wrap is not None:
             popover_proto.wrap = wrap
         if help:

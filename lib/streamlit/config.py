@@ -33,7 +33,7 @@ from streamlit.errors import StreamlitAPIException, StreamlitInvalidThemeSection
 from streamlit.signal_util import Signal
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
 # Config System Global State #
 
@@ -1445,16 +1445,28 @@ _create_option(
         the same user key, and an error will be thrown on initialization if this is
         done.
 
+        Streamlit also maps these headers into st.user for agent API sessions,
+        on both `/_stcore/agent/interact` (HTTP) and `/_stcore/agent/mcp`
+        (MCP). See `server.enableAgentApi`.
+
+        Warning: Streamlit trusts these header values as they arrive. Run
+        Streamlit behind a proxy that sets the configured headers and strips
+        copies the client sent, on WebSocket connections and on requests to
+        `/_stcore/agent/`. A client that can send the headers itself, for
+        example by reaching Streamlit directly, can claim any identity.
+
         If configured using an environment variable or CLI option, it should be a
         single JSON-formatted dict of string-to-string.
+
+        Example: trustedUserHeaders = { "X-Forwarded-Email" = "email" } in
+        config.toml (or {"X-Forwarded-Email": "email"} as JSON) maps the
+        X-Forwarded-Email header to st.user.email.
 
         Note: This is an experimental API subject to change.
     """,
     default_val={},
     # This is used by click. We accept a JSON string, so this is a str.
     type_=str,
-    # Hide until API is finalized.
-    visibility="hidden",
 )
 
 _create_option(
@@ -3109,20 +3121,112 @@ def _set_option(key: str, value: Any, where_defined: str) -> None:
         _config_options[key].set_value(value, where_defined)
 
 
-def _update_config_with_sensitive_env_var(
+def _convert_env_var_value(config_option: ConfigOption, raw_value: str) -> Any:
+    """Convert an environment variable string the way `streamlit run` does.
+
+    `streamlit run` reads these variables through Click, so this uses Click's
+    parameter types to keep both entry points in agreement.
+
+    Raises
+    ------
+    click.BadParameter
+        If the value cannot be converted. The message matches the one
+        `streamlit run` prints.
+    """
+    import click
+    from click.types import convert_type
+
+    click_type = convert_type(config_option.type)
+    try:
+        if config_option.multiple:
+            return tuple(
+                click_type.convert(item, None, None)
+                for item in click_type.split_envvar_value(raw_value)
+            )
+        return click_type.convert(raw_value, None, None)
+    except click.BadParameter as exc:
+        raise click.BadParameter(
+            exc.message,
+            param_hint=f"'--{config_option.key}' (env var: '{config_option.env_var}')",
+        ) from None
+
+
+def _update_config_with_env_vars(
     config_options: dict[str, ConfigOption],
+    overridden_keys: Collection[str] = (),
+    previous_options: dict[str, ConfigOption] | None = None,
 ) -> None:
-    """Update the config system by parsing the environment variable.
+    """Update the config system by parsing the environment variables.
 
     This should only be called from get_config_options.
+
+    - Sensitive options are stored as raw strings.
+    - Skips unset or empty variables, and options in `overridden_keys`.
+      `get_config_options` applies those afterward from CLI flags or
+      `App.run(config=...)`.
+    - Converts other options to their declared type, as `streamlit run` does.
+      A value that cannot be converted is logged and not applied.
+
+    This function only logs invalid values, so a config reload cannot crash a
+    running server; `_validate_env_vars` raises for them at startup. On a
+    reload, an option keeps the value it previously loaded from the same
+    variable, if any. Otherwise it keeps its config file or default value.
     """
+    import click
+
     for opt_name, opt_val in config_options.items():
-        if not opt_val.sensitive:
+        env_var_value = os.environ.get(opt_val.env_var)
+        if opt_val.sensitive:
+            if env_var_value is not None:
+                _set_option(opt_name, env_var_value, _DEFINED_BY_ENV_VAR)
+            continue
+
+        if not env_var_value or opt_name in overridden_keys:
+            continue
+        try:
+            converted_value = _convert_env_var_value(opt_val, env_var_value)
+        except click.BadParameter as exc:
+            # Log without a traceback: the message already names the variable
+            # and the bad value.
+            _LOGGER.error(  # noqa: TRY400
+                "Invalid environment variable, not applying it: %s",
+                exc.format_message(),
+            )
+            previous = (previous_options or {}).get(opt_name)
+            if previous is not None and previous.where_defined == _DEFINED_BY_ENV_VAR:
+                _set_option(opt_name, previous.value, _DEFINED_BY_ENV_VAR)
+            continue
+        # An empty multi-value result means unset, as in `streamlit run`.
+        # Keep 0 and False.
+        if converted_value != ():
+            _set_option(opt_name, converted_value, _DEFINED_BY_ENV_VAR)
+
+
+def _validate_env_vars(overridden_keys: Collection[str] = ()) -> None:
+    """Raise if an environment variable for a non-sensitive option is invalid.
+
+    Skips options in `overridden_keys`, and options already loaded from
+    `options_from_flags` (CLI flags or `App.run(config=...)`), because the
+    environment variable has no effect on them.
+
+    Raises
+    ------
+    click.BadParameter
+        For the first invalid value, with the message `streamlit run` prints.
+    """
+    loaded_options = _config_options or {}
+    for opt_name, opt_val in _config_options_template.items():
+        if opt_val.sensitive or opt_name in overridden_keys:
             continue
         env_var_value = os.environ.get(opt_val.env_var)
-        if env_var_value is None:
+        if not env_var_value:
             continue
-        _set_option(opt_name, env_var_value, _DEFINED_BY_ENV_VAR)
+        loaded_option = loaded_options.get(opt_name)
+        if loaded_option is not None and loaded_option.where_defined == (
+            _DEFINED_BY_FLAG
+        ):
+            continue
+        _convert_env_var_value(opt_val, env_var_value)
 
 
 def _is_valid_theme_section(section_path: str) -> bool:
@@ -3381,7 +3485,11 @@ def get_config_options(
 
             _update_config_with_toml(file_contents, filename)
 
-        _update_config_with_sensitive_env_var(_config_options)
+        _update_config_with_env_vars(
+            _config_options,
+            overridden_keys=options_from_flags.keys(),
+            previous_options=old_options,
+        )
 
         for opt_name, opt_val in options_from_flags.items():
             _set_option(opt_name, opt_val, _DEFINED_BY_FLAG)

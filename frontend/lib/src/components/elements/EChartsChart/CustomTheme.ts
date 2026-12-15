@@ -22,8 +22,6 @@ import { isNullOrUndefined } from "@streamlit/utils"
 
 import {
   getDecreasingRed,
-  getGray30,
-  getGray70,
   getIncreasingGreen,
   hasLightBackgroundColor,
 } from "~lib/theme/getColors"
@@ -172,6 +170,16 @@ export function formatEChartsTooltipValue(value: unknown): string | string[] {
 }
 
 /**
+ * Convert a theme radius to a pixel number, since ECharts only accepts numeric
+ * radii. ``baseRadius`` can set theme radii in px or rem.
+ */
+export function themeRadiusToPx(radius: string): number {
+  return radius.endsWith("px")
+    ? Number.parseFloat(radius)
+    : convertRemToPx(radius)
+}
+
+/**
  * Build the base axis styling (colors, fonts, label margin) that every axis
  * theme key starts from. Value, log, and time axes extend it to hide
  * overlapping labels (see ``continuousAxisDefaults`` in
@@ -181,8 +189,8 @@ function buildAxisDefaults(
   theme: EmotionTheme,
   fontSize: number
 ): Record<string, Record<string, unknown>> {
-  const axisLineColor = getGray30(theme)
-  const labelColor = getGray70(theme)
+  const axisLineColor = theme.colors.fadedText05
+  const labelColor = theme.colors.fadedText70
 
   return {
     axisLine: {
@@ -220,9 +228,11 @@ function buildAxisDefaults(
     // light gray, which covers the plot on a dark background.
     splitArea: {
       areaStyle: {
+        // Built from `bodyText` because `labelColor` is already translucent
+        // and `transparentize` would subtract from its alpha.
         color: [
-          transparentize(labelColor, 0.97),
-          transparentize(labelColor, 0.93),
+          transparentize(theme.colors.bodyText, 0.97),
+          transparentize(theme.colors.bodyText, 0.93),
         ],
       },
     },
@@ -363,8 +373,10 @@ export function buildStreamlitEChartsTheme(
   const { colors, genericFonts, fontSizes } = theme
   const bodyFontSize = convertRemToPx(fontSizes.twoSm)
   const treemapInsets = buildTreemapInsets(theme)
-  const labelColor = getGray70(theme)
-  const axisLineColor = getGray30(theme)
+  // Secondary text and lines derive from the theme's text color so charts
+  // follow a custom `textColor`, like other secondary text in the app.
+  const labelColor = theme.colors.fadedText70
+  const axisLineColor = theme.colors.fadedText05
   const axisDefaults = buildAxisDefaults(theme, bodyFontSize)
   // Hide colliding tick labels on time, value, and log axes. ECharts spaces
   // their ticks by the data range, not the chart width, so a narrow chart can
@@ -376,6 +388,9 @@ export function buildStreamlitEChartsTheme(
     axisLabel: { ...axisDefaults.axisLabel, hideOverlap: true },
   }
   const titleDefaults = buildChartTitleDefaults(theme)
+  // Matches the Vega-Lite tooltip's (`#vg-tooltip-element`) 95% opaque
+  // background.
+  const tooltipBackgroundColor = transparentize(colors.bgColor, 0.05)
   // Shared text style for component labels/names that would otherwise fall back
   // to ECharts' default (un-themed) gray.
   const bodyTextStyle = {
@@ -436,8 +451,10 @@ export function buildStreamlitEChartsTheme(
       },
     },
     tooltip: {
-      backgroundColor: colors.bgColor,
+      backgroundColor: tooltipBackgroundColor,
       borderColor: colors.borderColor,
+      // Matches the Vega-Lite tooltip's radius.
+      borderRadius: themeRadiusToPx(theme.radii.default),
       textStyle: {
         color: colors.bodyText,
         fontFamily: genericFonts.bodyFont,
@@ -459,10 +476,11 @@ export function buildStreamlitEChartsTheme(
     axisPointer: {
       label: {
         color: colors.bodyText,
-        backgroundColor: colors.bgColor,
+        backgroundColor: tooltipBackgroundColor,
         borderColor: colors.borderColor,
         // ECharts takes a pixel number, and `borderWidth` is a px token.
         borderWidth: Number.parseFloat(theme.sizes.borderWidth),
+        borderRadius: themeRadiusToPx(theme.radii.sm),
       },
     },
     categoryAxis: axisDefaults,
@@ -526,10 +544,12 @@ export function buildStreamlitEChartsTheme(
       splitArea: {
         areaStyle: {
           // Very faint, theme-derived alternating rings that stay subtle on
-          // both light and dark backgrounds.
+          // both light and dark backgrounds. Built from `bodyText` rather
+          // than the already-translucent `labelColor`, so `transparentize`
+          // doesn't zero out the alpha.
           color: [
-            transparentize(labelColor, 0.97),
-            transparentize(labelColor, 0.93),
+            transparentize(colors.bodyText, 0.97),
+            transparentize(colors.bodyText, 0.93),
           ],
         },
       },
@@ -541,7 +561,7 @@ export function buildStreamlitEChartsTheme(
     // the sequential (single-hue) palette so it reads as a clean gradient
     // instead of muddy interpolations between categorical hues, and theme the
     // link ribbons so they stay legible (ECharts' default gray is too faint in
-    // dark mode).
+    // dark mode). The ribbon `opacity` multiplies `labelColor`'s 0.7 alpha.
     sankey: {
       color: [...colors.chartSequentialColors],
       lineStyle: {
@@ -748,9 +768,9 @@ export function buildStreamlitEChartsTheme(
       borderColor: colors.borderColor,
       fillerColor: transparentize(colors.primary, 0.85),
       // The slider's mini series preview. It sits on the app background rather
-      // than inside the plot, so the faint gray used for gridlines leaves it
-      // almost invisible in dark mode. Opacity is set explicitly instead of
-      // baked into the color, because ECharts multiplies the two.
+      // than inside the plot, so the faint gridline color would leave it
+      // almost invisible in dark mode. ECharts multiplies `opacity` by the
+      // color's own alpha, so these combine with `labelColor`'s 0.7 alpha.
       dataBackground: {
         lineStyle: {
           color: labelColor,
@@ -789,7 +809,7 @@ export function buildStreamlitEChartsTheme(
           textFill: colors.bodyText,
           textBackgroundColor: colors.secondaryBg,
           textPadding: convertRemToPx(theme.spacing.twoXS),
-          textBorderRadius: convertRemToPx(theme.radii.sm),
+          textBorderRadius: themeRadiusToPx(theme.radii.sm),
         },
       },
       // The data view panel is a light surface with blue buttons by default.

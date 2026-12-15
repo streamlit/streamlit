@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
-import { act, screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
   ButtonGroup as ButtonGroupProto,
   LabelVisibility as LabelVisibilityProto,
+  streamlit,
 } from "@streamlit/protobuf"
 
 import {
@@ -759,6 +760,68 @@ describe("ButtonGroup required parameter", () => {
   })
 })
 
+describe("ButtonGroup size", () => {
+  describe.each([
+    ["pills", ButtonGroupProto.Style.PILLS, "0.75rem", "0.5rem"],
+    [
+      "segmented control",
+      ButtonGroupProto.Style.SEGMENTED_CONTROL,
+      "1rem",
+      "0.75rem",
+    ],
+  ])("%s", (_name, style, defaultPaddingInline, compactPaddingInline) => {
+    it("keeps the 2rem height when size is unset", () => {
+      render(<ButtonGroup {...getProps({ style })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("height: 2rem")
+        expect(button).toHaveStyle("min-height: 2rem")
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_size, size, height) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle(`height: ${height}`)
+        expect(button).toHaveStyle(`min-height: ${height}`)
+      }
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL],
+    ])("uses compact padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-block: 0")
+        expect(button).toHaveStyle(`padding-inline: ${compactPaddingInline}`)
+      }
+    })
+
+    it.each([
+      ["unset", undefined],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE],
+    ])("keeps the default padding for %s", (_size, size) => {
+      render(<ButtonGroup {...getProps({ style, size })} />)
+
+      for (const button of getButtonGroupButtons()) {
+        expect(button).toHaveStyle("padding-top: 0.25rem")
+        expect(button).toHaveStyle("padding-bottom: 0.25rem")
+        expect(button).toHaveStyle(`padding-left: ${defaultPaddingInline}`)
+        expect(button).toHaveStyle(`padding-right: ${defaultPaddingInline}`)
+      }
+    })
+  })
+})
+
 describe("ButtonGroup wrap", () => {
   const simpleOptions = [
     ButtonGroupProto.Option.create({ content: "apple" }),
@@ -1071,6 +1134,67 @@ describe("ButtonGroup wrap", () => {
       />
     )
     expect(setScrollLeft).toHaveBeenCalledTimes(2)
+  })
+
+  it("scrolls the selected option into view when size changes", () => {
+    mockSelectedOptionOutOfView()
+    const setScrollLeft = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set")
+
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      default: [2],
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    expect(setScrollLeft).toHaveBeenCalledTimes(1)
+
+    // Wider options can push the selected one out of view.
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    expect(setScrollLeft).toHaveBeenCalledTimes(2)
+  })
+
+  it("updates the overflow fade when size changes", async () => {
+    const props = getProps({
+      wrap: false,
+      options: simpleOptions,
+      size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+    })
+    const { rerender } = render(<ButtonGroup {...props} />)
+    const group = screen.getByRole("radiogroup")
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 200, clientWidth: 200 })
+    // Let the hook's initial post-layout measurement run against these metrics.
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => {
+          resolve()
+        })
+      })
+    })
+    expect(group).not.toHaveAttribute("data-can-scroll-end")
+
+    // Wider options make the row overflow without resizing the group box.
+    mockButtonGroupScrollMetrics(group, { scrollWidth: 800, clientWidth: 200 })
+    rerender(
+      <ButtonGroup
+        {...props}
+        element={ButtonGroupProto.create({
+          ...props.element,
+          size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM,
+        })}
+      />
+    )
+    await waitFor(() => {
+      expect(group).toHaveAttribute("data-can-scroll-end")
+    })
   })
 
   it("scrolls the focused selected option in multi-select, not the leftmost", async () => {

@@ -101,9 +101,9 @@ Do not cache live async clients or connections bound to the event loop that crea
 
 ### Bound cache growth
 
-**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. Use `ttl` to expire stale results.
-Use `max_entries` when the workload gives a practical entry-count bound. For `st.cache_resource`, this is the available count-based limit.
-For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determine a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. Combine limits when they address different risks. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
+**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. One limit (`ttl`, `max_entries`, or `max_size` on `st.cache_data`) is usually enough. By default, don't add `max_entries` to a cached function that already sets `ttl`; combine limits only when they address different risks (for example, `ttl` for freshness plus `max_entries` for high-cardinality arguments growing within a long `ttl`).
+Use `ttl` to expire stale results and `max_entries` when the workload gives a practical entry-count bound. `st.cache_resource` supports `ttl` and `max_entries`, not `max_size`.
+For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determines a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
 
 ```python
 # BAD: No growth bound
@@ -112,8 +112,8 @@ def get_user_data(user_id):
     return fetch_user(user_id)
 
 
-# GOOD: Bound by age and the app's 1,000-entry cache budget
-@st.cache_data(ttl="1h", max_entries=1000)
+# GOOD: Keep the 1,000 most recently used user records (add ttl if records change)
+@st.cache_data(max_entries=1000)
 def get_user_data(user_id):
     return fetch_user(user_id)
 
@@ -173,7 +173,7 @@ Use this when a widget *outside* a fragment should trigger only that fragment's 
 ```python
 @st.fragment(key="charts")
 def charts():
-    st.line_chart(st.session_state.data)
+    st.line_chart(st.session_state.data, alt="Data over time")
 
 
 charts()
@@ -446,7 +446,7 @@ account = st.selectbox("Account", accounts)
 
 report = load_report(account)  # Slow query/API/model call
 
-st.line_chart(report.history)  # Depends on report
+st.line_chart(report.history, alt="Account history")  # Depends on report
 st.dataframe(report.transactions)  # Depends on report
 
 with st.sidebar:  # Independent of the report, but stuck behind it
@@ -473,7 +473,7 @@ st.caption("Data refreshes hourly. Email support@example.com for access.")
 
 with chart_slot.skeleton(height=300):  # The skeleton holds the reserved slot
     report = load_report(account)  # Slow work runs after the page is painted
-    st.line_chart(report.history)  # Fills the skeleton's slot; keeps state
+    st.line_chart(report.history, alt="Account history")  # Fills the slot; keeps state
 ```
 
 `st.container()` claims the chart's position up front, so the caption paints immediately instead of waiting behind `load_report`. Inside `with chart_slot.skeleton():`, bare `st.*` calls fill the skeleton's slot. On reruns the previous chart stays mounted there and updates in place rather than remounting — keeping its scroll, sort, and selection. The skeleton only covers it if the new data takes longer than half a second, so cached reruns don't flash it.

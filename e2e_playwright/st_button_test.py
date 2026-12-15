@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-TOTAL_BUTTONS = 43
+TOTAL_BUTTONS = 51
 
 WRAP_LABEL = "Regenerate the complete quarterly report now"
 
@@ -444,3 +444,45 @@ def test_wrap_false_keeps_icon_and_shortcut_visible(app: Page):
     expect(container.locator("kbd")).to_be_visible()
     # The full label is still exposed via the native title.
     expect(container.get_by_title(WRAP_LABEL, exact=True)).to_be_visible()
+
+
+def test_button_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "button_sizes")
+    expect(size_row.get_by_test_id("stButton")).to_have_count(4)
+    assert_snapshot(size_row, name="st_button-sizes")
+
+
+def test_compact_button_container_matches_button_height(app: Page):
+    """Compact buttons must not add wrapper height that misaligns horizontal rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        container = get_element_by_key(app, key)
+        container_box = container.bounding_box()
+        button_box = container.get_by_role("button").bounding_box()
+        assert container_box is not None
+        assert button_box is not None
+        assert container_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_button_grows_to_fit_wrapped_label(app: Page):
+    """A compact button's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_role("button")
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_role("button")
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
+    )

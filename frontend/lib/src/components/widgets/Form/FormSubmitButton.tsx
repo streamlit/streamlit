@@ -27,6 +27,7 @@ import BaseButton, {
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { mapProtoIconPosition } from "~lib/components/shared/BaseButton/iconPosition"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
@@ -50,6 +51,7 @@ export const FormSubmitButton = memo(function FormSubmitButton(
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
   const addTitleTooltip = !wrap && !element.help
+  const controlSize = useButtonControlSize(element.size)
 
   const { formsData } = useRequiredContext(FormsContext)
   const hasInProgressUpload = formsData.formsWithUploads.has(formId)
@@ -88,6 +90,7 @@ export const FormSubmitButton = memo(function FormSubmitButton(
         <BaseButton
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           containerWidth={true}
           disabled={isDisabled}
           onClick={handleSubmit}

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from datetime import date, time
+from typing import Literal
 
 import streamlit as st
 
@@ -312,3 +313,17 @@ with st.form("wrap_submit_form"):
         wrap=False,
         key="wrap_false_submit_button",
     )
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with (
+    st.form("size_form"),
+    st.container(horizontal=True, key="form_submit_button_sizes"),
+):
+    for size in SIZES:
+        st.form_submit_button(size, size=size, key=f"form_submit_button_size_{size}")

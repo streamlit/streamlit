@@ -29,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     clear_date_segments,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -40,7 +41,7 @@ from e2e_playwright.shared.app_utils import (
     type_date,
 )
 
-NUM_DATE_INPUTS = 35
+NUM_DATE_INPUTS = 37
 
 
 def test_date_input_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -1095,7 +1096,7 @@ def test_calendar_header_with_year_crossing_bounds(app: Page):
 
 
 def test_range_date_input_whole_range_paste(app: Page):
-    """Pasting a full start-end string into the range start field commits both dates."""
+    """Pasting a full start-end string into the start or end date field commits both dates."""
     date_input = get_date_input(app, "Range, no date")
     date_field = date_input.get_by_test_id("stDateInputField")
     spinbuttons = date_field.get_by_role("spinbutton")
@@ -1135,11 +1136,91 @@ def test_range_date_input_whole_range_paste(app: Page):
     wait_for_app_run(app)
     expect_markdown(
         app,
-        "Value 3: (datetime.date(2024, 3, 6), datetime.date(2024, 3, 8))",
+        "Value 3: (datetime.date(2025, 1, 1), datetime.date(2025, 1, 31))",
     )
-    expect(end_year).to_have_text("2024")
-    expect(end_month).to_have_text("03")
-    expect(end_day).to_have_text("08")
+    expect(start_year).to_have_text("2025")
+    expect(start_month).to_have_text("01")
+    expect(start_day).to_have_text("01")
+    expect(end_year).to_have_text("2025")
+    expect(end_month).to_have_text("01")
+    expect(end_day).to_have_text("31")
+
+
+def test_date_input_copy_uses_widget_format(app: Page):
+    """Copy from any segment yields the displayed value in the widget's format."""
+    single_segments = (
+        get_date_input(app, "Single date with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(single_segments.first) == "01-01-1970"
+
+    range_segments = (
+        get_date_input(app, "Range, two dates with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    expected_range = "07/06/2019 \u2013 07/08/2019"
+    assert copy_from(range_segments.first) == expected_range
+    assert copy_from(range_segments.last) == expected_range
+
+    # An empty field keeps the browser's default copy behavior.
+    empty_segments = (
+        get_date_input(app, "Range, no date")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(empty_segments.first) is None
+
+
+def test_date_input_click_outside_segments_focuses_a_segment(app: Page):
+    """Clicking the separator or the field padding focuses a segment so copy and
+    paste work from there.
+    """
+    range_field = get_date_input(app, "Range, two dates").get_by_test_id(
+        "stDateInputField"
+    )
+    range_segments = range_field.get_by_role("spinbutton")
+    focused = range_field.locator(":focus")
+
+    # The en dash sits between the start and end dates.
+    range_field.get_by_text("\u2013", exact=True).click()
+    expect(focused).to_have_attribute("role", "spinbutton")
+    assert copy_from(focused) == "2019/07/06 \u2013 2019/07/08"
+
+    # The left padding belongs to the start date and the right edge to the end
+    # date.
+    range_field.click(position={"x": 3, "y": 10})
+    expect(range_segments.first).to_be_focused()
+    box = range_field.bounding_box()
+    assert box is not None
+    range_field.click(position={"x": box["width"] - 3, "y": 10})
+    expect(range_segments.last).to_be_focused()
+
+    single_field = get_date_input(app, "Single date with format").get_by_test_id(
+        "stDateInputField"
+    )
+    single_box = single_field.bounding_box()
+    assert single_box is not None
+    single_field.click(position={"x": single_box["width"] - 3, "y": 10})
+    expect(single_field.locator(":focus")).to_have_attribute("role", "spinbutton")
+
+
+def test_range_date_input_copied_range_pastes_into_end_field(app: Page):
+    """A range copied from one date input can be pasted into another one."""
+    source = get_date_input(app, "Range, two dates").get_by_test_id("stDateInputField")
+    copied = copy_from(source.get_by_role("spinbutton").first)
+    assert copied == "2019/07/06 \u2013 2019/07/08"
+
+    target = get_date_input(app, "Range, no date").get_by_test_id("stDateInputField")
+    target_end_day = target.get_by_role("spinbutton").last
+    target_end_day.click()
+    paste_into(target_end_day, copied)
+    wait_for_app_run(app)
+
+    expect_markdown(
+        app, "Value 3: (datetime.date(2019, 7, 6), datetime.date(2019, 7, 8))"
+    )
 
 
 def test_date_input_on_change_ignore(app: Page):
@@ -1344,3 +1425,139 @@ def test_date_input_required_marker_and_error_rendering(
     clear_date_segments(field)
     expect(widget.get_by_test_id("stDateInputError")).to_be_visible()
     assert_snapshot(widget, name="st_date_input-required_error")
+
+
+def test_unavailable_dates_calendar_picker_rendering(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Open calendar shows strike-through unavailable weekends (light and dark)."""
+    date_input = get_element_by_key(themed_app, "weekdays_only")
+    date_input.get_by_test_id("stDateInputCalendarButton").click()
+    calendar = themed_app.get_by_test_id("stDateInputCalendar")
+    expect(calendar).to_be_visible()
+    # Confirm unavailable styling is present before snapshotting.
+    expect(
+        calendar.get_by_role("button", name=re.compile(r"Saturday, March 9"))
+    ).to_have_attribute("data-unavailable", "true")
+    assert_snapshot(
+        calendar,
+        name="st_date_input-unavailable_dates_calendar",
+    )
+
+
+def test_unavailable_range_calendar_picker_rendering(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Range calendar shows a selected span that gaps across unavailable weekends."""
+    date_input = get_element_by_key(themed_app, "weekdays_only_range")
+    date_input.get_by_test_id("stDateInputCalendarButton").click()
+    calendar = themed_app.get_by_test_id("stDateInputCalendar")
+    expect(calendar).to_be_visible()
+    # Snapshot only the day grid: the quick-select row depends on today's date
+    # relative to min/max, so including it would make the image change over time.
+    calendar_grid = calendar.get_by_role("grid")
+    expect(calendar_grid).to_be_visible()
+    # The Friday-to-Monday selection's highlight band skips the unavailable weekend.
+    expect(
+        calendar_grid.get_by_role("button", name=re.compile(r"Saturday, March 9"))
+    ).to_have_attribute("data-unavailable", "true")
+    expect(
+        calendar_grid.get_by_role(
+            "button",
+            name=re.compile(r"Friday, March 8, 2024 selected"),
+        )
+    ).to_be_visible()
+    assert_snapshot(
+        calendar_grid,
+        name="st_date_input-unavailable_range_calendar",
+    )
+
+
+def test_unavailable_weekend_not_selectable(app: Page):
+    """Weekends marked unavailable cannot be selected from the calendar."""
+    date_input = get_element_by_key(app, "weekdays_only")
+    date_input.get_by_test_id("stDateInputCalendarButton").click()
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    saturday = calendar.get_by_role("button", name=re.compile(r"Saturday, March 9"))
+    expect(saturday).to_have_attribute("aria-disabled", "true")
+    saturday.click(force=True)
+    # Selecting a date closes the popover; an ignored unavailable click must
+    # leave it open. Checking markdown alone can race before a bad commit.
+    expect(calendar).to_be_visible()
+    expect_markdown(app, "Value weekdays only: 2024-03-08")
+
+    # Keyboard path: arrow from Friday onto Saturday, then Enter; value stays.
+    friday = calendar.get_by_role("button", name=re.compile(r"Friday, March 8"))
+    friday.focus()
+    app.keyboard.press("ArrowRight")
+    expect(saturday).to_be_focused()
+    app.keyboard.press("Enter")
+    expect(calendar).to_be_visible()
+    expect_markdown(app, "Value weekdays only: 2024-03-08")
+
+    monday = calendar.get_by_role("button", name=re.compile(r"Monday, March 11"))
+    monday.click()
+    wait_for_app_run(app)
+    expect_markdown(app, "Value weekdays only: 2024-03-11")
+
+
+def test_unavailable_range_endpoint_not_selectable(app: Page):
+    """Range mode rejects unavailable endpoints but allows spanning weekends."""
+    date_input = get_element_by_key(app, "weekdays_only_range")
+    date_input.get_by_test_id("stDateInputCalendarButton").click()
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    saturday = calendar.get_by_role("button", name=re.compile(r"Saturday, March 9"))
+    expect(saturday).to_have_attribute("data-unavailable", "true")
+    friday_selected = calendar.get_by_role(
+        "button",
+        name=re.compile(r"Friday, March 8, 2024 selected"),
+    )
+    saturday.click(force=True)
+    # Selecting a date closes the popover; an ignored unavailable click must
+    # leave it open. Assert selection state sync (not only markdown) so a bad
+    # commit cannot race past expect_markdown.
+    expect(calendar).to_be_visible()
+    expect(friday_selected).to_be_visible()
+    expect(
+        calendar.get_by_role(
+            "button",
+            name=re.compile(r"Saturday, March 9, 2024 selected"),
+        )
+    ).to_have_count(0)
+    expect_markdown(
+        app,
+        "Value weekdays only range: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
+    )
+
+    saturday.focus()
+    app.keyboard.press("Enter")
+    expect(calendar).to_be_visible()
+    expect(friday_selected).to_be_visible()
+    expect(
+        calendar.get_by_role(
+            "button",
+            name=re.compile(r"Saturday, March 9, 2024 selected"),
+        )
+    ).to_have_count(0)
+    expect_markdown(
+        app,
+        "Value weekdays only range: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
+    )
+
+    # Only the start cell's label ends in "2024 selected", so this regex skips
+    # the end cell.
+    friday = friday_selected
+    friday.click()
+    wait_for_app_run(app)
+    expect_markdown(app, "Value weekdays only range: (datetime.date(2024, 3, 8),)")
+
+    monday = calendar.get_by_role(
+        "button",
+        name=re.compile(r"Monday, March 11, 2024"),
+    )
+    monday.click()
+    wait_for_app_run(app)
+    expect_markdown(
+        app,
+        "Value weekdays only range: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
+    )

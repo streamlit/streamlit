@@ -108,6 +108,13 @@ if TYPE_CHECKING:
     assert_type(menu_button("Actions", ["a"], wrap=False), str | None)
     assert_type(menu_button("Actions", ["a"], wrap=None), str | None)
 
+    # Menu button with size parameter
+    assert_type(menu_button("Actions", ["a"], size=None), str | None)
+    assert_type(menu_button("Actions", ["a"], size="xsmall"), str | None)
+    assert_type(menu_button("Actions", ["a"], size="small"), str | None)
+    assert_type(menu_button("Actions", ["a"], size="medium"), str | None)
+    assert_type(menu_button("Actions", ["a"], size="large"), str | None)
+
     # Menu button with all parameters combined
     assert_type(
         menu_button(
@@ -124,6 +131,7 @@ if TYPE_CHECKING:
             width="stretch",
             format_func=str,
             wrap=False,
+            size="small",
         ),
         str | None,
     )

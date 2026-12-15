@@ -21,6 +21,7 @@ import styled, { type CSSObject } from "@emotion/styled"
 
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
+import { translateGapWidth } from "~lib/components/core/Layout/gapWidth"
 import {
   STEP_CONNECTOR_BOTTOM_VAR,
   STEP_FOLLOWED_BY_STEP_SELECTOR,
@@ -29,11 +30,13 @@ import { Direction } from "~lib/components/core/Layout/utils"
 import { ANIMATION_STYLES as SKELETON_PULSE_STYLES } from "~lib/components/elements/Skeleton/styled-components"
 import {
   PRINT_CHART_CARD_SELECTOR,
+  PRINT_FIXED_HEIGHT_ATTRIBUTE,
   PRINT_VISIBLE_FILTER,
   printKeepTogetherRules,
 } from "~lib/components/shared/printPageBreak"
 import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolbar/overlayToolbarSpacing"
+import { ISOLATED_COMPONENT_HOST_CLASS } from "~lib/components/widgets/BidiComponent/classNames"
 import { DATAFRAME_PRINT_TABLE_CLASS } from "~lib/components/widgets/DataFrame/printClassNames"
 import { STALE_STYLES } from "~lib/theme/consts"
 import type { EmotionTheme } from "~lib/theme/types"
@@ -57,32 +60,47 @@ const CHECKBOX_WRAPPER_SELECTOR = ".stCheckbox"
 export const PRINT_BORDERED_COLUMN_CLASS = "stPrintBorderedColumn"
 
 /**
- * Content that makes a printed column row stack into one column: an element
- * that keeps a width measured on screen (see `PrintLayout`). A border alone
- * does not stack the row, so a row of bordered metric cards stays side by
- * side.
+ * A row stacks in print when it contains a visible element that keeps its
+ * screen width (see `PrintLayout`). A border alone does not stack the row, so
+ * a row of bordered metric cards stays side by side.
  */
-const PRINT_STACK_TRIGGER = `:is(.${PrintLayout.FIXED_WIDTH}, .${PrintLayout.GRAPHIC})`
+const PRINT_STACK_TRIGGER = `:is(.${PrintLayout.FIXED_WIDTH}, .${PrintLayout.GRAPHIC})${PRINT_VISIBLE_FILTER}`
 
 /**
  * Relative selector for a dataframe, table, or chart that prints inside a
  * direct child column. It has no leading `&`, so wrap it in `&:has(...)`.
  */
-const PRINT_STACK_TRIGGER_IN_COLUMN = `> .stColumn ${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER}`
+const PRINT_STACK_TRIGGER_IN_COLUMN = `> .stColumn ${PRINT_STACK_TRIGGER}`
+
+/**
+ * Condition for a column row that stacks in print: a direct column holds a
+ * visible chart, dataframe, or table, and the row is not inside a fixed-height
+ * vertical container. The bordered-row keep-together rule applies only when
+ * this condition does not match.
+ */
+const PRINT_STACK_COLUMNS_CONDITION = `:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):has(${PRINT_STACK_TRIGGER_IN_COLUMN})`
+
+const PRINT_STACK_COLUMNS_ROW = `&${PRINT_STACK_COLUMNS_CONDITION}`
+
+const PRINT_KEEP_TOGETHER_BORDERED_COLUMNS = `&:has(> .stColumn.${PRINT_BORDERED_COLUMN_CLASS}):not(${PRINT_STACK_COLUMNS_CONDITION})`
 
 /**
  * Emotion selector for this horizontal container when it is not an
  * `st.columns` row and it holds a dataframe, table, or chart on the printed
- * page. The leading `&` is this flex container.
+ * page. A row inside a fixed-height vertical container stays side by side so
+ * the container can keep its height. The leading `&` is this flex container.
  */
-const PRINT_STACK_HORIZONTAL_CONTAINER = `&:not(:has(> .stColumn)):has(${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER})`
+const PRINT_STACK_HORIZONTAL_CONTAINER = `&:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):not(:has(> .stColumn)):has(${PRINT_STACK_TRIGGER})`
 
 /**
  * Relative selector for a descendant column row or horizontal container that
- * stacks in print because it holds a dataframe, table, or chart. It has no
- * leading `&`, so wrap it in `&:has(...)`.
+ * stacks in print because it holds a dataframe, table, or chart. Rows inside a
+ * fixed-height vertical container never stack: the container keeps its height,
+ * so a stacked row would be cut off or stretch the container and its
+ * background over the content below. This selector has no leading `&`, so wrap
+ * it in `&:has(...)`.
  */
-const PRINT_STACKING_ROW = `.stHorizontalBlock ${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER}`
+const PRINT_STACKING_ROW = `.stHorizontalBlock:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *) ${PRINT_STACK_TRIGGER}`
 
 const GLOBAL_ELEMENTS = new Set(["balloons", "snow"])
 
@@ -101,35 +119,6 @@ function printBlockGapMargins(
     "& > :not(:last-child)": {
       marginBottom: gapWidth,
     },
-  }
-}
-
-export function translateGapWidth(
-  gap: streamlit.GapConfig.$Properties | undefined,
-  theme: EmotionTheme
-): string {
-  if (typeof gap?.pixelGap === "number") {
-    return `${gap.pixelGap}px`
-  }
-  switch (gap?.gapSize) {
-    case streamlit.GapSize.XXSMALL:
-      return theme.spacing.twoXS
-    case streamlit.GapSize.XSMALL:
-      return theme.spacing.sm
-    case streamlit.GapSize.SMALL:
-      return theme.spacing.lg
-    case streamlit.GapSize.MEDIUM:
-      return theme.spacing.threeXL
-    case streamlit.GapSize.LARGE:
-      return theme.spacing.fourXL
-    case streamlit.GapSize.XLARGE:
-      return theme.spacing.fiveXL
-    case streamlit.GapSize.XXLARGE:
-      return theme.spacing.sixXL
-    case streamlit.GapSize.NONE:
-      return theme.spacing.none
-    default:
-      return theme.spacing.lg
   }
 }
 
@@ -163,14 +152,28 @@ export const StyledSpace = styled.div({
 })
 
 /**
- * A retained element stays mounted but leaves the layout, unless it holds
- * focus. Hiding a focused control would blur it (committing a dirty text
- * input) in Chromium and Firefox, and would strand focus in WebKit.
+ * A retained element stays mounted but leaves the layout unless hiding it
+ * would drop focus the user is actively using. Hiding a focused control blurs
+ * it (committing a dirty text input) in Chromium and Firefox, and strands
+ * focus in WebKit.
+ *
+ * The element stays visible when:
+ * - A light-DOM descendant matches `:focus-visible`. A focused text field
+ *   always does, including the input of a selectbox or multiselect after a
+ *   pick. Checkbox, radio, and slider inputs also do after a mouse press,
+ *   because React Aria focuses them from script. These widgets stay visible
+ *   until the run ends.
+ * - Focus is inside an isolated custom component. `:has()` can't see into
+ *   its shadow root, so any focus within its host keeps it visible.
+ *
+ * A widget focused by a click without matching `:focus-visible` hides once
+ * displaced.
  */
 const RETAINED_STYLES = {
-  "&:not(:focus-within)": {
-    display: "none",
-  },
+  [`&:not(:has(:focus-visible)):not(:has(.${ISOLATED_COMPONENT_HOST_CLASS}:focus-within))`]:
+    {
+      display: "none",
+    },
 }
 
 export const StyledElementContainer = styled.div<StyledElementContainerProps>(
@@ -286,6 +289,11 @@ interface StyledColumnProps {
   weight: number
   gap: streamlit.GapConfig.$Properties | undefined
   showBorder: boolean
+  /**
+   * Whether to draw a vertical line in the gap before this column. The first
+   * column of a row never draws one.
+   */
+  showDivider?: boolean
   verticalAlignment?: BlockProto.Column.VerticalAlignment
   /**
    * Whether the parent row allows wrapping/stacking. When true (default),
@@ -301,7 +309,15 @@ interface StyledColumnProps {
  * bordered column with a chart avoids page breaks on its own.
  */
 export const StyledColumn = styled.div<StyledColumnProps>(
-  ({ theme, weight, gap, showBorder, verticalAlignment, $wrap = true }) => {
+  ({
+    theme,
+    weight,
+    gap,
+    showBorder,
+    showDivider = false,
+    verticalAlignment,
+    $wrap = true,
+  }) => {
     const { VerticalAlignment } = BlockProto.Column
     const percentage = weight * 100
     const gapWidth = translateGapWidth(gap, theme)
@@ -309,6 +325,17 @@ export const StyledColumn = styled.div<StyledColumnProps>(
       gapWidth === theme.spacing.none
         ? `${percentage}%`
         : `calc(${percentage}% - ${gapWidth})`
+    // Centers the line in the gap to this column's left: half the gap plus
+    // half the line's width. An absolutely positioned line is offset from the
+    // padding box, so a bordered column moves it out by its border width on
+    // every side to span the full card height.
+    const { borderWidth } = theme.sizes
+    // `theme.spacing.none` is the unitless "0", which is not a length in calc().
+    const halfGap = gapWidth === theme.spacing.none ? "0px" : `${gapWidth} / 2`
+    const dividerOffset = `calc(-1 * (${halfGap} + ${borderWidth} / 2${
+      showBorder ? ` + ${borderWidth}` : ""
+    }))`
+    const dividerVerticalOffset = showBorder ? `calc(-1 * ${borderWidth})` : 0
 
     // Columns don't shift themselves for vertical alignment: the row stretches
     // each column (so bordered columns match), and ContainerContentsWrapper
@@ -318,10 +345,29 @@ export const StyledColumn = styled.div<StyledColumnProps>(
       // e.g. if it overflows to next row.
       width,
       flex: `1 1 ${width}`,
+      ...(showDivider && {
+        position: "relative",
+        "&:not(:first-of-type)::before": {
+          content: '""',
+          position: "absolute",
+          top: dividerVerticalOffset,
+          bottom: dividerVerticalOffset,
+          left: dividerOffset,
+          // A border, unlike a background, stays visible in forced-colors mode.
+          width: 0,
+          borderLeft: `${borderWidth} solid ${theme.colors.borderColor}`,
+          pointerEvents: "none",
+        },
+      }),
       ...($wrap
         ? {
             [`@media (max-width: ${theme.breakpoints.columns})`]: {
               minWidth: `calc(100% - ${theme.spacing.twoXL})`,
+              ...(showDivider && {
+                "&:not(:first-of-type)::before": {
+                  display: "none",
+                },
+              }),
             },
           }
         : {
@@ -529,9 +575,11 @@ export const StyledFlexContainerBlock =
         (hasDefiniteHeight ?? isFixedLengthHeight(height))
       const keepsPrintFlex =
         keepsPrintFlexForAlignment || keepsPrintFlexForHeight
-      // A height that fit a side-by-side row cuts off the row once it
-      // stacks, and print cannot scroll, so the block grows to fit it. It
-      // prints as a block box then, unless it centers or end-aligns.
+      // Print cannot scroll, so a definite-height block without the fixed-height
+      // print marker grows to fit a stacked descendant row. Examples are a
+      // fixed-row grid cell or a stretch block in a fixed-height horizontal
+      // container. Rows inside a marked block never stack, so a pixel or rem
+      // height keeps its height.
       const stackedRowHeightReleaseRules: CSSObject = keepsPrintFlexForHeight
         ? {
             [`&:has(${PRINT_STACKING_ROW})`]: {
@@ -556,14 +604,17 @@ export const StyledFlexContainerBlock =
           ? {
               // A row of bordered cards that stays side by side prints like
               // one card, so a page break does not cut every card at once.
-              [`&:has(> .stColumn.${PRINT_BORDERED_COLUMN_CLASS}):not(:has(${PRINT_STACK_TRIGGER_IN_COLUMN}))`]:
-                printKeepTogetherRules,
-              [`&:has(${PRINT_STACK_TRIGGER_IN_COLUMN})`]: {
+              [PRINT_KEEP_TOGETHER_BORDERED_COLUMNS]: printKeepTogetherRules,
+              [PRINT_STACK_COLUMNS_ROW]: {
                 display: "block",
                 "> .stColumn": {
                   display: "block",
                   width: "100%",
                   minWidth: 0,
+                  // Stacked columns have no side-by-side gap to divide.
+                  "&:not(:first-of-type)::before": {
+                    display: "none",
+                  },
                   ...(gapWidth &&
                     gapWidth !== theme.spacing.none && {
                       "&:not(:last-of-type)": {
@@ -759,9 +810,9 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
         hasDefiniteHeight !== true && {
           display: "block",
         }),
-      // A row that stacks in print outgrows a fixed height that fit it side
-      // by side, whether the height is on the row's own container or on a
-      // container around it, so the wrapper follows its content's height.
+      // Print cannot scroll, so a wrapper around a row that stacks follows its
+      // content's height. Rows inside a fixed-height vertical container do not
+      // stack (see PRINT_STACKING_ROW).
       [`&:has(${PRINT_STACKING_ROW})`]: {
         display: "block",
         flex: "0 0 auto",

@@ -63,6 +63,13 @@ if TYPE_CHECKING:
     assert_type(popover("Test", wrap=False), PopoverContainer)
     assert_type(popover("Test", wrap=None), PopoverContainer)
 
+    # size parameter accepts the four public sizes or None
+    assert_type(popover("Test", size=None), PopoverContainer)
+    assert_type(popover("Test", size="xsmall"), PopoverContainer)
+    assert_type(popover("Test", size="small"), PopoverContainer)
+    assert_type(popover("Test", size="medium"), PopoverContainer)
+    assert_type(popover("Test", size="large"), PopoverContainer)
+
     # All parameters combined
     assert_type(
         popover(
@@ -73,6 +80,7 @@ if TYPE_CHECKING:
             disabled=False,
             use_container_width=True,
             width="stretch",
+            size="small",
         ),
         PopoverContainer,
     )

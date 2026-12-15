@@ -1,0 +1,431 @@
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import re
+
+from playwright.sync_api import FloatRect, Locator, Page, expect
+
+from e2e_playwright.conftest import ImageCompareFunction
+from e2e_playwright.shared.app_utils import (
+    expect_help_tooltip,
+    expect_markdown,
+    get_element_by_key,
+    get_segment_button,
+)
+from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.toolbar_utils import (
+    FLOATING_OVERLAY_PORTAL_ID,
+    get_element_toolbar,
+)
+from e2e_playwright.shared.vega_utils import get_vega_graphics_document
+
+LONG_LABEL = "A very long card label that does not fit on one line of a narrow card"
+LONG_CAPTION = (
+    "A long caption that runs over more than two lines of the card, so "
+    "that it ends in an ellipsis and shows its full text in a tooltip "
+    "when the pointer rests on it."
+)
+SURFACES = [
+    "outlined",
+    "filled_with_outline",
+    "filled_without_outline",
+    "frameless",
+]
+# Header variants are drawn on the main page and in the sidebar.
+HEADER_PREFIXES = ["header", "sidebar"]
+
+
+def _card(app: Page, key: str) -> Locator:
+    return get_element_by_key(app, key).get_by_test_id("stCard").first
+
+
+def _box(locator: Locator) -> FloatRect:
+    box = locator.bounding_box()
+    assert box is not None
+    return box
+
+
+def _css_px(locator: Locator, prop: str) -> float:
+    return float(locator.evaluate(f"el => parseFloat(getComputedStyle(el)['{prop}'])"))
+
+
+def _label_offset(card: Locator) -> float:
+    """Distance from the top of the card to the top of its label."""
+    return _box(card.get_by_test_id("stCardLabel"))["y"] - _box(card)["y"]
+
+
+def test_header_variants_in_main_and_sidebar(app: Page):
+    for prefix in HEADER_PREFIXES:
+        full = _card(app, f"{prefix}_full_header")
+        truncated = _card(app, f"{prefix}_truncated_header")
+        label_only = _card(app, f"{prefix}_label_only")
+
+        # A card is a group named by its label and described by its caption.
+        # It is neither a heading nor focusable.
+        expect(full).to_have_attribute("role", "group")
+        expect(full).to_have_accessible_name("Revenue")
+        expect(full).to_have_accessible_description("Monthly recurring revenue")
+        expect(full.get_by_test_id("stCardLabel")).to_have_text("Revenue")
+        expect(full.get_by_role("heading")).to_have_count(0)
+        expect(label_only).to_have_accessible_name("Label only")
+        expect(label_only.get_by_test_id("stCardCaption")).to_have_count(0)
+        expect_help_tooltip(
+            app, full.get_by_test_id("stCardHeader"), "Revenue per month"
+        )
+
+        # A clipped label and caption show their full text as a native title.
+        expect(truncated.get_by_test_id("stCardLabel")).to_have_attribute(
+            "title", LONG_LABEL
+        )
+        expect(truncated.get_by_test_id("stCardCaption")).to_have_attribute(
+            "title", LONG_CAPTION
+        )
+        # Text that fits has no title.
+        expect(full.get_by_test_id("stCardLabel")).not_to_have_attribute(
+            "title", re.compile(r".*")
+        )
+
+        # The label stays at the same place whether or not there is a caption.
+        offsets = [_label_offset(c) for c in (full, truncated, label_only)]
+        assert max(offsets) - min(offsets) < 1, (prefix, offsets)
+
+    # Label: 20px, extra bold, no extra line height. Caption: 14px with a 1.2 line
+    # height.
+    full = _card(app, "header_full_header")
+    label = full.get_by_test_id("stCardLabel")
+    caption = full.get_by_test_id("stCardCaption").locator("p").first
+    expect(label).to_have_css("font-size", "20px")
+    expect(caption).to_have_css("font-size", "14px")
+    assert abs(_css_px(label, "lineHeight") - 20) < 0.1
+    assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
+
+
+def test_header_extras_sizes_and_keyboard_order(app: Page):
+    card = _card(app, "extras_sizes")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # xsmall is 1.5rem (24px) and large is 2.5rem (40px) at the default root
+    # size. An explicit size wins, and buttons in the body keep the standard size.
+    expect(extras.get_by_role("button", name="Refresh")).to_have_css(
+        "min-height", "24px"
+    )
+    expect(extras.get_by_role("button", name="Large")).to_have_css("min-height", "40px")
+    expect(card.get_by_role("button", name="Body size button")).to_have_css(
+        "min-height", "40px"
+    )
+
+    # Help icon, then the header extras, then the body.
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
+    for name in ("Refresh", "Large", "Body size button"):
+        app.keyboard.press("Tab")
+        expect(card.get_by_role("button", name=name)).to_be_focused()
+
+
+def test_header_extras_dashboard_controls(app: Page):
+    mrr = _card(app, "extras_mrr")
+    mrr_extras = mrr.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(mrr, "View: $")
+    get_segment_button(mrr_extras, "%").click()
+    expect_markdown(mrr, "View: %")
+    expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
+
+    # Slot sits on the right of a wide-enough card, level with the label. The
+    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # controls themselves to the label and header rather than the wrapper box.
+    label = _box(mrr.get_by_test_id("stCardLabel"))
+    control = _box(get_segment_button(mrr_extras, "$"))
+    more = _box(mrr_extras.get_by_role("button", name="More"))
+    header = _box(mrr.get_by_test_id("stCardHeader"))
+    assert abs(control["y"] - label["y"]) < 4
+    assert control["x"] > label["x"]
+    assert abs((more["x"] + more["width"]) - (header["x"] + header["width"])) < 6
+
+    funnel = _card(app, "extras_funnel")
+    funnel_extras = funnel.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(funnel, "Channel: All")
+    funnel_extras.locator("button[data-variant='pills']").filter(
+        has_text="Sales"
+    ).click()
+    expect_markdown(funnel, "Channel: Sales")
+
+    # Opening the popover keeps its body widgets at the standard size.
+    funnel_extras.get_by_role("button", name="Filters").click()
+    popover = app.get_by_test_id("stPopoverBody")
+    expect(popover).to_be_visible()
+    expect(popover.get_by_role("button", name="Apply")).to_have_css(
+        "min-height", "40px"
+    )
+
+
+def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
+    card = _card(app, "extras_narrow")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # The label is not clipped, and the extras stay inside the card without
+    # widening the page.
+    expect(card.get_by_test_id("stCardLabel")).not_to_have_attribute(
+        "title", re.compile(r".*")
+    )
+    card_box = _box(card)
+    extras_box = _box(extras)
+    assert (
+        extras_box["x"] + extras_box["width"] <= card_box["x"] + card_box["width"] + 1
+    )
+    assert app.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+
+    # Wide controls stay on one row (scrolling inside the slot if needed),
+    # not stacked into multiple rows under the title. Start-side controls must
+    # stay reachable: end-justified overflow would clip them with no scroll.
+    first = _box(extras.get_by_role("button", name="Export report"))
+    second = _box(extras.get_by_role("button", name="Open filters"))
+    third = _box(extras.get_by_role("button", name="More options"))
+    assert abs(first["y"] - second["y"]) < 2
+    assert abs(second["y"] - third["y"]) < 2
+    assert second["x"] > first["x"]
+    assert first["x"] >= card_box["x"] - 1
+
+    # The slot wraps under the title instead of sitting beside a squeezed label.
+    label = _box(card.get_by_test_id("stCardLabel"))
+    assert extras_box["y"] >= label["y"] + label["height"] - 2
+
+
+def test_surfaces_and_nested_background(app: Page):
+    for surface in SURFACES:
+        expect(_card(app, f"surface_{surface}")).to_be_visible()
+        expect(_card(app, f"sidebar_{surface}")).to_be_visible()
+
+    # Only the filled cards differ from the sidebar background.
+    colors = {
+        surface: _card(app, f"sidebar_{surface}").evaluate(
+            "el => getComputedStyle(el).backgroundColor"
+        )
+        for surface in SURFACES
+    }
+    assert colors["outlined"] == colors["frameless"]
+    assert colors["filled_with_outline"] == colors["filled_without_outline"]
+    assert colors["outlined"] != colors["filled_with_outline"]
+    sidebar_background = app.get_by_test_id("stSidebar").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+    assert colors["filled_with_outline"] != sidebar_background
+    assert colors["filled_without_outline"] != sidebar_background
+
+    # Only the frameless card has no frame, so it is the shortest.
+    heights = {s: _box(_card(app, f"sidebar_{s}"))["height"] for s in SURFACES}
+    assert heights["frameless"] < heights["outlined"]
+    # The transparent border of a card without an outline keeps its size.
+    assert abs(heights["outlined"] - heights["filled_without_outline"]) < 1
+
+    # A filled card inside another card swaps the background again.
+    outer = _card(app, "nested_outer")
+    inner = _card(app, "nested_inner")
+    expect(inner).to_be_visible()
+    outer_background = outer.evaluate("el => getComputedStyle(el).backgroundColor")
+    inner_background = inner.evaluate("el => getComputedStyle(el).backgroundColor")
+    assert outer_background != inner_background
+
+
+def test_card_sizing(app: Page):
+    # Cards in a row stretch to the tallest one.
+    equal = [_card(app, k) for k in ("equal_short", "equal_tall", "equal_chart")]
+    expect(equal[2].get_by_test_id("stVegaLiteChart")).to_be_visible()
+    heights = [_box(c)["height"] for c in equal]
+    assert max(heights) - min(heights) < 1, heights
+
+    # Cards fill a grid row with an integer row height.
+    trend = _card(app, "grid_trend")
+    data = _card(app, "grid_data")
+    expect(trend.get_by_test_id("stVegaLiteChart")).to_be_visible()
+    expect(data.get_by_test_id("stDataFrame")).to_be_visible()
+    assert abs(_box(trend)["height"] - 320) < 2
+    assert abs(_box(data)["height"] - 320) < 2
+
+    # A card without body content is only its header plus padding.
+    empty = _card(app, "empty_body")
+    expect(empty.get_by_test_id("stCardLabel")).to_have_text("Empty body")
+    expect(empty.get_by_test_id("stLayoutWrapper")).to_have_count(0)
+    assert _box(empty)["height"] < 90
+
+    # A content-width card hugs its content.
+    content_width = _card(app, "content_width")
+    expect(content_width.get_by_text("Fits the content")).to_be_visible()
+    main_width = _box(app.get_by_test_id("stMain"))["width"]
+    assert _box(content_width)["width"] < main_width / 2
+
+    # An integer height pins the header and scrolls only the body.
+    fixed = _card(app, "fixed_height")
+    fixed.scroll_into_view_if_needed()
+    assert abs(_box(fixed)["height"] - 180) < 2
+    expect(fixed.get_by_text("Row 0", exact=True)).to_be_visible()
+    expect(fixed.get_by_text("Row 11", exact=True)).not_to_be_in_viewport()
+    fixed.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(fixed.get_by_text("Row 11", exact=True)).to_be_in_viewport()
+    expect(fixed.get_by_test_id("stCardLabel")).to_be_in_viewport()
+
+
+def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFunction):
+    """Hover toolbars sit beside body elements so they do not cover the header."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    # Beside bars leave an in-tree anchor and stay mounted (hidden) for keyboard.
+    expect(card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    toolbar = app.locator(
+        f"#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
+    ).first
+    expect(toolbar).to_be_attached()
+    expect(toolbar).to_have_css("opacity", "0")
+
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("position", "fixed")
+    expect(toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "column"
+    )
+
+    chart_box = _box(chart)
+    toolbar_box = _box(toolbar)
+    header_box = _box(card.get_by_test_id("stCardHeader"))
+    # Flush with the element top, to the right of its content.
+    assert abs(toolbar_box["y"] - chart_box["y"]) < 4
+    assert toolbar_box["x"] >= chart_box["x"] + chart_box["width"] - 2
+    # Must not cover the card header (the reason for beside placement).
+    assert toolbar_box["y"] >= header_box["y"] + header_box["height"] - 1
+
+    # Include the parent row so the beside bar (past the card edge) is in frame.
+    row = get_element_by_key(app, "header_full_header").locator(
+        "xpath=ancestor::*[@data-testid='stHorizontalBlock'][1]"
+    )
+    assert_snapshot(row, name="st_card-toolbar_beside")
+
+    # Focus the card help button, then Tab into the chart via the in-tree
+    # beside-toolbar entry tab stop (portaled buttons stay out of document-end order).
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
+    app.keyboard.press("Tab")
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar.locator(":focus")).to_have_count(1)
+
+    # Tab past the bar and Shift+Tab back through the entry tab stop.
+    for _ in range(12):
+        app.keyboard.press("Tab")
+        if toolbar.locator(":focus").count() == 0:
+            break
+    else:
+        raise AssertionError("expected to tab past the element toolbar")
+    app.keyboard.press("Shift+Tab")
+    expect(toolbar.locator(":focus")).to_have_count(1)
+    expect(toolbar).to_have_css("opacity", "1")
+
+    # Page boundary: Tab past the last in-flow control must not enter a hidden
+    # beside bar in the floating overlay portal (WCAG 2.4.3 focus order).
+    after_cards = get_element_by_key(app, "after_cards").get_by_role("button")
+    after_cards.focus()
+    app.keyboard.press("Tab")
+    focused_in_beside_portal = app.evaluate(
+        f"""() => {{
+          const el = document.activeElement
+          return !!el?.closest(
+            "#{FLOATING_OVERLAY_PORTAL_ID} [data-testid='stElementToolbar']"
+          )
+        }}"""
+    )
+    assert focused_in_beside_portal is False
+
+    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
+    # the same top padding as `st.container(height=...)`.
+    fixed = _card(app, "fixed_height")
+    padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
+    assert padding_top > 0
+
+    # Below-fold: keyboard-focusing a clipped element's bar must keep focus
+    # (not apply visibility:hidden and drop it to the document).
+    below = _card(app, "grid_trend")
+    below_chart = below.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(below_chart)).to_be_attached()
+    app.locator("[data-testid='stMain']").evaluate("el => { el.scrollTop = 0 }")
+    expect(below_chart).not_to_be_in_viewport()
+    expect(below.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    # `preventScroll` keeps the chart clipped below the fold while focus moves.
+    get_element_by_key(app, "before_grid").get_by_role("button").evaluate(
+        "button => button.focus({ preventScroll: true })"
+    )
+    app.keyboard.press("Tab")
+    below_toolbar = get_element_toolbar(app, below)
+    expect(below_toolbar.locator(":focus")).to_have_count(1)
+    expect(below_toolbar).to_have_css("opacity", "1")
+    expect(below_toolbar).to_have_css("visibility", "visible")
+
+
+def test_card_element_toolbar_beside_fullscreen_click(app: Page):
+    """Hover the chart, move onto the beside bar, and click Fullscreen."""
+    card = _card(app, "header_full_header")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    toolbar.get_by_role("button", name="Fullscreen").click()
+
+    # Every chart has an stFullScreenFrame wrapper; expanded mode uses position:fixed
+    # and keeps the portaled beside toolbar (Close fullscreen at top-end).
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    frame_toolbar = get_element_toolbar(app, frame)
+    expect(frame_toolbar.get_by_role("button", name="Close fullscreen")).to_be_visible()
+    frame_toolbar.get_by_role("button", name="Close fullscreen").click()
+
+    # After collapse, the beside bar is still portaled and clickable again.
+    chart.hover()
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
+    expect(toolbar).to_have_css("position", "fixed")
+
+
+def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):
+    for surface in SURFACES:
+        expect(_card(themed_app, f"surface_{surface}")).to_be_visible()
+        expect(_card(themed_app, f"sidebar_{surface}")).to_be_visible()
+    # The chart is part of the header snapshot, so wait for Vega to finish drawing.
+    expect(
+        get_vega_graphics_document(
+            _card(themed_app, "header_full_header").get_by_test_id("stVegaLiteChart")
+        )
+    ).to_be_visible()
+
+    for key, name in (
+        ("surface_outlined", "surfaces"),
+        ("header_full_header", "header_variants"),
+    ):
+        row = get_element_by_key(themed_app, key).locator(
+            "xpath=ancestor::*[@data-testid='stHorizontalBlock'][1]"
+        )
+        assert_snapshot(row, name=f"st_card-{name}")
+    assert_snapshot(
+        get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
+    )
+
+    # The table header and code block stay distinguishable on the card fill.
+    filled = _card(themed_app, "filled_contents")
+    expect_canvas_to_be_visible(filled.get_by_test_id("stDataFrame"))
+    expect(filled.get_by_test_id("stCode")).to_be_visible()
+    assert_snapshot(filled, name="st_card-filled_contents")

@@ -22,7 +22,7 @@ Present tabular data clearly. For charts, maps, and diagrams, see [charts.md](ch
 
 ## Accessible names (`alt`)
 
-Pass keyword-only `alt=` on tables and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence) that states the table's purpose; Markdown syntax is announced literally. Do not paste cell values into `alt`. For charts and maps, see [charts.md](charts.md#accessible-names-alt).
+Pass keyword-only `alt=` on tables and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence) that states the table's purpose; Markdown syntax is announced literally. Do not paste cell values into `alt`. For charts and maps, see [charts.md](charts.md#accessible-names-alt). Broader author/agent accessibility defaults are in [accessibility.md](accessibility.md).
 
 ```python
 st.dataframe(df, alt="Top 20 customers by revenue")
@@ -38,11 +38,11 @@ A whitespace-only `alt` is ignored (same as not passing `alt`) and logged on eve
 ```python
 # BAD: deprecated parameter
 st.dataframe(df, use_container_width=True)
-st.altair_chart(chart, use_container_width=True)
+st.altair_chart(chart, use_container_width=True, alt="Revenue trend")
 
 # GOOD: just omit it — stretch is the default
 st.dataframe(df)
-st.altair_chart(chart)
+st.altair_chart(chart, alt="Revenue trend")
 
 # GOOD: explicitly set width when you need content-sized (non-stretching)
 st.dataframe(df, width="content")
@@ -230,7 +230,7 @@ st.dataframe(
 )
 
 # GOOD: Styler for colors only + column_config for formatting
-styled = df.style.background_gradient(subset=["revenue"], cmap="Greens")
+styled = df.style.highlight_max(subset=["revenue"])
 st.dataframe(
     styled,
     column_config={

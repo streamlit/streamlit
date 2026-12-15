@@ -15,6 +15,7 @@
 
 import re
 
+import pytest
 from playwright.sync_api import Locator, Page, ViewportSize, expect
 
 from e2e_playwright.conftest import (
@@ -40,7 +41,7 @@ def test_popover_button_rendering(
 ):
     """Test that the popover buttons are correctly rendered via screenshot matching."""
     popover_elements = themed_app.get_by_test_id("stPopover")
-    expect(popover_elements).to_have_count(31)
+    expect(popover_elements).to_have_count(39)
 
     assert_snapshot(
         get_popover(themed_app, "popover 5 (in sidebar)"), name="st_popover-sidebar"
@@ -735,3 +736,51 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
         )
     ).to_be_visible()
     expect(container.get_by_test_id("stPopoverButton")).to_contain_text("expand_more")
+
+
+def test_popover_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "popover_sizes")
+    expect(size_row.get_by_test_id("stPopover")).to_have_count(4)
+    assert_snapshot(size_row, name="st_popover-sizes")
+
+
+def test_compact_popover_container_matches_button_height(app: Page):
+    """Compact popovers must not add wrapper height that misaligns horizontal rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        popover = get_element_by_key(app, key).get_by_test_id("stPopover")
+        popover_box = popover.bounding_box()
+        # A help tooltip renders a hidden mobile copy of the button too.
+        button = popover.get_by_test_id("stPopoverButton").locator("visible=true")
+        button_box = button.bounding_box()
+        assert popover_box is not None
+        assert button_box is not None
+        assert popover_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_popover_grows_to_fit_wrapped_label(app: Page):
+    """A compact popover's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_test_id(
+        "stPopoverButton"
+    )
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_test_id(
+        "stPopoverButton"
+    )
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
+    )

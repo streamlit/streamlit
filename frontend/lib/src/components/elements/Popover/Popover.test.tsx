@@ -14,12 +14,15 @@
  * limitations under the License.
  */
 
+import { type ReactElement, useContext } from "react"
+
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
-import { Block as BlockProto } from "@streamlit/protobuf"
+import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { iconSizes } from "~lib/theme/primitives/iconSizes"
@@ -89,6 +92,62 @@ describe("Popover container", () => {
       )
     }
   )
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_name, size, minHeight) => {
+      render(
+        <Popover {...getProps({ size })}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
+
+    it("uses a parent default for the trigger but resets it inside the body", async () => {
+      const user = userEvent.setup()
+      const SizeProbe = (): ReactElement => (
+        <span data-testid="popover-body-size">
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
+
+      render(
+        <DefaultButtonSizeContext.Provider value="xsmall">
+          <Popover {...getProps()}>
+            <SizeProbe />
+          </Popover>
+        </DefaultButtonSizeContext.Provider>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 1.5rem"
+      )
+      await user.click(screen.getByText("label"))
+      expect(screen.getByTestId("popover-body-size")).toHaveTextContent(
+        "unset"
+      )
+    })
+  })
 
   describe("wrap=false", () => {
     mockEllipsizedLabels()

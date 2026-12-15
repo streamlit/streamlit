@@ -18,8 +18,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "streamlit"
-version = "1.67.0"
-description = "A faster way to build and share data apps"
+version = "1.68.0"
+description = "The agent-native framework for data apps and dashboards"
 # Note: README.md is in the repo root. The build process copies it to lib/
 # before building. See .github/workflows/release.yml.
 readme = "README.md"
@@ -128,8 +128,6 @@ charts = [
   "matplotlib>=3.0.0",
   "graphviz>=0.19.0",
   "plotly>=4.0.0",
-  # orjson speeds up large plotly figure processing by 5-10x:
-  "orjson>=3.5.0",
 ]
 # Optional SQL connection dependency:
 sql = ["SQLAlchemy>=2.0.0"]
@@ -139,8 +137,6 @@ performance = [
   # to its pure-Python h11 parser. 0.9.0 is the first release with CPython 3.15
   # wheels; the floor stays 0.6.3 so older Python can keep earlier releases.
   "httptools>=0.6.3",
-  # orjson speeds up large plotly figure processing by 5-10x:
-  "orjson>=3.5.0",
   # uvloop speeds up the event loop:
   "uvloop>=0.15.2; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
 ]
@@ -208,6 +204,10 @@ filterwarnings = [
   "ignore:The converter attribute was deprecated:matplotlib.MatplotlibDeprecationWarning:plotly.*:",
   # Altair selection deduplication warning - informational, not actionable
   "ignore:Automatically deduplicated selection parameter:UserWarning:",
+  # PyArrow <24 converts tz-aware pandas columns via Series.values, which pandas
+  # 3.1 deprecates. Drop this with the PyArrow <24 cap in the root pyproject.toml.
+  # No category: pandas.errors.Pandas4Warning doesn't exist before pandas 3.1.
+  "ignore:Series.values returning an ndarray that drops timezone:",
 
   # Pytest plugin compatibility
   # asyncio_default_fixture_loop_scope is required for pytest-asyncio but may

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from dataclasses import dataclass
 from decimal import Decimal
@@ -1447,10 +1448,14 @@ class DataEditorMixin:
         try:
             arrow_table = pa.Table.from_pandas(data_df)
         except arrow_conversion_errors as ex:
+            # Log the traceback only at debug level because this expected
+            # fallback can run on every rerun.
             _LOGGER.info(
-                "Serialization of dataframe to Arrow table was unsuccessful. "
-                "Converting the incompatible columns to strings and retrying.",
-                exc_info=ex,
+                "The dataframe is not Arrow-compatible, so Arrow-incompatible "
+                "columns are converted to read-only strings in the data editor. "
+                "Conversion error: %s",
+                ex,
+                exc_info=_LOGGER.isEnabledFor(logging.DEBUG),
             )
             _stringify_arrow_incompatible_columns(
                 data_df, column_config_mapping, trial_conversion=True
@@ -1567,7 +1572,7 @@ class DataEditorMixin:
             # Even on collisions, there should not be a big issue with the
             # rendering in the data editor.
             styler_uuid = calc_hash(key or self.dg._get_delta_path_str())[:10]
-            data.set_uuid(styler_uuid)  # ty: ignore[call-non-callable, unresolved-attribute]
+            data.set_uuid(styler_uuid)  # ty: ignore[not-callable, missing-attribute]
             marshall_styler(proto.arrow_data, data, styler_uuid)
 
         proto.arrow_data.data = arrow_bytes

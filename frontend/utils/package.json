@@ -1,6 +1,6 @@
 {
   "name": "@streamlit/utils",
-  "version": "1.67.0",
+  "version": "1.68.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -30,10 +30,10 @@
     "typesync:ci": "typesync --dry=fail"
   },
   "devDependencies": {
-    "typesync": "^0.14.3",
-    "vite": "^8.3.6",
+    "typesync": "^0.15.0",
+    "vite": "^8.4.2",
     "vite-plugin-dts": "^5.1.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "browserslist": [
     ">0.2%",
