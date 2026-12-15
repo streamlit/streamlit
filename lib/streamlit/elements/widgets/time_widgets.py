@@ -2827,9 +2827,9 @@ class TimeWidgetsMixin:
         quick_select_options : dict, False, or None
             Presets for the quick-select control below the calendar. If this
             is ``None`` (default), range inputs show Streamlit's built-in
-            presets when the earliest selectable date is more than two years
-            in the past (true for the default ``min_value``), and single-date
-            inputs show no quick-select control.
+            presets when ``min_value`` is more than two years in the past
+            (true for the default ``min_value``), and single-date inputs show
+            no quick-select control.
 
             If this is ``False`` or an empty dictionary, Streamlit hides the
             control.

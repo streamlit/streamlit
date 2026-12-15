@@ -94,8 +94,8 @@ function QuickSelect({
     // The calendar stays open after Escape closes the list, so keep focus on
     // the trigger instead of losing it with the unmounted listbox.
     restoreFocusFn: () => triggerRef.current?.focus(),
-    // React Aria's popover focus scope moves focus out of the list on Tab
-    // before any handler on the list sees the key, so close it from here.
+    // React Aria's popover focus scope handles Tab before any handler on the
+    // list sees it and returns focus to the trigger. Close the list from here.
     closeOnTab: true,
   })
 
