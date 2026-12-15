@@ -343,7 +343,7 @@ describe("Card", () => {
       expect(screen.getByTestId("probe")).toHaveTextContent("true")
     })
 
-    it("keeps ToolbarBesideContext for a fixed-height card", () => {
+    it("enables beside toolbars for a fixed-height card", () => {
       render(
         <Card
           {...getProps({}, { hasFixedHeight: true, body: <BesideProbe /> })}
@@ -351,11 +351,13 @@ describe("Card", () => {
       )
 
       expect(screen.getByTestId("probe")).toHaveTextContent("true")
-      // Beside bars need no overlay gutter; the card gap separates header and body.
-      expect(screen.getByTestId("stCardScrollBody").style.paddingTop).toBe("")
+      // Beside bars need no reserved gutter; the card gap separates header and body.
+      const scrollBody = screen.getByTestId("stCardScrollBody")
+      expect(getComputedStyle(scrollBody).paddingTop).not.toMatch(/calc/)
+      expect(getComputedStyle(scrollBody).marginTop).not.toMatch(/calc/)
     })
 
-    it("passes the scroll body as the beside-toolbar boundary", () => {
+    describe("clipping boundary", () => {
       const BoundaryProbe = (): React.ReactElement => {
         const boundary = useContext(ToolbarBesideBoundaryContext)
         return (
@@ -367,22 +369,37 @@ describe("Card", () => {
         )
       }
 
-      const { rerender } = render(
-        <Card
-          {...getProps({}, { hasFixedHeight: true, body: <BoundaryProbe /> })}
-        />
-      )
-      // Ref callback commits after paint; a no-op rerender reads the boundary.
-      rerender(
-        <Card
-          {...getProps({}, { hasFixedHeight: true, body: <BoundaryProbe /> })}
-        />
-      )
+      it("is the scroll body for a fixed-height card", () => {
+        render(
+          <Card
+            {...getProps(
+              {},
+              { hasFixedHeight: true, body: <BoundaryProbe /> }
+            )}
+          />
+        )
 
-      expect(screen.getByTestId("probe")).toHaveTextContent("stCardScrollBody")
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          "stCardScrollBody"
+        )
+      })
 
-      render(<Card {...getProps({}, { body: <BoundaryProbe /> })} />)
-      expect(screen.getAllByTestId("probe").at(-1)).toHaveTextContent("none")
+      it("is empty for a card without an integer height", () => {
+        render(<Card {...getProps({}, { body: <BoundaryProbe /> })} />)
+
+        expect(screen.getByTestId("probe")).toHaveTextContent("none")
+      })
+
+      it("keeps an outer card's boundary for a nested card without an integer height", () => {
+        const nested = <Card {...getProps({}, { body: <BoundaryProbe /> })} />
+        render(
+          <Card {...getProps({}, { hasFixedHeight: true, body: nested })} />
+        )
+
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          "stCardScrollBody"
+        )
+      })
     })
   })
 

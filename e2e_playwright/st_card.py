@@ -107,7 +107,9 @@ with st.card(
     key="fixed_height_chart",
     caption="Beside toolbar in scroll body",
 ):
-    st.line_chart(df, x="month", y="revenue", height="stretch")
+    st.line_chart(df, x="month", y="revenue", height=120)
+    for i in range(8):
+        st.write(f"Chart row {i}")
 
 with st.card("Empty body", key="empty_body", height="content"):
     pass

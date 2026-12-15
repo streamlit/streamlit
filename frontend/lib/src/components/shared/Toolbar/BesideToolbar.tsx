@@ -36,10 +36,10 @@
  * - A bar without actions renders only the in-tree anchor.
  * - Placement: the bar never covers its own element. It flips to the opposite
  *   side before overlapping it and shifts only along its alignment axis. While
- *   the element is in view, every action stays in the clipping boundary (the
- *   viewport by default, or a card scroll body when provided) and below the
- *   app header on the main page, even if that briefly overlaps neighboring
- *   content such as a card header.
+ *   the element is in view, every action stays vertically within the clipping
+ *   boundary (the viewport, or a card's scroll body when one is provided).
+ *   Main-page bars without a custom boundary also stay below the app header.
+ *   The bar may briefly overlap neighboring content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
  */
@@ -98,9 +98,9 @@ export const BesideToolbarTooltipContext =
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
 
 /**
- * Clipping boundary for beside-bar overflow middleware. `null` keeps Floating
- * UI's default (`clippingAncestors`). Fixed-height cards set the scroll body
- * so the bar shifts and hides against that scrollport.
+ * Scroll container whose edges limit where a beside bar may sit, and past which
+ * it hides. `null` uses the viewport. Fixed-height cards provide their scroll
+ * body.
  */
 export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
 ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
@@ -261,16 +261,15 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // The expanded frame covers the viewport, far outside the card's scroll
-  // body, so fullscreen bars ignore the custom boundary.
-  const activeBoundary = isInExpandedFullscreen ? null : clippingBoundary
+  // Fullscreen frames and portaled overlays (popovers, dialogs) render outside
+  // the boundary's DOM subtree, so their bars ignore the custom boundary.
+  const activeBoundary = isAboveAppChrome ? null : clippingBoundary
   // Main-page bars stay below the fixed app header, so their visible area (for
   // `shift` and `hide`) starts under it. Sidebar, dialog, popover, and
   // fullscreen bars stack above it. The inset assumes a visible header: in a
   // bare embed the header band is transparent, which costs at most a slightly
-  // lower bar. With a custom boundary the padding is also applied to that
-  // boundary's own edges, so the header inset is skipped there and only the gap
-  // applies.
+  // lower bar. Inside a custom boundary, such as a card scroll body, Floating UI
+  // measures the padding from that boundary's edges, so only the gap applies.
   const shouldClearAppHeader =
     !activeBoundary && !isAboveAppChrome && !isInSidebar
   const visibleAreaPadding = useMemo(

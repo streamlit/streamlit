@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ReactNode } from "react"
+import { Fragment, type ReactElement, type ReactNode, useState } from "react"
 
 import { Info } from "@emotion-icons/material-outlined"
 import { act, screen, waitFor, within } from "@testing-library/react"
@@ -27,6 +27,7 @@ import { ViewStateContext } from "~lib/components/core/ViewStateContext"
 import { render } from "~lib/test_util"
 import { zIndices } from "~lib/theme/primitives/zIndices"
 
+import { ToolbarBesideBoundaryContext } from "./BesideToolbar"
 import { TOP_DISTANCE } from "./styled-components"
 import Toolbar, {
   ToolbarAction,
@@ -68,6 +69,18 @@ const hostRect = {
   height: 100,
   x: 20,
   y: 40,
+  toJSON: () => ({}),
+}
+// A clipping boundary that does not contain the element (hostRect).
+const farBoundaryRect = {
+  top: 500,
+  right: 700,
+  bottom: 700,
+  left: 400,
+  width: 300,
+  height: 200,
+  x: 400,
+  y: 500,
   toJSON: () => ({}),
 }
 const toolbarRect = {
@@ -114,6 +127,9 @@ function mockBesideLayout(): void {
     function mockRect(this: HTMLElement) {
       if (this.getAttribute("data-testid") === "stElementToolbar") {
         return toolbarRect
+      }
+      if (this.getAttribute("data-testid") === "far-boundary") {
+        return farBoundaryRect
       }
       return hostRect
     }
@@ -521,6 +537,61 @@ describe("Toolbar beside an element", () => {
       flexDirection: "column",
     })
   })
+
+  it.each([
+    {
+      name: "a card body",
+      wrapper: Fragment,
+      isHidden: true,
+    },
+    {
+      name: "a dialog",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <IsDialogContext.Provider value={true}>
+          {children}
+        </IsDialogContext.Provider>
+      ),
+      isHidden: false,
+    },
+  ])(
+    "applies the clipping boundary only outside overlays ($name)",
+    async ({ wrapper: Wrapper, isHidden }) => {
+      const BoundaryHost = ({
+        children,
+      }: {
+        children: ReactNode
+      }): ReactElement => {
+        const [boundary, setBoundary] = useState<HTMLElement | null>(null)
+        return (
+          <div data-testid="far-boundary" ref={setBoundary}>
+            <ToolbarBesideBoundaryContext.Provider value={boundary}>
+              {children}
+            </ToolbarBesideBoundaryContext.Provider>
+          </div>
+        )
+      }
+      render(
+        <BoundaryHost>
+          <Wrapper>
+            <ToolbarBesideContext.Provider value={true}>
+              <div data-testid="toolbar-host">
+                <Toolbar {...getToolbarProps({ locked: true })}>
+                  <ToolbarAction {...getToolbarActionsProps()} />
+                </Toolbar>
+              </div>
+            </ToolbarBesideContext.Provider>
+          </Wrapper>
+        </BoundaryHost>
+      )
+
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      // A bar whose element is outside the boundary hides; overlays ignore it.
+      expect(toolbar).toHaveStyle({
+        visibility: isHidden ? "hidden" : "visible",
+      })
+    }
+  )
 
   it.each([
     {

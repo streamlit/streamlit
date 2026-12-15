@@ -141,9 +141,10 @@ const Card = ({
     [background, theme]
   )
 
-  // Body toolbars sit beside their element so they can't cover the header.
-  // Fixed-height cards also use beside placement; the scroll body is the
-  // Floating UI boundary so the bar stays inside that scrollport.
+  // Body toolbars sit beside their element so they can't cover the header. In
+  // a fixed-height card, the scroll body (set by its ref) bounds where the bar
+  // can sit and when it hides. Other cards keep an outer card's boundary.
+  const parentBoundary = useContext(ToolbarBesideBoundaryContext)
   const [scrollBoundary, setScrollBoundary] = useState<HTMLElement | null>(
     null
   )
@@ -153,7 +154,9 @@ const Card = ({
     // another card's header_extras) so body widgets keep their normal size.
     <DefaultButtonSizeContext.Provider value={undefined}>
       <ToolbarBesideContext.Provider value={true}>
-        <ToolbarBesideBoundaryContext.Provider value={scrollBoundary}>
+        <ToolbarBesideBoundaryContext.Provider
+          value={hasFixedHeight ? scrollBoundary : parentBoundary}
+        >
           <FlexContextProvider
             direction={Direction.VERTICAL}
             hasFixedHeight={hasFixedHeight}

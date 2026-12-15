@@ -375,6 +375,13 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
         fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
     )
 
+    # Scrolling the chart out of the scroll body hides its bar.
+    fixed_chart_card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(fixed_chart).not_to_be_in_viewport()
+    expect(fixed_toolbar).to_have_css("visibility", "hidden")
+
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
     below = _card(app, "grid_trend")
@@ -434,6 +441,10 @@ def test_fixed_height_card_toolbar_in_fullscreen(app: Page):
     frame_toolbar = get_element_toolbar(app, frame)
     close = frame_toolbar.get_by_role("button", name="Close fullscreen")
     expect(close).to_be_visible()
+    # Wait for the horizontal top-end layout before measuring the bar.
+    expect(frame_toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "row"
+    )
     frame_box = _box(frame)
     toolbar_box = _box(frame_toolbar)
     assert toolbar_box["y"] < frame_box["y"] + 80

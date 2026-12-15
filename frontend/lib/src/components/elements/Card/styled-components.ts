@@ -155,7 +155,6 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   minWidth: 0,
   display: "-webkit-box",
 
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
   WebkitBoxOrient: "vertical",
   WebkitLineClamp: 2,
   overflow: "hidden",
@@ -188,9 +187,8 @@ export const StyledCardHeaderExtras = styled.div({
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body. Element toolbars sit beside their content (via
- * `ToolbarBesideContext`) and use this node as their Floating UI boundary, so
- * no overlay top padding is reserved.
+ * wrapper scrolls the body. Body toolbars sit beside their element and stay
+ * within this wrapper, so no space is reserved for them.
  */
 export const StyledCardScrollBody = styled.div({
   display: "flex",

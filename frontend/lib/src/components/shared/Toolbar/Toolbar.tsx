@@ -53,6 +53,7 @@ import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
  */
 export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"
+
 function toolbarActionTooltipPlacement(
   side: BesideToolbarTooltipSide
 ): Placement {
