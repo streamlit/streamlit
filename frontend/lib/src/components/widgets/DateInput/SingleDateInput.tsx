@@ -716,9 +716,10 @@ function SingleDateInput({
   )
 
   // In active mode: Tab cycles focus within the calendar (focus trap).
-  // In passive mode: Tab closes the popover and returns focus to the field.
-  // Scoped to popoverRef only — portaled month/year pickers self-dismiss on
-  // Tab (stopPropagation + restore trigger focus in CalendarPopoverHeader).
+  // In passive mode: Tab moves to the quick-select trigger when there is one,
+  // then closes the popover and returns focus to the field.
+  // Scoped to popoverRef only — the portaled month/year pickers and the
+  // quick-select list handle their own Tab (CalendarPopoverHeader, QuickSelect).
   const handleCalendarKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>): void => {
       if (e.key !== "Tab") return

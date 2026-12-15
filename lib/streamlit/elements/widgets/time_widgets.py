@@ -338,9 +338,10 @@ def _is_date_sequence(value: object) -> bool:
 def _quick_select_id_token(value: object) -> object:
     """Normalize a preset value for the element ID without ever raising.
 
-    Mirrors how ``value`` is hashed: ``"today"`` stays symbolic so a keyless
-    widget does not remount after midnight. Shape and date validation happen
-    later, once the widget mode is known.
+    Creates a stable token for each preset, keeping its shape. Like ``value``,
+    ``"today"`` stays symbolic so a keyless widget does not remount after
+    midnight. Shape and date validation happen later, once the widget mode is
+    known.
     """
     if _is_date_sequence(value):
         return tuple(_quick_select_id_token(v) for v in cast("Sequence[Any]", value))
@@ -2836,7 +2837,9 @@ class TimeWidgetsMixin:
             (a non-empty string, displayed as plain text). For a single-date
             input, each value is one date (``date``, ``datetime``, ISO string,
             or ``"today"``). For a date range input, each value is a
-            ``(start, end)`` pair of those. The mode follows ``value``.
+            ``(start, end)`` pair of those. Whether the widget is a single-date or
+            date range input depends on ``value``, so the preset shape must
+            match it.
 
             Streamlit uses presets exactly as you give them. A preset whose
             dates are outside ``min_value`` and ``max_value``, are unavailable
@@ -3094,8 +3097,9 @@ class TimeWidgetsMixin:
             required=required,
             enabled_dates=enabled_dates_id,
             disabled_dates=disabled_dates_id,
-            # Only unkeyed widgets hash the presets, so a keyed widget keeps
-            # its value when the presets change.
+            # Passed for every widget. ``key_as_main_identity`` keeps only
+            # ``format`` when a key is set, so changing the presets resets an
+            # unkeyed widget and leaves a keyed widget's value alone.
             quick_select_options=_quick_select_options_for_id(quick_select_options),
         )
         _validate_date_format(format)

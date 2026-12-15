@@ -435,7 +435,7 @@ function RangeDateInput({
   // today() inside getQuickSelectPresets is intentionally not a dep — the
   // component remounts on each script rerun, so stale-day is not possible.
   const quickSelectPresets = useMemo(() => {
-    if (customQuickSelectPresets) {
+    if (customQuickSelectPresets !== undefined) {
       return customQuickSelectPresets
     }
     if (!enableQuickSelect) {
@@ -1240,8 +1240,9 @@ function RangeDateInput({
     (presetId: string): void => {
       const preset = quickSelectPresets.find(p => p.id === presetId)
       if (!preset) return
-      // Presets are already snapped; re-check at commit so quick select can
-      // never commit an unavailable endpoint.
+      // Built-in presets are snapped and custom ones are disabled when
+      // unselectable; re-check at commit so quick select can never commit an
+      // unavailable endpoint.
       if (hasUnavailableEndpoint([preset.start, preset.end])) {
         validateBothFields(preset.start, preset.end)
         onEdit([preset.start, preset.end].map(calendarDateToIso))

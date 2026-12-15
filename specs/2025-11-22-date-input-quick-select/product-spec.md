@@ -335,7 +335,9 @@ trigger text and part of the accessible name, so Markdown rendering is future wo
 
 A long preset label is truncated with an ellipsis in the trigger, after the row label and a
 gap, so it never widens the calendar. The trigger exposes the full label as a tooltip, and
-the dropdown lists the full text. Long option lists scroll within the existing dropdown height. The listbox popover stays on
+the dropdown lists the full text.
+
+Long option lists scroll within the existing dropdown height. The listbox popover stays on
 the shared floating-overlay host, so it keeps working inside dialogs. The feature does not
 add a second calendar, native `<select>`, or app-authored HTML.
 

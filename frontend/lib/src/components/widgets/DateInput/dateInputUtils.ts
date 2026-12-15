@@ -364,9 +364,9 @@ export function shouldShowBuiltInQuickSelect(
 
 /**
  * Builds the app-defined quick-select presets, or returns `undefined` when the
- * app did not supply any. They are used exactly as given, never snapped or
- * dropped: a preset whose endpoint is outside min/max or unavailable, or a
- * range that ends before it starts, is marked disabled.
+ * app did not supply any. Keeps presets as given without snapping or dropping
+ * them, and marks a preset disabled when an endpoint is outside min/max or
+ * unavailable, or when a range ends before it starts.
  */
 export function getCustomQuickSelectPresets(
   element: DateInputProto,
@@ -382,7 +382,8 @@ export function getCustomQuickSelectPresets(
     const dates = (option.dates ?? []).map(iso => isoToCalendarDate(iso))
     const start = dates[0]
     const end = element.isRange ? dates[1] : start
-    // The backend sends one valid ISO date per single preset and two per range.
+    // Defensive: the backend always sends one ISO date per single preset and
+    // two per range; skip anything malformed instead of rendering a broken item.
     if (!start || !end || dates.length !== (element.isRange ? 2 : 1)) {
       return
     }

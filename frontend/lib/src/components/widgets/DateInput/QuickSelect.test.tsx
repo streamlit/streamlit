@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
@@ -73,7 +73,7 @@ const openQuickSelect = async (
   return trigger
 }
 
-describe("custom quick select (single date)", () => {
+describe("DateInput custom quick select (single date)", () => {
   const presets: Preset[] = [
     { label: "Yesterday", dates: ["2024-03-12"] },
     { label: "Next Monday", dates: ["2024-03-18"] },
@@ -132,7 +132,7 @@ describe("custom quick select (single date)", () => {
     )
     await user.click(await screen.findByRole("option", { name: longLabel }))
 
-    expect(await screen.findByTitle(longLabel)).toBeInTheDocument()
+    expect(await screen.findByTitle(longLabel)).toBeVisible()
   })
 
   it("shows the first label when presets share a date", async () => {
@@ -256,7 +256,70 @@ describe("custom quick select (single date)", () => {
     await openQuickSelect(user, "Quick select a date")
     await screen.findAllByRole("option")
 
-    expect(screen.getByTestId("stDateInputCalendar")).toBeInTheDocument()
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
+  it("skips disabled presets with the arrow keys", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({ quickSelectMode: custom }, [
+          { label: "First", dates: ["2024-03-12"] },
+          { label: "Too early", dates: ["2020-01-01"] },
+          { label: "Third", dates: ["2024-03-14"] },
+        ])}
+      />
+    )
+    await openCalendar(user, /year/i)
+    await openQuickSelect(user, "Quick select a date")
+    const listbox = await screen.findByRole("listbox")
+    await waitFor(() => expect(listbox).toHaveFocus())
+
+    await user.keyboard("{ArrowDown}")
+    expect(screen.getByRole("option", { name: "First" })).toHaveFocus()
+    await user.keyboard("{ArrowDown}")
+
+    expect(screen.getByRole("option", { name: "Third" })).toHaveFocus()
+    expect(screen.getByRole("option", { name: "Too early" })).not.toHaveFocus()
+  })
+
+  it("returns focus to the trigger when Escape closes only the list", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
+    await openCalendar(user, /year/i)
+    const trigger = await openQuickSelect(user, "Quick select a date")
+    await screen.findAllByRole("option")
+
+    await user.keyboard("{Escape}")
+
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+    expect(trigger).toHaveFocus()
+  })
+
+  it("moves Tab from the calendar to the trigger, then closes the calendar", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
+    await openCalendar(user, /year/i)
+    const calendar = screen.getByTestId("stDateInputCalendar")
+    act(() => {
+      within(calendar).getByRole("button", { name: "Previous month" }).focus()
+    })
+
+    await user.tab()
+    expect(
+      screen.getByRole("button", { name: "Quick select a date" })
+    ).toHaveFocus()
+    expect(calendar).toBeVisible()
+
+    await user.tab()
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("stDateInputCalendar")
+      ).not.toBeInTheDocument()
+    )
   })
 
   it("shows no row for the default and hidden modes", async () => {
@@ -276,7 +339,7 @@ describe("custom quick select (single date)", () => {
   })
 })
 
-describe("custom quick select (date range)", () => {
+describe("DateInput custom quick select (date range)", () => {
   const rangeProps = (
     elementProps: Partial<DateInputProto>,
     presets: Preset[]
@@ -317,7 +380,7 @@ describe("custom quick select (date range)", () => {
       expect.objectContaining({ fromUser: true })
     )
     // Range presets keep the calendar open.
-    expect(screen.getByTestId("stDateInputCalendar")).toBeInTheDocument()
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
   })
 
   it("shows custom presets even when the default rule would hide them", async () => {
@@ -342,6 +405,22 @@ describe("custom quick select (date range)", () => {
     expect(
       await screen.findByRole("button", { name: "Quick select a date range" })
     ).toBeVisible()
+  })
+
+  it("does not fall back to the built-in presets when no custom preset is usable", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...rangeProps({ quickSelectMode: custom, min: "1970-01-01" }, [
+          { label: "Malformed", dates: ["2024-03-01"] },
+        ])}
+      />
+    )
+    await openCalendar(user, /year.*start date/i)
+
+    expect(
+      screen.queryByRole("button", { name: /quick select/i })
+    ).not.toBeInTheDocument()
   })
 
   it("hides the built-in presets in hidden mode", async () => {

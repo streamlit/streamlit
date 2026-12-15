@@ -72,8 +72,8 @@ interface QuickSelectProps {
 
 /**
  * The quick-select row below the calendar: a trigger button that opens a
- * single-selection listbox of presets. The parent owns what a selection means
- * (commit, close the calendar) through `onSelect` and `onClear`.
+ * single-selection listbox of presets. The parent commits or clears the value
+ * through `onSelect` and `onClear`; this component only closes its own list.
  */
 function QuickSelect({
   items,
@@ -91,6 +91,9 @@ function QuickSelect({
     isOpen,
     onClose: () => setIsOpen(false),
     floatingSetFn: noop,
+    // The calendar stays open after Escape closes the list, so keep focus on
+    // the trigger instead of losing it with the unmounted listbox.
+    restoreFocusFn: () => triggerRef.current?.focus(),
   })
 
   const setTrigger = useCallback(

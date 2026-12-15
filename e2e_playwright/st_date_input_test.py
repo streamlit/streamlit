@@ -1602,6 +1602,9 @@ def test_custom_quick_select_single_disables_unselectable_presets(app: Page):
         option = app.get_by_role("option", name=name)
         expect(option).to_have_attribute("aria-disabled", "true")
         option.click(force=True)
+        # A committed preset would close the list, so the option staying
+        # visible shows the click was ignored.
+        expect(option).to_be_visible()
     expect_markdown(app, "Value custom quick select single: 2024-03-13")
     expect(app.get_by_role("option", name="Yesterday")).not_to_have_attribute(
         "aria-disabled", "true"
