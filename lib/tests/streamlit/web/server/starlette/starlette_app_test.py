@@ -3852,45 +3852,6 @@ class TestCallableEntrypoint:
         assert config._main_script_path == str(launcher.resolve())
         assert app._resolve_script_path() == expected_source
 
-    @pytest.mark.parametrize(
-        ("initial_mode", "external_lifespan", "mounted_fallback", "expected_mode"),
-        [
-            ("starlette-app", False, False, "starlette-app-callable"),
-            ("starlette-app-direct", False, False, "starlette-app-direct-callable"),
-            (None, False, False, "asgi-server-callable"),
-            ("starlette-app", True, False, "asgi-mounted-callable"),
-            (None, False, True, "asgi-mounted-callable"),
-            ("asgi-server-callable", False, False, "asgi-server-callable"),
-        ],
-        ids=[
-            "starlette_app",
-            "starlette_app_direct",
-            "asgi_server",
-            "external_lifespan",
-            "mounted_fallback",
-            "already_callable",
-        ],
-    )
-    def test_set_server_mode_records_callable_variants(
-        self,
-        initial_mode: Any,
-        external_lifespan: bool,
-        mounted_fallback: bool,
-        expected_mode: str,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """_set_server_mode maps callable apps to their -callable mode idempotently."""
-        monkeypatch.setattr(config, "_server_mode", initial_mode)
-        app = App(_module_callable_main)
-        app._external_lifespan = external_lifespan
-
-        app._set_server_mode(mounted_fallback=mounted_fallback)
-        assert config._server_mode == expected_mode
-
-        # Calling a second time is idempotent.
-        app._set_server_mode(mounted_fallback=mounted_fallback)
-        assert config._server_mode == expected_mode
-
     @patch_config_options(
         {
             "server.baseUrlPath": "",
@@ -3911,7 +3872,7 @@ class TestCallableEntrypoint:
 
         app = App(entrypoint)
         with TestClient(app) as client:
-            assert config._server_mode == "asgi-server-callable"
+            assert config._server_mode == "asgi-server"
             health = client.get("/_stcore/health")
             assert health.status_code == 200
 

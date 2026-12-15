@@ -67,8 +67,7 @@ Add one optional field, `script_entrypoint: Callable[[], None] | None = None`, t
 `AppSession._create_scriptrunner()` forwards `self._script_data.script_entrypoint` to
 `ScriptRunner`.
 
-No protobuf schema/wire changes and no frontend changes are required (`PageProfile.proto`
-receives comment-only documentation updates for the `-callable` `server_mode` values).
+No protobuf changes and no frontend changes are required.
 
 ### 2. Validation and source-path resolution in `starlette_app.py`
 

@@ -66,24 +66,16 @@ _main_script_path: str | None = None
 # Possible values:
 # - "starlette-managed": Starlette server managed by Streamlit (streamlit run CLI)
 # - "starlette-app": st.App started via streamlit run
-# - "starlette-app-callable": st.App(callable) started via streamlit run
 # - "starlette-app-direct": st.App started via App.run()
-# - "starlette-app-direct-callable": st.App(callable) started via App.run()
 # - "asgi-server": st.App with external ASGI server (uvicorn, gunicorn, etc.)
-# - "asgi-server-callable": st.App(callable) with external ASGI server
 # - "asgi-mounted": st.App mounted on another ASGI framework (FastAPI, Starlette)
-# - "asgi-mounted-callable": st.App(callable) mounted on another ASGI framework
 _server_mode: (
     Literal[
         "starlette-managed",
         "starlette-app",
-        "starlette-app-callable",
         "starlette-app-direct",
-        "starlette-app-direct-callable",
         "asgi-server",
-        "asgi-server-callable",
         "asgi-mounted",
-        "asgi-mounted-callable",
     ]
     | None
 ) = None

@@ -30,13 +30,8 @@ message PageProfile {
   // The server mode used to run the Streamlit app:
   // - "starlette-managed": Starlette server managed by Streamlit (streamlit run CLI)
   // - "starlette-app": st.App started via streamlit run
-  // - "starlette-app-callable": st.App(callable) started via streamlit run
-  // - "starlette-app-direct": st.App started via App.run()
-  // - "starlette-app-direct-callable": st.App(callable) started via App.run()
   // - "asgi-server": st.App run directly with external ASGI server (uvicorn, gunicorn)
-  // - "asgi-server-callable": st.App(callable) with external ASGI server
   // - "asgi-mounted": st.App mounted on another ASGI framework (FastAPI, Starlette)
-  // - "asgi-mounted-callable": st.App(callable) mounted on another ASGI framework
   string server_mode = 12;
   // Streamlit-shipped agent skills detected on the user's system, encoded as
   // "<location>:<harness>:<skill>" tokens. Locations are "home" (user home),

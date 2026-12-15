@@ -370,8 +370,8 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
 
 #### Data exposure, cost, and compatibility
 
-- **Data exposure ($48)**: Telemetry records only whether `st.App` uses a callable vs. path
-  entrypoint (never the callable's name, module, or file path).
+- **Data exposure ($48)**: Reuses existing `st.App` `server_mode` telemetry without adding new
+  modes or recording callable names, modules, or file paths.
 - **Cost ($52)**: Zero overhead for path-based apps or traditional `streamlit run` scripts.
 - **Compatibility ($42, $54)**:
   - Path-based `st.App("main.py")` behavior is completely unchanged.
@@ -410,6 +410,6 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
 | Works on SiS, Cloud, etc?  | ✅ Same deployment scope as `st.App` (local, self-hosted ASGI, containers). Hosted platforms that use their own entrypoints are unaffected. |
 | No breaking API changes    | ✅ Additive union on `st.App`'s first parameter; `app.script_path` remains `Path`. |
 | No new dependencies        | ✅ Standard library (`inspect`, `functools`) only. |
-| Metrics collected          | Track callable vs. path entrypoint mode on `st.App` without recording callable names or paths. |
+| Metrics collected          | Reuses existing `st.App` `server_mode` tracking; no new telemetry codes added. |
 | Any security/legal impact? | ✅ No new network surface or execution privilege; callables are author-supplied Python objects in-process. |
 | Any docs changes needed?   | ✅ Update `st.App` / `App.run()` docstrings, `streamlit.starlette` module docstring, `st.App` docs (single-file `uv run app.py` guide), and the bundled `developing-with-streamlit` skill (`references/server-asgi.md`, `references/api-reference.md`). |

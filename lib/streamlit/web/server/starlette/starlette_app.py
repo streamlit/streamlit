@@ -24,7 +24,7 @@ import sys
 from collections.abc import Mapping as MappingABC
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final
 
 from streamlit import config
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
@@ -100,23 +100,6 @@ _RESERVED_ROUTE_PREFIXES: Final[tuple[str, ...]] = (
     f"/{BASE_ROUTE_COMPONENT}/",  # Custom component serving
     f"/{BASE_ROUTE_STATIC}/",  # Frontend assets (JS/CSS bundles)
 )
-
-_CALLABLE_SERVER_MODES: Final[
-    dict[
-        str,
-        Literal[
-            "starlette-app-callable",
-            "starlette-app-direct-callable",
-            "asgi-server-callable",
-            "asgi-mounted-callable",
-        ],
-    ]
-] = {
-    "starlette-app": "starlette-app-callable",
-    "starlette-app-direct": "starlette-app-direct-callable",
-    "asgi-server": "asgi-server-callable",
-    "asgi-mounted": "asgi-mounted-callable",
-}
 
 
 def _unwrap_partial(obj: Any) -> Any:
@@ -953,23 +936,6 @@ class App:
             ),
         )
 
-    def _set_server_mode(self, *, mounted_fallback: bool = False) -> None:
-        """Record ``config._server_mode`` for telemetry.
-
-        Applies the ``-callable`` variant when this app uses a callable entrypoint.
-        """
-        if self._external_lifespan:
-            # App is mounted on another framework - this takes precedence over CLI mode
-            # because it reflects the actual architectural pattern being used.
-            config._server_mode = "asgi-mounted"
-        elif config._server_mode is None:
-            config._server_mode = "asgi-mounted" if mounted_fallback else "asgi-server"
-
-        if self._script_entrypoint is not None and config._server_mode is not None:
-            callable_mode = _CALLABLE_SERVER_MODES.get(config._server_mode)
-            if callable_mode is not None:
-                config._server_mode = callable_mode
-
     @asynccontextmanager
     async def _combined_lifespan(self, _app: Starlette) -> AsyncGenerator[None, None]:
         """Combine Streamlit runtime lifecycle with user's lifespan.
@@ -985,7 +951,17 @@ class App:
             )
 
         # Set server mode for metrics tracking.
-        self._set_server_mode()
+        # We need to detect if the app is mounted on another framework (FastAPI, etc.)
+        # based on the _external_lifespan flag, which is set when lifespan() is called.
+        if self._external_lifespan:
+            # App is mounted on another framework - this takes precedence over CLI mode
+            # because it reflects the actual architectural pattern being used.
+            config._server_mode = "asgi-mounted"
+        elif config._server_mode is None:
+            # Standalone st.App started directly via external ASGI server (not CLI)
+            config._server_mode = "asgi-server"
+        # If config._server_mode is already "starlette-app" (set by CLI) and
+        # _external_lifespan is False, keep it as "starlette-app"
 
         # Prepare the Streamlit environment (secrets, pydeck, static folder check)
         # Use resolved path to ensure correct directory for static folder check
@@ -1140,7 +1116,8 @@ class App:
         # Set server mode for metrics tracking. Only set to "asgi-mounted" when
         # the app is actually mounted (external lifespan not used means direct mount).
         # Do not override an explicit mode set by the embedding environment.
-        self._set_server_mode(mounted_fallback=True)
+        if config._server_mode is None:
+            config._server_mode = "asgi-mounted"
 
         # Prepare the Streamlit environment
         prepare_streamlit_environment(str(self._resolve_script_path()))
