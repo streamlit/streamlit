@@ -40,27 +40,23 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 
 ## Card headers and menus
 
-`st.card` can't hold widgets in its header. When a card needs controls in its title row, as BI dashboards do, build the header in a bordered container: a bold title, an optional caption, and controls aligned right. Give every card the same header, mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
-def card_header(title: str, caption: str | None = None, *, certified: bool = False):
-    with st.container(horizontal=True, vertical_alignment="center"):
-        with st.container(gap=None):
-            badge = " :green-badge[:material/verified:]" if certified else ""
-            st.markdown(f"**{title}**{badge}")
-            if caption:
-                st.caption(caption)
-        return st.container(
-            horizontal=True, horizontal_alignment="right", width="content"
-        )
-
-
-with st.container(border=True):
-    controls = card_header("MRR by plan", "Monthly recurring revenue", certified=True)
-    view = controls.segmented_control(
-        "View", ["$", "%"], default="$", required=True, label_visibility="collapsed"
+with st.card(
+    "MRR by plan :green-badge[:material/verified:]",
+    icon=":material/area_chart:",
+    caption="Monthly recurring revenue",
+    help="What's measured",
+) as card:
+    view = card.header_extras.segmented_control(
+        "View",
+        ["$", "%"],
+        default="$",
+        required=True,
+        label_visibility="collapsed",
     )
-    action = controls.menu_button(
+    action = card.header_extras.menu_button(
         ":material/more_vert:",
         [":material/menu_book: What's measured"],
         type="tertiary",
@@ -68,6 +64,7 @@ with st.container(border=True):
     )
     if action:
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
+    st.line_chart(mrr_by_plan(view), alt="MRR by plan")
 ```
 
 - A label that is only one of the following icons makes an icon-only trigger without a chevron. Screen readers announce its purpose, not the icon name:
