@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import functools
+import importlib
 import json
 import math
 import os
@@ -3775,7 +3776,6 @@ class TestCallableEntrypoint:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Cross-module callables anchor to their own module, and broken __wrapped__ falls back."""
-        import importlib
 
         external_file = tmp_path / "external_ui_mod.py"
         external_file.write_text(
@@ -4005,7 +4005,7 @@ if __name__ == "__main__":
         finally:
             proc.terminate()
             try:
-                proc.wait(timeout=5.0)
+                proc.communicate(timeout=5.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.wait(timeout=5.0)
+                proc.communicate(timeout=5.0)

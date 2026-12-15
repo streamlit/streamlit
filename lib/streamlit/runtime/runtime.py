@@ -128,7 +128,7 @@ class RuntimeConfig:
     # Callback to invoke when an uncaught exception occurs in user script code.
     on_script_error: OnScriptErrorHandler | None = None
 
-    # Optional zero-argument callable entrypoint for st.App callable apps.
+    # Zero-argument callable invoked on each full rerun instead of executing script_path.
     script_entrypoint: Callable[[], None] | None = None
 
     # TODO(vdonato): Eventually add a new fragment_storage_class field enabling the code

@@ -998,8 +998,8 @@ class ScriptRunner:
                                 _invoke_script_entrypoint(self._script_entrypoint)
                             elif self._pages_manager.is_pages_directory_enabled:
                                 _mpa_v1(self._main_script_path)
-                            elif module is not None:
-                                exec(code, module.__dict__)  # noqa: S102
+                            else:
+                                exec(code, cast("types.ModuleType", module).__dict__)  # noqa: S102
                             with _recording_parallel_fragment_wait(ctx):
                                 coordinator.join()
                         except BaseException:

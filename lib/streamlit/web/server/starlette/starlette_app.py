@@ -120,7 +120,10 @@ _CALLABLE_SERVER_MODES: Final[
 
 
 def _unwrap_partial(obj: Any) -> Any:
-    """Unwrap plain ``functools.partial`` wrappers to the underlying callable."""
+    """Return the callable under nested ``functools.partial`` wrappers.
+
+    Subclasses are left as-is because they may override ``__call__``.
+    """
     current = obj
     while type(current) is functools.partial:
         current = current.func
@@ -186,6 +189,8 @@ def _resolve_callable_source_path(entrypoint: Callable[[], None]) -> Path:
     for candidate in base_candidates:
         candidates.append(candidate)
         if not inspect.isroutine(candidate) and not isinstance(candidate, type):
+            # Callable instances have no source file of their own; fall back to
+            # their class's file.
             candidates.append(type(candidate))
 
     for candidate in candidates:
@@ -523,6 +528,9 @@ class App:
 
        app = st.App(main)
 
+       if __name__ == "__main__":
+           app.run()
+
     Basic path-based usage:
 
     >>> import streamlit as st
@@ -703,7 +711,7 @@ class App:
 
     @property
     def script_path(self) -> Path:
-        """The entrypoint script path, or the resolved source file for a callable entrypoint."""
+        """The configured script path, or the callable's resolved source path."""
         return self._script_path
 
     @property
@@ -736,15 +744,20 @@ class App:
         --------
         Launch a single-file callable app directly with ``python app.py``:
 
-        >>> import streamlit as st
-        >>>
-        >>> def main():
-        ...     st.title("Hello from a single file")
-        >>>
-        >>> app = st.App(main)
-        >>>
-        >>> if __name__ == "__main__":
-        ...     app.run()
+        .. code-block:: python
+           :filename: app.py
+
+           import streamlit as st
+
+
+           def main():
+               st.title("Hello from a single file")
+
+
+           app = st.App(main)
+
+           if __name__ == "__main__":
+               app.run()
 
         Pin server settings so the script is fully self-contained:
 
@@ -941,7 +954,10 @@ class App:
         )
 
     def _set_server_mode(self, *, mounted_fallback: bool = False) -> None:
-        """Record ``config._server_mode`` for telemetry, with a ``-callable`` suffix for callable entrypoints."""
+        """Record ``config._server_mode`` for telemetry.
+
+        Applies the ``-callable`` variant when this app uses a callable entrypoint.
+        """
         if self._external_lifespan:
             # App is mounted on another framework - this takes precedence over CLI mode
             # because it reflects the actual architectural pattern being used.

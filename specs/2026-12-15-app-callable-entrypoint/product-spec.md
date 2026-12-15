@@ -339,12 +339,15 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
 
 #### Filesystem anchor and configuration
 
-- The callable's source file is resolved using standard Python unwrapping (`functools.partial`
-  when using inherited `partial.__call__`, `inspect.unwrap` for `__wrapped__`, and `type(obj)`
-  for callable instances) via `inspect.getsourcefile`.
+- The callable's source file is resolved using standard Python unwrapping (plain
+  `functools.partial` wrappers before and after `inspect.unwrap` for `__wrapped__`, and
+  `type(obj)` for callable instances) via `inspect.getsourcefile`.
 - **What anchors to the callable's source file**: `app.script_path`, `static/` serving
   (`server.enableStaticServing`), relative paths in `st.Page("subpage.py")` /
-  `st.switch_page` / `st.page_link`, and default app name (`ScriptData.name`).
+  `st.switch_page` / `st.page_link`, and default app name (`ScriptData.name`). Because
+  callable runs skip `modified_sys_path`, file-backed `st.Page` scripts use normal Python
+  package imports (e.g. `from ui import helpers`) rather than implicitly adding the
+  callable's directory to `sys.path`.
 - **What anchors to the launched file**: Under `streamlit run app.py` and `python app.py`
   (`App.run()`), script-level `.streamlit/config.toml` and `.streamlit/secrets.toml` continue
   to come from the launched file (`config._main_script_path`), matching path-based `st.App`.
@@ -375,8 +378,12 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   - `streamlit run app.py` AST discovery already detects `app = st.App(main)`.
   - Agent API (`server.enableAgentApi=true`) and `/_stcore/script-health-check` work
     automatically because both execute through `Runtime` → `AppSession` → `ScriptRunner`.
-  - `AppTest` already provides `AppTest.from_function(main)` to unit-test the callable UI body
-    directly (as with path-based `st.App`, `AppTest` does not boot the ASGI server layer).
+  - For testing, `AppTest.from_function(main)` copies the function's source into an isolated
+    module (so it works only for self-contained callables with imports inside `main` and does
+    not retain module globals or boot the ASGI layer). For single-file apps that rely on
+    module-level imports, globals, or ASGI routes, use a thin wrapper script with
+    `AppTest.from_file` (or `AppTest.from_string("from app import main; main()")`) or test
+    the launched app via the agent API / Playwright.
 
 ## Out of Scope (Future Work)
 

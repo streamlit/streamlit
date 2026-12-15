@@ -22,12 +22,20 @@ Example
 -------
 Single-file app with a callable entrypoint:
 
->>> import streamlit as st
->>>
->>> def main():
-...     st.title("Hello")
->>>
->>> app = st.App(main)
+.. code-block:: python
+   :filename: app.py
+
+   import streamlit as st
+
+
+   def main():
+       st.title("Hello")
+
+
+   app = st.App(main)
+
+   if __name__ == "__main__":
+       app.run()
 
 Path-based app:
 

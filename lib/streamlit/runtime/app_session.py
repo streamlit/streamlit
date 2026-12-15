@@ -336,6 +336,9 @@ class AppSession:
           - project and user-level config.toml files
           - the project-level secrets.toml files
 
+        Callable entrypoint sessions only register config.toml and secrets.toml
+        listeners (skipping LocalSourcesWatcher).
+
         AppSession calls this on construction, and WebsocketSessionManager calls it
         again when a disconnected session reconnects. Does nothing when
         ``server.fileWatcherType`` is ``"none"``.
@@ -1592,6 +1595,7 @@ def _get_show_error_links() -> Config.ShowErrorLinks.ValueType:
 def _populate_config_msg(msg: Config, *, is_callable_entrypoint: bool = False) -> None:
     msg.gather_usage_stats = config.get_option("browser.gatherUsageStats")
     msg.max_cached_message_age = config.get_option("global.maxCachedMessageAge")
+    # Callable sessions don't watch source files, so hide the Auto rerun toggle.
     msg.allow_run_on_save = (
         False if is_callable_entrypoint else config.get_option("server.allowRunOnSave")
     )

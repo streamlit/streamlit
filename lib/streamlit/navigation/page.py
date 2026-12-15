@@ -349,7 +349,6 @@ class Page:
         # have a _default property. This way we can always tell which script needs to run.
         self._default: bool = default
         self._external_url: str | None = None
-        self._created_outside_run: bool = False
         # st.navigation sets this to True on the selected page.
         self._can_be_called: bool = False
 
@@ -603,8 +602,12 @@ StreamlitPage = Page
 def _raise_if_page_created_outside_run(
     page: Page, *, raise_only_in_script_run: bool = False
 ) -> None:
-    """Raise an error if ``page`` was instantiated outside a script run."""
-    if not getattr(page, "_created_outside_run", False):
+    """Raise an error if ``page`` was instantiated outside a script run.
+
+    Set ``raise_only_in_script_run=True`` at call sites that must stay
+    no-ops in bare Python mode (when no ``ScriptRunContext`` is active).
+    """
+    if not page._created_outside_run:
         return
     if raise_only_in_script_run and get_script_run_ctx(suppress_warning=True) is None:
         return

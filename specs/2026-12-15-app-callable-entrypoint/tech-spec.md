@@ -77,24 +77,23 @@ In `App.__init__(self, script_path: str | Path | Callable[[], None], ...)`:
 1. **Dispatch order**: Check `isinstance(script_path, (str, os.PathLike))` first so a callable
    `PathLike` stays on the path branch. Otherwise check `callable(script_path)`; if false,
    raise `StreamlitInvalidParameterTypeError("script_path", type(script_path).__name__, ["str", "Path", "Callable"])`.
-2. **Callable validation** (small, focused helpers — ~40 lines total):
-   - Unwrap inherited `functools.partial` layers (`isinstance(obj, functools.partial) and type(obj).__call__ is functools.partial.__call__`) before inspecting async/generator kinds, so a `partial` subclass overriding `__call__` is inspected via `type(obj).__call__`.
+2. **Callable validation** (small, focused helpers):
+   - Unwrap plain `functools.partial` layers (`type(obj) is functools.partial`) before inspecting async/generator kinds.
    - Reject `inspect.iscoroutinefunction` / `inspect.isasyncgenfunction` (on the callable or on
-     `type(obj).__call__` for non-routine callable instances) with
+     `target.__call__` for non-routine callable instances) with
      `StreamlitAPIException(..., error_id="app-async-callable-not-supported")`.
    - Reject `inspect.isgeneratorfunction` (same check) with
      `StreamlitAPIException(..., error_id="app-generator-callable-not-supported")`.
-   - Validate zero-arg invocability via `inspect.signature(target, follow_wrapped=False).bind()`,
-     where `target` is `obj.__call__` for a `partial` subclass overriding `__call__` and `obj`
-     otherwise. Catch `(ValueError, TypeError)` from `inspect.signature` itself (uninspectable
+   - Validate zero-arg invocability via `inspect.signature(entrypoint, follow_wrapped=False).bind()`.
+     Catch `(ValueError, TypeError)` from `inspect.signature` itself (uninspectable
      callables), and catch `TypeError` from `bind()` to raise
      `StreamlitAPIException(..., error_id="app-callable-requires-arguments")`.
-3. **Simple source-path resolution** (~25 lines, replacing PR #16333's 350-line scanner):
-   - Unwrap `functools.partial` (only when using inherited `partial.__call__`) and follow
-     `__wrapped__` via `inspect.unwrap(target)` (catching `Exception` in case a descriptor
-     raises, falling back to the un-unwrapped target).
-   - For non-routine, non-type callable instances, try `type(target)` if `inspect.getsourcefile`
-     fails on the instance itself (and `type(target).__call__` as fallback).
+3. **Simple source-path resolution** (replacing PR #16333's 350-line scanner):
+   - Unwrap plain `functools.partial` wrappers, follow `__wrapped__` via `inspect.unwrap(target)`
+     (catching `Exception` in case a descriptor raises, falling back to `target`), and unwrap
+     plain `functools.partial` layers again in case a decorator wrapped a partial.
+   - For non-routine, non-type callable instances, try `type(candidate)` if `inspect.getsourcefile`
+     fails on the instance itself.
    - Resolve with `inspect.getsourcefile(candidate)`. If the resulting path exists and
      `is_file()`, store `self._script_path = Path(source_file).resolve()`.
    - Otherwise raise `StreamlitAPIException(..., error_id="app-callable-missing-source-file")`.
@@ -118,9 +117,11 @@ still pins script-level `config.toml` and `secrets.toml` to the launched file.
 
 ### 3. Disabling `LocalSourcesWatcher` in `AppSession`
 
-In `AppSession.__init__` / `_register_local_sources_watcher` (`lib/streamlit/runtime/app_session.py`):
+In `AppSession.register_file_watchers` and `_populate_config_msg` (`lib/streamlit/runtime/app_session.py`):
 
 - Skip creating `LocalSourcesWatcher` when `self._script_data.script_entrypoint is not None`.
+- Set `msg.allow_run_on_save = False` in `_populate_config_msg` for callable sessions so the
+  developer menu does not offer a non-functional Auto rerun toggle.
 - Because `self._local_sources_watcher` remains `None`, all existing guards
   (`if self._local_sources_watcher is not None:` in `AppSession` and `ScriptRunner`) already
   skip file watching, `update_watched_modules()`, `update_watched_pages()`, and
