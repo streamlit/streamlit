@@ -375,19 +375,27 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
         fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
     )
 
-    # Scrolling the chart out of the scroll body hides its bar.
+    # Scrolling the chart out of the scroll body hides its bar. Hover-out later
+    # closes the bar again and reverts `visibility`, so record every frame from
+    # before the scroll and require that the bar was hidden at some point.
+    fixed_toolbar.evaluate(
+        """el => {
+          window.__barWasHidden = false
+          const tick = () => {
+            if (getComputedStyle(el).visibility === "hidden") {
+              window.__barWasHidden = true
+            } else {
+              requestAnimationFrame(tick)
+            }
+          }
+          tick()
+        }"""
+    )
     fixed_chart_card.get_by_test_id("stCardScrollBody").evaluate(
         "el => { el.scrollTop = el.scrollHeight }"
     )
     expect(fixed_chart).not_to_be_in_viewport()
-    # The bar is hidden once its element is clipped, or already closed by hover-out.
-    wait_until(
-        app,
-        lambda: fixed_toolbar.evaluate(
-            "el => getComputedStyle(el).visibility === 'hidden'"
-            " || getComputedStyle(el).opacity === '0'"
-        ),
-    )
+    wait_until(app, lambda: app.evaluate("window.__barWasHidden"))
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
