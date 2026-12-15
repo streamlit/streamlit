@@ -204,10 +204,10 @@ containers created outside it, even from inside the fragment function.
 ### Data Loading with Caching
 
 Cache the expensive load. One limit (`ttl`, `max_entries`, or `max_size` on
-`st.cache_data`) is usually enough — by default, don't add `max_entries` to a
-cached function that already sets `ttl`, though limits can still be combined in
-specific situations to address different risks (such as high-cardinality
-arguments within a long `ttl`). Use `ttl` to keep data fresh,
+`st.cache_data`) is usually enough. By default, don't add `max_entries` to a
+cached function that already sets `ttl`; combine limits only when they address
+different risks, such as high-cardinality arguments growing within a long
+`ttl`. Use `ttl` to keep data fresh,
 `refresh_mode="background"` to serve an expired entry at once while it
 recomputes off-thread, and `max_entries` when the workload gives a practical
 entry-count bound. For `st.cache_data`, use `max_size` only when the user

@@ -101,8 +101,8 @@ Do not cache live async clients or connections bound to the event loop that crea
 
 ### Bound cache growth
 
-**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. One limit (`ttl`, `max_entries`, or `max_size` on `st.cache_data`) is usually enough — by default, don't add `max_entries` to a cached function that already sets `ttl`. Limits can still be combined in specific situations to address different risks (for example, `ttl` for freshness plus `max_entries` for high-cardinality arguments growing within a long `ttl`).
-Use `ttl` to expire stale results and `max_entries` when the workload gives a practical entry-count bound. `max_entries` is the only size limit on `st.cache_resource`, which has no `max_size`.
+**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. One limit (`ttl`, `max_entries`, or `max_size` on `st.cache_data`) is usually enough. By default, don't add `max_entries` to a cached function that already sets `ttl`; combine limits only when they address different risks (for example, `ttl` for freshness plus `max_entries` for high-cardinality arguments growing within a long `ttl`).
+Use `ttl` to expire stale results and `max_entries` when the workload gives a practical entry-count bound. `st.cache_resource` supports `ttl` and `max_entries`, not `max_size`.
 For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determines a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
 
 ```python
@@ -112,7 +112,7 @@ def get_user_data(user_id):
     return fetch_user(user_id)
 
 
-# GOOD: One limit is usually enough (use max_entries for a high-cardinality key)
+# GOOD: Keep the 1,000 most recently used user records (add ttl if records change)
 @st.cache_data(max_entries=1000)
 def get_user_data(user_id):
     return fetch_user(user_id)
