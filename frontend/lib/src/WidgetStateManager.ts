@@ -1169,6 +1169,13 @@ export class WidgetStateManager {
    * regular value changes). Multiple calls within the same macrotask will be
    * coalesced into a single `updateWidgets` message.
    */
+  /**
+   * Returns whether a batched widget-state flush is queued to run.
+   */
+  public hasPendingFlush(): boolean {
+    return this.flushScheduled
+  }
+
   private scheduleFlush(fragmentId: string | undefined): void {
     // Update the stored fragmentId if we don't have one yet. If multiple calls
     // happen and at least one of them specifies a fragmentId, we keep the

@@ -274,6 +274,7 @@ class PageConfigTest(DeltaGeneratorTestCase):
         [
             param("bool_true", True),
             param("bool_false", False),
+            param("numpy_timedelta64", np.timedelta64(5000, "ms")),
             param("list", [5]),
             param("dict", {"seconds": 5}),
         ]

@@ -144,8 +144,16 @@ def _get_favicon_string(page_icon: PageIcon) -> str:
 
 def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
     """Validate and convert a non-``None`` ``run_every`` value to seconds."""
-    if isinstance(run_every, bool) or not isinstance(
-        run_every, (numbers.Real, timedelta, str)
+    # Reject bool and numpy.timedelta64 (which subclasses np.signedinteger and
+    # therefore matches numbers.Real) without eagerly importing NumPy.
+    is_numpy_timedelta64 = (
+        type(run_every).__name__ == "timedelta64"
+        and type(run_every).__module__ == "numpy"
+    )
+    if (
+        isinstance(run_every, bool)
+        or is_numpy_timedelta64
+        or not isinstance(run_every, (numbers.Real, timedelta, str))
     ):
         raise StreamlitInvalidParameterTypeError(
             "run_every",
@@ -288,7 +296,9 @@ def set_page_config(
         The time interval between automatic full-page reruns. This can be one
         of the following:
 
-        - ``None`` (default): Disables automatic full-page reruns.
+        - ``None``: Disables automatic full-page reruns. This is also the
+          behavior when no ``st.set_page_config`` call in a full app rerun
+          sets ``run_every``.
         - An ``int`` or ``float`` specifying the interval in seconds.
         - A string specifying the time in a format supported by `Pandas'
           Timedelta constructor <https://pandas.pydata.org/docs/reference/api/pandas.Timedelta.html>`_,
@@ -310,7 +320,8 @@ def set_page_config(
         call sets ``run_every`` during a full app rerun, auto-rerun stops.
         Fragment reruns keep the current timer unless the fragment itself calls
         ``st.set_page_config(run_every=...)``. Leaving the page during
-        multipage navigation also stops auto-rerun.
+        multipage navigation also stops auto-rerun. Stopping the app also stops
+        auto-rerun until the next full app rerun.
 
         For more targeted updates, prefer |st.fragment|_ with ``run_every``.
         Page-level ``run_every`` re-executes the entire script and re-renders
@@ -320,9 +331,9 @@ def set_page_config(
         and a faster ``@st.fragment(run_every=...)`` for a hot section.
 
         .. note::
-            - Auto-rerun ticks pause while an ``st.dialog`` is open so reruns
-              do not disrupt an active modal, and resume once the dialog
-              closes.
+            - Auto-rerun skips ticks while an ``st.dialog`` is open, so a
+              rerun can't disrupt it. The first tick after the dialog closes
+              reruns the page.
             - Because each tick is a full-page rerun, an automatic tick does
               not pause for an unsubmitted top-level ``st.form`` and can
               disrupt or reset in-progress form edits. For multi-step form
