@@ -39,9 +39,9 @@
       Product Alignment issue: merge the product spec first, then the implementation (see
       `specs/README.md` and `specs/AGENTS.md`). A spec that exists only on this implementation
       PR (not as an incremental update to a spec already on the base branch) is not sufficient,
-      and PR-description approval does not substitute for a merged spec on large features or
-      significant public API changes. For large features with an already-merged spec, record
-      decisions agreed during implementation as an incremental update to that merged spec.
+      and PR-description approval does not substitute for a merged spec on brand-new user-facing
+      features or significant public API changes. When a merged spec exists, record decisions
+      agreed during implementation as an incremental update to that spec.
     - A smaller user-facing feature or enhancement does not require a full product spec, but
       must be covered by either a merged product spec or explicit approval of the specific
       change in the PR description naming who approved it (for example, a GitHub handle or a
@@ -190,7 +190,7 @@ meaningful performance impact, say why briefly.]
 
 Verdict criteria:
 - **APPROVED**: If there are no critical/merge-blocking issues. Minor suggestions or optional improvements should not block approval — those can be addressed in follow-up PRs.
-- **CHANGES REQUESTED**: Only use this for merge-blocking issues such as: bugs that plausible usage can hit, security vulnerabilities, material performance regressions, breaking changes, missing required tests, a user-facing feature or enhancement not covered by a product spec already merged into the base branch (or, for smaller changes only, explicit approval in the PR description), or clear material violations of documented Streamlit product/API principles and patterns. Optional improvements, style preferences, and "nice to have" suggestions should NOT result in CHANGES REQUESTED. Neither should rare or theoretical edge cases, unless they cause a security issue or data loss.
+- **CHANGES REQUESTED**: Only use this for merge-blocking issues such as: bugs that plausible usage can hit, security vulnerabilities, material performance regressions, breaking changes, missing required tests, a user-facing feature or enhancement not covered by a product spec already merged into the base branch (or, for smaller changes only, explicit approval in the PR description naming who approved it), or clear material violations of documented Streamlit product/API principles and patterns. Optional improvements, style preferences, and "nice to have" suggestions should NOT result in CHANGES REQUESTED. Neither should rare or theoretical edge cases, unless they cause a security issue or data loss.
 
 ---
 *This is an automated AI review. Please verify the feedback and use your judgment.*
