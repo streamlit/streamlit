@@ -273,8 +273,9 @@ def _references_relative_result_scan(sql: str) -> bool:
                 i += 1
             word = sql[start:i].upper()
             if word == "LAST_QUERY_ID":
-                return True
-            if word == "RESULT_SCAN":
+                if _next_non_comment_char(sql, i) == "(":
+                    return True
+            elif word == "RESULT_SCAN":
                 # Find the opening "(" and inspect its first argument token.
                 pos = i
                 while pos < n and sql[pos].isspace():
