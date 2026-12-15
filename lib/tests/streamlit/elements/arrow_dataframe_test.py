@@ -17,6 +17,7 @@
 import copy
 import enum
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -1737,6 +1738,46 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
         assert proto.HasField("lazy_data")
         assert list(proto.column_order) == ["b", "a"]
         assert proto.columns != ""
+
+    def test_lazy_snowpark_dataframe_end_to_end_wiring(self) -> None:
+        """Detected Snowpark objects wire through ``st.dataframe`` into ``lazy_data``."""
+
+        class _FakeSnowparkFrame:
+            def __init__(self) -> None:
+                self.session = SimpleNamespace(
+                    _conn=SimpleNamespace(_thread_safe_session_enabled=True)
+                )
+                self.columns = ["a", "b"]
+                self.queries = {"queries": ["SELECT a, b FROM orders"]}
+
+            def count(self) -> int:
+                return 12_000
+
+            def sort(self, *_cols: str, ascending: list[bool] | None = None) -> object:
+                return self
+
+            def limit(self, _n: int, offset: int = 0) -> object:
+                return self
+
+            def to_pandas(self) -> pd.DataFrame:
+                return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+        fake_snowpark = _FakeSnowparkFrame()
+        with patch(
+            "streamlit.dataframe_util.is_snowpark_data_object",
+            side_effect=lambda obj: obj is fake_snowpark,
+        ):
+            st.dataframe(fake_snowpark)
+
+        proto = self._last_dataframe_proto()
+        assert proto.HasField("lazy_data")
+        assert proto.lazy_data.row_count == 12_000
+        assert proto.lazy_data.sortable is True
+        initial_df = convert_arrow_bytes_to_pandas_df(
+            proto.lazy_data.initial_chunk.data
+        )
+        assert list(initial_df.index) == [0, 1]
+        assert list(initial_df.columns) == ["a", "b"]
 
 
 def test_dataframe_state_missing_key_raises() -> None:

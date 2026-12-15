@@ -46,9 +46,9 @@ if TYPE_CHECKING:
 
 _LOGGER: Final = get_logger(__name__)
 
-# Snowpark datatype class names that Snowflake cannot include in an ORDER BY
-# clause. Excluding them proactively from tiebreaker columns avoids paying for
-# a guaranteed failed compilation round-trip on every render.
+# Snowpark datatype class names that Snowflake cannot use in ORDER BY.
+# Columns of these types are excluded from default ordering, and their presence
+# disables server-side sorting.
 _UNORDERABLE_SNOWPARK_TYPES: Final[frozenset[str]] = frozenset(
     {
         "GeographyType",
@@ -112,7 +112,8 @@ _READ_ONLY_QUERY_START_TOKENS: Final[frozenset[str]] = frozenset(
     }
 )
 
-# Unnamed pandas RangeIndex field prefix recognized by the frontend (Quiver).
+# Base field name for the materialized row index. The frontend hides the header
+# of any index field starting with "__index_level_".
 _SNOWPARK_INDEX_COLUMN_PREFIX: Final = "__index_level_0__"
 
 
@@ -228,11 +229,14 @@ def _next_non_comment_char(sql: str, pos: int) -> str:
 def _is_read_only_query_sql(sql: str) -> bool:
     """Return ``True`` if ``sql`` is a single read-only SELECT/WITH/VALUES query."""
     first_word: str | None = None
+    prev_word = ""
     saw_semicolon = False
+    saw_with_query_body = False
 
     for word, _end in _iter_top_level_sql_tokens(sql):
         if word == ";":
             saw_semicolon = True
+            prev_word = word
             continue
         if saw_semicolon:
             # Reject multi-statement SQL strings.
@@ -241,8 +245,19 @@ def _is_read_only_query_sql(sql: str) -> bool:
             first_word = word
             if first_word not in _READ_ONLY_QUERY_START_TOKENS:
                 return False
+        elif first_word == "WITH":
+            # Reject Snowflake anonymous stored procedures
+            # (``WITH <name> AS PROCEDURE ... CALL <name>(...)``) which start
+            # with WITH but execute arbitrary DDL/DML commands.
+            if word == "CALL" or (prev_word == "AS" and word == "PROCEDURE"):
+                return False
+            if word in {"SELECT", "VALUES", "TABLE"}:
+                saw_with_query_body = True
+        prev_word = word
 
-    return first_word is not None
+    if first_word is None:
+        return False
+    return first_word != "WITH" or saw_with_query_body
 
 
 def _has_top_level_limit(sql: str) -> bool:
@@ -252,6 +267,8 @@ def _has_top_level_limit(sql: str) -> bool:
         if word in {"LIMIT", "FETCH"}:
             return True
         if word == "TOP" and prev_word in {"SELECT", "ALL", "DISTINCT"}:
+            # Distinguish Snowflake's "SELECT TOP <n>" / "TOP (<n>)" clause
+            # from a column named "top".
             next_char = _next_non_comment_char(sql, end)
             if next_char.isdigit() or next_char == "(":
                 return True
@@ -269,8 +286,10 @@ def _has_top_level_order_by(sql: str) -> bool:
     return False
 
 
-def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | None:
-    """Return ``(error_id, message)`` if ``snowpark_df`` cannot be safely lazy-loaded."""
+def _check_snowpark_lazy_eligibility(
+    snowpark_df: object,
+) -> tuple[str, str, str] | None:
+    """Return ``(error_id, debug_reason, api_error_message)`` if ineligible."""
     session = getattr(snowpark_df, "session", None)
     if session is None:
         # Older Snowpark releases only exposed the private ``_session``
@@ -284,10 +303,11 @@ def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | N
     if getattr(server_connection, "_thread_safe_session_enabled", False) is not True:
         return (
             "lazy-snowpark-requires-thread-safe-session",
+            "session does not have thread-safe sessions enabled",
             (
-                "`lazy=True` requires a thread-safe Snowpark session "
-                "(Snowpark >= 1.24 with thread-safe sessions enabled). "
-                "Use `lazy=False` or upgrade Snowpark."
+                "`lazy=True` requires Snowpark 1.24 or newer with thread-safe "
+                "sessions enabled. Enable thread-safe sessions or use "
+                "`lazy=False` for the capped preview."
             ),
         )
 
@@ -297,6 +317,7 @@ def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | N
     if source_plan_name in _UNSAFE_SNOWPARK_PLAN_NODES:
         return (
             "lazy-snowpark-unsupported-query",
+            f"plan node {source_plan_name!r} is a command or write operation",
             (
                 "`lazy=True` is not supported for Snowpark command or write plans "
                 "that cannot be safely re-executed across chunks. Use `lazy=False`."
@@ -305,6 +326,7 @@ def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | N
     if source_plan_name == "Limit":
         return (
             "lazy-snowpark-unsupported-query",
+            "plan has a top-level LIMIT",
             (
                 "`lazy=True` is not supported for Snowpark queries with a top-level "
                 "`LIMIT` because Snowpark nests offsets and does not preserve outer "
@@ -320,16 +342,19 @@ def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | N
     except Exception:
         return (
             "lazy-snowpark-unsupported-query",
+            "failed to inspect compiled queries",
             (
                 "`lazy=True` could not verify that this Snowpark query is safe to "
                 "re-execute across chunks. Use `lazy=False`."
             ),
         )
 
+    final_sql: str | None = None
     if queries is not None:
         if not isinstance(queries, dict):
             return (
                 "lazy-snowpark-unsupported-query",
+                "compiled queries metadata has unexpected shape",
                 (
                     "`lazy=True` could not verify that this Snowpark query is safe "
                     "to re-execute across chunks. Use `lazy=False`."
@@ -339,31 +364,93 @@ def _check_snowpark_lazy_eligibility(snowpark_df: object) -> tuple[str, str] | N
         if post_actions:
             return (
                 "lazy-snowpark-unsupported-query",
+                "query has post-action cleanup statements",
                 (
                     "`lazy=True` is not supported for Snowpark queries with "
                     "post-action cleanup statements. Use `lazy=False`."
                 ),
             )
         sql_list = queries.get("queries")
-        if isinstance(sql_list, (list, tuple)) and sql_list:
-            if not all(_is_read_only_query_sql(str(stmt)) for stmt in sql_list):
+        if not isinstance(sql_list, (list, tuple)) or not sql_list:
+            return (
+                "lazy-snowpark-unsupported-query",
+                "compiled queries list is missing or empty",
+                (
+                    "`lazy=True` could not verify that this Snowpark query is safe "
+                    "to re-execute across chunks. Use `lazy=False`."
+                ),
+            )
+        if not all(_is_read_only_query_sql(str(stmt)) for stmt in sql_list):
+            return (
+                "lazy-snowpark-unsupported-query",
+                "query is not a pure read-only SELECT statement",
+                (
+                    "`lazy=True` is not supported for command-backed Snowpark "
+                    "queries that cannot be safely re-executed across chunks. "
+                    "Use `lazy=False`."
+                ),
+            )
+        final_sql = str(sql_list[-1])
+        if _has_top_level_limit(final_sql):
+            return (
+                "lazy-snowpark-unsupported-query",
+                "query has a top-level LIMIT, FETCH, or TOP clause",
+                (
+                    "`lazy=True` is not supported for Snowpark queries with a "
+                    "top-level `LIMIT` because Snowpark nests offsets and does "
+                    "not preserve outer ordering. Use `lazy=False`."
+                ),
+            )
+
+    # Verify that an existing top-level ORDER BY survives nonzero OFFSET paging.
+    # For ``Session.sql("SELECT ... ORDER BY ...")``, Snowpark wraps the raw
+    # SQL in a subquery when ``limit(..., offset=...)`` is applied, leaving the
+    # outer LIMIT/OFFSET without an ORDER BY.
+    has_existing_order = source_plan_name == "Sort" or (
+        final_sql is not None and _has_top_level_order_by(final_sql)
+    )
+    if has_existing_order:
+        if source_plan_name == "SelectSQL":
+            return (
+                "lazy-snowpark-unsupported-query",
+                "raw Session.sql() ORDER BY is nested on OFFSET pagination",
+                (
+                    "`lazy=True` is not supported for raw `Session.sql()` queries "
+                    "with an `ORDER BY` clause because Snowpark wraps them in a "
+                    "subquery when paginating with `OFFSET`. Use DataFrame `.sort()` "
+                    "or `lazy=False`."
+                ),
+            )
+        limit_fn = getattr(snowpark_df, "limit", None)
+        if callable(limit_fn):
+            try:
+                paged = limit_fn(1, offset=1)
+                paged_queries = getattr(paged, "queries", None)
+            except Exception:
                 return (
                     "lazy-snowpark-unsupported-query",
+                    "failed to build offset-paginated plan",
                     (
-                        "`lazy=True` is not supported for command-backed Snowpark "
-                        "queries that cannot be safely re-executed across chunks. "
-                        "Use `lazy=False`."
+                        "`lazy=True` could not verify that this Snowpark query "
+                        "preserves ordering across paginated offsets. Use `lazy=False`."
                     ),
                 )
-            if _has_top_level_limit(str(sql_list[-1])):
-                return (
-                    "lazy-snowpark-unsupported-query",
-                    (
-                        "`lazy=True` is not supported for Snowpark queries with a "
-                        "top-level `LIMIT` because Snowpark nests offsets and does "
-                        "not preserve outer ordering. Use `lazy=False`."
-                    ),
-                )
+            if isinstance(paged_queries, dict):
+                paged_sql_list = paged_queries.get("queries")
+                if (
+                    not isinstance(paged_sql_list, (list, tuple))
+                    or not paged_sql_list
+                    or not _has_top_level_order_by(str(paged_sql_list[-1]))
+                ):
+                    return (
+                        "lazy-snowpark-unsupported-query",
+                        "offset pagination drops outer ORDER BY",
+                        (
+                            "`lazy=True` is not supported for Snowpark queries whose "
+                            "top-level `ORDER BY` is not preserved when paginating "
+                            "with `OFFSET`. Use DataFrame `.sort()` or `lazy=False`."
+                        ),
+                    )
 
     return None
 
@@ -391,7 +478,10 @@ def _has_existing_ordering(snowpark_df: object) -> bool:
 
 
 def _snowpark_datatype_to_arrow(datatype: object) -> pa.DataType | None:
-    """Map a Snowpark field datatype object to a stable Arrow type, if known."""
+    """Return the Arrow type produced by ``to_pandas()`` for a Snowpark datatype, or ``None``.
+
+    Used to type columns that are all-null in the first page.
+    """
     import pyarrow as pa
 
     match type(datatype).__name__:
@@ -549,12 +639,13 @@ def try_create_native_source(
     if dataframe_util.is_snowpark_data_object(data):
         ineligible = _check_snowpark_lazy_eligibility(data)
         if ineligible is not None:
-            error_id, message = ineligible
+            error_id, debug_reason, api_error_message = ineligible
             if lazy is True:
-                raise StreamlitAPIException(message, error_id=error_id)
-            _LOGGER.info(
-                "%s Falling back to the regular preview path.",
-                message,
+                raise StreamlitAPIException(api_error_message, error_id=error_id)
+            _LOGGER.debug(
+                "Snowpark dataframe is not eligible for lazy loading (%s); "
+                "falling back to the capped preview.",
+                debug_reason,
             )
             return None
         return SnowparkDataframeSource(data)
@@ -683,6 +774,10 @@ class SnowparkDataframeSource:
     ordering if Snowflake rejects an unorderable column type (such as
     ``GEOGRAPHY`` or ``GEOMETRY``). Server-side sorting is disabled whenever
     the Snowpark schema includes unorderable column types.
+
+    Each chunk includes a materialized unnamed ``RangeIndex`` reflecting row
+    positions within the current view (``[offset, offset + num_rows)``), so
+    sorted pages renumber rows from 0 rather than tracking pre-sort positions.
     """
 
     # Warn when a chunk offset gets deep enough that Snowflake must skip many
@@ -701,7 +796,8 @@ class SnowparkDataframeSource:
         # physical index field name derived during schema initialization.
         self._data_schema_names: list[str] | None = None
         self._index_column_name: str = _SNOWPARK_INDEX_COLUMN_PREFIX
-        # Cached immutable metadata resolved once from ``self._df``.
+        # Immutable metadata populated once from ``self._df`` by
+        # ``_ensure_df_metadata``.
         self._column_names: list[str] | None = None
         self._snowpark_fields: list[Any] | None = None
         self._orderable_columns: list[str] = []
@@ -909,9 +1005,11 @@ class SnowparkDataframeSource:
             # SortSpec's ``descending``.
             sort_ascending = not sort.descending
             fallback_order = ([sort_column], [sort_ascending])
-            # Skip tiebreakers if the clicked column itself is already known to
-            # be unorderable so the error fails fast in one query without
-            # disabling tiebreaker ordering for later chunks.
+            # Defensive guard (``load_rows`` already clears ``sort`` when
+            # ``sortable`` is False due to unorderable types, so this protects
+            # direct ``_query_chunk`` calls or future per-column sorting): skip
+            # tiebreakers if the clicked column is known-unorderable so the
+            # error fails fast without disabling tiebreakers for later chunks.
             if sort_column in self._orderable_columns:
                 tiebreakers = [
                     name for name in self._orderable_columns if name != sort_column
@@ -963,6 +1061,7 @@ class SnowparkDataframeSource:
     def _execute_chunk(
         self, order_by: list[str], ascending: list[bool], offset: int, limit: int
     ) -> Any:
+        """Run one ordered ``LIMIT/OFFSET`` query and return the pandas DataFrame."""
         frame = self._df
         if order_by:
             # Pass column names directly to avoid importing

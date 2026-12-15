@@ -43,14 +43,16 @@ st.dataframe(orders)
 ```
 
 With the default `lazy=None`, Streamlit loads Snowpark results with more than
-10,000 rows in chunks and pushes sorting into the Snowpark query. Use
-`lazy=True` to request lazy loading for smaller results; results with 1,000 rows
-or fewer are still loaded eagerly. Search, CSV download, and selections aren't
-available in lazy mode. Each chunk, including the first page on every rerun,
-runs a Snowflake query that orders the full result, so large results can take
-time and consume warehouse credits. To control the order and keep paging stable,
-`.sort(...)` on a unique key column; otherwise Streamlit orders by all orderable
-columns. Use `lazy=False` to keep the capped 10,000-row preview.
+10,000 rows in chunks and pushes sorting into the Snowpark query. Lazy loading
+requires a thread-safe Snowpark session and a read-only `SELECT` query without
+a top-level `LIMIT`; unsupported sessions or queries keep the capped preview.
+Use `lazy=True` to request lazy loading for smaller results; results with 1,000
+rows or fewer are still loaded eagerly. Search, CSV download, and selections
+aren't available in lazy mode. Each chunk, including the first page on every
+rerun, runs a Snowflake query that orders the full result, so large results can
+take time and consume warehouse credits. To control the order and keep paging
+stable, `.sort(...)` on a unique key column; otherwise Streamlit orders by all
+orderable columns. Use `lazy=False` to keep the capped 10,000-row preview.
 
 ## Caller's rights connection (Streamlit in Snowflake only)
 

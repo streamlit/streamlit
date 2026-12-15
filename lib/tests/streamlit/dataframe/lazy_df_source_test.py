@@ -548,7 +548,7 @@ def test_resolve_lazy_false_bypasses_snowpark_adapter(
             _FakeSnowparkObject(
                 UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1, thread_safe=False
             ),
-            "thread-safe Snowpark session",
+            "thread-safe sessions enabled",
         ),
         (
             _FakeSnowparkObject(

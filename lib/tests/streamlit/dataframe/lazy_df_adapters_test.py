@@ -77,7 +77,7 @@ class _FakeSnowparkSession:
 
         if self.query_barrier is not None:
             try:
-                self.query_barrier.wait(timeout=0.2)
+                self.query_barrier.wait(timeout=5)
             except threading.BrokenBarrierError:
                 pass
 
@@ -629,7 +629,7 @@ def test_snowpark_ignores_sort_when_unorderable_schema_types_disable_sortable(
     assert warnings == []
 
 
-def test_snowpark_sorting_unknown_unorderable_column_preserves_tiebreakers(
+def test_snowpark_keeps_tiebreakers_enabled_when_both_sort_attempts_fail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failing explicit sort does not disable tiebreakers when fallback also fails."""
@@ -1066,6 +1066,26 @@ def test_snowpark_range_index_preserves_page_offsets() -> None:
     assert list(df1.columns) == ["a", "b"]
 
 
+def test_snowpark_sorted_pages_use_view_position_range_index() -> None:
+    """Sorted Snowpark chunks number the RangeIndex by view position."""
+    fake = _make_fake_snowpark_df(10)
+    source = SnowparkDataframeSource(fake)
+
+    page0 = source.load_rows(0, 3, sort=SortSpec("a", descending=True))
+    page1 = source.load_rows(3, 3, sort=SortSpec("a", descending=True))
+
+    df0 = dataframe_util.convert_arrow_bytes_to_pandas_df(
+        dataframe_util.convert_arrow_table_to_arrow_bytes(page0)
+    )
+    df1 = dataframe_util.convert_arrow_bytes_to_pandas_df(
+        dataframe_util.convert_arrow_table_to_arrow_bytes(page1)
+    )
+    assert df0["a"].tolist() == [9, 8, 7]
+    assert list(df0.index) == [0, 1, 2]
+    assert df1["a"].tolist() == [6, 5, 4]
+    assert list(df1.index) == [3, 4, 5]
+
+
 def test_snowpark_range_index_avoids_column_name_collision() -> None:
     """A data column named ``__index_level_0__`` does not collide with the RangeIndex."""
     fake = _FakeSnowparkDataFrame(
@@ -1124,11 +1144,11 @@ def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
             _FakeSnowparkDataFrame(
                 _make_pandas_df(), session=_FakeSnowparkSession(thread_safe=False)
             ),
-            "thread-safe Snowpark session",
+            "thread-safe sessions enabled",
         ),
         (
             SimpleNamespace(session=None),
-            "thread-safe Snowpark session",
+            "thread-safe sessions enabled",
         ),
         (
             _FakeSnowparkDataFrame(
@@ -1210,6 +1230,43 @@ def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
         (
             _FakeSnowparkDataFrame(
                 _make_pandas_df(),
+                queries={
+                    "queries": [
+                        (
+                            "WITH my_proc AS PROCEDURE () RETURNS INT LANGUAGE SQL AS "
+                            "$$ BEGIN INSERT INTO t VALUES (1); RETURN 1; END; $$ "
+                            "CALL my_proc()"
+                        )
+                    ]
+                },
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={},
+            ),
+            "could not verify",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": []},
+            ),
+            "could not verify",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
+                plan=SimpleNamespace(source_plan=_fake_snowpark_type("SelectSQL")),
+            ),
+            "raw `Session.sql\\(\\)` queries",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
                 queries={"queries": ["SELECT TOP 20000 a, b FROM t ORDER BY b DESC"]},
             ),
             "top-level `LIMIT`",
@@ -1227,6 +1284,10 @@ def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
         "limit_plan_node",
         "top_level_limit_sql",
         "top_level_fetch_sql",
+        "anonymous_stored_procedure_with",
+        "missing_queries_key",
+        "empty_queries_list",
+        "select_sql_with_order_by",
         "select_top_sql",
     ],
 )
@@ -1236,14 +1297,59 @@ def test_try_create_native_source_rejects_ineligible_snowpark_plans(
     expected_error_match: str,
 ) -> None:
     """Ineligible Snowpark plans fall back for auto mode and raise for ``lazy=True``."""
+    debug_messages: list[str] = []
+    info_messages: list[str] = []
+    monkeypatch.setattr(
+        lazy_df_adapters._LOGGER,
+        "debug",
+        lambda message, *args, **_kwargs: debug_messages.append(message % args),
+    )
+    monkeypatch.setattr(
+        lazy_df_adapters._LOGGER,
+        "info",
+        lambda message, *args, **_kwargs: info_messages.append(message % args),
+    )
     monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
     monkeypatch.setattr(
         dataframe_util, "is_snowpark_data_object", lambda data: data is snowpark_df
     )
 
     assert try_create_native_source(snowpark_df, lazy=None) is None
+    assert info_messages == []
+    assert len(debug_messages) == 1
+    assert "lazy=True" not in debug_messages[0]
     with pytest.raises(StreamlitAPIException, match=expected_error_match):
         try_create_native_source(snowpark_df, lazy=True)
+
+
+def test_try_create_native_source_rejects_nested_offset_order_by(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raw SQL plans whose ``limit(..., offset=...)`` drops outer ``ORDER BY`` are rejected."""
+
+    class _NestedLimitSnowpark(_FakeSnowparkDataFrame):
+        def limit(self, n: int, offset: int = 0) -> _FakeSnowparkDataFrame:
+            inner = (self.queries or {})["queries"][-1]
+            return _FakeSnowparkDataFrame(
+                self._state.pdf,
+                session=self._state.session,
+                queries={
+                    "queries": [f"SELECT * FROM ({inner}) LIMIT {n} OFFSET {offset}"]
+                },
+            )
+
+    nested_sql_df = _NestedLimitSnowpark(
+        _make_pandas_df(),
+        queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
+    )
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is nested_sql_df
+    )
+
+    assert try_create_native_source(nested_sql_df, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match="not preserved when paginating"):
+        try_create_native_source(nested_sql_df, lazy=True)
 
 
 def test_try_create_native_source_rejects_broken_snowpark_queries_property(
