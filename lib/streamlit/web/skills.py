@@ -1761,9 +1761,11 @@ def nudge_suppression_reason(app_dir: str | None = None) -> _NudgeSuppressionRea
 # - a copy from a newer release, so an older Streamlit never downgrades it
 # When you change a meta-skill file, add its new digest and keep the old ones;
 # test_shipped_meta_skill_files_are_listed_as_official fails and prints the
-# digest to add. When you remove a file, keep its path and digests here: the
-# update never deletes files, so existing copies keep it and would otherwise stop
-# counting as official. Never revert a file to an earlier release's exact
+# digest to add. Label new digests on `develop` with the next unreleased minor
+# version (`lib/pyproject.toml` stays on the latest released version until the
+# next release is cut). When you remove a file, keep its path and digests here:
+# the update never deletes files, so existing copies keep it and would otherwise
+# stop counting as official. Never revert a file to an earlier release's exact
 # content, or an older Streamlit could take the newer copy for an outdated one
 # and replace it.
 _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
