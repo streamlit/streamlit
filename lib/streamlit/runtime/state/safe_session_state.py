@@ -115,6 +115,12 @@ class SafeSessionState:
         with self._lock:
             self._state.reset_state_value(user_key, value)
 
+    def reset_widget_value(self, widget_id: str, value: Any) -> None:
+        """Reset a widget's stored value in both current and previous state."""
+        self._yield_callback()
+        with self._lock:
+            self._state.reset_widget_value(widget_id, value)
+
     @property
     def filtered_state(self) -> dict[str, Any]:
         """The combined session and widget state, excluding keyless widgets."""

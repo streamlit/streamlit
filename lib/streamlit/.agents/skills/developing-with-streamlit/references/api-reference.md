@@ -191,7 +191,7 @@ from streamlit.typing import DataframeState, UploadedFile
 | `VegaLiteState` | `st.altair_chart` and `st.vega_lite_chart` when selection events are enabled |
 | `PydeckState` | `st.pydeck_chart` when selection events are enabled |
 | `EChartsState` | `st.echarts_chart` when selection events are enabled |
-| `DataEditorState` | Session State for a keyed `st.data_editor` |
+| `DataEditorState` | Session State for a keyed `st.data_editor`, and the `edits` argument to `commit_edits` |
 | `ButtonColumnClickState` | Session State for a keyed `st.column_config.ButtonColumn` click |
 
 These are the runtime classes returned by Streamlit, so they work in annotations and `isinstance` checks. Obtain their values from the corresponding command or Session State entry instead of constructing them directly.

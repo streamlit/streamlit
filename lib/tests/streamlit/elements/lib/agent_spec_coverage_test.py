@@ -120,7 +120,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     "color_picker": {"value": _STARTING_VALUE},
     "columns": {"spec": _PRESENTATION, "divider": _PRESENTATION},
     "container": {"autoscroll": _BROWSER_AFFORDANCE, "horizontal": _PRESENTATION},
-    "data_editor": {"row_height": _PRESENTATION},
+    "data_editor": {"commit_edits": _CALLBACK, "row_height": _PRESENTATION},
     "dataframe": {
         "lazy": "how the data is delivered; `data.complete` reports the result",
         "row_height": _PRESENTATION,

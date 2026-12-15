@@ -256,7 +256,7 @@ edited_df = st.data_editor(
 
 Access edit details via `st.session_state["my_editor"]["edited_rows"]`.
 
-Import `DataEditorState` from `streamlit.typing` when annotating the pending edit state stored at this Session State key.
+Import `DataEditorState` from `streamlit.typing` when annotating this Session State value or the `edits` argument to `commit_edits`.
 
 **Preserving edits on data refresh** — With a `key` and `num_rows="fixed"`, edits are kept when the data's *values* change and only reset when its structure changes (columns, dtypes, row count, or index labels). An edit is dropped once its value matches the new data. Edits are matched by row position, so use a meaningful index if edits should follow specific rows when the data is reordered. Omit `key` to reset edits on every data change.
 
@@ -272,6 +272,8 @@ edited = st.data_editor(df, key="editor")
 edited["total"] = edited["qty"] * edited["price"]
 st.dataframe(edited)
 ```
+
+**Transactional write-back (`commit_edits`)** — Pass `commit_edits(source_df, edited_df, edits) -> pd.DataFrame` (requires `key`; incompatible with `on_change` callbacks/`"ignore"`, `st.form`, `pandas.Styler`, and async callbacks) to validate, persist, or reject an edit batch and clear pending edits in one rerun. Map positional `edited_rows`/`deleted_rows` via `source_df.iloc[pos]`, persist the result (session state, database, or cleared cache), and return a schema-compatible DataFrame (use `reset_index(drop=True)` after deleting `RangeIndex` rows and nullable dtypes like `Int64` if added/cleared cells widen integers to float); return `source_df` to revert, or raise to keep pending edits and return the baseline.
 
 ## Row, column and cell selections
 

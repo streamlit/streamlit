@@ -682,6 +682,16 @@ class SessionState:
     # because setting a key from a callback is the supported way to reset a widget.
     _keys_set_by_callbacks: frozenset[str] = field(default_factory=frozenset)
 
+    # Widget IDs whose incoming value changed for the current script run (from
+    # fresh frontend widget states or pre-run session_state assignments).
+    _changed_widget_ids_this_run: set[str] = field(default_factory=set)
+
+    # User keys written to SessionState outside an active script run (e.g.
+    # AppTest pre-run assignments). Checked in on_script_will_rerun and cleared
+    # immediately so in-run writes never incur hot-path overhead or leak into
+    # the next run's incoming_value_changed flag.
+    _pre_run_session_state_keys: set[str] = field(default_factory=set)
+
     def __repr__(self) -> str:
         return util.repr_(self)
 
@@ -706,6 +716,8 @@ class SessionState:
         self._old_state.clear()
         self._new_session_state.clear()
         self._keys_set_by_callbacks = frozenset()
+        self._changed_widget_ids_this_run.clear()
+        self._pre_run_session_state_keys.clear()
         self._new_widget_state.clear()
         self._key_id_mapper.clear()
         self._query_param_bound_widget_ids.clear()
@@ -764,6 +776,20 @@ class SessionState:
         without triggering the "state value cannot be modified" error.
         """
         self._new_session_state[user_key] = value
+
+    def reset_widget_value(self, widget_id: str, value: Any) -> None:
+        """Reset a widget's stored value in both current and previous state.
+
+        Used when a widget consumes and clears its own pending state during a
+        run so subsequent reads in this run and change detection on the next
+        run both observe ``value``.
+        """
+        self._new_widget_state.set_from_value(widget_id, value)
+        self._old_state[widget_id] = value
+        self._changed_widget_ids_this_run.discard(widget_id)
+        user_key = self._key_id_mapper.id_key_mapping.get(widget_id)
+        if user_key is not None:
+            self._new_session_state.pop(user_key, None)
 
     def __iter__(self) -> Iterator[Any]:
         """Return an iterator over the keys of the SessionState.
@@ -846,14 +872,24 @@ class SessionState:
         instead.
         """
         ctx = get_script_run_ctx()
+        ctx_state = (
+            getattr(ctx.session_state, "_state", None) if ctx is not None else None
+        )
 
-        if ctx is not None:
+        # Only treat the thread's ScriptRunContext as an active in-run context
+        # for this SessionState when it does not belong to a different
+        # SessionState (e.g. a leftover test context when running AppTest).
+        if ctx is not None and not (
+            ctx_state is not self and isinstance(ctx_state, SessionState)
+        ):
             widget_id = self._key_id_mapper.get_id_from_key(user_key, None)
             widget_ids = ctx.shared.widget_ids_this_run
             form_ids = ctx.shared.form_ids_this_run
 
             if widget_id in widget_ids or user_key in form_ids:
                 raise StreamlitWidgetAlreadyInstantiatedError(user_key)
+        else:
+            self._pre_run_session_state_keys.add(user_key)
 
         self._new_session_state[user_key] = value
 
@@ -862,6 +898,8 @@ class SessionState:
 
         if not (key in self or widget_id in self):
             raise KeyError(_missing_key_error_message(key))
+
+        self._pre_run_session_state_keys.discard(key)
 
         if key in self._new_session_state:
             del self._new_session_state[key]
@@ -918,6 +956,31 @@ class SessionState:
             can restore their values.
         """
         self._reset_triggers()
+        self._changed_widget_ids_this_run.clear()
+        # Capture pre-run st.session_state assignments (e.g. AppTest writes
+        # outside an active ScriptRunContext) before _compact_state() folds
+        # _new_session_state into _old_state.
+        if self._pre_run_session_state_keys:
+            for user_key in self._pre_run_session_state_keys:
+                if user_key not in self._new_session_state:
+                    continue
+                wid = self._key_id_mapper.get_id_from_key(user_key, None)
+                if wid is None:
+                    continue
+                new_value = self._new_session_state[user_key]
+                prev_value = (
+                    self._new_widget_state.get(wid)
+                    if wid in self._new_widget_state
+                    else self._old_state.get(wid)
+                )
+                try:
+                    changed = bool(new_value != prev_value)
+                except Exception:
+                    # Types such as DataFrames/ndarrays raise on bool(a != b).
+                    changed = True
+                if changed:
+                    self._changed_widget_ids_this_run.add(wid)
+            self._pre_run_session_state_keys.clear()
         self._compact_state()
         self._keys_set_by_callbacks = frozenset()
         if fresh_widget_states is not None:
@@ -973,6 +1036,7 @@ class SessionState:
             metadata = self._new_widget_state.widget_metadata.get(wid)
             if metadata is None or metadata.disabled:
                 continue
+            self._changed_widget_ids_this_run.add(wid)
             if metadata.callback is not None:
                 changed_widget_ids_for_single_callback.append(wid)
             # Widgets with neither `callback` nor `callbacks` (e.g. form fields)
@@ -1392,6 +1456,7 @@ class SessionState:
             never delivered twice.
         """
         self._reset_triggers()
+        self._changed_widget_ids_this_run.clear()
         if remove_stale_widgets:
             self._remove_stale_widgets(widget_ids_this_run)
 
@@ -1709,6 +1774,19 @@ class SessionState:
                 # itself changes the resolved value; flag the frontend to re-sync.
                 disabled_value_discarded = True
 
+        # A widget registered for the first time with an incoming frontend value
+        # had no metadata during _call_callbacks, so treat that initial incoming
+        # widget state as a change here.
+        has_incoming_first_run_value = (
+            not url_binding_resolved
+            and widget_id in self._new_widget_state
+            and widget_id not in self._old_state
+        )
+        incoming_value_changed = not metadata.disabled and (
+            widget_id in self._changed_widget_ids_this_run
+            or has_incoming_first_run_value
+        )
+
         if (
             widget_id not in self
             and (user_key is None or user_key not in self)
@@ -1838,6 +1916,7 @@ class SessionState:
             widget_value_changed,
             incoming_serialized_value=incoming_serialized_value,
             incoming_serialized_values=incoming_serialized_values,
+            incoming_value_changed=incoming_value_changed,
         )
 
     def _handle_query_param_binding(

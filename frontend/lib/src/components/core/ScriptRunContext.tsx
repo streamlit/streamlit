@@ -64,7 +64,7 @@ export interface ScriptRunContextProps {
    * Lets widgets detect that a run finished. Bumped on every scriptFinished
    * message (a monotonic counter, so consecutive finishes stay distinct).
    *
-   * Consumed by: ChatInput, TextInput
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope), TextInput
    */
   scriptRunFinishedSequence: number
 
@@ -73,7 +73,7 @@ export interface ScriptRunContextProps {
    * full-script run. A single rerun can batch multiple fragments (e.g. several
    * run_every auto-reruns coming due at once), so this may contain more than one.
    *
-   * Consumed by: ChatInput
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
    */
   scriptRunFinishedFragmentIds: Array<string>
 

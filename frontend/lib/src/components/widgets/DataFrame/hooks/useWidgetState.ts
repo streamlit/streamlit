@@ -42,6 +42,8 @@ import EditingState, { getColumnName } from "./EditingState"
 // This prevents rapid updates to the widget state.
 export const DEBOUNCE_TIME_MS = 150
 
+const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
+
 /**
  * Selection JSON persisted on the widget. The arrays are optional because a
  * payload can omit them. {@link DataframeState} requires every array.
@@ -188,6 +190,10 @@ interface UseWidgetStateParams {
   fragmentId?: string
   originalNumRows: number
   originalColumns: BaseColumn[]
+  /** Whether editing is currently disabled (explicitly or during an in-flight commit). */
+  disabled?: boolean
+  /** Invoked when a changed edit batch is submitted to WidgetStateManager. */
+  onEditBatchSubmitted?: () => void
 }
 
 interface UseWidgetStateReturn {
@@ -256,6 +262,8 @@ function useWidgetState({
   fragmentId,
   originalNumRows,
   originalColumns,
+  disabled = false,
+  onEditBatchSubmitted,
 }: UseWidgetStateParams): UseWidgetStateReturn {
   const { READ_ONLY } = DataframeProto.EditingMode
 
@@ -270,6 +278,16 @@ function useWidgetState({
   // match the current source data).
   const [editStateHydrationCount, setEditStateHydrationCount] = useState(0)
 
+  // Track the last element reference whose one-shot clear was applied so
+  // re-renders with the same element do not wipe subsequent edits.
+  // Because the backend sets has_one_shot_effect=True, each clear arrives as
+  // a fresh element reference—even when reverting to an identical source_df.
+  const [lastClearedElement, setLastClearedElement] =
+    useState<DataframeProto | null>(() =>
+      element.clearEditingState ? element : null
+    )
+  const processedClearEffectRef = useRef<DataframeProto | null>(null)
+
   // Reset editing state when originalNumRows changes.
   // Using useExecuteWhenChanged instead of useEffect to follow React best practices
   // for adjusting state when props change (avoids extra render cycle).
@@ -278,6 +296,14 @@ function useWidgetState({
     editingStateRef.current = new EditingState(originalNumRows)
     setNumRows(editingStateRef.current.getNumRows())
   }, [originalNumRows])
+
+  // Apply one-shot backend edit clearing synchronously during render so
+  // stale pending edits do not flash or get reconciled onto committed data.
+  if (element.clearEditingState && lastClearedElement !== element) {
+    setLastClearedElement(element)
+    editingStateRef.current = new EditingState(originalNumRows)
+    setNumRows(editingStateRef.current.getNumRows())
+  }
 
   /**
    * Resets the editing state to a fresh state
@@ -308,9 +334,14 @@ function useWidgetState({
    */
   useEffect(
     () => {
-      if (element.editingMode === READ_ONLY || !widgetMgr) {
-        // We don't need to load the initial widget state
-        // for read-only dataframes.
+      if (
+        element.editingMode === READ_ONLY ||
+        !widgetMgr ||
+        element.clearEditingState
+      ) {
+        // We don't need to load the initial widget state for read-only
+        // dataframes, or when the backend just cleared editing state on this
+        // render (e.g. a remount caused by commit_edits inserting elements).
         return
       }
 
@@ -341,7 +372,7 @@ function useWidgetState({
    * `syncEditState` debounces this, except when `on_change="ignore"`.
    */
   const innerSyncEditState = useCallback(() => {
-    if (!widgetMgr) {
+    if (!widgetMgr || disabled) {
       return
     }
 
@@ -352,7 +383,7 @@ function useWidgetState({
     })
 
     // Create an empty widget state when the manager has no value yet.
-    currentWidgetState ??= new EditingState(0).toJson([])
+    currentWidgetState ??= EMPTY_EDITING_STATE_JSON
 
     // Only update if there is actually a difference between editing and widget state
     if (currentEditingState !== currentWidgetState) {
@@ -365,6 +396,7 @@ function useWidgetState({
         // commit timing).
         ...(element.ignoreRerun ? { triggerRerun: false } : {}),
       })
+      onEditBatchSubmitted?.()
     }
   }, [
     originalColumns,
@@ -373,6 +405,8 @@ function useWidgetState({
     element.ignoreRerun,
     widgetMgr,
     fragmentId,
+    disabled,
+    onEditBatchSubmitted,
   ])
 
   const {
@@ -380,6 +414,28 @@ function useWidgetState({
     flush: flushEditState,
     cancel: cancelSyncEditState,
   } = useDebouncedCallback(innerSyncEditState, DEBOUNCE_TIME_MS)
+
+  // Synchronize WidgetStateManager when the backend signals a one-shot edit
+  // clear, and cancel any pending debounced edit sync.
+  useEffect(() => {
+    if (
+      !element.clearEditingState ||
+      processedClearEffectRef.current === element
+    ) {
+      return
+    }
+
+    processedClearEffectRef.current = element
+    cancelSyncEditState()
+
+    if (widgetMgr) {
+      widgetMgr.setStringValue(element.id, EMPTY_EDITING_STATE_JSON, {
+        formId: element.formId,
+        fragmentId,
+        fromUser: false,
+      })
+    }
+  }, [element, widgetMgr, fragmentId, cancelSyncEditState])
 
   const innerSyncEditStateRef = useRef(innerSyncEditState)
   // Assigned during render (not in an effect) so a microtask queued by
@@ -396,6 +452,9 @@ function useWidgetState({
    *   multi-row paste and also runs after render-time reconciliation.
    */
   const syncEditState = useCallback(() => {
+    if (disabled) {
+      return
+    }
     if (element.ignoreRerun) {
       cancelSyncEditState()
       if (ignoreSyncScheduledRef.current) {
@@ -411,7 +470,12 @@ function useWidgetState({
       return
     }
     debouncedSyncEditState()
-  }, [element.ignoreRerun, cancelSyncEditState, debouncedSyncEditState])
+  }, [
+    disabled,
+    element.ignoreRerun,
+    cancelSyncEditState,
+    debouncedSyncEditState,
+  ])
 
   /**
    * Creates a function to sync selection state with the widget manager.

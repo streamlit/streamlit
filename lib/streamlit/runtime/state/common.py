@@ -261,12 +261,17 @@ class RegisterWidgetResult(Generic[T_co]):
         labels (not re-derived from the deserialized ``value``), callers can
         detect that a stored selection's formatted label changed between runs
         even when the deserialized value is unchanged.
+    incoming_value_changed : bool
+        True if the widget received a new incoming value for this run (from
+        frontend widget state or a pre-run session state assignment) that
+        differs from its previous value. Always False for disabled widgets.
     """
 
     value: T_co
     value_changed: bool
     incoming_serialized_value: str | None = None
     incoming_serialized_values: list[str] | None = None
+    incoming_value_changed: bool = False
 
     @classmethod
     def failure(

@@ -14,9 +14,11 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import (
@@ -55,7 +57,7 @@ from streamlit.elements.lib.column_config_utils import (
     register_button_column_widgets,
     update_column_config,
 )
-from streamlit.elements.lib.form_utils import current_form_id
+from streamlit.elements.lib.form_utils import current_form_id, is_in_form
 from streamlit.elements.lib.layout_utils import (
     Height,
     LayoutConfig,
@@ -71,7 +73,15 @@ from streamlit.elements.lib.utils import (
     normalize_alt,
     to_key,
 )
-from streamlit.errors import StreamlitAPIException, StreamlitDataframeConversionError
+from streamlit.error_util import handle_user_script_exception
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitDataframeConversionError,
+    StreamlitIncompatibleParametersError,
+    StreamlitInvalidLayoutContextError,
+    StreamlitInvalidParameterTypeError,
+    StreamlitMissingRequiredParameterError,
+)
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
@@ -87,7 +97,7 @@ from streamlit.type_util import is_list_like, is_type
 from streamlit.util import ReadOnlyAttributeDictionary, calc_hash, create_fast_hasher
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable
 
     import numpy as np
     import pandas as pd
@@ -97,6 +107,11 @@ if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
 
 _LOGGER: Final = _logger.get_logger(__name__)
+
+_ARROW_INTEGER_TYPES: Final[frozenset[str]] = frozenset(
+    {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"}
+)
+_ARROW_FLOAT_TYPES: Final[frozenset[str]] = frozenset({"halffloat", "float", "double"})
 
 T = TypeVar("T")
 
@@ -217,9 +232,14 @@ def _compute_data_editor_signature(
     disabled: bool | Iterable[str | int],
     include_row_count: bool,
     disabled_columns: Iterable[str | int] = (),
+    *,
+    include_index_values: bool = True,
 ) -> str:
-    """Compute a stable signature over the data's structure (schema), used as a
-    keyed fixed-rows editor's identity so value-only changes don't reset edits.
+    """Compute a stable signature over the data's schema for keyed editor identity.
+
+    Value-only changes keep the same signature. Set ``include_row_count=False``
+    or ``include_index_values=False`` when row counts or index labels may change
+    without resetting widget identity.
     """
     import pandas as pd
 
@@ -242,8 +262,9 @@ def _compute_data_editor_signature(
         tuple((name is None, name) for name in data_df.index.names),
     )
 
-    if not isinstance(data_df.index, pd.RangeIndex) or (
-        data_df.index.start != 0
+    if include_index_values and (
+        not isinstance(data_df.index, pd.RangeIndex)
+        or data_df.index.start != 0
         or data_df.index.stop != len(data_df.index)
         or data_df.index.step != 1
     ):
@@ -847,6 +868,228 @@ def _check_type_compatibilities(
                 )
 
 
+def _empty_data_editor_state() -> DataEditorState:
+    """Return an empty read-only ``DataEditorState``."""
+    return DataEditorState({"edited_rows": {}, "added_rows": [], "deleted_rows": []})
+
+
+def _ensure_data_editor_state(value: Any) -> DataEditorState:
+    """Normalize a stored widget value into a read-only ``DataEditorState``."""
+    if isinstance(value, DataEditorState):
+        return value
+    if isinstance(value, Mapping):
+        edited_rows = value.get("edited_rows", {})
+        return DataEditorState(
+            {
+                "edited_rows": {int(k): v for k, v in edited_rows.items()},
+                "added_rows": list(value.get("added_rows", [])),
+                "deleted_rows": list(value.get("deleted_rows", [])),
+            }
+        )
+    return _empty_data_editor_state()
+
+
+def _has_pending_edits(edits: DataEditorState) -> bool:
+    """Return True if ``edits`` contains at least one cell edit, addition, or deletion."""
+    return bool(edits["edited_rows"] or edits["added_rows"] or edits["deleted_rows"])
+
+
+def _validate_commit_edits_args(
+    *,
+    commit_edits: Any,
+    key: str | None,
+    on_change: WidgetCallback | OnChangeMode | None,
+    on_change_callback: WidgetCallback | None,
+    args: WidgetArgs | None,
+    kwargs: WidgetKwargs | None,
+    dg: DeltaGenerator,
+    data: Any,
+) -> None:
+    """Validate call-time constraints for ``st.data_editor(..., commit_edits=...)``."""
+    if not callable(commit_edits):
+        raise StreamlitInvalidParameterTypeError(
+            "commit_edits",
+            type(commit_edits).__name__,
+            ["callable", "None"],
+        )
+
+    if inspect.iscoroutinefunction(commit_edits) or inspect.iscoroutinefunction(
+        type(commit_edits).__call__
+    ):
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` does not support async callbacks. "
+            "Pass a synchronous callable.",
+            error_id="data-editor-commit-edits-async-callback",
+        )
+
+    if key is None:
+        raise StreamlitMissingRequiredParameterError(
+            "key",
+            detail=(
+                "st.data_editor: `commit_edits` requires a stable widget identity. "
+                "Pass a `key=` argument so edit state can be preserved across reruns."
+            ),
+        )
+
+    if on_change_callback is not None:
+        raise StreamlitIncompatibleParametersError(
+            "commit_edits",
+            "on_change",
+            explanation="Use `commit_edits` alone for transactional write-back.",
+        )
+
+    if on_change == "ignore":
+        raise StreamlitIncompatibleParametersError(
+            "commit_edits",
+            'on_change="ignore"',
+            explanation="Use `commit_edits` alone for transactional write-back.",
+        )
+
+    if args is not None:
+        raise StreamlitIncompatibleParametersError(
+            "commit_edits",
+            "args",
+            explanation="`commit_edits` receives `(source_df, edited_df, edits)` directly.",
+        )
+
+    if kwargs is not None:
+        raise StreamlitIncompatibleParametersError(
+            "commit_edits",
+            "kwargs",
+            explanation="`commit_edits` receives `(source_df, edited_df, edits)` directly.",
+        )
+
+    if is_in_form(dg):
+        raise StreamlitInvalidLayoutContextError(
+            "st.data_editor: `commit_edits` is not supported inside forms."
+        )
+
+    if dataframe_util.is_pandas_styler(data):
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` does not support `pandas.Styler` input.",
+            error_id="data-editor-commit-edits-unsupported-styler",
+        )
+
+
+def _validate_committed_dataframe(
+    result: Any,
+    *,
+    source_df: pd.DataFrame,
+    source_arrow_schema: pa.Schema,
+    source_dataframe_schema: DataframeSchema,
+) -> tuple[pd.DataFrame, bytes]:
+    """Validate that ``result`` returned by ``commit_edits`` is editing-compatible
+    with the editor's baseline schema, and return it paired with its Arrow IPC bytes.
+    """
+    import pandas as pd
+    import pyarrow as pa
+
+    if not isinstance(result, pd.DataFrame):
+        if inspect.iscoroutine(result):
+            result.close()
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must return a `pandas.DataFrame`, "
+            f"got `{type(result).__name__}`.",
+            error_id="data-editor-commit-edits-invalid-return-type",
+        )
+
+    if not _is_supported_index(result.index):
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` returned a DataFrame with an "
+            f"unsupported index type `{type(result.index).__name__}`.",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    if isinstance(result.columns, pd.MultiIndex) or tuple(result.columns) != tuple(
+        source_df.columns
+    ):
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must preserve the column names and "
+            f"order. Expected `{list(source_df.columns)}`, got "
+            f"`{list(result.columns)}`.",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    if type(result.index) is not type(source_df.index):
+        hint = (
+            " If you deleted rows from a RangeIndex DataFrame, call "
+            "`reset_index(drop=True)` before returning it."
+            if isinstance(source_df.index, pd.RangeIndex)
+            else ""
+        )
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must preserve the index type. "
+            f"Expected `{type(source_df.index).__name__}`, got "
+            f"`{type(result.index).__name__}`.{hint}",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    source_index_names = tuple((name is None, name) for name in source_df.index.names)
+    result_index_names = tuple((name is None, name) for name in result.index.names)
+    if (
+        result.index.nlevels != source_df.index.nlevels
+        or result_index_names != source_index_names
+    ):
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must preserve the index structure "
+            f"and names. Expected `{list(source_df.index.names)}`, got "
+            f"`{list(result.index.names)}`.",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    arrow_conversion_errors = dataframe_util.get_arrow_conversion_errors()
+    try:
+        committed_arrow_table = pa.Table.from_pandas(result)
+    except arrow_conversion_errors as ex:
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` returned a DataFrame that cannot be "
+            f"converted to an Arrow table: {ex}",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        ) from ex
+
+    source_fields = [(f.name, str(f.type), f.nullable) for f in source_arrow_schema]
+    committed_fields = [
+        (f.name, str(f.type), f.nullable) for f in committed_arrow_table.schema
+    ]
+    if committed_fields != source_fields:
+        widened_int_to_float = len(source_fields) == len(committed_fields) and any(
+            src_name == dst_name
+            and src_type in _ARROW_INTEGER_TYPES
+            and dst_type in _ARROW_FLOAT_TYPES
+            for (src_name, src_type, _), (dst_name, dst_type, _) in zip(
+                source_fields, committed_fields, strict=True
+            )
+        )
+        hint = (
+            " If an integer column widened to float after adding rows or clearing "
+            "cells, use pandas nullable integer dtype (for example "
+            "`dtype='Int64'`) or fill missing values and cast back before returning."
+            if widened_int_to_float
+            else ""
+        )
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must preserve the Arrow schema "
+            "(field names, types, and nullability). "
+            f"Expected `{source_fields}`, got `{committed_fields}`.{hint}",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    committed_dataframe_schema = determine_dataframe_schema(
+        result, committed_arrow_table.schema
+    )
+    if committed_dataframe_schema != source_dataframe_schema:
+        raise StreamlitAPIException(
+            "st.data_editor: `commit_edits` must preserve the column data kinds "
+            "used by the editor.",
+            error_id="data-editor-commit-edits-incompatible-schema",
+        )
+
+    committed_arrow_bytes = dataframe_util.convert_arrow_table_to_arrow_bytes(
+        committed_arrow_table
+    )
+    return result, committed_arrow_bytes
+
+
 class DataEditorMixin:
     # Inner types are echoed. Runtime may convert row/column tuples to lists
     # (e.g. [(1, 2)] becomes list[list[int]]); that mismatch is pre-existing.
@@ -870,6 +1113,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> list[T]:
         pass
 
@@ -893,6 +1140,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> dict[str, T]:
         pass
 
@@ -916,6 +1167,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> set[T]:
         pass
 
@@ -939,6 +1194,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> EditableData:
         pass
 
@@ -962,6 +1221,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> pd.DataFrame:
         pass
 
@@ -985,6 +1248,10 @@ class DataEditorMixin:
         row_height: int | None = None,
         placeholder: str | None = None,
         alt: str | None = None,
+        commit_edits: Callable[
+            [pd.DataFrame, pd.DataFrame, DataEditorState], pd.DataFrame
+        ]
+        | None = None,
     ) -> DataTypes:
         """Display a data editor widget.
 
@@ -1215,6 +1482,55 @@ class DataEditorMixin:
             list") rather than pasting cell contents. This is a short name
             for findability, not a full text alternative for the table.
 
+        commit_edits : callable or None
+            An optional synchronous callback invoked on edit-driven reruns to
+            persist, transform, or reject a batch of pending edits in one step.
+            If this is ``None`` (default), edits are applied in memory and
+            remain in widget state until the data resets.
+
+            The callback must have the signature
+            ``(source_df, edited_df, edits) -> pd.DataFrame``:
+
+            - ``source_df``: A normalized ``pandas.DataFrame`` copy of ``data``
+              before pending edits are applied. Use ``source_df.iloc[pos]`` to
+              map positional row edits or deletions back to original row keys.
+            - ``edited_df``: A ``pandas.DataFrame`` copy with all pending edits
+              already applied.
+            - ``edits``: The read-only ``DataEditorState`` describing pending
+              ``edited_rows``, ``added_rows``, and ``deleted_rows`` (supporting
+              both attribute and item access).
+
+            The callback must return a ``pandas.DataFrame`` with an
+            editing-compatible schema (same column names and order, index
+            structure, Arrow field types/nullability, and column data kinds).
+            Cell values, row count, and index values may change. If you delete
+            rows from a ``RangeIndex`` DataFrame, call
+            ``reset_index(drop=True)`` before returning it so the index remains
+            a ``RangeIndex``.
+
+            - On a valid return, Streamlit displays the returned DataFrame for
+              the current render, clears pending edits in both Session State
+              and the browser, and converts the result back to the original
+              input format. To reject edits without writing, surface feedback
+              (for example with ``st.toast``) and return ``source_df``.
+            - The returned DataFrame is the baseline for the current render
+              only; your callback remains responsible for persisting changes to
+              ``st.session_state``, a database, or an invalidated cache.
+            - If the callback raises an exception or returns an incompatible
+              result, Streamlit preserves pending edits, displays the normal
+              exception UI, and returns the last committed baseline from
+              ``st.data_editor``. Streamlit does not retry the callback on
+              unrelated reruns; the user must make another edit to trigger it
+              again.
+            - While an edit batch is being committed, the editor is temporarily
+              disabled until the matching full-script or fragment rerun
+              finishes.
+
+            .. note::
+                ``commit_edits`` requires ``key`` and cannot be combined with
+                ``on_change`` (callable or ``"ignore"``), ``args``, ``kwargs``,
+                ``st.form``, ``pandas.Styler`` input, or async callbacks.
+
         Returns
         -------
         pandas.DataFrame, pandas.Series, pyarrow.Table, numpy.ndarray, list, set, tuple, or dict.
@@ -1310,6 +1626,39 @@ class DataEditorMixin:
            https://doc-data-editor-config.streamlit.app/
            height: 350px
 
+        **Example 4: Transactional write-back with ``commit_edits``**
+
+        >>> import pandas as pd
+        >>> import streamlit as st
+        >>> from streamlit.typing import DataEditorState
+        >>>
+        >>> if "orders" not in st.session_state:
+        >>>     st.session_state.orders = pd.DataFrame(
+        >>>         {
+        >>>             "item": ["Notebook", "Pen"],
+        >>>             "amount": pd.Series([12, 3], dtype="Int64"),
+        >>>         }
+        >>>     )
+        >>>
+        >>> def save_orders(
+        >>>     source_df: pd.DataFrame,
+        >>>     edited_df: pd.DataFrame,
+        >>>     edits: DataEditorState,
+        >>> ) -> pd.DataFrame:
+        >>>     if (edited_df["amount"] < 0).any():
+        >>>         st.toast("Amounts must be positive.", icon=":material/error:")
+        >>>         return source_df
+        >>>     committed = edited_df.reset_index(drop=True)
+        >>>     st.session_state.orders = committed
+        >>>     return committed
+        >>>
+        >>> st.data_editor(
+        >>>     st.session_state.orders,
+        >>>     key="orders_editor",
+        >>>     num_rows="dynamic",
+        >>>     commit_edits=save_orders,
+        >>> )
+
         """
         # Lazy-loaded import
         import pandas as pd
@@ -1320,6 +1669,18 @@ class DataEditorMixin:
             on_change,
             supported_modes=("rerun", "ignore"),
         )
+
+        if commit_edits is not None:
+            _validate_commit_edits_args(
+                commit_edits=commit_edits,
+                key=key,
+                on_change=on_change,
+                on_change_callback=on_change_callback,
+                args=args,
+                kwargs=kwargs,
+                dg=self.dg,
+                data=data,
+            )
 
         validate_width(width, allow_content=True)
         validate_height(
@@ -1484,10 +1845,13 @@ class DataEditorMixin:
         # format that will hash consistently, so we do it late here to have it
         # as close as possible to how it used to be.
         ctx = get_script_run_ctx()
-        # For keyed editors with a fixed number of rows, we base the widget
-        # identity on the data schema (via a stable signature) instead of the
-        # full data. This keeps edits alive across pure value changes.
-        use_signature_identity = key is not None and num_rows == "fixed"
+        # For keyed editors with a fixed number of rows or commit_edits, base
+        # widget identity on the data schema (via a stable signature) instead of
+        # the full data. With commit_edits, row counts and index values may
+        # change across commits, so exclude them from the signature as well.
+        use_signature_identity = key is not None and (
+            num_rows == "fixed" or commit_edits is not None
+        )
         signature_kwargs: dict[str, str] = {}
         key_as_main_identity: bool | set[str] = False
         if use_signature_identity:
@@ -1508,7 +1872,8 @@ class DataEditorMixin:
                 dataframe_schema=dataframe_schema,
                 disabled=disabled,
                 disabled_columns=disabled_columns,
-                include_row_count=True,
+                include_row_count=commit_edits is None,
+                include_index_values=commit_edits is None,
             )
 
         normalized_alt = normalize_alt(alt)
@@ -1601,6 +1966,8 @@ class DataEditorMixin:
         if isinstance(on_change, str) and on_change == "ignore":
             proto.ignore_rerun = True
 
+        proto.disable_on_edit = commit_edits is not None
+
         widget_state = register_widget(
             proto.id,
             on_change_handler=on_change_callback,
@@ -1615,20 +1982,22 @@ class DataEditorMixin:
             disabled=disabled is True,
         )
 
-        data_df = _apply_dataframe_edits(data_df, widget_state.value, dataframe_schema)
-        self.dg._enqueue(
-            "dataframe",
-            proto,
-            layout_config=layout_config,
+        edits = _ensure_data_editor_state(widget_state.value)
+        baseline_df = data_df
+        result_df = baseline_df
+
+        def _build_agent_props(target_dg: DeltaGenerator) -> str | None:
+            if not agent_spec.is_recording():
+                return None
             # st.dataframe and st.data_editor share this proto. The schema and
             # row preview are derived facts about the payload, not command
             # parameters.
-            agent_props=agent_spec.element(
+            return agent_spec.element(
                 "data_editor",
                 key=proto.id or None,
                 data_builder=lambda: agent_data.arrow(
                     proto.arrow_data.data,
-                    coordinates=self.dg._get_write_delta_path_str(),
+                    coordinates=target_dg._get_write_delta_path_str(),
                 ),
                 # A browser user can edit the table. This API only reports it.
                 # Kept even when the app locks the editor: unlike a chart
@@ -1649,10 +2018,68 @@ class DataEditorMixin:
                 placeholder=placeholder,
                 alt=normalized_alt,
             )
-            if agent_spec.is_recording()
-            else None,
-        )
-        return dataframe_util.convert_pandas_df_to_data_format(data_df, data_format)
+
+        if (
+            commit_edits is not None
+            and disabled is not True
+            and widget_state.incoming_value_changed
+            and _has_pending_edits(edits)
+        ):
+            # Enqueue the baseline editor before running commit_edits to claim
+            # its delta slot first. If the callback stops, raises, or renders
+            # feedback (e.g. st.warning), the editor stays mounted in place and
+            # client/server edit state stays in sync.
+            editor_dg = self.dg._enqueue(
+                "dataframe",
+                proto,
+                layout_config=layout_config,
+                agent_props=_build_agent_props(self.dg),
+            )
+            edited_df = _apply_dataframe_edits(
+                baseline_df.copy(), edits, dataframe_schema
+            )
+            try:
+                committed = commit_edits(baseline_df.copy(), edited_df, edits)
+                validated_df, committed_arrow_bytes = _validate_committed_dataframe(
+                    committed,
+                    source_df=baseline_df,
+                    source_arrow_schema=arrow_table.schema,
+                    source_dataframe_schema=dataframe_schema,
+                )
+            except Exception as ex:
+                # Preserve pending edits and surface the error via Streamlit's
+                # normal exception UI so the user can edit again.
+                handle_user_script_exception(
+                    ex, ctx.on_script_error if ctx is not None else None
+                )
+            else:
+                proto.arrow_data.data = committed_arrow_bytes
+                proto.clear_editing_state = True
+                result_df = validated_df
+                if ctx is not None:
+                    ctx.session_state.reset_widget_value(
+                        proto.id, _empty_data_editor_state()
+                    )
+                # Replace the baseline delta in place with the committed data
+                # and one-shot clear signal.
+                editor_dg._enqueue(
+                    "dataframe",
+                    proto,
+                    layout_config=layout_config,
+                    has_one_shot_effect=True,
+                    agent_props=_build_agent_props(editor_dg),
+                )
+        else:
+            if commit_edits is None:
+                result_df = _apply_dataframe_edits(baseline_df, edits, dataframe_schema)
+            self.dg._enqueue(
+                "dataframe",
+                proto,
+                layout_config=layout_config,
+                agent_props=_build_agent_props(self.dg),
+            )
+
+        return dataframe_util.convert_pandas_df_to_data_format(result_df, data_format)
 
     @property
     def dg(self) -> DeltaGenerator:

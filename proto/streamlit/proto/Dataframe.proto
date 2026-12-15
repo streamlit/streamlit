@@ -71,6 +71,17 @@ message Dataframe {
   // batches values until submit.
   bool ignore_rerun = 16;
 
+  // One-shot flag set when the backend cleared pending edits (e.g. after a
+  // successful commit_edits callback). Paired with has_one_shot_effect=true so
+  // the frontend resets local EditingState and WidgetStateManager even when
+  // arrow_data is unchanged (such as reverting edits by returning source_df).
+  bool clear_editing_state = 17;
+
+  // When true (commit_edits is configured), the frontend disables editing as
+  // soon as an edit batch is submitted and keeps it disabled until the
+  // matching full-script or fragment rerun finishes.
+  bool disable_on_edit = 18;
+
   // Available editing modes:
   enum EditingMode {
     READ_ONLY = 0; // Read-only table.

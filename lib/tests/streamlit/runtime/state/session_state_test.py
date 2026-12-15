@@ -6408,3 +6408,99 @@ class DisabledWidgetAppTest(unittest.TestCase):
         at.button[0].click().run()
 
         assert at.session_state["clicked"] is True
+
+
+def test_incoming_value_changed_and_reset_widget_value() -> None:
+    """Verify incoming_value_changed tracking and reset_widget_value semantics."""
+    state = SessionState()
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-my_key",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+    )
+
+    # First registration with no incoming value: incoming_value_changed is False.
+    res1 = state.register_widget(metadata, "my_key")
+    assert res1.value == "default"
+    assert res1.incoming_value_changed is False
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Second run with fresh frontend value: incoming_value_changed is True.
+    ws = WidgetStatesProto()
+    w = ws.widgets.add()
+    w.id = metadata.id
+    w.string_value = "edited"
+    state.on_script_will_rerun(ws)
+    res2 = state.register_widget(metadata, "my_key")
+    assert res2.value == "edited"
+    assert res2.incoming_value_changed is True
+
+    # Resetting widget value updates both current and previous state and clears
+    # the changed marker for this run.
+    state.reset_widget_value(metadata.id, "default")
+    assert state["my_key"] == "default"
+    assert metadata.id not in state._changed_widget_ids_this_run
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Re-sending the exact same "edited" value on the next run counts as changed
+    # because reset_widget_value updated _old_state to "default".
+    state.on_script_will_rerun(ws)
+    res3 = state.register_widget(metadata, "my_key")
+    assert res3.value == "edited"
+    assert res3.incoming_value_changed is True
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Unchanged rerun with the same value: incoming_value_changed is False.
+    state.on_script_will_rerun(ws)
+    res4 = state.register_widget(metadata, "my_key")
+    assert res4.value == "edited"
+    assert res4.incoming_value_changed is False
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Pre-run session_state assignment to a keyed widget marks it changed.
+    state["my_key"] = "from_session_state"
+    state.on_script_will_rerun(None)
+    res5 = state.register_widget(metadata, "my_key")
+    assert res5.value == "from_session_state"
+    assert res5.incoming_value_changed is True
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Disabled widget never reports incoming_value_changed=True.
+    disabled_meta = WidgetMetadata(
+        id=metadata.id,
+        deserializer=metadata.deserializer,
+        serializer=metadata.serializer,
+        value_type="string_value",
+        disabled=True,
+    )
+    ws_forged = WidgetStatesProto()
+    w2 = ws_forged.widgets.add()
+    w2.id = metadata.id
+    w2.string_value = "forged"
+    state.on_script_will_rerun(ws_forged)
+    res6 = state.register_widget(disabled_meta, "my_key")
+    assert res6.incoming_value_changed is False
+    assert res6.value == "from_session_state"
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # An in-run session_state write (with active ScriptRunContext) must not
+    # leak into the next unrelated rerun as incoming_value_changed=True.
+    mock_ctx = MagicMock()
+    mock_ctx.shared.widget_ids_this_run = set()
+    mock_ctx.shared.form_ids_this_run = set()
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        state["my_key"] = "in_run_write"
+    state.on_script_will_rerun(None)
+    res7 = state.register_widget(metadata, "my_key")
+    assert res7.value == "in_run_write"
+    assert res7.incoming_value_changed is False
+
+    # reset_widget_value also clears any pending _new_session_state entry so
+    # subsequent reads in the same run observe the reset value.
+    state._new_session_state["my_key"] = "stale"
+    state.reset_widget_value(metadata.id, "clean")
+    assert state["my_key"] == "clean"

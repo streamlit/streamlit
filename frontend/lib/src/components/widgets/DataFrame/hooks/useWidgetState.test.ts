@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { CompactSelection } from "@glideapps/glide-data-grid"
+import { CompactSelection, GridCellKind } from "@glideapps/glide-data-grid"
 import { act, renderHook } from "@testing-library/react"
 import { Field, Utf8 } from "apache-arrow"
 
@@ -1769,5 +1769,230 @@ describe("useWidgetState hook", () => {
         expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
       }
     )
+  })
+
+  describe("clearEditingState and onEditBatchSubmitted", () => {
+    const EMPTY_STATE_JSON = JSON.stringify({
+      edited_rows: {},
+      added_rows: [],
+      deleted_rows: [],
+    })
+
+    const createTextCell = (
+      text: string
+    ): {
+      kind: GridCellKind.Text
+      data: string
+      displayData: string
+      allowOverlay: boolean
+    } => ({
+      kind: GridCellKind.Text,
+      data: text,
+      displayData: text,
+      allowOverlay: true,
+    })
+
+    it("resets editingState and writes empty JSON to widgetMgr when clearEditingState is true with unchanged originalNumRows", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            fragmentId: "frag-1",
+            originalNumRows: 3,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("edited")
+        )
+      })
+      expect(result.current.editingState.current.getCell(0, 0)).toBeDefined()
+
+      // Fresh element reference with clearEditingState=true clears synchronously during render
+      // and writes empty state to widgetMgr with fromUser: false.
+      const clearElement1 = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+      })
+      rerender({ element: clearElement1 })
+
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(result.current.numRows).toBe(3)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "commit-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: "frag-1", fromUser: false }
+      )
+
+      // Re-rendering with the SAME element reference does NOT wipe subsequent edits.
+      mockWidgetMgr.setStringValue.mockClear()
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          1,
+          createTextCell("next")
+        )
+      })
+      rerender({ element: clearElement1 })
+      expect(result.current.editingState.current.getCell(0, 1)).toBeDefined()
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+
+      // Back-to-back revert with a NEW element reference clears again.
+      const clearElement2 = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+      })
+      rerender({ element: clearElement2 })
+      expect(result.current.editingState.current.getCell(0, 1)).toBeUndefined()
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+    })
+
+    it("cancels a pending debounced syncEditState when clearEditingState arrives", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "cancel-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows: 2,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("pending")
+        )
+        result.current.syncEditState()
+      })
+
+      // Before debounce fires, clearEditingState arrives.
+      rerender({
+        element: DataframeProto.create({
+          id: "cancel-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+
+      // Only the clear write (fromUser: false) should have happened, never a user submit.
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "cancel-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
+      )
+    })
+
+    it("skips initial hydration from widgetMgr when mounted with clearEditingState=true", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "stale" } },
+          added_rows: [],
+          deleted_rows: [],
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element: DataframeProto.create({
+            id: "remount-clear-id",
+            formId: "",
+            editingMode: DataframeProto.EditingMode.FIXED,
+            clearEditingState: true,
+          }),
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+        })
+      )
+
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(result.current.editStateHydrationCount).toBe(0)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "remount-clear-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
+      )
+    })
+
+    it("invokes onEditBatchSubmitted only when a changed edit batch is actually submitted", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const onEditBatchSubmitted = vi.fn()
+      const columns = [createMockColumn("col1", 0)]
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element: DataframeProto.create({
+            id: "submit-cb-id",
+            formId: "",
+            editingMode: DataframeProto.EditingMode.FIXED,
+            disableOnEdit: true,
+          }),
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+          onEditBatchSubmitted,
+        })
+      )
+
+      // No-op sync when editingState matches empty widgetMgr state -> does NOT call callback.
+      act(() => {
+        result.current.syncEditState()
+        vi.advanceTimersByTime(200)
+      })
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+      expect(onEditBatchSubmitted).not.toHaveBeenCalled()
+
+      // Actual edit -> submits and invokes onEditBatchSubmitted once.
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("changed")
+        )
+        result.current.syncEditState()
+        vi.advanceTimersByTime(200)
+      })
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
+    })
   })
 })
