@@ -720,11 +720,13 @@ export function BesideToolbar({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                // Clip-hide only while shown and unfocused. Hiding a focused
-                // bar drops keyboard focus when the element was below the fold
-                // at mount (`referenceHidden` stays true until autoUpdate runs).
+                // Clip-hide only while shown and focus is outside the bar.
+                // Hiding a focused bar drops keyboard focus when the element
+                // was below the fold at mount (`referenceHidden` stays true
+                // until autoUpdate runs). Focus on the element itself (such as
+                // a selected dataframe cell) must not keep a clipped bar open.
                 visibility:
-                  isShown && referenceHidden && !isFocusWithin
+                  isShown && referenceHidden && !isKeyboardInToolbar
                     ? "hidden"
                     : "visible",
               }}

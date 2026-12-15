@@ -111,6 +111,19 @@ with st.card(
     for i in range(8):
         st.write(f"Chart row {i}")
 
+with st.card(
+    "Fixed height dataframe",
+    height=220,
+    key="fixed_height_df",
+    caption="Selected cell keeps focus in the table",
+):
+    st.dataframe(
+        pd.DataFrame(np.arange(60).reshape(20, 3), columns=["a", "b", "c"]),
+        height=120,
+    )
+    for i in range(8):
+        st.write(f"Table row {i}")
+
 with st.card("Empty body", key="empty_body", height="content"):
     pass
 

@@ -95,6 +95,18 @@ const toolbarRect = {
   toJSON: () => ({}),
 }
 
+/** Provides a clipping boundary that does not contain its descendants' layout. */
+function BoundaryHost({ children }: { children: ReactNode }): ReactElement {
+  const [boundary, setBoundary] = useState<HTMLElement | null>(null)
+  return (
+    <div data-testid="far-boundary" ref={setBoundary}>
+      <ToolbarBesideBoundaryContext.Provider value={boundary}>
+        {children}
+      </ToolbarBesideBoundaryContext.Provider>
+    </div>
+  )
+}
+
 /** Flush Floating UI's async `computePosition().then(flushSync)` writes. */
 async function flushFloatingUi(): Promise<void> {
   await act(async () => {
@@ -563,20 +575,6 @@ describe("Toolbar beside an element", () => {
   ])(
     "applies the clipping boundary only outside overlays ($name)",
     async ({ wrapper: Wrapper, isHidden }) => {
-      const BoundaryHost = ({
-        children,
-      }: {
-        children: ReactNode
-      }): ReactElement => {
-        const [boundary, setBoundary] = useState<HTMLElement | null>(null)
-        return (
-          <div data-testid="far-boundary" ref={setBoundary}>
-            <ToolbarBesideBoundaryContext.Provider value={boundary}>
-              {children}
-            </ToolbarBesideBoundaryContext.Provider>
-          </div>
-        )
-      }
       render(
         <BoundaryHost>
           <Wrapper>
@@ -594,6 +592,50 @@ describe("Toolbar beside an element", () => {
       const toolbar = await screen.findByTestId("stElementToolbar")
       await flushFloatingUi()
       // A bar whose element is outside the boundary hides; overlays ignore it.
+      expect(toolbar).toHaveStyle({
+        visibility: isHidden ? "hidden" : "visible",
+      })
+    }
+  )
+
+  it.each([
+    { name: "the element", focusTarget: "host", isHidden: true },
+    { name: "the bar", focusTarget: "bar", isHidden: false },
+  ])(
+    "clip-hides a bar only when focus is not in the bar ($name focused)",
+    async ({ focusTarget, isHidden }) => {
+      const matches = Element.prototype.matches
+      vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+        this: Element,
+        selectors: string
+      ) {
+        if (selectors === ":focus-visible") {
+          return document.activeElement === this
+        }
+        return matches.call(this, selectors)
+      })
+      render(
+        <BoundaryHost>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <button type="button">host control</button>
+              <Toolbar {...getToolbarProps({ locked: false })} />
+            </div>
+          </ToolbarBesideContext.Provider>
+        </BoundaryHost>
+      )
+      await flushFloatingUi()
+
+      const toolbar = screen.getByTestId("stElementToolbar")
+      act(() => {
+        const target =
+          focusTarget === "host"
+            ? screen.getByRole("button", { name: "host control" })
+            : screen.getByRole("button", { name: /^Fullscreen$/ })
+        target.focus()
+      })
+      await flushFloatingUi()
+
       expect(toolbar).toHaveStyle({
         visibility: isHidden ? "hidden" : "visible",
       })

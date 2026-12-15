@@ -23,7 +23,10 @@ from e2e_playwright.shared.app_utils import (
     get_element_by_key,
     get_segment_button,
 )
-from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.dataframe_utils import (
+    click_on_cell,
+    expect_canvas_to_be_visible,
+)
 from e2e_playwright.shared.toolbar_utils import (
     FLOATING_OVERLAY_PORTAL_ID,
     get_element_toolbar,
@@ -439,6 +442,27 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
     toolbar = get_element_toolbar(app, card)
     expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
     expect(toolbar).to_have_css("position", "fixed")
+
+
+def test_fixed_height_card_hides_toolbar_of_focused_dataframe_scrolled_out(
+    app: Page,
+):
+    """A dataframe with a selected cell keeps focus, but its bar still hides once
+    the card body scrolls the table out of view.
+    """
+    card = _card(app, "fixed_height_df")
+    dataframe = card.get_by_test_id("stDataFrame")
+    expect_canvas_to_be_visible(dataframe)
+    click_on_cell(dataframe, 1, 1)
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("visibility", "visible")
+
+    card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(dataframe).not_to_be_in_viewport()
+    expect(toolbar).to_have_css("visibility", "hidden")
 
 
 def test_fixed_height_card_toolbar_in_fullscreen(app: Page):
