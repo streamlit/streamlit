@@ -219,14 +219,15 @@ interface State {
   navigationPosition: Navigation.Position
   appPages: AppPage.$Properties[]
   navSections: string[]
-  // The hash of the current page executing
+  /** Hash of the page the server last confirmed (via NewSession, Navigation, or PageNotFound). */
   currentPageScriptHash: string
   /**
-   * Destination of a page switch awaiting its confirming full-app
-   * `NewSession`, or `null` when no switch is pending. Drives the displayed
-   * nav highlight and filtered elements, and implicit reruns target it.
-   * `currentPageScriptHash` keeps the confirmed page for explicit
-   * page-change query-param filtering and telemetry.
+   * Destination page hash awaiting its confirming full-app `NewSession`, or
+   * `null` when no switch is pending. While set, it drives the active nav
+   * highlight, hides outgoing page elements, and serves as the target for
+   * reruns without an explicit page (shared widgets, main-menu Rerun).
+   * `currentPageScriptHash` retains the confirmed page for page-change
+   * query-param filtering and telemetry.
    */
   pendingPageScriptHash: string | null
   // In MPAv2, the main page is executed before and after the current
@@ -1120,9 +1121,9 @@ export class App extends PureComponent<Props, State> {
       this.backendOperationClient.cleanup()
     }
 
-    // Disconnecting drops any in-flight optimistic page switch. Also revert an
-    // optimistic RERUN_REQUESTED so the restored previous page isn't left dimmed
-    // and reconnect doesn't issue a stale rerun for the old page.
+    // Drop any pending page switch on disconnect, and revert an optimistic
+    // RERUN_REQUESTED so the restored page does not stay dimmed and reconnect
+    // does not trigger a stale rerun for the old page.
     const updateConnectionState = (
       prevState: State
     ): Pick<
@@ -1704,10 +1705,12 @@ export class App extends PureComponent<Props, State> {
         // If we're here, the fragmentIdsThisRun variable is always the
         // empty array.
         fragmentIdsThisRun,
-        // Clear an optimistic page switch when the confirming full-app
-        // NewSession matches the pending target (or has an empty hash from
-        // AppSession.handle_backmsg_exception), so an in-flight NewSession
-        // from an earlier page does not flash the highlight back.
+        // Only the destination's NewSession (or the empty-hash NewSession sent
+        // by AppSession.handle_backmsg_exception) ends a pending switch. A
+        // NewSession for an earlier page may still be in flight and must not
+        // restore the old page. This assumes default runner.fastReruns=true,
+        // where the server replaces the running script rather than coalescing
+        // an outgoing st.rerun() with the queued page change.
         pendingPageScriptHash:
           prevState.pendingPageScriptHash === newPageScriptHash ||
           newPageScriptHash === ""
@@ -2574,6 +2577,8 @@ export class App extends PureComponent<Props, State> {
         pendingPageScriptHash !== null)
     ) {
       if (pageScriptHash !== currentPageScriptHash) {
+        // Seed the cache with nextPageElements (already filtered for
+        // activeWidgetIds) so the first optimistic render avoids filtering twice.
         this.pendingPageElementsCache = {
           elements,
           mainScriptHash,
@@ -2662,13 +2667,13 @@ export class App extends PureComponent<Props, State> {
         })
       }
     } else if (implicitPageScriptHash) {
-      // No page was specified, e.g. a widget interaction or the main menu's
-      // "Rerun" action. Target the pending page while a switch is in flight so
-      // the rerun doesn't cancel it.
+      // When the caller omits pageScriptHash (e.g. a widget interaction or the
+      // main menu's "Rerun" action), target the pending page so the rerun does
+      // not cancel an in-flight switch.
       pageScriptHash = implicitPageScriptHash
-      // Use the pending destination's filtered queryParams directly (including
-      // "") so document.location.search from the outgoing page does not leak
-      // via getQueryString() before PageInfo updates the URL.
+      // getQueryString() treats "" as unset and falls back to the URL, which
+      // still holds the outgoing page's params until PageInfo arrives. Send the
+      // destination's filtered params as-is instead.
       if (
         pendingPageScriptHash !== null &&
         queryStringOverride === undefined

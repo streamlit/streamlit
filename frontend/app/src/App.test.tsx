@@ -3234,11 +3234,48 @@ describe("App", () => {
       })
     })
 
-    it("applies late old-page deltas without crashing and keeps them hidden until the new page's NewSession", async () => {
+    it.each([
+      {
+        label: "hides a page-local logo",
+        activeScriptHash: "page1_hash",
+        assertLogo: () => {
+          expect(screen.queryByTestId("stSidebarLogo")).not.toBeInTheDocument()
+        },
+      },
+      {
+        label: "keeps a main-script logo visible",
+        activeScriptHash: "main_hash",
+        assertLogo: () => {
+          expect(screen.getByTestId("stSidebarLogo")).toBeVisible()
+        },
+      },
+    ])(
+      "optimistically $label before NewSession arrives",
+      async ({ activeScriptHash, assertLogo }) => {
+        const { page2Link, user } = setupMultipageApp()
+
+        sendForwardMessage(
+          "logo",
+          {
+            image: "https://example.com/logo.png",
+          },
+          { activeScriptHash }
+        )
+        expect(screen.getByTestId("stSidebarLogo")).toBeVisible()
+
+        await user.click(page2Link)
+
+        assertLogo()
+        expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+        expect(screen.getByText("Common main-script content")).toBeVisible()
+      }
+    )
+
+    it("accepts late deltas without rendering outgoing page content", async () => {
       const { page2Link, user } = setupMultipageApp()
 
-      // Add a Page 1 fragment container at [0, 2] so mutating state.elements on
-      // click would drop it before late deltas arrive.
+      // Add a Page 1 fragment container at [0, 2] to verify late nested deltas
+      // still find their parent block while the switch is pending.
       sendForwardMessage(
         "delta",
         {
@@ -3618,7 +3655,7 @@ describe("App", () => {
       expect(page2Link).not.toHaveAttribute("aria-current")
     })
 
-    it("keeps scriptRunState RUNNING and preserves pending UI through an old run's completion", async () => {
+    it("keeps RUNNING on click and preserves the pending page through the old run's completion", async () => {
       const { page1Link, page2Link, user } = setupMultipageApp({
         scriptIsRunning: true,
       })
