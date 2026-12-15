@@ -36,8 +36,9 @@
  * - A bar without actions renders only the in-tree anchor.
  * - Placement: the bar never covers its own element. It flips to the opposite
  *   side before overlapping it and shifts only along its alignment axis. While
- *   the element is in view, every action stays in the viewport (and below the
- *   app header on the main page), even if that briefly overlaps neighboring
+ *   the element is in view, every action stays in the clipping boundary (the
+ *   viewport by default, or a card scroll body when provided) and below the
+ *   app header on the main page, even if that briefly overlaps neighboring
  *   content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
@@ -95,6 +96,14 @@ export type BesideToolbarTooltipSide = "left" | "right" | null
 export const BesideToolbarTooltipContext =
   createContext<BesideToolbarTooltipSide>(null)
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
+
+/**
+ * Clipping boundary for beside-bar overflow middleware. `null` keeps Floating
+ * UI's default (`clippingAncestors`). Fixed-height cards set the scroll body
+ * so the bar shifts and hides against that scrollport.
+ */
+export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
+ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
 
 /**
  * Delay before hiding a beside toolbar after the pointer leaves the element
@@ -207,6 +216,7 @@ export function BesideToolbar({
   const theme = useEmotionTheme()
   const isInDialog = useContext(IsDialogContext)
   const isInSidebar = useContext(IsSidebarContext)
+  const clippingBoundary = useContext(ToolbarBesideBoundaryContext)
   const generatedToolbarId = useId()
   const toolbarId = toolbarIdProp ?? generatedToolbarId
   const anchorRef = useRef<HTMLSpanElement>(null)
@@ -251,12 +261,18 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
+  // The expanded frame covers the viewport, far outside the card's scroll
+  // body, so fullscreen bars ignore the custom boundary.
+  const activeBoundary = isInExpandedFullscreen ? null : clippingBoundary
   // Main-page bars stay below the fixed app header, so their visible area (for
   // `shift` and `hide`) starts under it. Sidebar, dialog, popover, and
   // fullscreen bars stack above it. The inset assumes a visible header: in a
   // bare embed the header band is transparent, which costs at most a slightly
-  // lower bar.
-  const shouldClearAppHeader = !isAboveAppChrome && !isInSidebar
+  // lower bar. With a custom boundary the padding is also applied to that
+  // boundary's own edges, so the header inset is skipped there and only the gap
+  // applies.
+  const shouldClearAppHeader =
+    !activeBoundary && !isAboveAppChrome && !isInSidebar
   const visibleAreaPadding = useMemo(
     () => ({
       top: shouldClearAppHeader ? headerPx + gapPx : gapPx,
@@ -265,6 +281,13 @@ export function BesideToolbar({
       left: gapPx,
     }),
     [gapPx, headerPx, shouldClearAppHeader]
+  )
+  const overflowOptions = useMemo(
+    () =>
+      activeBoundary
+        ? { padding: visibleAreaPadding, boundary: activeBoundary }
+        : { padding: visibleAreaPadding },
+    [activeBoundary, visibleAreaPadding]
   )
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
@@ -295,13 +318,14 @@ export function BesideToolbar({
           fallbackPlacements: isInExpandedFullscreen
             ? ["top-start", "bottom-end"]
             : ["left-start"],
+          ...overflowOptions,
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
         // the reference when space is tight. limitShift keeps the bar within
         // one bar length of its element instead of pinning it beside other
         // content once the element is mostly scrolled out of view.
-        shift({ padding: visibleAreaPadding, limiter: limitShift() }),
-        hide({ strategy: "referenceHidden", padding: visibleAreaPadding }),
+        shift({ ...overflowOptions, limiter: limitShift() }),
+        hide({ strategy: "referenceHidden", ...overflowOptions }),
       ],
     })
   // Open tooltips on the bar's outer side, away from the element, for vertical

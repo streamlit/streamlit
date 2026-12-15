@@ -351,11 +351,30 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     )
     assert focused_in_beside_portal is False
 
-    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
-    # the same top padding as `st.container(height=...)`.
+    # Fixed-height cards also use beside bars; the scroll body has no overlay
+    # top padding (header/body spacing comes from the card gap alone).
     fixed = _card(app, "fixed_height")
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
-    assert padding_top > 0
+    assert padding_top == 0
+
+    fixed_chart_card = _card(app, "fixed_height_chart")
+    fixed_chart = fixed_chart_card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(fixed_chart)).to_be_visible()
+    expect(fixed_chart_card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    fixed_chart.hover()
+    fixed_toolbar = get_element_toolbar(app, fixed_chart_card)
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("position", "fixed")
+    fixed_chart_box = _box(fixed_chart)
+    fixed_toolbar_box = _box(fixed_toolbar)
+    fixed_header_box = _box(fixed_chart_card.get_by_test_id("stCardHeader"))
+    # Allow a few px of shift from Floating UI padding against the scroll body.
+    assert abs(fixed_toolbar_box["y"] - fixed_chart_box["y"]) < 8
+    assert fixed_toolbar_box["x"] >= fixed_chart_box["x"] + fixed_chart_box["width"] - 2
+    assert (
+        fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
+    )
+    assert_snapshot(fixed_chart_card, name="st_card-toolbar_beside_fixed_height")
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
@@ -399,6 +418,31 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
     toolbar = get_element_toolbar(app, card)
     expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
     expect(toolbar).to_have_css("position", "fixed")
+
+
+def test_fixed_height_card_toolbar_in_fullscreen(app: Page):
+    """In fullscreen, a fixed-height card's bar sits at the frame's top-end, not
+    inside the card's scroll body.
+    """
+    card = _card(app, "fixed_height_chart")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+    chart.hover()
+    get_element_toolbar(app, card).get_by_role("button", name="Fullscreen").click()
+
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    frame_toolbar = get_element_toolbar(app, frame)
+    close = frame_toolbar.get_by_role("button", name="Close fullscreen")
+    expect(close).to_be_visible()
+    frame_box = _box(frame)
+    toolbar_box = _box(frame_toolbar)
+    assert toolbar_box["y"] < frame_box["y"] + 80
+    assert toolbar_box["x"] + toolbar_box["width"] > (
+        frame_box["x"] + frame_box["width"] - 80
+    )
+    close.click()
+    expect(frame).not_to_have_css("position", "fixed")
 
 
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):

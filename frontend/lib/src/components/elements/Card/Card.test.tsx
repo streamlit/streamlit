@@ -25,6 +25,7 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
+import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
@@ -342,17 +343,46 @@ describe("Card", () => {
       expect(screen.getByTestId("probe")).toHaveTextContent("true")
     })
 
-    it("keeps the floating toolbar for a fixed-height card", () => {
+    it("keeps ToolbarBesideContext for a fixed-height card", () => {
       render(
         <Card
           {...getProps({}, { hasFixedHeight: true, body: <BesideProbe /> })}
         />
       )
 
-      expect(screen.getByTestId("probe")).toHaveTextContent("false")
-      expect(screen.getByTestId("stCardScrollBody")).toHaveStyle({
-        paddingTop: expect.stringMatching(/calc/),
-      })
+      expect(screen.getByTestId("probe")).toHaveTextContent("true")
+      // Beside bars need no overlay gutter; the card gap separates header and body.
+      expect(screen.getByTestId("stCardScrollBody").style.paddingTop).toBe("")
+    })
+
+    it("passes the scroll body as the beside-toolbar boundary", () => {
+      const BoundaryProbe = (): React.ReactElement => {
+        const boundary = useContext(ToolbarBesideBoundaryContext)
+        return (
+          <div data-testid="probe">
+            {boundary instanceof HTMLElement
+              ? boundary.getAttribute("data-testid")
+              : "none"}
+          </div>
+        )
+      }
+
+      const { rerender } = render(
+        <Card
+          {...getProps({}, { hasFixedHeight: true, body: <BoundaryProbe /> })}
+        />
+      )
+      // Ref callback commits after paint; a no-op rerender reads the boundary.
+      rerender(
+        <Card
+          {...getProps({}, { hasFixedHeight: true, body: <BoundaryProbe /> })}
+        />
+      )
+
+      expect(screen.getByTestId("probe")).toHaveTextContent("stCardScrollBody")
+
+      render(<Card {...getProps({}, { body: <BoundaryProbe /> })} />)
+      expect(screen.getAllByTestId("probe").at(-1)).toHaveTextContent("none")
     })
   })
 

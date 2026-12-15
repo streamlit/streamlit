@@ -101,6 +101,14 @@ with st.card("Fixed height", height=180, key="fixed_height", caption="Body scrol
     for i in range(12):
         st.write(f"Row {i}")
 
+with st.card(
+    "Fixed height chart",
+    height=220,
+    key="fixed_height_chart",
+    caption="Beside toolbar in scroll body",
+):
+    st.line_chart(df, x="month", y="revenue", height="stretch")
+
 with st.card("Empty body", key="empty_body", height="content"):
     pass
 
