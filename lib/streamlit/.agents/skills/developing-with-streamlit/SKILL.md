@@ -59,7 +59,7 @@ Apply these defaults unless the user's app or request clearly needs a different 
 - Prefer `st.navigation` and `st.Page` with an `app_pages/` folder over the legacy `pages/` directory, `st.page_link`, or other multipage-app v1 patterns.
 - Do not put expensive work unguarded inside `st.tabs`, `st.expander`, or `st.popover`. By default, the app script still enters hidden, collapsed, or closed bodies on every rerun. Set `on_change="rerun"` so `.open` reports each container's current state, then run that body only when `.open` is `True`. Alternatively, use `st.segmented_control` or `st.toggle` with an `if`.
 - Always cache compute-intensive or expensive data-loading code. Use `st.cache_data` for serializable data and `st.cache_resource` for shared resources like API clients, raw connectors, and models; do not wrap `st.connection`, which is already cached. Cache the expensive source data, then apply cheap interactive filters outside the cached function.
-- Use `ttl` for freshness and `max_entries` when the workload gives a practical entry-count bound. For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determine a per-cache budget. It limits serialized bytes for one decorated function, not total process memory. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. Combine limits when they address different risks. For `st.cache_resource`, use `max_entries`.
+- Usually set one cache limit: `ttl` for freshness, `max_entries` when the workload gives a practical entry-count bound, or `max_size` (`st.cache_data` only). By default, do not add `max_entries` to a cached function that already sets `ttl`; combine limits only when they address different risks, such as high-cardinality arguments growing within a long `ttl`. For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determines a per-cache budget. It limits serialized bytes for one decorated function, not total process memory. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown.
 - Order scripts so fast UI (titles, layout, widgets) renders before slow computation. Streamlit streams elements top to bottom and temporarily greys out (marks stale) not-yet-redrawn elements from the previous run while a slow step is in progress, clearing each as the new run recreates it. Wrap slow work and the element it feeds in `with st.skeleton(height=...)` at the element's height: the slot keeps its size, and cached reruns update the element in place. Slow work still blocks everything below it, so put it last, or, with several slow sections, call each section's `@st.fragment(parallel=True)` inside its skeleton so they load concurrently (see "Layout-first loading" in `references/dashboards.md`).
 - Use `st.fragment` for independent sections that should rerun separately from the rest of the app, such as auto-refreshing charts or controls that do not need to rerun the full page.
 - Never loop the app script with `while True` or with `time.sleep()` followed by `st.rerun()`. For live-updating dashboards, use `@st.fragment(run_every=...)` so only that section reruns on a timer.
@@ -74,7 +74,7 @@ Apply these defaults unless the user's app or request clearly needs a different 
 - Initialize `st.session_state` in one clear place, avoid module-level mutable state for per-user data, and set widget `key` values when widgets repeat, parameters change dynamically, or code needs programmatic access.
 - Element keys must be unique across a run, which in a multipage app spans the entrypoint and the current page. In loops, derive keys from a stable item ID (for example, `key=f"done_{item.id}"`); duplicates raise `StreamlitDuplicateElementKey`.
 - Keep page files as direct scripts; do not wrap page bodies in functions. Move shared business logic into modules.
-- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one.
+- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one; when the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`.
 - Before reporting a change as done, check it in the running app with the agent API and watch the server's console output for warnings (see [Step 4](#step-4-verify-the-change-in-the-running-app)).
 
 ## Proactively Look Up API Details
@@ -179,7 +179,7 @@ Use this routing table to select reference(s). **Always read the reference file*
 | **Building or packaging a custom component, triggering events back to Python from JS/HTML, custom HTML/JS with event handling (CCv2), OR any UI element that doesn't exist as a native Streamlit widget** (e.g., drag-and-drop, custom interactive visualization, canvas drawing) | read `references/custom-components-v2.md` — **Prefer a native command when one covers the need. Never use `st.components.v1` for new components; always use `st.components.v2.component()`.** (`st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`.) |
 | **Using or replacing a third-party community component** — prefer the native command when it covers the need (`streamlit-autorefresh`, `streamlit-aggrid`, `streamlit-folium`, `streamlit-option-menu`, cookie managers, `streamlit-searchbox`, `streamlit-echarts`, `streamlit-keyup`); keep `streamlit-bokeh` for an existing Bokeh figure; otherwise `streamlit-extras`, `streamlit-pivot-table`, and other packages Streamlit does not replace | read `references/third-party-components.md` |
 | **Structuring app code** — when to split into modules vs keep in one file, helper functions, and clean project organization patterns | read `references/code-organization.md` |
-| **Environment and dependency setup** — Python environment management, installing packages, installing and running a type checker (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
+| **Environment and dependency setup** — Python environment management, installing packages, scaffolding a production-ready project (`assets/templates/project-starter/`), configuring linting/formatting (`ruff`) and type checking (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
 | **Streamlit CLI and configuration** — `streamlit run`, `streamlit config`, looking up docstrings (`streamlit docs <command>`), `.streamlit/config.toml` (script-level and project-level), port settings, and server options | read `references/cli.md` |
 | **Advanced server configuration** — `st.App`, ASGI entry points, custom HTTP routes, middleware, lifespan hooks, programmatic secrets, exception handlers, and FastAPI/Starlette mounting | read `references/server-asgi.md` |
 | **Requiring users to sign in** — `st.login`/`st.logout`/`st.user` with OIDC, gating on `st.user.is_logged_in`, and `[auth]` secrets configuration (not a hand-rolled password gate) | read `references/authentication.md` |
@@ -219,6 +219,13 @@ For **modernizing an existing app** (only when the user explicitly asks), if the
 Keep features, widget keys, query parameters, page URLs, and data logic intact, and verify every page with the agent API ([Step 4](#step-4-verify-the-change-in-the-running-app)).
 
 **IMPORTANT - Use templates:**
+
+When scaffolding a **new production-ready Streamlit project** (`uv`, `ruff`, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), start from `assets/templates/project-starter/`:
+- Skip it for quick prototypes or when adding an app to an existing repository; follow that repository's tooling instead
+- Rename `AGENTS.template.md` to `AGENTS.md` at the new repository root when copying the template
+- Works for both multipage (`st.navigation` + `app_pages/`) and single-page apps — for a single-page app, drop `app_pages/`, put page code directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`
+- Combine with any domain UI template from `assets/templates/apps/` and theme from `assets/templates/themes/configs/` as needed
+- See `assets/templates/README.md` for how the template folders fit together
 
 When creating a **new dashboard or data app**, prefer starting from a template in `assets/templates/apps/`:
 - If a template closely matches the request, copy it and adapt:
@@ -260,7 +267,7 @@ For **performance optimization**, read:
 1. Apply the patterns and recommendations from the loaded reference(s), including what authors must add from `references/accessibility.md` when that file was loaded
 2. Make edits to the source file(s) identified in Step 1
 3. Preserve existing functionality while adding improvements
-4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
+4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. When the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
 
 ### Step 4: Verify the Change in the Running App
 

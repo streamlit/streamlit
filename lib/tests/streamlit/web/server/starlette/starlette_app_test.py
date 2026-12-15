@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import math
 import os
@@ -25,7 +26,7 @@ from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from starlette.applications import Starlette
@@ -35,7 +36,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from streamlit import file_util
+from streamlit import config, file_util
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
 from streamlit.proto.BackMsg_pb2 import BackMsg
 from streamlit.proto.openmetrics_data_model_pb2 import COUNTER, HISTOGRAM
@@ -71,7 +72,7 @@ from streamlit.web.server.starlette.starlette_static_routes import (
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Iterator
+    from collections.abc import AsyncGenerator, Callable, Iterator
 
     from starlette.requests import Request
 
@@ -1417,6 +1418,43 @@ def test_static_files_skipped_in_dev_mode(tmp_path: Path) -> None:
     # Static mount should be absent; Starlette returns 404 for root request.
     response = client.get("/")
     assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("static_serving_enabled", "expected_status"),
+    [(True, HTTPStatus.OK), (False, HTTPStatus.NOT_FOUND)],
+    ids=["enabled", "disabled"],
+)
+def test_app_static_files_served_only_when_enabled(
+    tmp_path: Path, static_serving_enabled: bool, expected_status: HTTPStatus
+) -> None:
+    """Files next to the main script under static/ are served only when
+    server.enableStaticServing is on.
+    """
+    component_dir = tmp_path / "component"
+    component_dir.mkdir()
+    (component_dir / "index.html").write_text("component")
+    app_static_dir = tmp_path / "static"
+    app_static_dir.mkdir()
+    (app_static_dir / "data.txt").write_text("app static content")
+
+    runtime = _DummyRuntime(component_dir)
+    runtime._main_script_path = str(tmp_path / "main.py")  # type: ignore[attr-defined]
+
+    with patch_config_options(
+        {
+            "server.enableStaticServing": static_serving_enabled,
+            # Dev mode skips the frontend asset mount, which would otherwise
+            # answer unknown paths with index.html.
+            "global.developmentMode": True,
+        }
+    ):
+        client = TestClient(create_starlette_app(runtime))
+        response = client.get("/app/static/data.txt")
+
+    assert response.status_code == expected_status
+    if static_serving_enabled:
+        assert response.text == "app static content"
 
 
 @patch_config_options(
@@ -3247,6 +3285,73 @@ class TestAppAutoStart:
         assert auto_start_call_count == 1
         assert app._auto_started is True
         assert config._server_mode == "asgi-mounted"
+
+
+@pytest.mark.anyio
+async def test_combined_lifespan_requires_created_runtime(simple_script: Path) -> None:
+    """The lifespan refuses to run before the runtime has been created."""
+    app = App(simple_script)
+
+    with pytest.raises(RuntimeError, match="Runtime not initialized"):
+        async with app._combined_lifespan(Starlette()):
+            pass
+
+
+@pytest.mark.anyio
+async def test_auto_start_runtime_without_runtime_is_noop(
+    simple_script: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Auto-start does nothing when no runtime has been created."""
+    mock_prepare = Mock()
+    monkeypatch.setattr(
+        "streamlit.web.bootstrap.prepare_streamlit_environment", mock_prepare
+    )
+    app = App(simple_script)
+
+    await app._auto_start_runtime()
+
+    assert app._auto_started is False
+    mock_prepare.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stop_side_effect",
+    [None, RuntimeError("Event loop is closed")],
+    ids=["stops_cleanly", "event_loop_closed"],
+)
+async def test_auto_start_registers_exit_cleanup_that_stops_runtime(
+    simple_script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_side_effect: Exception | None,
+) -> None:
+    """Auto-start registers an exit hook that stops the runtime, and a closed
+    event loop during interpreter shutdown does not raise from that hook.
+    """
+    registered: list[Callable[[], None]] = []
+    monkeypatch.setattr(atexit, "register", registered.append)
+    monkeypatch.setattr("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
+    monkeypatch.setattr(
+        "streamlit.web.server.starlette.starlette_app._set_anyio_thread_limiter",
+        Mock(),
+    )
+    monkeypatch.setattr(config, "_server_mode", "asgi-mounted")
+
+    runtime = MagicMock()
+    runtime.start = AsyncMock()
+    runtime.stop = Mock(side_effect=stop_side_effect)
+    app = App(simple_script)
+    app._runtime = runtime
+
+    await app._auto_start_runtime()
+
+    runtime.start.assert_awaited_once()
+    runtime.stop.assert_not_called()
+    assert len(registered) == 1
+
+    registered[0]()
+
+    runtime.stop.assert_called_once_with()
 
 
 # --- Tests for App secrets parameter ---

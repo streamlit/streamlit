@@ -22,7 +22,7 @@ import pickle
 import re
 import threading
 import unittest
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
 import numpy as np
@@ -46,7 +46,7 @@ from streamlit.runtime.caching.cache_data_api import (
     clear_session_cache,
     get_data_cache_stats_provider,
 )
-from streamlit.runtime.caching.cache_errors import CacheError
+from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
 from streamlit.runtime.caching.cached_message_replay import (
     CachedResult,
     ElementMsgData,
@@ -82,6 +82,9 @@ from tests.streamlit.runtime.caching.common_cache_test import (
     as_cached_result as _as_cached_result,
 )
 from tests.testutil import create_mock_script_run_ctx, patch_config_options
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def as_cached_result(value: Any) -> CachedResult:
@@ -1487,3 +1490,135 @@ class CacheDataBackgroundRefreshTest(unittest.TestCase):
         ):
             assert self._write_background(cache) is False
             mock_set.assert_not_called()
+
+
+_COMMON_CACHE_PARAMS: dict[str, Any] = {
+    "persist": None,
+    "max_entries": None,
+    "ttl": None,
+    "display_name": "test_cache",
+}
+
+
+@pytest.fixture
+def memory_runtime() -> Iterator[None]:
+    """Provide a script run context and an in-memory cache storage manager, and
+    clear all data caches afterwards."""
+    add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
+    original_runtime = Runtime._instance
+    mock_runtime = MagicMock(spec=Runtime)
+    mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+    Runtime._instance = mock_runtime
+    try:
+        yield
+        st.cache_data.clear()
+    finally:
+        Runtime._instance = original_runtime
+
+
+@pytest.mark.usefixtures("memory_runtime")
+def test_clear_session_raises_storage_close_error_after_closing_all() -> None:
+    """A failed storage close during session clear is re-raised only after every
+    other session cache was cleared and closed."""
+    with patch(
+        "streamlit.runtime.caching.cache_data_api.get_session_id_or_throw",
+        return_value="session",
+    ):
+        first = _data_caches.get_cache(
+            key="first", scope="session", **_COMMON_CACHE_PARAMS
+        )
+        second = _data_caches.get_cache(
+            key="second", scope="session", **_COMMON_CACHE_PARAMS
+        )
+    first.write_result("vk", 1, [])
+    second.write_result("vk", 2, [])
+
+    with (
+        patch.object(first.storage, "close", side_effect=RuntimeError("close failed")),
+        patch.object(
+            second.storage, "close", wraps=second.storage.close
+        ) as second_close,
+        pytest.raises(RuntimeError, match="close failed"),
+    ):
+        clear_session_cache("session")
+
+    second_close.assert_called_once()
+    with pytest.raises(CacheKeyNotFoundError):
+        second.read_result("vk")
+
+
+@pytest.mark.usefixtures("memory_runtime")
+def test_clear_all_individual_fallback_raises_first_clear_error() -> None:
+    """When the storage manager can't clear everything at once, each cache is
+    cleared individually; a failing cache doesn't stop the others from being
+    cleared and closed, and its error is re-raised afterwards."""
+    first = _data_caches.get_cache(key="first", **_COMMON_CACHE_PARAMS)
+    second = _data_caches.get_cache(key="second", **_COMMON_CACHE_PARAMS)
+    first.write_result("vk", 1, [])
+    second.write_result("vk", 2, [])
+
+    with (
+        patch.object(
+            Runtime.instance().cache_storage_manager,
+            "clear_all",
+            side_effect=NotImplementedError,
+        ),
+        patch.object(first, "clear", side_effect=RuntimeError("clear failed")),
+        patch.object(first.storage, "close", wraps=first.storage.close) as first_close,
+        patch.object(
+            second.storage, "close", wraps=second.storage.close
+        ) as second_close,
+        pytest.raises(RuntimeError, match="clear failed"),
+    ):
+        _data_caches.clear_all()
+
+    with pytest.raises(CacheKeyNotFoundError):
+        second.read_result("vk")
+    first_close.assert_called_once()
+    second_close.assert_called_once()
+
+
+def test_data_cache_get_stats_is_empty_without_stats_provider_storage() -> None:
+    """A storage that doesn't report stats contributes no cache stats."""
+    cache: DataCache[Any] = DataCache(
+        key="no_stats",
+        storage=DummyCacheStorage(),
+        persist=None,
+        max_entries=None,
+        ttl_seconds=None,
+        display_name="no_stats",
+    )
+    cache.write_result("vk", 1, [])
+
+    assert cache.get_stats() == {}
+
+
+@pytest.mark.usefixtures("memory_runtime")
+@pytest.mark.parametrize(
+    "clear_key",
+    [pytest.param(None, id="whole_cache"), pytest.param("vk", id="same_key")],
+)
+def test_write_result_if_current_discards_result_cleared_during_pickle(
+    clear_key: str | None,
+) -> None:
+    """A clear that lands while the result is being serialized prevents the stale
+    result from being written."""
+    cache = _data_caches.get_cache(key="cleared_during_pickle", **_COMMON_CACHE_PARAMS)
+    token = cache.capture_invalidation_token("vk")
+    original_pickle = cache._pickle_result
+
+    def pickle_then_clear(*args: Any, **kwargs: Any) -> bytes:
+        pickled = original_pickle(*args, **kwargs)
+        cache.clear(key=clear_key)
+        return pickled
+
+    with (
+        patch.object(cache, "_pickle_result", side_effect=pickle_then_clear),
+        patch.object(cache.storage, "set") as mock_set,
+    ):
+        assert (
+            cache.write_result_if_current("vk", 1, [], invalidation_token=token)
+            is False
+        )
+
+    mock_set.assert_not_called()

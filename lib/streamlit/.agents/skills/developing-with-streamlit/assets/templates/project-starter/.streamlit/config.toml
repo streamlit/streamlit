@@ -1,0 +1,8 @@
+# Streamlit configuration
+# Config reference: https://docs.streamlit.io/develop/api-reference/configuration/config.toml
+# Theming guide: https://docs.streamlit.io/develop/concepts/configuration/theming
+# Run `uv run streamlit config show` to inspect all available options.
+
+# [theme]
+# primaryColor = "#5B5BD6"
+# baseRadius = "0.5rem"

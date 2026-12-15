@@ -32,8 +32,10 @@ import {
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
@@ -45,9 +47,9 @@ import type { EmotionTheme } from "~lib/theme/types"
 
 import {
   StyledCard,
-  StyledCardActions,
   StyledCardCaption,
   StyledCardHeader,
+  StyledCardHeaderExtras,
   StyledCardHelp,
   StyledCardIcon,
   StyledCardLabel,
@@ -71,10 +73,8 @@ export interface CardProps {
   hasFixedWidth: boolean
   /** Whether this card is retained from a stale script run. */
   isStale: boolean
-  /** Rendered `header_extras` slot, or null when it is empty. */
+  /** Rendered right-aligned `header_extras` slot, or null when it is empty. */
   headerExtras: ReactNode
-  /** Rendered `actions` slot, or null when it is empty. */
-  actions: ReactNode
   /** Rendered body, which holds the card's own content. */
   body: ReactNode
 }
@@ -117,7 +117,6 @@ const Card = ({
   hasFixedWidth,
   isStale,
   headerExtras,
-  actions,
   body,
 }: CardProps): ReactElement => {
   const { label, icon, caption, help, border, background } = element
@@ -140,18 +139,29 @@ const Card = ({
     [background, theme]
   )
 
+  // Body toolbars sit beside their element so they can't cover the header. A
+  // fixed-height card keeps the floating toolbar and reserves room for it with
+  // top padding on the scroll body instead.
+  const isToolbarBeside = !hasFixedHeight
+
   const bodyContent = (
-    <FlexContextProvider
-      direction={Direction.VERTICAL}
-      hasFixedHeight={hasFixedHeight}
-      hasStretchHeight={hasStretchHeight}
-      parentWidth={parentWidth}
-      hasContentWidth={hasContentWidth}
-      hasFixedWidth={hasFixedWidth}
-      parentContext={parentContext}
-    >
-      {body}
-    </FlexContextProvider>
+    // Clear any inherited compact default (for example a card nested in
+    // another card's header_extras) so body widgets keep their normal size.
+    <DefaultButtonSizeContext.Provider value={undefined}>
+      <ToolbarBesideContext.Provider value={isToolbarBeside}>
+        <FlexContextProvider
+          direction={Direction.VERTICAL}
+          hasFixedHeight={hasFixedHeight}
+          hasStretchHeight={hasStretchHeight}
+          parentWidth={parentWidth}
+          hasContentWidth={hasContentWidth}
+          hasFixedWidth={hasFixedWidth}
+          parentContext={parentContext}
+        >
+          {body}
+        </FlexContextProvider>
+      </ToolbarBesideContext.Provider>
+    </DefaultButtonSizeContext.Provider>
   )
 
   const headerContent = (
@@ -195,7 +205,6 @@ const Card = ({
               </StyledCardHelp>
             )}
           </StyledCardLabelRow>
-          {headerExtras}
           {hasCaption && (
             <StyledCardCaption
               id={captionId}
@@ -212,10 +221,12 @@ const Card = ({
             </StyledCardCaption>
           )}
         </StyledCardTitleCluster>
-        {notNullOrUndefined(actions) && (
-          <StyledCardActions data-testid="stCardActions">
-            {actions}
-          </StyledCardActions>
+        {notNullOrUndefined(headerExtras) && (
+          <StyledCardHeaderExtras data-testid="stCardHeaderExtras">
+            <DefaultButtonSizeContext.Provider value="xsmall">
+              {headerExtras}
+            </DefaultButtonSizeContext.Provider>
+          </StyledCardHeaderExtras>
         )}
       </FlexContextProvider>
     </StyledCardHeader>

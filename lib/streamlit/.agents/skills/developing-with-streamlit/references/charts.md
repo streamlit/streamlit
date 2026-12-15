@@ -342,7 +342,7 @@ Don't reach for Plotly or Matplotlib for ordinary 2D charts. `st.echarts_chart` 
 
 ## Maps and diagrams
 
-- **`st.map`** draws points on a basemap that follows the app theme, with no token needed. Move to **`st.pydeck_chart`** for polygons, arcs, hexagons, heatmaps, 3D, tooltips, multiple layers, or selections.
+- **`st.map`** draws points on a basemap that follows the app theme, with no token needed. `size=` is a radius in meters (default 100), not pixels, so scale a quantity such as population to a sensible radius first. It auto-detects only `lat`/`latitude` and `lon`/`longitude` columns (or their uppercase forms); for other names, pass the matching `latitude=` or `longitude=`, such as `longitude="lng"`. Move to **`st.pydeck_chart`** for polygons, arcs, hexagons, heatmaps, 3D, tooltips, multiple layers, or selections.
 - **`st.mermaid_chart`** draws flowcharts, sequence diagrams, ER models, and other Mermaid diagrams, themed for light and dark. A ```` ```mermaid ```` fence in `st.markdown` works too (see [markdown.md](markdown.md)).
 - **`st.graphviz_chart`** is for diagrams that need Graphviz layout engines or clusters. It doesn't theme colors, so set node, edge, and font colors explicitly for dark themes. Prefer `st.mermaid_chart` otherwise.
 

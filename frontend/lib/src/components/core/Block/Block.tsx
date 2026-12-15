@@ -49,6 +49,7 @@ import Dialog from "~lib/components/elements/Dialog/Dialog"
 import Expander from "~lib/components/elements/Expander/Expander"
 import Popover from "~lib/components/elements/Popover/Popover"
 import Tabs, { type TabProps } from "~lib/components/elements/Tabs/Tabs"
+import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
 import Form from "~lib/components/widgets/Form/Form"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
@@ -394,6 +395,13 @@ export const FlexBoxContainer = (
           .filter(Boolean)
           .join(" ")}
         data-testid={getClassnamePrefix(direction)}
+        {...{
+          [PRINT_FIXED_HEIGHT_ATTRIBUTE]:
+            direction === Direction.VERTICAL &&
+            heightContextProps.hasFixedHeight
+              ? "true"
+              : undefined,
+        }}
         data-test-wrap={String(wrap)}
         ref={scrollContainerRef as React.RefObject<HTMLDivElement>}
         data-test-scroll-behavior={
@@ -611,8 +619,8 @@ export const BlockNodeRenderer = (
 
   if (node.deltaBlock.card) {
     keyClassOnWrapper = true
-    // The card's children are its body, then its `header_extras` slot (1) and
-    // `actions` slot (2). Empty slots render nothing.
+    // The card's children are its body, then its `header_extras` slot. An
+    // empty slot renders nothing.
     const renderCardSlot = (index: number): ReactNode => {
       const slot = node.children[index]
       if (!(slot instanceof BlockNode) || slot.isEmpty) {
@@ -632,8 +640,7 @@ export const BlockNodeRenderer = (
         {...getHeightContextProps(node.deltaBlock.heightConfig)}
         {...getWidthContextProps(node.deltaBlock.widthConfig)}
         isStale={isStale}
-        headerExtras={renderCardSlot(1)}
-        actions={renderCardSlot(2)}
+        headerExtras={renderCardSlot(BlockProto.Card.Child.HEADER_EXTRAS)}
         body={renderCardSlot(BlockProto.Card.Child.BODY)}
       />
     )
