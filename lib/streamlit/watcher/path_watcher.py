@@ -87,8 +87,9 @@ def report_watchdog_availability() -> None:
         _report_wsl_polling_once()
         return
 
-    # Skip the import probe in "auto" mode: it falls back to polling on its own,
-    # and defers importing watchdog until a watcher is selected.
+    # Only an explicit "watchdog" setting needs a warning: "auto" falls back to
+    # polling on its own. Checking only here also keeps "auto" from importing
+    # watchdog at startup.
     if watcher_type == "watchdog" and not _is_watchdog_available():
         _LOGGER.warning(
             'server.fileWatcherType is set to "watchdog", but the watchdog '

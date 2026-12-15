@@ -104,7 +104,9 @@ dependencies = [
   "websockets>=12.0.0,<18",
   # Required for cookie signing:
   "itsdangerous>=2.1.2,<3",
-  # 2.2.0 is the first release that publishes Python 3.11 macOS wheels.
+  # watchdog compiles a C extension on macOS, so installing without a matching
+  # wheel needs Xcode Command Line Tools. Check for macOS wheels before adding a
+  # new Python version. 2.2.0 is the first release with Python 3.11 macOS wheels.
   "watchdog>=2.2.0,<8",
 ]
 

@@ -51,9 +51,11 @@ class FileWatcherTest(unittest.TestCase):
 
         mock_warning.assert_called_once()
         warning_message = mock_warning.call_args.args[0]
-        assert "watchdog" in warning_message
+        assert "server.fileWatcherType" in warning_message
         assert "disabled" in warning_message
         assert "pip install watchdog" in warning_message
+        assert '"auto"' in warning_message
+        assert '"poll"' in warning_message
         mock_echo.assert_not_called()
 
     @patch_config_options({"server.fileWatcherType": "watchdog"})
