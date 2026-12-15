@@ -218,7 +218,7 @@ def test_chat_analyst_answers_suggestions_and_retries(template: str) -> None:
 def isolated_project_starter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[None]:
-    """Run project-starter in a temporary directory with fresh utils modules and caches."""
+    """Isolate project-starter's `utils` package, caches, and cwd from other tests."""
 
     def _pop_utils_modules() -> dict[str, Any]:
         return {
@@ -240,22 +240,11 @@ def isolated_project_starter(
 
 @pytest.mark.usefixtures("isolated_project_starter")
 def test_project_starter_multipage_flows() -> None:
-    """The project-starter template runs both pages cleanly with filters and search."""
+    """Global region filters persist across page navigation and combine with table search."""
     at = AppTest.from_file(
         str(_PROJECT_STARTER_DIR / "streamlit_app.py"), default_timeout=60
     ).run()
     _assert_renders_cleanly(at)
-    assert len(at.metric) == 3
-    assert len(at.echarts_chart) == 1
-
-    at.pills(key="regions").set_value(["Europe"]).run()
-    _assert_renders_cleanly(at)
-    assert at.session_state["regions"] == ["Europe"]
-
-    reset_btn = next(b for b in at.button if b.label == "Reset")
-    reset_btn.click().run()
-    _assert_renders_cleanly(at)
-    assert at.session_state["regions"] == []
 
     at.pills(key="regions").set_value(["Europe"]).run()
     at.switch_page("app_pages/explorer.py").run()

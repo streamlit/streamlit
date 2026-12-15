@@ -1,4 +1,4 @@
-# Streamlit Templates
+# Streamlit templates
 
 Ready-to-use templates bundled with the `developing-with-streamlit` skill. Combine them as needed: start a repository from `project-starter/`, swap in a domain UI from `apps/`, and apply a theme preset from `themes/configs/`.
 
@@ -10,13 +10,13 @@ Ready-to-use templates bundled with the `developing-with-streamlit` skill. Combi
 
 ## Project starter
 
-`assets/templates/project-starter/` is a complete, minimal project layout configured with `streamlit[performance]`, Ruff (`>=0.17.0` curated defaults + Streamlit rules), `ty`, `pytest` + `AppTest`, GitHub Actions CI, `.gitignore`, and a self-bootstrapping `AGENTS.md`:
+`assets/templates/project-starter/` is a complete, minimal project layout configured with `streamlit[performance]`, Ruff (`>=0.17.0` curated defaults + Streamlit rules), `ty`, `pytest` + `AppTest`, GitHub Actions CI, `.gitignore`, and a self-bootstrapping `AGENTS.template.md` (rename to `AGENTS.md` when copying into a new repository):
 
 ```text
 project-starter/
 ├── pyproject.toml          # Dependencies, Ruff, ty, and pytest configuration
 ├── .gitignore              # Secrets, .env, skill symlinks, caches
-├── AGENTS.md               # Coding-agent instructions (`uv run streamlit skills --yes`)
+├── AGENTS.template.md      # Coding-agent instructions (rename to AGENTS.md on copy)
 ├── README.md               # Quickstart, checks, and deployment notes
 ├── .github/workflows/
 │   └── ci.yml              # Automated lint, format, type-check, and test CI
@@ -37,7 +37,7 @@ project-starter/
 ### Multipage vs. single-page apps
 
 - **Multipage apps:** Keep `app_pages/` and register new pages via `st.Page` inside `st.navigation` in `streamlit_app.py`. Put shared data loaders and helpers in `utils/`.
-- **Single-page apps:** Delete `app_pages/` and put your UI directly in `streamlit_app.py` (keeping `pyproject.toml`, `.gitignore`, `AGENTS.md`, `.github/workflows/ci.yml`, `utils/`, and `tests/`).
+- **Single-page apps:** Delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py` (keeping `pyproject.toml`, `.gitignore`, `AGENTS.md`, `.github/workflows/ci.yml`, `utils/`, and the `tests/` setup).
 
 ### Combining with app templates and themes
 

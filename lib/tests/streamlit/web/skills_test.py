@@ -4353,7 +4353,7 @@ class TestMetaSkillPackaging:
     _PROJECT_STARTER_FILES: Final[tuple[str, ...]] = (
         "pyproject.toml",
         ".gitignore",
-        "AGENTS.md",
+        "AGENTS.template.md",
         "README.md",
         ".github/workflows/ci.yml",
         ".streamlit/config.toml",
@@ -4429,6 +4429,88 @@ class TestMetaSkillPackaging:
             if path.startswith(".agents/") and not path.startswith(allowed_prefixes)
         ]
         assert unexpected == []
+
+    def test_packaging_excludes_template_secrets_and_local_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ignored secret files, local lockfiles, and caches under templates must never ship."""
+        import glob as globmod
+        import tomllib
+
+        lib_dir = Path(__file__).resolve().parents[3]
+        pyproject = lib_dir / "pyproject.toml"
+        manifest_path = lib_dir / "MANIFEST.in"
+        if not pyproject.is_file() or not manifest_path.is_file():  # pragma: no cover
+            pytest.skip(
+                "lib/pyproject.toml or lib/MANIFEST.in not found in this layout"
+            )
+
+        starter_rel = (
+            ".agents/skills/developing-with-streamlit/assets/templates/project-starter"
+        )
+        pkg_dir = tmp_path / "streamlit"
+        starter_dir = pkg_dir / starter_rel
+        (starter_dir / ".streamlit").mkdir(parents=True)
+        (starter_dir / ".streamlit/config.toml").write_text(
+            "[theme]\n", encoding="utf-8"
+        )
+        (starter_dir / ".streamlit/secrets.toml").write_text(
+            'token = "secret"\n', encoding="utf-8"
+        )
+        (starter_dir / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (starter_dir / ".env.local").write_text("SECRET=2\n", encoding="utf-8")
+        (starter_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        (starter_dir / ".ruff_cache").mkdir()
+        (starter_dir / ".ruff_cache/cache.json").write_text("{}", encoding="utf-8")
+        (pkg_dir / "hello").mkdir(parents=True)
+        (pkg_dir / "hello/demo.pyc").write_bytes(b"pyc")
+        (pkg_dir / "static").mkdir(parents=True)
+        (pkg_dir / "static/.DS_Store").write_bytes(b"ds")
+        (pkg_dir / "py.typed").write_text("", encoding="utf-8")
+
+        disallowed_rel_paths = (
+            f"{starter_rel}/.streamlit/secrets.toml",
+            f"{starter_rel}/.env",
+            f"{starter_rel}/.env.local",
+            f"{starter_rel}/uv.lock",
+            f"{starter_rel}/.ruff_cache/cache.json",
+        )
+
+        with pyproject.open("rb") as pyproject_file:
+            globs = tomllib.load(pyproject_file)["tool"]["setuptools"]["package-data"][
+                "streamlit"
+            ]
+
+        matched: set[str] = set()
+        for pattern in globs:
+            matched.update(
+                Path(hit).as_posix()
+                for hit in globmod.glob(pattern, root_dir=pkg_dir, recursive=True)
+            )
+
+        assert f"{starter_rel}/.streamlit/config.toml" in matched
+        for rel_path in disallowed_rel_paths:
+            assert rel_path not in matched
+
+        try:
+            from setuptools.command.egg_info import FileList
+        except ImportError:  # pragma: no cover - env-dependent
+            pytest.skip("setuptools not installed")
+
+        monkeypatch.chdir(tmp_path)
+        file_list = FileList()
+        file_list.findall()
+        for raw_line in manifest_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#"):
+                file_list.process_template_line(line)
+
+        shipped = {Path(path).as_posix() for path in file_list.files}
+        assert f"streamlit/{starter_rel}/.streamlit/config.toml" in shipped
+        for rel_path in disallowed_rel_paths:
+            assert f"streamlit/{rel_path}" not in shipped
+        assert "streamlit/hello/demo.pyc" not in shipped
+        assert "streamlit/static/.DS_Store" not in shipped
 
     @pytest.mark.slow
     def test_built_wheel_contains_vendored_meta_skill(self, tmp_path: Path) -> None:

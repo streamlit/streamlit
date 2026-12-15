@@ -5,18 +5,23 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
       - name: Install dependencies
-        # Use `uv sync --frozen` once uv.lock is committed to your repository.
+        # Use `uv sync --locked` once uv.lock is committed so CI fails on a stale lockfile.
         run: uv sync
 
       - name: Lint

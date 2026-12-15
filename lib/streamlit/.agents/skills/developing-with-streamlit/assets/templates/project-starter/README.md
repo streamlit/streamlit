@@ -1,10 +1,10 @@
 # Streamlit project starter
 
-A minimal, production-ready project template for Streamlit apps using `uv`, `ruff`, `ty`, `pytest`, GitHub Actions CI, and `AGENTS.md`. Includes a lightweight two-page `st.navigation` setup; for a single-page app, delete `app_pages/` and put your UI directly in `streamlit_app.py`.
+A minimal, production-ready project template for Streamlit apps using `uv`, `ruff`, `ty`, `pytest`, GitHub Actions CI, and `AGENTS.md`. Includes a lightweight two-page `st.navigation` setup; for a single-page app, delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`.
 
 ## Quickstart
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/). If you copied this folder from Streamlit's bundled template, rename `AGENTS.template.md` to `AGENTS.md` at your repository root.
 
 ```bash
 uv sync
@@ -23,7 +23,8 @@ uv run streamlit skills --yes          # Project-local symlinks (gitignored)
 ```text
 .
 ├── pyproject.toml          # Dependencies, Ruff, ty, and pytest configuration
-├── AGENTS.md               # Coding-agent instructions and verification loop
+├── .gitignore              # Secrets, .env, skill symlinks, caches
+├── AGENTS.md               # Coding-agent instructions (renamed from AGENTS.template.md)
 ├── .github/
 │   └── workflows/
 │       └── ci.yml          # Automated lint, format, type-check, and test CI
@@ -56,5 +57,5 @@ For production deployments, install only runtime dependencies (excludes `pytest`
 
 ```bash
 uv sync --no-dev
-uv run streamlit run streamlit_app.py --server.headless=true
+uv run --no-dev streamlit run streamlit_app.py --server.headless=true
 ```

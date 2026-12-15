@@ -28,7 +28,8 @@ with st.container(border=True):
         with st.container(
             horizontal=True, horizontal_alignment="right", width="content"
         ):
-            # Prefix page-local widget keys to avoid collisions across pages.
+            # Keep page widget keys distinct from widgets in the shared
+            # entrypoint; both render in the same run.
             query = st.text_input(
                 "Filter records",
                 placeholder="Search month or region...",

@@ -246,7 +246,8 @@ python-types:
 	MYPYPATH="lib:$$starter_root" uv run mypy \
 		"$$starter_root/streamlit_app.py" \
 		"$$starter_root/app_pages" \
-		"$$starter_root/utils" || exit 1
+		"$$starter_root/utils" \
+		"$$starter_root/tests" || exit 1
 
 .PHONY: frontend-init
 # Install all frontend dependencies.

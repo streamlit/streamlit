@@ -4,12 +4,14 @@ include streamlit/py.typed
 prune streamlit/.agents
 recursive-include streamlit/.agents/meta-skill/developing-with-streamlit *
 recursive-include streamlit/.agents/skills/developing-with-streamlit *
-# Exclude local tool caches that running ruff/pytest in-repo can create inside
-# nested project templates (e.g. project-starter/).
+# Exclude local tool caches, lockfiles, and secrets that running tools in-repo
+# can create inside nested project templates (e.g. project-starter/).
 prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter/.ruff_cache
 prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter/.pytest_cache
 prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter/.mypy_cache
 prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter/.venv
-global-exclude __pycache__ *.py[cod] .DS_Store
+exclude streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter/uv.lock
+recursive-exclude streamlit/.agents/skills/developing-with-streamlit/assets/templates .env .env.* secrets.toml
 recursive-include streamlit/hello *
 recursive-include streamlit/static *
+global-exclude *.py[cod] .DS_Store

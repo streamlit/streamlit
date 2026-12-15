@@ -53,7 +53,7 @@ page = st.navigation(
 with st.container(horizontal=True, vertical_alignment="center"):
     with st.container(gap=None):
         st.title(page.title, icon=page.icon, anchor=False)
-        # Fill this placeholder below once st.pills returns the active selection.
+        # Reserve a slot above the filter; it is filled after st.pills runs below.
         summary = st.empty()
     st.button(
         "Reset",

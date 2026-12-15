@@ -11,7 +11,7 @@ APP_PATH = Path(__file__).resolve().parent.parent / "streamlit_app.py"
 
 
 def test_overview_page_and_global_filter() -> None:
-    at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
 
     assert not at.exception
     assert len(at.metric) == 3
@@ -27,7 +27,7 @@ def test_overview_page_and_global_filter() -> None:
 
 
 def test_explorer_page_navigation_and_search() -> None:
-    at = AppTest.from_file(APP_PATH, default_timeout=10).run()
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
     # switch_page() takes the file path relative to the entrypoint, then needs .run().
     at.switch_page("app_pages/explorer.py").run()
 

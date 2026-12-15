@@ -10,7 +10,7 @@ Follow the `developing-with-streamlit` skill for all Streamlit changes. If it is
 uv run streamlit skills --yes
 ```
 
-Then read `.agents/skills/developing-with-streamlit/SKILL.md`. Look up exact API signatures with `uv run streamlit docs st.<command>`.
+Read the skill from the location reported by the installer. If it falls back to the global discovery skill, use that skill to locate the project's bundled guidance. Look up exact API signatures with `uv run streamlit docs st.<command>`.
 
 ## Commands
 

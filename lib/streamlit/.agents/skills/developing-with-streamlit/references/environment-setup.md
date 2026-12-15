@@ -29,20 +29,20 @@ streamlit run streamlit_app.py
 
 ### Production-ready project (`project-starter`)
 
-For a maintainable repository with reproducible builds, linting, type checking, tests, CI, and coding-agent setup, copy `assets/templates/project-starter/` and adapt it:
+For a maintainable repository with reproducible builds, linting, type checking, tests, CI, and coding-agent setup, copy `assets/templates/project-starter/`, rename `AGENTS.template.md` to `AGENTS.md`, and adapt it:
 
 ```bash
 uv sync
 uv run streamlit run streamlit_app.py
 ```
 
-`project-starter` works for both multipage apps (`st.navigation` + `app_pages/`) and single-page apps (delete `app_pages/` and put page code directly in `streamlit_app.py`). You can also pair it with any UI template from `assets/templates/apps/` and theme from `assets/templates/themes/configs/`.
+`project-starter` works for both multipage apps (`st.navigation` + `app_pages/`) and single-page apps (delete `app_pages/`, put page code directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`). You can also pair it with any UI template from `assets/templates/apps/` and theme from `assets/templates/themes/configs/`.
 
 For production deployments, install only runtime dependencies (skipping `dev` tools):
 
 ```bash
 uv sync --no-dev
-uv run streamlit run streamlit_app.py --server.headless=true
+uv run --no-dev streamlit run streamlit_app.py --server.headless=true
 ```
 
 ## Optional Streamlit extras
@@ -81,7 +81,7 @@ Name the entrypoint `streamlit_app.py` (Streamlit's default). Avoid the legacy `
 
 ## `pyproject.toml` configuration
 
-Use `[tool.uv] package = false` so `uv sync` installs dependencies without trying to build the app directory as a wheel, and configure `ruff`, `ty`, and `pytest` in one place (as in `assets/templates/project-starter/pyproject.toml`):
+Use `assets/templates/project-starter/pyproject.toml` as the canonical template for new projects. The key settings to keep when adapting an existing `pyproject.toml`:
 
 ```toml
 [project]
@@ -102,56 +102,14 @@ dev = [
 [tool.uv]
 package = false
 
-[tool.ruff.lint]
-# Builds on Ruff's curated default rule set (introduced in 0.17).
-extend-select = [
-    "F403",    # Disallow `from module import *`
-    "F405",    # Names possibly undefined due to star imports
-    "ICN",     # Enforce conventional aliases (`import streamlit as st`, etc.)
-    "NPY",     # Avoid global np.random state (cross-session leak) & NumPy 2 deprecations
-    "PD002",   # Avoid `inplace=True` on DataFrames (unsafe on cached data)
-    "PGH",     # Require specific codes on `# type: ignore[...]` and `# noqa: ...`
-    "PLW0603", # Avoid `global` statement (leaks state across Streamlit user sessions)
-    "PT009",   # Prefer plain `assert` over unittest-style assertions in pytest
-    "PT027",   # Prefer `pytest.raises` over unittest-style `assertRaises`
-    "RUF102",  # Catch unknown rule codes in suppression comments
-    "RUF103",  # Catch invalid suppression comments
-    "S",       # Security checks (SQL injection, hardcoded secrets, missing timeouts)
-    "T20",     # Stray print()/pprint() calls in app code
-    "TID",     # Ban relative imports and deprecated Streamlit v1 component APIs
-]
-ignore = [
-    "SIM117",  # Nested `with` blocks mirror Streamlit's visual layout hierarchy
-    "S311",    # Standard `random` is fine for mock data, sampling, and UI demos
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "T20"]
-
-[tool.ruff.lint.flake8-import-conventions]
-banned-from = ["streamlit"]
-
-[tool.ruff.lint.flake8-import-conventions.extend-aliases]
-streamlit = "st"
-
-[tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "all"
-
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-"streamlit.components.v1.html".msg = "Use st.html or st.iframe instead."
-"streamlit.components.v1.iframe".msg = "Use st.iframe instead."
-"streamlit.components.v1.declare_component".msg = "Use st.components.v2.component instead."
-
-[tool.ruff.format]
-docstring-code-format = true
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 ```
 
-- Keep `ruff>=0.17.0` when omitting `select`, so Ruff's curated default rule set is active alongside `extend-select`.
-- `pythonpath = ["."]` lets `tests/` import root modules such as `from utils import data` without installing the app as a package.
+- **`[tool.uv] package = false`**: lets `uv sync` install dependencies without trying to build the app directory as a wheel.
+- **Ruff (`ruff>=0.17.0`)**: copy the `[tool.ruff.lint]` and `[tool.ruff.format]` sections from `assets/templates/project-starter/pyproject.toml`. Omitting `select` enables Ruff's curated 0.17 default rule set alongside `extend-select` rules tailored for Streamlit (for example `ICN` for `import streamlit as st`, `PLW0603` against `global`, `PD002` against `inplace=True`, `NPY`, `S`, and `TID` banning deprecated `st.components.v1` APIs).
+- **`pythonpath = ["."]`**: lets `tests/` import root modules such as `from utils import data` without installing the app as a package.
 
 ## `.gitignore` essentials
 
@@ -184,7 +142,7 @@ Include an `AGENTS.md` at the repo root that self-bootstraps Streamlit's bundled
 uv run streamlit skills --yes
 ```
 
-That installs project-local symlinks (matched to the repo's installed Streamlit version) into `.agents/skills/` (and `.claude/skills/` when Claude Code is present). See `assets/templates/project-starter/AGENTS.md` for the full template.
+That installs project-local symlinks (matched to the repo's installed Streamlit version) into `.agents/skills/` (and `.claude/skills/` when Claude Code is present). See `assets/templates/project-starter/AGENTS.template.md` for the full template (rename it to `AGENTS.md` at your repo root).
 
 ## Linting, formatting, and type checking
 

@@ -1,1 +1,1 @@
-"""Shared data loaders, chart builders, and UI components."""
+"""Shared helpers imported by pages, such as cached data loaders."""
