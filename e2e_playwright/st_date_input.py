@@ -330,3 +330,56 @@ v_avail_range = st.date_input(
     key="weekdays_only_range",
 )
 st.write("Value weekdays only range:", v_avail_range)
+
+
+custom_quick_single = st.date_input(
+    "Custom quick select single",
+    date(2024, 3, 13),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="custom_quick_select_single",
+    quick_select_options={
+        "Yesterday": date(2024, 3, 12),
+        "Next Friday": date(2024, 3, 15),
+        "Next Saturday": date(2024, 3, 16),
+        "Last year": date(2023, 3, 13),
+    },
+)
+st.write("Value custom quick select single:", custom_quick_single)
+
+custom_quick_range = st.date_input(
+    "Custom quick select range",
+    (date(2024, 3, 4), date(2024, 3, 8)),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="custom_quick_select_range",
+    quick_select_options={
+        "Next week": (date(2024, 3, 11), date(2024, 3, 15)),
+        "Friday to Monday": (date(2024, 3, 8), date(2024, 3, 11)),
+        "Through Saturday": (date(2024, 3, 11), date(2024, 3, 16)),
+        "Reversed": (date(2024, 3, 15), date(2024, 3, 11)),
+    },
+)
+st.write("Value custom quick select range:", custom_quick_range)
+
+hidden_quick_range = st.date_input(
+    "Hidden quick select range",
+    (date(2024, 3, 4), date(2024, 3, 8)),
+    key="hidden_quick_select_range",
+    quick_select_options=False,
+)
+st.write("Value hidden quick select range:", hidden_quick_range)
+
+with st.form("quick_select_form"):
+    form_quick_single = st.date_input(
+        "Custom quick select in form",
+        value=None,
+        min_value=date(2024, 1, 1),
+        max_value=date(2024, 12, 31),
+        key="custom_quick_select_form",
+        quick_select_options={"Pick March 12": date(2024, 3, 12)},
+    )
+    st.form_submit_button("Submit quick select form")
+st.write("Value custom quick select form:", form_quick_single)
