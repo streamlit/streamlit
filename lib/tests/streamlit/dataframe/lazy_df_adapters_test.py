@@ -28,11 +28,14 @@ Polars adapter logic is also covered without Polars via a stand-in lazy frame.
 
 from __future__ import annotations
 
+import datetime as dt
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import cmp_to_key
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pandas as pd
@@ -54,13 +57,14 @@ from streamlit.dataframe.lazy_df_source import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 class _FakeSnowparkSession:
     """Tracks concurrent query execution shared by dataframes from one session."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, thread_safe: bool = False) -> None:
+        self._conn = SimpleNamespace(_thread_safe_session_enabled=thread_safe)
         self.query_barrier: threading.Barrier | None = None
         self.query_counter_lock = threading.Lock()
         self.active_queries = 0
@@ -82,38 +86,32 @@ class _FakeSnowparkSession:
             self.active_queries -= 1
 
 
+@dataclass
 class _FakeSnowparkState:
     """Data and recorded calls shared across clones of one fake query plan."""
 
-    def __init__(
-        self,
-        pdf: pd.DataFrame,
-        *,
-        row_count: int | None = None,
-        session: _FakeSnowparkSession | None = None,
-        snowpark_columns: list[str] | None = None,
-        unsortable_columns: set[str] | None = None,
-        fail_unordered: bool = False,
-        count_started: threading.Event | None = None,
-        release_count: threading.Event | None = None,
-    ) -> None:
-        self.pdf = pdf
-        self.explicit_count = row_count
-        self.session = session or _FakeSnowparkSession()
-        self.snowpark_columns = snowpark_columns or [
-            str(column) for column in pdf.columns
-        ]
-        assert len(self.snowpark_columns) == len(pdf.columns)
-        self.unsortable_columns = unsortable_columns or set()
-        self.fail_unordered = fail_unordered
-        self.count_started = count_started
-        self.release_count = release_count
-        self.sort_calls: list[tuple[tuple[str, ...], list[bool] | None]] = []
-        self.limit_calls: list[tuple[int, int]] = []
-        self.to_pandas_calls: list[
-            tuple[tuple[str, ...] | None, list[bool] | None, int, int]
-        ] = []
-        self.count_calls = 0
+    pdf: pd.DataFrame
+    snowpark_columns: list[str]
+    explicit_count: int | None = None
+    session: _FakeSnowparkSession = field(default_factory=_FakeSnowparkSession)
+    snowpark_schema: object | None = None
+    queries: dict[str, list[str]] | None = None
+    plan: object | None = None
+    unsortable_columns: set[str] = field(default_factory=set)
+    fail_unordered: bool = False
+    query_error: Exception | None = None
+    chunk_factory: Callable[[int, int], pd.DataFrame] | None = None
+    count_started: threading.Event | None = None
+    release_count: threading.Event | None = None
+    columns_calls: int = 0
+    sort_calls: list[tuple[tuple[str, ...], list[bool] | None]] = field(
+        default_factory=list
+    )
+    limit_calls: list[tuple[int, int]] = field(default_factory=list)
+    to_pandas_calls: list[
+        tuple[tuple[str, ...] | None, list[bool] | None, int, int]
+    ] = field(default_factory=list)
+    count_calls: int = 0
 
 
 class _FakeSnowparkDataFrame:
@@ -126,18 +124,30 @@ class _FakeSnowparkDataFrame:
         row_count: int | None = None,
         session: _FakeSnowparkSession | None = None,
         snowpark_columns: list[str] | None = None,
+        snowpark_schema: object | None = None,
+        queries: dict[str, list[str]] | None = None,
+        plan: object | None = None,
         unsortable_columns: set[str] | None = None,
         fail_unordered: bool = False,
+        query_error: Exception | None = None,
+        chunk_factory: Callable[[int, int], pd.DataFrame] | None = None,
         count_started: threading.Event | None = None,
         release_count: threading.Event | None = None,
     ) -> None:
+        resolved_columns = snowpark_columns or [str(column) for column in pdf.columns]
+        assert len(resolved_columns) == len(pdf.columns)
         self._state = _FakeSnowparkState(
-            pdf,
-            row_count=row_count,
-            session=session,
-            snowpark_columns=snowpark_columns,
-            unsortable_columns=unsortable_columns,
+            pdf=pdf,
+            snowpark_columns=resolved_columns,
+            explicit_count=row_count,
+            session=session or _FakeSnowparkSession(),
+            snowpark_schema=snowpark_schema,
+            queries=queries,
+            plan=plan,
+            unsortable_columns=unsortable_columns or set(),
             fail_unordered=fail_unordered,
+            query_error=query_error,
+            chunk_factory=chunk_factory,
             count_started=count_started,
             release_count=release_count,
         )
@@ -156,13 +166,30 @@ class _FakeSnowparkDataFrame:
         session = self._state.session
         session.begin_query()
         try:
+            self._state.columns_calls += 1
             return self._state.snowpark_columns
         finally:
             session.end_query()
 
     @property
+    def schema(self) -> object | None:
+        return self._state.snowpark_schema
+
+    @property
+    def queries(self) -> dict[str, list[str]] | None:
+        return self._state.queries
+
+    @property
+    def _plan(self) -> object | None:
+        return self._state.plan
+
+    @property
     def session(self) -> _FakeSnowparkSession:
         return self._state.session
+
+    @property
+    def columns_calls(self) -> int:
+        return self._state.columns_calls
 
     @property
     def sort_calls(self) -> list[tuple[tuple[str, ...], list[bool] | None]]:
@@ -183,14 +210,19 @@ class _FakeSnowparkDataFrame:
         return self._state.count_calls
 
     def count(self) -> int:
-        self._state.count_calls += 1
-        if self._state.count_started is not None:
-            self._state.count_started.set()
-        if self._state.release_count is not None:
-            assert self._state.release_count.wait(timeout=5)
-        if self._state.explicit_count is not None:
-            return self._state.explicit_count
-        return len(self._state.pdf)
+        session = self._state.session
+        session.begin_query()
+        try:
+            self._state.count_calls += 1
+            if self._state.count_started is not None:
+                self._state.count_started.set()
+            if self._state.release_count is not None:
+                assert self._state.release_count.wait(timeout=5)
+            if self._state.explicit_count is not None:
+                return self._state.explicit_count
+            return len(self._state.pdf)
+        finally:
+            session.end_query()
 
     def sort(
         self, *cols: str, ascending: list[bool] | None = None
@@ -219,6 +251,9 @@ class _FakeSnowparkDataFrame:
                 ordered, ascending = self._ordering
             self._state.to_pandas_calls.append((ordered, ascending, n, offset))
 
+            if self._state.query_error is not None:
+                raise self._state.query_error
+
             if ordered is None:
                 if self._state.fail_unordered:
                     raise RuntimeError("unordered query failed")
@@ -234,26 +269,53 @@ class _FakeSnowparkDataFrame:
                     for column in ordered
                 ]
                 result = self._state.pdf.sort_values(
-                    ordered_labels, ascending=ascending, kind="stable"
+                    ordered_labels,
+                    ascending=True if ascending is None else ascending,
+                    kind="stable",
                 )
+            if self._state.chunk_factory is not None:
+                return self._state.chunk_factory(offset, n)
             return result.iloc[offset : offset + n].reset_index(drop=True)
         finally:
             session.end_query()
 
 
-def _make_pdf(num_rows: int = 10) -> pd.DataFrame:
+def _fake_snowpark_type(name: str, **attrs: Any) -> object:
+    """Create a lightweight object whose class name matches a Snowpark type."""
+    return type(name, (), attrs)()
+
+
+def _fake_snowpark_schema(*fields: tuple[str, object]) -> object:
+    """Build a ``StructType``-shaped object with ``fields`` for Snowpark tests."""
+    return SimpleNamespace(
+        fields=[SimpleNamespace(name=name, datatype=dt) for name, dt in fields]
+    )
+
+
+def _capture_warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Capture formatted warning messages emitted by ``lazy_df_adapters``."""
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        lazy_df_adapters._LOGGER,
+        "warning",
+        lambda message, *args, **_kwargs: warnings.append(message % args),
+    )
+    return warnings
+
+
+def _make_pandas_df(num_rows: int = 10) -> pd.DataFrame:
     return pd.DataFrame(
         {"a": list(range(num_rows)), "b": [value * 2 for value in range(num_rows)]}
     )
 
 
-def _make_fake(num_rows: int = 10) -> _FakeSnowparkDataFrame:
-    return _FakeSnowparkDataFrame(_make_pdf(num_rows))
+def _make_fake_snowpark_df(num_rows: int = 10) -> _FakeSnowparkDataFrame:
+    return _FakeSnowparkDataFrame(_make_pandas_df(num_rows))
 
 
 def test_snowpark_row_count_uses_count_once() -> None:
-    """row_count delegates to ``count()``, coerces, and caches the result."""
-    fake = _FakeSnowparkDataFrame(_make_pdf(), row_count=42)
+    """``row_count`` delegates to ``count()`` and caches the result."""
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), row_count=42)
     source = SnowparkDataframeSource(fake)
 
     assert source.row_count == 42
@@ -263,8 +325,8 @@ def test_snowpark_row_count_uses_count_once() -> None:
 
 def test_snowpark_row_count_is_fresh_for_each_source() -> None:
     """A new source recounts because the same query plan may have changed."""
-    first = _make_fake(10)
-    second = _make_fake(11)
+    first = _make_fake_snowpark_df(10)
+    second = _make_fake_snowpark_df(11)
 
     assert SnowparkDataframeSource(first).row_count == 10
     assert SnowparkDataframeSource(second).row_count == 11
@@ -277,7 +339,7 @@ def test_snowpark_row_count_is_thread_safe() -> None:
     count_started = threading.Event()
     release_count = threading.Event()
     fake = _FakeSnowparkDataFrame(
-        _make_pdf(),
+        _make_pandas_df(),
         count_started=count_started,
         release_count=release_count,
     )
@@ -299,7 +361,7 @@ def test_snowpark_row_count_is_thread_safe() -> None:
 
 def test_snowpark_schema_caches_first_page_and_exposes_capabilities() -> None:
     """The first page defines the cached schema and source capabilities."""
-    fake = _make_fake()
+    fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
     assert source.schema.names == ["a", "b"]
@@ -311,7 +373,7 @@ def test_snowpark_schema_caches_first_page_and_exposes_capabilities() -> None:
 
 def test_snowpark_load_rows_returns_requested_rows() -> None:
     """load_rows sends the requested range and returns it as an Arrow table."""
-    fake = _make_fake(10)
+    fake = _make_fake_snowpark_df(10)
     source = SnowparkDataframeSource(fake)
 
     chunk = source.load_rows(2, 3)
@@ -323,7 +385,7 @@ def test_snowpark_load_rows_returns_requested_rows() -> None:
 
 def test_snowpark_load_rows_clamps_negative_range() -> None:
     """Direct source calls clamp negative offsets and limits."""
-    fake = _make_fake()
+    fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
     assert source.load_rows(-5, -5).num_rows == 0
@@ -331,7 +393,7 @@ def test_snowpark_load_rows_clamps_negative_range() -> None:
 
 def test_snowpark_orders_by_all_columns_when_unsorted() -> None:
     """Unsorted paging applies a deterministic ORDER BY over every column."""
-    fake = _make_fake()
+    fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
     source.load_rows(2, 2)
@@ -345,6 +407,7 @@ def test_snowpark_orders_by_all_columns_when_unsorted() -> None:
         (False, [True, True], [0, 2]),
         (True, [False, True], [18, 16]),
     ],
+    ids=["ascending", "descending"],
 )
 def test_snowpark_sort_puts_active_column_first(
     descending: bool,
@@ -352,7 +415,7 @@ def test_snowpark_sort_puts_active_column_first(
     expected_values: list[int],
 ) -> None:
     """The active sort column leads, with all others as ascending tiebreakers."""
-    fake = _make_fake()
+    fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
     chunk = source.load_rows(0, 2, sort=SortSpec("b", descending=descending))
@@ -368,6 +431,7 @@ def test_snowpark_sort_puts_active_column_first(
         ('"id with space"', "id with space"),
         ('"embedded""quote"', 'embedded"quote'),
     ],
+    ids=["lowercase", "with_space", "embedded_quote"],
 )
 def test_snowpark_sort_maps_arrow_names_to_quoted_identifiers(
     snowpark_name: str,
@@ -391,7 +455,7 @@ def test_snowpark_sort_maps_arrow_names_to_quoted_identifiers(
 
 def test_snowpark_unknown_sort_column_uses_default_order() -> None:
     """An unknown sort column is ignored in favor of deterministic base order."""
-    fake = _make_fake()
+    fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
     source.load_rows(2, 2, sort=SortSpec("missing", descending=True))
@@ -428,12 +492,7 @@ def test_snowpark_memoizes_full_order_failure_across_chunks(
         unsortable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
-    warnings: list[str] = []
-    monkeypatch.setattr(
-        lazy_df_adapters._LOGGER,
-        "warning",
-        lambda message, *args, **_kwargs: warnings.append(message % args),
-    )
+    warnings = _capture_warnings(monkeypatch)
 
     source.load_rows(0, 2, sort=SortSpec("b"))
     source.load_rows(2, 2, sort=SortSpec("b"))
@@ -443,22 +502,21 @@ def test_snowpark_memoizes_full_order_failure_across_chunks(
     assert sum("by all columns" in warning for warning in warnings) == 1
 
 
-def test_snowpark_falls_back_to_unordered_after_primary_order_error() -> None:
-    """Failures in full and primary ordering degrade to an unordered query."""
+def test_snowpark_primary_sort_error_propagates() -> None:
+    """Explicit sort failures propagate instead of serving unsorted rows."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
         unsortable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
 
-    chunk = source.load_rows(0, 2, sort=SortSpec("a"))
+    with pytest.raises(ValueError, match="cannot be used in an ORDER BY"):
+        source.load_rows(0, 2, sort=SortSpec("a"))
 
-    assert chunk.column("a").to_pylist() == [1, 2]
-    assert fake.sort_calls[-2:] == [
-        (("a", "b"), [True, True]),
-        (("a",), [True]),
-    ]
-    assert fake.to_pandas_calls[-1][0] is None
+    assert fake.sort_calls[-1] == (("a",), [True])
+    # After the schema probe fell back to unordered, the explicit sort must not
+    # fall back to an unordered query.
+    assert fake.to_pandas_calls[-1][0] == ("a",)
 
 
 def test_snowpark_final_unordered_query_error_propagates() -> None:
@@ -471,11 +529,432 @@ def test_snowpark_final_unordered_query_error_propagates() -> None:
     source = SnowparkDataframeSource(fake)
 
     with pytest.raises(RuntimeError, match="unordered query failed"):
-        source._query_chunk(0, 2, sort=SortSpec("a"))
+        _ = source.schema
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("Snowflake query timed out"),
+        type("SnowparkSessionException", (Exception,), {})("Session closed"),
+        TypeError("limit() got an unexpected keyword argument 'offset'"),
+    ],
+    ids=["timeout", "snowpark_session_exception", "type_error"],
+)
+def test_snowpark_non_ordering_error_fails_fast_without_retry(
+    error: Exception,
+) -> None:
+    """Non-ordering errors fail immediately without retrying unordered."""
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), query_error=error)
+    source = SnowparkDataframeSource(fake)
+
+    with pytest.raises(type(error)):
+        _ = source.schema
+
+    # Only the initial full-ordering query ran; no fallback retry occurred.
+    assert len(fake.to_pandas_calls) == 1
+    assert fake.to_pandas_calls[0][0] == ("a", "b")
+    assert source._tiebreaker_ordering_enabled is True
+
+
+def test_snowpark_excludes_unorderable_schema_types_proactively(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Known unorderable Snowpark types are omitted from tiebreakers up front."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame(
+            {
+                "id": [2, 1],
+                "geo": ["POINT(0 0)", "POINT(1 1)"],
+                "vec": ["[1, 2]", "[3, 4]"],
+            }
+        ),
+        snowpark_schema=_fake_snowpark_schema(
+            ("id", _fake_snowpark_type("LongType")),
+            ("geo", _fake_snowpark_type("GeographyType")),
+            ("vec", _fake_snowpark_type("VectorType")),
+        ),
+        unsortable_columns={"geo", "vec"},
+    )
+    source = SnowparkDataframeSource(fake)
+    warnings = _capture_warnings(monkeypatch)
+
+    chunk = source.load_rows(0, 2)
+
+    assert chunk.column("id").to_pylist() == [1, 2]
+    assert fake.sort_calls == [(("id",), [True])]
+    assert warnings == []
+
+
+def test_snowpark_sorting_known_unorderable_column_fails_fast_without_disabling_tiebreakers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Clicking sort on a known-unorderable column runs one query and preserves tiebreakers."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"id": [2, 1], "geo": ["POINT(0 0)", "POINT(1 1)"]}),
+        snowpark_schema=_fake_snowpark_schema(
+            ("id", _fake_snowpark_type("LongType")),
+            ("geo", _fake_snowpark_type("GeographyType")),
+        ),
+        unsortable_columns={"geo"},
+    )
+    source = SnowparkDataframeSource(fake)
+    warnings = _capture_warnings(monkeypatch)
+    _ = source.schema
+    before_calls = len(fake.to_pandas_calls)
+
+    with pytest.raises(ValueError, match="cannot be used in an ORDER BY"):
+        source.load_rows(0, 2, sort=SortSpec("geo"))
+
+    # Only the single explicit sort query ran; tiebreakers remain enabled.
+    assert len(fake.to_pandas_calls) - before_calls == 1
+    assert fake.sort_calls[-1] == (("geo",), [True])
+    assert source._tiebreaker_ordering_enabled is True
+    assert warnings == []
+
+
+def test_snowpark_sorting_unknown_unorderable_column_preserves_tiebreakers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing explicit sort does not disable tiebreakers when fallback also fails."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
+        queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
+        unsortable_columns={"a"},
+    )
+    source = SnowparkDataframeSource(fake)
+    warnings = _capture_warnings(monkeypatch)
+    _ = source.schema
+    assert source._tiebreaker_ordering_enabled is True
+
+    with pytest.raises(ValueError, match="cannot be used in an ORDER BY"):
+        source.load_rows(0, 3, sort=SortSpec("a"))
+
+    assert source._tiebreaker_ordering_enabled is True
+    assert warnings == []
+
+
+def test_snowpark_has_existing_ordering_handles_queries_error() -> None:
+    """Compilation failures while inspecting ``queries`` degrade to unordered."""
+
+    class _BrokenQueriesDf:
+        @property
+        def queries(self) -> dict[str, list[str]]:
+            raise RuntimeError("plan compilation failed")
+
+    assert lazy_df_adapters._has_existing_ordering(_BrokenQueriesDf()) is False
+
+
+@pytest.mark.parametrize(
+    ("queries", "plan", "expect_user_order_preserved"),
+    [
+        (
+            {"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
+            None,
+            True,
+        ),
+        (
+            {"queries": ["SELECT a, b FROM t ORDER\n  BY b DESC LIMIT 50000"]},
+            None,
+            True,
+        ),
+        (
+            None,
+            SimpleNamespace(source_plan=_fake_snowpark_type("Sort")),
+            True,
+        ),
+        (
+            {"queries": ["SELECT * FROM (SELECT a, b FROM t ORDER BY b DESC)"]},
+            None,
+            False,
+        ),
+        (
+            {"queries": ["SELECT ROW_NUMBER() OVER (ORDER BY a) AS rn, b FROM t"]},
+            None,
+            False,
+        ),
+        (
+            {"queries": ["SELECT 'ORDER BY a' AS a, b FROM t -- ORDER BY b"]},
+            None,
+            False,
+        ),
+        (
+            {"queries": ["SELECT 'it''s ORDER BY a' AS a, /* ORDER BY b */ b FROM t"]},
+            None,
+            False,
+        ),
+        (
+            {"queries": [r"SELECT 'it\'s ORDER BY a' AS a, b FROM t"]},
+            None,
+            False,
+        ),
+    ],
+    ids=[
+        "top_level_order_by",
+        "multiline_order_by_with_limit",
+        "sort_plan_node",
+        "subquery_order_by",
+        "window_order_by",
+        "quoted_string_and_line_comment",
+        "escaped_quote_and_block_comment",
+        "backslash_escaped_quote",
+    ],
+)
+def test_snowpark_preserves_existing_user_ordering(
+    queries: dict[str, list[str]] | None,
+    plan: object | None,
+    expect_user_order_preserved: bool,
+) -> None:
+    """Unsorted paging keeps a top-level user ORDER BY; UI sort overrides it."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"a": [3, 1, 2], "b": [30, 10, 20]}),
+        queries=queries,
+        plan=plan,
+    )
+    source = SnowparkDataframeSource(fake)
+
+    chunk = source.load_rows(0, 3)
+
+    if expect_user_order_preserved:
+        assert fake.sort_calls == []
+        assert chunk.column("a").to_pylist() == [3, 1, 2]
+    else:
+        assert fake.sort_calls == [(("a", "b"), [True, True])]
+        assert chunk.column("a").to_pylist() == [1, 2, 3]
+
+    # An explicit UI sort always applies the user-requested column ordering.
+    sorted_chunk = source.load_rows(0, 3, sort=SortSpec("b", descending=True))
+    assert sorted_chunk.column("b").to_pylist() == [30, 20, 10]
+    assert fake.sort_calls[-1] == (("b", "a"), [False, True])
+
+
+def test_snowpark_converts_arrow_incompatible_columns_without_retrying() -> None:
+    """Arrow-incompatible pandas values are fixed without retrying ORDER BY."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"a": [1, 2], "mixed": [1, "two"]}),
+    )
+    source = SnowparkDataframeSource(fake)
+
+    chunk = source.load_rows(0, 2)
+
+    assert chunk.column("mixed").to_pylist() == ["1", "two"]
+    # Exactly one Snowflake query ran (no false ORDER BY fallback retries).
+    assert len(fake.to_pandas_calls) == 1
+    assert source._tiebreaker_ordering_enabled is True
+
+
+def test_snowpark_stabilizes_narrow_int_and_nullable_float_chunks() -> None:
+    """Chunk-0 narrow numeric types widen so later wider/nullable chunks align."""
+
+    def make_chunk(offset: int, _limit: int) -> pd.DataFrame:
+        if offset == 0:
+            return pd.DataFrame(
+                {
+                    "n": pd.Series([1, 2], dtype="int8"),
+                    "u": pd.Series([1, 2], dtype="uint8"),
+                    "f": pd.Series([1.5, 2.5], dtype="float32"),
+                }
+            )
+        return pd.DataFrame(
+            {
+                "n": pd.Series([1000.0, float("nan")], dtype="float64"),
+                "u": pd.Series([1000, 2000], dtype="uint16"),
+                "f": pd.Series([1e100, float("nan")], dtype="float64"),
+            }
+        )
+
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"n": [1, 2, 1000], "u": [1, 2, 1000], "f": [1.5, 2.5, 3.5]}),
+        chunk_factory=make_chunk,
+    )
+    source = SnowparkDataframeSource(fake)
+
+    assert source.schema.field("n").type == pa.int64()
+    assert source.schema.field("u").type == pa.uint64()
+    assert source.schema.field("f").type == pa.float64()
+    assert source.schema.metadata is None
+
+    chunk1 = source.load_rows(2, 2)
+    assert chunk1.schema.equals(source.schema)
+    assert chunk1.column("n").to_pylist() == [1000, None]
+    assert chunk1.column("u").to_pylist() == [1000, 2000]
+    assert chunk1.column("f").to_pylist() == [1e100, None]
+
+
+def test_snowpark_sort_tiebreaker_failure_degrades_after_user_ordered_probe() -> None:
+    """Sorted paging degrades to the primary sort column when a tiebreaker fails."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
+        queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
+        unsortable_columns={"a"},
+    )
+    source = SnowparkDataframeSource(fake)
+    # Chunk 0 preserved user ordering without attempting full ORDER BY.
+    _ = source.schema
+    assert source._tiebreaker_ordering_enabled is True
+
+    chunk = source.load_rows(0, 3, sort=SortSpec("b"))
+
+    assert chunk.column("b").to_pylist() == [1, 2, 3]
+    assert fake.sort_calls == [(("b", "a"), [True, True]), (("b",), [True])]
+    assert source._tiebreaker_ordering_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("snowpark_type", "expected_arrow_type"),
+    [
+        (_fake_snowpark_type("IntegerType"), pa.int64()),
+        (_fake_snowpark_type("DoubleType"), pa.float64()),
+        (_fake_snowpark_type("DecimalType", precision=10, scale=2), pa.float64()),
+        (_fake_snowpark_type("BooleanType"), pa.bool_()),
+        (_fake_snowpark_type("BinaryType"), pa.binary()),
+        (_fake_snowpark_type("TimeType"), pa.time64("us")),
+        (_fake_snowpark_type("TimestampType"), pa.timestamp("ns")),
+        (
+            _fake_snowpark_type("TimestampType", tz=SimpleNamespace(value="ntz")),
+            pa.timestamp("ns"),
+        ),
+        (
+            _fake_snowpark_type("TimestampType", tz=SimpleNamespace(value="ltz")),
+            None,
+        ),
+        (
+            _fake_snowpark_type("TimestampType", tz=SimpleNamespace(value="tz")),
+            None,
+        ),
+        (_fake_snowpark_type("CustomUnknownType"), None),
+    ],
+    ids=[
+        "integer",
+        "double",
+        "decimal_nonzero_scale",
+        "boolean",
+        "binary",
+        "time",
+        "timestamp_default",
+        "timestamp_ntz",
+        "timestamp_ltz",
+        "timestamp_tz",
+        "unknown",
+    ],
+)
+def test_snowpark_datatype_to_arrow_mapping(
+    snowpark_type: object, expected_arrow_type: pa.DataType | None
+) -> None:
+    """Snowpark field datatypes map to the expected canonical Arrow types."""
+    assert lazy_df_adapters._snowpark_datatype_to_arrow(snowpark_type) == (
+        expected_arrow_type
+    )
+
+
+def test_snowpark_stabilizes_all_null_first_page_using_snowpark_schema() -> None:
+    """All-NULL columns in chunk 0 resolve their Arrow types from Snowpark schema."""
+    ns_timestamp = pd.Timestamp("2026-01-02 03:04:05.123456789")
+
+    def make_chunk(offset: int, _limit: int) -> pd.DataFrame:
+        if offset == 0:
+            return pd.DataFrame(
+                {
+                    "label": [None, None],
+                    "qty": [None, None],
+                    "day": [None, None],
+                    "ts": [None, None],
+                }
+            )
+        return pd.DataFrame(
+            {
+                "label": ["alpha", None],
+                "qty": pd.Series([500, 600], dtype="int16"),
+                "day": [dt.date(2026, 1, 2), None],
+                "ts": pd.Series([ns_timestamp, pd.NaT]),
+            }
+        )
+
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame(
+            {
+                "label": ["x"],
+                "qty": [1],
+                "day": [dt.date(2026, 1, 1)],
+                "ts": [ns_timestamp],
+            }
+        ),
+        snowpark_schema=_fake_snowpark_schema(
+            ("label", _fake_snowpark_type("StringType")),
+            ("qty", _fake_snowpark_type("DecimalType", precision=10, scale=0)),
+            ("day", _fake_snowpark_type("DateType")),
+            ("ts", _fake_snowpark_type("TimestampType")),
+        ),
+        chunk_factory=make_chunk,
+    )
+    source = SnowparkDataframeSource(fake)
+
+    assert source.schema.field("label").type == pa.string()
+    assert source.schema.field("qty").type == pa.int64()
+    assert source.schema.field("day").type == pa.date32()
+    assert source.schema.field("ts").type == pa.timestamp("ns")
+
+    chunk1 = source.load_rows(2, 2)
+    assert chunk1.schema.equals(source.schema)
+    assert chunk1.column("label").to_pylist() == ["alpha", None]
+    assert chunk1.column("qty").to_pylist() == [500, 600]
+    assert chunk1.column("day").to_pylist() == [dt.date(2026, 1, 2), None]
+    assert chunk1.column("ts").to_pandas().iloc[0] == ns_timestamp
+    assert pd.isna(chunk1.column("ts").to_pandas().iloc[1])
+
+
+def test_snowpark_stabilizes_decimal_precision_across_chunks() -> None:
+    """Decimal columns widen to precision 38 so wider values in later chunks fit."""
+
+    def make_chunk(offset: int, _limit: int) -> pd.DataFrame:
+        if offset == 0:
+            return pd.DataFrame({"amt": [Decimal("1.23"), Decimal("4.56")]})
+        return pd.DataFrame({"amt": [Decimal("123456.78"), None]})
+
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"amt": [Decimal("1.23")]}),
+        chunk_factory=make_chunk,
+    )
+    source = SnowparkDataframeSource(fake)
+
+    assert source.schema.field("amt").type == pa.decimal128(38, 2)
+
+    chunk1 = source.load_rows(2, 2)
+    assert chunk1.schema.equals(source.schema)
+    assert chunk1.column("amt").to_pylist() == [Decimal("123456.78"), None]
+
+
+def test_snowpark_limit_zero_short_circuits_without_query_or_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A zero-limit request returns an empty table without querying Snowflake."""
+    fake = _make_fake_snowpark_df()
+    source = SnowparkDataframeSource(fake)
+    _ = source.schema
+    warnings = _capture_warnings(monkeypatch)
+
+    chunk = source.load_rows(200_000, 0)
+
+    assert chunk.num_rows == 0
+    assert chunk.schema.equals(source.schema)
+    assert len(fake.limit_calls) == 1
+    assert warnings == []
+
+
+def test_snowpark_caches_columns_metadata_across_chunks() -> None:
+    """Immutable column metadata is read once per source, not on every chunk."""
+    fake = _make_fake_snowpark_df(10)
+    source = SnowparkDataframeSource(fake)
+
+    source.load_rows(1, 2)
+    source.load_rows(3, 2)
+    source.load_rows(0, 2, sort=SortSpec("b"))
+
+    assert fake.columns_calls == 1
 
 
 def test_snowpark_schema_probe_degrades_when_ordering_unsupported() -> None:
-    """The first-page schema probe falls back when no column is orderable."""
+    """The first-page schema probe falls back to an unordered query when no column is orderable."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2], "b": [3, 4]}),
         unsortable_columns={"a", "b"},
@@ -487,61 +966,58 @@ def test_snowpark_schema_probe_degrades_when_ordering_unsupported() -> None:
     assert fake.to_pandas_calls[-1][0] is None
 
 
-def test_snowpark_reuses_and_slices_initial_page() -> None:
-    """A covered page-zero request reuses and slices the schema probe result."""
-    fake = _make_fake(DEFAULT_PAGE_SIZE + 1)
+@pytest.mark.parametrize(
+    ("total_rows", "requested_limit", "expected_rows", "expected_limit_calls"),
+    [
+        (DEFAULT_PAGE_SIZE + 1, 7, 7, [(DEFAULT_PAGE_SIZE, 0)]),
+        (
+            DEFAULT_PAGE_SIZE + 1,
+            DEFAULT_PAGE_SIZE + 1,
+            DEFAULT_PAGE_SIZE + 1,
+            [(DEFAULT_PAGE_SIZE, 0), (DEFAULT_PAGE_SIZE + 1, 0)],
+        ),
+        (10, DEFAULT_PAGE_SIZE + 1, 10, [(DEFAULT_PAGE_SIZE, 0)]),
+    ],
+    ids=[
+        "sliced_from_cached_page",
+        "oversized_request_requeries",
+        "short_cached_page_is_complete",
+    ],
+)
+def test_snowpark_initial_page_cache_behavior(
+    total_rows: int,
+    requested_limit: int,
+    expected_rows: int,
+    expected_limit_calls: list[tuple[int, int]],
+) -> None:
+    """First-page requests reuse the cached schema probe only when it covers them."""
+    fake = _make_fake_snowpark_df(total_rows)
     source = SnowparkDataframeSource(fake)
     _ = source.schema
 
-    chunk = source.load_rows(0, 7)
+    chunk = source.load_rows(0, requested_limit)
 
-    assert chunk.num_rows == 7
-    assert len(fake.limit_calls) == 1
-
-
-def test_snowpark_oversized_initial_request_issues_fresh_query() -> None:
-    """A request larger than a full cached page is not under-returned."""
-    fake = _make_fake(DEFAULT_PAGE_SIZE + 1)
-    source = SnowparkDataframeSource(fake)
-    _ = source.schema
-
-    chunk = source.load_rows(0, DEFAULT_PAGE_SIZE + 1)
-
-    assert chunk.num_rows == DEFAULT_PAGE_SIZE + 1
-    assert fake.limit_calls == [
-        (DEFAULT_PAGE_SIZE, 0),
-        (DEFAULT_PAGE_SIZE + 1, 0),
-    ]
-
-
-def test_snowpark_short_initial_page_is_known_to_be_complete() -> None:
-    """A short cached first page satisfies an oversized page-zero request."""
-    fake = _make_fake(10)
-    source = SnowparkDataframeSource(fake)
-    _ = source.schema
-
-    chunk = source.load_rows(0, DEFAULT_PAGE_SIZE + 1)
-
-    assert chunk.num_rows == 10
-    assert fake.limit_calls == [(DEFAULT_PAGE_SIZE, 0)]
+    assert chunk.num_rows == expected_rows
+    assert fake.limit_calls == expected_limit_calls
 
 
 def test_snowpark_later_chunks_align_to_canonical_schema() -> None:
-    """Later query results are reordered to the first page's canonical schema."""
-    source = SnowparkDataframeSource(_make_fake())
-    _ = source.schema
+    """Later query results are reordered and cast to the canonical schema."""
 
-    def query_with_reordered_columns(
-        offset: int, limit: int, *, sort: SortSpec | None
-    ) -> pa.Table:
-        return pa.table(
+    def make_chunk(offset: int, _limit: int) -> pd.DataFrame:
+        if offset == 0:
+            return pd.DataFrame({"a": [0, 1], "b": [0, 2]})
+        return pd.DataFrame(
             {
-                "b": pa.array([4], type=pa.int32()),
-                "a": pa.array([2], type=pa.int32()),
+                "b": pd.Series([4], dtype="int32"),
+                "a": pd.Series([2], dtype="int32"),
             }
         )
 
-    source._query_chunk = query_with_reordered_columns  # type: ignore[method-assign]
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), chunk_factory=make_chunk)
+    source = SnowparkDataframeSource(fake)
+    _ = source.schema
+
     chunk = source.load_rows(1, 1)
 
     assert chunk.schema.names == ["a", "b"]
@@ -553,13 +1029,8 @@ def test_snowpark_warns_once_for_concurrent_deep_offsets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Concurrent deep-offset requests emit one warning per source."""
-    source = SnowparkDataframeSource(_make_fake())
-    warnings: list[str] = []
-
-    def record_warning(message: str, *args: object, **_kwargs: object) -> None:
-        warnings.append(message % args)
-
-    monkeypatch.setattr(lazy_df_adapters._LOGGER, "warning", record_warning)
+    source = SnowparkDataframeSource(_make_fake_snowpark_df())
+    warnings = _capture_warnings(monkeypatch)
     with ThreadPoolExecutor(max_workers=4) as executor:
         futures = [
             executor.submit(source.load_rows, 100_001 + offset, 1)
@@ -572,12 +1043,24 @@ def test_snowpark_warns_once_for_concurrent_deep_offsets(
     assert "Requesting a deep offset" in warnings[0]
 
 
-def test_snowpark_serializes_concurrent_queries() -> None:
-    """Chunk execution is serialized for supported non-thread-safe sessions."""
-    fake = _make_fake()
+@pytest.mark.parametrize(
+    ("thread_safe", "expected_max_active"),
+    [
+        (False, 1),
+        (True, 2),
+    ],
+    ids=["non_thread_safe_serializes", "thread_safe_runs_in_parallel"],
+)
+def test_snowpark_session_concurrency_respects_thread_safety(
+    thread_safe: bool,
+    expected_max_active: int,
+) -> None:
+    """Concurrent chunk queries serialize only on non-thread-safe sessions."""
+    session = _FakeSnowparkSession(thread_safe=thread_safe)
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
     source = SnowparkDataframeSource(fake)
     _ = source.schema
-    fake.session.query_barrier = threading.Barrier(2)
+    session.query_barrier = threading.Barrier(2)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(source.load_rows, 1, 1)
@@ -585,60 +1068,81 @@ def test_snowpark_serializes_concurrent_queries() -> None:
         first.result()
         second.result()
 
-    assert fake.session.max_active_queries == 1
+    assert session.max_active_queries == expected_max_active
 
 
 def test_snowpark_serializes_queries_across_sources_for_same_session() -> None:
-    """Cold dataframes sharing a session serialize schema and row queries."""
+    """Cold dataframes sharing a session serialize count, schema, and row queries."""
     session = _FakeSnowparkSession()
-    first_fake = _FakeSnowparkDataFrame(_make_pdf(), session=session)
-    second_fake = _FakeSnowparkDataFrame(_make_pdf(), session=session)
+    first_fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
+    second_fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
     first_source = SnowparkDataframeSource(first_fake)
     second_source = SnowparkDataframeSource(second_fake)
     session.query_barrier = threading.Barrier(2)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(first_source.load_rows, 1, 1)
-        second = executor.submit(second_source.load_rows, 2, 1)
+        first = executor.submit(lambda: first_source.row_count)
+        second = executor.submit(second_source.load_rows, 1, 1)
         first.result()
         second.result()
 
     assert session.max_active_queries == 1
 
 
-def test_snowpark_query_lock_without_session_uses_fallback() -> None:
-    """A dataframe without a session shares the process-wide fallback lock."""
+def test_snowpark_query_lock_uses_private_session_fallback() -> None:
+    """Older Snowpark objects exposing only ``_session`` share a per-session lock."""
+    session = _FakeSnowparkSession()
 
-    class _NoSession:
-        session = None
-
-    assert (
-        lazy_df_adapters._get_snowpark_query_lock(_NoSession())
-        is lazy_df_adapters._SNOWPARK_FALLBACK_QUERY_LOCK
+    first_lock = lazy_df_adapters._get_snowpark_query_lock(
+        SimpleNamespace(_session=session)
     )
+    second_lock = lazy_df_adapters._get_snowpark_query_lock(
+        SimpleNamespace(_session=session)
+    )
+    assert first_lock is second_lock
+    assert first_lock is not lazy_df_adapters._SNOWPARK_FALLBACK_QUERY_LOCK
 
 
-def test_snowpark_query_lock_non_weakreferenceable_session_uses_fallback() -> None:
-    """A session that cannot be weak-referenced falls back to the shared lock."""
-
-    class _IntSession:
+@pytest.mark.parametrize(
+    "snowpark_df",
+    [
+        SimpleNamespace(session=None),
         # ``int`` is hashable but not weak-referenceable, so WeakKeyDictionary
-        # raises TypeError when it is used as a key.
-        session = 12345
-
+        # raises TypeError when used as a key.
+        SimpleNamespace(session=12345),
+    ],
+    ids=["missing_session", "non_weakref_session"],
+)
+def test_snowpark_query_lock_uses_shared_fallback_lock(snowpark_df: object) -> None:
+    """Dataframes without a weak-referenceable session use the fallback lock."""
     assert (
-        lazy_df_adapters._get_snowpark_query_lock(_IntSession())
+        lazy_df_adapters._get_snowpark_query_lock(snowpark_df)
         is lazy_df_adapters._SNOWPARK_FALLBACK_QUERY_LOCK
     )
 
 
 def test_snowpark_schema_from_empty_result() -> None:
     """Schema derivation and paging work when the first page returns no rows."""
-    fake = _make_fake(0)
+    fake = _make_fake_snowpark_df(0)
     source = SnowparkDataframeSource(fake)
 
     assert source.schema.names == ["a", "b"]
     assert source.load_rows(0, 5).num_rows == 0
+
+
+def test_align_to_schema_handles_duplicate_column_names() -> None:
+    """_align_to_schema does not crash on tables with duplicate column names."""
+    schema = pa.schema([("a", pa.int64()), ("a", pa.int64())])
+    table = pa.Table.from_arrays(
+        [pa.array([1], type=pa.int32()), pa.array([2], type=pa.int32())],
+        names=["a", "a"],
+    )
+
+    aligned = _align_to_schema(table, schema)
+
+    assert aligned.schema.equals(schema)
+    assert aligned.column(0).to_pylist() == [1]
+    assert aligned.column(1).to_pylist() == [2]
 
 
 class _FakeCollected:
@@ -781,40 +1285,27 @@ def test_try_create_native_source_returns_none_for_plain_object() -> None:
     assert try_create_native_source([1, 2, 3]) is None
 
 
-def test_try_create_native_source_detects_snowpark(
+@pytest.mark.parametrize(
+    ("is_polars", "is_snowpark", "expected_type"),
+    [
+        (False, True, SnowparkDataframeSource),
+        (True, True, PolarsLazyFrameSource),
+    ],
+    ids=["snowpark_detected", "polars_takes_precedence"],
+)
+def test_try_create_native_source_adapter_selection(
     monkeypatch: pytest.MonkeyPatch,
+    is_polars: bool,
+    is_snowpark: bool,
+    expected_type: type[object],
 ) -> None:
-    """Optional-dependency-safe Snowpark detection creates the native source."""
+    """``try_create_native_source`` selects the expected adapter from detectors."""
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: is_polars)
     monkeypatch.setattr(
-        lazy_df_adapters.dataframe_util,
-        "is_polars_lazyframe",
-        lambda _data: False,
-    )
-    monkeypatch.setattr(
-        lazy_df_adapters.dataframe_util,
-        "is_snowpark_data_object",
-        lambda _data: True,
+        dataframe_util, "is_snowpark_data_object", lambda _data: is_snowpark
     )
 
-    assert isinstance(try_create_native_source(_make_fake()), SnowparkDataframeSource)
-
-
-def test_try_create_native_source_prioritizes_polars(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Polars detection remains first if detector predicates ever overlap."""
-    monkeypatch.setattr(
-        lazy_df_adapters.dataframe_util,
-        "is_polars_lazyframe",
-        lambda _data: True,
-    )
-    monkeypatch.setattr(
-        lazy_df_adapters.dataframe_util,
-        "is_snowpark_data_object",
-        lambda _data: True,
-    )
-
-    assert isinstance(try_create_native_source(object()), PolarsLazyFrameSource)
+    assert isinstance(try_create_native_source(_make_fake_snowpark_df()), expected_type)
 
 
 @pytest.mark.require_integration

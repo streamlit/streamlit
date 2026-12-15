@@ -25,7 +25,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from streamlit import dataframe_util
 from streamlit.dataframe import lazy_df_source as dataframe_source
+from streamlit.dataframe.lazy_df_adapters import SnowparkDataframeSource
 from streamlit.dataframe.lazy_df_source import (
     AUTO_LAZY_ROW_THRESHOLD,
     FORCED_LAZY_MIN_ROWS,
@@ -76,15 +78,16 @@ class _UnknownRowCountSource:
         return pa.table({"a": []}, schema=self.schema)
 
 
-class _SnowparkShapedSource:
-    """Minimal row-count stub for Snowpark resolution behavior."""
+class _FakeSnowparkObject:
+    """Minimal Snowpark-like object exercising real native-adapter resolution."""
 
-    def __init__(self, row_count: int | None, *, count_raises: bool = False) -> None:
+    def __init__(self, row_count: int, *, count_raises: bool = False) -> None:
         self._row_count = row_count
         self._count_raises = count_raises
+        self.count_calls = 0
 
-    @property
-    def row_count(self) -> int | None:
+    def count(self) -> int:
+        self.count_calls += 1
         if self._count_raises:
             raise RuntimeError("Snowflake count query failed")
         return self._row_count
@@ -434,6 +437,12 @@ def test_resolve_forced_lazy_unknown_row_count_native_source_raises(
         (True, FORCED_LAZY_MIN_ROWS, False),
         (True, FORCED_LAZY_MIN_ROWS + 1, True),
     ],
+    ids=[
+        "auto_at_threshold",
+        "auto_above_threshold",
+        "forced_at_threshold",
+        "forced_above_threshold",
+    ],
 )
 def test_resolve_snowpark_native_source_thresholds(
     monkeypatch: pytest.MonkeyPatch,
@@ -441,38 +450,45 @@ def test_resolve_snowpark_native_source_thresholds(
     row_count: int,
     expected_lazy: bool,
 ) -> None:
-    """Snowpark sources use the generic auto and forced lazy thresholds."""
-    native_source = _SnowparkShapedSource(row_count)
+    """Detected Snowpark objects resolve through SnowparkDataframeSource."""
+    fake = _FakeSnowparkObject(row_count)
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
     )
 
-    resolved = resolve_lazy_source(object(), lazy, is_selection_activated=False)
+    resolved = resolve_lazy_source(fake, lazy, is_selection_activated=False)
 
     if expected_lazy:
-        assert resolved is native_source
+        assert isinstance(resolved, SnowparkDataframeSource)
+        assert resolved.row_count == row_count
     else:
         assert resolved is None
+    assert fake.count_calls == 1
 
 
 def test_resolve_snowpark_count_failure_falls_back_for_auto(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An unavailable Snowpark count preserves the auto preview fallback."""
-    native_source = _SnowparkShapedSource(None, count_raises=True)
+    """``lazy=None`` logs and falls back to the preview path when Snowpark ``count()`` fails."""
+    fake = _FakeSnowparkObject(0, count_raises=True)
     info_messages: list[str] = []
 
     def record_info(message: str, *args: object, **_kwargs: object) -> None:
         info_messages.append(message % args)
 
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
     )
     monkeypatch.setattr(dataframe_source._LOGGER, "info", record_info)
 
-    resolved = resolve_lazy_source(object(), None, is_selection_activated=False)
+    resolved = resolve_lazy_source(fake, None, is_selection_activated=False)
 
     assert resolved is None
+    assert fake.count_calls == 1
     assert len(info_messages) == 1
     assert "Could not determine row count" in info_messages[0]
 
@@ -481,32 +497,30 @@ def test_resolve_snowpark_count_failure_raises_when_forced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An explicit lazy request surfaces a failed Snowpark count as an API error."""
-    native_source = _SnowparkShapedSource(None, count_raises=True)
+    fake = _FakeSnowparkObject(0, count_raises=True)
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
     )
 
     with pytest.raises(StreamlitAPIException, match="could not determine"):
-        resolve_lazy_source(object(), True, is_selection_activated=False)
+        resolve_lazy_source(fake, True, is_selection_activated=False)
 
 
 def test_resolve_lazy_false_bypasses_snowpark_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """lazy=False preserves the capped preview without constructing an adapter."""
-    adapter_calls = 0
-
-    def create_native_source(_data: object) -> _SnowparkShapedSource:
-        nonlocal adapter_calls
-        adapter_calls += 1
-        return _SnowparkShapedSource(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
-
+    """lazy=False preserves the capped preview without calling Snowpark count."""
+    fake = _FakeSnowparkObject(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", create_native_source
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
     )
 
-    assert resolve_lazy_source(object(), False, is_selection_activated=False) is None
-    assert adapter_calls == 0
+    assert resolve_lazy_source(fake, False, is_selection_activated=False) is None
+    assert fake.count_calls == 0
 
 
 @pytest.mark.require_integration

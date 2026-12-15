@@ -45,9 +45,11 @@ st.dataframe(orders)
 With the default `lazy=None`, Streamlit loads Snowpark results with more than
 10,000 rows in chunks and pushes sorting into the Snowpark query. Use
 `lazy=True` to request lazy loading for smaller results; results with 1,000 rows
-or fewer are still loaded eagerly. Search, CSV download, selections, and Pandas
-Styler formatting aren't available in lazy mode. Deep scrolling uses Snowflake
-`OFFSET` queries and can consume additional time and warehouse credits.
+or fewer are still loaded eagerly. Search, CSV download, and selections aren't
+available in lazy mode. Deep scrolling uses Snowflake `OFFSET` queries and can
+consume additional time and warehouse credits; adding an explicit `.sort(...)`
+on a key column preserves that order and avoids sorting by all orderable
+columns on every chunk.
 
 ## Caller's rights connection (Streamlit in Snowflake only)
 

@@ -20,9 +20,8 @@ the internal :class:`~streamlit.dataframe.lazy_df_source.DataframeSource` protoc
 
 Available adapters:
 - Polars ``LazyFrame``: ``.slice(offset, limit).collect()`` per chunk.
-- Snowpark ``DataFrame`` / ``Table``: deterministic ``ORDER BY`` + ``LIMIT/OFFSET``
-  ("offset" mode). Efficient deep random access (materialized row-index table)
-  is intentionally out of scope for the first version.
+- Snowpark ``DataFrame`` / ``Table``: queries chunks with ``ORDER BY`` and
+  ``LIMIT/OFFSET``.
 
 Adapters use optional detection only and never require new dependencies.
 """
@@ -30,6 +29,7 @@ Adapters use optional detection only and never require new dependencies.
 from __future__ import annotations
 
 import threading
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Final
 from weakref import WeakKeyDictionary
 
@@ -38,29 +38,70 @@ from streamlit.dataframe.lazy_df_source import DEFAULT_PAGE_SIZE, AccessMode
 from streamlit.logger import get_logger
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
     import pyarrow as pa
 
     from streamlit.dataframe.lazy_df_source import DataframeSource, SortSpec
 
 _LOGGER: Final = get_logger(__name__)
 
-# Snowpark query submission was not thread-safe in all versions that Streamlit
-# supports. Share a lock across dataframes from the same session while allowing
-# independent sessions to execute concurrently. Weak keys avoid extending a
-# session's lifetime; the fallback covers unusual non-weak-referenceable session
-# implementations without importing Snowpark.
+# Serialize queries per non-thread-safe Snowpark session while letting
+# independent and thread-safe sessions run concurrently. Weak keys avoid
+# pinning sessions in memory, and the fallback lock covers sessions that
+# cannot be weak-referenced.
 _SNOWPARK_SESSION_LOCKS: Final[WeakKeyDictionary[object, threading.Lock]] = (
     WeakKeyDictionary()
 )
 _SNOWPARK_SESSION_LOCKS_GUARD: Final = threading.Lock()
 _SNOWPARK_FALLBACK_QUERY_LOCK: Final = threading.Lock()
 
+# Snowpark datatype class names that Snowflake cannot include in an ORDER BY
+# clause. Excluding them proactively from tiebreaker columns avoids paying for
+# a guaranteed failed compilation round-trip on every render.
+_UNORDERABLE_SNOWPARK_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "GeographyType",
+        "GeometryType",
+        "ArrayType",
+        "MapType",
+        "StructType",
+        "VectorType",
+    }
+)
 
-def _get_snowpark_query_lock(snowpark_df: object) -> threading.Lock:
-    """Return the lock shared by dataframes from ``snowpark_df``'s session."""
+# Exception class names that indicate a transport, session, or fetch failure
+# rather than an ORDER BY compatibility failure. These fail fast instead of
+# retrying with a weaker ordering or disabling deterministic tiebreakers.
+_NON_ORDERING_EXCEPTION_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "SnowparkSessionException",
+        "SnowparkFetchDataException",
+        "OperationalError",
+        "InterfaceError",
+    }
+)
+
+
+def _get_snowpark_query_lock(
+    snowpark_df: object,
+) -> AbstractContextManager[object]:
+    """Return a context manager serializing queries on non-thread-safe sessions."""
     session = getattr(snowpark_df, "session", None)
     if session is None:
+        # Older Snowpark releases only exposed the private ``_session``
+        # attribute.
+        session = getattr(snowpark_df, "_session", None)
+    if session is None:
         return _SNOWPARK_FALLBACK_QUERY_LOCK
+
+    # Skip client-side locking on thread-safe sessions so shared sessions (such
+    # as Streamlit in Snowflake's ``get_active_session()``) do not block other
+    # viewers. Snowpark >= 1.24 sets this flag on ``session._conn`` (see
+    # ``connections/query_telemetry.py``).
+    server_connection = getattr(session, "_conn", None)
+    if getattr(server_connection, "_thread_safe_session_enabled", False) is True:
+        return nullcontext()
 
     with _SNOWPARK_SESSION_LOCKS_GUARD:
         try:
@@ -72,6 +113,216 @@ def _get_snowpark_query_lock(snowpark_df: object) -> threading.Lock:
         except TypeError:
             # WeakKeyDictionary requires weak-referenceable, hashable keys.
             return _SNOWPARK_FALLBACK_QUERY_LOCK
+
+
+def _is_non_ordering_error(ex: Exception) -> bool:
+    """Return ``True`` when ``ex`` clearly reflects a non-ordering failure."""
+    # OSError covers TimeoutError, ConnectionError, and PermissionError;
+    # TypeError covers signature mismatches (e.g. older Snowpark without
+    # ``limit(..., offset=...)``).
+    return (
+        isinstance(ex, (OSError, TypeError))
+        or type(ex).__name__ in _NON_ORDERING_EXCEPTION_NAMES
+    )
+
+
+def _has_top_level_order_by(sql: str) -> bool:
+    """Return ``True`` if ``sql`` has a top-level ``ORDER BY`` clause."""
+    depth = 0
+    i = 0
+    n = len(sql)
+    prev_word = ""
+
+    while i < n:
+        ch = sql[i]
+
+        # Skip single-quoted string literals (including '' and \' escapes) and
+        # double-quoted identifiers (including "" escapes).
+        if ch in {"'", '"'}:
+            i += 1
+            while i < n:
+                if ch == "'" and sql[i] == "\\":
+                    i += 2
+                    continue
+                if sql[i] == ch:
+                    i += 1
+                    if i < n and sql[i] == ch:
+                        i += 1
+                        continue
+                    break
+                i += 1
+            if depth == 0:
+                prev_word = ""
+            continue
+
+        # Skip SQL line comments (-- ...).
+        if sql.startswith("--", i):
+            newline = sql.find("\n", i + 2)
+            i = n if newline == -1 else newline + 1
+            continue
+
+        # Skip SQL block comments (/* ... */).
+        if sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+
+        if ch == ")":
+            depth = max(0, depth - 1)
+            i += 1
+            if depth == 0:
+                prev_word = ""
+            continue
+
+        if ch.isalpha() or ch == "_":
+            start = i
+            i += 1
+            while i < n and (sql[i].isalnum() or sql[i] == "_"):
+                i += 1
+            if depth == 0:
+                word = sql[start:i].upper()
+                if prev_word == "ORDER" and word == "BY":
+                    return True
+                prev_word = word
+            continue
+
+        if not ch.isspace() and depth == 0:
+            prev_word = ""
+        i += 1
+
+    return False
+
+
+def _has_existing_ordering(snowpark_df: object) -> bool:
+    """Return ``True`` if ``snowpark_df`` already defines a top-level ordering."""
+    plan = getattr(snowpark_df, "_plan", None)
+    source_plan = getattr(plan, "source_plan", None)
+    if type(source_plan).__name__ == "Sort":
+        return True
+
+    try:
+        # Snowpark compiles the logical plan lazily when reading ``queries``;
+        # treat compilation failures as unknown ordering.
+        queries = getattr(snowpark_df, "queries", None)
+    except Exception:
+        return False
+
+    if isinstance(queries, dict):
+        sql_list = queries.get("queries")
+        if isinstance(sql_list, (list, tuple)) and sql_list:
+            # Preceding statements are setup DDL (e.g. temp tables); the final
+            # statement is the SELECT that produces rows.
+            return _has_top_level_order_by(str(sql_list[-1]))
+
+    return False
+
+
+def _snowpark_datatype_to_arrow(datatype: object) -> pa.DataType | None:
+    """Map a Snowpark field datatype object to a stable Arrow type, if known."""
+    import pyarrow as pa
+
+    match type(datatype).__name__:
+        case "ByteType" | "ShortType" | "IntegerType" | "LongType":
+            return pa.int64()
+        case "FloatType" | "DoubleType":
+            return pa.float64()
+        case "DecimalType":
+            return pa.int64() if getattr(datatype, "scale", 0) == 0 else pa.float64()
+        case "BooleanType":
+            return pa.bool_()
+        case (
+            "StringType"
+            | "VariantType"
+            | "ArrayType"
+            | "MapType"
+            | "StructType"
+            | "GeographyType"
+            | "GeometryType"
+        ):
+            return pa.string()
+        case "BinaryType":
+            return pa.binary()
+        case "DateType":
+            return pa.date32()
+        case "TimeType":
+            return pa.time64("us")
+        case "TimestampType":
+            # Snowflake defaults to nanosecond precision and Snowpark's
+            # ``to_pandas()`` emits ``datetime64[ns]``. Skip timezone-aware
+            # timestamps (LTZ/TZ) because ``TimestampType`` does not carry the
+            # concrete timezone name needed for an Arrow ``tz`` parameter.
+            tz = getattr(datatype, "tz", None)
+            tz_value = str(getattr(tz, "value", tz)).lower() if tz is not None else ""
+            if tz_value in {"", "default", "ntz"}:
+                return pa.timestamp("ns")
+            return None
+        case _:
+            return None
+
+
+def _stabilize_snowpark_table(
+    table: pa.Table, snowpark_fields: list[Any] | None
+) -> pa.Table:
+    """Stabilize first-chunk Arrow types so later Snowpark chunks cast cleanly.
+
+    Snowpark's ``to_pandas()`` dynamically picks narrow integer dtypes
+    (``int8``/``int16``/``int32``) per batch and produces all-``None`` object
+    columns (``pa.null()``) when a column is empty in the first chunk. Widening
+    narrow numeric types and resolving ``pa.null()`` columns from Snowpark's
+    schema keeps the canonical schema compatible with later chunks.
+    """
+    import pyarrow as pa
+
+    # Drop pandas schema metadata so the frontend reads the stabilized Arrow
+    # field types directly instead of stale first-chunk pandas dtypes (such as
+    # ``empty`` or ``int8``).
+    table = table.replace_schema_metadata(None)
+
+    fields: list[pa.Field[Any]] = []
+    changed = False
+    for idx, field in enumerate(table.schema):
+        target_type: pa.DataType | None = None
+        if pa.types.is_signed_integer(field.type) and field.type != pa.int64():
+            target_type = pa.int64()
+        elif pa.types.is_unsigned_integer(field.type) and field.type != pa.uint64():
+            target_type = pa.uint64()
+        elif pa.types.is_float16(field.type) or pa.types.is_float32(field.type):
+            target_type = pa.float64()
+        elif pa.types.is_decimal128(field.type) and field.type.precision < 38:
+            target_type = pa.decimal128(38, field.type.scale)
+        elif (
+            pa.types.is_null(field.type)
+            and snowpark_fields is not None
+            and idx < len(snowpark_fields)
+        ):
+            target_type = _snowpark_datatype_to_arrow(
+                getattr(snowpark_fields[idx], "datatype", None)
+            )
+
+        if target_type is not None:
+            fields.append(field.with_type(target_type))
+            changed = True
+        else:
+            fields.append(field)
+
+    if not changed:
+        return table
+
+    canonical_schema = pa.schema(fields)
+    try:
+        return table.cast(canonical_schema)
+    except Exception as ex:
+        _LOGGER.warning(
+            "Could not stabilize Snowpark initial chunk schema; "
+            "keeping inferred chunk schema.",
+            exc_info=ex,
+        )
+        return table
 
 
 def try_create_native_source(data: object) -> DataframeSource | None:
@@ -91,8 +342,14 @@ def _align_to_schema(table: pa.Table, schema: pa.Schema) -> pa.Table:
     if table.schema.equals(schema, check_metadata=False):
         return table
     try:
-        # Reorder columns to the canonical schema order before casting.
-        if set(table.column_names) == set(schema.names):
+        # Reorder uniquely named columns to the canonical schema order before
+        # casting. Skip reordering when names contain duplicates because
+        # ``Table.select`` rejects ambiguous field references.
+        if (
+            len(set(schema.names)) == len(schema.names)
+            and set(table.column_names) == set(schema.names)
+            and table.column_names != schema.names
+        ):
             table = table.select(schema.names)
         return table.cast(schema)
     except Exception as ex:
@@ -188,18 +445,15 @@ class PolarsLazyFrameSource:
 class SnowparkDataframeSource:
     """Lazy source backed by a Snowpark ``DataFrame`` or ``Table``.
 
-    Uses deterministic ``ORDER BY`` + ``LIMIT/OFFSET`` ("offset" mode). Deep
-    offsets can be slow on Snowflake; this is acceptable for browsing and as a
-    fallback, but it is not efficient arbitrary random access. A materialized
-    row-index mode is reserved for a later phase.
+    Fetches row ranges using ``ORDER BY`` with ``LIMIT/OFFSET``. Deep offsets
+    require Snowflake to scan skipped rows, so this supports browsing rather
+    than fast arbitrary random access.
 
-    If a dataframe contains a column that cannot appear in an ``ORDER BY`` (for
-    example ``GEOGRAPHY``/``GEOMETRY``), the source degrades to a less strict
-    ordering, so pagination for that dataframe may not be fully deterministic.
-
-    .. note::
-        Snowpark execution cannot be tested locally without a Snowflake account.
-        Unit tests mock the Snowpark object.
+    When the Snowpark query already defines a top-level ``ORDER BY``, unsorted
+    pagination preserves it. Otherwise, chunks order by all orderable columns
+    for deterministic pagination, degrading to a less strict ordering if
+    Snowflake rejects an unorderable column type (such as ``GEOGRAPHY`` or
+    ``GEOMETRY``).
     """
 
     # Warn when a chunk offset gets deep enough that Snowflake must skip many
@@ -212,28 +466,32 @@ class SnowparkDataframeSource:
         self._df: Any = snowpark_df
         self._row_count: int | None = None
         self._schema: pa.Schema | None = None
-        # The first page is loaded to derive a canonical schema; cache it so the
-        # initial chunk request does not re-query.
+        # Cache the first page fetched during schema resolution to avoid re-querying it.
         self._initial_table: pa.Table | None = None
+        # Cached immutable metadata resolved once from ``self._df``.
+        self._column_names: list[str] | None = None
+        self._snowpark_fields: list[Any] | None = None
+        self._orderable_columns: list[str] = []
+        self._has_user_ordering = False
         self._warned_deep_offset = False
-        # Whether a full ORDER BY works for this dataframe. Orderability depends
-        # on column types (e.g. GEOGRAPHY cannot be ordered), not the query, so
-        # this is safe to reuse across chunks and sort specs. Set to False on
-        # the first failure so later chunks skip the known-bad query instead of
-        # retrying (and re-logging) it on every page. A one-off non-ordering
-        # error also disables full ordering for this short-lived, per-render
-        # source, which we accept over paying the failed query per page.
-        self._all_columns_orderable = True
-        # Guards lazy metadata initialization and the one-shot warning flag.
-        # Chunk requests run in worker threads (asyncio.to_thread), so concurrent
-        # first accesses could otherwise issue duplicate queries or warnings.
-        self._lock = threading.Lock()
+        # Whether ordering by all orderable tiebreaker columns works for this
+        # dataframe. Set to False on the first tiebreaker ordering failure so
+        # later chunks skip the known-bad query instead of retrying (and
+        # re-logging) it on every page.
+        self._tiebreaker_ordering_enabled = True
+        # Separate locks keep initialization independent and enforce a strict
+        # lock hierarchy (init locks -> ``_metadata_lock`` -> ``_query_lock``;
+        # ``_flag_lock`` is leaf-only and never held across I/O).
+        self._row_count_lock = threading.Lock()
+        self._schema_lock = threading.Lock()
+        self._metadata_lock = threading.Lock()
+        self._flag_lock = threading.Lock()
         self._query_lock = _get_snowpark_query_lock(snowpark_df)
 
     @property
     def row_count(self) -> int:
         if self._row_count is None:
-            with self._lock:
+            with self._row_count_lock:
                 if self._row_count is None:
                     with self._query_lock:
                         self._row_count = int(self._df.count())
@@ -242,15 +500,17 @@ class SnowparkDataframeSource:
     @property
     def schema(self) -> pa.Schema:
         if self._schema is None:
-            with self._lock:
+            with self._schema_lock:
                 if self._schema is None:
                     # Loading (and caching) the first page also derives a stable
                     # Arrow schema and avoids a second query on the initial
                     # render.
-                    self._initial_table = self._query_chunk(
-                        0, DEFAULT_PAGE_SIZE, sort=None
+                    raw_table = self._query_chunk(0, DEFAULT_PAGE_SIZE, sort=None)
+                    initial_table = _stabilize_snowpark_table(
+                        raw_table, self._snowpark_fields
                     )
-                    self._schema = self._initial_table.schema
+                    self._initial_table = initial_table
+                    self._schema = initial_table.schema
         return self._schema
 
     @property
@@ -273,15 +533,14 @@ class SnowparkDataframeSource:
         offset = max(0, offset)
         limit = max(0, limit)
 
-        # Reuse the cached first page (used to derive the schema) when it fully
-        # covers the requested window: either it holds at least ``limit`` rows,
-        # or it is the entire dataset (fewer than a full page exists). Otherwise
-        # (e.g. a client requesting a window larger than the cached page) fall
-        # through to a fresh query so we don't under-return rows.
+        if limit == 0:
+            return schema.empty_table()
+
+        # Reuse the first page cached during schema resolution when it covers
+        # the request (at least ``limit`` rows, or the complete sub-page
+        # dataset).
         cached = self._initial_table
         if sort is None and offset == 0 and cached is not None:
-            # The cached page covers the request when it holds at least
-            # ``limit`` rows, or it already is the entire (sub-page) dataset.
             cache_covers_request = (
                 limit <= cached.num_rows or cached.num_rows < DEFAULT_PAGE_SIZE
             )
@@ -289,33 +548,86 @@ class SnowparkDataframeSource:
                 return cached.slice(0, limit)
 
         if offset > self._DEEP_OFFSET_WARNING_THRESHOLD:
-            with self._lock:
+            should_warn = False
+            with self._flag_lock:
                 if not self._warned_deep_offset:
                     self._warned_deep_offset = True
-                    _LOGGER.warning(
-                        "Requesting a deep offset (%s) from a Snowpark dataframe. "
-                        "Deep offsets can be slow and consume warehouse credits.",
-                        offset,
+                    should_warn = True
+            if should_warn:
+                _LOGGER.warning(
+                    "Requesting a deep offset (%s) from a Snowpark dataframe. "
+                    "Deep offsets can be slow and consume warehouse credits.",
+                    offset,
+                )
+
+        chunk = self._query_chunk(offset, limit, sort=sort).replace_schema_metadata(
+            None
+        )
+        return _align_to_schema(chunk, schema)
+
+    def _ensure_df_metadata(self) -> list[str]:
+        """Resolve and cache immutable column, schema, and ordering metadata."""
+        if self._column_names is None:
+            with self._metadata_lock:
+                if self._column_names is None:
+                    # Resolving ``DataFrame.columns`` or ``schema`` can trigger
+                    # session-backed schema analysis in older Snowpark versions,
+                    # so protect this metadata access with the query lock.
+                    with self._query_lock:
+                        column_names = [str(name) for name in self._df.columns]
+                        sp_schema = getattr(self._df, "schema", None)
+                        fields = getattr(sp_schema, "fields", None)
+                        snowpark_fields: list[Any] | None = None
+                        unorderable_indices: set[int] = set()
+                        if isinstance(fields, (list, tuple)) and len(fields) == len(
+                            column_names
+                        ):
+                            snowpark_fields = list(fields)
+                            unorderable_indices = {
+                                idx
+                                for idx, field in enumerate(snowpark_fields)
+                                if type(getattr(field, "datatype", None)).__name__
+                                in _UNORDERABLE_SNOWPARK_TYPES
+                            }
+                        has_user_ordering = _has_existing_ordering(self._df)
+
+                    self._snowpark_fields = snowpark_fields
+                    self._orderable_columns = list(
+                        dict.fromkeys(
+                            name
+                            for idx, name in enumerate(column_names)
+                            if idx not in unorderable_indices
+                        )
                     )
+                    self._has_user_ordering = has_user_ordering
+                    # Assign last so lock-free readers observe all metadata.
+                    self._column_names = column_names
+        return self._column_names
 
-        return _align_to_schema(self._query_chunk(offset, limit, sort=sort), schema)
+    def _can_use_tiebreaker_ordering(self) -> bool:
+        with self._flag_lock:
+            return self._tiebreaker_ordering_enabled
 
-    def _query_chunk(
-        self, offset: int, limit: int, *, sort: SortSpec | None
-    ) -> pa.Table:
-        # Offset pagination over Snowflake is non-deterministic without an
-        # ORDER BY, which can return duplicate or missing rows across chunks.
-        # Ordering by every column (active sort column first) keeps the row
-        # order stable across requests; rows identical across all columns are
-        # interchangeable, so pagination stays consistent even without a unique
-        # key. Some column types (e.g. GEOGRAPHY/GEOMETRY) cannot appear in an
-        # ORDER BY, so the query below degrades gracefully instead of failing.
+    def _disable_tiebreaker_ordering(self, ex: Exception) -> None:
+        should_warn = False
+        with self._flag_lock:
+            if self._tiebreaker_ordering_enabled:
+                self._tiebreaker_ordering_enabled = False
+                should_warn = True
+        if should_warn:
+            _LOGGER.warning(
+                "Failed to order a Snowpark dataframe by all columns; "
+                "degrading to a less strict ordering for later chunks. "
+                "Pagination may be less deterministic.",
+                exc_info=ex,
+            )
 
-        # Resolving ``DataFrame.columns`` can trigger session-backed schema
-        # analysis in older Snowpark versions, so protect this metadata access
-        # with the same session lock as query execution.
-        with self._query_lock:
-            column_names = [str(name) for name in self._df.columns]
+    def _resolve_sort_column(
+        self, column_names: list[str], sort: SortSpec | None
+    ) -> str | None:
+        """Map a frontend sort column name back to Snowpark's identifier."""
+        if sort is None:
+            return None
         # Snowpark retains quotes around case-sensitive identifiers in
         # ``DataFrame.columns``, while ``to_pandas`` (and therefore Arrow and
         # SortSpec) exposes the unquoted display name. Once the canonical schema
@@ -326,76 +638,89 @@ class SnowparkDataframeSource:
             if self._schema is not None and len(self._schema.names) == len(column_names)
             else column_names
         )
-        sort_column_index = (
-            schema_names.index(sort.column)
-            if sort is not None and sort.column in schema_names
-            else None
-        )
-        if sort is not None and sort_column_index is not None:
-            sort_column = column_names[sort_column_index]
-            others = [
-                name
-                for index, name in enumerate(column_names)
-                if index != sort_column_index
-            ]
+        if sort.column not in schema_names:
+            return None
+        return column_names[schema_names.index(sort.column)]
+
+    def _query_chunk(
+        self, offset: int, limit: int, *, sort: SortSpec | None
+    ) -> pa.Table:
+        """Query one chunk from Snowflake and convert it to a ``pyarrow.Table``.
+
+        Snowflake ``LIMIT/OFFSET`` pagination is non-deterministic without an
+        ``ORDER BY``, so chunks choose ordering as follows:
+
+        - Explicit UI sort: order by the clicked column plus orderable
+          tiebreakers, propagating errors if the clicked column itself fails.
+        - Unsorted with user ``ORDER BY``: preserve the query's top-level order.
+        - Unsorted without user ``ORDER BY``: order by all orderable columns for
+          deterministic paging, degrading to unordered if Snowflake rejects it.
+        """
+        column_names = self._ensure_df_metadata()
+        sort_column = self._resolve_sort_column(column_names, sort)
+
+        full_order: tuple[list[str], list[bool]] | None = None
+        fallback_order: tuple[list[str], list[bool]] = ([], [])
+
+        if sort is not None and sort_column is not None:
             # Snowpark's ``sort`` takes an ``ascending`` flag, the inverse of
             # SortSpec's ``descending``.
             sort_ascending = not sort.descending
-            full_ordering = (
-                [sort_column, *others],
-                [sort_ascending, *([True] * len(others))],
-            )
-            primary_ordering: tuple[list[str], list[bool]] = (
-                [sort_column],
-                [sort_ascending],
-            )
-        else:
-            full_ordering = (column_names, [True] * len(column_names))
-            # No active sort column, so there is no intermediate fallback.
-            primary_ordering = ([], [])
-
-        # Prefer the fully deterministic ordering. If it fails at query time
-        # (e.g. an unorderable Snowflake column type like GEOGRAPHY), degrade to
-        # ordering by just the active sort column, then to no ORDER BY. The final
-        # unordered query runs outside a try/except so a genuine, non-ordering
-        # failure surfaces to the caller.
-        #
-        # The first full-ordering failure is remembered in
-        # ``_all_columns_orderable`` so subsequent chunks skip the known-bad
-        # query (and its warning) instead of retrying it on every page.
-        if self._all_columns_orderable:
-            try:
-                return self._execute_chunk(*full_ordering, offset, limit)
-            except Exception as ex:
-                # A plain bool write/read is atomic under the GIL, and the
-                # double-check keeps the warning to a single log even if a
-                # concurrent first chunk also just failed.
-                if self._all_columns_orderable:
-                    self._all_columns_orderable = False
-                    _LOGGER.warning(
-                        "Failed to order a Snowpark dataframe by all columns; "
-                        "degrading to a less strict ordering for later chunks. "
-                        "Pagination may be less deterministic.",
-                        exc_info=ex,
+            fallback_order = ([sort_column], [sort_ascending])
+            # Skip tiebreakers if the clicked column itself is already known to
+            # be unorderable so the error fails fast in one query without
+            # disabling tiebreaker ordering for later chunks.
+            if sort_column in self._orderable_columns:
+                tiebreakers = [
+                    name for name in self._orderable_columns if name != sort_column
+                ]
+                if tiebreakers:
+                    full_order = (
+                        [sort_column, *tiebreakers],
+                        [sort_ascending, *([True] * len(tiebreakers))],
                     )
+        elif not self._has_user_ordering and self._orderable_columns:
+            # No explicit sort and no user top-level ORDER BY: order by all
+            # orderable columns for deterministic pagination.
+            full_order = (
+                self._orderable_columns,
+                [True] * len(self._orderable_columns),
+            )
 
-        if primary_ordering[0]:
+        pandas_df: Any | None = None
+        full_order_error: Exception | None = None
+        if full_order is not None and self._can_use_tiebreaker_ordering():
             try:
-                return self._execute_chunk(*primary_ordering, offset, limit)
-            except Exception as ex:
-                _LOGGER.warning(
-                    "Failed to query a Snowpark chunk ordered by the sort "
-                    "column; retrying without any ORDER BY.",
-                    exc_info=ex,
+                pandas_df = self._execute_chunk(
+                    full_order[0], full_order[1], offset, limit
                 )
+            except Exception as ex:
+                if _is_non_ordering_error(ex):
+                    raise
+                full_order_error = ex
 
-        return self._execute_chunk([], [], offset, limit)
+        if pandas_df is None:
+            # For an explicit sort, let failures propagate so the UI never
+            # displays a sort indicator over unsorted rows. Only disable
+            # tiebreaker ordering once the fallback succeeds, proving the
+            # tiebreakers (not the clicked column or query itself) caused the
+            # failure.
+            pandas_df = self._execute_chunk(
+                fallback_order[0], fallback_order[1], offset, limit
+            )
+            if full_order_error is not None:
+                self._disable_tiebreaker_ordering(full_order_error)
+
+        # Run Arrow conversion outside the ordering fallback so local conversion
+        # issues never trigger redundant Snowflake queries, and use Streamlit's
+        # shared converter so Arrow-incompatible pandas values are normalized.
+        return dataframe_util.convert_pandas_df_to_arrow_table(
+            pandas_df, preserve_index=False
+        )
 
     def _execute_chunk(
         self, order_by: list[str], ascending: list[bool], offset: int, limit: int
-    ) -> pa.Table:
-        import pyarrow as pa
-
+    ) -> Any:
         with self._query_lock:
             frame = self._df
             if order_by:
@@ -404,7 +729,5 @@ class SnowparkDataframeSource:
                 # a per-column ``ascending`` flag.
                 frame = frame.sort(*order_by, ascending=ascending)
 
-            # Snowpark's limit supports an offset keyword for range queries.
             chunk_df = frame.limit(limit, offset=offset)
-            pandas_df = chunk_df.to_pandas()
-        return pa.Table.from_pandas(pandas_df, preserve_index=False)
+            return chunk_df.to_pandas()
