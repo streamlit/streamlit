@@ -64,7 +64,7 @@
     "@loaders.gl/csv": "^4.5.5",
     "@loaders.gl/gltf": "^4.5.5",
     "@luma.gl/core": "^9.4.2",
-    "@luma.gl/engine": "^9.4.2",
+    "@luma.gl/engine": "^10.0.3",
     "@luma.gl/shadertools": "^9.4.2",
     "@microlink/react-json-view": "^1.31.56",
     "@sindresorhus/slugify": "^4.0.1",
