@@ -11,19 +11,26 @@ APP_PATH = Path(__file__).resolve().parent.parent / "streamlit_app.py"
 
 
 def test_overview_page_and_global_filter() -> None:
-    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at.query_params["regions"] = "Europe"
+    at.run()
 
     assert not at.exception
     assert len(at.metric) == 3
     assert len(at.echarts_chart) == 1
+    assert at.session_state["regions"] == ["Europe"]
+    assert at.caption[0].value.startswith("Europe")
 
-    at.pills(key="regions").set_value(["Europe"]).run()
-    assert not at.exception
-
-    reset_btn = next(b for b in at.button if b.label == "Reset")
+    reset_btn = next(b for b in at.button if b.label == "Reset filters")
     reset_btn.click().run()
     assert not at.exception
     assert at.session_state["regions"] == []
+    assert "regions" not in at.query_params
+    assert at.caption[0].value.startswith("All regions")
+
+    at.pills(key="regions").set_value(["APAC"]).run()
+    assert not at.exception
+    assert at.caption[0].value.startswith("APAC")
 
 
 def test_explorer_page_navigation_and_search() -> None:

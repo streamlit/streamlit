@@ -54,9 +54,9 @@ For production projects, prefer `streamlit[performance]` to install optional ser
 - `streamlit[charts]` — optional charting libraries (`st.pyplot`, `st.graphviz_chart`, `st.plotly_chart`)
 - `streamlit[pdf]` — PDF display (`st.pdf`)
 - `streamlit[snowflake]` — Snowflake connections (`st.connection("snowflake")`)
-- `streamlit[sql]` — SQL database connections (`st.connection(type="sql")`)
+- `streamlit[sql]` — SQL database connections (`st.connection("sql")`)
 
-Combine extras as needed, e.g. `uv add "streamlit[performance,sql]"`. Add other dependencies with `uv add <pkg>` or `uv add --dev <pkg>`.
+Combine extras as needed—in a `uv` project, run `uv add "streamlit[performance,sql]"` (and `uv add <pkg>` / `uv add --dev <pkg>` for other dependencies); in a bare virtual environment, use `uv pip install "streamlit[performance,sql]"` (and `uv pip install <pkg>`).
 
 ## Project structure
 
@@ -145,7 +145,7 @@ That installs project-local symlinks (matched to the repo's installed Streamlit 
 
 After editing Python files:
 
-- **Lint and format (when `ruff` is configured in `pyproject.toml`):**
+- **Lint and format (when `ruff` is configured in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`):**
   ```bash
   uv run ruff check .
   uv run ruff format --check .

@@ -4461,7 +4461,9 @@ class TestMetaSkillPackaging:
         (starter_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")
         for cache_dir in (".ruff_cache", ".pytest_cache", ".mypy_cache", ".venv"):
             (starter_dir / cache_dir).mkdir()
-            (starter_dir / cache_dir / "artifact").write_text("x", encoding="utf-8")
+            (starter_dir / cache_dir / "artifact.py").write_text(
+                "x = 1\n", encoding="utf-8"
+            )
         app_template_rel = ".agents/skills/developing-with-streamlit/assets/templates/apps/dashboard-revenue"
         app_template_dir = pkg_dir / app_template_rel
         (app_template_dir / ".venv").mkdir(parents=True)
@@ -4478,10 +4480,10 @@ class TestMetaSkillPackaging:
             f"{starter_rel}/.env",
             f"{starter_rel}/.env.local",
             f"{starter_rel}/uv.lock",
-            f"{starter_rel}/.ruff_cache/artifact",
-            f"{starter_rel}/.pytest_cache/artifact",
-            f"{starter_rel}/.mypy_cache/artifact",
-            f"{starter_rel}/.venv/artifact",
+            f"{starter_rel}/.ruff_cache/artifact.py",
+            f"{starter_rel}/.pytest_cache/artifact.py",
+            f"{starter_rel}/.mypy_cache/artifact.py",
+            f"{starter_rel}/.venv/artifact.py",
             f"{app_template_rel}/.venv/pyvenv.cfg",
             f"{app_template_rel}/uv.lock",
         )

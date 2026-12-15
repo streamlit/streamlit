@@ -33,6 +33,9 @@ with st.container(border=True):
             query = st.text_input(
                 "Filter records",
                 placeholder="Search month or region...",
+                type="search",
+                live=True,
+                icon=":material/search:",
                 label_visibility="collapsed",
                 key="explorer_search",
                 width=220,

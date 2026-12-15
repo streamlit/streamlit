@@ -1,8 +1,9 @@
 """Cached data loader and pure transformations.
 
 Replace ``load_sales`` with your own query (e.g. ``st.connection(...)``).
-Keep cached loaders returning unfiltered source data and apply interactive
-filters in pure functions so they stay fast and easy to unit-test.
+Keep cached loaders returning source data before UI filters (after any
+authorization checks) and apply interactive filters in pure functions so they
+stay fast and easy to unit-test.
 """
 
 from __future__ import annotations

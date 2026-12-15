@@ -74,7 +74,7 @@ Apply these defaults unless the user's app or request clearly needs a different 
 - Initialize `st.session_state` in one clear place, avoid module-level mutable state for per-user data, and set widget `key` values when widgets repeat, parameters change dynamically, or code needs programmatic access.
 - Element keys must be unique across a run, which in a multipage app spans the entrypoint and the current page. In loops, derive keys from a stable item ID (for example, `key=f"done_{item.id}"`); duplicates raise `StreamlitDuplicateElementKey`.
 - Keep page files as direct scripts; do not wrap page bodies in functions. Move shared business logic into modules.
-- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one; when `ruff` is configured in `pyproject.toml`, also run `ruff check` and `ruff format --check`.
+- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one; when the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`.
 - Before reporting a change as done, check it in the running app with the agent API and watch the server's console output for warnings (see [Step 4](#step-4-verify-the-change-in-the-running-app)).
 
 ## Proactively Look Up API Details
@@ -267,7 +267,7 @@ For **performance optimization**, read:
 1. Apply the patterns and recommendations from the loaded reference(s), including what authors must add from `references/accessibility.md` when that file was loaded
 2. Make edits to the source file(s) identified in Step 1
 3. Preserve existing functionality while adding improvements
-4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. When `ruff` is configured in `pyproject.toml`, also run `ruff check` and `ruff format --check`. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
+4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. When the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
 
 ### Step 4: Verify the Change in the Running App
 

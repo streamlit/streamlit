@@ -56,7 +56,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
         # Reserve a slot under the title; summary.caption() fills it after st.pills runs below.
         summary = st.empty()
     st.button(
-        "Reset",
+        "Reset filters",
         icon=":material/restart_alt:",
         type="tertiary",
         on_click=reset_filters,
