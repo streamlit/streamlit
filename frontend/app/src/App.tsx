@@ -222,10 +222,11 @@ interface State {
   // The hash of the current page executing
   currentPageScriptHash: string
   /**
-   * Target page hash awaiting a confirming full-app `NewSession`, or `null`
-   * when no page switch is pending. Used for display only (active nav
-   * highlight and filtered elements); `currentPageScriptHash` keeps the
-   * confirmed page for `sendRerunBackMsg` page-change checks and telemetry.
+   * Destination of a page switch awaiting its confirming full-app
+   * `NewSession`, or `null` when no switch is pending. Drives the displayed
+   * nav highlight and filtered elements, and implicit reruns target it.
+   * `currentPageScriptHash` keeps the confirmed page for explicit
+   * page-change query-param filtering and telemetry.
    */
   pendingPageScriptHash: string | null
   // In MPAv2, the main page is executed before and after the current
@@ -1499,7 +1500,6 @@ export class App extends PureComponent<Props, State> {
    * @param statusChangeProto a SessionStatus protobuf
    */
   handleSessionStatusChanged = (statusChangeProto: SessionStatus): void => {
-    const runStartedAfterLatestRequest = this.hasReceivedNewSession
     this.setState((prevState: State) => {
       // Determine our new ScriptRunState
       let { scriptRunState, pendingPageScriptHash } = prevState
@@ -1530,13 +1530,10 @@ export class App extends PureComponent<Props, State> {
         // if we don't have a pending rerun request, and we don't have
         // a script compilation failure
         scriptRunState = ScriptRunState.NOT_RUNNING
-        // Clear any pending switch if the latest run settled without a matching
-        // NewSession (or was explicitly stopped), but ignore idle status from a
-        // previous run that finished before the navigation started.
-        if (
-          runStartedAfterLatestRequest ||
-          prevState.scriptRunState === ScriptRunState.STOP_REQUESTED
-        ) {
+        // Clear a pending switch only on an explicit stop. Idle status from an
+        // in-flight previous run can arrive before the destination's NewSession
+        // and must not flash the old page back.
+        if (prevState.scriptRunState === ScriptRunState.STOP_REQUESTED) {
           pendingPageScriptHash = null
         }
       }
@@ -1695,22 +1692,25 @@ export class App extends PureComponent<Props, State> {
         | undefined
 
       this.processThemeInput(themeInput)
+      const latestRunTime = performance.now()
       this.setState(prevState => ({
         allowRunOnSave: config.allowRunOnSave,
         hideTopBar: config.hideTopBar,
         toolbarMode: config.toolbarMode,
         showErrorLinks: config.showErrorLinks,
         disableDataExport: config.disableDataExport,
-        latestRunTime: performance.now(),
+        latestRunTime,
         mainScriptHash,
         // If we're here, the fragmentIdsThisRun variable is always the
         // empty array.
         fragmentIdsThisRun,
-        // Only clear an optimistic page switch when the confirming full-app
-        // NewSession matches the pending target, so an in-flight NewSession
+        // Clear an optimistic page switch when the confirming full-app
+        // NewSession matches the pending target (or has an empty hash from
+        // AppSession.handle_backmsg_exception), so an in-flight NewSession
         // from an earlier page does not flash the highlight back.
         pendingPageScriptHash:
-          prevState.pendingPageScriptHash === newPageScriptHash
+          prevState.pendingPageScriptHash === newPageScriptHash ||
+          newPageScriptHash === ""
             ? null
             : prevState.pendingPageScriptHash,
       }))
@@ -2625,7 +2625,8 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { currentPageScriptHash, pendingPageScriptHash } = this.state
+    const { currentPageScriptHash, pendingPageScriptHash, queryParams } =
+      this.state
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
@@ -2661,11 +2662,19 @@ export class App extends PureComponent<Props, State> {
         })
       }
     } else if (implicitPageScriptHash) {
-      // The user didn't specify which page to run, which happens when they
-      // interact with a shared widget or click the "Rerun" button in the main
-      // menu. Prefer pendingPageScriptHash so an implicit rerun during an
-      // in-flight page switch targets the destination instead of cancelling it.
+      // No page was specified, e.g. a widget interaction or the main menu's
+      // "Rerun" action. Target the pending page while a switch is in flight so
+      // the rerun doesn't cancel it.
       pageScriptHash = implicitPageScriptHash
+      // Use the pending destination's filtered queryParams directly (including
+      // "") so document.location.search from the outgoing page does not leak
+      // via getQueryString() before PageInfo updates the URL.
+      if (
+        pendingPageScriptHash !== null &&
+        queryStringOverride === undefined
+      ) {
+        queryString = normalizeQueryString(queryParams)
+      }
     } else {
       let pathname
       if (StreamlitConfig.MAIN_PAGE_BASE_URL) {
@@ -3088,7 +3097,11 @@ export class App extends PureComponent<Props, State> {
     return isToolbarAllowedInEmbed && hasContentToShow
   }
 
-  private getPendingPageElements(
+  /**
+   * Returns the main-script-only view of `elements` shown while a page switch
+   * is pending, memoized so unrelated re-renders keep a stable `AppRoot`.
+   */
+  private getMainScriptOnlyElements(
     elements: AppRoot,
     mainScriptHash: string
   ): AppRoot {
@@ -3142,7 +3155,7 @@ export class App extends PureComponent<Props, State> {
       pendingPageScriptHash ?? currentPageScriptHash
     const displayedElements =
       pendingPageScriptHash !== null
-        ? this.getPendingPageElements(elements, mainScriptHash)
+        ? this.getMainScriptOnlyElements(elements, mainScriptHash)
         : elements
 
     // Always use sidebar navigation on mobile, regardless of the server setting
