@@ -99,7 +99,7 @@
     "numbro": "^2.5.0",
     "plotly.js": "^4.3.1",
     "protobufjs": "^8.8.1",
-    "query-string": "^10.0.0",
+    "query-string": "^10.0.1",
     "re-resizable": "^6.11.3",
     "react-aria": "^3.54.0",
     "react-aria-components": "^1.23.0",
@@ -120,7 +120,7 @@
     "remark-emoji": "^5.0.2",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "remend": "^1.5.1",
+    "remend": "^1.5.2",
     "typed-signals": "^3.0.0",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
@@ -130,7 +130,7 @@
     "vega-interpreter": "^2.3.2",
     "vega-lite": "6.5.0",
     "vfile": "^6.0.0",
-    "wavesurfer.js": "^8.1.1",
+    "wavesurfer.js": "^8.1.2",
     "xxhashjs": "^0.2.2"
   },
   "peerDependencies": {
