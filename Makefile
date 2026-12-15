@@ -239,6 +239,14 @@ python-types:
 		echo "# mypy: $$tpl" && \
 		MYPYPATH=lib uv run mypy "$$tpl" || exit 1; \
 	done
+	@starter_root="lib/streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter"; \
+	echo "# ty: $$starter_root" && \
+	uv run ty check --extra-search-path lib --extra-search-path "$$starter_root" "$$starter_root" && \
+	echo "# mypy: $$starter_root" && \
+	MYPYPATH="lib:$$starter_root" uv run mypy \
+		"$$starter_root/streamlit_app.py" \
+		"$$starter_root/app_pages" \
+		"$$starter_root/utils" || exit 1
 
 .PHONY: frontend-init
 # Install all frontend dependencies.
@@ -743,9 +751,14 @@ check:
 				echo "" || PY_EXIT=1; \
 			fi; \
 			if [ $$PY_EXIT -eq 0 ] && [ -n "$$(echo "$$PY_MYPY_TEMPLATES" | tr -d ' ')" ]; then \
-				echo "# Per-template mypy with MYPYPATH=lib (see 'make check' docstring for why)" && \
+				echo "# Per-template mypy with MYPYPATH (see 'make check' docstring for why)" && \
+				STARTER_ROOT="lib/streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter"; \
 				for tpl in $$PY_MYPY_TEMPLATES; do \
-					MYPYPATH=lib uv run mypy "$$tpl" || PY_EXIT=1; \
+					TPL_MYPYPATH="lib"; \
+					case "$$tpl" in \
+						"$$STARTER_ROOT"/*) TPL_MYPYPATH="lib:$$STARTER_ROOT" ;; \
+					esac; \
+					MYPYPATH="$$TPL_MYPYPATH" uv run mypy "$$tpl" || PY_EXIT=1; \
 				done; \
 				echo ""; \
 			fi; \

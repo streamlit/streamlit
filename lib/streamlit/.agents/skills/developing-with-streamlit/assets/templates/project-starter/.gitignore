@@ -1,0 +1,26 @@
+# Streamlit secrets & local environment
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+
+# Streamlit agent skills (environment-specific symlinks)
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
+
+# Python & tooling
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# OS
+.DS_Store
+Thumbs.db

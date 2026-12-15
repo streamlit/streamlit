@@ -24,7 +24,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, Final, get_args
 from unittest.mock import patch
 
 import click
@@ -4350,6 +4350,31 @@ class TestInstallGlobalSkillsMetaSkill:
 class TestMetaSkillPackaging:
     """Guards that the vendored meta-skill files actually ship in the wheel."""
 
+    _PROJECT_STARTER_FILES: Final[tuple[str, ...]] = (
+        "pyproject.toml",
+        ".gitignore",
+        "AGENTS.md",
+        "README.md",
+        ".github/workflows/ci.yml",
+        ".streamlit/config.toml",
+        "streamlit_app.py",
+        "app_pages/overview.py",
+        "app_pages/explorer.py",
+        "utils/__init__.py",
+        "utils/data.py",
+        "tests/test_data.py",
+        "tests/test_app.py",
+    )
+    _DISALLOWED_CACHE_DIRS: Final[frozenset[str]] = frozenset(
+        {
+            ".ruff_cache",
+            ".pytest_cache",
+            ".mypy_cache",
+            "__pycache__",
+            ".venv",
+        }
+    )
+
     def test_package_data_globs_cover_vendored_meta_skill(self) -> None:
         """The setuptools ``package-data`` globs must match the published skill trees.
 
@@ -4388,6 +4413,11 @@ class TestMetaSkillPackaging:
             in matched
         )
         assert ".agents/skills/developing-with-streamlit/SKILL.md" in matched
+        starter = (
+            ".agents/skills/developing-with-streamlit/assets/templates/project-starter"
+        )
+        for rel_path in self._PROJECT_STARTER_FILES:
+            assert f"{starter}/{rel_path}" in matched
 
         allowed_prefixes = (
             ".agents/meta-skill/developing-with-streamlit/",
@@ -4470,6 +4500,19 @@ class TestMetaSkillPackaging:
         ):
             for module in modules:
                 assert f"{apps}/{template}/{module}.py" in names
+
+        starter = f"{content}/assets/templates/project-starter"
+        for rel_path in self._PROJECT_STARTER_FILES:
+            assert f"{starter}/{rel_path}" in names
+
+        # Ensure local dev caches never leak into the wheel under .agents/.
+        cache_leaks = [
+            name
+            for name in names
+            if name.startswith("streamlit/.agents/")
+            and not self._DISALLOWED_CACHE_DIRS.isdisjoint(Path(name).parts)
+        ]
+        assert cache_leaks == []
 
         allowed_prefixes = (f"{meta}/", f"{content}/")
         unexpected = [

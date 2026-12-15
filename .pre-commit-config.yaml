@@ -145,6 +145,7 @@ repos:
           |^lib/tests/streamlit/elements/test_html\.js
           |^lib/tests/streamlit/elements/test_html\.css
           |^e2e_playwright/static/
+          |^lib/streamlit/\.agents/skills/[^/]+/assets/templates/
       - id: insert-license
         name: Add license for all Proto files
         files: \.proto$
@@ -159,6 +160,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/skills/[^/]+/assets/templates/
           |^proto/streamlit/proto/openmetrics_data_model\.proto
       - id: insert-license
         name: Add license for all shell files
@@ -174,6 +176,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/skills/[^/]+/assets/templates/
       - id: insert-license
         name: Add license for all Python files
         files: \.py$|\.pyi$
@@ -188,6 +191,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/skills/[^/]+/assets/templates/
       - id: insert-license
         name: Add license for all HTML files
         files: \.html$
@@ -202,6 +206,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/skills/[^/]+/assets/templates/
   - repo: https://gitlab.com/bmares/check-json5
     rev: v1.0.1
     hooks:
