@@ -94,9 +94,12 @@ if __name__ == "__main__":
     app.run(config={"server.port": 8502})
 ```
 
-`app.run(config={...})` accepts programmatic overrides keyed by dotted config name.
-All four launch modes work on the same file: `python app.py`, `uv run app.py`,
-`streamlit run app.py`, and `uvicorn app:app`.
+`app.run(config={...})` accepts programmatic config overrides keyed by dotted config
+name. These overrides take precedence over `STREAMLIT_*` environment variables, which
+take precedence over `config.toml`. `app.run(config=...)` rejects unknown and sensitive
+keys; set sensitive options such as `server.cookieSecret` in `config.toml` or a
+`STREAMLIT_*` environment variable instead. All four launch modes work on the same
+file: `python app.py`, `uv run app.py`, `streamlit run app.py`, and `uvicorn app:app`.
 
 You can also pass a separate script path (`app = st.App("streamlit_app.py")`), but
 avoid same-file `app = st.App(__file__)`: file-based scripts execute in a fake
