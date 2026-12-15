@@ -84,7 +84,8 @@ describe("custom quick select (single date)", () => {
     render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
     await openCalendar(user, /year/i)
 
-    expect(screen.getByText("Date")).toBeVisible()
+    // The row looks the same as the range input's row.
+    expect(screen.getByText("Date range")).toBeVisible()
     await openQuickSelect(user, "Quick select a date")
     const options = await screen.findAllByRole("option")
     expect(options.map(option => option.textContent)).toEqual([
