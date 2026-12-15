@@ -1570,8 +1570,8 @@ def _open_calendar_via_segment(date_input: Locator) -> None:
     expect(date_input.page.get_by_test_id("stDateInputCalendar")).to_be_visible()
 
 
-def test_custom_quick_select_single_commits_and_closes_calendar(app: Page):
-    """A custom single-date preset commits like picking a day in the calendar."""
+def test_custom_quick_select_single_commits_and_keeps_calendar_open(app: Page):
+    """A custom single-date preset commits the value and closes only the list."""
     date_input = get_element_by_key(app, "custom_quick_select_single")
     _open_calendar_via_segment(date_input)
 
@@ -1585,9 +1585,8 @@ def test_custom_quick_select_single_commits_and_closes_calendar(app: Page):
     wait_for_app_run(app)
 
     expect_markdown(app, "Value custom quick select single: 2024-03-15")
-    expect(app.get_by_test_id("stDateInputCalendar")).not_to_be_visible()
-
-    _open_calendar_via_segment(date_input)
+    expect(app.get_by_role("option")).to_have_count(0)
+    expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
     expect(
         app.get_by_role("button", name="Quick select a date", exact=True)
     ).to_have_text("Next Friday")

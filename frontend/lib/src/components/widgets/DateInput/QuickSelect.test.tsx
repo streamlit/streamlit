@@ -93,7 +93,7 @@ describe("custom quick select (single date)", () => {
     ])
   })
 
-  it("commits the date, closes the calendar, and shows the label", async () => {
+  it("commits the date, keeps the calendar open, and shows the label", async () => {
     const user = userEvent.setup()
     const props = getProps({ quickSelectMode: custom }, presets)
     render(<DateInput {...props} />)
@@ -111,12 +111,11 @@ describe("custom quick select (single date)", () => {
       ["2024-03-18"],
       expect.objectContaining({ fromUser: true })
     )
-    expect(screen.queryByTestId("stDateInputCalendar")).not.toBeInTheDocument()
-
-    // The calendar reopens with the trigger showing the matching preset.
-    await openCalendar(user, /year/i)
+    // Only the list closes; the calendar stays open with the preset shown.
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
     expect(
-      await screen.findByRole("button", { name: "Quick select a date" })
+      screen.getByRole("button", { name: "Quick select a date" })
     ).toHaveTextContent("Next Monday")
   })
 
@@ -133,7 +132,6 @@ describe("custom quick select (single date)", () => {
     )
     await user.click(await screen.findByRole("option", { name: longLabel }))
 
-    await openCalendar(user, /year/i)
     expect(await screen.findByTitle(longLabel)).toBeInTheDocument()
   })
 

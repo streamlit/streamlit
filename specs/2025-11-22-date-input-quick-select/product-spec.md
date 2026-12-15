@@ -297,9 +297,8 @@ configuration change on a later rerun, the state is recomputed.
   interaction.
 - Inside a form, selection is buffered and submitted with the form just like a calendar
   selection; it does not cause an early rerun.
-- Single-date preset selection closes the calendar like selecting a day. Range preset
-  selection retains the current range quick-select behavior, including keeping the
-  calendar open.
+- Preset selection commits the value and closes only the quick-select list. The calendar
+  stays open in both single-date and range mode, so the two behave the same.
 - A disabled preset cannot be chosen. The commit path still validates every committed
   value, so quick select cannot bypass bounds or availability.
 - If the current value exactly matches a preset, the trigger shows its label (the first

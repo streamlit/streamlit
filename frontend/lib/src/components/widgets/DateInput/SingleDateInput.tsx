@@ -594,15 +594,18 @@ function SingleDateInput({
     quickSelectPresets?.find(preset => datesEqual(preset.start, displayValue))
       ?.id ?? null
 
-  // Choosing a preset is the same as picking that day in the calendar.
+  // Like the range input, choosing a preset commits the value but leaves the
+  // calendar open; only the quick-select list closes.
   const handleQuickSelect = useCallback(
     (presetId: string): void => {
       const preset = quickSelectPresets?.find(p => p.id === presetId)
       if (preset) {
-        handleCalendarChange(preset.start)
+        setDisplayValue(preset.start)
+        hasEditedRef.current = false
+        onChange(preset.start)
       }
     },
-    [handleCalendarChange, quickSelectPresets]
+    [onChange, quickSelectPresets]
   )
 
   // Toggle the active calendar dialog (React Aria DatePicker pattern: popup
