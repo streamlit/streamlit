@@ -19,12 +19,15 @@ import os
 from typing import TYPE_CHECKING, Final, TypeAlias
 
 from streamlit import cli_util, config, env_util
+from streamlit.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from streamlit.watcher.event_based_path_watcher import EventBasedPathWatcher
     from streamlit.watcher.polling_path_watcher import PollingPathWatcher
+
+_LOGGER: Final = get_logger(__name__)
 
 
 # local_sources_watcher.py caches the return value of
@@ -66,7 +69,7 @@ def _is_watchdog_available() -> bool:
         import watchdog  # noqa: F401
 
         return True
-    except ImportError:  # pragma: no cover - optional dep
+    except ImportError:  # pragma: no cover - defensive
         return False
 
 
@@ -77,24 +80,19 @@ def _report_wsl_polling_once() -> None:
 
 
 def report_watchdog_availability() -> None:
+    """Report WSL polling for "auto" or warn when "watchdog" mode lacks the watchdog module."""
     watcher_type = config.get_option("server.fileWatcherType")
 
     if watcher_type == "auto" and env_util.IS_WSL:
         _report_wsl_polling_once()
         return
 
-    if watcher_type not in {"poll", "none"} and not _is_watchdog_available():
-        msg = "\n  $ xcode-select --install" if env_util.IS_DARWIN else ""
-
-        cli_util.print_to_cli(
-            "  For better performance, install the Watchdog module:",
-            fg="blue",
-            bold=True,
-        )
-        cli_util.print_to_cli(
-            f"""{msg}
-  $ pip install watchdog
-            """
+    # Only probe when "watchdog" is explicitly configured so "auto" keeps
+    # watchdog lazy-loaded.
+    if watcher_type == "watchdog" and not _is_watchdog_available():
+        _LOGGER.warning(
+            'server.fileWatcherType is set to "watchdog", but the watchdog '
+            "module is not installed. File watching is disabled."
         )
 
 

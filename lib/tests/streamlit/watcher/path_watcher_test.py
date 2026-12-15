@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
+
+from parameterized import parameterized
 
 import streamlit.watcher.path_watcher
 from streamlit.watcher.path_watcher import (
@@ -35,31 +37,41 @@ class FileWatcherTest(unittest.TestCase):
         streamlit.watcher.path_watcher._report_wsl_polling_once.cache_clear()
 
     @patch_config_options({"server.fileWatcherType": "watchdog"})
-    def test_report_watchdog_availability_mac(self):
+    def test_report_watchdog_availability_warns_when_forced_and_missing(self) -> None:
+        """Log a warning when fileWatcherType is "watchdog" but watchdog is missing."""
         with (
             patch(
                 "streamlit.watcher.path_watcher._is_watchdog_available",
                 return_value=False,
             ),
-            patch("streamlit.env_util.IS_DARWIN", new=True),
+            patch("streamlit.watcher.path_watcher._LOGGER.warning") as mock_warning,
             patch("click.secho") as mock_echo,
         ):
             streamlit.watcher.path_watcher.report_watchdog_availability()
 
-        msg = "\n  $ xcode-select --install"
-        calls = [
-            call(
-                "  For better performance, install the Watchdog module:",
-                fg="blue",
-                bold=True,
+        mock_warning.assert_called_once()
+        warning_message = mock_warning.call_args.args[0]
+        assert "watchdog" in warning_message
+        assert "disabled" in warning_message
+        mock_echo.assert_not_called()
+
+    @patch_config_options({"server.fileWatcherType": "watchdog"})
+    def test_report_watchdog_availability_silent_when_forced_and_available(
+        self,
+    ) -> None:
+        """Stay silent when fileWatcherType is "watchdog" and watchdog is installed."""
+        with (
+            patch(
+                "streamlit.watcher.path_watcher._is_watchdog_available",
+                return_value=True,
             ),
-            call(
-                f"""{msg}
-  $ pip install watchdog
-            """
-            ),
-        ]
-        mock_echo.assert_has_calls(calls)
+            patch("streamlit.watcher.path_watcher._LOGGER.warning") as mock_warning,
+            patch("click.secho") as mock_echo,
+        ):
+            streamlit.watcher.path_watcher.report_watchdog_availability()
+
+        mock_warning.assert_not_called()
+        mock_echo.assert_not_called()
 
     @patch_config_options({"server.fileWatcherType": "auto"})
     def test_report_wsl_polling_for_auto(self) -> None:
@@ -78,58 +90,26 @@ class FileWatcherTest(unittest.TestCase):
         mock_watchdog_available.assert_not_called()
         mock_echo.assert_called_once_with(_WSL_POLLING_INFO, fg="blue")
 
-    @patch_config_options({"server.fileWatcherType": "poll"})
-    def test_no_watchdog_suggestion_for_poll_type(self):
+    @parameterized.expand(["auto", "poll", "none"])
+    def test_report_watchdog_availability_silent_without_probing(
+        self, watcher_type: str
+    ) -> None:
+        """Stay silent without probing watchdog for watcher types other than "watchdog" outside WSL."""
         with (
-            patch(
-                "streamlit.watcher.path_watcher._is_watchdog_available",
-                return_value=False,
-            ),
-            patch("streamlit.env_util.IS_DARWIN", new=False),
-            patch("click.secho") as mock_echo,
-        ):
-            streamlit.watcher.path_watcher.report_watchdog_availability()
-        mock_echo.assert_not_called()
-
-    @patch_config_options({"server.fileWatcherType": "none"})
-    def test_no_watchdog_suggestion_for_none_type(self):
-        with (
-            patch(
-                "streamlit.watcher.path_watcher._is_watchdog_available",
-                return_value=False,
-            ),
-            patch("streamlit.env_util.IS_DARWIN", new=False),
-            patch("click.secho") as mock_echo,
-        ):
-            streamlit.watcher.path_watcher.report_watchdog_availability()
-        mock_echo.assert_not_called()
-
-    def test_report_watchdog_availability_nonmac(self):
-        with (
-            patch(
-                "streamlit.watcher.path_watcher._is_watchdog_available",
-                return_value=False,
-            ),
-            patch("streamlit.env_util.IS_DARWIN", new=False),
+            patch_config_options({"server.fileWatcherType": watcher_type}),
             patch("streamlit.env_util.IS_WSL", new=False),
+            patch(
+                "streamlit.watcher.path_watcher._is_watchdog_available",
+                return_value=False,
+            ) as mock_watchdog_available,
+            patch("streamlit.watcher.path_watcher._LOGGER.warning") as mock_warning,
             patch("click.secho") as mock_echo,
         ):
             streamlit.watcher.path_watcher.report_watchdog_availability()
 
-        msg = ""
-        calls = [
-            call(
-                "  For better performance, install the Watchdog module:",
-                fg="blue",
-                bold=True,
-            ),
-            call(
-                f"""{msg}
-  $ pip install watchdog
-            """
-            ),
-        ]
-        mock_echo.assert_has_calls(calls)
+        mock_watchdog_available.assert_not_called()
+        mock_warning.assert_not_called()
+        mock_echo.assert_not_called()
 
     @patch("streamlit.watcher.polling_path_watcher.PollingPathWatcher")
     @patch("streamlit.watcher.event_based_path_watcher.EventBasedPathWatcher")

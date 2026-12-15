@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version == '3.15.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
@@ -4353,7 +4353,7 @@ dependencies = [
     { name = "starlette" },
     { name = "typing-extensions" },
     { name = "uvicorn" },
-    { name = "watchdog", marker = "sys_platform != 'darwin'" },
+    { name = "watchdog" },
     { name = "websockets" },
 ]
 
@@ -4410,7 +4410,7 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4.10.0,<5" },
     { name = "uvicorn", specifier = ">=0.30.0,<1" },
     { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32' and extra == 'performance'", specifier = ">=0.15.2" },
-    { name = "watchdog", marker = "sys_platform != 'darwin'", specifier = ">=2.1.5,<8" },
+    { name = "watchdog", specifier = ">=2.2.0,<8" },
     { name = "websockets", specifier = ">=12.0.0,<18" },
 ]
 provides-extras = ["snowflake", "pdf", "auth", "charts", "sql", "performance", "all"]
@@ -4470,7 +4470,6 @@ dev = [
     { name = "types-requests" },
     { name = "types-setuptools" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
     { name = "wheel" },
 ]
 integration = [
@@ -4505,7 +4504,6 @@ integration = [
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
     { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or python_full_version >= '3.16'" },
     { name = "xarray", version = "2026.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.16'" },
 ]
@@ -4532,7 +4530,6 @@ test = [
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
 ]
 
 [package.metadata]
@@ -4585,7 +4582,6 @@ dev = [
     { name = "types-requests" },
     { name = "types-setuptools" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
     { name = "wheel" },
 ]
 integration = [
@@ -4620,7 +4616,6 @@ integration = [
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
     { name = "xarray" },
 ]
 test = [
@@ -4646,7 +4641,6 @@ test = [
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
-    { name = "watchdog" },
 ]
 
 [[package]]
