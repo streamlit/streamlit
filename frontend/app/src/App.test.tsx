@@ -6820,11 +6820,13 @@ describe("App", () => {
         }
       )
 
-      // Follow-up fragment run starts; page timer must stay deferred while it runs.
+      // Follow-up fragment run starts (even for a different keyed fragment such
+      // as st.rerun("fragB")); page timer must stay deferred while it runs, and
+      // resume cleanly once it finishes without leaving fragA stuck pending.
       const callsBeforeFollowup = getSendMessageCount(connectionManager)
       sendNewSession(NEW_SESSION_JSON, {
         scriptRunId: "frag_early_2",
-        fragmentIds: ["fragA"],
+        fragmentIds: ["fragB"],
       })
       act(() => {
         vi.advanceTimersByTime(1500)
@@ -6838,7 +6840,7 @@ describe("App", () => {
         ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
         {
           scriptRunId: "frag_early_2",
-          fragmentIds: ["fragA"],
+          fragmentIds: ["fragB"],
         }
       )
       act(() => {

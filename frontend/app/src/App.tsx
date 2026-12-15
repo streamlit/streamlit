@@ -459,11 +459,21 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Script run IDs of currently executing user-initiated fragment runs. Page
-   * auto-rerun ticks skip while either this set or `pendingUserFragmentIds` is
-   * non-empty so a tick cannot preempt the fragment runner and drop one-shot
-   * triggers (e.g. button clicks or form submits).
+   * auto-rerun ticks skip while either this set, `pendingUserFragmentIds`, or
+   * `hasPendingFragmentFollowup` is active so a tick cannot preempt the
+   * fragment runner and drop one-shot triggers (e.g. button clicks or form
+   * submits).
    */
   private readonly runningUserFragmentRunIds: Set<string> = new Set()
+
+  /**
+   * Whether a running user-initiated fragment finished with
+   * `FINISHED_EARLY_FOR_RERUN` (`st.rerun(scope="fragment")` or
+   * `st.rerun("<fragment>")`) and is awaiting its follow-up `NewSession`.
+   * Carried by the next `NewSession` regardless of which fragment IDs run
+   * next, avoiding stale entries in `pendingUserFragmentIds`.
+   */
+  private hasPendingFragmentFollowup: boolean = false
 
   // Whether the skills-install nudge has been shown this page load.
   // `handleInitialization` re-runs on websocket reconnect, so this guards
@@ -1746,7 +1756,9 @@ export class App extends PureComponent<Props, State> {
       const matchedPendingUserFragments = fragmentIdsThisRun.filter(
         fragmentId => this.pendingUserFragmentIds.delete(fragmentId)
       )
-      if (matchedPendingUserFragments.length > 0) {
+      const wasFragmentFollowup = this.hasPendingFragmentFollowup
+      this.hasPendingFragmentFollowup = false
+      if (matchedPendingUserFragments.length > 0 || wasFragmentFollowup) {
         this.runningUserFragmentRunIds.add(scriptRunId)
       }
       this.setState({
@@ -2228,17 +2240,17 @@ export class App extends PureComponent<Props, State> {
         wasRunningUserFragment &&
         status === ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
       ) {
-        // Carry the deferral guard into the follow-up fragment run triggered
-        // by st.rerun(scope="fragment").
-        finishedRun.fragmentIds.forEach(fragmentId => {
-          this.pendingUserFragmentIds.add(fragmentId)
-        })
+        // Carry the deferral guard into the follow-up run triggered by
+        // st.rerun(scope="fragment") or st.rerun("<fragment>") without assuming
+        // the same fragment IDs run next.
+        this.hasPendingFragmentFollowup = true
       }
     } else {
       // A finish without run identity (sent when the server handles a BackMsg
-      // exception) cannot be matched to a specific run, so clear both guards.
+      // exception) cannot be matched to a specific run, so clear all guards.
       this.pendingUserFragmentIds.clear()
       this.runningUserFragmentRunIds.clear()
+      this.hasPendingFragmentFollowup = false
     }
 
     if (
@@ -2526,6 +2538,7 @@ export class App extends PureComponent<Props, State> {
     this.suspendedPageAutoRerunSeconds = null
     this.pendingUserFragmentIds.clear()
     this.runningUserFragmentRunIds.clear()
+    this.hasPendingFragmentFollowup = false
   }
 
   /**
@@ -2535,7 +2548,8 @@ export class App extends PureComponent<Props, State> {
   private hasInFlightUserFragmentRerun(): boolean {
     return (
       this.pendingUserFragmentIds.size > 0 ||
-      this.runningUserFragmentRunIds.size > 0
+      this.runningUserFragmentRunIds.size > 0 ||
+      this.hasPendingFragmentFollowup
     )
   }
 
