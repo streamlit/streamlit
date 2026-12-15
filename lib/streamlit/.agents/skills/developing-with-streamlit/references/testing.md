@@ -204,12 +204,9 @@ Widgets, keyed display elements, and keyed containers are addressable by index (
 at.selectbox(key="status").select("Active").run()
 at.button(key="submit").click().run()
 at.container(key="filters").text_input[0].set_value("q").run()
-at.card(key="sales").header_extras.segmented_control[0].set_value("%").run()
 at.expander(key="details")  # keyed lookup, like container
 at.get_by_key("filters")  # unique key, any type
 ```
-
-`at.card[0]` exposes the card's own header fields as `.label`, `.icon`, `.caption_text`, `.help_text`, `.border`, and `.background`, plus `.header_extras` for the right-aligned header slot (`.caption` and `.help` stay the collections of `st.caption` / `st.help` elements inside the card).
 
 `at.main`, `at.sidebar`, and `at.bottom` scope queries to the main body, `st.sidebar`, and `st.bottom` (which also holds a top-level `st.chat_input`). Unscoped queries such as `at.pills` search the whole app.
 
