@@ -23,7 +23,7 @@ For a quick single-file script:
 ```bash
 uv venv
 source .venv/bin/activate  # or .venv\Scripts\activate on Windows
-uv pip install "streamlit[performance]"
+uv pip install streamlit
 streamlit run streamlit_app.py
 ```
 
@@ -47,16 +47,14 @@ uv run --no-dev streamlit run streamlit_app.py --server.headless=true
 
 ## Optional Streamlit extras
 
-Prefer `streamlit[performance]` in project dependencies—it adds `httptools` and `uvloop` (where supported) for faster HTTP parsing and event loops. Streamlit also ships built-in extras for common integrations:
+For production projects, prefer `streamlit[performance]` to install optional server-performance dependencies. Streamlit also provides built-in extras for common integrations:
 
-| Extra | Adds |
-|-------|------|
-| `streamlit[performance]` | `httptools` and `uvloop` (faster server I/O) |
-| `streamlit[auth]` | `Authlib` and `httpx` (OIDC `st.login`) |
-| `streamlit[charts]` | `matplotlib`, `graphviz`, `plotly` |
-| `streamlit[pdf]` | `streamlit-pdf` (`st.pdf`) |
-| `streamlit[snowflake]` | `snowflake-snowpark-python`, `snowflake-connector-python` |
-| `streamlit[sql]` | `SQLAlchemy` (`st.connection(type="sql")`) |
+- `streamlit[performance]` — faster HTTP parsing and event-loop support
+- `streamlit[auth]` — OIDC authentication (`st.login`)
+- `streamlit[charts]` — optional charting libraries (`st.pyplot`, `st.graphviz_chart`, `st.plotly_chart`)
+- `streamlit[pdf]` — PDF display (`st.pdf`)
+- `streamlit[snowflake]` — Snowflake connections (`st.connection("snowflake")`)
+- `streamlit[sql]` — SQL database connections (`st.connection(type="sql")`)
 
 Combine extras as needed, e.g. `uv add "streamlit[performance,sql]"`. Add other dependencies with `uv add <pkg>` or `uv add --dev <pkg>`.
 
@@ -142,7 +140,7 @@ Include an `AGENTS.md` at the repo root that self-bootstraps Streamlit's bundled
 uv run streamlit skills --yes
 ```
 
-That installs project-local symlinks (matched to the repo's installed Streamlit version) into `.agents/skills/` (and `.claude/skills/` when Claude Code is present). See `assets/templates/project-starter/AGENTS.template.md` for the full template (rename it to `AGENTS.md` at your repo root).
+That installs project-local symlinks (matched to the repo's installed Streamlit version) into `.agents/skills/` (and `.claude/skills/` when Claude Code is present), falling back to a global meta-skill install when symlinks are not supported (for example, on many Windows setups). See `assets/templates/project-starter/AGENTS.template.md` for the full template (rename it to `AGENTS.md` at your repo root).
 
 ## Linting, formatting, and type checking
 
