@@ -359,9 +359,10 @@ def _print_url(is_running_hello: bool) -> None:
     if config.get_option("server.enableAgentApi"):
         from streamlit.web.server.starlette import starlette_agent_routes
 
+        # Link to the schema so users can open it to learn how to call the API.
         agent_endpoints = (
-            ("Agent API", starlette_agent_routes._ROUTE_AGENT_SCHEMA),
-            ("MCP Server", starlette_agent_routes._ROUTE_AGENT_MCP),
+            ("Agent API", starlette_agent_routes.ROUTE_AGENT_SCHEMA),
+            ("MCP Server", starlette_agent_routes.ROUTE_AGENT_MCP),
         )
         if primary_url is not None:
             agent_base = primary_url.rstrip("/")

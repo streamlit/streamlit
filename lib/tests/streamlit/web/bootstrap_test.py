@@ -1384,7 +1384,7 @@ def test_print_url_includes_agent_api_when_enabled(
     out = capsys.readouterr().out
     assert f"Agent API: {expected_base}/_stcore/agent/openapi.json" in out
     assert f"MCP Server: {expected_base}/_stcore/agent/mcp" in out
-    # Print agent endpoints once against the primary URL, not per network or external IP.
+    # Agent endpoints print once for the primary URL, not for each Network or External URL.
     assert out.count("_stcore/agent/openapi.json") == 1
     assert out.count("_stcore/agent/mcp") == 1
 
@@ -1401,7 +1401,7 @@ def test_print_url_uses_relative_agent_api_paths_for_unix_socket(
     base_url_path: str,
     expected_prefix: str,
 ) -> None:
-    """Unix socket servers print relative agent API paths instead of socket URLs."""
+    """Print root-relative agent API paths for a Unix socket without a configured browser address."""
     mock_is_manually_set = testutil.build_mock_config_is_manually_set(
         {"browser.serverAddress": False, "server.address": True}
     )
@@ -1426,7 +1426,7 @@ def test_print_url_uses_relative_agent_api_paths_for_unix_socket(
     assert "unix://mysocket.sock/_stcore/agent/" not in out
 
 
-def test_print_url_agent_api_hidden_when_welcome_message_hidden(
+def test_print_url_omits_agent_api_when_welcome_message_hidden(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """logger.hideWelcomeMessage suppresses agent API lines along with the banner."""
