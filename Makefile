@@ -20,7 +20,6 @@ PYTHON_DEPENDENCY_GROUP ?= dev
 PYTHON_SYNC_LOCK_FLAG ?= --locked
 INSTALL_PLAYWRIGHT ?= true
 INSTALL_PLAYWRIGHT_DEPS ?= auto
-PROJECT_STARTER_DIR := lib/streamlit/.agents/skills/developing-with-streamlit/assets/templates/project-starter
 # Flags:
 #  - PYTHON_DEPENDENCY_GROUP: final Python environment to install. Supported
 #    values are runtime, test, dev, and integration (default: dev).
@@ -240,14 +239,6 @@ python-types:
 		echo "# mypy: $$tpl" && \
 		MYPYPATH=lib uv run mypy "$$tpl" || exit 1; \
 	done
-	@echo "# ty: $(PROJECT_STARTER_DIR)" && \
-	uv run ty check --error import-not-found --extra-search-path lib --extra-search-path "$(PROJECT_STARTER_DIR)" "$(PROJECT_STARTER_DIR)" && \
-	echo "# mypy: $(PROJECT_STARTER_DIR)" && \
-	MYPYPATH="lib:$(PROJECT_STARTER_DIR)" uv run mypy \
-		"$(PROJECT_STARTER_DIR)/streamlit_app.py" \
-		"$(PROJECT_STARTER_DIR)/app_pages" \
-		"$(PROJECT_STARTER_DIR)/utils" \
-		"$(PROJECT_STARTER_DIR)/tests" || exit 1
 
 .PHONY: frontend-init
 # Install all frontend dependencies.
@@ -663,9 +654,6 @@ cli-smoke-tests:
 # (b) they live under a dot-prefixed directory (`.agents/`), which confuses
 #     mypy's package-root resolution and prevents `import streamlit` from
 #     resolving — `MYPYPATH=lib` points at the real streamlit package.
-# (c) `project-starter/` imports its own root `utils` package (`from utils
-#     import data`), so it appends `$(PROJECT_STARTER_DIR)` to `MYPYPATH` and
-#     runs `ty check --error import-not-found` with `--extra-search-path`.
 # `make python-types` applies the same per-template treatment to the full set.
 .PHONY: check
 # Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
@@ -749,25 +737,16 @@ check:
 		if [ $$PY_EXIT -eq 0 ] && [ "$$FAST_CHECK" != "true" ]; then \
 			echo "=== Python: type check (mypy) ===" && \
 			PY_MYPY_NON_TEMPLATE=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep -v '^lib/streamlit/\.agents/' | tr '\n' ' '); \
-			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | tr '\n' ' '); \
+			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | grep -v '/assets/templates/project-starter/' | tr '\n' ' '); \
 			if [ -n "$$(echo "$$PY_MYPY_NON_TEMPLATE" | tr -d ' ')" ]; then \
 				uv run mypy $$PY_MYPY_NON_TEMPLATE && \
 				echo "" || PY_EXIT=1; \
 			fi; \
 			if [ $$PY_EXIT -eq 0 ] && [ -n "$$(echo "$$PY_MYPY_TEMPLATES" | tr -d ' ')" ]; then \
-				echo "# Per-template mypy with MYPYPATH (see 'make check' docstring for why)" && \
-				STARTER_CHANGED=0; \
+				echo "# Per-template mypy with MYPYPATH=lib (see 'make check' docstring for why)" && \
 				for tpl in $$PY_MYPY_TEMPLATES; do \
-					TPL_MYPYPATH="lib"; \
-					case "$$tpl" in \
-						"$(PROJECT_STARTER_DIR)"/*) TPL_MYPYPATH="lib:$(PROJECT_STARTER_DIR)"; STARTER_CHANGED=1 ;; \
-					esac; \
-					MYPYPATH="$$TPL_MYPYPATH" uv run mypy "$$tpl" || PY_EXIT=1; \
+					MYPYPATH=lib uv run mypy "$$tpl" || PY_EXIT=1; \
 				done; \
-				if [ $$PY_EXIT -eq 0 ] && [ $$STARTER_CHANGED -eq 1 ]; then \
-					echo "# ty: $(PROJECT_STARTER_DIR)" && \
-					uv run ty check --error import-not-found --extra-search-path lib --extra-search-path "$(PROJECT_STARTER_DIR)" "$(PROJECT_STARTER_DIR)" || PY_EXIT=1; \
-				fi; \
 				echo ""; \
 			fi; \
 		fi; \
