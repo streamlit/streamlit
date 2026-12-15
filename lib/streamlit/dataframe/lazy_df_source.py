@@ -334,7 +334,9 @@ def _validate_lazy_columns(data: object) -> None:
         )
 
 
-def _try_create_native_source(data: object) -> DataframeSource | None:
+def _try_create_native_source(
+    data: object, *, lazy: bool | None = None
+) -> DataframeSource | None:
     """Return a native lazy adapter for an unevaluated object, or ``None``.
 
     Available adapters (Polars ``LazyFrame``, Snowpark ``DataFrame``/``Table``)
@@ -344,7 +346,7 @@ def _try_create_native_source(data: object) -> DataframeSource | None:
     """
     from streamlit.dataframe import lazy_df_adapters
 
-    return lazy_df_adapters.try_create_native_source(data)
+    return lazy_df_adapters.try_create_native_source(data, lazy=lazy)
 
 
 def _get_native_row_count(source: DataframeSource, lazy: bool | None) -> int | None:
@@ -444,7 +446,7 @@ def resolve_lazy_source(
     # ``lazy=None``, compatible unevaluated sources auto-switch to lazy only
     # above the existing capped-preview threshold; smaller sources preserve
     # today's eager path.
-    native = _try_create_native_source(data)
+    native = _try_create_native_source(data, lazy=lazy)
     if native is not None:
         # TODO(lazy-dataframe): For ``lazy=None`` this reads ``row_count`` on
         # every rerun to decide whether to auto-lazy. For a native source like a

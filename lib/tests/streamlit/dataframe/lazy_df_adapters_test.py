@@ -14,10 +14,8 @@
 
 """Unit tests for the native lazy dataframe adapters.
 
-The Snowpark adapter cannot execute against a real Snowflake account locally, so
-its query building is exercised through a lightweight fake that mimics the
-Snowpark ``DataFrame`` fluent API (``columns``/``count``/``sort``/``limit``/
-``to_pandas``).
+Snowpark tests use a fluent DataFrame fake so they run without a Snowflake
+account (``columns``/``count``/``sort``/``limit``/``to_pandas``).
 
 The Polars ``LazyFrame`` adapter requires the optional ``polars`` dependency, so
 its tests are marked ``require_integration`` and import Polars inside the test
@@ -29,6 +27,7 @@ Polars adapter logic is also covered without Polars via a stand-in lazy frame.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -55,6 +54,7 @@ from streamlit.dataframe.lazy_df_source import (
     AccessMode,
     SortSpec,
 )
+from streamlit.errors import StreamlitAPIException
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 class _FakeSnowparkSession:
     """Tracks concurrent query execution shared by dataframes from one session."""
 
-    def __init__(self, *, thread_safe: bool = False) -> None:
+    def __init__(self, *, thread_safe: bool = True) -> None:
         self._conn = SimpleNamespace(_thread_safe_session_enabled=thread_safe)
         self.query_barrier: threading.Barrier | None = None
         self.query_counter_lock = threading.Lock()
@@ -288,7 +288,9 @@ def _fake_snowpark_type(name: str, **attrs: Any) -> object:
 def _fake_snowpark_schema(*fields: tuple[str, object]) -> object:
     """Build a ``StructType``-shaped object with ``fields`` for Snowpark tests."""
     return SimpleNamespace(
-        fields=[SimpleNamespace(name=name, datatype=dt) for name, dt in fields]
+        fields=[
+            SimpleNamespace(name=name, datatype=datatype) for name, datatype in fields
+        ]
     )
 
 
@@ -364,7 +366,7 @@ def test_snowpark_schema_caches_first_page_and_exposes_capabilities() -> None:
     fake = _make_fake_snowpark_df()
     source = SnowparkDataframeSource(fake)
 
-    assert source.schema.names == ["a", "b"]
+    assert source.schema.names == ["a", "b", "__index_level_0__"]
     _ = source.schema  # A second access must reuse the cache, not re-query.
     assert fake.limit_calls == [(DEFAULT_PAGE_SIZE, 0)]
     assert source.sortable is True
@@ -537,14 +539,30 @@ def test_snowpark_final_unordered_query_error_propagates() -> None:
     [
         TimeoutError("Snowflake query timed out"),
         type("SnowparkSessionException", (Exception,), {})("Session closed"),
+        type(
+            "CustomSessionException",
+            (type("SnowparkSessionException", (Exception,), {}),),
+            {},
+        )("Session expired"),
         TypeError("limit() got an unexpected keyword argument 'offset'"),
+        RuntimeError("Warehouse is suspended"),
+        type("SnowparkSQLException", (Exception,), {})(
+            "Statement reached its statement or warehouse timeout"
+        ),
     ],
-    ids=["timeout", "snowpark_session_exception", "type_error"],
+    ids=[
+        "timeout",
+        "snowpark_session_exception",
+        "snowpark_session_exception_subclass",
+        "type_error",
+        "unclassified_runtime_error",
+        "snowpark_sql_timeout",
+    ],
 )
 def test_snowpark_non_ordering_error_fails_fast_without_retry(
     error: Exception,
 ) -> None:
-    """Non-ordering errors fail immediately without retrying unordered."""
+    """Non-ordering and transient errors fail immediately without retrying."""
     fake = _FakeSnowparkDataFrame(_make_pandas_df(), query_error=error)
     source = SnowparkDataframeSource(fake)
 
@@ -560,7 +578,7 @@ def test_snowpark_non_ordering_error_fails_fast_without_retry(
 def test_snowpark_excludes_unorderable_schema_types_proactively(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Known unorderable Snowpark types are omitted from tiebreakers up front."""
+    """Known unorderable Snowpark types are omitted from tiebreakers and disable sort."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame(
             {
@@ -579,6 +597,7 @@ def test_snowpark_excludes_unorderable_schema_types_proactively(
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
 
+    assert source.sortable is False
     chunk = source.load_rows(0, 2)
 
     assert chunk.column("id").to_pylist() == [1, 2]
@@ -586,10 +605,10 @@ def test_snowpark_excludes_unorderable_schema_types_proactively(
     assert warnings == []
 
 
-def test_snowpark_sorting_known_unorderable_column_fails_fast_without_disabling_tiebreakers(
+def test_snowpark_ignores_sort_when_unorderable_schema_types_disable_sortable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Clicking sort on a known-unorderable column runs one query and preserves tiebreakers."""
+    """When unorderable column types disable ``sortable``, ``load_rows`` ignores sort."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"id": [2, 1], "geo": ["POINT(0 0)", "POINT(1 1)"]}),
         snowpark_schema=_fake_snowpark_schema(
@@ -601,14 +620,11 @@ def test_snowpark_sorting_known_unorderable_column_fails_fast_without_disabling_
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
     _ = source.schema
-    before_calls = len(fake.to_pandas_calls)
 
-    with pytest.raises(ValueError, match="cannot be used in an ORDER BY"):
-        source.load_rows(0, 2, sort=SortSpec("geo"))
+    assert source.sortable is False
+    chunk = source.load_rows(0, 2, sort=SortSpec("geo"))
 
-    # Only the single explicit sort query ran; tiebreakers remain enabled.
-    assert len(fake.to_pandas_calls) - before_calls == 1
-    assert fake.sort_calls[-1] == (("geo",), [True])
+    assert chunk.column("id").to_pylist() == [1, 2]
     assert source._tiebreaker_ordering_enabled is True
     assert warnings == []
 
@@ -635,7 +651,7 @@ def test_snowpark_sorting_unknown_unorderable_column_preserves_tiebreakers(
 
 
 def test_snowpark_has_existing_ordering_handles_queries_error() -> None:
-    """Compilation failures while inspecting ``queries`` degrade to unordered."""
+    """Treat failed plan inspection as unknown user ordering."""
 
     class _BrokenQueriesDf:
         @property
@@ -654,7 +670,7 @@ def test_snowpark_has_existing_ordering_handles_queries_error() -> None:
             True,
         ),
         (
-            {"queries": ["SELECT a, b FROM t ORDER\n  BY b DESC LIMIT 50000"]},
+            {"queries": ["SELECT a, b FROM t ORDER\n  BY b DESC"]},
             None,
             True,
         ),
@@ -691,7 +707,7 @@ def test_snowpark_has_existing_ordering_handles_queries_error() -> None:
     ],
     ids=[
         "top_level_order_by",
-        "multiline_order_by_with_limit",
+        "multiline_order_by",
         "sort_plan_node",
         "subquery_order_by",
         "window_order_by",
@@ -772,10 +788,15 @@ def test_snowpark_stabilizes_narrow_int_and_nullable_float_chunks() -> None:
     assert source.schema.field("n").type == pa.int64()
     assert source.schema.field("u").type == pa.uint64()
     assert source.schema.field("f").type == pa.float64()
-    assert source.schema.metadata is None
+    pandas_meta = json.loads((source.schema.metadata or {})[b"pandas"])
+    assert pandas_meta["index_columns"] == ["__index_level_0__"]
+    assert len(pandas_meta["column_indexes"]) == 1
+    assert [col["field_name"] for col in pandas_meta["columns"]] == [
+        "__index_level_0__"
+    ]
 
     chunk1 = source.load_rows(2, 2)
-    assert chunk1.schema.equals(source.schema)
+    assert chunk1.schema.equals(source.schema, check_metadata=True)
     assert chunk1.column("n").to_pylist() == [1000, None]
     assert chunk1.column("u").to_pylist() == [1000, 2000]
     assert chunk1.column("f").to_pylist() == [1e100, None]
@@ -961,7 +982,7 @@ def test_snowpark_schema_probe_degrades_when_ordering_unsupported() -> None:
     )
     source = SnowparkDataframeSource(fake)
 
-    assert source.schema.names == ["a", "b"]
+    assert source.schema.names == ["a", "b", "__index_level_0__"]
     assert fake.sort_calls == [(("a", "b"), [True, True])]
     assert fake.to_pandas_calls[-1][0] is None
 
@@ -1020,9 +1041,45 @@ def test_snowpark_later_chunks_align_to_canonical_schema() -> None:
 
     chunk = source.load_rows(1, 1)
 
-    assert chunk.schema.names == ["a", "b"]
-    assert chunk.schema.equals(source.schema)
+    assert chunk.schema.names == ["a", "b", "__index_level_0__"]
+    assert chunk.schema.equals(source.schema, check_metadata=True)
     assert chunk.column("a").to_pylist() == [2]
+
+
+def test_snowpark_range_index_preserves_page_offsets() -> None:
+    """Materialized RangeIndex carries exact page offsets across chunks."""
+    fake = _make_fake_snowpark_df(10)
+    source = SnowparkDataframeSource(fake)
+
+    page0 = source.load_rows(0, 3)
+    page1 = source.load_rows(5, 3)
+
+    df0 = dataframe_util.convert_arrow_bytes_to_pandas_df(
+        dataframe_util.convert_arrow_table_to_arrow_bytes(page0)
+    )
+    df1 = dataframe_util.convert_arrow_bytes_to_pandas_df(
+        dataframe_util.convert_arrow_table_to_arrow_bytes(page1)
+    )
+    assert list(df0.index) == [0, 1, 2]
+    assert list(df1.index) == [5, 6, 7]
+    assert df0.index.name is None
+    assert list(df1.columns) == ["a", "b"]
+
+
+def test_snowpark_range_index_avoids_column_name_collision() -> None:
+    """A data column named ``__index_level_0__`` does not collide with the RangeIndex."""
+    fake = _FakeSnowparkDataFrame(
+        pd.DataFrame({"__index_level_0__": [10, 20, 30], "b": [1, 2, 3]})
+    )
+    source = SnowparkDataframeSource(fake)
+
+    chunk = source.load_rows(1, 2)
+    df = dataframe_util.convert_arrow_bytes_to_pandas_df(
+        dataframe_util.convert_arrow_table_to_arrow_bytes(chunk)
+    )
+    assert list(df.index) == [1, 2]
+    assert list(df.columns) == ["__index_level_0__", "b"]
+    assert df["__index_level_0__"].tolist() == [20, 30]
 
 
 def test_snowpark_warns_once_for_concurrent_deep_offsets(
@@ -1043,20 +1100,9 @@ def test_snowpark_warns_once_for_concurrent_deep_offsets(
     assert "Requesting a deep offset" in warnings[0]
 
 
-@pytest.mark.parametrize(
-    ("thread_safe", "expected_max_active"),
-    [
-        (False, 1),
-        (True, 2),
-    ],
-    ids=["non_thread_safe_serializes", "thread_safe_runs_in_parallel"],
-)
-def test_snowpark_session_concurrency_respects_thread_safety(
-    thread_safe: bool,
-    expected_max_active: int,
-) -> None:
-    """Concurrent chunk queries serialize only on non-thread-safe sessions."""
-    session = _FakeSnowparkSession(thread_safe=thread_safe)
+def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
+    """Post-init chunk queries run concurrently on thread-safe Snowpark sessions."""
+    session = _FakeSnowparkSession(thread_safe=True)
     fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
     source = SnowparkDataframeSource(fake)
     _ = source.schema
@@ -1068,56 +1114,191 @@ def test_snowpark_session_concurrency_respects_thread_safety(
         first.result()
         second.result()
 
-    assert session.max_active_queries == expected_max_active
-
-
-def test_snowpark_serializes_queries_across_sources_for_same_session() -> None:
-    """Cold dataframes sharing a session serialize count, schema, and row queries."""
-    session = _FakeSnowparkSession()
-    first_fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
-    second_fake = _FakeSnowparkDataFrame(_make_pandas_df(), session=session)
-    first_source = SnowparkDataframeSource(first_fake)
-    second_source = SnowparkDataframeSource(second_fake)
-    session.query_barrier = threading.Barrier(2)
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(lambda: first_source.row_count)
-        second = executor.submit(second_source.load_rows, 1, 1)
-        first.result()
-        second.result()
-
-    assert session.max_active_queries == 1
-
-
-def test_snowpark_query_lock_uses_private_session_fallback() -> None:
-    """Older Snowpark objects exposing only ``_session`` share a per-session lock."""
-    session = _FakeSnowparkSession()
-
-    first_lock = lazy_df_adapters._get_snowpark_query_lock(
-        SimpleNamespace(_session=session)
-    )
-    second_lock = lazy_df_adapters._get_snowpark_query_lock(
-        SimpleNamespace(_session=session)
-    )
-    assert first_lock is second_lock
-    assert first_lock is not lazy_df_adapters._SNOWPARK_FALLBACK_QUERY_LOCK
+    assert session.max_active_queries == 2
 
 
 @pytest.mark.parametrize(
-    "snowpark_df",
+    ("snowpark_df", "expected_error_match"),
     [
-        SimpleNamespace(session=None),
-        # ``int`` is hashable but not weak-referenceable, so WeakKeyDictionary
-        # raises TypeError when used as a key.
-        SimpleNamespace(session=12345),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(), session=_FakeSnowparkSession(thread_safe=False)
+            ),
+            "thread-safe Snowpark session",
+        ),
+        (
+            SimpleNamespace(session=None),
+            "thread-safe Snowpark session",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["CREATE TABLE t (a INT)"]},
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={
+                    "queries": [
+                        "INSERT INTO t VALUES (1)",
+                        "SELECT * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()))",
+                    ]
+                },
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SHOW TABLES"]},
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SELECT a FROM t; DROP TABLE t"]},
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={
+                    "queries": ["SELECT a, b FROM t"],
+                    "post_actions": ["DROP TABLE IF EXISTS tmp"],
+                },
+            ),
+            "post-action",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                plan=SimpleNamespace(
+                    source_plan=_fake_snowpark_type("SnowflakeCreateTable")
+                ),
+            ),
+            "command or write plans",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                plan=SimpleNamespace(source_plan=_fake_snowpark_type("Limit")),
+            ),
+            "top-level `LIMIT`",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC LIMIT 20000"]},
+            ),
+            "top-level `LIMIT`",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={
+                    "queries": [
+                        "SELECT a, b FROM t ORDER BY b DESC FETCH NEXT 20000 ROWS ONLY"
+                    ]
+                },
+            ),
+            "top-level `LIMIT`",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SELECT TOP 20000 a, b FROM t ORDER BY b DESC"]},
+            ),
+            "top-level `LIMIT`",
+        ),
     ],
-    ids=["missing_session", "non_weakref_session"],
+    ids=[
+        "non_thread_safe_session",
+        "missing_session",
+        "create_table_sql",
+        "dml_with_result_scan",
+        "show_command_sql",
+        "multi_statement_sql",
+        "post_actions",
+        "create_table_plan_node",
+        "limit_plan_node",
+        "top_level_limit_sql",
+        "top_level_fetch_sql",
+        "select_top_sql",
+    ],
 )
-def test_snowpark_query_lock_uses_shared_fallback_lock(snowpark_df: object) -> None:
-    """Dataframes without a weak-referenceable session use the fallback lock."""
-    assert (
-        lazy_df_adapters._get_snowpark_query_lock(snowpark_df)
-        is lazy_df_adapters._SNOWPARK_FALLBACK_QUERY_LOCK
+def test_try_create_native_source_rejects_ineligible_snowpark_plans(
+    monkeypatch: pytest.MonkeyPatch,
+    snowpark_df: object,
+    expected_error_match: str,
+) -> None:
+    """Ineligible Snowpark plans fall back for auto mode and raise for ``lazy=True``."""
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is snowpark_df
+    )
+
+    assert try_create_native_source(snowpark_df, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match=expected_error_match):
+        try_create_native_source(snowpark_df, lazy=True)
+
+
+def test_try_create_native_source_rejects_broken_snowpark_queries_property(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failed ``queries`` compilation rejects Snowpark lazy loading safely."""
+
+    class _BrokenQueriesSnowpark:
+        session = _FakeSnowparkSession(thread_safe=True)
+
+        @property
+        def queries(self) -> dict[str, list[str]]:
+            raise RuntimeError("plan compilation failed")
+
+    broken = _BrokenQueriesSnowpark()
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is broken
+    )
+
+    assert try_create_native_source(broken, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match="could not verify"):
+        try_create_native_source(broken, lazy=True)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a, b FROM t;",
+        "/* lead */ WITH cte AS (SELECT a FROM t) SELECT a FROM cte",
+        "SELECT top, b FROM t",
+        "SELECT * FROM (SELECT a, b FROM t LIMIT 100) sub",
+        "(SELECT a FROM t1) UNION ALL (SELECT a FROM t2)",
+    ],
+    ids=[
+        "trailing_semicolon",
+        "comment_and_cte",
+        "column_named_top",
+        "subquery_limit",
+        "parenthesized_union",
+    ],
+)
+def test_try_create_native_source_accepts_safe_snowpark_read_queries(
+    monkeypatch: pytest.MonkeyPatch,
+    sql: str,
+) -> None:
+    """Read-only Snowpark SELECT/WITH queries without top-level LIMIT are eligible."""
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), queries={"queries": [sql]})
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is fake
+    )
+
+    assert isinstance(
+        try_create_native_source(fake, lazy=None), SnowparkDataframeSource
     )
 
 
@@ -1126,7 +1307,7 @@ def test_snowpark_schema_from_empty_result() -> None:
     fake = _make_fake_snowpark_df(0)
     source = SnowparkDataframeSource(fake)
 
-    assert source.schema.names == ["a", "b"]
+    assert source.schema.names == ["a", "b", "__index_level_0__"]
     assert source.load_rows(0, 5).num_rows == 0
 
 

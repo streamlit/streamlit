@@ -951,8 +951,10 @@ class ArrowMixin:
               are loaded lazily when they have more than 150,000 rows.
               Unevaluated objects, such as a Polars ``LazyFrame`` or Snowpark
               dataframe, are loaded lazily when they have more than 10,000
-              rows. Everything else is loaded eagerly, including the capped
-              preview for unsupported unevaluated objects.
+              rows. For remote sources such as Snowpark, Streamlit runs a query
+              in the source system for every loaded chunk and sort; pass
+              ``lazy=False`` to opt out. Everything else is loaded eagerly,
+              including the capped preview for unsupported unevaluated objects.
             - ``True``: Always load rows lazily. For inputs that support lazy
               access natively (for example, a Polars ``LazyFrame`` or Snowpark
               dataframe), Streamlit reads rows directly from the source. Other
@@ -968,8 +970,11 @@ class ArrowMixin:
             .. note::
                 When rows are loaded lazily, search, CSV download, selections
                 (``on_select``), and ``pandas.Styler`` styling are not
-                supported. Server-side sorting is supported. To use these
-                features, set ``lazy=False``.
+                supported. Server-side sorting is supported when all columns
+                can be ordered by the source. For Snowpark dataframes, keep the
+                Snowpark session open while users browse the dataframe, or use
+                ``lazy=False`` if you need to close the session after
+                rendering. To use unsupported features, set ``lazy=False``.
 
         alt : str or None
             A short, plain-text accessible name for the dataframe. If this is
