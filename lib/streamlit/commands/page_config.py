@@ -307,9 +307,9 @@ def set_page_config(
           <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
           e.g. ``timedelta(seconds=30)``.
 
-        Unlike ``@st.fragment``, the interval must be at least 1 second.
-        Shorter intervals, including ``0``, raise a ``StreamlitAPIException``.
-        To disable auto-rerun, pass ``None``.
+        Unlike ``@st.fragment``, the interval must be finite and at least
+        1 second. Shorter or non-finite intervals, including ``0``, raise a
+        ``StreamlitAPIException``. To disable auto-rerun, pass ``None``.
 
         The countdown starts when each full app rerun finishes, and any full
         app rerun—including one triggered by a user interaction—restarts it.

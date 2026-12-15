@@ -5819,7 +5819,7 @@ describe("App", () => {
             rerunScript?.fragmentId === undefined
         )
 
-    it("arms only on FINISHED_SUCCESSFULLY and sends a full-page auto-rerun BackMsg", () => {
+    it("waits for a successful finish before arming and sends a full-page auto-rerun BackMsg", () => {
       renderApp(getProps())
       const connectionManager = getMockConnectionManager(true)
 

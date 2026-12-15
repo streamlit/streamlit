@@ -83,7 +83,7 @@ def test_page_run_every_lifecycle_and_fragments(app: Page) -> None:
     # Explicit run_every=None disables page auto-rerun.
     click_checkbox(app, "Enable auto fragment")
     select_radio_option(app, option="Off", label="Auto-rerun mode")
-    _expect_counter_unchanged(app, page_counter)
+    _expect_counter_unchanged(app, page_counter, wait_ms=3500)
     expect_no_exception(app)
 
 
