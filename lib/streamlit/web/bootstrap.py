@@ -49,12 +49,6 @@ _LOGGER: Final = get_logger(__name__)
 # based on security concerns from the SiS and Community Cloud teams
 MAX_APP_STATIC_FOLDER_SIZE = 1 * 1024 * 1024 * 1024  # 1 GB
 
-# Duplicated from `starlette_agent_routes.py` (`_ROUTE_AGENT_SCHEMA` and
-# `_ROUTE_AGENT_MCP`) so importing `bootstrap` does not load the agent
-# runtime modules when the API is disabled. Unit tests keep them in sync.
-_AGENT_API_SCHEMA_PATH: Final = "_stcore/agent/openapi.json"
-_AGENT_API_MCP_PATH: Final = "_stcore/agent/mcp"
-
 
 def _set_up_signal_handler(server: Server) -> None:
     _LOGGER.debug("Setting up signal handler")
@@ -363,9 +357,11 @@ def _print_url(is_running_hello: bool) -> None:
     cli_util.print_to_cli("")
 
     if config.get_option("server.enableAgentApi"):
+        from streamlit.web.server.starlette import starlette_agent_routes
+
         agent_endpoints = (
-            ("Agent API", _AGENT_API_SCHEMA_PATH),
-            ("MCP Server", _AGENT_API_MCP_PATH),
+            ("Agent API", starlette_agent_routes._ROUTE_AGENT_SCHEMA),
+            ("MCP Server", starlette_agent_routes._ROUTE_AGENT_MCP),
         )
         if primary_url is not None:
             agent_base = primary_url.rstrip("/")
@@ -375,9 +371,9 @@ def _print_url(is_running_hello: bool) -> None:
         else:
             # Unix socket servers have no HTTP origin, so print root-relative
             # paths under `server.baseUrlPath`.
-            base_url = config.get_option("server.baseUrlPath")
+            base_url_path = config.get_option("server.baseUrlPath")
             agent_urls = [
-                (label, url_util.make_url_path(base_url, path))
+                (label, url_util.make_url_path(base_url_path, path))
                 for label, path in agent_endpoints
             ]
 

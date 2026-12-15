@@ -33,7 +33,6 @@ from streamlit import config
 from streamlit.runtime.runtime import Runtime
 from streamlit.runtime.secrets import Secrets
 from streamlit.web import bootstrap
-from streamlit.web.server.starlette import starlette_agent_routes
 from streamlit.web.server.starlette.starlette_app import create_streamlit_middleware
 from tests import testutil
 from tests.testutil import patch_config_options
@@ -1440,11 +1439,3 @@ def test_print_url_agent_api_hidden_when_welcome_message_hidden(
         bootstrap._print_url(False)
 
     assert capsys.readouterr().out == ""
-
-
-def test_agent_api_banner_paths_match_starlette_routes() -> None:
-    """Startup banner paths stay in sync with the registered Starlette agent routes."""
-    assert (
-        bootstrap._AGENT_API_SCHEMA_PATH == starlette_agent_routes._ROUTE_AGENT_SCHEMA
-    )
-    assert bootstrap._AGENT_API_MCP_PATH == starlette_agent_routes._ROUTE_AGENT_MCP
