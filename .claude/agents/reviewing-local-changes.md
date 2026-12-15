@@ -81,31 +81,33 @@ Review this branch's changes and ensure the changes are bug-free, backwards comp
     implementation PR. They do not require a separate spec PR. Treat those edits as expected
     spec maintenance; do not request changes solely because the spec was updated here.
     Still assess any newly introduced product decisions for alignment.
-  - Read the PR body for explicit product-approval context. For smaller user-facing changes
-    that do not require a full product spec, if the PR body states that specific
-    product-related decisions were explicitly approved, treat only those decisions as approved
+  - Read the PR description for explicit product-approval context. For smaller user-facing changes
+    that do not require a full product spec, if the PR description states that specific
+    product-related decisions were explicitly approved and names who approved them (for example,
+    a GitHub handle or a link to the approval discussion), treat only those decisions as approved
     and aligned; do not relitigate them. Verify that the implementation matches the approved
     decisions and separately assess any user-facing behavior outside their stated scope. Do not
     infer approval from vague wording, a linked issue, or the mere presence of product
     discussion.
-  - Every user-facing feature or enhancement requires prior product approval before merge:
+  - Every user-facing feature or enhancement needs product approval before merge:
     - A brand-new user-facing feature or significant public API change requires a product spec
       already merged into the base branch. If none exists, call this out as a merge-blocking
       Product Alignment issue: merge the product spec first, then the implementation (see
       `specs/README.md` and `specs/AGENTS.md`). A spec that exists only on this implementation
       PR (not as an incremental update to a spec already on the base branch) is not sufficient,
-      and PR-body approval does not substitute for a merged spec on large features or
-      significant public API changes.
+      and PR-description approval does not substitute for a merged spec on large features or
+      significant public API changes. For large features with an already-merged spec, record
+      decisions agreed during implementation as an incremental update to that merged spec.
     - A smaller user-facing feature or enhancement does not require a full product spec, but
       must be covered by either a merged product spec or explicit approval of the specific
-      change in the PR description. If neither is present, call this out as a merge-blocking
+      change in the PR description naming who approved it (for example, a GitHub handle or a
+      link to the approval discussion). If neither is present, call this out as a merge-blocking
       Product Alignment issue: the user-facing change needs a merged product spec or explicit
       product approval documented in the PR description.
     - Bug fixes, DevOps work, refactors, chores, and docs do not require a spec or
       PR-description product approval.
-  - For any user-facing decision not covered by a merged spec or (for smaller changes) explicit
-    PR-body approval, that absence is not approval. Request changes for material product/API
-    alignment issues.
+  - Separately assess user-facing behavior outside the scope of any approval (including bug
+    fixes) for product/API alignment, and request changes for material issues.
   - Inspect analogous Streamlit APIs, configs, and behaviors. Check that the proposed surface
     uses established names, defaults, interaction patterns, return types, and error behavior.
     For public APIs, follow the "Docstrings for Public API" best practices in
@@ -159,10 +161,10 @@ Review this branch's changes and ensure the changes are bug-free, backwards comp
 3. Read and analyze the changed files to understand the full context.
 4. Important: Read the relevant sub-directory `AGENTS.md` files based on changed files (see checklist above).
 5. Classify whether the PR has user-facing product impact. If it does, read
-   `specs/AGENTS.md`, inspect comparable existing Streamlit surfaces, read the PR body for explicit
-   product-approval context if a PR exists, and perform the product alignment assessment from the
-   checklist. If it does not, mark the Product Alignment section as not applicable and explain why
-   briefly.
+   `specs/AGENTS.md`, inspect comparable existing Streamlit surfaces, read the PR description for
+   explicit product-approval context if a PR exists, and perform the product alignment assessment
+   from the checklist. If it does not, mark the Product Alignment section as not applicable and
+   explain why briefly.
 6. Assess performance impact, including the backend and frontend hot paths.
 7. Run an explicit external-test risk assessment using `/assessing-external-test-risk` and determine whether this branch should include `@pytest.mark.external_test` coverage.
 8. Evaluate readability: run the `/reviewing-readability` skill on the changed code (comments, docstrings, naming) and the `/reviewing-pr-description` skill on the PR title/description if a PR exists, and include their findings and proposed rewrites in your review.
@@ -185,16 +187,17 @@ spec already merged into the base branch, treat its documented product decisions
 and assess whether the implementation follows it. Small, incremental updates to an
 already-merged spec on this PR are expected and do not need a separate spec PR; do not
 block on that. For smaller user-facing changes, also identify any specific product-related
-decisions that the PR body says were explicitly approved and assess whether the
-implementation matches them. If this is a brand-new user-facing feature or significant public
-API change without a product spec already merged into the base branch, request that the spec
-be merged before this implementation PR. If this is a smaller user-facing feature or
-enhancement covered by neither a merged product spec nor explicit approval in the PR
+decisions that the PR description says were explicitly approved (including who approved them)
+and assess whether the implementation matches them. If this is a brand-new user-facing feature
+or significant public API change without a product spec already merged into the base branch,
+request that the spec be merged before this implementation PR. If this is a smaller user-facing
+feature or enhancement covered by neither a merged product spec nor explicit approval in the PR
 description, block the PR and request explicit product approval (or a merged spec). For
-user-facing aspects not covered by an approved spec or PR-body approval (such as bug fixes or
-uncovered details), assess the user value and complexity tradeoff, consistency with analogous
-Streamlit surfaces, and alignment with the principles in `specs/AGENTS.md`; clearly identify
-material issues that warrant requested changes. If no, state why this section is not applicable.]
+user-facing aspects not covered by an approved spec or PR-description approval (such as bug
+fixes or uncovered details), assess the user value and complexity tradeoff, consistency with
+analogous Streamlit surfaces, and alignment with the principles in `specs/AGENTS.md`; clearly
+identify material issues that warrant requested changes. If no, state why this section is not
+applicable.]
 
 ## Code Quality
 
@@ -257,18 +260,18 @@ Verdict criteria:
 - Be specific with file references and line numbers when noting issues.
 - Product feedback must cite concrete changed behavior and the relevant documented principle or
   established Streamlit pattern. Do not raise product feedback for a decision explicitly covered
-  by a merged spec or (for smaller changes) explicitly approved in the PR body unless the
+  by a merged spec or (for smaller changes) explicitly approved in the PR description unless the
   implementation deviates from that decision or introduces behavior outside its stated scope. A
   brand-new user-facing feature or significant public API change without a product spec already
   merged into the base branch is merge-blocking: request that the spec land first. Small,
   incremental changes to an already-merged product spec do not need a separate spec PR and are
   not merge-blocking for that reason. A smaller user-facing feature or enhancement without a
   merged product spec is also merge-blocking unless the PR description explicitly documents
-  product approval for that specific change. Bug fixes and other non-feature changes do not
-  require a spec or PR-body approval, though material product/API alignment issues are still
-  merge-blocking. Product questions and optional refinements are non-blocking; request changes
-  when a mismatch would create material user harm or lasting, unjustified complexity in the
-  public surface.
+  product approval for that specific change (naming who approved it). Bug fixes and other
+  non-feature changes do not require a spec or PR-description approval, though material
+  product/API alignment issues are still merge-blocking. Product questions and optional
+  refinements are non-blocking; request changes when a mismatch would create material user harm
+  or lasting, unjustified complexity in the public surface.
 - If a PR exists, check its earlier review threads before raising an edge case. If the PR
   author or a maintainer declined a finding as too rare to justify its fix, do not raise it
   again unless you can show the case is more likely or more harmful than the reply assumed.

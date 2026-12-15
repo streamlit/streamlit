@@ -176,6 +176,12 @@ jobs:
           PR_BASE_REF: ${{ steps.pr-info.outputs.base_ref }}
           PR_HEAD_REF: ${{ steps.pr-info.outputs.head_ref }}
         run: |
+          # Load review instructions from the base branch rather than head_sha so
+          # PRs branched before policy updates are still reviewed under the base
+          # branch's current rules.
+          REVIEW_INSTRUCTIONS=$(git show "origin/$PR_BASE_REF:scripts/assets/code-review-instructions.md")
+          INLINE_INSTRUCTIONS=$(git show "origin/$PR_BASE_REF:scripts/assets/code-review-inline-comments-instructions.md")
+
           PROMPT="You are operating in a GitHub Actions runner to perform a code review on a pull request. The branch is already checked out.
 
           ## Context
@@ -213,9 +219,9 @@ jobs:
 
           Review this branch (PR: $PR_HTML_URL) and ensure the changes are bug-free, backwards compatible, aligned with Streamlit's product and API principles, and ready for merge.
 
-          $(cat scripts/assets/code-review-instructions.md)
+          $REVIEW_INSTRUCTIONS
 
-          $(cat scripts/assets/code-review-inline-comments-instructions.md)
+          $INLINE_INSTRUCTIONS
 
           ## Finalize Review:
 
@@ -618,10 +624,9 @@ jobs:
       # - more than 3000 changed lines (additions + deletions)
       # - PR originates from a fork
       # - fewer reviews were reported than configured models
-      # User-facing feature PRs (change:feature + impact:users) are eligible
-      # because the review blocks user-facing features that are not covered
-      # by a merged product spec or — for smaller changes — explicit approval
-      # in the PR description.
+      # User-facing feature PRs (change:feature + impact:users) are eligible because
+      # the review blocks any feature lacking a merged product spec (or, for smaller
+      # changes, explicit approval in the PR description).
       # Requires the repository/organization Actions setting "Allow GitHub
       # Actions to create and approve pull requests" (Settings > Actions >
       # General > Workflow permissions).
