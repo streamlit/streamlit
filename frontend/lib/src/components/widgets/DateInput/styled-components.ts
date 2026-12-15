@@ -400,6 +400,9 @@ export const StyledQuickSelectTrigger = styled(Button, {
 /** Popover shell shared by quick-select and calendar header pickers. */
 export const StyledDropdownPopover = styled(Popover)(({ theme }) => ({
   ...getPopoverContainerStyle(theme),
+  // Never wider than the viewport minus React Aria's 12px container padding,
+  // so a long quick-select label can't overflow the page.
+  maxWidth: `calc(100vw - 2 * ${theme.spacing.md})`,
   // Same as StyledCalendarPopover: sidebar overlays use the widget surface.
   backgroundColor: theme.inSidebar
     ? theme.colors.secondaryBg
@@ -427,6 +430,7 @@ export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
   cursor: "pointer",
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  overflowWrap: "anywhere",
   outline: "none",
   // Interactive fills exclude disabled items rather than relying on the rule
   // below coming last, matching how BaseButton gates its own states.
