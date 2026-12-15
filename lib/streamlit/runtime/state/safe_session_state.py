@@ -116,13 +116,17 @@ class SafeSessionState:
             self._state.reset_state_value(user_key, value)
 
     def reset_widget_value(self, widget_id: str, value: Any) -> None:
-        """Reset a widget's stored value in both current and previous state."""
-        self._yield_callback()
+        """Consume and clear a widget's pending value in current and previous state."""
+        # Do not yield here: a caller that already persisted edits must record
+        # the reset, consumed snapshot, and pending clear atomically so a
+        # queued rerun cannot interrupt before the reset takes effect.
         with self._lock:
             self._state.reset_widget_value(widget_id, value)
 
     def has_pending_widget_reset(self, widget_id: str) -> bool:
-        """True if a widget reset clear delta is still awaiting a completed render."""
+        """Return whether ``widget_id`` was reset and no run has completed since,
+        so the widget must resend the reset to the browser.
+        """
         with self._lock:
             return self._state.has_pending_widget_reset(widget_id)
 

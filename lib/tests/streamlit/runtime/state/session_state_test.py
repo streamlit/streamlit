@@ -6446,12 +6446,16 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
     assert state.has_pending_widget_reset(metadata.id) is False
 
     # Re-sending the EXACT same wire snapshot (e.g. a queued run_every timer
-    # firing before the browser processed the clear) must NOT replay the batch.
+    # firing before the browser processed the clear) must NOT replay the batch,
+    # and must re-arm has_pending_widget_reset so the replacement render re-emits
+    # clear_editing_state.
     state.on_script_will_rerun(ws)
+    assert state.has_pending_widget_reset(metadata.id) is True
     res_replay = state.register_widget(metadata, "my_key")
     assert res_replay.value == "default"
     assert res_replay.incoming_value_changed is False
     state.on_script_finished(frozenset({metadata.id}))
+    assert state.has_pending_widget_reset(metadata.id) is False
 
     # Sending a fresh submission (distinct wire bytes) after reset counts as
     # changed again.
@@ -6520,8 +6524,8 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
     assert state["my_key"] == "clean"
 
 
-def test_first_run_pre_run_value_and_rerun_interrupt_preservation() -> None:
-    """First-run pre-run values and rerun-interrupted eligibility/resets behave safely."""
+def test_first_run_pre_run_value_marks_widget_changed() -> None:
+    """First-run pre-run value marks widget changed and preserves pending reset across st.rerun()."""
     state = SessionState()
     metadata: WidgetMetadata[str] = WidgetMetadata(
         id="$$ID-abc-first_key",
@@ -6545,6 +6549,21 @@ def test_first_run_pre_run_value_and_rerun_interrupt_preservation() -> None:
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
     assert state.has_pending_widget_reset(metadata.id) is False
 
+
+def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
+    """Unregistered widgets keep eligibility across interrupted runs even with fresh widget states."""
+    state = SessionState()
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-interrupt_key",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+    )
+
+    # Initial registration.
+    state.register_widget(metadata, "interrupt_key")
+    state.on_script_finished(frozenset({metadata.id}))
+
     # Incoming change preempted by a callback st.rerun() before widget registers:
     # widget stays eligible on the replacement run (fresh_widget_states=None).
     ws = WidgetStatesProto()
@@ -6554,12 +6573,30 @@ def test_first_run_pre_run_value_and_rerun_interrupt_preservation() -> None:
     state.on_script_will_rerun(ws)
     state.on_script_finished(frozenset(), remove_stale_widgets=False)
     state.on_script_will_rerun(None)
-    res_after_preempt = state.register_widget(metadata, "first_key")
+    res_after_preempt = state.register_widget(metadata, "interrupt_key")
     assert res_after_preempt.value == "pending_edit"
     assert res_after_preempt.incoming_value_changed is True
+
     # If the widget DID register and then st.rerun() ran later, eligibility is
     # dropped so a failed attempt does not auto-retry.
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=False)
     state.on_script_will_rerun(None)
-    res_after_attempted = state.register_widget(metadata, "first_key")
+    res_after_attempted = state.register_widget(metadata, "interrupt_key")
     assert res_after_attempted.incoming_value_changed is False
+    state.on_script_finished(frozenset({metadata.id}))
+
+    # Incoming change interrupted before widget registers, followed by a
+    # replacement run carrying fresh widget states (e.g. another widget click):
+    # the unattempted widget MUST remain eligible on the replacement run.
+    ws2 = WidgetStatesProto()
+    w2 = ws2.widgets.add()
+    w2.id = metadata.id
+    w2.string_value = "pending_edit_2"
+    state.on_script_will_rerun(ws2)
+    state.on_script_finished(frozenset(), remove_stale_widgets=False)
+    # Replacement run arrives with fresh widget states carrying the same edit.
+    state.on_script_will_rerun(ws2)
+    res_after_fresh_interrupt = state.register_widget(metadata, "interrupt_key")
+    assert res_after_fresh_interrupt.value == "pending_edit_2"
+    assert res_after_fresh_interrupt.incoming_value_changed is True
+    state.on_script_finished(frozenset({metadata.id}))

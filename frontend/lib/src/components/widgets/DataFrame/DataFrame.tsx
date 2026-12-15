@@ -416,6 +416,7 @@ function DataFrameInner({
     originalNumRows,
     originalColumns,
     disabled: effectiveDisabled,
+    isDisabledDuringCommit,
     onEditBatchSubmitted,
   })
 

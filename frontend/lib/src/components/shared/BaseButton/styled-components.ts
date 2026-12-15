@@ -645,11 +645,13 @@ export const StyledElementToolbarButton = styled(
     "&:active": {
       backgroundColor: theme.colors.darkenedBgMix25,
     },
-    "&:disabled, &:disabled:hover, &:disabled:active": {
-      backgroundColor: theme.colors.gray30,
-      borderColor: theme.colors.transparent,
-      color: theme.colors.gray60,
-    },
+    "&:disabled, &:disabled:hover, &:disabled:active, &[aria-disabled='true'], &[aria-disabled='true']:hover, &[aria-disabled='true']:active":
+      {
+        backgroundColor: theme.colors.gray30,
+        borderColor: theme.colors.transparent,
+        color: theme.colors.gray60,
+        cursor: "not-allowed",
+      },
   }
 })
 

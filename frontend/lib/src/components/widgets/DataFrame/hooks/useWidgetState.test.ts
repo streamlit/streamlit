@@ -1953,7 +1953,7 @@ describe("useWidgetState hook", () => {
       )
     })
 
-    it("invokes onEditBatchSubmitted only when a changed edit batch is actually submitted", () => {
+    it("invokes onEditBatchSubmitted only when a changed edit batch is actually submitted", async () => {
       const mockWidgetMgr = createMockWidgetMgr()
       const onEditBatchSubmitted = vi.fn()
       const columns = [createMockColumn("col1", 0)]
@@ -1974,22 +1974,23 @@ describe("useWidgetState hook", () => {
       )
 
       // No-op sync when editingState matches empty widgetMgr state -> does NOT call callback.
-      act(() => {
+      await act(async () => {
         result.current.syncEditState()
-        vi.advanceTimersByTime(200)
+        await Promise.resolve()
       })
       expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
       expect(onEditBatchSubmitted).not.toHaveBeenCalled()
 
-      // Actual edit -> submits with a _submission_id and invokes onEditBatchSubmitted once.
-      act(() => {
+      // Actual edit -> flushes on the next microtask (without waiting for the
+      // 150ms debounce) with a _submission_id and invokes onEditBatchSubmitted once.
+      await act(async () => {
         result.current.editingState.current.setCell(
           0,
           0,
           createTextCell("changed")
         )
         result.current.syncEditState()
-        vi.advanceTimersByTime(200)
+        await Promise.resolve()
       })
       expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
       expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
@@ -2006,9 +2007,9 @@ describe("useWidgetState hook", () => {
       mockWidgetMgr.getStringValue.mockReturnValue(
         mockWidgetMgr.setStringValue.mock.calls[0][1] as string
       )
-      act(() => {
+      await act(async () => {
         result.current.syncEditState()
-        vi.advanceTimersByTime(200)
+        await Promise.resolve()
       })
       expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
       expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
@@ -2039,17 +2040,30 @@ describe("useWidgetState hook", () => {
         ({
           element,
           originalNumRows,
+          originalColumns: cols,
+          isDisabledDuringCommit,
         }: {
           element: DataframeProto
           originalNumRows: number
+          originalColumns: typeof columns
+          isDisabledDuringCommit: boolean
         }) =>
           useWidgetState({
             element,
             widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
             originalNumRows,
-            originalColumns: columns,
+            originalColumns: cols,
+            disabled: isDisabledDuringCommit,
+            isDisabledDuringCommit,
           }),
-        { initialProps: { element: initialElement, originalNumRows: 2 } }
+        {
+          initialProps: {
+            element: initialElement,
+            originalNumRows: 2,
+            originalColumns: columns,
+            isDisabledDuringCommit: false,
+          },
+        }
       )
 
       // Add an incomplete local draft row (required_col missing, optional_col filled)
@@ -2069,8 +2083,10 @@ describe("useWidgetState hook", () => {
       })
       expect(result.current.numRows).toBe(3)
 
-      // Backend commits the existing-row edit (and even adds a server row, changing
-      // originalNumRows from 2 to 3) and sends clearEditingState=true.
+      // Backend commits the existing-row edit while isDisabledDuringCommit is
+      // STILL true (every column in originalColumns has isEditable: false),
+      // and even changes originalNumRows from 2 to 3.
+      const lockedColumns = columns.map(col => ({ ...col, isEditable: false }))
       rerender({
         element: DataframeProto.create({
           id: "draft-clear-id",
@@ -2079,6 +2095,8 @@ describe("useWidgetState hook", () => {
           clearEditingState: true,
         }),
         originalNumRows: 3,
+        originalColumns: lockedColumns,
+        isDisabledDuringCommit: true,
       })
 
       // Existing-row edit is cleared, while the incomplete draft row is preserved

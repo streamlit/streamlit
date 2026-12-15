@@ -214,6 +214,8 @@ interface UseWidgetStateParams {
   originalColumns: BaseColumn[]
   /** Whether editing is currently disabled (explicitly or during an in-flight commit). */
   disabled?: boolean
+  /** True only while a transient commit_edits lock is active (independent of explicit disabled). */
+  isDisabledDuringCommit?: boolean
   /** Invoked when a changed edit batch is submitted to WidgetStateManager. */
   onEditBatchSubmitted?: () => void
 }
@@ -285,6 +287,7 @@ function useWidgetState({
   originalNumRows,
   originalColumns,
   disabled = false,
+  isDisabledDuringCommit = false,
   onEditBatchSubmitted,
 }: UseWidgetStateParams): UseWidgetStateReturn {
   const { READ_ONLY } = DataframeProto.EditingMode
@@ -312,6 +315,17 @@ function useWidgetState({
   const [prevOriginalNumRows, setPrevOriginalNumRows] =
     useState(originalNumRows)
 
+  // Remember column editability from the last unlocked render. When
+  // clearEditingState arrives before SCRIPT_FINISHED, isDisabledDuringCommit
+  // is still true (marking every column in originalColumns non-editable), so
+  // draft-row detection uses the unlocked columns instead.
+  const unlockedColumnsRef = useRef(originalColumns)
+  useEffect(() => {
+    if (!isDisabledDuringCommit) {
+      unlockedColumnsRef.current = originalColumns
+    }
+  }, [isDisabledDuringCommit, originalColumns])
+
   // Apply one-shot backend edit clearing synchronously during render so stale
   // pending edits do not flash or get reconciled onto committed data. Preserve
   // local incomplete draft rows (which EditingState.toJson omits from the
@@ -321,8 +335,12 @@ function useWidgetState({
     if (prevOriginalNumRows !== originalNumRows) {
       setPrevOriginalNumRows(originalNumRows)
     }
-    const incompleteDraftRows =
-      editingStateRef.current.getIncompleteAddedRows(originalColumns)
+    const columnsForDraftCheck = isDisabledDuringCommit
+      ? unlockedColumnsRef.current
+      : originalColumns
+    const incompleteDraftRows = editingStateRef.current.getIncompleteAddedRows(
+      columnsForDraftCheck
+    )
     const nextEditingState = new EditingState(originalNumRows)
     incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
     editingStateRef.current = nextEditingState
@@ -493,15 +511,16 @@ function useWidgetState({
    * Writes the editing state to the widget manager.
    *
    * - Default mode: debounced, to coalesce reruns.
-   * - `on_change="ignore"`: written in a microtask, so a button click right
-   *   after the commit still includes the edit. One microtask covers a
-   *   multi-row paste and also runs after render-time reconciliation.
+   * - `on_change="ignore"` or `disableOnEdit` (`commit_edits`): written in a
+   *   microtask. One microtask still coalesces a multi-row paste, while
+   *   engaging the commit lock before the user can open an adjacent cell
+   *   overlay during the debounce window.
    */
   const syncEditState = useCallback(() => {
     if (disabled) {
       return
     }
-    if (element.ignoreRerun) {
+    if (element.ignoreRerun || element.disableOnEdit) {
       cancelSyncEditState()
       if (ignoreSyncScheduledRef.current) {
         return
@@ -519,6 +538,7 @@ function useWidgetState({
   }, [
     disabled,
     element.ignoreRerun,
+    element.disableOnEdit,
     cancelSyncEditState,
     debouncedSyncEditState,
   ])

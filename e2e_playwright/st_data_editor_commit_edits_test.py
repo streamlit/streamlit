@@ -201,14 +201,17 @@ def test_commit_edits_slow_callback_disables_app_and_fragment(app: Page) -> None
     _edit_cell(app, app_editor, 1, 1, "42", has_row_marker_col=True, wait_for_run=False)
 
     # Editor immediately becomes disabled while the slow callback is running,
-    # and the Add row toolbar action is unavailable while disabled.
+    # and the Add row toolbar action stays mounted with aria-disabled="true"
+    # so keyboard focus is preserved while preventing activation.
     expect(app_editor).to_have_attribute("aria-busy", "true")
-    expect(
-        app_editor.get_by_test_id("stElementToolbarButton").get_by_label("Add row")
-    ).to_have_count(0)
+    add_row_btn = app_editor.get_by_test_id("stElementToolbarButton").get_by_label(
+        "Add row"
+    )
+    expect(add_row_btn).to_have_attribute("aria-disabled", "true")
 
     wait_for_app_run(app)
     expect(app_editor).not_to_have_attribute("aria-busy", "true")
+    expect(add_row_btn).not_to_have_attribute("aria-disabled", "true")
     _expect_marker(app, "slow-app-result", "2|42|2")
     _expect_marker(app, "slow-app-state", EMPTY_STATE)
 

@@ -69,9 +69,9 @@ export interface ScriptRunContextProps {
   scriptRunFinishedSequence: number
 
   /**
-   * The `scriptRunId` of the run that just finished, from `scriptFinished`
-   * metadata. Compared against the run ID active at widget submit time so an
-   * already-in-flight run finishing never unlocks a newly started commit run.
+   * The `scriptRunId` of the run that just finished. Widgets compare it with
+   * the run ID that was active when they submitted, so a run already in flight
+   * cannot count as the run their submission triggered.
    *
    * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
    */

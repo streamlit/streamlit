@@ -684,13 +684,28 @@ class SessionState:
 
     # Widget IDs whose incoming value changed for the current script run (from
     # fresh frontend widget states or pre-run session_state assignments).
+    # Lifecycle invariants across the per-run fields below:
+    # - Received: on_script_will_rerun records changed widget IDs (and pre-run
+    #   unmapped keys) and keeps a reference to fresh_widget_states without
+    #   serializing protos eagerly.
+    # - Interrupted: on_script_finished(remove_stale_widgets=False) drops IDs
+    #   that already registered (so failed attempts never auto-retry) and sets
+    #   _carry_changed_ids_to_next_run so unregistered widgets stay eligible
+    #   across the replacement run even when fresh widget states arrive.
+    # - Consumed: reset_widget_value lazily serializes the target widget's
+    #   incoming proto into _consumed_wire_states and marks _pending_reset_widget_ids.
+    #   Stale snapshots repeating the exact consumed bytes are skipped and
+    #   re-arm _pending_reset_widget_ids until a clean run completes.
     _changed_widget_ids_this_run: set[str] = field(default_factory=set)
+    _carry_changed_ids_to_next_run: bool = False
 
-    # Lazily allocated sets/dicts for AppTest pre-run seeding and commit_edits
-    # reset/replay bookkeeping so sessions that never use them pay no memory.
+    # Optional per-run bookkeeping for widget resets and AppTest pre-run writes.
+    # None means empty; each collection is allocated on first use.
     _changed_user_keys_this_run: set[str] | None = None
     _pre_run_session_state_keys: set[str] | None = None
-    _incoming_wire_states_this_run: dict[str, bytes] | None = None
+    _incoming_fresh_widget_states: WidgetStatesProto | None = field(
+        default=None, repr=False
+    )
     _consumed_wire_states: dict[str, bytes] | None = None
     _pending_reset_widget_ids: set[str] | None = None
 
@@ -719,9 +734,10 @@ class SessionState:
         self._new_session_state.clear()
         self._keys_set_by_callbacks = frozenset()
         self._changed_widget_ids_this_run.clear()
+        self._carry_changed_ids_to_next_run = False
         self._changed_user_keys_this_run = None
         self._pre_run_session_state_keys = None
-        self._incoming_wire_states_this_run = None
+        self._incoming_fresh_widget_states = None
         self._consumed_wire_states = None
         self._pending_reset_widget_ids = None
         self._new_widget_state.clear()
@@ -784,11 +800,8 @@ class SessionState:
         self._new_session_state[user_key] = value
 
     def reset_widget_value(self, widget_id: str, value: Any) -> None:
-        """Reset a widget's stored value in both current and previous state.
-
-        Used when a widget consumes and clears its own pending state during a
-        run so subsequent reads in this run and change detection on the next
-        run both observe ``value``.
+        """Consume and clear a widget's pending value so this run and the next
+        rerun both observe ``value``.
         """
         self._new_widget_state.set_from_value(widget_id, value)
         self._old_state[widget_id] = value
@@ -797,16 +810,15 @@ class SessionState:
             self._pending_reset_widget_ids = {widget_id}
         else:
             self._pending_reset_widget_ids.add(widget_id)
-        wire_bytes = (
-            self._incoming_wire_states_this_run.pop(widget_id, None)
-            if self._incoming_wire_states_this_run is not None
-            else None
-        )
-        if wire_bytes is not None:
-            if self._consumed_wire_states is None:
-                self._consumed_wire_states = {widget_id: wire_bytes}
-            else:
-                self._consumed_wire_states[widget_id] = wire_bytes
+        if self._incoming_fresh_widget_states is not None:
+            for state in self._incoming_fresh_widget_states.widgets:
+                if state.id == widget_id:
+                    wire_bytes = state.SerializeToString()
+                    if self._consumed_wire_states is None:
+                        self._consumed_wire_states = {widget_id: wire_bytes}
+                    else:
+                        self._consumed_wire_states[widget_id] = wire_bytes
+                    break
         user_key = self._key_id_mapper.id_key_mapping.get(widget_id)
         if user_key is not None:
             self._new_session_state.pop(user_key, None)
@@ -815,8 +827,8 @@ class SessionState:
                 self._changed_user_keys_this_run.discard(user_key)
 
     def has_pending_widget_reset(self, widget_id: str) -> bool:
-        """True if ``reset_widget_value`` ran for ``widget_id`` and its clear
-        delta has not yet been delivered by a completed non-rerun render.
+        """Return whether ``widget_id`` was reset and no run has completed since,
+        so the widget must resend the reset to the browser.
         """
         return (
             self._pending_reset_widget_ids is not None
@@ -824,11 +836,9 @@ class SessionState:
         )
 
     def set_pre_run_value(self, user_key: str, value: Any) -> None:
-        """Set a session_state entry outside an active script run (for AppTest).
-
-        Tracked separately from in-run ``__setitem__`` writes so
-        ``on_script_will_rerun`` can mark it as an incoming change without
-        adding work to the production ``__setitem__`` path.
+        """Stage a pre-run ``session_state`` write (used by ``AppTest``) so
+        ``on_script_will_rerun`` marks the key as changed without slowing down
+        in-run ``__setitem__``.
         """
         if self._pre_run_session_state_keys is None:
             self._pre_run_session_state_keys = {user_key}
@@ -970,38 +980,46 @@ class SessionState:
 
     def _apply_fresh_widget_states(self, widget_states: WidgetStatesProto) -> None:
         """Apply fresh browser widget states, skipping already-consumed snapshots."""
+        self._incoming_fresh_widget_states = widget_states
+        consumed = self._consumed_wire_states
+        if consumed is None:
+            # Fast path for sessions with no consumed resets: zero serialization
+            # or allocation overhead beyond set_widgets_from_proto.
+            self.set_widgets_from_proto(widget_states)
+            return
+
         widget_states_size = widget_states.ByteSize()
         if widget_states_size > get_max_widget_state_size_bytes():
             raise WidgetStateSizeError(widget_states_size)
 
         if not widget_states.widgets:
-            self._incoming_wire_states_this_run = None
             self._consumed_wire_states = None
             return
 
-        incoming: dict[str, bytes] = {}
-        consumed = self._consumed_wire_states
         seen_ids: set[str] = set()
         for state in widget_states.widgets:
             seen_ids.add(state.id)
-            wire_bytes = state.SerializeToString()
-            if consumed is not None and consumed.get(state.id) == wire_bytes:
-                # Stale browser snapshot (e.g. a queued run_every timer)
-                # carrying a submission that reset_widget_value already
-                # consumed. Skip it so it cannot replay the batch.
-                continue
-            if consumed is not None:
-                consumed.pop(state.id, None)
-            incoming[state.id] = wire_bytes
+            consumed_bytes = consumed.get(state.id)
+            if consumed_bytes is not None:
+                if state.SerializeToString() == consumed_bytes:
+                    # Stale browser snapshot (e.g. a queued run_every timer)
+                    # carrying a submission that reset_widget_value already
+                    # consumed. Skip it so it cannot replay the batch, and
+                    # re-arm the pending reset in case an intervening refresh
+                    # dropped the browser's unflushed clear delta.
+                    if self._pending_reset_widget_ids is None:
+                        self._pending_reset_widget_ids = {state.id}
+                    else:
+                        self._pending_reset_widget_ids.add(state.id)
+                    continue
+                del consumed[state.id]
             self._new_widget_state.set_widget_from_proto(state)
 
-        self._incoming_wire_states_this_run = incoming or None
-        if consumed is not None:
-            for wid in list(consumed):
-                if wid not in seen_ids:
-                    del consumed[wid]
-            if not consumed:
-                self._consumed_wire_states = None
+        for wid in list(consumed):
+            if wid not in seen_ids:
+                del consumed[wid]
+        if not consumed:
+            self._consumed_wire_states = None
 
     def on_script_will_rerun(
         self,
@@ -1034,7 +1052,11 @@ class SessionState:
             can restore their values.
         """
         self._reset_triggers()
-        if fresh_widget_states is not None:
+        if self._carry_changed_ids_to_next_run:
+            # Keep unregistered widget IDs carried over from an interrupted run
+            # even when the replacement run arrives with fresh widget states.
+            self._carry_changed_ids_to_next_run = False
+        elif fresh_widget_states is not None:
             self._changed_widget_ids_this_run.clear()
             self._changed_user_keys_this_run = None
         # Capture pre-run st.session_state assignments (e.g. AppTest writes
@@ -1545,19 +1567,19 @@ class SessionState:
         self._reset_triggers()
         if remove_stale_widgets:
             self._changed_widget_ids_this_run.clear()
+            self._carry_changed_ids_to_next_run = False
             self._changed_user_keys_this_run = None
-            self._incoming_wire_states_this_run = None
+            self._incoming_fresh_widget_states = None
             if self._pending_reset_widget_ids is not None:
                 self._pending_reset_widget_ids.difference_update(widget_ids_this_run)
                 if not self._pending_reset_widget_ids:
                     self._pending_reset_widget_ids = None
             self._remove_stale_widgets(widget_ids_this_run)
         else:
-            # A rerun interrupted this run before all widgets could register
-            # (for example, a button callback calling st.rerun() alongside a
-            # pending data_editor edit). Drop eligibility for widgets that
-            # already ran (so failed commits never auto-retry), while keeping
-            # unattempted widgets eligible for the replacement run.
+            # A rerun stopped this run before every widget registered. Widgets
+            # that already registered lose eligibility so a failed callback is
+            # not retried; widgets that never registered stay eligible for the
+            # next run (even if that run arrives with fresh widget states).
             self._changed_widget_ids_this_run.difference_update(widget_ids_this_run)
             if self._changed_user_keys_this_run:
                 wid_key_map = self._key_id_mapper.id_key_mapping
@@ -1569,6 +1591,9 @@ class SessionState:
                 self._changed_user_keys_this_run.difference_update(registered_keys)
                 if not self._changed_user_keys_this_run:
                     self._changed_user_keys_this_run = None
+            self._carry_changed_ids_to_next_run = bool(
+                self._changed_widget_ids_this_run or self._changed_user_keys_this_run
+            )
 
     def _reset_triggers(self) -> None:
         """Set all trigger values in our state dictionary to False."""
