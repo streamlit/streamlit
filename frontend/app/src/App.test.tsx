@@ -6669,6 +6669,186 @@ describe("App", () => {
       ).toHaveLength(0)
     })
 
+    it("restores the suspended page timer when a top-level interaction redirects into a keyed fragment rerun", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_1",
+        fragmentIds: [],
+      })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      act(() => {
+        getMockConnectionManagerProp("onMessage")(
+          new ForwardMsg({
+            delta: {
+              type: "newElement",
+              newElement: {
+                type: "button",
+                button: {
+                  id: "btn_redirect",
+                  label: "Refresh chart",
+                  default: false,
+                },
+              },
+            },
+            metadata: {
+              deltaPath: [0, 0],
+              activeScriptHash: "page_script_hash",
+            },
+          })
+        )
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_1",
+          fragmentIds: [],
+        }
+      )
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+
+      // Click top-level button -> sends full rerun, suspending the 2s timer.
+      const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
+      await user.click(screen.getByRole("button", { name: "Refresh chart" }))
+
+      // Callback invokes st.rerun("charts"): full run ends early before body,
+      // then the keyed fragment runs and finishes without calling set_page_config.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_redirected",
+        fragmentIds: [],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
+        {
+          scriptRunId: "full_redirected",
+          fragmentIds: [],
+        }
+      )
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_charts",
+        fragmentIds: ["charts"],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_charts",
+          fragmentIds: ["charts"],
+        }
+      )
+
+      const callsAfterRedirect = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterRedirect)
+      ).toHaveLength(1)
+    })
+
+    it("keeps the user-fragment tick deferral guard active across st.rerun(scope='fragment')", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_1",
+        fragmentIds: [],
+      })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 1 })
+      act(() => {
+        getMockConnectionManagerProp("onMessage")(
+          new ForwardMsg({
+            delta: {
+              type: "newElement",
+              newElement: {
+                type: "button",
+                button: {
+                  id: "frag_rerun_btn",
+                  label: "Pause in fragment",
+                  default: false,
+                },
+              },
+              fragmentId: "fragA",
+            },
+            metadata: {
+              deltaPath: [0, 0],
+              activeScriptHash: "page_script_hash",
+            },
+          })
+        )
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_1",
+          fragmentIds: [],
+        }
+      )
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+
+      const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
+      await user.click(
+        screen.getByRole("button", { name: "Pause in fragment" })
+      )
+
+      // Fragment starts, calls st.rerun(scope="fragment") -> FINISHED_EARLY_FOR_RERUN.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_early_1",
+        fragmentIds: ["fragA"],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
+        {
+          scriptRunId: "frag_early_1",
+          fragmentIds: ["fragA"],
+        }
+      )
+
+      // Follow-up fragment run starts; page timer must stay deferred while it runs.
+      const callsBeforeFollowup = getSendMessageCount(connectionManager)
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_early_2",
+        fragmentIds: ["fragA"],
+      })
+      act(() => {
+        vi.advanceTimersByTime(1500)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBeforeFollowup)
+      ).toHaveLength(0)
+
+      // Once the follow-up fragment finishes, page auto-rerun resumes.
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_early_2",
+          fragmentIds: ["fragA"],
+        }
+      )
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBeforeFollowup)
+      ).toHaveLength(1)
+    })
+
     it("does not re-arm the page timer when Stop is requested mid-run", async () => {
       renderApp(getProps())
       const connectionManager = getMockConnectionManager(true)

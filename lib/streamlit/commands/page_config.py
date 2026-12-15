@@ -311,17 +311,20 @@ def set_page_config(
         Shorter intervals, including ``0``, raise a ``StreamlitAPIException``.
         To disable auto-rerun, pass ``None``.
 
-        The countdown starts when each script run finishes, and any full app
-        rerun—including one triggered by a user interaction—restarts it.
+        The countdown starts when each full app rerun finishes, and any full
+        app rerun—including one triggered by a user interaction—restarts it.
 
-        When calling ``st.set_page_config`` multiple times in one script run,
-        omitting ``run_every`` leaves the current run's setting unchanged,
-        while passing ``run_every=None`` explicitly disables auto-rerun. If no
-        call sets ``run_every`` during a full app rerun, auto-rerun stops.
-        Fragment reruns keep the current timer unless the fragment itself calls
-        ``st.set_page_config(run_every=...)``. Leaving the page during
-        multipage navigation also stops auto-rerun. Stopping the app also stops
-        auto-rerun until the next full app rerun.
+        Streamlit re-derives the interval on every full app rerun:
+
+        - Within a script run, the last call that passes ``run_every`` wins.
+          Calls that omit it leave the setting unchanged.
+        - If no call passes ``run_every`` during a full app rerun,
+          auto-rerun stops. With ``st.navigation``, a call in the entrypoint
+          file applies to every page, while a call in a page's own script
+          stops applying when the user navigates away.
+        - Fragment reruns keep the current timer unless the fragment itself
+          calls ``st.set_page_config(run_every=...)``.
+        - Stopping the app stops auto-rerun until the next full app rerun.
 
         For more targeted updates, prefer |st.fragment|_ with ``run_every``.
         Page-level ``run_every`` re-executes the entire script and re-renders
