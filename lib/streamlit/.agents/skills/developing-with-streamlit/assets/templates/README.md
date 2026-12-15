@@ -41,5 +41,5 @@ project-starter/
 
 ### Combining with app templates and themes
 
-- **Add a domain UI:** Copy `streamlit_app.py` and any helper modules from a template in `assets/templates/apps/` (such as `dashboard-revenue` or `chat-analyst`) into `project-starter/`—either as `streamlit_app.py` for a single-page app or as a page in `app_pages/`—and merge any extra dependencies into `pyproject.toml`.
+- **Add a domain UI:** Copy `streamlit_app.py` from a template in `assets/templates/apps/` (such as `dashboard-revenue` or `chat-analyst`) into `project-starter/`—either as `streamlit_app.py` for a single-page app or as a page in `app_pages/`. Copy any helper modules into `utils/` and update their imports to `from utils import ...`, replacing or adapting the starter's sample global filter, `utils/data.py`, pages, and tests rather than keeping both (so widget keys such as `regions` and module names such as `data.py` do not collide), and merge any extra dependencies into `pyproject.toml`.
 - **Apply a theme:** Copy a preset from `assets/templates/themes/configs/` into `.streamlit/config.toml` (or point `theme.base` at a shared brand TOML).

@@ -22,7 +22,7 @@ def reset_filters() -> None:
 
 
 # Register pages from app_pages/ (not legacy pages/). Use position="sidebar"
-# once the app grows beyond ~5 pages or uses grouped sections.
+# when page links crowd the top bar or section headings should stay visible.
 page = st.navigation(
     [
         st.Page(
@@ -53,7 +53,7 @@ page = st.navigation(
 with st.container(horizontal=True, vertical_alignment="center"):
     with st.container(gap=None):
         st.title(page.title, icon=page.icon, anchor=False)
-        # Reserve a slot above the filter; it is filled after st.pills runs below.
+        # Reserve a slot under the title; summary.caption() fills it after st.pills runs below.
         summary = st.empty()
     st.button(
         "Reset",
