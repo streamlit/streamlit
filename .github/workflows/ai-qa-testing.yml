@@ -276,10 +276,13 @@ jobs:
           VERDICT=$(tr -d '[:space:]' < "qa-artifacts/verdict.txt")
           case "$VERDICT" in
             FAIL)
-              echo "Adding 'do-not-merge' label"
+              echo "Adding 'do-not-merge' label and removing 'qa-approved' if present"
               gh pr edit "$PR_NUMBER_ENV" --add-label "do-not-merge" --repo "$REPOSITORY"
+              gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
               ;;
             PASS)
+              echo "Adding 'qa-approved' label"
+              gh pr edit "$PR_NUMBER_ENV" --add-label "qa-approved" --repo "$REPOSITORY"
               # A QA PASS must not lift a review hold. Only ai-pr-review.yml
               # or a human may remove do-not-merge, including a hold this job added on FAIL.
               echo "QA PASS does not remove 'do-not-merge'; re-add 'ai-review' or remove the label manually"

@@ -621,12 +621,14 @@ jobs:
 
       # Auto-approve ai-final-review PRs with an APPROVED verdict, except:
       # - change:spec (always needs a human, regardless of impact)
+      # - change:feature + impact:users without qa-approved
       # - more than 3000 changed lines (additions + deletions)
       # - PR originates from a fork
       # - fewer reviews were reported than configured models
-      # User-facing feature PRs (change:feature + impact:users) are eligible because
-      # the review blocks any feature lacking a merged product spec (or, for smaller
-      # changes, explicit approval in the PR description).
+      # User-facing feature PRs (change:feature + impact:users) are eligible once
+      # qa-approved is set because the review also blocks any feature lacking a
+      # merged product spec (or, for smaller changes, explicit approval in the PR
+      # description).
       # Requires the repository/organization Actions setting "Allow GitHub
       # Actions to create and approve pull requests" (Settings > Actions >
       # General > Workflow permissions).
@@ -698,6 +700,14 @@ jobs:
 
           if echo "$LABELS" | jq -e 'index("change:spec") != null' >/dev/null; then
             echo "Skipping auto-approve: PR is labeled change:spec"
+            exit 0
+          fi
+
+          HAS_FEATURE=$(echo "$LABELS" | jq 'index("change:feature") != null')
+          HAS_USERS=$(echo "$LABELS" | jq 'index("impact:users") != null')
+          HAS_QA_APPROVED=$(echo "$LABELS" | jq 'index("qa-approved") != null')
+          if [ "$HAS_FEATURE" = "true" ] && [ "$HAS_USERS" = "true" ] && [ "$HAS_QA_APPROVED" != "true" ]; then
+            echo "Skipping auto-approve: PR is labeled change:feature and impact:users without qa-approved"
             exit 0
           fi
 
