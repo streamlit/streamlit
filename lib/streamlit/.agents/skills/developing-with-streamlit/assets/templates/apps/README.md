@@ -203,18 +203,22 @@ containers created outside it, even from inside the fragment function.
 
 ### Data Loading with Caching
 
-Cache the expensive load. Use a `ttl` to keep data fresh, `refresh_mode="background"`
-to serve an expired entry at once while it recomputes off-thread, and `max_entries` when
-the workload gives a practical entry-count bound. For `st.cache_data`, use
-`max_size` only when the user provides a byte budget or deployment memory
-constraints and the intended allocation across caches determine a per-cache
-budget. It limits serialized bytes for one decorated function, not total process
-memory. Don't guess it from source dataset size, representative or example
-values, or arbitrary constants; ask the user when the memory budget is unknown.
-Combine limits when they address different risks. Use a custom spinner message
+Cache the expensive load. One limit (`ttl`, `max_entries`, or `max_size` on
+`st.cache_data`) is usually enough. By default, don't add `max_entries` to a
+cached function that already sets `ttl`; combine limits only when they address
+different risks, such as high-cardinality arguments growing within a long
+`ttl`. Use `ttl` to keep data fresh,
+`refresh_mode="background"` to serve an expired entry at once while it
+recomputes off-thread, and `max_entries` when the workload gives a practical
+entry-count bound. For `st.cache_data`, use `max_size` only when the user
+provides a byte budget or deployment memory constraints and the intended
+allocation across caches determines a per-cache budget. It limits serialized
+bytes for one decorated function, not total process memory. Don't guess it from
+source dataset size, representative or example values, or arbitrary constants;
+ask the user when the memory budget is unknown. Use a custom spinner message
 for loaders that run directly in the page. Inside `with st.skeleton()`, the
-skeleton already provides feedback: it hides the default spinner and shows custom
-spinner text on the skeleton:
+skeleton already provides feedback: it hides the default spinner and shows
+custom spinner text on the skeleton:
 
 ```python
 @st.cache_data(
