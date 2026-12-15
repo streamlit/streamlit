@@ -109,8 +109,10 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
+  // Same as PageProfile.page_run_every_seconds.
+  optional double page_run_every_seconds = 65;
 
-  // Next ID: 65
+  // Next ID: 66
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession

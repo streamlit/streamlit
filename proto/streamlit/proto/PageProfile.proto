@@ -88,6 +88,9 @@ message PageProfile {
   // Snowflake queries during this script run. Unset when no Snowflake query
   // ID was recorded.
   SnowflakeQueries snowflake_queries = 27;
+  // Resolved st.set_page_config(run_every=...) interval in seconds for this
+  // script run. Unset when page-level auto-rerun is not configured.
+  optional double page_run_every_seconds = 28;
 }
 
 // Snowflake queries from one script run, in the order they finished.

@@ -101,6 +101,7 @@ import {
   handleFavicon,
   hashString,
   hasLightBackgroundColor,
+  hasOpenUserDialog,
   HostCommunicationManager,
   type IMenuItem,
   INITIAL_SCRIPT_RUN_ID,
@@ -171,6 +172,7 @@ import {
 } from "./util/hostConfigHelpers"
 import { ReceivedMessagesTracker } from "./util/ReceivedMessagesTracker"
 import {
+  type FinishedRun,
   getFinishedRun,
   getRunIdentity,
   type RunIdentity,
@@ -278,6 +280,13 @@ interface State {
 }
 
 export const LOG = getLogger("App")
+
+/**
+ * Maximum 32-bit signed integer delay supported by browser `setInterval`
+ * (~24.8 days). Clamping prevents large `run_every` values from overflowing
+ * into a 1ms spin loop.
+ */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /**
  * Returns a new_session's run identity, or a placeholder full-app run when the
@@ -396,6 +405,32 @@ export class App extends PureComponent<Props, State> {
     string,
     { timer: ReturnType<typeof setInterval>; interval: number }
   > = new Map()
+
+  /**
+   * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer.
+   * `cleanupAutoReruns` clears it on full-app NewSession, page change, and
+   * unmount, and `applyPendingPageAutoRerun` re-arms it on script finish so
+   * slow runs complete before the next countdown starts.
+   */
+  private pageAutoRerunTimer: ReturnType<typeof setInterval> | null = null
+
+  /**
+   * Latest `run_every` value from `PageConfig` during the current run, which
+   * `handleScriptFinished` applies once the run completes:
+   * - `undefined`: no `set_page_config` call in this run passed `run_every`.
+   * - `0`: explicit disable (`run_every=None`).
+   * - `> 0`: interval in seconds to arm once the run finishes.
+   */
+  private pendingPageAutoRerunInterval: number | undefined = undefined
+
+  /**
+   * Script run ID of the latest NewSession (full or fragment), cleared by
+   * `cleanupAutoReruns`. Used instead of `hasReceivedNewSession` so a queued
+   * non-preempting fragment rerun cannot drop an in-flight full run's pending
+   * `run_every` interval, while stale messages after a page change or
+   * superseded run are ignored.
+   */
+  private currentScriptRunId: string | null = null
 
   // Whether the skills-install nudge has been shown this page load.
   // `handleInitialization` re-runs on websocket reconnect, so this guards
@@ -893,6 +928,8 @@ export class App extends PureComponent<Props, State> {
   }
 
   override componentWillUnmount(): void {
+    this.cleanupAutoReruns()
+
     // Needing to disconnect our connection manager + websocket connection is
     // only needed here to handle the case in dev mode where react hot-reloads
     // the client as a result of a source code change. In this scenario, the
@@ -1241,9 +1278,14 @@ export class App extends PureComponent<Props, State> {
       initialSidebarState,
       initialSidebarWidth,
       menuItems,
+      runEvery,
     } = pageConfig
 
     this.appNavigation.handlePageConfigChanged(pageConfig)
+
+    if (notNullOrUndefined(runEvery) && this.currentScriptRunId !== null) {
+      this.pendingPageAutoRerunInterval = runEvery
+    }
 
     if (title) {
       this.hostCommunicationMgr.sendMessageToHost({
@@ -1620,6 +1662,7 @@ export class App extends PureComponent<Props, State> {
     if (!fragmentIdsThisRun.length) {
       // This is a normal rerun, remove all the auto reruns intervals
       this.cleanupAutoReruns()
+      this.currentScriptRunId = scriptRunId
 
       const config = newSessionProto.config as Config
       const themeInput = newSessionProto.customTheme as
@@ -1651,6 +1694,11 @@ export class App extends PureComponent<Props, State> {
         this.onPageIconChanged(`${import.meta.env.BASE_URL}favicon.png`)
       }
     } else {
+      // Fragment-only reruns preserve an active page auto-rerun timer, while
+      // resetting any pending value so only explicit calls in this fragment
+      // run can update or disable it.
+      this.currentScriptRunId = scriptRunId
+      this.pendingPageAutoRerunInterval = undefined
       this.setState({
         fragmentIdsThisRun,
         latestRunTime: performance.now(),
@@ -2207,6 +2255,8 @@ export class App extends PureComponent<Props, State> {
           cleanupFragmentIds
         )
       }
+
+      this.applyPendingPageAutoRerun(status, finishedRun)
     }
   }
 
@@ -2382,6 +2432,83 @@ export class App extends PureComponent<Props, State> {
       clearInterval(timer)
     })
     this.autoRerunIntervals.clear()
+    this.clearPageAutoRerun()
+    this.pendingPageAutoRerunInterval = undefined
+    this.currentScriptRunId = null
+  }
+
+  /**
+   * Apply any `run_every` interval recorded via `PageConfig` during the run
+   * that just finished. Arming on script finish prevents slow scripts from
+   * preempting themselves and ensures multiple `set_page_config` calls resolve
+   * to the final value.
+   */
+  private applyPendingPageAutoRerun(
+    status: ForwardMsg.ScriptFinishedStatus,
+    finishedRun: FinishedRun | undefined
+  ): void {
+    if (this.currentScriptRunId === null) {
+      return
+    }
+
+    const isFullRun =
+      status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+    const isFragmentRun =
+      status ===
+      ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+    if (!isFullRun && !isFragmentRun) {
+      return
+    }
+
+    // Ignore stale finishes once a newer run has started.
+    // Streams without run metadata (`finishedRun === undefined`) still apply.
+    if (
+      finishedRun !== undefined &&
+      finishedRun.scriptRunId !== this.currentScriptRunId
+    ) {
+      return
+    }
+
+    const nextInterval = this.pendingPageAutoRerunInterval
+    this.pendingPageAutoRerunInterval = undefined
+
+    if (nextInterval === undefined) {
+      if (isFullRun) {
+        this.clearPageAutoRerun()
+      }
+      return
+    }
+
+    if (nextInterval > 0) {
+      this.armPageAutoRerun(nextInterval)
+    } else {
+      this.clearPageAutoRerun()
+    }
+  }
+
+  /**
+   * Start (or replace) the page-level `run_every` interval timer.
+   */
+  private armPageAutoRerun(intervalSeconds: number): void {
+    this.clearPageAutoRerun()
+
+    const delayMs = Math.min(intervalSeconds * 1000, MAX_TIMER_DELAY_MS)
+    this.pageAutoRerunTimer = setInterval(() => {
+      if (!this.isServerConnected() || hasOpenUserDialog()) {
+        return
+      }
+      this.widgetMgr.sendUpdateWidgetsMessage(undefined, true)
+    }, delayMs)
+  }
+
+  /**
+   * Clear the active page-level auto-rerun interval, if one exists.
+   */
+  private clearPageAutoRerun(): void {
+    if (this.pageAutoRerunTimer !== null) {
+      clearInterval(this.pageAutoRerunTimer)
+      this.pageAutoRerunTimer = null
+    }
   }
 
   /**

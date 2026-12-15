@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast
@@ -24,6 +26,7 @@ from streamlit.elements.lib.image_utils import AtomicImage, image_to_url
 from streamlit.elements.lib.layout_utils import LayoutConfig
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitInvalidParameterTypeError,
     StreamlitInvalidURLError,
     StreamlitValueError,
 )
@@ -32,6 +35,7 @@ from streamlit.proto.PageConfig_pb2 import PageConfig as PageConfigProto
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.string_util import is_emoji, validate_material_icon
+from streamlit.time_util import time_to_seconds
 from streamlit.url_util import is_url
 
 if TYPE_CHECKING:
@@ -48,6 +52,22 @@ _VALID_SIDEBAR_STATE_VALUES: Final = [
     "a positive integer (width in pixels)",
 ]
 _MENU_ITEM_URL_PROTOCOLS: Final = ("http", "https", "mailto")
+_MIN_RUN_EVERY_SECONDS: Final[float] = 1.0
+
+
+class _RunEveryNotSpecified:
+    """Sentinel for an omitted ``st.set_page_config`` ``run_every``.
+
+    Distinguishes an omitted ``run_every`` (leave the current run's setting
+    unchanged) from an explicit ``run_every=None`` (disable auto-rerun).
+    The ``repr`` keeps ``help(st.set_page_config)`` readable.
+    """
+
+    def __repr__(self) -> str:
+        return "<unset>"
+
+
+_RUN_EVERY_UNSET: Final[float] = cast("float", _RunEveryNotSpecified())
 
 PageIcon: TypeAlias = AtomicImage | str
 Layout: TypeAlias = Literal["centered", "wide"]
@@ -121,6 +141,37 @@ def _get_favicon_string(page_icon: PageIcon) -> str:
         raise
 
 
+def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
+    """Validate and convert a non-``None`` ``run_every`` value to seconds."""
+    if isinstance(run_every, bool) or not isinstance(
+        run_every, (int, float, timedelta, str)
+    ):
+        raise StreamlitInvalidParameterTypeError(
+            "run_every",
+            type(run_every).__name__,
+            ["int", "float", "timedelta", "str", "None"],
+        )
+
+    seconds = float(time_to_seconds(run_every))
+    is_finite = math.isfinite(seconds)
+    if not is_finite or seconds < _MIN_RUN_EVERY_SECONDS:
+        resolved = (
+            f" ({seconds:g}s)"
+            if is_finite and not isinstance(run_every, (int, float))
+            else ""
+        )
+        raise StreamlitValueError(
+            "run_every",
+            ["a duration of at least 1 second", "None"],
+            detail=(
+                f"Got {run_every!r}{resolved}. "
+                "Pass `run_every=None` to disable auto-rerun."
+            ),
+        )
+
+    return seconds
+
+
 @gather_metrics("set_page_config")
 def set_page_config(
     page_title: str | None = None,
@@ -128,6 +179,8 @@ def set_page_config(
     layout: Layout | None = None,
     initial_sidebar_state: InitialSideBarState | None = None,
     menu_items: MenuItems | None = None,
+    *,
+    run_every: int | float | timedelta | str | None = _RUN_EVERY_UNSET,
 ) -> None:
     """
     Configure the default settings of the page.
@@ -230,6 +283,55 @@ def set_page_config(
         item that was specified in a previous call to ``st.set_page_config``,
         set its value to ``None`` in the dictionary.
 
+    run_every: int, float, timedelta, str, or None
+        The time interval between automatic full-page reruns. This can be one
+        of the following:
+
+        - ``None`` (default): Auto-rerun is disabled. The page only reruns
+          from user interactions or explicit calls to ``st.rerun()``.
+        - An ``int`` or ``float`` specifying the interval in seconds (minimum
+          1 second).
+        - A string specifying the time in a format supported by `Pandas'
+          Timedelta constructor <https://pandas.pydata.org/docs/reference/api/pandas.Timedelta.html>`_,
+          e.g. ``"5s"``, ``"1m"``, ``"1.5 days"``, or ``"1h23s"`` (minimum
+          1 second).
+        - A ``timedelta`` object from `Python's built-in datetime library
+          <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
+          e.g. ``timedelta(seconds=30)`` (minimum 1 second).
+
+        Intervals below 1 second raise a ``StreamlitAPIException``; pass
+        ``run_every=None`` to disable auto-rerun.
+
+        When calling ``st.set_page_config`` multiple times in one script run,
+        omitting ``run_every`` leaves the current run's setting unchanged,
+        while passing ``run_every=None`` explicitly disables auto-rerun. If no
+        call in a run sets ``run_every``, Streamlit clears any timer from the
+        previous run. Leaving the page during multipage navigation also clears
+        the timer.
+
+        For more targeted updates, prefer |st.fragment|_ with ``run_every``.
+        Page-level ``run_every`` re-executes the entire script and re-renders
+        the whole page on every tick, so wrap only the live section in a
+        fragment when the rest of the page does not need to refresh. You can
+        also combine both: use page-level ``run_every`` for an overall refresh
+        and a faster ``@st.fragment(run_every=...)`` for a hot section.
+
+        .. note::
+            - Auto-rerun ticks pause while an ``st.dialog`` is open so reruns
+              do not disrupt an active modal, and resume once the dialog
+              closes.
+            - Because each tick is a full-page rerun, an automatic tick does
+              not pause for an unsubmitted top-level ``st.form`` and can
+              disrupt or reset in-progress form edits. For multi-step form
+              flows, prefer scoping live updates to
+              ``@st.fragment(run_every=...)`` or pausing auto-refresh with
+              ``run_every=None``.
+            - Auto-rerun uses a browser timer, which browsers throttle in
+              inactive or background tabs.
+
+        .. |st.fragment| replace:: ``@st.fragment``
+        .. _st.fragment: https://docs.streamlit.io/develop/api-reference/execution-flow/st.fragment
+
     Examples
     --------
     >>> import streamlit as st
@@ -245,6 +347,22 @@ def set_page_config(
     ...         'About': "# This is a header. This is an *extremely* cool app!"
     ...     }
     ... )
+
+    You can combine page-level ``run_every`` with ``@st.fragment(run_every=...)``
+    to refresh the whole page on a slower schedule while updating a single
+    section more frequently:
+
+    >>> import time
+    >>> import streamlit as st
+    >>>
+    >>> st.set_page_config(page_title="Live Dashboard", run_every="60s")
+    >>>
+    >>> @st.fragment(run_every="2s")
+    ... def live_ticker():
+    ...     st.metric("Last ticker update", time.strftime("%H:%M:%S"))
+    >>>
+    >>> live_ticker()
+    >>> st.caption(f"Full page refreshed at {time.strftime('%H:%M:%S')}")
     """
 
     msg = ForwardProto()
@@ -309,9 +427,21 @@ def set_page_config(
         menu_items_proto = msg.page_config_changed.menu_items
         set_menu_items_proto(lowercase_menu_items, menu_items_proto)
 
+    resolved_run_every: float | None = None
+    has_run_every = run_every is not _RUN_EVERY_UNSET
+    if has_run_every:
+        if run_every is None:
+            # 0.0 signals an explicit disable (run_every=None) to the frontend.
+            msg.page_config_changed.run_every = 0.0
+        else:
+            resolved_run_every = _resolve_run_every(run_every)
+            msg.page_config_changed.run_every = resolved_run_every
+
     ctx = get_script_run_ctx()
     if ctx is None:
         return
+    if has_run_every and ctx.gather_usage_stats:
+        ctx.shared.set_page_run_every_seconds(resolved_run_every)
     ctx.enqueue(msg)
 
 

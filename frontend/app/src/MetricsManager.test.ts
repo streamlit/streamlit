@@ -642,6 +642,24 @@ describe("metrics helpers", () => {
     expect(withoutData).not.toHaveProperty("receivedMessages")
   })
 
+  it("buildEventProto forwards pageRunEverySeconds through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const withRunEvery = mm
+      .buildEventProto(
+        "pageProfile",
+        decodedPageProfile({ pageRunEverySeconds: 5.5 })
+      )
+      .toJSON()
+    const withoutRunEvery = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
+      .toJSON()
+
+    expect(withRunEvery.pageRunEverySeconds).toBe(5.5)
+    expect(withoutRunEvery).not.toHaveProperty("pageRunEverySeconds")
+  })
+
   it("buildEventProto populates expected fields - menuClick", async () => {
     const mm = getMetricsManager()
     await mm.initialize({ gatherUsageStats: true })

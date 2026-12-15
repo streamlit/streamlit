@@ -5788,6 +5788,468 @@ describe("App", () => {
     })
   })
 
+  describe("App page-level run_every auto-rerun", () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.mocked(isEmbed).mockReturnValue(false)
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const getSendMessageCount = (
+      connectionManager: ConnectionManager
+    ): number => vi.mocked(connectionManager.sendMessage).mock.calls.length
+
+    const getPageAutoRerunCalls = (
+      connectionManager: ConnectionManager,
+      fromIndex = 0
+    ): Array<Record<string, unknown>> =>
+      vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.slice(fromIndex)
+        .map(
+          call =>
+            call[0].toJSON().rerunScript as Record<string, unknown> | undefined
+        )
+        .filter(
+          (rerunScript): rerunScript is Record<string, unknown> =>
+            Boolean(rerunScript?.isAutoRerun) &&
+            rerunScript?.fragmentId === undefined
+        )
+
+    it("arms only on FINISHED_SUCCESSFULLY and sends a full-page auto-rerun BackMsg", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+
+      // Must NOT fire mid-run before FINISHED_SUCCESSFULLY (slow-app safety).
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(0)
+
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      const reruns = getPageAutoRerunCalls(connectionManager)
+      expect(reruns).toHaveLength(1)
+      expect(reruns[0]).toMatchObject({
+        isAutoRerun: true,
+      })
+      expect(reruns[0]).not.toHaveProperty("fragmentId")
+    })
+
+    it("handles additive, overriding, and disabling pageConfigChanged calls in one run", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      // Set 2s, then chrome-only call omitting runEvery -> keeps 2s.
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendForwardMessage("pageConfigChanged", { title: "Updated Title" })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(1)
+
+      // Next run overrides 2s -> 5s.
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendForwardMessage("pageConfigChanged", { runEvery: 5 })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      const callsAfterOverride = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(4999)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterOverride)
+      ).toHaveLength(0)
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterOverride)
+      ).toHaveLength(1)
+
+      // Next run sets 2s then explicitly disables with runEvery: 0.
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendForwardMessage("pageConfigChanged", { runEvery: 0 })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      const callsAfterDisable = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterDisable)
+      ).toHaveLength(0)
+    })
+
+    it("clears the page timer on full NewSession when next run omits run_every", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      // Next full run does not set run_every.
+      sendNewSession(NEW_SESSION_JSON)
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      const callsBefore = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBefore)
+      ).toHaveLength(0)
+    })
+
+    it("preserves the page timer across fragment-only reruns and lets fragments update or disable it", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_1",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 10 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_1",
+          fragmentIds: [],
+        }
+      )
+
+      // Advance 6s, then run a fragment that does not touch set_page_config.
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_1",
+        fragmentIds: ["fragA"],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_1",
+          fragmentIds: ["fragA"],
+        }
+      )
+
+      // Only 4s more should trigger the original 10s countdown (not reset!).
+      const callsBeforeTick = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(4000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBeforeTick)
+      ).toHaveLength(1)
+
+      // A fragment explicitly calling set_page_config(run_every=None) disables it.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_2",
+        fragmentIds: ["fragA"],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 0 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_2",
+          fragmentIds: ["fragA"],
+        }
+      )
+
+      const callsAfterFragDisable = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(20000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterFragDisable)
+      ).toHaveLength(0)
+    })
+
+    it("arms the page timer even when a fragment auto-rerun fires while the full run is in flight", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_1",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 10 })
+      // A fast fragment registers its AutoRerun while the full run is still running.
+      sendForwardMessage("autoRerun", {
+        interval: 2,
+        fragmentId: "fragA",
+      })
+
+      // Fragment auto-rerun fires mid-run, clearing hasReceivedNewSession.
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+
+      // Full run finishes (not preempted by the fragment rerun), then queued
+      // fragment runs and finishes.
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_1",
+          fragmentIds: [],
+        }
+      )
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_1",
+        fragmentIds: ["fragA"],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_1",
+          fragmentIds: ["fragA"],
+        }
+      )
+
+      const callsBeforePageTick = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBeforePageTick)
+      ).toHaveLength(1)
+    })
+
+    it("pauses ticks while a user st.dialog is open and resumes after dismissal, but not for app-chrome dialogs", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      act(() => {
+        getMockConnectionManagerProp("onMessage")(
+          new ForwardMsg({
+            delta: {
+              type: "addBlock",
+              addBlock: {
+                dialog: {
+                  title: "Confirm action",
+                  dismissible: true,
+                  isOpen: true,
+                  width: 0,
+                },
+                allowEmpty: true,
+              },
+            },
+            metadata: {
+              deltaPath: [2, 0],
+              activeScriptHash: "page_script_hash",
+            },
+          })
+        )
+      })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      expect(screen.getByText("Confirm action")).toBeVisible()
+
+      // While user dialog is open, ticks are skipped.
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(0)
+
+      // Dismiss the user dialog -> ticks resume on the next interval.
+      const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
+      await user.click(screen.getByLabelText("Close"))
+      expect(screen.queryByText("Confirm action")).not.toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(1)
+
+      // Open an app-chrome modal (Clear cache) -> ticks must NOT pause.
+      await openCacheModal()
+      const callsWithChromeModal = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsWithChromeModal)
+      ).toHaveLength(1)
+    })
+
+    it("skips ticks while disconnected and resumes when reconnected", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(false)
+
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      act(() => {
+        vi.advanceTimersByTime(4000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(0)
+
+      // Reconnect -> next tick fires.
+      getMockConnectionManager(true)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(1)
+    })
+
+    it("does not arm on compile errors, early rerun finishes, or stale finishes", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      // Compile error
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "run_compile_err",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_WITH_COMPILE_ERROR,
+        { scriptRunId: "run_compile_err", fragmentIds: [] }
+      )
+
+      // Early rerun finish
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "run_early",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
+        { scriptRunId: "run_early", fragmentIds: [] }
+      )
+
+      // Stale finish from run_a arriving after run_b already started
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "run_a",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "run_b",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "run_a",
+          fragmentIds: [],
+        }
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(0)
+    })
+
+    it("clamps very large intervals to the 32-bit setInterval maximum and cleans up on unmount", () => {
+      const setIntervalSpy = vi.spyOn(global, "setInterval")
+      const clearIntervalSpy = vi.spyOn(global, "clearInterval")
+      const { unmount } = renderApp(getProps())
+      getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 30 * 24 * 60 * 60 })
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      expect(setIntervalSpy).toHaveBeenCalledWith(
+        expect.any(Function),
+        2_147_483_647
+      )
+
+      const clearsBeforeUnmount = clearIntervalSpy.mock.calls.length
+      unmount()
+      expect(clearIntervalSpy.mock.calls.length).toBeGreaterThan(
+        clearsBeforeUnmount
+      )
+    })
+
+    it("clears the page timer immediately on multipage navigation and ignores in-flight finishes", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "page_a_run",
+        fragmentIds: [],
+      })
+      sendForwardMessage("navigation", {
+        appPages: [
+          {
+            pageScriptHash: "page_a_hash",
+            pageName: "Page A",
+            urlPathname: "page_a",
+            isDefault: true,
+          },
+          {
+            pageScriptHash: "page_b_hash",
+            pageName: "Page B",
+            urlPathname: "page_b",
+          },
+        ],
+        pageScriptHash: "page_a_hash",
+        position: Navigation.Position.SIDEBAR,
+        sections: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "page_a_run",
+          fragmentIds: [],
+        }
+      )
+
+      const navLinks = screen.getAllByTestId("stSidebarNavLink")
+      expect(navLinks).toHaveLength(2)
+
+      // Sidebar nav links can have pointer-events: none in this test context.
+      const user = userEvent.setup({
+        pointerEventsCheck: PointerEventsCheckLevel.Never,
+        advanceTimers: advanceUserEventTimers,
+      })
+      await user.click(navLinks[1])
+
+      // Late in-flight messages from Page A before Page B's NewSession must not re-arm.
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "page_a_run",
+          fragmentIds: [],
+        }
+      )
+
+      const callsAfterNav = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterNav)
+      ).toHaveLength(0)
+    })
+  })
+
   describe("App.requestFileURLs", () => {
     it("properly constructs fileUrlsRequest BackMsg", () => {
       renderApp(getProps())

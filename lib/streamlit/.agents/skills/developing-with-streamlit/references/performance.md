@@ -153,7 +153,7 @@ live_metrics()
 live_search()
 ```
 
-For auto-refreshing metrics, use `run_every` instead of a `while True` loop or `time.sleep()` followed by `st.rerun()`:
+For auto-refreshing metrics, use `@st.fragment(run_every=...)` instead of a `while True` loop or `time.sleep()` followed by `st.rerun()` (use `st.set_page_config(run_every=...)` only when the whole page must refresh):
 
 ```python
 @st.fragment(run_every="30s")
@@ -260,7 +260,7 @@ orders()
 - A main-script widget starts a new full-app run and preempts the in-progress one, so every card refreshes together.
 - Once the app is idle, an in-fragment widget reruns just that fragment; when cards load in a similar time, per-card controls are fine.
 
-Note: `parallel=True` applies to full-app reruns; `run_every` triggers fragment-scoped reruns, which execute sequentially.
+Note: `parallel=True` applies to full-app reruns; fragment `run_every` triggers fragment-scoped reruns, which execute sequentially.
 
 ## Forms to batch interactions
 

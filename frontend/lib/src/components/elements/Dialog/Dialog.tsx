@@ -38,6 +38,17 @@ import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { StyledDialogIcon, StyledDialogTitle } from "./styled-components"
 
+const USER_DIALOG_SELECTOR = '[data-st-user-dialog="true"]'
+
+/**
+ * Returns whether any user `st.dialog` is currently open in the DOM.
+ * App-chrome modals (About, Settings, Deploy) render `Modal` directly and do
+ * not carry this marker.
+ */
+export function hasOpenUserDialog(): boolean {
+  return document.querySelector(USER_DIALOG_SELECTOR) !== null
+}
+
 /**
  * Maps the dialog width to the modal size.
  * @param dialogWidth - The dialog width from the proto.
@@ -218,7 +229,7 @@ const Dialog: React.FC<React.PropsWithChildren<Props>> = ({
       position={mapDialogPositionToModalPosition(position)}
     >
       <ModalHeader>
-        <StyledDialogTitle>
+        <StyledDialogTitle data-st-user-dialog="true">
           {icon && (
             <StyledDialogIcon data-testid="stDialogIcon">
               <DynamicIcon iconValue={icon} size="lg" />

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -27,10 +28,13 @@ from streamlit.commands.page_config import (
 )
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitBadTimeStringError,
+    StreamlitInvalidParameterTypeError,
     StreamlitInvalidURLError,
     StreamlitValueError,
 )
 from streamlit.proto.PageConfig_pb2 import PageConfig as PageConfigProto
+from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.string_util import is_emoji
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -183,6 +187,143 @@ class PageConfigTest(DeltaGeneratorTestCase):
         st.set_page_config(menu_items={})
         c = self.get_message_from_queue().page_config_changed.menu_items
         assert c.about_section_md == ""
+
+    def test_set_page_config_run_every_omitted(self) -> None:
+        """Omitting ``run_every`` leaves the protobuf field unset."""
+        st.set_page_config(page_title="Hello")
+        c = self.get_message_from_queue().page_config_changed
+        assert not c.HasField("run_every")
+
+    def test_set_page_config_run_every_none(self) -> None:
+        """Explicit ``run_every=None`` encodes ``0.0`` to disable auto-rerun."""
+        st.set_page_config(run_every=None)
+        c = self.get_message_from_queue().page_config_changed
+        assert c.HasField("run_every")
+        assert c.run_every == 0.0
+
+    @parameterized.expand(
+        [
+            param("min_int", 1, 1.0),
+            param("min_float", 1.0, 1.0),
+            param("int_seconds", 5, 5.0),
+            param("float_seconds", 2.5, 2.5),
+            param("min_str", "1s", 1.0),
+            param("str_seconds", "5s", 5.0),
+            param("str_minutes", "1m", 60.0),
+            param("str_compound", "1h23s", 3623.0),
+            param("min_timedelta", timedelta(seconds=1), 1.0),
+            param("timedelta", timedelta(minutes=2, seconds=30), 150.0),
+        ]
+    )
+    def test_set_page_config_run_every_valid(
+        self, _name: str, value: int | float | timedelta | str, expected: float
+    ) -> None:
+        """Valid ``run_every`` values resolve to float seconds on the proto."""
+        st.set_page_config(run_every=value)
+        c = self.get_message_from_queue().page_config_changed
+        assert c.HasField("run_every")
+        assert c.run_every == expected
+
+    @parameterized.expand(
+        [
+            param("zero_int", 0),
+            param("zero_float", 0.0),
+            param("negative_int", -5),
+            param("sub_second_float", 0.5),
+            param("just_under_one", 0.999),
+            param("zero_str", "0s"),
+            param("negative_str", "-1s"),
+            param("sub_second_str", "500ms"),
+            param("zero_timedelta", timedelta(0)),
+            param("sub_second_timedelta", timedelta(milliseconds=999)),
+            param("negative_timedelta", timedelta(seconds=-10)),
+            param("nan", float("nan")),
+            param("pos_inf", float("inf")),
+            param("neg_inf", float("-inf")),
+        ]
+    )
+    def test_set_page_config_run_every_below_min_or_non_finite(
+        self, _name: str, invalid_value: int | float | timedelta | str
+    ) -> None:
+        """Values below 1 second or non-finite raise ``StreamlitValueError``."""
+        with pytest.raises(
+            StreamlitValueError,
+            match=r"at least 1 second.*run_every=None",
+        ):
+            st.set_page_config(run_every=invalid_value)
+
+    @parameterized.expand(
+        [
+            param("empty", ""),
+            param("garbage", "abc"),
+            param("nat", "NaT"),
+            param("unknown_unit", "5lightyears"),
+        ]
+    )
+    def test_set_page_config_run_every_bad_time_string(
+        self, _name: str, invalid_string: str
+    ) -> None:
+        """Unparseable time strings raise ``StreamlitBadTimeStringError``."""
+        with pytest.raises(StreamlitBadTimeStringError):
+            st.set_page_config(run_every=invalid_string)
+
+    @parameterized.expand(
+        [
+            param("bool_true", True),
+            param("bool_false", False),
+            param("list", [5]),
+            param("dict", {"seconds": 5}),
+        ]
+    )
+    def test_set_page_config_run_every_invalid_type(
+        self, _name: str, invalid_value: object
+    ) -> None:
+        """Unsupported types (including ``bool``) raise ``StreamlitInvalidParameterTypeError``."""
+        with pytest.raises(StreamlitInvalidParameterTypeError, match="run_every"):
+            st.set_page_config(run_every=invalid_value)  # type: ignore[arg-type]
+
+    def test_set_page_config_run_every_is_keyword_only(self) -> None:
+        """``run_every`` cannot be passed as a 6th positional argument."""
+        with pytest.raises(TypeError):
+            st.set_page_config(None, None, None, None, None, 5)  # type: ignore[call-arg]
+
+    def test_set_page_config_run_every_records_telemetry(self) -> None:
+        """``SharedRunState.page_run_every_seconds`` tracks resolved ``run_every``."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.gather_usage_stats = True
+
+        assert ctx.shared.page_run_every_seconds is None
+
+        st.set_page_config(run_every=5)
+        assert ctx.shared.page_run_every_seconds == 5.0
+
+        # Omitting run_every in a subsequent call preserves the recorded interval.
+        st.set_page_config(page_title="Updated")
+        assert ctx.shared.page_run_every_seconds == 5.0
+
+        # Passing a new interval updates it.
+        st.set_page_config(run_every="10s")
+        assert ctx.shared.page_run_every_seconds == 10.0
+
+        # Explicit None clears it.
+        st.set_page_config(run_every=None)
+        assert ctx.shared.page_run_every_seconds is None
+
+        # reset() clears any recorded interval between runs.
+        st.set_page_config(run_every=3)
+        assert ctx.shared.page_run_every_seconds == 3.0
+        ctx.shared.reset()
+        assert ctx.shared.page_run_every_seconds is None
+
+    def test_set_page_config_run_every_skips_telemetry_when_disabled(self) -> None:
+        """Skip recording ``page_run_every_seconds`` when ``gather_usage_stats`` is disabled."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.gather_usage_stats = False
+
+        st.set_page_config(run_every=5)
+        assert ctx.shared.page_run_every_seconds is None
 
     @parameterized.expand(
         [
