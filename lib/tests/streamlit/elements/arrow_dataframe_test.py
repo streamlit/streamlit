@@ -1799,6 +1799,49 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
             convert_arrow_bytes_to_pandas_df(proto.arrow_data.data), df
         )
 
+    def test_forced_lazy_initial_load_failure_reraises(self) -> None:
+        """Under ``lazy=True``, initial chunk load errors propagate instead of falling back."""
+        source = InMemoryDataframeSource(pa.table({"a": list(range(5_000))}))
+        df = pd.DataFrame({"a": [1, 2]})
+
+        with (
+            patch(
+                "streamlit.elements.arrow.dataframe_source.resolve_lazy_source",
+                return_value=source,
+            ),
+            patch.object(source, "load_rows", side_effect=RuntimeError("timeout")),
+            pytest.raises(RuntimeError, match="timeout"),
+        ):
+            st.dataframe(df, lazy=True)
+
+    def test_cached_dataframe_stays_eager_on_miss_and_replay(self) -> None:
+        """``st.dataframe`` inside ``@st.cache_data`` replays eager Arrow data."""
+        df = pd.DataFrame({"a": np.arange(5_000)})
+
+        @st.cache_data(show_spinner=False)
+        def render_cached() -> int:
+            st.dataframe(df, lazy=True)
+            return 1
+
+        try:
+            assert render_cached() == 1
+            miss_count = len(self.forward_msg_queue)
+            miss_proto = self._last_dataframe_proto()
+            assert not miss_proto.HasField("lazy_data")
+            pd.testing.assert_frame_equal(
+                convert_arrow_bytes_to_pandas_df(miss_proto.arrow_data.data), df
+            )
+
+            assert render_cached() == 1
+            assert len(self.forward_msg_queue) > miss_count
+            replay_proto = self._last_dataframe_proto()
+            assert not replay_proto.HasField("lazy_data")
+            pd.testing.assert_frame_equal(
+                convert_arrow_bytes_to_pandas_df(replay_proto.arrow_data.data), df
+            )
+        finally:
+            render_cached.clear()
+
 
 def test_dataframe_state_missing_key_raises() -> None:
     """Unknown keys raise ``KeyError`` for item access and ``AttributeError`` for attribute access."""

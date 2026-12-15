@@ -1442,6 +1442,67 @@ def test_try_create_native_source_rejects_paginated_pre_action_result_scan(
         try_create_native_source(commented_df, lazy=True)
 
 
+def test_try_create_native_source_rejects_non_dict_paginated_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-dict ``paged.queries`` fails closed instead of skipping paginated checks."""
+
+    class _NonDictPagedQueriesSnowpark(_FakeSnowparkDataFrame):
+        def limit(self, n: int, offset: int = 0) -> object:
+            return SimpleNamespace(queries=None)
+
+    unexpected_df = _NonDictPagedQueriesSnowpark(_make_pandas_df())
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is unexpected_df
+    )
+
+    assert try_create_native_source(unexpected_df, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match="could not verify"):
+        try_create_native_source(unexpected_df, lazy=True)
+
+
+def test_try_create_native_source_skips_auto_lazy_for_cache_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Snowpark ``cache_result()`` tables stay eager in auto mode but allow ``lazy=True``."""
+    cached_df = _FakeSnowparkDataFrame(_make_pandas_df())
+    cached_df.is_cached = True  # type: ignore[attr-defined]
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is cached_df
+    )
+
+    assert try_create_native_source(cached_df, lazy=None) is None
+    assert isinstance(
+        try_create_native_source(cached_df, lazy=True), SnowparkDataframeSource
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM TABLE(RESULT_SCAN /* comment */ (-1))",
+        "SELECT * FROM TABLE(RESULT_SCAN -- comment\n (-1))",
+    ],
+    ids=["block_comment_before_paren", "line_comment_before_paren"],
+)
+def test_try_create_native_source_rejects_commented_relative_result_scan(
+    monkeypatch: pytest.MonkeyPatch,
+    sql: str,
+) -> None:
+    """Comments between ``RESULT_SCAN`` and ``(`` do not bypass the relative-scan guard."""
+    fake = _FakeSnowparkDataFrame(_make_pandas_df(), queries={"queries": [sql]})
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is fake
+    )
+
+    assert try_create_native_source(fake, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match="RESULT_SCAN"):
+        try_create_native_source(fake, lazy=True)
+
+
 @pytest.mark.parametrize(
     "sql",
     [
@@ -1449,6 +1510,7 @@ def test_try_create_native_source_rejects_paginated_pre_action_result_scan(
         "/* lead */ WITH cte AS (SELECT a FROM t) SELECT a FROM cte",
         "WITH cte AS (SELECT 1 AS call, 2 AS x) SELECT call, x AS procedure FROM cte",
         "SELECT * FROM TABLE(RESULT_SCAN('01b2c3d4-0000-0000-0000-000000000000'))",
+        "SELECT * FROM TABLE(RESULT_SCAN /* fixed */ ('01b2c3d4-0000-0000-0000-000000000000'))",
         "SELECT last_query_id, b FROM audit_log",
         "SELECT top, b FROM t",
         "SELECT * FROM (SELECT a, b FROM t LIMIT 100) sub",
@@ -1459,6 +1521,7 @@ def test_try_create_native_source_rejects_paginated_pre_action_result_scan(
         "comment_and_cte",
         "cte_selecting_call_and_procedure_alias",
         "fixed_query_id_result_scan",
+        "commented_fixed_query_id_result_scan",
         "column_named_last_query_id",
         "column_named_top",
         "subquery_limit",

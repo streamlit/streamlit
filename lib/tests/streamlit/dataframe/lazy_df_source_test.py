@@ -591,6 +591,41 @@ def test_resolve_ineligible_snowpark_skips_count_before_fallback_or_error(
     assert fake.count_calls == 0
 
 
+def test_resolve_lazy_source_stays_eager_inside_cached_function(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached functions render eagerly so replayed protos never hold pruned source IDs."""
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        in_cached_function,
+    )
+
+    fake_snowpark = _FakeSnowparkObject(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
+    large_df = pd.DataFrame({"a": np.arange(FORCED_LAZY_MIN_ROWS + 1)})
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake_snowpark,
+    )
+
+    token = in_cached_function.set(True)
+    try:
+        assert (
+            resolve_lazy_source(fake_snowpark, None, is_selection_activated=False)
+            is None
+        )
+        assert (
+            resolve_lazy_source(fake_snowpark, True, is_selection_activated=False)
+            is None
+        )
+        assert fake_snowpark.count_calls == 0
+        assert resolve_lazy_source(large_df, True, is_selection_activated=False) is None
+        # Parameter validation still fails fast inside cached functions.
+        with pytest.raises(StreamlitIncompatibleParametersError):
+            resolve_lazy_source(large_df, True, is_selection_activated=True)
+    finally:
+        in_cached_function.reset(token)
+
+
 @pytest.mark.require_integration
 def test_resolve_polars_lazyframe_native_adapter() -> None:
     """A Polars LazyFrame uses the native lazy adapter for ``lazy=True``."""

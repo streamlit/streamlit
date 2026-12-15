@@ -93,6 +93,7 @@ if TYPE_CHECKING:
     from streamlit.proto.ArrowData_pb2 import ArrowData as ArrowDataProto
     from streamlit.runtime.dataframe_source_manager import DataframeSourceManager
 
+_LOGGER: Final = get_logger(__name__)
 
 SelectionMode: TypeAlias = Literal[
     "single-row",
@@ -574,9 +575,6 @@ def _validate_selection_state(
     return {"selection": validated_selection}
 
 
-_LOGGER: Final = get_logger(__name__)
-
-
 def _get_dataframe_source_mgr() -> DataframeSourceManager | None:
     """Return the runtime's dataframe source manager, or ``None`` if no runtime.
 
@@ -972,14 +970,19 @@ class ArrowMixin:
             .. note::
                 When rows are loaded lazily, search, CSV download, selections
                 (``on_select``), and ``pandas.Styler`` styling are not
-                supported. Server-side sorting is supported when all columns
-                can be ordered by the source. For remote sources such as
-                Snowpark, lazy loading requires a thread-safe session and a
-                read-only ``SELECT`` without a top-level ``LIMIT``, runs a
-                query in the source system for every loaded chunk and sort, and
-                requires keeping the session open with the same active role,
-                database, and schema while users browse. Pass ``lazy=False`` to
-                opt out or use unsupported features.
+                supported. Lazy dataframes sort on the server when the source
+                supports it; for Snowpark, an unorderable column disables
+                sorting for the whole grid. Pass ``lazy=False`` to opt out or to
+                use these features.
+
+                For remote sources such as Snowpark, lazy loading:
+
+                - Requires a thread-safe session and a read-only ``SELECT``
+                  without a top-level ``LIMIT``.
+                - Runs a row-count query on each rerun and a query for every
+                  loaded chunk and sort.
+                - Requires the session to stay open with the same role,
+                  database, and schema while users browse.
 
         alt : str or None
             A short, plain-text accessible name for the dataframe. If this is

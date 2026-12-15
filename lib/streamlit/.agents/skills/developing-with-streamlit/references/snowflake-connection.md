@@ -49,14 +49,15 @@ rows load in chunks and push sorting into Snowflake:
 - **Thresholds & opt-out:** `lazy=True` requests lazy loading above 1,000 rows
   (results with 1,000 rows or fewer still load eagerly); `lazy=False` keeps the
   capped 10,000-row preview.
-- **Eligibility:** Requires a thread-safe Snowpark session and a read-only
-  `SELECT` query without a top-level `LIMIT`. Raw `session.sql("... ORDER BY ...")`
-  queries stay on the capped preview because `OFFSET` pagination wraps them in a
+- **Eligibility:** Requires a thread-safe Snowpark session
+  (`PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION`) and a read-only `SELECT` query
+  without a top-level `LIMIT`. Raw `session.sql("... ORDER BY ...")` queries
+  stay on the capped preview because `OFFSET` pagination wraps them in a
   subquery; order via `.sort(...)` instead.
-- **Cost & sort stability:** Every chunk, including page 0 on each rerun, runs a
-  full-result `ORDER BY` query on Snowflake. Call `.sort(...)` on a unique key
-  column to control order and keep paging stable; otherwise Streamlit orders by
-  all orderable columns.
+- **Cost & sort stability:** Each rerun runs a `count()` query plus an ordered
+  first-page query, and each further chunk or sort runs another query. Call
+  `.sort(...)` on a unique key column to control order and keep paging stable;
+  otherwise Streamlit orders by all orderable columns.
 - **Limitations:** Search, CSV download, and selections are unavailable in lazy
   mode. Keep the Snowpark session open with the same role, database, and schema
   while viewers browse.

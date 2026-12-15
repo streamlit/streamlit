@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 from streamlit import config, dataframe_util
 from streamlit.errors import StreamlitAPIException, StreamlitIncompatibleParametersError
 from streamlit.logger import get_logger
+from streamlit.runtime.scriptrunner_utils.script_run_context import in_cached_function
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -436,6 +437,14 @@ def resolve_lazy_source(
         # frontend chunk requests. Keep all AppTest dataframes eager, including
         # explicit ``lazy=True`` calls, so ``Dataframe.value`` is never silently
         # truncated to the initial chunk.
+        return None
+
+    if in_cached_function.get():
+        # Cached message replay re-enqueues the recorded proto without
+        # re-registering lazy sources in ``DataframeSourceManager``, so a lazy
+        # source registered during a cache miss is pruned on the next rerun and
+        # unavailable to other sessions. Keep cached renders eager so replayed
+        # dataframes remain self-contained.
         return None
 
     # 1) Native adapter for supported unevaluated objects (currently Polars
