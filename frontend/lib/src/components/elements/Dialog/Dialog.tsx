@@ -41,9 +41,8 @@ import { StyledDialogIcon, StyledDialogTitle } from "./styled-components"
 const USER_DIALOG_SELECTOR = '[data-st-user-dialog="true"]'
 
 /**
- * Returns whether any user `st.dialog` is currently open in the DOM.
- * App-chrome modals (About, Settings, Deploy) render `Modal` directly and do
- * not carry this marker.
+ * Returns true while an app-authored `st.dialog` is open. Built-in dialogs
+ * such as About and Settings render `Modal` directly and do not count.
  */
 export function hasOpenUserDialog(): boolean {
   return document.querySelector(USER_DIALOG_SELECTOR) !== null

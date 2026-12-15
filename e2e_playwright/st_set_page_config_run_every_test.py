@@ -60,15 +60,20 @@ def test_page_run_every_lifecycle_and_fragments(app: Page) -> None:
     expect(app).to_have_title("Preserved Title")
     _expect_counter_advances(page_counter, times=2)
 
-    # Change interval to 2s and compose with @st.fragment(run_every="1s").
-    select_radio_option(app, option="2s", label="Auto-rerun mode")
+    # Change interval to 3s and compose with @st.fragment(run_every=0.5).
+    select_radio_option(app, option="3s", label="Auto-rerun mode")
     click_checkbox(app, "Enable auto fragment")
 
     fragment_counter = get_element_by_key(app, "fragment_counter")
     expect(fragment_counter).to_be_visible()
 
-    # Both fragment and full page advance independently.
-    _expect_counter_advances(fragment_counter, times=2)
+    # A scheduled fragment tick advances fragment_counter while page_counter stays unchanged.
+    page_text_before_fragment_tick = page_counter.text_content()
+    assert page_text_before_fragment_tick is not None
+    _expect_counter_advances(fragment_counter, times=1)
+    expect(page_counter).to_have_text(page_text_before_fragment_tick)
+
+    # The slower full-page timer still advances page_counter on its own schedule.
     _expect_counter_advances(page_counter, times=1)
 
     # Triggering a fragment-only rerun must not cancel the page-level timer.

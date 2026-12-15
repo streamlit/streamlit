@@ -155,7 +155,7 @@ def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
     seconds = float(time_to_seconds(run_every))
     is_finite = math.isfinite(seconds)
     if not is_finite or seconds < _MIN_RUN_EVERY_SECONDS:
-        resolved = (
+        resolved_suffix = (
             f" ({seconds:g}s)"
             if is_finite and not isinstance(run_every, (int, float))
             else ""
@@ -164,7 +164,7 @@ def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
             "run_every",
             ["a duration of at least 1 second", "None"],
             detail=(
-                f"Got {run_every!r}{resolved}. "
+                f"Got {run_every!r}{resolved_suffix}. "
                 "Pass `run_every=None` to disable auto-rerun."
             ),
         )
@@ -302,12 +302,15 @@ def set_page_config(
         Intervals below 1 second raise a ``StreamlitAPIException``; pass
         ``run_every=None`` to disable auto-rerun.
 
+        The countdown starts when each script run finishes, and any full
+        rerun—including one triggered by a user interaction—restarts it.
+
         When calling ``st.set_page_config`` multiple times in one script run,
         omitting ``run_every`` leaves the current run's setting unchanged,
         while passing ``run_every=None`` explicitly disables auto-rerun. If no
-        call in a run sets ``run_every``, Streamlit clears any timer from the
-        previous run. Leaving the page during multipage navigation also clears
-        the timer.
+        call in a full run sets ``run_every``, Streamlit clears any timer from
+        the previous run. Leaving the page during multipage navigation also
+        clears the timer.
 
         For more targeted updates, prefer |st.fragment|_ with ``run_every``.
         Page-level ``run_every`` re-executes the entire script and re-renders
@@ -327,7 +330,8 @@ def set_page_config(
               ``@st.fragment(run_every=...)`` or pausing auto-refresh with
               ``run_every=None``.
             - Auto-rerun uses a browser timer, which browsers throttle in
-              inactive or background tabs.
+              inactive or background tabs and cap at ~24.8 days (the 32-bit
+              millisecond limit).
 
         .. |st.fragment| replace:: ``@st.fragment``
         .. _st.fragment: https://docs.streamlit.io/develop/api-reference/execution-flow/st.fragment

@@ -276,7 +276,7 @@ while True:
     placeholder.metric("Active users", get_active_user_count())
     time.sleep(30)
 
-# BAD: Blocks the script with sleep() and st.rerun()
+# BAD: Blocks the script with sleep() before rerunning
 st.metric("Active users", get_active_user_count())
 time.sleep(30)
 st.rerun()

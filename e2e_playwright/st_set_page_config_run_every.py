@@ -20,7 +20,7 @@ def open_user_dialog() -> None:
     st.write("Dialog body content")
 
 
-@st.fragment(run_every=1.0)
+@st.fragment(run_every=0.5)
 def live_fragment() -> None:
     st.session_state["fragment_runs"] = st.session_state.get("fragment_runs", 0) + 1
     with st.container(key="fragment_counter"):
@@ -42,7 +42,7 @@ def auto_page_fn() -> None:
 
     mode = st.radio(
         "Auto-rerun mode",
-        ["Off", "1s", "Preserved chrome", "2s"],
+        ["Off", "1s", "Preserved chrome", "3s"],
         key="mode",
     )
 
@@ -54,8 +54,8 @@ def auto_page_fn() -> None:
         st.set_page_config(run_every="1s")
         # Omitting run_every in a subsequent call must preserve the 1s timer.
         st.set_page_config(page_title="Preserved Title")
-    elif mode == "2s":
-        st.set_page_config(run_every=2)
+    elif mode == "3s":
+        st.set_page_config(run_every=3)
 
     with st.container(key="page_counter"):
         st.write(f"Page runs: {st.session_state['page_runs']}")
