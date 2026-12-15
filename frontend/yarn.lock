@@ -1982,20 +1982,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/core@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@luma.gl/core@npm:9.4.2"
-  dependencies:
-    "@math.gl/types": "npm:^4.1.0"
-    "@probe.gl/env": "npm:^4.1.1"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
-    "@types/offscreencanvas": "npm:^2019.7.3"
-  checksum: 10c0/bd9b2d487aa690b08c334fdbce4e1c80435355202fb732ee10350296a3e6073dda60889b77fa647e8fed2cf17f68bfde5329daaee926380651d72a53825df136
-  languageName: node
-  linkType: hard
-
-"@luma.gl/core@npm:^9.4.3":
+"@luma.gl/core@npm:^9.4.2, @luma.gl/core@npm:^9.4.3":
   version: 9.4.3
   resolution: "@luma.gl/core@npm:9.4.3"
   dependencies:
@@ -2008,22 +1995,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/engine@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@luma.gl/engine@npm:9.4.2"
-  dependencies:
-    "@math.gl/core": "npm:^4.1.0"
-    "@math.gl/types": "npm:^4.1.0"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
-  peerDependencies:
-    "@luma.gl/core": ~9.4.0
-    "@luma.gl/shadertools": ~9.4.0
-  checksum: 10c0/1667c6d00768c3a5a62e539d35df1ce452a0b6ff53dd4f1adbef4aa34c1735b983aef0a9998bf4c73a462a00aff14d7bbdf5e2880951c40f00ad34f8dc8909b5
-  languageName: node
-  linkType: hard
-
-"@luma.gl/engine@npm:^9.4.3":
+"@luma.gl/engine@npm:^9.4.2, @luma.gl/engine@npm:^9.4.3":
   version: 9.4.3
   resolution: "@luma.gl/engine@npm:9.4.3"
   dependencies:
