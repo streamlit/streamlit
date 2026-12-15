@@ -2127,14 +2127,20 @@ describe("useWidgetState hook", () => {
       })
 
       const { result, rerender } = renderHook(
-        ({ element }: { element: DataframeProto }) =>
+        ({
+          element,
+          originalNumRows,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+        }) =>
           useWidgetState({
             element,
             widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
-            originalNumRows: 2,
+            originalNumRows,
             originalColumns: columns,
           }),
-        { initialProps: { element: initialElement } }
+        { initialProps: { element: initialElement, originalNumRows: 2 } }
       )
 
       act(() => {
@@ -2145,7 +2151,8 @@ describe("useWidgetState hook", () => {
         )
       })
 
-      // A late repeat clear for older batch A (clearedSubmissionId: "1") arrives.
+      // A late repeat clear for older batch A (clearedSubmissionId: "1") arrives
+      // even with a changed originalNumRows (2 -> 3).
       rerender({
         element: DataframeProto.create({
           id: "stale-clear-id",
@@ -2154,9 +2161,11 @@ describe("useWidgetState hook", () => {
           clearEditingState: true,
           clearedSubmissionId: "1",
         }),
+        originalNumRows: 3,
       })
 
-      // Batch B must NOT be wiped locally or in WidgetStateManager.
+      // Batch B must NOT be wiped locally or in WidgetStateManager (even on
+      // the follow-up render caused by setLastClearedElement).
       expect(result.current.editingState.current.getCell(0, 0)).toEqual(
         createTextCell("batch_B")
       )
@@ -2171,6 +2180,7 @@ describe("useWidgetState hook", () => {
           clearEditingState: true,
           clearedSubmissionId: "2",
         }),
+        originalNumRows: 3,
       })
       expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
       expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
@@ -2178,6 +2188,40 @@ describe("useWidgetState hook", () => {
         EMPTY_STATE_JSON,
         { formId: "", fragmentId: undefined, fromUser: false }
       )
+    })
+
+    it("hydrates newer batch B on remount when stale clearEditingState belongs to older batch A", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+      const element = DataframeProto.create({
+        id: "remount-stale-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+        clearedSubmissionId: "1",
+      })
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element,
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+        })
+      )
+
+      expect(result.current.editingState.current.getCell(0, 0)).toEqual(
+        columns[0].getCell("batch_B")
+      )
+      expect(result.current.editStateHydrationCount).toBe(1)
     })
   })
 })

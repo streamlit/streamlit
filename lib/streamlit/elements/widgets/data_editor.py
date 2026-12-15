@@ -325,6 +325,8 @@ def _compute_data_editor_signature(
 def _parse_value(
     value: str | int | float | bool | list[str] | None,
     column_data_kind: ColumnDataKind,
+    *,
+    strict: bool = False,
 ) -> Any:
     """Convert a value to the correct type.
 
@@ -337,16 +339,21 @@ def _parse_value(
         The determined data kind of the column. The column data kind refers to the
         shared data type of the values in the column (e.g. int, float, str).
 
+    strict : bool, default False
+        When ``True`` (commit mode), propagate parse failures instead of
+        logging and returning ``None``.
+
     Returns
     -------
-    The converted value, or ``None`` if the value cannot be parsed.
+    The converted value, or ``None`` if the value cannot be parsed (when
+    ``strict=False``).
 
     Raises
     ------
-    ValueError, OverflowError
+    ValueError, OverflowError, TypeError
         If a numeric timedelta value is non-finite or outside the pandas
-        Timedelta range (``OutOfBoundsTimedelta`` is a ``ValueError``).
-        Callers skip such an edit instead of storing ``NaT``.
+        Timedelta range (``OutOfBoundsTimedelta`` is a ``ValueError``), or if
+        ``strict=True`` and the value cannot be parsed as ``column_data_kind``.
     """
     if value is None:
         return None
@@ -411,7 +418,11 @@ def _parse_value(
             datetime_value = pd.Timestamp(value)
 
             if pd.isna(datetime_value):
-                return None  # type: ignore[unreachable]
+                if strict:  # type: ignore[unreachable]
+                    raise ValueError(  # noqa: TRY301
+                        f"Failed to parse value {value!r} as {column_data_kind.value}."
+                    )
+                return None
 
             if column_data_kind == ColumnDataKind.DATETIME:
                 return datetime_value
@@ -423,6 +434,8 @@ def _parse_value(
                 return datetime_value.time()
 
     except (ValueError, pd.errors.ParserError, TypeError, OverflowError) as ex:
+        if strict:
+            raise
         _LOGGER.warning(
             "Failed to parse value %s as %s.",
             value,
@@ -468,7 +481,9 @@ def _apply_cell_edits(
                     # TODO(lukasmasuch): To support multi-index in the future:
                     # use a tuple of values here instead of a single value
                     new_idx_value = _parse_value(
-                        value, dataframe_schema[INDEX_IDENTIFIER]
+                        value,
+                        dataframe_schema[INDEX_IDENTIFIER],
+                        strict=strict,
                     )
                     # Relabel only the edited row, even if other rows share its label.
                     # Assigning df.index edits df in place without copying column data.
@@ -476,7 +491,9 @@ def _apply_cell_edits(
                 else:
                     col_pos = df.columns.get_loc(col_name)
                     df.iat[row_pos, col_pos] = _parse_value(  # type: ignore
-                        value, dataframe_schema[col_name]
+                        value,
+                        dataframe_schema[col_name],
+                        strict=strict,
                     )
             except (TypeError, ValueError, OverflowError) as ex:
                 if strict:
@@ -502,6 +519,8 @@ def _parse_added_row(
     df: pd.DataFrame,
     added_row: dict[str, Any],
     dataframe_schema: DataframeSchema,
+    *,
+    strict: bool = False,
 ) -> tuple[Any, list[Any]]:
     """Parse the added row into an optional index value and a list of row values."""
     index_value = None
@@ -510,10 +529,14 @@ def _parse_added_row(
         if col_name == INDEX_IDENTIFIER:
             # TODO(lukasmasuch): To support multi-index in the future:
             # use a tuple of values here instead of a single value
-            index_value = _parse_value(value, dataframe_schema[INDEX_IDENTIFIER])
+            index_value = _parse_value(
+                value, dataframe_schema[INDEX_IDENTIFIER], strict=strict
+            )
         else:
             col_pos = cast("int", df.columns.get_loc(col_name))
-            new_row[col_pos] = _parse_value(value, dataframe_schema[col_name])
+            new_row[col_pos] = _parse_value(
+                value, dataframe_schema[col_name], strict=strict
+            )
 
     return index_value, new_row
 
@@ -621,7 +644,9 @@ def _apply_row_additions(
 
     for added_row in added_rows:
         try:
-            index_value, new_row = _parse_added_row(df, added_row, dataframe_schema)
+            index_value, new_row = _parse_added_row(
+                df, added_row, dataframe_schema, strict=strict
+            )
         except (TypeError, ValueError, OverflowError) as ex:
             if strict:
                 raise StreamlitAPIException(
@@ -1091,9 +1116,9 @@ _IMMUTABLE_CELL_TYPES: Final = (
 
 
 def _deepcopy_mutable_cells(df: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy of ``df`` with mutable objects in object columns
-    deep-copied (such as ``list``, ``dict``, ``set``, or ``numpy.ndarray``)
-    so callback mutations cannot leak back to the caller's baseline.
+    """Deep-copy ``df`` and any mutable objects in object columns (``list``,
+    ``dict``, ``set``, ``numpy.ndarray``) so callback mutations cannot leak
+    back to the caller's baseline.
     """
     import pandas as pd
 
@@ -1178,6 +1203,77 @@ def _merge_non_none(target: dict[str, Any], source: Mapping[str, Any]) -> None:
     target.update({key: val for key, val in source.items() if val is not None})
 
 
+_TEMPORAL_CONFIG_TO_KIND: Final[dict[str, ColumnDataKind]] = {
+    "date": ColumnDataKind.DATE,
+    "time": ColumnDataKind.TIME,
+    "datetime": ColumnDataKind.DATETIME,
+}
+
+
+def _resolve_column_config(
+    data_df: pd.DataFrame,
+    column_config_mapping: ColumnConfigMapping,
+) -> dict[str, dict[str, Any]]:
+    """Resolve effective merged column configs (by column name and
+    ``INDEX_IDENTIFIER``) following frontend ``applyColumnConfig`` precedence.
+    """
+    resolved: dict[str, dict[str, Any]] = {}
+    index_nlevels = data_df.index.nlevels
+
+    index_merged: dict[str, Any] = {}
+    if INDEX_IDENTIFIER in column_config_mapping:
+        _merge_non_none(index_merged, column_config_mapping[INDEX_IDENTIFIER])
+    for idx_pos in range(index_nlevels):
+        if idx_pos in column_config_mapping:
+            _merge_non_none(index_merged, column_config_mapping[idx_pos])
+        pos_key = f"_pos:{idx_pos}"
+        if pos_key in column_config_mapping:
+            _merge_non_none(index_merged, column_config_mapping[pos_key])
+    resolved[INDEX_IDENTIFIER] = index_merged
+
+    for col_pos, col_name in enumerate(data_df.columns):
+        table_pos = index_nlevels + col_pos
+        col_merged: dict[str, Any] = {}
+        if table_pos in column_config_mapping:
+            _merge_non_none(col_merged, column_config_mapping[table_pos])
+        pos_key = f"_pos:{table_pos}"
+        if pos_key in column_config_mapping:
+            _merge_non_none(col_merged, column_config_mapping[pos_key])
+        if col_name != INDEX_IDENTIFIER and col_name in column_config_mapping:
+            _merge_non_none(col_merged, column_config_mapping[col_name])
+        resolved[col_name] = col_merged
+
+    return resolved
+
+
+def _resolve_empty_temporal_schema(
+    dataframe_schema: DataframeSchema,
+    column_config_mapping: ColumnConfigMapping,
+    data_df: pd.DataFrame,
+) -> DataframeSchema:
+    """Return ``dataframe_schema`` with ``ColumnDataKind.EMPTY`` columns that
+    have an explicit temporal ``column_config`` mapped to ``DATE``/``TIME``/
+    ``DATETIME`` so browser ISO strings parse into temporal Python values.
+    """
+    if ColumnDataKind.EMPTY not in dataframe_schema.values():
+        return dataframe_schema
+
+    resolved_configs = _resolve_column_config(data_df, column_config_mapping)
+    updated: dict[Any, ColumnDataKind] | None = None
+    for col_name, kind in dataframe_schema.items():
+        if kind != ColumnDataKind.EMPTY:
+            continue
+        type_config = resolved_configs.get(col_name, {}).get("type_config")
+        if isinstance(type_config, Mapping):
+            temporal_kind = _TEMPORAL_CONFIG_TO_KIND.get(type_config.get("type", ""))
+            if temporal_kind is not None:
+                if updated is None:
+                    updated = dict(dataframe_schema)
+                updated[col_name] = temporal_kind
+
+    return updated if updated is not None else dataframe_schema
+
+
 def _validate_edits_against_config(
     edits: DataEditorState,
     *,
@@ -1186,8 +1282,8 @@ def _validate_edits_against_config(
     column_config_mapping: ColumnConfigMapping,
     dataframe_schema: DataframeSchema,
 ) -> None:
-    """Enforce server-side ``num_rows`` and disabled-column rules before
-    applying edits or invoking ``commit_edits``.
+    """Enforce server-side ``num_rows``, row-position bounds, and
+    disabled-column rules before applying edits or invoking ``commit_edits``.
     """
     import pandas as pd
 
@@ -1203,39 +1299,41 @@ def _validate_edits_against_config(
             error_id="data-editor-commit-edits-disallowed-edit",
         )
 
-    # Mirror frontend applyColumnConfig precedence (ignoring explicit None
-    # placeholders that marshall_column_config strips):
-    # - Table positions start at 0 for the index column(s) (`0..nlevels-1`),
-    #   followed by data columns at `nlevels + col_pos`.
-    # - For the index column, positional config overrides `_index`.
-    # - For data columns, column-name config overrides positional config.
+    n_rows = len(data_df)
+    for row_pos in edits.edited_rows:
+        if (
+            not isinstance(row_pos, int)
+            or isinstance(row_pos, bool)
+            or not (0 <= row_pos < n_rows)
+        ):
+            raise StreamlitAPIException(
+                f"st.data_editor: Edited row position `{row_pos!r}` is out of bounds "
+                f"for table with {n_rows} rows.",
+                error_id="data-editor-commit-edits-disallowed-edit",
+            )
+
+    for row_pos in edits.deleted_rows:
+        if (
+            not isinstance(row_pos, int)
+            or isinstance(row_pos, bool)
+            or not (0 <= row_pos < n_rows)
+        ):
+            raise StreamlitAPIException(
+                f"st.data_editor: Deleted row position `{row_pos!r}` is out of bounds "
+                f"for table with {n_rows} rows.",
+                error_id="data-editor-commit-edits-disallowed-edit",
+            )
+
+    resolved_configs = _resolve_column_config(data_df, column_config_mapping)
     disabled_column_defaults: dict[str, Any] = {}
-    index_nlevels = data_df.index.nlevels
+    index_cfg = resolved_configs[INDEX_IDENTIFIER]
+    if isinstance(data_df.index, pd.RangeIndex) or index_cfg.get("disabled") is True:
+        disabled_column_defaults[INDEX_IDENTIFIER] = index_cfg.get("default")
 
-    index_merged: dict[str, Any] = {}
-    if INDEX_IDENTIFIER in column_config_mapping:
-        _merge_non_none(index_merged, column_config_mapping[INDEX_IDENTIFIER])
-    for idx_pos in range(index_nlevels):
-        if idx_pos in column_config_mapping:
-            _merge_non_none(index_merged, column_config_mapping[idx_pos])
-        pos_key = f"_pos:{idx_pos}"
-        if pos_key in column_config_mapping:
-            _merge_non_none(index_merged, column_config_mapping[pos_key])
-    if isinstance(data_df.index, pd.RangeIndex) or index_merged.get("disabled") is True:
-        disabled_column_defaults[INDEX_IDENTIFIER] = index_merged.get("default")
-
-    for col_pos, col_name in enumerate(data_df.columns):
-        table_pos = index_nlevels + col_pos
-        col_merged: dict[str, Any] = {}
-        if table_pos in column_config_mapping:
-            _merge_non_none(col_merged, column_config_mapping[table_pos])
-        pos_key = f"_pos:{table_pos}"
-        if pos_key in column_config_mapping:
-            _merge_non_none(col_merged, column_config_mapping[pos_key])
-        if col_name != INDEX_IDENTIFIER and col_name in column_config_mapping:
-            _merge_non_none(col_merged, column_config_mapping[col_name])
-        if col_merged.get("disabled") is True:
-            disabled_column_defaults[col_name] = col_merged.get("default")
+    for col_name in data_df.columns:
+        col_cfg = resolved_configs[col_name]
+        if col_cfg.get("disabled") is True:
+            disabled_column_defaults[col_name] = col_cfg.get("default")
 
     if not disabled_column_defaults:
         return
@@ -1319,19 +1417,7 @@ def _validate_committed_dataframe(
             error_id="data-editor-commit-edits-incompatible-schema",
         )
 
-    # Older pandas versions (1.x) create empty DataFrames like
-    # pd.DataFrame(columns=[...]) with an empty object Index instead of a
-    # RangeIndex; allow that empty default index to transition to RangeIndex
-    # once rows are inserted.
-    empty_default_index_to_range = (
-        len(source_df) == 0
-        and type(source_df.index) is pd.Index
-        and isinstance(result.index, pd.RangeIndex)
-    )
-    if (
-        type(result.index) is not type(source_df.index)
-        and not empty_default_index_to_range
-    ):
+    if type(result.index) is not type(source_df.index):
         hint = (
             " If you deleted rows from a RangeIndex DataFrame, call "
             "`reset_index(drop=True)` before returning it."
@@ -1408,14 +1494,14 @@ def _validate_committed_dataframe(
     committed_dataframe_schema = determine_dataframe_schema(
         result, committed_arrow_table.schema
     )
-    empty_column_populated = False
+    populated_empty_columns: list[str] = []
     kinds_compatible = set(committed_dataframe_schema) == set(source_dataframe_schema)
     if kinds_compatible:
         for col_name, src_kind in source_dataframe_schema.items():
             dst_kind = committed_dataframe_schema[col_name]
             if src_kind == ColumnDataKind.EMPTY:
                 if dst_kind != ColumnDataKind.EMPTY:
-                    empty_column_populated = True
+                    populated_empty_columns.append(col_name)
             elif dst_kind not in {src_kind, ColumnDataKind.EMPTY}:
                 kinds_compatible = False
                 break
@@ -1427,10 +1513,25 @@ def _validate_committed_dataframe(
             error_id="data-editor-commit-edits-incompatible-schema",
         )
 
-    if empty_column_populated and column_config_mapping is not None:
-        _check_type_compatibilities(
-            result, column_config_mapping, committed_dataframe_schema
-        )
+    if populated_empty_columns:
+        for col_name in populated_empty_columns:
+            if (
+                col_name != INDEX_IDENTIFIER
+                and col_name in result.columns
+                and dataframe_util.determine_arrow_column_fix(
+                    result[col_name], trial_conversion=False
+                )
+                is not None
+            ):
+                raise StreamlitAPIException(
+                    f"st.data_editor: `commit_edits` populated column `{col_name}` "
+                    "with values that are not directly editable in Arrow.",
+                    error_id="data-editor-commit-edits-incompatible-schema",
+                )
+        if column_config_mapping is not None:
+            _check_type_compatibilities(
+                result, column_config_mapping, committed_dataframe_schema
+            )
 
     committed_arrow_bytes = dataframe_util.convert_arrow_table_to_arrow_bytes(
         committed_arrow_table
@@ -1771,12 +1872,11 @@ class DataEditorMixin:
                 edits across reruns when the data's *values* change. This
                 applies only with ``num_rows="fixed"`` and only while the data's
                 structure stays the same; edits reset when the columns, column
-                types, row count, or index labels change. When ``commit_edits``
-                is set, widget identity also stays stable across all
-                ``num_rows`` modes and across changes to the row count, index
-                labels, or column types. Edits are matched by row
-                position, so use a meaningful index if edits should follow
-                specific rows when the data is reordered. Omit ``key`` to reset
+                types, row count, or index labels change. With ``commit_edits``,
+                the editor keeps its identity when row counts, index labels, or
+                column types change, as long as ``num_rows`` stays the same.
+                Pending edits refer to row positions, so keep the source row
+                order unchanged while edits are pending. Omit ``key`` to reset
                 all edits whenever the data changes.
 
         on_change : callable, "rerun", "ignore", or None
@@ -1843,8 +1943,8 @@ class DataEditorMixin:
             ``(source_df, edited_df, edits) -> pd.DataFrame``:
 
             - ``source_df``: A normalized ``pandas.DataFrame`` copy of ``data``
-              before pending edits are applied. Use ``source_df.iloc[pos]`` to
-              map positional row edits or deletions back to original row keys.
+              before Streamlit applies pending edits. Use ``source_df.iloc[pos]``
+              to map positional row edits or deletions back to original row keys.
             - ``edited_df``: A ``pandas.DataFrame`` copy with all pending edits
               already applied.
             - ``edits``: The read-only ``DataEditorState`` describing pending
@@ -1878,8 +1978,8 @@ class DataEditorMixin:
               leaves edits pending; return the updated table after saving.
               Streamlit does not retry the callback on unrelated reruns; the
               user must make another edit to trigger it again.
-            - While an edit batch is being committed, the editor is temporarily
-              disabled until the matching full-script or fragment rerun
+            - While Streamlit commits an edit batch, it temporarily disables
+              the editor until the matching full-script or fragment rerun
               finishes.
 
             .. note::
@@ -2003,7 +2103,7 @@ class DataEditorMixin:
         >>>     edits: DataEditorState,
         >>> ) -> pd.DataFrame:
         >>>     if (edited_df["amount"] < 0).any():
-        >>>         st.toast("Amounts must be positive.", icon=":material/error:")
+        >>>         st.toast("Amounts can't be negative.", icon=":material/error:")
         >>>         return source_df
         >>>     committed = edited_df.reset_index(drop=True)
         >>>     st.session_state.orders = committed
@@ -2088,6 +2188,20 @@ class DataEditorMixin:
         # The dataframe should always be a copy of the original data
         # since we will apply edits directly to it.
         data_df = dataframe_util.convert_anything_to_pandas_df(data, ensure_copy=True)
+
+        # Older pandas versions (1.x) create empty DataFrames such as
+        # pd.DataFrame(columns=[...]) with an unnamed empty object Index rather
+        # than RangeIndex(0, 0). Normalize that implicit default index in
+        # commit_edits mode so row additions, widget identity, and return
+        # schema validation behave identically across pandas 1.x-3.x.
+        if (
+            commit_edits is not None
+            and len(data_df) == 0
+            and type(data_df.index) is pd.Index
+            and data_df.index.name is None
+            and data_df.index.dtype == object
+        ):
+            data_df.index = pd.RangeIndex(0, 0)
 
         # Check if the index is supported.
         if not _is_supported_index(data_df.index):
@@ -2342,6 +2456,7 @@ class DataEditorMixin:
             # Normalize staged dict values (e.g. AppTest at.session_state[key]
             # assignments) into DataEditorState on Session State reads.
             presenter=lambda value, _ss: _ensure_data_editor_state(value),
+            track_incoming_changes=commit_edits is not None,
         )
 
         edits = _ensure_data_editor_state(widget_state.value)
@@ -2390,15 +2505,17 @@ class DataEditorMixin:
             and widget_state.incoming_value_changed
             and _has_pending_edits(edits)
         ):
-            # Capture the exact incoming wire bytes and submission token for
-            # this batch before running commit_edits so reset_widget_value can
-            # compare-and-clear and bind replay suppression to this batch.
+            # Capture the exact incoming wire bytes, submission token, and an
+            # unmodified copy of edits before running commit_edits so
+            # reset_widget_value can compare-and-clear even if the callback
+            # mutates edits.added_rows or edits.deleted_rows in place.
             batch_wire_bytes = (
                 ctx.session_state.get_incoming_widget_wire_bytes(proto.id)
                 if ctx is not None
                 else None
             )
             submission_id = _extract_submission_id(batch_wire_bytes)
+            expected_edits = copy.deepcopy(edits)
 
             # Render the editor before calling commit_edits so it keeps its
             # position on the page even if the callback raises, stops, or
@@ -2417,10 +2534,13 @@ class DataEditorMixin:
                     column_config_mapping=column_config_mapping,
                     dataframe_schema=dataframe_schema,
                 )
+                effective_schema = _resolve_empty_temporal_schema(
+                    dataframe_schema, column_config_mapping, baseline_df
+                )
                 edited_df = _apply_dataframe_edits(
                     _deepcopy_mutable_cells(baseline_df),
                     edits,
-                    dataframe_schema,
+                    effective_schema,
                     delete_by_position=True,
                     strict=True,
                 )
@@ -2445,28 +2565,34 @@ class DataEditorMixin:
                     ex, ctx.on_script_error if ctx is not None else None
                 )
             else:
-                proto.arrow_data.data = committed_arrow_bytes
-                proto.clear_editing_state = True
-                if submission_id:
-                    proto.cleared_submission_id = submission_id
-                result_df = validated_df
-                if ctx is not None:
+                reset_succeeded = (
                     ctx.session_state.reset_widget_value(
                         proto.id,
                         _empty_data_editor_state(),
-                        expected_value=edits,
+                        expected_value=expected_edits,
                         expected_wire_bytes=batch_wire_bytes,
                         reset_token=submission_id,
                     )
-                # Overwrite the editor rendered above with the committed data
-                # and tell the browser to drop its pending edits.
-                editor_dg._enqueue(
-                    "dataframe",
-                    proto,
-                    layout_config=layout_config,
-                    has_one_shot_effect=True,
-                    agent_props=_build_agent_props(editor_dg),
+                    if ctx is not None
+                    else True
                 )
+                if reset_succeeded:
+                    proto.arrow_data.data = committed_arrow_bytes
+                    proto.clear_editing_state = True
+                    if submission_id:
+                        proto.cleared_submission_id = submission_id
+                    result_df = validated_df
+                    # Overwrite the editor rendered above with the committed data
+                    # and tell the browser to drop its pending edits.
+                    editor_dg._enqueue(
+                        "dataframe",
+                        proto,
+                        layout_config=layout_config,
+                        has_one_shot_effect=True,
+                        agent_props=_build_agent_props(editor_dg),
+                    )
+                else:
+                    has_converted_result = False
         else:
             if commit_edits is None:
                 result_df = _apply_dataframe_edits(baseline_df, edits, dataframe_schema)

@@ -24,9 +24,8 @@ import type { WidgetStateManager } from "~lib/WidgetStateManager"
 const SUBMITTED_RUN_SCOPE_KEY = "submittedRunScope"
 
 /**
- * Record the active run and completion count at submission. Re-enable on a
- * later completion of the owning fragment or the full app, excluding the run
- * that was active when the widget submitted.
+ * Snapshot of the run state at submission, used to pick the script finish that
+ * re-enables the widget.
  */
 interface SubmittedRunScope {
   /** The fragment that owns the widget, or null for a page-level widget. */

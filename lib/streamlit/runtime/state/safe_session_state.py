@@ -133,16 +133,14 @@ class SafeSessionState:
         expected_value: Any = _UNSET,
         expected_wire_bytes: bytes | None = None,
         reset_token: str = "",
-    ) -> None:
+    ) -> bool:
         """Reset a widget's value so this run and the next rerun both observe ``value``."""
         try:
             self._yield_callback()
         except RerunException:
-            # A queued rerun (such as a run_every timer) arrived on this runner
-            # after the caller already completed its write. Record the reset
-            # before propagating so the queued rerun cannot replay this batch.
-            # StopException (fastReruns replacement runner) is NOT caught here
-            # so a stopped runner never mutates replacement state.
+            # Record the completed batch before propagating a rerun that
+            # interrupts this runner. Let StopException propagate without
+            # mutating the replacement runner's state.
             with self._lock:
                 self._state.reset_widget_value(
                     widget_id,
@@ -153,7 +151,7 @@ class SafeSessionState:
                 )
             raise
         with self._lock:
-            self._state.reset_widget_value(
+            return self._state.reset_widget_value(
                 widget_id,
                 value,
                 expected_value=expected_value,

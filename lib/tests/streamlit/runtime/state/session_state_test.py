@@ -6418,6 +6418,7 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
         deserializer=lambda x: x if x is not None else "default",
         serializer=lambda x: x,
         value_type="string_value",
+        track_incoming_changes=True,
     )
 
     # First registration with no incoming value: incoming_value_changed is False.
@@ -6438,24 +6439,24 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
 
     # Resetting widget value updates both current and previous state, clears
     # the changed marker for this run, and records a pending clear reset.
-    state.reset_widget_value(metadata.id, "default")
+    assert state.reset_widget_value(metadata.id, "default") is True
     assert state["my_key"] == "default"
     assert metadata.id not in state._changed_widget_ids_this_run
-    assert state.has_pending_widget_reset(metadata.id) is True
+    assert state.get_pending_widget_reset_token(metadata.id) is not None
     state.on_script_finished(frozenset({metadata.id}))
-    assert state.has_pending_widget_reset(metadata.id) is False
+    assert state.get_pending_widget_reset_token(metadata.id) is None
 
     # Re-sending the EXACT same wire snapshot (e.g. a queued run_every timer
     # firing before the browser processed the clear) must NOT replay the batch,
-    # and must re-arm has_pending_widget_reset so the replacement render re-emits
+    # and must re-arm the pending reset token so the replacement render re-emits
     # clear_editing_state.
     state.on_script_will_rerun(ws)
-    assert state.has_pending_widget_reset(metadata.id) is True
+    assert state.get_pending_widget_reset_token(metadata.id) is not None
     res_replay = state.register_widget(metadata, "my_key")
     assert res_replay.value == "default"
     assert res_replay.incoming_value_changed is False
     state.on_script_finished(frozenset({metadata.id}))
-    assert state.has_pending_widget_reset(metadata.id) is False
+    assert state.get_pending_widget_reset_token(metadata.id) is None
 
     # Sending a fresh submission (distinct wire bytes) after reset counts as
     # changed again.
@@ -6491,6 +6492,7 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
         serializer=metadata.serializer,
         value_type="string_value",
         disabled=True,
+        track_incoming_changes=True,
     )
     ws_forged = WidgetStatesProto()
     w2 = ws_forged.widgets.add()
@@ -6520,7 +6522,7 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
     # reset_widget_value also clears any pending _new_session_state entry so
     # subsequent reads in the same run observe the reset value.
     state._new_session_state["my_key"] = "stale"
-    state.reset_widget_value(metadata.id, "clean")
+    assert state.reset_widget_value(metadata.id, "clean") is True
     assert state["my_key"] == "clean"
 
 
@@ -6532,6 +6534,7 @@ def test_first_run_pre_run_value_marks_widget_changed() -> None:
         deserializer=lambda x: x if x is not None else "default",
         serializer=lambda x: x,
         value_type="string_value",
+        track_incoming_changes=True,
     )
 
     # First-run pre-run write before the widget has any mapped ID.
@@ -6540,29 +6543,48 @@ def test_first_run_pre_run_value_marks_widget_changed() -> None:
     res_first = state.register_widget(metadata, "first_key")
     assert res_first.value == "seeded"
     assert res_first.incoming_value_changed is True
-    state.reset_widget_value(metadata.id, "default")
+    assert state.reset_widget_value(metadata.id, "default") is True
     # Simulate st.rerun() interrupting the run before deltas flush.
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=False)
-    assert state.has_pending_widget_reset(metadata.id) is True
+    assert state.get_pending_widget_reset_token(metadata.id) is not None
 
     # Superseding run completes normally and clears the pending reset.
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
-    assert state.has_pending_widget_reset(metadata.id) is False
+    assert state.get_pending_widget_reset_token(metadata.id) is None
 
 
 def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
-    """Unregistered widgets keep eligibility across interrupted runs even with fresh widget states."""
+    """Unregistered tracked widgets keep eligibility across interrupted runs and fastReruns premature stops."""
     state = SessionState()
     metadata: WidgetMetadata[str] = WidgetMetadata(
         id="$$ID-abc-interrupt_key",
         deserializer=lambda x: x if x is not None else "default",
         serializer=lambda x: x,
         value_type="string_value",
+        track_incoming_changes=True,
+    )
+    untracked_meta: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-untracked_key",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+        track_incoming_changes=False,
     )
 
     # Initial registration.
     state.register_widget(metadata, "interrupt_key")
-    state.on_script_finished(frozenset({metadata.id}))
+    state.register_widget(untracked_meta, "untracked_key")
+    state.on_script_finished(frozenset({metadata.id, untracked_meta.id}))
+
+    # Untracked widget changes never populate _changed_widget_ids_this_run.
+    ws_untracked = WidgetStatesProto()
+    wu = ws_untracked.widgets.add()
+    wu.id = untracked_meta.id
+    wu.string_value = "ignored_edit"
+    state.on_script_will_rerun(ws_untracked)
+    assert not state._changed_widget_ids_this_run
+    assert state._carried_wire_states is None
+    state.on_script_finished(frozenset({metadata.id, untracked_meta.id}))
 
     # Incoming change preempted by a callback st.rerun() before widget registers:
     # widget stays eligible on the replacement run (fresh_widget_states=None).
@@ -6585,21 +6607,25 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     assert res_after_attempted.incoming_value_changed is False
     state.on_script_finished(frozenset({metadata.id}))
 
-    # Incoming change interrupted before widget registers, followed by a
-    # replacement run carrying fresh widget states (e.g. another widget click):
-    # the unattempted widget MUST remain eligible on the replacement run.
+    # fastReruns premature stop (NO on_script_finished called before replacement
+    # run arrives with fresh widget states): unattempted tracked widget MUST
+    # stay eligible and carry its wire bytes into the replacement run.
     ws2 = WidgetStatesProto()
     w2 = ws2.widgets.add()
     w2.id = metadata.id
     w2.string_value = "pending_edit_2"
     state.on_script_will_rerun(ws2)
-    state.on_script_finished(frozenset(), remove_stale_widgets=False)
-    # Replacement run arrives with fresh widget states carrying the same edit.
-    state.on_script_will_rerun(ws2)
-    res_after_fresh_interrupt = state.register_widget(metadata, "interrupt_key")
-    assert res_after_fresh_interrupt.value == "pending_edit_2"
-    assert res_after_fresh_interrupt.incoming_value_changed is True
-    state.on_script_finished(frozenset({metadata.id}))
+    # Note: no on_script_finished call here (simulating premature_stop=True).
+    ws_other = WidgetStatesProto()
+    w_other = ws_other.widgets.add()
+    w_other.id = untracked_meta.id
+    w_other.string_value = "other_click"
+    state.on_script_will_rerun(ws_other)
+    res_after_fast_rerun = state.register_widget(metadata, "interrupt_key")
+    assert res_after_fast_rerun.value == "pending_edit_2"
+    assert res_after_fast_rerun.incoming_value_changed is True
+    assert state.get_incoming_widget_wire_bytes(metadata.id) is not None
+    state.on_script_finished(frozenset({metadata.id, untracked_meta.id}))
 
 
 def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
@@ -6617,6 +6643,7 @@ def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
         deserializer=lambda x: x if x is not None else "default",
         serializer=lambda x: x,
         value_type="string_value",
+        track_incoming_changes=True,
     )
     state.register_widget(metadata, "race_key")
     state.on_script_finished(frozenset({metadata.id}))
@@ -6641,14 +6668,17 @@ def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
     assert state["race_key"] == "edit_1"
 
     # Replacement batch arrives ("edit_2"): a late reset expecting "edit_1"
-    # must NOT overwrite "edit_2".
+    # returns False and must NOT overwrite "edit_2".
     ws2 = WidgetStatesProto()
     w2 = ws2.widgets.add()
     w2.id = metadata.id
     w2.string_value = "edit_2"
     state.on_script_will_rerun(ws2)
-    state.reset_widget_value(
-        metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
+    assert (
+        state.reset_widget_value(
+            metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
+        )
+        is False
     )
     assert state["race_key"] == "edit_2"
 
@@ -6681,6 +6711,7 @@ def test_carried_wire_bytes_and_unrelated_fragment_preserve_edit() -> None:
         serializer=lambda x: x,
         value_type="string_value",
         fragment_id="frag_a",
+        track_incoming_changes=True,
     )
     meta_b: WidgetMetadata[str] = WidgetMetadata(
         id="$$ID-abc-frag_b_btn",
@@ -6718,12 +6749,15 @@ def test_carried_wire_bytes_and_unrelated_fragment_preserve_edit() -> None:
     assert res_a.incoming_value_changed is True
     carried_bytes = state.get_incoming_widget_wire_bytes(meta_a.id)
     assert carried_bytes is not None
-    state.reset_widget_value(
-        meta_a.id,
-        "default",
-        expected_value="edit_a",
-        expected_wire_bytes=carried_bytes,
-        reset_token="1",
+    assert (
+        state.reset_widget_value(
+            meta_a.id,
+            "default",
+            expected_value="edit_a",
+            expected_wire_bytes=carried_bytes,
+            reset_token="1",
+        )
+        is True
     )
     state.on_script_finished(frozenset({meta_a.id}))
 

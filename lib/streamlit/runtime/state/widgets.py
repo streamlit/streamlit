@@ -65,6 +65,7 @@ def register_widget(
     max_array_length: int | None = None,
     allow_url_duplicates: bool = False,
     disabled: bool = False,
+    track_incoming_changes: bool = False,
 ) -> RegisterWidgetResult[T]:
     """Register a widget with Streamlit, and return its current value.
     NOTE: This function should be called after the proto has been filled.
@@ -214,6 +215,7 @@ def register_widget(
         max_array_length=max_array_length,
         allow_url_duplicates=allow_url_duplicates,
         disabled=disabled,
+        track_incoming_changes=track_incoming_changes,
     )
     return register_widget_from_metadata(metadata, ctx)
 

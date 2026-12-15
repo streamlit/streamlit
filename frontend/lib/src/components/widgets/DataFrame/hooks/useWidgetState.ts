@@ -43,9 +43,11 @@ export const DEBOUNCE_TIME_MS = 150
 
 const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
 
-// Monotonic client-side token attached to commit_edits submissions so the
-// backend can distinguish a stale queued snapshot (e.g. a run_every timer
-// firing during a slow commit) from a genuinely repeated user edit.
+/**
+ * Monotonic client-side token attached to `commit_edits` submissions so the
+ * backend can distinguish a stale queued snapshot (e.g. a `run_every` timer
+ * firing during a slow commit) from a genuinely repeated user edit.
+ */
 let nextEditSubmissionId = 0
 
 function getSubmissionId(
@@ -66,6 +68,28 @@ function getSubmissionId(
   } catch {
     return undefined
   }
+}
+
+/**
+ * Returns true if an element's `clearEditingState` applies to the currently
+ * stored batch (either un-tokenized or matching the stored `_submission_id`).
+ * Only inspects `WidgetStateManager` when a tokenized clear is present.
+ */
+function doesClearMatchCurrentBatch(
+  element: DataframeProto,
+  widgetMgr: WidgetStateManager | undefined
+): boolean {
+  const clearedSubmissionId = element.clearedSubmissionId ?? ""
+  if (!widgetMgr || isNullOrEmptyString(clearedSubmissionId)) {
+    return true
+  }
+  const currentStoredSubmissionId = getSubmissionId(
+    widgetMgr.getStringValue({ id: element.id, formId: element.formId })
+  )
+  return (
+    currentStoredSubmissionId === undefined ||
+    currentStoredSubmissionId === clearedSubmissionId
+  )
 }
 
 function stripSubmissionId(
@@ -320,14 +344,21 @@ function useWidgetState({
   // match the current source data).
   const [editStateHydrationCount, setEditStateHydrationCount] = useState(0)
 
-  // Track the last element reference whose one-shot clear was applied so
-  // re-renders with the same element do not wipe subsequent edits.
-  // Released as soon as a normal delta replaces it so large Arrow payloads are
-  // not retained across subsequent reruns.
+  /**
+   * Tracks the last element reference whose one-shot clear ran during render so
+   * re-renders with the same element do not wipe subsequent edits. Reset to
+   * null as soon as a normal delta replaces it so large Arrow payloads are not
+   * retained across reruns.
+   */
   const [lastClearedElement, setLastClearedElement] =
     useState<DataframeProto | null>(() =>
       element.clearEditingState ? element : null
     )
+  /**
+   * Tracks the last element reference whose clear effect wrote empty state to
+   * `WidgetStateManager`, separate from render-time `lastClearedElement` so
+   * StrictMode double-renders still run the effect once per clear delta.
+   */
   const processedClearEffectRef = useRef<DataframeProto | null>(null)
   const [prevOriginalNumRows, setPrevOriginalNumRows] =
     useState(originalNumRows)
@@ -343,31 +374,18 @@ function useWidgetState({
     }
   }, [isDisabledDuringCommit, originalColumns])
 
-  // Check whether an incoming clearEditingState belongs to the currently
-  // stored submission (or is an un-tokenized clear). If a newer edit batch B
-  // is already stored in WidgetStateManager, ignore a late repeat clear for
-  // an earlier batch A.
-  const currentStoredSubmissionId = widgetMgr
-    ? getSubmissionId(
-        widgetMgr.getStringValue({ id: element.id, formId: element.formId })
-      )
-    : undefined
-  const clearedSubmissionId = element.clearedSubmissionId ?? ""
-  const clearMatchesCurrentBatch =
-    isNullOrEmptyString(clearedSubmissionId) ||
-    currentStoredSubmissionId === undefined ||
-    currentStoredSubmissionId === clearedSubmissionId
-
   // Apply one-shot backend edit clearing synchronously during render so stale
   // pending edits do not flash or get reconciled onto committed data. Preserve
   // local incomplete draft rows (which EditingState.toJson omits from the
   // submitted batch) so committing another edit does not discard them.
   if (element.clearEditingState && lastClearedElement !== element) {
     setLastClearedElement(element)
-    if (clearMatchesCurrentBatch) {
-      if (prevOriginalNumRows !== originalNumRows) {
-        setPrevOriginalNumRows(originalNumRows)
-      }
+    // Always sync prevOriginalNumRows here so an ignored stale clear does not
+    // re-render into the `else` branch and wipe newer local edits.
+    if (prevOriginalNumRows !== originalNumRows) {
+      setPrevOriginalNumRows(originalNumRows)
+    }
+    if (doesClearMatchCurrentBatch(element, widgetMgr)) {
       const columnsForDraftCheck = isDisabledDuringCommit
         ? unlockedColumnsRef.current
         : originalColumns
@@ -422,10 +440,11 @@ function useWidgetState({
       if (
         element.editingMode === READ_ONLY ||
         !widgetMgr ||
-        element.clearEditingState
+        (element.clearEditingState &&
+          doesClearMatchCurrentBatch(element, widgetMgr))
       ) {
         // We don't need to load the initial widget state for read-only
-        // dataframes, or when the backend just cleared editing state on this
+        // dataframes, or when the backend cleared the current batch on this
         // render (e.g. a remount caused by commit_edits inserting elements).
         return
       }

@@ -3841,3 +3841,110 @@ def test_commit_edits_rejects_partial_batch_on_invalid_categorical_cell_edit() -
     assert "Failed to apply edit" in at.exception[0].message
     assert at.session_state.calls == 0
     assert at.session_state["cat_ed"].edited_rows == {0: {"qty": 10, "status": "bogus"}}
+
+
+def test_commit_edits_strict_parse_bounds_temporal_empty_and_partial_apptest_dict() -> (
+    None
+):
+    """Verify strict parse errors, row bounds, empty temporal columns, and partial AppTest dicts."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+        from streamlit.typing import DataEditorState
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            edits: DataEditorState,
+        ) -> pd.DataFrame:
+            assert isinstance(edits, DataEditorState)
+            # Mutate edits.added_rows in place to verify compare-and-clear
+            # compares against the pre-callback snapshot.
+            edits.added_rows.append({"mutated": True})
+            st.session_state.calls += 1
+            return edited_df.reset_index(drop=True)
+
+        if mode == "parse_and_bounds":
+            df = pd.DataFrame({"qty": pd.Series([1, 2], dtype="Int64")})
+            st.session_state.res = st.data_editor(
+                df, key="strict_ed", num_rows="delete", commit_edits=commit
+            )
+        elif mode == "empty_temporal":
+            df = pd.DataFrame({"d": [None], "t": [None], "dt": [None]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="temp_ed",
+                column_config={
+                    "d": st.column_config.DateColumn(),
+                    "t": st.column_config.TimeColumn(),
+                    "dt": st.column_config.DatetimeColumn(),
+                },
+                commit_edits=commit,
+            )
+
+    # 1) Unparseable value in strict mode raises instead of silently coercing to None,
+    #    while negative/out-of-bounds row positions are rejected before commit_edits.
+    at = AppTest.from_function(script)
+    at.session_state["mode"] = "parse_and_bounds"
+    at.run()
+
+    at.session_state["strict_ed"] = {
+        "edited_rows": {0: {"qty": "not_an_int"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert at.session_state.calls == 0
+
+    for bad_payload in (
+        {"edited_rows": {-1: {"qty": 9}}, "added_rows": [], "deleted_rows": []},
+        {"edited_rows": {99: {"qty": 9}}, "added_rows": [], "deleted_rows": []},
+        {"edited_rows": {}, "added_rows": [], "deleted_rows": [-1]},
+        {"edited_rows": {}, "added_rows": [], "deleted_rows": [5]},
+    ):
+        at.session_state["strict_ed"] = bad_payload
+        at.run()
+        assert len(at.exception) == 1
+        assert "out of bounds" in at.exception[0].message
+        assert at.session_state.calls == 0
+
+    # 2) Partial/string-keyed AppTest dict resets cleanly (compare-and-clear
+    #    applies presenter AND ignores in-place callback mutation of edits).
+    at.session_state["strict_ed"] = {"edited_rows": {"0": {"qty": 42}}}
+    at.run()
+    assert not at.exception
+    assert at.session_state.calls == 1
+    assert at.dataframe[0].proto.clear_editing_state is True
+    assert dict(at.session_state["strict_ed"]) == {
+        "edited_rows": {},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+
+    # 3) All-null DateColumn, TimeColumn, DatetimeColumn parse browser ISO strings.
+    at_temp = AppTest.from_function(script)
+    at_temp.session_state["mode"] = "empty_temporal"
+    at_temp.run()
+    at_temp.session_state["temp_ed"] = {
+        "edited_rows": {
+            0: {
+                "d": "2024-06-15",
+                "t": "14:30:00",
+                "dt": "2024-06-15T14:30:00.000",
+            }
+        },
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_temp.run()
+    assert not at_temp.exception
+    assert at_temp.session_state.calls == 1
+    assert at_temp.dataframe[0].proto.clear_editing_state is True

@@ -223,6 +223,11 @@ class WidgetMetadata(Generic[T]):
     # suppressed, guarding against forged BackMsg/WidgetState values.
     disabled: bool = False
 
+    # Whether SessionState should track incoming changes across reruns and
+    # carry unattempted submissions across interrupted runs (used by widgets
+    # that consume and reset their own pending state, such as commit_edits).
+    track_incoming_changes: bool = False
+
     def __repr__(self) -> str:
         return util.repr_(self)
 
