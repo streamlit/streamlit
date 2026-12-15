@@ -3108,6 +3108,10 @@ describe("App", () => {
   })
 
   describe("App.onPageChange optimistic updates", () => {
+    afterEach(() => {
+      window.history.replaceState({}, "", "/")
+    })
+
     const MULTIPAGE_APP_PAGES = [
       {
         pageScriptHash: "page1_hash",
@@ -3144,6 +3148,7 @@ describe("App", () => {
       isConnected?: boolean
       scriptIsRunning?: boolean
     }): {
+      connectionManager: ReturnType<typeof getMockConnectionManager>
       hostCommunicationMgr: HostCommunicationManager
       page1Link: HTMLElement
       page2Link: HTMLElement
@@ -3152,7 +3157,14 @@ describe("App", () => {
       const { isConnected = true, scriptIsRunning = false } = options ?? {}
 
       renderApp(getProps())
-      getMockConnectionManager(isConnected)
+      const connectionManager = getMockConnectionManager(isConnected)
+      if (isConnected) {
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+      }
 
       const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
         HostCommunicationManager
@@ -3182,6 +3194,7 @@ describe("App", () => {
       expect(screen.getByText("Page 1 content")).toBeVisible()
 
       ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
 
       // Sidebar nav links can have pointer-events: none in this test context.
       const user = userEvent.setup({
@@ -3189,6 +3202,7 @@ describe("App", () => {
       })
 
       return {
+        connectionManager,
         hostCommunicationMgr,
         page1Link: navLinks[0],
         page2Link: navLinks[1],
@@ -3196,7 +3210,7 @@ describe("App", () => {
       }
     }
 
-    it("optimistically clears old page elements, updates active nav link, sets RERUN_REQUESTED, and clears stray deltas on full-app NewSession", async () => {
+    it("optimistically hides old page elements, updates active nav link, and sets RERUN_REQUESTED", async () => {
       const { hostCommunicationMgr, page1Link, page2Link, user } =
         setupMultipageApp()
 
@@ -3218,27 +3232,59 @@ describe("App", () => {
         type: "SCRIPT_RUN_STATE_CHANGED",
         scriptRunState: ScriptRunState.RERUN_REQUESTED,
       })
+    })
 
-      // Simulate a stray Page 1 delta arriving before Page 2's NewSession;
-      // the full-app NewSession below must still clear it even though
-      // currentPageScriptHash already matches Page 2.
-      sendTextDelta("Stray Page 1 delta", [0, 1], "page1_hash")
-      expect(screen.getByText("Stray Page 1 delta")).toBeVisible()
+    it("keeps the delta tree intact for in-flight deltas at removed indices, nested containers, and fragments before NewSession", async () => {
+      const { page2Link, user } = setupMultipageApp()
 
-      // A stray fragment NewSession must not consume the pending page change.
-      // Use page2_hash so prevPageScriptHash === newPageScriptHash and this
-      // verifies the flag itself, not a hash mismatch, triggers clearAppState below.
+      // Add a Page 1 container block and trailing element so removing Page 1
+      // from state.elements would shrink main.children and drop the container.
+      sendForwardMessage(
+        "delta",
+        {
+          type: "addBlock",
+          addBlock: { vertical: {}, allowEmpty: true },
+          fragmentId: "frag_1",
+        },
+        { deltaPath: [0, 2], activeScriptHash: "page1_hash" }
+      )
+      sendTextDelta("Nested Page 1 content", [0, 2, 0], "page1_hash")
+      expect(screen.getByText("Nested Page 1 content")).toBeVisible()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Nested Page 1 content")
+      ).not.toBeInTheDocument()
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+
+      // Late deltas targeting the removed nested container and a removed index
+      // beyond remaining main-script children must apply without throwing and
+      // remain hidden while the page switch is pending.
+      sendTextDelta("Late nested Page 1 delta", [0, 2, 1], "page1_hash")
+      sendTextDelta("Late trailing Page 1 delta", [0, 3], "page1_hash")
+      expect(
+        screen.queryByText("Late nested Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Late trailing Page 1 delta")
+      ).not.toBeInTheDocument()
+
+      // An in-flight fragment NewSession and delta from the old page must not
+      // clear pendingPageScriptHash or crash.
       sendNewSession(
         {
           ...NEW_SESSION_JSON,
           mainScriptHash: "main_hash",
-          pageScriptHash: "page2_hash",
+          pageScriptHash: "page1_hash",
         },
         { scriptRunId: "fragment_run_id", fragmentIds: ["frag_1"] }
       )
-      expect(screen.getByText("Stray Page 1 delta")).toBeVisible()
+      sendTextDelta("Late fragment delta", [0, 2, 2], "page1_hash")
+      expect(screen.queryByText("Late fragment delta")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
 
-      // Full-app NewSession for Page 2 runs clearAppState and drops the stray delta.
+      // Full-app NewSession for Page 2 clears old page state and renders Page 2.
       sendNewSession(
         {
           ...NEW_SESSION_JSON,
@@ -3247,8 +3293,197 @@ describe("App", () => {
         },
         { scriptRunId: "page2_run_id", fragmentIds: [] }
       )
-      expect(screen.queryByText("Stray Page 1 delta")).not.toBeInTheDocument()
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
       expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(
+        screen.queryByText("Late nested Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Late trailing Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText("Late fragment delta")).not.toBeInTheDocument()
+    })
+
+    it("keeps the optimistic nav highlight when an in-flight full-app NewSession for the previous page arrives", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+
+      // In-flight full-app NewSession from Page 1 must not flash highlight back.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page1_hash",
+        },
+        { scriptRunId: "stale_page1_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Stale Page 1 rerun content", [0, 1], "page1_hash")
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(
+        screen.queryByText("Stale Page 1 rerun content")
+      ).not.toBeInTheDocument()
+
+      // Confirming full-app NewSession for Page 2 clears pending state and renders Page 2.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(
+        screen.queryByText("Stale Page 1 rerun content")
+      ).not.toBeInTheDocument()
+    })
+
+    it("preserves page-change query param filtering when re-clicking the pending nav link before NewSession", async () => {
+      window.history.replaceState({}, "", "/?foo=bar")
+      const { connectionManager, hostCommunicationMgr, page2Link, user } =
+        setupMultipageApp()
+
+      sendForwardMessage("pageInfoChanged", {
+        queryString: "foo=bar",
+      })
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      // Click the pending Page 2 nav link twice before NewSession arrives.
+      await user.click(page2Link)
+      await user.click(page2Link)
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[0][0].rerunScript.queryString).toBe("")
+      expect(rerunCalls[1][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[1][0].rerunScript.queryString).toBe("")
+
+      const setQueryParamCalls = (
+        hostCommunicationMgr.sendMessageToHost as Mock
+      ).mock.calls.filter(call => call[0]?.type === "SET_QUERY_PARAM")
+      expect(setQueryParamCalls).toHaveLength(2)
+      expect(setQueryParamCalls[0][0].queryParams).toBe("")
+      expect(setQueryParamCalls[1][0].queryParams).toBe("")
+    })
+
+    it("preserves embed params and updates SET_QUERY_PARAM on back-to-back st.page_link clicks to the same destination before NewSession", async () => {
+      window.history.replaceState({}, "", "/?embed=true&foo=bar")
+      const { connectionManager, hostCommunicationMgr, user } =
+        setupMultipageApp()
+
+      // Render two main-script st.page_link elements targeting Page 2 with
+      // different query_params so both stay mounted during the pending window.
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "pageLink",
+            pageLink: {
+              page: "page2",
+              label: "Page 2 Tab 1",
+              pageScriptHash: "page2_hash",
+              queryString: "tab=1",
+              external: false,
+            },
+          },
+        },
+        { deltaPath: [0, 2], activeScriptHash: "main_hash" }
+      )
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "pageLink",
+            pageLink: {
+              page: "page2",
+              label: "Page 2 Tab 2",
+              pageScriptHash: "page2_hash",
+              queryString: "tab=2",
+              external: false,
+            },
+          },
+        },
+        { deltaPath: [0, 3], activeScriptHash: "main_hash" }
+      )
+
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      await user.click(
+        await screen.findByRole("link", { name: "Page 2 Tab 1" })
+      )
+      await user.click(screen.getByRole("link", { name: "Page 2 Tab 2" }))
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.queryString).toBe("embed=true&tab=1")
+      expect(rerunCalls[1][0].rerunScript.queryString).toBe("embed=true&tab=2")
+
+      const setQueryParamCalls = (
+        hostCommunicationMgr.sendMessageToHost as Mock
+      ).mock.calls.filter(call => call[0]?.type === "SET_QUERY_PARAM")
+      expect(setQueryParamCalls).toHaveLength(2)
+      expect(setQueryParamCalls[0][0].queryParams).toBe("?embed=true&tab=1")
+      expect(setQueryParamCalls[1][0].queryParams).toBe("?embed=true&tab=2")
+    })
+
+    it("restores the current page highlight and elements when navigating back to the current page before NewSession", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      await user.click(page1Link)
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("clears pending page state when pageNotFound is received or websocket disconnects", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTING
+        )
+      })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+
+      // Reconnect and verify pageNotFound also clears pending page state.
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      sendForwardMessage("pageNotFound", { pageName: "page2" })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(page2Link).not.toHaveAttribute("aria-current")
     })
 
     it("does not downgrade scriptRunState when switching pages while a script is already running", async () => {

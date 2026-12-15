@@ -221,6 +221,14 @@ interface State {
   navSections: string[]
   // The hash of the current page executing
   currentPageScriptHash: string
+  /**
+   * Target page hash while an optimistic page switch is awaiting the server's
+   * confirming full-app `NewSession`, or `null` when idle. Kept separate from
+   * `currentPageScriptHash` so `sendRerunBackMsg` and `handlePageProfileMsg`
+   * still read the confirmed page while the UI highlights the target link and
+   * hides previous-page elements without mutating `state.elements`.
+   */
+  pendingPageScriptHash: string | null
   // In MPAv2, the main page is executed before and after the current
   // page. The main page is the script the app is started with, and the current
   // page is the dynamically loaded page-script. In MPAv1, the main page holds
@@ -362,12 +370,14 @@ export class App extends PureComponent<Props, State> {
   private hasReceivedNewSession: boolean = false
 
   /**
-   * Tracks an optimistic page switch awaiting the server's full-app `NewSession`.
-   * Because `onPageChange` already updated `currentPageScriptHash`, `handleNewSession`
-   * uses this flag to still run `clearAppState` and drop inactive widget state or
-   * stray deltas from the previous page.
+   * Memoizes the main-script-filtered render tree while `pendingPageScriptHash`
+   * is set so unrelated re-renders keep stable `AppRoot` references.
    */
-  private hasPendingPageChange = false
+  private filteredElementsCache: {
+    elements: AppRoot
+    mainScriptHash: string
+    result: AppRoot
+  } | null = null
 
   /**
    * History-navigation PageInfo should use replaceState, not pushState, so the
@@ -491,6 +501,7 @@ export class App extends PureComponent<Props, State> {
       appPages: [],
       navSections: [],
       currentPageScriptHash: "",
+      pendingPageScriptHash: null,
       mainScriptHash: "",
       // We set hideTopBar to true by default because this information isn't
       // available on page load (we get it when the script begins to run), so
@@ -878,6 +889,12 @@ export class App extends PureComponent<Props, State> {
       // @ts-expect-error - prerenderReady flag is missing from Window
       window.prerenderReady = true
     }
+    if (
+      this.state.pendingPageScriptHash === null &&
+      this.filteredElementsCache !== null
+    ) {
+      this.filteredElementsCache = null
+    }
     if (this.state.scriptRunState !== prevState.scriptRunState) {
       mark(this.state.scriptRunState)
 
@@ -1102,11 +1119,21 @@ export class App extends PureComponent<Props, State> {
       this.backendOperationClient.cleanup()
     }
 
+    const updateConnectionState = (
+      prevState: State
+    ): Pick<State, "connectionState" | "pendingPageScriptHash"> => ({
+      connectionState: newState,
+      pendingPageScriptHash:
+        newState === ConnectionState.CONNECTED
+          ? prevState.pendingPageScriptHash
+          : null,
+    })
+
     if (this.isInitializingConnectionManager) {
       // If we use `flushSync` while the component is mounting, we will see a warning about
       // "Warning: flushSync was called from inside a lifecycle method."
       // The setState will be applied in the expected render cycle in this case.
-      this.setState({ connectionState: newState })
+      this.setState(updateConnectionState)
     } else {
       /* eslint-disable-next-line @eslint-react/dom-no-flush-sync --
        * We are using `flushSync` here because there is code that expects every
@@ -1116,7 +1143,7 @@ export class App extends PureComponent<Props, State> {
        * `flushSync` ensures that we apply every state change.
        */
       flushSync(() => {
-        this.setState({ connectionState: newState })
+        this.setState(updateConnectionState)
       })
     }
   }
@@ -1370,6 +1397,7 @@ export class App extends PureComponent<Props, State> {
 
   handlePageNotFound = (pageNotFound: PageNotFound): void => {
     const { pageName } = pageNotFound
+    this.setState({ pendingPageScriptHash: null })
     this.maybeSetState(this.appNavigation.handlePageNotFound(pageName))
   }
 
@@ -1456,7 +1484,7 @@ export class App extends PureComponent<Props, State> {
   handleSessionStatusChanged = (statusChangeProto: SessionStatus): void => {
     this.setState((prevState: State) => {
       // Determine our new ScriptRunState
-      let { scriptRunState } = prevState
+      let { scriptRunState, pendingPageScriptHash } = prevState
       let { dialog } = prevState
 
       if (
@@ -1484,6 +1512,7 @@ export class App extends PureComponent<Props, State> {
         // if we don't have a pending rerun request, and we don't have
         // a script compilation failure
         scriptRunState = ScriptRunState.NOT_RUNNING
+        pendingPageScriptHash = null
       }
 
       return {
@@ -1493,6 +1522,7 @@ export class App extends PureComponent<Props, State> {
         },
         dialog,
         scriptRunState,
+        pendingPageScriptHash,
         // Reset scriptChangedOnDisk when script starts running
         scriptChangedOnDisk: statusChangeProto.scriptIsRunning
           ? false
@@ -1508,7 +1538,10 @@ export class App extends PureComponent<Props, State> {
   handleSessionEvent = (sessionEvent: SessionEvent): void => {
     this.sessionEventDispatcher.handleSessionEventMsg(sessionEvent)
     if (sessionEvent.type === "scriptCompilationException") {
-      this.setState({ scriptRunState: ScriptRunState.COMPILATION_ERROR })
+      this.setState({
+        scriptRunState: ScriptRunState.COMPILATION_ERROR,
+        pendingPageScriptHash: null,
+      })
       const newDialog: DialogProps = {
         type: DialogType.SCRIPT_COMPILE_ERROR,
         exception: sessionEvent.scriptCompilationException,
@@ -1636,7 +1669,7 @@ export class App extends PureComponent<Props, State> {
         | undefined
 
       this.processThemeInput(themeInput)
-      this.setState({
+      this.setState(prevState => ({
         allowRunOnSave: config.allowRunOnSave,
         hideTopBar: config.hideTopBar,
         toolbarMode: config.toolbarMode,
@@ -1647,7 +1680,14 @@ export class App extends PureComponent<Props, State> {
         // If we're here, the fragmentIdsThisRun variable is always the
         // empty array.
         fragmentIdsThisRun,
-      })
+        // Only clear an optimistic page switch when the confirming full-app
+        // NewSession matches the pending target, so an in-flight NewSession
+        // from an earlier page does not flash the highlight back.
+        pendingPageScriptHash:
+          prevState.pendingPageScriptHash === newPageScriptHash
+            ? null
+            : prevState.pendingPageScriptHash,
+      }))
       this.maybeSetState(this.appNavigation.handleNewSession(newSessionProto))
 
       // Only set default favicon once per page load, and only if no custom icon has been set
@@ -1674,18 +1714,9 @@ export class App extends PureComponent<Props, State> {
 
     this.metricsMgr.enqueue("updateReport")
 
-    // Only a full-app NewSession completes a pending page change; ignore
-    // in-flight fragment runs so they do not consume the flag early.
-    const isPendingPageChange =
-      this.hasPendingPageChange && !fragmentIdsThisRun.length
-    if (isPendingPageChange) {
-      this.hasPendingPageChange = false
-    }
-
     if (
       appHash === newSessionHash &&
-      prevPageScriptHash === newPageScriptHash &&
-      !isPendingPageChange
+      prevPageScriptHash === newPageScriptHash
     ) {
       this.setState(prevState => ({
         // Clear the transient nodes before executing everything else.
@@ -2469,7 +2500,12 @@ export class App extends PureComponent<Props, State> {
     preserveQueryParams?: boolean,
     isHistoryNavigation?: boolean
   ): void => {
-    const { elements, mainScriptHash, currentPageScriptHash } = this.state
+    const {
+      elements,
+      mainScriptHash,
+      currentPageScriptHash,
+      pendingPageScriptHash,
+    } = this.state
 
     // We are about to change the page, so clear all auto reruns
     // This also happens in handleNewSession, but it might be too late compared
@@ -2500,26 +2536,25 @@ export class App extends PureComponent<Props, State> {
     )
 
     // Update the UI optimistically so page switches feel immediate instead of
-    // waiting for the server's NewSession. Only move scriptRunState from
-    // NOT_RUNNING: when a script is already running, the server may not
-    // re-emit scriptIsRunning=true, which would strand the UI in RERUN_REQUESTED.
+    // waiting for the server's NewSession. Keep state.elements and
+    // state.currentPageScriptHash untouched until NewSession so in-flight
+    // deltas apply without throwing and overlapping clicks keep page-change
+    // query-param semantics.
     if (
       this.isServerConnected() &&
       this.getBaseUriParts() &&
       pageScriptHash &&
-      pageScriptHash !== currentPageScriptHash
+      (pageScriptHash !== currentPageScriptHash ||
+        pendingPageScriptHash !== null)
     ) {
-      this.hasPendingPageChange = true
       this.setState(prevState => ({
-        elements:
-          prevState.elements === elements &&
-          prevState.mainScriptHash === mainScriptHash
-            ? nextPageElements
-            : this.appNavigation.clearPageElements(
-                prevState.elements,
-                prevState.mainScriptHash
-              ),
-        currentPageScriptHash: pageScriptHash,
+        pendingPageScriptHash:
+          pageScriptHash === prevState.currentPageScriptHash
+            ? null
+            : pageScriptHash,
+        // Only move scriptRunState from NOT_RUNNING: when a script is already
+        // running, the server may not re-emit scriptIsRunning=true, which
+        // would strand the UI in RERUN_REQUESTED.
         scriptRunState:
           prevState.scriptRunState === ScriptRunState.NOT_RUNNING
             ? ScriptRunState.RERUN_REQUESTED
@@ -3015,6 +3050,24 @@ export class App extends PureComponent<Props, State> {
     return isToolbarAllowedInEmbed && hasContentToShow
   }
 
+  private getPendingPageElements(
+    elements: AppRoot,
+    mainScriptHash: string
+  ): AppRoot {
+    if (
+      this.filteredElementsCache?.elements === elements &&
+      this.filteredElementsCache.mainScriptHash === mainScriptHash
+    ) {
+      return this.filteredElementsCache.result
+    }
+    const result = this.appNavigation.clearPageElements(
+      elements,
+      mainScriptHash
+    )
+    this.filteredElementsCache = { elements, mainScriptHash, result }
+    return result
+  }
+
   override render(): JSX.Element {
     const {
       allowRunOnSave,
@@ -3032,6 +3085,8 @@ export class App extends PureComponent<Props, State> {
       expandSidebarNav,
       sidebarNavVisibleItems,
       currentPageScriptHash,
+      pendingPageScriptHash,
+      mainScriptHash,
       hostHideSidebarNav,
       pageLinkBaseUrl,
       sidebarChevronDownshift,
@@ -3044,6 +3099,13 @@ export class App extends PureComponent<Props, State> {
       navigationPosition,
       scriptChangedOnDisk,
     } = this.state
+
+    const displayedPageScriptHash =
+      pendingPageScriptHash ?? currentPageScriptHash
+    const displayedElements =
+      pendingPageScriptHash !== null
+        ? this.getPendingPageElements(elements, mainScriptHash)
+        : elements
 
     // Always use sidebar navigation on mobile, regardless of the server setting
     const effectiveNavigationPosition = this.props.isMobileViewport
@@ -3082,11 +3144,11 @@ export class App extends PureComponent<Props, State> {
         initialSidebarWidth={this.state.initialSidebarWidth}
         appRootRef={this.appRootRef}
         pageLinkBaseUrl={pageLinkBaseUrl}
-        currentPageScriptHash={currentPageScriptHash}
+        currentPageScriptHash={displayedPageScriptHash}
         onPageChange={this.onPageChange}
         navSections={navSections}
         appPages={appPages}
-        appLogo={elements.logo}
+        appLogo={displayedElements.logo}
         sidebarChevronDownshift={sidebarChevronDownshift}
         expandSidebarNav={expandSidebarNav}
         sidebarNavVisibleItems={sidebarNavVisibleItems}
@@ -3158,7 +3220,7 @@ export class App extends PureComponent<Props, State> {
             <AppView
               endpoints={this.endpoints}
               sendMessageToHost={this.hostCommunicationMgr.sendMessageToHost}
-              elements={elements}
+              elements={displayedElements}
               widgetMgr={this.widgetMgr}
               uploadClient={this.uploadClient}
               navigationPosition={effectiveNavigationPosition}
