@@ -592,10 +592,15 @@ def _install_step(
         return (
             "If this task sets up a new app or project environment, or the "
             "user agrees, create a project environment with Python 3.10 or "
-            "newer and install Streamlit in it before writing app code. For "
-            "example, run `uv init --bare && uv add streamlit` or "
-            "`uv venv && uv pip install --python .venv streamlit`, or create "
-            "a `.venv` and install `streamlit` into it. Then re-run this script."
+            "newer and install Streamlit in it before writing app code, then "
+            "re-run this script. For a new app with no dependency files yet, "
+            'run `uv init --bare --python ">=3.10" && uv add streamlit` or '
+            '`uv venv --python ">=3.10" && uv pip install --python .venv '
+            "streamlit`; for an existing repo with `requirements.txt` or "
+            "`pyproject.toml`, create `.venv` with Python 3.10+ and install "
+            "from its declared dependencies instead. If the app should run "
+            "with this outside-project Python instead, install Streamlit into "
+            "it only if the user agrees."
         )
     # A package manager picks the Python for the environment it creates, so an
     # old Python outside any project environment (such as the launcher's) is no
@@ -634,11 +639,23 @@ def _install_step(
             f"re-run this script:\n     {command}"
         )
     if candidate.outside_project:
+        deactivate = (
+            " First deactivate or unset the unrelated active environment so "
+            "the package manager does not install into it."
+            if candidate.label in {"$VIRTUAL_ENV", "$CONDA_PREFIX"}
+            else ""
+        )
+        is_sync = manager_command in {sync for _, _, sync in _INSTALL_COMMANDS if sync}
+        if is_sync:
+            return (
+                "If this task sets up the project's environment or the user "
+                "agrees, sync the lockfile before writing app code, then "
+                f"re-run this script.{deactivate}\n     {command}"
+            )
         return (
-            "If this task sets up the project's environment (such as creating "
-            "a new app or syncing a lockfile) or the user agrees, install "
-            "Streamlit before writing app code, then re-run this script:\n"
-            f"     {command}"
+            "Only if this task adds Streamlit to the project or the user "
+            "agrees, install Streamlit before writing app code, then re-run "
+            f"this script.{deactivate}\n     {command}"
         )
     return (
         "Only if the user asked for it or agrees, install Streamlit before "
@@ -698,10 +715,10 @@ def _report_found(
     steps: list[str] = []
     if candidate.outside_project:
         steps.append(
-            "This Streamlit is outside the project, so do not modify it. If "
-            "this task sets up a new app or project environment, create that "
-            "environment with Python 3.10 or newer and Streamlit before writing "
-            "app code, then re-run this script."
+            "This Streamlit is outside the project, so do not modify it on "
+            "your own. If this task sets up a new app or project environment, "
+            "create that environment with Python 3.10 or newer and Streamlit "
+            "before writing app code, then re-run this script."
         )
     steps.append(_install_step(result, candidate, project_dir, upgrade=True))
     _print_error(

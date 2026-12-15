@@ -306,7 +306,9 @@ def test_old_streamlit_outside_project_advises_project_env_first(
 
     assert discover._report_found(package_dir, [(candidate, result)], tmp_path) == 2
     stderr = capsys.readouterr().err
-    project_env_step = "This Streamlit is outside the project, so do not modify it."
+    project_env_step = (
+        "This Streamlit is outside the project, so do not modify it on your own."
+    )
     assert project_env_step in stderr
     assert "Python 3.10 or newer" in stderr
     assert "before writing app code" in stderr
@@ -830,8 +832,13 @@ def test_activated_env_discovery_classifies_inside_vs_outside_project(
     assert discover.main(["--project-dir", str(project)]) == 1
     outside_err = capsys.readouterr().err
     assert "create a project environment with Python 3.10 or newer" in outside_err
-    assert "uv init --bare && uv add streamlit" in outside_err
-    assert "uv pip install --python .venv streamlit" in outside_err
+    assert 'uv init --bare --python ">=3.10" && uv add streamlit' in outside_err
+    assert (
+        'uv venv --python ">=3.10" && uv pip install --python .venv streamlit'
+        in outside_err
+    )
+    assert "requirements.txt" in outside_err
+    assert "only if the user agrees" in outside_err
     assert "-m pip install" not in outside_err
 
     monkeypatch.setenv("VIRTUAL_ENV", str(inside_env))
@@ -839,6 +846,63 @@ def test_activated_env_discovery_classifies_inside_vs_outside_project(
     inside_err = capsys.readouterr().err
     assert "Only if the user asked for it or agrees, install Streamlit" in inside_err
     assert "-m pip install streamlit" in inside_err
+
+
+@pytest.mark.parametrize(
+    ("manifest", "content", "expected_cmd", "expected_phrase", "forbidden"),
+    [
+        pytest.param(
+            "poetry.lock",
+            '[[package]]\nname = "streamlit"\n',
+            "poetry install",
+            "sync the lockfile",
+            "adds Streamlit",
+            id="poetry-lockfile-sync",
+        ),
+        pytest.param(
+            "Pipfile",
+            "",
+            "pipenv install streamlit",
+            "Only if this task adds Streamlit to the project or the user agrees",
+            "sync the lockfile",
+            id="pipenv-manifest-add",
+        ),
+    ],
+)
+def test_active_env_with_lockfile_warns_to_deactivate_and_distinguishes_sync_vs_add(
+    discover: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    manifest: str,
+    content: str,
+    expected_cmd: str,
+    expected_phrase: str,
+    forbidden: str,
+) -> None:
+    """Unrelated active envs with a project manifest warn to deactivate and split sync/add."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / manifest).write_text(content, encoding="utf-8")
+    outside_env = tmp_path / "agent-venv"
+    _make_venv(outside_env)
+    _isolate_lookups(monkeypatch, tmp_path / "home")
+    monkeypatch.setenv("VIRTUAL_ENV", str(outside_env))
+    monkeypatch.setattr(discover.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        discover,
+        "_probe",
+        lambda *_args: discover._Result(
+            "missing", "ran, but Streamlit is not installed", python="3.12"
+        ),
+    )
+
+    assert discover.main(["--project-dir", str(project)]) == 1
+    stderr = capsys.readouterr().err
+    assert expected_cmd in stderr
+    assert expected_phrase in stderr
+    assert "deactivate or unset the unrelated active environment" in stderr
+    assert forbidden not in stderr
 
 
 def test_unexpected_error_is_explained(
