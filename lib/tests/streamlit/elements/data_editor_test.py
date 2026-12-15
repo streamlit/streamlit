@@ -3714,3 +3714,130 @@ def test_commit_edits_failed_ndarray_mutation_and_apptest_attribute_access() -> 
     assert at.session_state.res.at[0, "vec"].tolist() == [1, 2]
     # Post-failure read on at.session_state also exposes DataEditorState attribute access.
     assert at.session_state["vec_ed"].edited_rows == {0: {"score": 5}}
+
+
+def test_commit_edits_column_config_none_does_not_clobber_positional_disabled_or_default() -> (
+    None
+):
+    """Named column_config entries with None disabled/default do not clobber positional settings."""
+
+    def script() -> None:
+        from datetime import datetime
+
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "ts": [pd.Timestamp("2024-01-01 12:00:00.123456")] * 2,
+                "name": ["a", "b"],
+            }
+        )
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            return edited_df.reset_index(drop=True)
+
+        st.session_state.res = st.data_editor(
+            df,
+            key="merge_ed",
+            num_rows="dynamic",
+            disabled=[1],
+            column_config={
+                # Named config sets label only (emits disabled=None) — must NOT
+                # clobber positional disabled=[1] for "id".
+                "id": st.column_config.NumberColumn("ID"),
+                # Positional default=99 on "id" must NOT be clobbered by named default=None.
+                1: st.column_config.NumberColumn(default=99),
+                # Sub-millisecond default on disabled DatetimeColumn.
+                "ts": st.column_config.DatetimeColumn(
+                    disabled=True,
+                    default=datetime(2024, 1, 1, 12, 0, 0, 123456),
+                ),
+            },
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+
+    # Editing "id" must still be rejected despite named NumberColumn("ID").
+    at.session_state["merge_ed"] = {
+        "edited_rows": {0: {"id": 500}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "disabled column `id`" in at.exception[0].message
+    assert at.session_state.calls == 0
+
+    # Adding a row with positional default id=99 and millisecond-truncated
+    # browser ISO timestamp for sub-millisecond DatetimeColumn default succeeds.
+    at.session_state["merge_ed"] = {
+        "edited_rows": {},
+        "added_rows": [
+            {"id": 99, "ts": "2024-01-01T12:00:00.123", "name": "c"},
+        ],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception
+    assert at.session_state.calls == 1
+    assert len(at.session_state.res) == 3
+
+
+def test_commit_edits_rejects_partial_batch_on_invalid_categorical_cell_edit() -> None:
+    """An invalid cell edit in a mixed batch raises before commit_edits and preserves edits."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        df = pd.DataFrame(
+            {
+                "status": pd.Categorical(
+                    ["open", "closed"], categories=["open", "closed"]
+                ),
+                "qty": [1, 2],
+            }
+        )
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            df,
+            key="cat_ed",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    # Mix a valid edit (qty -> 10) with an invalid Categorical value ("bogus").
+    at.session_state["cat_ed"] = {
+        "edited_rows": {0: {"qty": 10, "status": "bogus"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "Failed to apply edit" in at.exception[0].message
+    assert at.session_state.calls == 0
+    assert at.session_state["cat_ed"].edited_rows == {0: {"qty": 10, "status": "bogus"}}

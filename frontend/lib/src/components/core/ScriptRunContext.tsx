@@ -87,6 +87,14 @@ export interface ScriptRunContextProps {
   scriptRunFinishedFragmentIds: Array<string>
 
   /**
+   * True when the most recent scriptFinished message ended with
+   * `FINISHED_EARLY_FOR_RERUN` (output superseded by a queued rerun).
+   *
+   * Consumed by: DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedEarly?: boolean
+
+  /**
    * Stops the currently running script. Used by widgets that provide a stop
    * button (e.g. st.chat_input with submit_mode="stop").
    *
@@ -112,6 +120,7 @@ export const ScriptRunContext = createContext<ScriptRunContextProps>({
   scriptRunFinishedSequence: 0,
   scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
   scriptRunFinishedFragmentIds: [],
+  scriptRunFinishedEarly: false,
   stopScript: noop,
 })
 

@@ -415,7 +415,6 @@ function DataFrameInner({
     fragmentId,
     originalNumRows,
     originalColumns,
-    disabled: effectiveDisabled,
     isDisabledDuringCommit,
     onEditBatchSubmitted,
   })
@@ -1705,6 +1704,7 @@ function DataFrameWithCommitLock(
     widgetMgr: props.widgetMgr,
     id: props.element.id,
     fragmentId: props.fragmentId,
+    keepLockedOnEarlyRerun: true,
   })
   return (
     <DataFrameInner

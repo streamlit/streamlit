@@ -623,6 +623,9 @@ class _CallbackRerunVotes:
     pending_reruns: list[RerunData] = field(default_factory=list)
 
 
+_UNSET: Final = object()
+
+
 @dataclass(slots=True)
 class SessionState:
     """SessionState allows users to store values that persist between app
@@ -689,13 +692,19 @@ class SessionState:
     #   unmapped keys) and keeps a reference to fresh_widget_states without
     #   serializing protos eagerly.
     # - Interrupted: on_script_finished(remove_stale_widgets=False) drops IDs
-    #   that already registered (so failed attempts never auto-retry) and sets
-    #   _carry_changed_ids_to_next_run so unregistered widgets stay eligible
-    #   across the replacement run even when fresh widget states arrive.
-    # - Consumed: reset_widget_value lazily serializes the target widget's
-    #   incoming proto into _consumed_wire_states and marks _pending_reset_widget_ids.
-    #   Stale snapshots repeating the exact consumed bytes are skipped and
-    #   re-arm _pending_reset_widget_ids until a clean run completes.
+    #   that already registered (so failed attempts never auto-retry), snapshots
+    #   the remaining unregistered IDs' wire bytes into _carried_wire_states,
+    #   and sets _carry_changed_ids_to_next_run so they stay eligible across the
+    #   replacement run even when fresh widget states arrive.
+    # - Consumed: reset_widget_value compare-and-clears against the finished
+    #   batch, records its wire bytes and reset token in _consumed_wire_states,
+    #   and arms _pending_reset_widget_ids. _apply_fresh_widget_states skips
+    #   stale snapshots that repeat those exact bytes and re-arms
+    #   _pending_reset_widget_ids until a clean run completes.
+    # - Completed: on_script_finished(remove_stale_widgets=True) clears changed
+    #   IDs in the completed run's scope (preserving unattempted edits for other
+    #   fragments), drops _incoming_fresh_widget_states, and removes rendered
+    #   IDs from _pending_reset_widget_ids.
     _changed_widget_ids_this_run: set[str] = field(default_factory=set)
     _carry_changed_ids_to_next_run: bool = False
 
@@ -706,8 +715,9 @@ class SessionState:
     _incoming_fresh_widget_states: WidgetStatesProto | None = field(
         default=None, repr=False
     )
-    _consumed_wire_states: dict[str, bytes] | None = None
-    _pending_reset_widget_ids: set[str] | None = None
+    _carried_wire_states: dict[str, bytes] | None = None
+    _consumed_wire_states: dict[str, tuple[bytes, str]] | None = None
+    _pending_reset_widget_ids: dict[str, str] | None = None
 
     def __repr__(self) -> str:
         return util.repr_(self)
@@ -738,6 +748,7 @@ class SessionState:
         self._changed_user_keys_this_run = None
         self._pre_run_session_state_keys = None
         self._incoming_fresh_widget_states = None
+        self._carried_wire_states = None
         self._consumed_wire_states = None
         self._pending_reset_widget_ids = None
         self._new_widget_state.clear()
@@ -799,41 +810,102 @@ class SessionState:
         """
         self._new_session_state[user_key] = value
 
-    def reset_widget_value(self, widget_id: str, value: Any) -> None:
-        """Consume and clear a widget's pending value so this run and the next
-        rerun both observe ``value``.
+    def get_incoming_widget_wire_bytes(self, widget_id: str) -> bytes | None:
+        """Return the raw serialized ``WidgetStateProto`` bytes for ``widget_id``
+        from the interaction that triggered this run (falling back to any
+        snapshot carried across an interrupted run or unrelated fragment).
         """
+        if self._incoming_fresh_widget_states is not None:
+            for state in self._incoming_fresh_widget_states.widgets:
+                if state.id == widget_id:
+                    return state.SerializeToString()
+        if self._carried_wire_states is not None:
+            return self._carried_wire_states.get(widget_id)
+        return None
+
+    def _snapshot_carried_wire_states(self, widget_ids: set[str]) -> None:
+        """Capture wire bytes for carried-over widget IDs before a later run
+        can overwrite ``_incoming_fresh_widget_states``.
+        """
+        if not widget_ids or self._incoming_fresh_widget_states is None:
+            return
+        for state in self._incoming_fresh_widget_states.widgets:
+            if state.id in widget_ids:
+                wire_bytes = state.SerializeToString()
+                if self._carried_wire_states is None:
+                    self._carried_wire_states = {state.id: wire_bytes}
+                else:
+                    self._carried_wire_states[state.id] = wire_bytes
+
+    def reset_widget_value(
+        self,
+        widget_id: str,
+        value: Any,
+        *,
+        expected_value: Any = _UNSET,
+        expected_wire_bytes: bytes | None = None,
+        reset_token: str = "",
+    ) -> None:
+        """Reset a widget's value so this run and the next rerun both observe ``value``.
+
+        When ``expected_value`` is supplied, performs a compare-and-clear so a
+        late return never overwrites a newer pending batch.
+        """
+        user_key = self._key_id_mapper.id_key_mapping.get(widget_id)
+        if expected_value is not _UNSET:
+            try:
+                current_value = self._getitem(widget_id, user_key)
+            except KeyError:
+                current_value = _UNSET
+            try:
+                matches = bool(current_value == expected_value)
+            except Exception:
+                matches = False
+            if not matches:
+                return
+
         self._new_widget_state.set_from_value(widget_id, value)
         self._old_state[widget_id] = value
         self._changed_widget_ids_this_run.discard(widget_id)
         if self._pending_reset_widget_ids is None:
-            self._pending_reset_widget_ids = {widget_id}
+            self._pending_reset_widget_ids = {widget_id: reset_token}
         else:
-            self._pending_reset_widget_ids.add(widget_id)
-        if self._incoming_fresh_widget_states is not None:
-            for state in self._incoming_fresh_widget_states.widgets:
-                if state.id == widget_id:
-                    wire_bytes = state.SerializeToString()
-                    if self._consumed_wire_states is None:
-                        self._consumed_wire_states = {widget_id: wire_bytes}
-                    else:
-                        self._consumed_wire_states[widget_id] = wire_bytes
-                    break
-        user_key = self._key_id_mapper.id_key_mapping.get(widget_id)
+            self._pending_reset_widget_ids[widget_id] = reset_token
+
+        wire_bytes = (
+            expected_wire_bytes
+            if expected_wire_bytes is not None
+            else self.get_incoming_widget_wire_bytes(widget_id)
+        )
+        if self._carried_wire_states is not None:
+            self._carried_wire_states.pop(widget_id, None)
+            if not self._carried_wire_states:
+                self._carried_wire_states = None
+        if wire_bytes is not None:
+            if self._consumed_wire_states is None:
+                self._consumed_wire_states = {widget_id: (wire_bytes, reset_token)}
+            else:
+                self._consumed_wire_states[widget_id] = (wire_bytes, reset_token)
+
         if user_key is not None:
             self._new_session_state.pop(user_key, None)
             self._old_state.pop(user_key, None)
             if self._changed_user_keys_this_run is not None:
                 self._changed_user_keys_this_run.discard(user_key)
 
-    def has_pending_widget_reset(self, widget_id: str) -> bool:
-        """Return whether ``widget_id`` was reset and no run has completed since,
-        so the widget must resend the reset to the browser.
+    def get_pending_widget_reset_token(self, widget_id: str) -> str | None:
+        """Return the reset token if the widget's next render must tell the
+        browser to discard a consumed value, or ``None`` otherwise.
         """
-        return (
-            self._pending_reset_widget_ids is not None
-            and widget_id in self._pending_reset_widget_ids
-        )
+        if self._pending_reset_widget_ids is None:
+            return None
+        return self._pending_reset_widget_ids.get(widget_id)
+
+    def has_pending_widget_reset(self, widget_id: str) -> bool:
+        """Return whether the widget's next render must tell the browser to
+        discard a consumed value.
+        """
+        return self.get_pending_widget_reset_token(widget_id) is not None
 
     def set_pre_run_value(self, user_key: str, value: Any) -> None:
         """Stage a pre-run ``session_state`` write (used by ``AppTest``) so
@@ -949,10 +1021,12 @@ class SessionState:
         if self._changed_user_keys_this_run is not None:
             self._changed_user_keys_this_run.discard(key)
         if widget_id is not None:
+            if self._carried_wire_states is not None:
+                self._carried_wire_states.pop(widget_id, None)
             if self._consumed_wire_states is not None:
                 self._consumed_wire_states.pop(widget_id, None)
             if self._pending_reset_widget_ids is not None:
-                self._pending_reset_widget_ids.discard(widget_id)
+                self._pending_reset_widget_ids.pop(widget_id, None)
 
         if key in self._new_session_state:
             del self._new_session_state[key]
@@ -999,18 +1073,19 @@ class SessionState:
         seen_ids: set[str] = set()
         for state in widget_states.widgets:
             seen_ids.add(state.id)
-            consumed_bytes = consumed.get(state.id)
-            if consumed_bytes is not None:
+            consumed_entry = consumed.get(state.id)
+            if consumed_entry is not None:
+                consumed_bytes, reset_token = consumed_entry
                 if state.SerializeToString() == consumed_bytes:
                     # Stale browser snapshot (e.g. a queued run_every timer)
                     # carrying a submission that reset_widget_value already
                     # consumed. Skip it so it cannot replay the batch, and
-                    # re-arm the pending reset in case an intervening refresh
-                    # dropped the browser's unflushed clear delta.
+                    # re-arm the pending reset with the original token in case
+                    # an intervening refresh dropped the browser's clear delta.
                     if self._pending_reset_widget_ids is None:
-                        self._pending_reset_widget_ids = {state.id}
+                        self._pending_reset_widget_ids = {state.id: reset_token}
                     else:
-                        self._pending_reset_widget_ids.add(state.id)
+                        self._pending_reset_widget_ids[state.id] = reset_token
                     continue
                 del consumed[state.id]
             self._new_widget_state.set_widget_from_proto(state)
@@ -1566,12 +1641,39 @@ class SessionState:
         """
         self._reset_triggers()
         if remove_stale_widgets:
-            self._changed_widget_ids_this_run.clear()
-            self._carry_changed_ids_to_next_run = False
-            self._changed_user_keys_this_run = None
+            ctx = get_script_run_ctx()
+            fragment_ids_this_run = (
+                ctx.fragment_ids_this_run if ctx is not None else None
+            )
+            if fragment_ids_this_run:
+                # Scope cleanup to the completed fragment(s) so an unrelated
+                # fragment finishing first does not discard unattempted edits
+                # belonging to another fragment.
+                remaining_changed: set[str] = set()
+                for wid in self._changed_widget_ids_this_run:
+                    if wid in widget_ids_this_run:
+                        continue
+                    meta = self._new_widget_state.widget_metadata.get(wid)
+                    if meta is not None and meta.fragment_id in fragment_ids_this_run:
+                        continue
+                    remaining_changed.add(wid)
+                self._changed_widget_ids_this_run = remaining_changed
+                if remaining_changed:
+                    self._snapshot_carried_wire_states(remaining_changed)
+                    self._carry_changed_ids_to_next_run = True
+                else:
+                    self._carry_changed_ids_to_next_run = False
+                    self._carried_wire_states = None
+                self._changed_user_keys_this_run = None
+            else:
+                self._changed_widget_ids_this_run.clear()
+                self._carry_changed_ids_to_next_run = False
+                self._changed_user_keys_this_run = None
+                self._carried_wire_states = None
             self._incoming_fresh_widget_states = None
             if self._pending_reset_widget_ids is not None:
-                self._pending_reset_widget_ids.difference_update(widget_ids_this_run)
+                for wid in widget_ids_this_run:
+                    self._pending_reset_widget_ids.pop(wid, None)
                 if not self._pending_reset_widget_ids:
                     self._pending_reset_widget_ids = None
             self._remove_stale_widgets(widget_ids_this_run)
@@ -1591,6 +1693,8 @@ class SessionState:
                 self._changed_user_keys_this_run.difference_update(registered_keys)
                 if not self._changed_user_keys_this_run:
                     self._changed_user_keys_this_run = None
+            if self._changed_widget_ids_this_run:
+                self._snapshot_carried_wire_states(self._changed_widget_ids_this_run)
             self._carry_changed_ids_to_next_run = bool(
                 self._changed_widget_ids_this_run or self._changed_user_keys_this_run
             )
@@ -1725,8 +1829,8 @@ class SessionState:
         self._persist_tracker.prune(wid_key_map.keys(), self._old_state)
         if self._pending_reset_widget_ids is not None:
             self._pending_reset_widget_ids = {
-                wid
-                for wid in self._pending_reset_widget_ids
+                wid: token
+                for wid, token in self._pending_reset_widget_ids.items()
                 if not _is_stale_widget(
                     self._new_widget_state.widget_metadata.get(wid),
                     active_widget_ids,
@@ -1735,8 +1839,8 @@ class SessionState:
             } or None
         if self._consumed_wire_states is not None:
             self._consumed_wire_states = {
-                wid: wire_bytes
-                for wid, wire_bytes in self._consumed_wire_states.items()
+                wid: entry
+                for wid, entry in self._consumed_wire_states.items()
                 if not _is_stale_widget(
                     self._new_widget_state.widget_metadata.get(wid),
                     active_widget_ids,

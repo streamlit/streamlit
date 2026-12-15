@@ -51,6 +51,12 @@ export interface UseSubmittedRunScopeParams {
   id: string
   /** Optional owning fragment id (empty string or undefined for full-script). */
   fragmentId?: string
+  /**
+   * When true, keep the lock active across `FINISHED_EARLY_FOR_RERUN`
+   * finishes (where a queued rerun dropped unflushed deltas) until the
+   * replacement run completes with a terminal finish.
+   */
+  keepLockedOnEarlyRerun?: boolean
 }
 
 export interface UseSubmittedRunScopeReturn {
@@ -69,8 +75,10 @@ export function useSubmittedRunScope({
   widgetMgr,
   id,
   fragmentId,
+  keepLockedOnEarlyRerun = false,
 }: UseSubmittedRunScopeParams): UseSubmittedRunScopeReturn {
   const {
+    scriptRunFinishedEarly = false,
     scriptRunFinishedFragmentIds,
     scriptRunFinishedId,
     scriptRunFinishedSequence,
@@ -115,7 +123,8 @@ export function useSubmittedRunScope({
       submittedRunScope === undefined ||
       scriptRunFinishedSequence <=
         submittedRunScope.scriptRunFinishedSequence ||
-      scriptRunFinishedId === submittedRunScope.scriptRunIdAtSubmit
+      scriptRunFinishedId === submittedRunScope.scriptRunIdAtSubmit ||
+      (keepLockedOnEarlyRerun && scriptRunFinishedEarly)
     ) {
       return
     }
@@ -129,6 +138,8 @@ export function useSubmittedRunScope({
       setSubmittedRunScope(undefined)
     }
   }, [
+    keepLockedOnEarlyRerun,
+    scriptRunFinishedEarly,
     scriptRunFinishedFragmentIds,
     scriptRunFinishedId,
     scriptRunFinishedSequence,

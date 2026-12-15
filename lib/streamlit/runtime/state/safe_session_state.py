@@ -18,6 +18,9 @@ import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.state.session_state import _UNSET
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
@@ -115,20 +118,55 @@ class SafeSessionState:
         with self._lock:
             self._state.reset_state_value(user_key, value)
 
-    def reset_widget_value(self, widget_id: str, value: Any) -> None:
-        """Consume and clear a widget's pending value in current and previous state."""
-        # Do not yield here: a caller that already persisted edits must record
-        # the reset, consumed snapshot, and pending clear atomically so a
-        # queued rerun cannot interrupt before the reset takes effect.
-        with self._lock:
-            self._state.reset_widget_value(widget_id, value)
-
-    def has_pending_widget_reset(self, widget_id: str) -> bool:
-        """Return whether ``widget_id`` was reset and no run has completed since,
-        so the widget must resend the reset to the browser.
+    def get_incoming_widget_wire_bytes(self, widget_id: str) -> bytes | None:
+        """Return the raw serialized ``WidgetStateProto`` bytes for ``widget_id``
+        from the interaction that triggered this run, if any.
         """
         with self._lock:
-            return self._state.has_pending_widget_reset(widget_id)
+            return self._state.get_incoming_widget_wire_bytes(widget_id)
+
+    def reset_widget_value(
+        self,
+        widget_id: str,
+        value: Any,
+        *,
+        expected_value: Any = _UNSET,
+        expected_wire_bytes: bytes | None = None,
+        reset_token: str = "",
+    ) -> None:
+        """Reset a widget's value so this run and the next rerun both observe ``value``."""
+        try:
+            self._yield_callback()
+        except RerunException:
+            # A queued rerun (such as a run_every timer) arrived on this runner
+            # after the caller already completed its write. Record the reset
+            # before propagating so the queued rerun cannot replay this batch.
+            # StopException (fastReruns replacement runner) is NOT caught here
+            # so a stopped runner never mutates replacement state.
+            with self._lock:
+                self._state.reset_widget_value(
+                    widget_id,
+                    value,
+                    expected_value=expected_value,
+                    expected_wire_bytes=expected_wire_bytes,
+                    reset_token=reset_token,
+                )
+            raise
+        with self._lock:
+            self._state.reset_widget_value(
+                widget_id,
+                value,
+                expected_value=expected_value,
+                expected_wire_bytes=expected_wire_bytes,
+                reset_token=reset_token,
+            )
+
+    def get_pending_widget_reset_token(self, widget_id: str) -> str | None:
+        """Return the reset token if the widget's next render must tell the
+        browser to discard a consumed value, or ``None`` otherwise.
+        """
+        with self._lock:
+            return self._state.get_pending_widget_reset_token(widget_id)
 
     def set_pre_run_value(self, user_key: str, value: Any) -> None:
         """Set a session_state value outside an active script run (for AppTest)."""

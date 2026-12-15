@@ -48,6 +48,26 @@ const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
 // firing during a slow commit) from a genuinely repeated user edit.
 let nextEditSubmissionId = 0
 
+function getSubmissionId(
+  widgetStateJson: string | undefined
+): string | undefined {
+  if (
+    isNullOrEmptyString(widgetStateJson) ||
+    !widgetStateJson.includes('"_submission_id"')
+  ) {
+    return undefined
+  }
+  try {
+    const parsed = JSON.parse(widgetStateJson) as Record<string, unknown>
+    const subId = parsed._submission_id
+    return typeof subId === "string" || typeof subId === "number"
+      ? String(subId)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function stripSubmissionId(
   widgetStateJson: string | undefined
 ): string | undefined {
@@ -212,8 +232,6 @@ interface UseWidgetStateParams {
   fragmentId?: string
   originalNumRows: number
   originalColumns: BaseColumn[]
-  /** Whether editing is currently disabled (explicitly or during an in-flight commit). */
-  disabled?: boolean
   /** True only while a transient commit_edits lock is active (independent of explicit disabled). */
   isDisabledDuringCommit?: boolean
   /** Invoked when a changed edit batch is submitted to WidgetStateManager. */
@@ -286,7 +304,6 @@ function useWidgetState({
   fragmentId,
   originalNumRows,
   originalColumns,
-  disabled = false,
   isDisabledDuringCommit = false,
   onEditBatchSubmitted,
 }: UseWidgetStateParams): UseWidgetStateReturn {
@@ -326,25 +343,41 @@ function useWidgetState({
     }
   }, [isDisabledDuringCommit, originalColumns])
 
+  // Check whether an incoming clearEditingState belongs to the currently
+  // stored submission (or is an un-tokenized clear). If a newer edit batch B
+  // is already stored in WidgetStateManager, ignore a late repeat clear for
+  // an earlier batch A.
+  const currentStoredSubmissionId = widgetMgr
+    ? getSubmissionId(
+        widgetMgr.getStringValue({ id: element.id, formId: element.formId })
+      )
+    : undefined
+  const clearedSubmissionId = element.clearedSubmissionId ?? ""
+  const clearMatchesCurrentBatch =
+    isNullOrEmptyString(clearedSubmissionId) ||
+    currentStoredSubmissionId === undefined ||
+    currentStoredSubmissionId === clearedSubmissionId
+
   // Apply one-shot backend edit clearing synchronously during render so stale
   // pending edits do not flash or get reconciled onto committed data. Preserve
   // local incomplete draft rows (which EditingState.toJson omits from the
   // submitted batch) so committing another edit does not discard them.
   if (element.clearEditingState && lastClearedElement !== element) {
     setLastClearedElement(element)
-    if (prevOriginalNumRows !== originalNumRows) {
-      setPrevOriginalNumRows(originalNumRows)
+    if (clearMatchesCurrentBatch) {
+      if (prevOriginalNumRows !== originalNumRows) {
+        setPrevOriginalNumRows(originalNumRows)
+      }
+      const columnsForDraftCheck = isDisabledDuringCommit
+        ? unlockedColumnsRef.current
+        : originalColumns
+      const incompleteDraftRows =
+        editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
+      const nextEditingState = new EditingState(originalNumRows)
+      incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
+      editingStateRef.current = nextEditingState
+      setNumRows(nextEditingState.getNumRows())
     }
-    const columnsForDraftCheck = isDisabledDuringCommit
-      ? unlockedColumnsRef.current
-      : originalColumns
-    const incompleteDraftRows = editingStateRef.current.getIncompleteAddedRows(
-      columnsForDraftCheck
-    )
-    const nextEditingState = new EditingState(originalNumRows)
-    incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
-    editingStateRef.current = nextEditingState
-    setNumRows(nextEditingState.getNumRows())
   } else {
     if (!element.clearEditingState && lastClearedElement !== null) {
       setLastClearedElement(null)
@@ -420,11 +453,12 @@ function useWidgetState({
   )
 
   /**
-   * Inner sync of editing state to the widget manager.
-   * `syncEditState` debounces this, except when `on_change="ignore"`.
+   * Writes the current editing state to `WidgetStateManager` if it changed.
+   * `syncEditState` debounces this by default, or flushes in a microtask for
+   * `on_change="ignore"` and `disableOnEdit` (`commit_edits`).
    */
   const innerSyncEditState = useCallback(() => {
-    if (!widgetMgr || disabled) {
+    if (!widgetMgr || isDisabledDuringCommit) {
       return
     }
 
@@ -468,7 +502,7 @@ function useWidgetState({
     element.disableOnEdit,
     widgetMgr,
     fragmentId,
-    disabled,
+    isDisabledDuringCommit,
     onEditBatchSubmitted,
   ])
 
@@ -490,6 +524,19 @@ function useWidgetState({
     }
 
     processedClearEffectRef.current = element
+
+    const ackSubmissionId = element.clearedSubmissionId ?? ""
+    if (widgetMgr && !isNullOrEmptyString(ackSubmissionId)) {
+      const storedSubId = getSubmissionId(
+        widgetMgr.getStringValue({ id: element.id, formId: element.formId })
+      )
+      if (storedSubId !== undefined && storedSubId !== ackSubmissionId) {
+        // Ignore a late repeat clear for an older batch when a newer edit
+        // batch is already stored in WidgetStateManager.
+        return
+      }
+    }
+
     cancelSyncEditState()
 
     if (widgetMgr) {
@@ -505,7 +552,7 @@ function useWidgetState({
   // Assigned during render (not in an effect) so a microtask queued by
   // render-time edit reconciliation uses this render's columns and id.
   innerSyncEditStateRef.current = innerSyncEditState
-  const ignoreSyncScheduledRef = useRef(false)
+  const microtaskSyncScheduledRef = useRef(false)
 
   /**
    * Writes the editing state to the widget manager.
@@ -517,17 +564,17 @@ function useWidgetState({
    *   overlay during the debounce window.
    */
   const syncEditState = useCallback(() => {
-    if (disabled) {
+    if (isDisabledDuringCommit) {
       return
     }
     if (element.ignoreRerun || element.disableOnEdit) {
       cancelSyncEditState()
-      if (ignoreSyncScheduledRef.current) {
+      if (microtaskSyncScheduledRef.current) {
         return
       }
-      ignoreSyncScheduledRef.current = true
+      microtaskSyncScheduledRef.current = true
       queueMicrotask(() => {
-        ignoreSyncScheduledRef.current = false
+        microtaskSyncScheduledRef.current = false
         // Not cancelled on unmount. This microtask runs before passive-effect
         // cleanup, and a same-turn remount hydrates the edit from this write.
         innerSyncEditStateRef.current()
@@ -536,7 +583,7 @@ function useWidgetState({
     }
     debouncedSyncEditState()
   }, [
-    disabled,
+    isDisabledDuringCommit,
     element.ignoreRerun,
     element.disableOnEdit,
     cancelSyncEditState,

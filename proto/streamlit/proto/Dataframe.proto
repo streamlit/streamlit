@@ -81,6 +81,11 @@ message Dataframe {
   // matching full-script or fragment rerun finishes.
   bool disable_on_edit = 18;
 
+  // Optional submission token echoed alongside clear_editing_state so the
+  // browser ignores a late repeat clear if a newer edit batch was already
+  // submitted.
+  optional string cleared_submission_id = 19;
+
   // Available editing modes:
   enum EditingMode {
     READ_ONLY = 0; // Read-only table.

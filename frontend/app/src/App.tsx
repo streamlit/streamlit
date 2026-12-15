@@ -236,6 +236,8 @@ interface State {
   // Fragments that ran in the run that just finished; empty for full-script
   // runs, and may contain more than one. Consumed by ChatInput and DataFrame.
   scriptRunFinishedFragmentIds: Array<string>
+  // True when the most recent scriptFinished ended with FINISHED_EARLY_FOR_RERUN.
+  scriptRunFinishedEarly: boolean
   // host communication info
   isOwner: boolean
   hostMenuItems: IMenuItem[]
@@ -501,6 +503,7 @@ export class App extends PureComponent<Props, State> {
       scriptRunFinishedSequence: 0,
       scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
       scriptRunFinishedFragmentIds: [],
+      scriptRunFinishedEarly: false,
       // Information sent from the host
       isOwner: false,
       hostMenuItems: [],
@@ -2112,6 +2115,8 @@ export class App extends PureComponent<Props, State> {
         // fragment's own rerun finishes.
         scriptRunFinishedFragmentIds:
           finishedRun.cleanupFragmentIds ?? finishedRun.fragmentIds,
+        scriptRunFinishedEarly:
+          status === ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
       }))
     }
 
@@ -3063,6 +3068,7 @@ export class App extends PureComponent<Props, State> {
         scriptRunFinishedSequence={this.state.scriptRunFinishedSequence}
         scriptRunFinishedId={this.state.scriptRunFinishedId}
         scriptRunFinishedFragmentIds={this.state.scriptRunFinishedFragmentIds}
+        scriptRunFinishedEarly={this.state.scriptRunFinishedEarly}
         locale={window.navigator.language}
         formsData={this.state.formsData}
         scriptRunState={scriptRunState}

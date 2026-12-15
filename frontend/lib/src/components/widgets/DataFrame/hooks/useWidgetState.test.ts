@@ -2053,7 +2053,6 @@ describe("useWidgetState hook", () => {
             widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
             originalNumRows,
             originalColumns: cols,
-            disabled: isDisabledDuringCommit,
             isDisabledDuringCommit,
           }),
         {
@@ -2105,6 +2104,79 @@ describe("useWidgetState hook", () => {
       expect(result.current.numRows).toBe(4)
       expect(result.current.editingState.current.getCell(1, 3)).toEqual(
         optionalCol.getCell("draft note")
+      )
+    })
+
+    it("ignores a late repeat clearEditingState whose clearedSubmissionId belongs to an older batch", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      // WidgetStateManager currently holds newer batch B (_submission_id: 2).
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "stale-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows: 2,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("batch_B")
+        )
+      })
+
+      // A late repeat clear for older batch A (clearedSubmissionId: "1") arrives.
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+          clearedSubmissionId: "1",
+        }),
+      })
+
+      // Batch B must NOT be wiped locally or in WidgetStateManager.
+      expect(result.current.editingState.current.getCell(0, 0)).toEqual(
+        createTextCell("batch_B")
+      )
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+
+      // When batch B's own clear (clearedSubmissionId: "2") arrives, it clears.
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+          clearedSubmissionId: "2",
+        }),
+      })
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "stale-clear-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
       )
     })
   })

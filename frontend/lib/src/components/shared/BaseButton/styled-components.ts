@@ -652,6 +652,9 @@ export const StyledElementToolbarButton = styled(
         color: theme.colors.gray60,
         cursor: "not-allowed",
       },
+    "&[aria-disabled='true']:focus-visible": {
+      boxShadow: theme.shadows.focusRingMuted,
+    },
   }
 })
 

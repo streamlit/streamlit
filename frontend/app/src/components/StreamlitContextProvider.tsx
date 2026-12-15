@@ -102,6 +102,7 @@ type ScriptRunContextValues = {
   scriptRunFinishedSequence: number
   scriptRunFinishedId: string
   scriptRunFinishedFragmentIds: Array<string>
+  scriptRunFinishedEarly?: boolean
 }
 
 type FormsContextValues = {
@@ -175,6 +176,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
   scriptRunFinishedSequence,
   scriptRunFinishedId,
   scriptRunFinishedFragmentIds,
+  scriptRunFinishedEarly = false,
   // FormsContext
   formsData,
   // BackendOperationContext
@@ -278,6 +280,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunFinishedSequence,
       scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
+      scriptRunFinishedEarly,
     }),
     [
       stopScript,
@@ -287,6 +290,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunFinishedSequence,
       scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
+      scriptRunFinishedEarly,
     ]
   )
 

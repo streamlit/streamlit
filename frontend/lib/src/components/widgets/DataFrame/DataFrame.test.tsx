@@ -1936,7 +1936,7 @@ describe("DataFrame widget", () => {
       expect(dataEditorMockFn.mock.lastCall?.[0].onCellEdited).toBeDefined()
       expect(dataEditorMockFn.mock.lastCall?.[0].onRowAppended).toBeDefined()
 
-      // Commit a cell edit and wait for the debounce submission.
+      // Commit a cell edit and wait for the microtask submission.
       const propsBefore = dataEditorMockFn.mock.lastCall?.[0]
       act(() => {
         propsBefore.onCellEdited([1, 0], {

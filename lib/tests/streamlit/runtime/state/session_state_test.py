@@ -6600,3 +6600,136 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     assert res_after_fresh_interrupt.value == "pending_edit_2"
     assert res_after_fresh_interrupt.incoming_value_changed is True
     state.on_script_finished(frozenset({metadata.id}))
+
+
+def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
+    """Compare-and-clear protects newer batches; StopException does not mutate state."""
+    from streamlit.runtime.scriptrunner_utils.exceptions import (
+        RerunException,
+        StopException,
+    )
+    from streamlit.runtime.scriptrunner_utils.script_requests import RerunData
+    from streamlit.runtime.state.safe_session_state import SafeSessionState
+
+    state = SessionState()
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-race_key",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+    )
+    state.register_widget(metadata, "race_key")
+    state.on_script_finished(frozenset({metadata.id}))
+
+    ws1 = WidgetStatesProto()
+    w1 = ws1.widgets.add()
+    w1.id = metadata.id
+    w1.string_value = "edit_1"
+    state.on_script_will_rerun(ws1)
+    wire1 = state.get_incoming_widget_wire_bytes(metadata.id)
+    assert wire1 is not None
+
+    # Stopped runner (StopException under fastReruns) must NOT reset state.
+    def raise_stop() -> None:
+        raise StopException()
+
+    stopped_safe = SafeSessionState(state, raise_stop)
+    with pytest.raises(StopException):
+        stopped_safe.reset_widget_value(
+            metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
+        )
+    assert state["race_key"] == "edit_1"
+
+    # Replacement batch arrives ("edit_2"): a late reset expecting "edit_1"
+    # must NOT overwrite "edit_2".
+    ws2 = WidgetStatesProto()
+    w2 = ws2.widgets.add()
+    w2.id = metadata.id
+    w2.string_value = "edit_2"
+    state.on_script_will_rerun(ws2)
+    state.reset_widget_value(
+        metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
+    )
+    assert state["race_key"] == "edit_2"
+
+    # Queued rerun on the same runner (RerunException) records the reset for
+    # the matching batch before propagating.
+    wire2 = state.get_incoming_widget_wire_bytes(metadata.id)
+
+    def raise_rerun() -> None:
+        raise RerunException(RerunData())
+
+    rerun_safe = SafeSessionState(state, raise_rerun)
+    with pytest.raises(RerunException):
+        rerun_safe.reset_widget_value(
+            metadata.id,
+            "default",
+            expected_value="edit_2",
+            expected_wire_bytes=wire2,
+            reset_token="2",
+        )
+    assert state["race_key"] == "default"
+    assert state.get_pending_widget_reset_token(metadata.id) == "2"
+
+
+def test_carried_wire_bytes_and_unrelated_fragment_preserve_edit() -> None:
+    """Carried-over wire bytes survive partial replacement runs and unrelated fragment finishes."""
+    state = SessionState()
+    meta_a: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-frag_a_ed",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+        fragment_id="frag_a",
+    )
+    meta_b: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-frag_b_btn",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+        fragment_id="frag_b",
+    )
+    state.register_widget(meta_a, "frag_a_ed")
+    state.register_widget(meta_b, "frag_b_btn")
+    state.on_script_finished(frozenset({meta_a.id, meta_b.id}))
+
+    # Snapshot arrives containing an edit for frag_a, while frag_b runs first.
+    ws_edit = WidgetStatesProto()
+    wa = ws_edit.widgets.add()
+    wa.id = meta_a.id
+    wa.string_value = "edit_a"
+    state.on_script_will_rerun(ws_edit)
+    frag_b_ctx = MagicMock()
+    frag_b_ctx.fragment_ids_this_run = ["frag_b"]
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=frag_b_ctx,
+    ):
+        state.on_script_finished(frozenset({meta_b.id}), remove_stale_widgets=True)
+
+    # Next run runs frag_a with fresh_widget_states omitting meta_a (partial
+    # payload): meta_a is still eligible AND retains its carried wire bytes!
+    ws_other = WidgetStatesProto()
+    wb = ws_other.widgets.add()
+    wb.id = meta_b.id
+    wb.string_value = "other"
+    state.on_script_will_rerun(ws_other)
+    res_a = state.register_widget(meta_a, "frag_a_ed")
+    assert res_a.incoming_value_changed is True
+    carried_bytes = state.get_incoming_widget_wire_bytes(meta_a.id)
+    assert carried_bytes is not None
+    state.reset_widget_value(
+        meta_a.id,
+        "default",
+        expected_value="edit_a",
+        expected_wire_bytes=carried_bytes,
+        reset_token="1",
+    )
+    state.on_script_finished(frozenset({meta_a.id}))
+
+    # Replaying ws_edit later is suppressed because carried_bytes was recorded.
+    state.on_script_will_rerun(ws_edit)
+    res_replay = state.register_widget(meta_a, "frag_a_ed")
+    assert res_replay.incoming_value_changed is False
+    assert res_replay.value == "default"
+    assert state.get_pending_widget_reset_token(meta_a.id) == "1"

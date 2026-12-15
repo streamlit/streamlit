@@ -239,4 +239,51 @@ describe("useSubmittedRunScope", () => {
     rerender()
     expect(result.current.isRunPending).toBe(false)
   })
+
+  it("keeps lock across FINISHED_EARLY_FOR_RERUN when keepLockedOnEarlyRerun is true", () => {
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg: vi.fn(),
+      formsDataChanged: vi.fn(),
+    })
+    const { wrapper, updateContext } = createContextWrapper()
+
+    const { result, rerender } = renderHook(
+      () =>
+        useSubmittedRunScope({
+          widgetMgr,
+          id: "w-early",
+          fragmentId: "frag-a",
+          keepLockedOnEarlyRerun: true,
+        }),
+      { wrapper }
+    )
+
+    act(() => {
+      result.current.markRunSubmitted()
+    })
+    expect(result.current.isRunPending).toBe(true)
+
+    // Matching fragment finishes with FINISHED_EARLY_FOR_RERUN (e.g. a queued
+    // run_every tick dropped its unflushed clear delta) -> stay locked.
+    updateContext({
+      scriptRunId: "run-2",
+      scriptRunFinishedId: "run-2",
+      scriptRunFinishedSequence: 2,
+      scriptRunFinishedFragmentIds: ["frag-a"],
+      scriptRunFinishedEarly: true,
+    })
+    rerender()
+    expect(result.current.isRunPending).toBe(true)
+
+    // Replacement run completes with a terminal finish -> unlocks.
+    updateContext({
+      scriptRunId: "run-3",
+      scriptRunFinishedId: "run-3",
+      scriptRunFinishedSequence: 3,
+      scriptRunFinishedFragmentIds: ["frag-a"],
+      scriptRunFinishedEarly: false,
+    })
+    rerender()
+    expect(result.current.isRunPending).toBe(false)
+  })
 })
