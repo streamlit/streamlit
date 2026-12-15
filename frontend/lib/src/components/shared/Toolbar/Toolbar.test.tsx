@@ -540,9 +540,16 @@ describe("Toolbar beside an element", () => {
 
   it.each([
     {
-      name: "a card body",
+      name: "no overlay",
       wrapper: Fragment,
       isHidden: true,
+    },
+    {
+      name: "a popover",
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <div data-st-overlay-root="true">{children}</div>
+      ),
+      isHidden: false,
     },
     {
       name: "a dialog",

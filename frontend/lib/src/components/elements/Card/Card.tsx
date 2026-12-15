@@ -141,9 +141,9 @@ const Card = ({
     [background, theme]
   )
 
-  // Body toolbars sit beside their element so they can't cover the header. In
-  // a fixed-height card, the scroll body (set by its ref) bounds where the bar
-  // can sit and when it hides. Other cards keep an outer card's boundary.
+  // Body toolbars sit beside their element so they can't cover the header. A
+  // fixed-height card limits them to its scroll body, so a bar hides once its
+  // element scrolls out. Other cards pass an outer card's limit through.
   const parentBoundary = useContext(ToolbarBesideBoundaryContext)
   const [scrollBoundary, setScrollBoundary] = useState<HTMLElement | null>(
     null

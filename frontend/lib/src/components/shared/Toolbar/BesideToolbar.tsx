@@ -98,9 +98,9 @@ export const BesideToolbarTooltipContext =
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
 
 /**
- * Scroll container whose edges limit where a beside bar may sit, and past which
- * it hides. `null` uses the viewport. Fixed-height cards provide their scroll
- * body.
+ * Scroll container that limits where a beside bar may sit vertically and when
+ * it hides. `null` keeps the default clipping ancestors and the viewport.
+ * Fixed-height cards provide their scroll body.
  */
 export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
 ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
@@ -261,15 +261,16 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // Fullscreen frames and portaled overlays (popovers, dialogs) render outside
-  // the boundary's DOM subtree, so their bars ignore the custom boundary.
+  // Fullscreen frames and portaled overlays (popovers, dialogs) ignore the
+  // custom boundary so their bars stay reachable above the frame or overlay.
   const activeBoundary = isAboveAppChrome ? null : clippingBoundary
-  // Main-page bars stay below the fixed app header, so their visible area (for
-  // `shift` and `hide`) starts under it. Sidebar, dialog, popover, and
-  // fullscreen bars stack above it. The inset assumes a visible header: in a
-  // bare embed the header band is transparent, which costs at most a slightly
-  // lower bar. Inside a custom boundary, such as a card scroll body, Floating UI
-  // measures the padding from that boundary's edges, so only the gap applies.
+  // Top inset for `shift` and `hide`:
+  // - Main page: clear the fixed app header (in a bare embed the header band
+  //   is transparent, which costs at most a slightly lower bar).
+  // - Sidebar, dialogs, popovers, fullscreen: stack above the header, so only
+  //   the gap applies.
+  // - Custom boundary (card scroll body): Floating UI measures the padding from
+  //   the boundary's edges, so only the gap applies.
   const shouldClearAppHeader =
     !activeBoundary && !isAboveAppChrome && !isInSidebar
   const visibleAreaPadding = useMemo(
@@ -313,11 +314,13 @@ export function BesideToolbar({
         offset(gapPx),
         // Prefer the opposite side before shifting over the element (narrow /
         // right-edge layouts must not cover map/DF chrome).
+        // The bar sits outside a card's scroll body, so flip measures against the
+        // viewport only, not the custom boundary.
         flip({
           fallbackPlacements: isInExpandedFullscreen
             ? ["top-start", "bottom-end"]
             : ["left-start"],
-          ...overflowOptions,
+          padding: visibleAreaPadding,
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
         // the reference when space is tight. limitShift keeps the bar within

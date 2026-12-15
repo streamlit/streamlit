@@ -187,8 +187,8 @@ export const StyledCardHeaderExtras = styled.div({
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body. Body toolbars sit beside their element and stay
- * within this wrapper, so no space is reserved for them.
+ * wrapper scrolls the body. Body toolbars sit beside their element, limited to
+ * this wrapper's height, so this wrapper reserves no space for them.
  */
 export const StyledCardScrollBody = styled.div({
   display: "flex",

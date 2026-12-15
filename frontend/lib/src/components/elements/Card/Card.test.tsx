@@ -384,7 +384,7 @@ describe("Card", () => {
         )
       })
 
-      it("is empty for a card without an integer height", () => {
+      it("does not set a clipping boundary for a card without an integer height", () => {
         render(<Card {...getProps({}, { body: <BoundaryProbe /> })} />)
 
         expect(screen.getByTestId("probe")).toHaveTextContent("none")

@@ -16,7 +16,7 @@ import re
 
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
-from e2e_playwright.conftest import ImageCompareFunction
+from e2e_playwright.conftest import ImageCompareFunction, wait_until
 from e2e_playwright.shared.app_utils import (
     expect_help_tooltip,
     expect_markdown,
@@ -380,7 +380,14 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
         "el => { el.scrollTop = el.scrollHeight }"
     )
     expect(fixed_chart).not_to_be_in_viewport()
-    expect(fixed_toolbar).to_have_css("visibility", "hidden")
+    # The bar is hidden once its element is clipped, or already closed by hover-out.
+    wait_until(
+        app,
+        lambda: fixed_toolbar.evaluate(
+            "el => getComputedStyle(el).visibility === 'hidden'"
+            " || getComputedStyle(el).opacity === '0'"
+        ),
+    )
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
