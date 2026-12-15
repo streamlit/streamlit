@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 from streamlit import config
 from streamlit.components.v2.component_manager import BidiComponentManager
+from streamlit.config_option import ConfigOption
 from streamlit.runtime import Runtime
 from streamlit.web.server.server import Server
 from streamlit.web.server.starlette.starlette_server import (
@@ -47,6 +48,9 @@ from streamlit.web.server.starlette.starlette_server import (
     _is_port_manually_set,
     _maybe_warn_uvicorn_websockets_mismatch,
     _server_address_is_unix_socket,
+)
+from streamlit.web.server.starlette.starlette_server_config import (
+    MAX_PORT_SEARCH_RETRIES,
 )
 from tests.testutil import patch_config_options
 
@@ -1510,6 +1514,92 @@ class TestUvicornRunner:
             runner = UvicornRunner("myapp:app")
             with pytest.raises(RuntimeError, match="Unix sockets are not supported"):
                 runner.run()
+
+
+@pytest.fixture
+def runner_env() -> Iterator[mock.MagicMock]:
+    """Isolate UvicornRunner from URL printing, uvicorn kwargs, and config writes.
+
+    Yields the mock that replaces ``config.set_option`` so tests can assert on
+    port updates without leaking them into other tests.
+    """
+    with (
+        patch("streamlit.web.bootstrap._print_url"),
+        patch(
+            "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
+            return_value={},
+        ),
+        patch.object(config, "set_option") as mock_set_option,
+    ):
+        yield mock_set_option
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 0})
+def test_uvicorn_runner_uses_os_assigned_port_for_port_zero(
+    runner_env: mock.MagicMock,
+) -> None:
+    """With server.port=0, the runner stores the port the OS assigned."""
+    mock_socket = mock.MagicMock(spec=socket.socket)
+    mock_socket.getsockname.return_value = ("127.0.0.1", 54321)
+
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            return_value=mock_socket,
+        ),
+        patch("uvicorn.Server") as uvicorn_server_cls,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    uvicorn_config = uvicorn_server_cls.call_args[0][0]
+    assert uvicorn_config.port == 54321
+    runner_env.assert_called_once_with(
+        "server.port", 54321, ConfigOption.STREAMLIT_DEFINITION
+    )
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 8501})
+def test_uvicorn_runner_exits_when_no_free_port_found(
+    runner_env: mock.MagicMock,
+) -> None:
+    """The runner logs an error and exits once every retry port is busy."""
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._is_port_manually_set",
+            return_value=False,
+        ),
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            side_effect=OSError(errno.EADDRINUSE, "Address already in use"),
+        ) as bind_socket,
+        patch("uvicorn.Config"),
+        patch("streamlit.web.server.starlette.starlette_server._LOGGER") as mock_logger,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    assert exc_info.value.code == 1
+    assert bind_socket.call_count == MAX_PORT_SEARCH_RETRIES + 1
+    mock_logger.error.assert_called_once()
+    assert "unable to find a free port" in mock_logger.error.call_args[0][0]
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 8501})
+def test_uvicorn_runner_propagates_non_retryable_bind_errors(
+    runner_env: mock.MagicMock,
+) -> None:
+    """Bind errors other than a busy or reserved port are raised without retrying."""
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            side_effect=OSError(errno.EADDRNOTAVAIL, "Cannot assign address"),
+        ) as bind_socket,
+        pytest.raises(OSError, match="Cannot assign address") as exc_info,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    assert exc_info.value.errno == errno.EADDRNOTAVAIL
+    bind_socket.assert_called_once()
 
 
 class TestServerProperties:

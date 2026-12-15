@@ -88,6 +88,37 @@ class DateInputTest(DeltaGeneratorTestCase):
         # but by the check via the HasField method:
         assert c.default == []
 
+    def test_today_bound_keeps_widget_id_stable_across_days(self) -> None:
+        """Test that a ``"today"`` bound resolves per run but stays symbolic in the ID."""
+
+        def render_on(day: date) -> DateInputProto:
+            class FixedDateTime(datetime):
+                @classmethod
+                def now(cls, tz: Any = None) -> datetime:
+                    return datetime(day.year, day.month, day.day, 12, 0)
+
+            with patch(
+                "streamlit.elements.widgets.time_widgets.datetime", FixedDateTime
+            ):
+                st.date_input(
+                    "the label",
+                    value=date(2024, 6, 1),
+                    min_value="today",
+                    max_value=date(2024, 12, 31),
+                )
+            return self.get_delta_from_queue().new_element.date_input
+
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            first = render_on(date(2024, 3, 9))
+            second = render_on(date(2024, 3, 10))
+
+        assert first.min == "2024-03-09"
+        assert second.min == "2024-03-10"
+        assert first.id == second.id
+
     @parameterized.expand([(True,), (False,)])
     def test_required_sets_proto_field(self, required: bool) -> None:
         """Test that required is marshalled to the proto field."""

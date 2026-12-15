@@ -4573,3 +4573,235 @@ class TestVendoredMetaSkillDiscovery:
         assert os.path.realpath(result.stdout.strip()) == os.path.realpath(
             content_skill
         )
+
+
+@pytest.mark.parametrize(
+    "install",
+    [skills._install_skill_symlink, skills._install_skill_copy],
+    ids=["symlink", "copy"],
+)
+def test_install_skips_symlink_not_named_after_a_bundled_skill(
+    tmp_path: Path, mock_source_skills_dir: Path, install: Callable[..., object]
+) -> None:
+    """A symlink whose name is not a bundled skill is someone else's: it is
+    skipped and left pointing where it did.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "skills"
+    target_dir.mkdir()
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    target = target_dir / "developing-with-streamlit"
+    target.symlink_to(unrelated, target_is_directory=True)
+    result = skills._InstallResult()
+
+    install(
+        "developing-with-streamlit",
+        mock_source_skills_dir,
+        target_dir,
+        result,
+        {"another-bundled-skill"},
+    )
+
+    assert target.resolve() == unrelated.resolve()
+    assert len(result.skipped) == 1
+    assert result.skipped[0].endswith("(existing symlink)")
+    assert not result.installed
+
+
+def test_symlink_install_replaces_owned_symlink_that_cannot_be_resolved(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A Streamlit-owned symlink whose resolution fails is replaced by a link
+    to the bundled source rather than aborting the install.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "project" / ".agents" / "skills"
+    target_dir.mkdir(parents=True)
+    target = target_dir / "developing-with-streamlit"
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    target.symlink_to(unrelated, target_is_directory=True)
+    real_resolve = Path.resolve
+
+    def resolve(path: Path, *args: Any, **kwargs: Any) -> Path:
+        if path == target:
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return real_resolve(path, *args, **kwargs)
+
+    result = skills._InstallResult()
+    with patch.object(Path, "resolve", autospec=True, side_effect=resolve):
+        success = skills._install_skill_symlink(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert success
+    assert len(result.installed) == 1
+    assert not result.up_to_date
+    assert (
+        target.resolve()
+        == (mock_source_skills_dir / "developing-with-streamlit").resolve()
+    )
+
+
+def test_symlink_install_uses_absolute_source_when_no_relative_path_exists(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """When no relative path links the target to the source, such as across
+    Windows drives, the symlink points at the absolute resolved source.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "project" / ".agents" / "skills"
+    source = mock_source_skills_dir / "developing-with-streamlit"
+    result = skills._InstallResult()
+
+    with patch.object(
+        skills.os.path,
+        "relpath",
+        side_effect=ValueError("path is on mount 'C:', start on mount 'D:'"),
+    ):
+        success = skills._install_skill_symlink(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    target = target_dir / "developing-with-streamlit"
+    assert success
+    assert os.readlink(target) == os.path.realpath(source)
+
+
+def test_copy_install_clears_stale_temp_dir_before_replacing(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A temp dir left by an interrupted update is discarded, so none of its
+    files leak into the replaced skill.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    stale_temp = target_dir / ".developing-with-streamlit.tmp"
+    stale_temp.mkdir()
+    (stale_temp / "stale.txt").write_text("leftover", encoding="utf-8")
+    result = skills._InstallResult()
+
+    with patch("pathlib.Path.home", return_value=tmp_path):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert sorted(p.name for p in target.iterdir()) == ["SKILL.md"]
+    assert (target / "SKILL.md").read_text(encoding="utf-8") == "# Test Skill\n"
+    assert not stale_temp.exists()
+    assert len(result.installed) == 1
+
+
+def test_copy_install_failing_mid_copy_removes_partial_temp_and_keeps_old(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A copy that fails partway into the temp dir removes the partial temp
+    copy, keeps the working installation, and records the errno's reason.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    temp = target_dir / ".developing-with-streamlit.tmp"
+
+    def partial_copy(source: Path, destination: Path) -> None:
+        Path(destination).mkdir()
+        (Path(destination) / "SKILL.md").write_text("# Part", encoding="utf-8")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    result = skills._InstallResult()
+    with (
+        patch("pathlib.Path.home", return_value=tmp_path),
+        patch.object(skills.shutil, "copytree", side_effect=partial_copy),
+    ):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert (target / "SKILL.md").read_text(encoding="utf-8") == "# Old version\n"
+    assert not temp.exists()
+    assert result.write_reasons == {"write_no_space"}
+    assert not result.installed
+
+
+def test_copy_install_keeps_temp_copy_when_swap_fails_after_old_is_removed(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """When the old copy is already gone and the rename fails, the complete temp
+    copy is kept, so the user is not left without any skill.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    temp = target_dir / ".developing-with-streamlit.tmp"
+    result = skills._InstallResult()
+
+    with (
+        patch("pathlib.Path.home", return_value=tmp_path),
+        patch.object(
+            skills.Path,
+            "rename",
+            side_effect=OSError(errno.EACCES, "Permission denied"),
+        ),
+    ):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert not target.exists()
+    assert (temp / "SKILL.md").read_text(encoding="utf-8") == "# Test Skill\n"
+    assert any("copy failed" in entry for entry in result.errored)
+
+
+def test_global_install_fails_when_no_target_was_written(
+    tmp_path: Path, mock_meta_skill_dir: Path
+) -> None:
+    """If every target fails, the install fails even when none of them is the
+    authoritative one, instead of reporting a silent success.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+
+    with (
+        patch("pathlib.Path.home", return_value=home),
+        patch.object(skills, "_get_meta_skill_dir", return_value=mock_meta_skill_dir),
+        patch.object(
+            skills,
+            "_authoritative_global_target_dir",
+            return_value=tmp_path / "not-a-target",
+        ),
+        patch.object(
+            skills.shutil,
+            "copytree",
+            side_effect=OSError(errno.EACCES, "Permission denied"),
+        ),
+        pytest.raises(skills.InstallError) as exc,
+    ):
+        skills._install_global_skills(yes=True)
+
+    assert exc.value.reason == "write_denied"
+    assert ".agents/skills" in exc.value.format_message().replace("\\", "/")

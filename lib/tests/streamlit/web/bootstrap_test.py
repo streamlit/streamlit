@@ -1199,3 +1199,91 @@ def test_global_skills_update_errors_never_escape() -> None:
     mock_logger.debug.assert_called_once_with(
         "Could not start the global skills update", exc_info=True
     )
+
+
+@pytest.mark.parametrize(
+    ("is_windows", "uvloop_installed"),
+    [(True, True), (False, False)],
+    ids=["windows", "uvloop_missing"],
+)
+def test_try_install_uvloop_skips_install(
+    is_windows: bool, uvloop_installed: bool
+) -> None:
+    """uvloop is not installed on Windows or when the package is missing."""
+    fake_install = Mock(name="install")
+    fake_uvloop = types.ModuleType("uvloop")
+    fake_uvloop.install = fake_install
+
+    with (
+        patch.object(bootstrap.env_util, "IS_WINDOWS", is_windows),
+        patch.dict(
+            "sys.modules", {"uvloop": fake_uvloop if uvloop_installed else None}
+        ),
+        patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+    ):
+        bootstrap._try_install_uvloop()
+
+    fake_install.assert_not_called()
+    mock_warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("install_side_effect", "expect_warning"),
+    [(None, False), (RuntimeError("boom"), True)],
+    ids=["success", "install_fails"],
+)
+def test_try_install_uvloop_calls_install(
+    install_side_effect: Exception | None, expect_warning: bool
+) -> None:
+    """uvloop.install() is called, and a failure falls back with a warning."""
+    fake_uvloop = types.ModuleType("uvloop")
+    fake_uvloop.install = Mock(name="install", side_effect=install_side_effect)
+
+    with (
+        patch.object(bootstrap.env_util, "IS_WINDOWS", False),
+        patch.dict("sys.modules", {"uvloop": fake_uvloop}),
+        patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+    ):
+        bootstrap._try_install_uvloop()
+
+    fake_uvloop.install.assert_called_once_with()
+    assert mock_warning.called is expect_warning
+
+
+@patch("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
+@patch("streamlit.web.bootstrap._print_url", Mock())
+@patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+@patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
+@patch("streamlit.web.bootstrap.report_watchdog_availability", Mock())
+@patch("streamlit.web.bootstrap.cli_util.open_browser")
+@patch("streamlit.web.bootstrap.asyncio.get_running_loop")
+def test_on_server_start_opens_browser_at_browser_server_address(
+    mock_get_running_loop: Mock, mock_open_browser: Mock
+) -> None:
+    """A manually set browser.serverAddress takes precedence over server.address."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(
+        {"browser.serverAddress": True, "server.address": True}
+    )
+    mock_get_option = testutil.build_mock_config_get_option(
+        {
+            "server.headless": False,
+            "browser.serverAddress": "my-app.example.com",
+            "server.address": "10.0.0.5",
+            "browser.serverPort": 8501,
+            "server.baseUrlPath": "",
+            "server.sslCertFile": None,
+            "global.developmentMode": False,
+        }
+    )
+
+    with (
+        patch.object(config, "get_option", new=mock_get_option),
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+    ):
+        bootstrap._on_server_start(Mock(is_running_hello=False))
+        maybe_open_browser = mock_get_running_loop.return_value.call_soon.call_args[0][
+            0
+        ]
+        maybe_open_browser()
+
+    mock_open_browser.assert_called_once_with("http://my-app.example.com:8501")

@@ -510,3 +510,120 @@ def test_get_color_encoding_invalid_color_raises() -> None:
             alias_to_original={},
         )
     assert exc.value.error_id == "chart-invalid-color"
+
+
+@pytest.mark.parametrize(
+    ("chart_type", "offset_channel"),
+    [
+        (chart_utils.ChartType.VERTICAL_BAR, "xOffset"),
+        (chart_utils.ChartType.HORIZONTAL_BAR, "yOffset"),
+    ],
+    ids=["vertical_bar", "horizontal_bar"],
+)
+@pytest.mark.parametrize("stack", [False, True], ids=["unstacked", "stacked"])
+def test_generate_chart_offsets_bars_by_color_only_when_unstacked(
+    chart_type: chart_utils.ChartType, offset_channel: str, stack: bool
+) -> None:
+    """Unstacked bar charts with a color column offset bars by color so they are
+    grouped side by side; stacked bar charts don't."""
+    df = pd.DataFrame(
+        {"x": ["a", "a", "b"], "y": [1, 2, 3], "group": ["g1", "g2", "g1"]}
+    )
+
+    chart = chart_utils.generate_chart(
+        chart_type,
+        df,
+        x_from_user="x",
+        y_from_user="y",
+        color_from_user="group",
+        stack=stack,
+    )
+
+    encoding = chart.to_dict()["encoding"]
+    if stack:
+        assert offset_channel not in encoding
+    else:
+        assert encoding[offset_channel] == {"field": "group"}
+
+
+@pytest.mark.parametrize(
+    "pandas_less_than_3",
+    [True, False],
+    ids=["pandas_lt_3_in_place", "pandas_ge_3_copy_on_write"],
+)
+@pytest.mark.parametrize(
+    ("index_name", "expected_x_column"),
+    [
+        (None, chart_utils._SEPARATED_INDEX_COLUMN_NAME),
+        ("when", "when"),
+    ],
+    ids=["unnamed_index", "named_index"],
+)
+@pytest.mark.filterwarnings(
+    "ignore:The inplace keyword in DataFrame.reset_index is deprecated"
+)
+def test_maybe_reset_index_moves_index_into_x_column(
+    monkeypatch: pytest.MonkeyPatch,
+    pandas_less_than_3: bool,
+    index_name: str | None,
+    expected_x_column: str,
+) -> None:
+    """Without an x column, the index becomes the x column on every supported
+    pandas version, named after the index when it has a name."""
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_pandas_version_less_than",
+        lambda _version: pandas_less_than_3,
+    )
+    df = pd.DataFrame({"y": [3, 4]}, index=pd.Index([10, 20], name=index_name))
+
+    out_df, x_column = chart_utils._maybe_reset_index(df, None, ["y"])
+
+    assert x_column == expected_x_column
+    assert list(out_df.columns) == [expected_x_column, "y"]
+    assert out_df[expected_x_column].tolist() == [10, 20]
+
+
+def test_maybe_reset_index_keeps_index_when_x_column_given() -> None:
+    """An explicit x column leaves the dataframe untouched."""
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+
+    out_df, x_column = chart_utils._maybe_reset_index(df, "x", ["y"])
+
+    assert out_df is df
+    assert x_column == "x"
+    assert list(out_df.columns) == ["x", "y"]
+
+
+def test_generate_chart_shows_original_names_for_aliased_columns() -> None:
+    """Regression test for #7714: columns renamed to safe aliases keep their original
+    names in the color legend and in every tooltip."""
+    df = pd.DataFrame(
+        {
+            "x.val": [1, 2],
+            "y.val": [3, 4],
+            "grp.name": ["a", "b"],
+            "size.val": [5, 6],
+        }
+    )
+
+    chart = chart_utils.generate_chart(
+        chart_utils.ChartType.SCATTER,
+        df,
+        x_from_user="x.val",
+        y_from_user="y.val",
+        color_from_user="grp.name",
+        size_from_user="size.val",
+    )
+
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["color"]["title"] == "grp.name"
+    tooltips = encoding["tooltip"]
+    assert [tooltip["title"] for tooltip in tooltips] == [
+        "x.val",
+        "y.val",
+        "grp.name",
+        "size.val",
+    ]
+    # Vega-Lite would misread the dotted names as nested field accessors.
+    assert not {tooltip["field"] for tooltip in tooltips} & set(df.columns)
