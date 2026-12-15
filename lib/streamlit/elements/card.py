@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from streamlit import logger
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
@@ -47,12 +47,19 @@ if TYPE_CHECKING:
 _LOGGER: Final = logger.get_logger(__name__)
 
 
-def _header_slot_proto(*, justify: Literal["left", "right"]) -> BlockProto:
-    """Build a horizontal header slot that packs its content to ``justify``.
+def _header_extras_proto() -> BlockProto:
+    """Build the horizontal header slot for controls beside the title.
 
     Every card child is a plain flex container, so the frontend lays out slot
     and body content like any other container. A child with no content isn't
     rendered.
+
+    The slot itself does not wrap: controls stay on one row and scroll when
+    they overflow. Justify is start, not end: end-justified overflow spills
+    off the start edge where it cannot be scrolled into view. The outer
+    header wrapper right-aligns the slot with margin-left: auto, and wraps
+    the whole slot under the title when the title and slot no longer fit
+    side by side.
     """
     block_proto = BlockProto()
     block_proto.allow_empty = False
@@ -60,8 +67,8 @@ def _header_slot_proto(*, justify: Literal["left", "right"]) -> BlockProto:
     flex.border = False
     flex.gap_config.CopyFrom(get_gap_config("xsmall"))
     flex.direction = BlockProto.FlexContainer.Direction.HORIZONTAL
-    flex.wrap = True
-    flex.justify = get_justify(justify)
+    flex.wrap = False
+    flex.justify = get_justify("left")
     flex.align = get_align("center")
     block_proto.width_config.CopyFrom(get_width_config("content"))
     block_proto.height_config.CopyFrom(get_height_config("content"))
@@ -108,7 +115,14 @@ class CardMixin:
         ``st.metric`` instead.
 
         To add elements to the card, use the ``with`` notation (preferred) or
-        call commands directly on the returned object.
+        call commands directly on the returned object. To add compact controls
+        or other extras to the right side of the header, write to the
+        ``header_extras`` attribute of the returned object. Button-like
+        widgets there use the ``"xsmall"`` size unless you set ``size``.
+        Use ``label_visibility="collapsed"`` for labeled widgets there, and
+        move extra controls into an ``st.popover`` when the card is narrow.
+        The slot is content-width, so a control with ``width="stretch"`` still
+        sizes to its content.
 
         Parameters
         ----------
@@ -236,7 +250,9 @@ class CardMixin:
         -------
         CardContainer
             A container object. Elements can be added to the card by calling
-            methods on it or by using the ``with`` notation.
+            methods on it or by using the ``with`` notation. Its
+            ``header_extras`` attribute is a container for the right side of
+            the card's header.
 
         Examples
         --------
@@ -296,6 +312,26 @@ class CardMixin:
 
         .. output::
             https://doc-card3.streamlit.app/
+            height: 250px
+
+        **Example 4: Header extras**
+
+        Write compact controls to ``header_extras``, which sits on the right
+        side of the header. Button-like widgets there use ``size="xsmall"``
+        unless you set ``size``.
+
+        .. code-block:: python
+            :filename: streamlit_app.py
+
+            import streamlit as st
+
+            with st.card("Accounts", caption="Needs review") as card:
+                if card.header_extras.button("Refresh", icon=":material/refresh:"):
+                    st.toast("Refreshed")
+                st.write("12 accounts need review.")
+
+        .. output::
+            https://doc-card4.streamlit.app/
             height: 250px
 
         """
@@ -362,10 +398,9 @@ class CardMixin:
             ),
         )
 
-        # The body and the header slots are always created, with the body first
-        # at ``BlockProto.Card.Child.BODY``, so every child keeps its place
-        # whether or not a slot is written. The agent API treats them as
-        # transparent, so it reports the body's content as the card's own.
+        # The body is always child 0 and the header slot is always child 1, so
+        # writing the slot does not shift the body. The agent API treats both
+        # blocks as transparent and reports their elements as the card's children.
         slot_agent_props = agent_spec.block("container", transparent=True)
         body = cast(
             "CardContainer",
@@ -376,11 +411,7 @@ class CardMixin:
             ),
         )
         body._header_extras = card_dg._block(
-            _header_slot_proto(justify="left"),
-            agent_props=slot_agent_props,
-        )
-        body._actions = card_dg._block(
-            _header_slot_proto(justify="right"),
+            _header_extras_proto(),
             agent_props=slot_agent_props,
         )
         return body
