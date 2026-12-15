@@ -62,8 +62,12 @@ updates:
         # copies come back; check `yarn why katex` when reviewing those.
         versions: [">=0.17.0"]
       - dependency-name: "@luma.gl/*"
-        # deck.gl 9.x requires luma.gl 9.x, so a lone luma.gl 10 bump installs a
-        # second copy of @luma.gl/core. Raise this together with the deck.gl 10 upgrade.
+        # deck.gl 9.x needs luma.gl 9.x. A major bump of either side alone installs
+        # a second @luma.gl/core, and patchLumaCanvasContext then patches the copy
+        # DeckGL doesn't use. Remove both ignores in one deck.gl 10 upgrade.
+        versions: [">=10.0.0"]
+      - dependency-name: "@deck.gl/*"
+        # Held back together with @luma.gl/* above.
         versions: [">=10.0.0"]
 
     groups:
