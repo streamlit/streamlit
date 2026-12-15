@@ -71,6 +71,7 @@ import {
   isSegmentCleared,
   isValidSegmentValue,
   parseDateFieldPaste,
+  type QuickSelectPreset,
   readCalendarDateFromField,
 } from "./dateInputUtils"
 import {
@@ -78,6 +79,9 @@ import {
   isConcreteOutsideLeave,
   usePopoverInteractionFlag,
 } from "./focusLeave"
+import QuickSelect, {
+  DATE_INPUT_QUICK_SELECT_POPOVER_CLASS,
+} from "./QuickSelect"
 import { ReorderedSegments } from "./ReorderedSegments"
 import {
   StyledCalendarButton,
@@ -98,6 +102,7 @@ import {
 
 const POPOVER_EXCLUDE_SELECTORS = [
   `.${DATE_INPUT_HEADER_PICKER_POPOVER_CLASS}`,
+  `.${DATE_INPUT_QUICK_SELECT_POPOVER_CLASS}`,
 ] as const
 
 interface SingleDateInputProps {
@@ -143,6 +148,9 @@ interface SingleDateInputProps {
   formResetKey: number
   /** When set, dates matching the predicate cannot be selected. */
   isDateUnavailable?: (date: DateValue) => boolean
+  /** App-defined quick-select presets, one date each (`start`). Shown below
+   * the calendar. Unselectable presets are disabled. */
+  quickSelectPresets?: QuickSelectPreset[]
 }
 
 /** True when close/blur should notify the parent, including a full clear
@@ -213,6 +221,7 @@ function SingleDateInput({
   formCommit,
   formResetKey,
   isDateUnavailable,
+  quickSelectPresets,
 }: SingleDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -571,6 +580,31 @@ function SingleDateInput({
     onChange(null)
   }, [onChange])
 
+  const quickSelectTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const quickSelectItems = useMemo(
+    () =>
+      quickSelectPresets?.map(({ id, label, isDisabled }) => ({
+        id,
+        label,
+        isDisabled,
+      })) ?? [],
+    [quickSelectPresets]
+  )
+  const activePresetId =
+    quickSelectPresets?.find(preset => datesEqual(preset.start, displayValue))
+      ?.id ?? null
+
+  // Choosing a preset is the same as picking that day in the calendar.
+  const handleQuickSelect = useCallback(
+    (presetId: string): void => {
+      const preset = quickSelectPresets?.find(p => p.id === presetId)
+      if (preset) {
+        handleCalendarChange(preset.start)
+      }
+    },
+    [handleCalendarChange, quickSelectPresets]
+  )
+
   // Toggle the active calendar dialog (React Aria DatePicker pattern: popup
   // state lives on this button, not the roleless field wrapper).
   const handleCalendarButtonClick = useCallback(
@@ -688,6 +722,16 @@ function SingleDateInput({
       e.preventDefault()
 
       if (!isCalendarActiveRef.current) {
+        // Passive mode: Tab moves to quick-select before closing the popover.
+        const quickSelectBtn = quickSelectTriggerRef.current
+        if (
+          !e.shiftKey &&
+          quickSelectBtn &&
+          !quickSelectBtn.contains(e.target as Node)
+        ) {
+          quickSelectBtn.focus()
+          return
+        }
         setIsOpen(false)
         restoreFocusToField()
         return
@@ -938,6 +982,18 @@ function SingleDateInput({
                 </StyledCalendarGrid>
               </StyledCalendarRoot>
             </I18nProvider>
+            {quickSelectItems.length > 0 && (
+              <QuickSelect
+                items={quickSelectItems}
+                activeId={activePresetId}
+                rowLabel="Date"
+                ariaLabel="Quick select a date"
+                clearable={clearable}
+                onSelect={handleQuickSelect}
+                onClear={handleClear}
+                triggerRef={quickSelectTriggerRef}
+              />
+            )}
           </StyledCalendarPopover>
         </FloatingPortal>
       )}

@@ -186,7 +186,10 @@ export interface QuickSelectPreset {
   id: string
   label: string
   start: CalendarDate
+  /** Equals `start` for a single-date preset. */
   end: CalendarDate
+  /** Set for custom presets that cannot be chosen. They stay in the list. */
+  isDisabled?: boolean
 }
 
 /** Range-mode quick-select presets. `end` is always today. */
@@ -342,6 +345,61 @@ export function filterQuickSelectPresets(
       snapQuickSelectPreset(preset, minDate, maxDate, isDateUnavailable)
     )
     .filter((preset): preset is QuickSelectPreset => preset !== null)
+}
+
+/**
+ * Whether to show the built-in presets. Only the default mode does: range
+ * inputs whose `minDate` is more than two years in the past.
+ */
+export function shouldShowBuiltInQuickSelect(
+  element: DateInputProto,
+  minDate: CalendarDate
+): boolean {
+  return (
+    element.quickSelectMode === DateInputProto.QuickSelectMode.DEFAULT &&
+    element.isRange &&
+    isOlderThanTwoYears(minDate)
+  )
+}
+
+/**
+ * Builds the app-defined quick-select presets, or returns `undefined` when the
+ * app did not supply any. They are used exactly as given, never snapped or
+ * dropped: a preset whose endpoint is outside min/max or unavailable, or a
+ * range that ends before it starts, is marked disabled.
+ */
+export function getCustomQuickSelectPresets(
+  element: DateInputProto,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset[] | undefined {
+  if (element.quickSelectMode !== DateInputProto.QuickSelectMode.CUSTOM) {
+    return undefined
+  }
+  const presets: QuickSelectPreset[] = []
+  element.quickSelectOptions.forEach((option, index) => {
+    const dates = (option.dates ?? []).map(iso => isoToCalendarDate(iso))
+    const start = dates[0]
+    const end = element.isRange ? dates[1] : start
+    // The backend sends one valid ISO date per single preset and two per range.
+    if (!start || !end || dates.length !== (element.isRange ? 2 : 1)) {
+      return
+    }
+    presets.push({
+      id: String(index),
+      label: option.label ?? "",
+      start,
+      end,
+      isDisabled:
+        start.compare(end) > 0 ||
+        [start, end].some(
+          date =>
+            validateDate(date, minDate, maxDate, isDateUnavailable) !== null
+        ),
+    })
+  })
+  return presets
 }
 
 export type DateValidationErrorType =

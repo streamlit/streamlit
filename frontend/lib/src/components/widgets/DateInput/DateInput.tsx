@@ -49,14 +49,15 @@ import {
   datesEqual,
   type DateValidationErrorType,
   formatCalendarDate,
+  getCustomQuickSelectPresets,
   getFocusedDateFallback,
   getInitialFocusedDate,
   getMaxDate as getMaxCalendarDate,
   getMinDate,
-  isOlderThanTwoYears,
   isoToCalendarDate,
   isRequiredEmptyDateValue,
   normalizeRangeOrder,
+  shouldShowBuiltInQuickSelect,
   validateDate,
 } from "./dateInputUtils"
 import RangeDateInput from "./RangeDateInput"
@@ -170,13 +171,20 @@ function DateInput({
     getInitialFocusedDate(value, minDateCalendar, maxDateCalendar)
   )
 
-  const enableQuickSelect = useMemo(() => {
-    if (!element.isRange) {
-      return false
-    }
-
-    return isOlderThanTwoYears(minDateCalendar)
-  }, [element.isRange, minDateCalendar])
+  const enableQuickSelect = useMemo(
+    () => shouldShowBuiltInQuickSelect(element, minDateCalendar),
+    [element, minDateCalendar]
+  )
+  const customQuickSelectPresets = useMemo(
+    () =>
+      getCustomQuickSelectPresets(
+        element,
+        minDateCalendar,
+        maxDateCalendar,
+        isDateUnavailable
+      ),
+    [element, minDateCalendar, maxDateCalendar, isDateUnavailable]
+  )
 
   // Hide the clear X when required. Keyboard emptying still notifies the
   // parent when the default is empty (`allowEmptyCommit`); non-empty defaults
@@ -543,6 +551,7 @@ function DateInput({
           locale={locale}
           isInSidebar={isInSidebar}
           enableQuickSelect={enableQuickSelect}
+          customQuickSelectPresets={customQuickSelectPresets}
           focusedValue={focusedValue}
           onFocusChange={setFocusedValue}
           onValidate={handleValidate}
@@ -568,6 +577,7 @@ function DateInput({
           error={displayedError}
           locale={locale}
           isInSidebar={isInSidebar}
+          quickSelectPresets={customQuickSelectPresets}
           focusedValue={focusedValue}
           onFocusChange={setFocusedValue}
           onValidate={handleValidate}
