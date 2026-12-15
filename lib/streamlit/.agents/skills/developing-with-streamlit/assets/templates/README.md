@@ -4,13 +4,13 @@ Ready-to-use templates bundled with the `developing-with-streamlit` skill. Combi
 
 | Directory | Purpose | Details |
 |-----------|---------|---------|
-| **`project-starter/`** | Production-ready project scaffold (`uv`, `ruff`, `ty`, `pytest`, GitHub Actions CI, `.gitignore`, `AGENTS.md`, `st.navigation`) | [Project starter](#project-starter) |
+| **`project-starter/`** | Production-ready project scaffold (`uv`, `ruff`, `ty`, `pytest`, `.gitignore`, `AGENTS.md`, `st.navigation`) | [Project starter](#project-starter) |
 | **`apps/`** | Domain UI templates (dashboards, forecasting, workflow queues, chat/agent apps) | [App templates](apps/README.md) |
 | **`themes/`** | Light, dark, and dual-mode `.streamlit/config.toml` theme presets | [Theme templates](themes/README.md) |
 
 ## Project starter
 
-`assets/templates/project-starter/` is a complete, minimal project layout configured with `streamlit[performance]`, Ruff (`>=0.17.0` curated defaults + Streamlit rules), `ty`, `pytest` + `AppTest`, GitHub Actions CI, `.gitignore`, and a self-bootstrapping `AGENTS.template.md` (rename to `AGENTS.md` when copying into a new repository):
+`assets/templates/project-starter/` is a complete, minimal project layout configured with `streamlit[performance]`, Ruff (`>=0.17.0` curated defaults + Streamlit rules), `ty`, `pytest` + `AppTest`, `.gitignore`, and a self-bootstrapping `AGENTS.template.md` (rename to `AGENTS.md` when copying into a new repository):
 
 ```text
 project-starter/
@@ -18,8 +18,6 @@ project-starter/
 ├── .gitignore              # Secrets, .env, skill symlinks, caches
 ├── AGENTS.template.md      # Coding-agent instructions (rename to AGENTS.md on copy)
 ├── README.md               # Quickstart, checks, and deployment notes
-├── .github/workflows/
-│   └── ci.yml              # Automated lint, format, type-check, and test CI
 ├── .streamlit/
 │   └── config.toml         # App & theme configuration
 ├── streamlit_app.py        # Thin router: st.navigation, shared header, global filters
@@ -37,7 +35,7 @@ project-starter/
 ### Multipage vs. single-page apps
 
 - **Multipage apps:** Keep `app_pages/` and register new pages via `st.Page` inside `st.navigation` in `streamlit_app.py`. Put shared data loaders and helpers in `utils/`.
-- **Single-page apps:** Delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py` (keeping `pyproject.toml`, `.gitignore`, `AGENTS.md`, `.github/workflows/ci.yml`, `utils/`, and the `tests/` setup).
+- **Single-page apps:** Delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py` (keeping `pyproject.toml`, `.gitignore`, `AGENTS.md`, `utils/`, and the `tests/` setup).
 
 ### Combining with app templates and themes
 

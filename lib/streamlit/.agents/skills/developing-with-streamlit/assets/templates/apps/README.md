@@ -2,7 +2,7 @@
 
 This directory contains ready-to-use data app templates for Streamlit: forecasting apps, workflow apps, chat and agent apps, and dashboards. Each template demonstrates best practices with modern UI patterns, and draws its charts with `st.echarts_chart`, the recommended chart command.
 
-For full project scaffolding (`pyproject.toml` with `uv`, Ruff, `ty`, `pytest`, GitHub Actions CI, `.gitignore`, and `AGENTS.md`), start from `../project-starter/` (works for both multipage and single-page apps) and drop in any app template here plus a theme from `../themes/configs/`. See `../README.md` for details.
+For full project scaffolding (`pyproject.toml` with `uv`, Ruff, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), start from `../project-starter/` (works for both multipage and single-page apps) and drop in any app template here plus a theme from `../themes/configs/`. See `../README.md` for details.
 
 ## Available Templates
 

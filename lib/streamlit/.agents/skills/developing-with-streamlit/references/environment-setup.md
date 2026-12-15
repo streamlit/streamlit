@@ -29,7 +29,7 @@ streamlit run streamlit_app.py
 
 ### Production-ready project (`project-starter`)
 
-For a maintainable repository with reproducible builds, linting, type checking, tests, CI, and coding-agent setup, copy `assets/templates/project-starter/`, rename `AGENTS.template.md` to `AGENTS.md`, and adapt it:
+For a maintainable repository with reproducible builds, linting, type checking, tests, and coding-agent setup, copy `assets/templates/project-starter/`, rename `AGENTS.template.md` to `AGENTS.md`, and adapt it:
 
 ```bash
 uv sync
@@ -67,7 +67,6 @@ my-streamlit-app/
 ├── pyproject.toml          # Dependencies, Ruff, ty, and pytest config
 ├── .gitignore              # Secrets, .env, skill symlinks, caches
 ├── AGENTS.md               # Self-bootstrapping agent instructions
-├── .github/workflows/ci.yml
 ├── .streamlit/config.toml  # App & theme configuration
 ├── streamlit_app.py        # Entrypoint (router or single-page UI)
 ├── app_pages/              # Page scripts for multipage apps (no __init__.py)

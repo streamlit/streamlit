@@ -4355,7 +4355,6 @@ class TestMetaSkillPackaging:
         ".gitignore",
         "AGENTS.template.md",
         "README.md",
-        ".github/workflows/ci.yml",
         ".streamlit/config.toml",
         "streamlit_app.py",
         "app_pages/overview.py",

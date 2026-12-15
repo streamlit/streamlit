@@ -1,6 +1,6 @@
 # Streamlit project starter
 
-A minimal, production-ready project template for Streamlit apps using `uv`, `ruff`, `ty`, `pytest`, GitHub Actions CI, and `AGENTS.md`. Includes a lightweight two-page `st.navigation` setup; for a single-page app, delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`.
+A minimal, production-ready project template for Streamlit apps using `uv`, `ruff`, `ty`, `pytest`, and `AGENTS.md`. Includes a lightweight two-page `st.navigation` setup; for a single-page app, delete `app_pages/`, put your UI directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`.
 
 ## Quickstart
 
@@ -25,9 +25,6 @@ uv run streamlit skills --yes          # Project-local symlinks (gitignored)
 ├── pyproject.toml          # Dependencies, Ruff, ty, and pytest configuration
 ├── .gitignore              # Secrets, .env, skill symlinks, caches
 ├── AGENTS.md               # Coding-agent instructions (renamed from AGENTS.template.md)
-├── .github/
-│   └── workflows/
-│       └── ci.yml          # Automated lint, format, type-check, and test CI
 ├── .streamlit/
 │   └── config.toml         # App & theme configuration
 ├── streamlit_app.py        # Thin router: st.navigation, shared header, global filters

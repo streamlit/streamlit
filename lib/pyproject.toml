@@ -178,7 +178,6 @@ streamlit = [
     ".agents/skills/developing-with-streamlit/assets/templates/**/*.toml",
     ".agents/skills/developing-with-streamlit/assets/templates/**/.gitignore",
     ".agents/skills/developing-with-streamlit/assets/templates/**/.streamlit/config.toml",
-    ".agents/skills/developing-with-streamlit/assets/templates/**/.github/workflows/*.yml",
     "hello/**/*.py",
 ]
 
