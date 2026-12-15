@@ -362,6 +362,14 @@ export class App extends PureComponent<Props, State> {
   private hasReceivedNewSession: boolean = false
 
   /**
+   * Tracks an optimistic page switch awaiting the server's full-app `NewSession`.
+   * Because `onPageChange` already updated `currentPageScriptHash`, `handleNewSession`
+   * uses this flag to still run `clearAppState` and drop inactive widget state or
+   * stray deltas from the previous page.
+   */
+  private hasPendingPageChange = false
+
+  /**
    * History-navigation PageInfo should use replaceState, not pushState, so the
    * restored back/forward entry is not duplicated. Only relevant when the
    * backend changes the query string during a history rerun; an unchanged
@@ -1666,9 +1674,18 @@ export class App extends PureComponent<Props, State> {
 
     this.metricsMgr.enqueue("updateReport")
 
+    // Only a full-app NewSession completes a pending page change; ignore
+    // in-flight fragment runs so they do not consume the flag early.
+    const isPendingPageChange =
+      this.hasPendingPageChange && !fragmentIdsThisRun.length
+    if (isPendingPageChange) {
+      this.hasPendingPageChange = false
+    }
+
     if (
       appHash === newSessionHash &&
-      prevPageScriptHash === newPageScriptHash
+      prevPageScriptHash === newPageScriptHash &&
+      !isPendingPageChange
     ) {
       this.setState(prevState => ({
         // Clear the transient nodes before executing everything else.
@@ -2452,7 +2469,7 @@ export class App extends PureComponent<Props, State> {
     preserveQueryParams?: boolean,
     isHistoryNavigation?: boolean
   ): void => {
-    const { elements, mainScriptHash } = this.state
+    const { elements, mainScriptHash, currentPageScriptHash } = this.state
 
     // We are about to change the page, so clear all auto reruns
     // This also happens in handleNewSession, but it might be too late compared
@@ -2481,6 +2498,34 @@ export class App extends PureComponent<Props, State> {
       preserveQueryParams,
       isHistoryNavigation
     )
+
+    // Update the UI optimistically so page switches feel immediate instead of
+    // waiting for the server's NewSession. Only move scriptRunState from
+    // NOT_RUNNING: when a script is already running, the server may not
+    // re-emit scriptIsRunning=true, which would strand the UI in RERUN_REQUESTED.
+    if (
+      this.isServerConnected() &&
+      this.getBaseUriParts() &&
+      pageScriptHash &&
+      pageScriptHash !== currentPageScriptHash
+    ) {
+      this.hasPendingPageChange = true
+      this.setState(prevState => ({
+        elements:
+          prevState.elements === elements &&
+          prevState.mainScriptHash === mainScriptHash
+            ? nextPageElements
+            : this.appNavigation.clearPageElements(
+                prevState.elements,
+                prevState.mainScriptHash
+              ),
+        currentPageScriptHash: pageScriptHash,
+        scriptRunState:
+          prevState.scriptRunState === ScriptRunState.NOT_RUNNING
+            ? ScriptRunState.RERUN_REQUESTED
+            : prevState.scriptRunState,
+      }))
+    }
   }
 
   isAppInReadyState = (prevState: Readonly<State>): boolean => {

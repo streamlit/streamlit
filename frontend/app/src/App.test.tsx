@@ -3107,6 +3107,216 @@ describe("App", () => {
     })
   })
 
+  describe("App.onPageChange optimistic updates", () => {
+    const MULTIPAGE_APP_PAGES = [
+      {
+        pageScriptHash: "page1_hash",
+        pageName: "Page 1",
+        urlPathname: "page1",
+        isDefault: true,
+      },
+      {
+        pageScriptHash: "page2_hash",
+        pageName: "Page 2",
+        urlPathname: "page2",
+      },
+    ]
+
+    const sendTextDelta = (
+      body: string,
+      deltaPath: number[],
+      activeScriptHash: string
+    ): void => {
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "text",
+            text: { body, help: "" },
+          },
+        },
+        { deltaPath, activeScriptHash }
+      )
+    }
+
+    const setupMultipageApp = (options?: {
+      isConnected?: boolean
+      scriptIsRunning?: boolean
+    }): {
+      hostCommunicationMgr: HostCommunicationManager
+      page1Link: HTMLElement
+      page2Link: HTMLElement
+      user: ReturnType<typeof userEvent.setup>
+    } => {
+      const { isConnected = true, scriptIsRunning = false } = options ?? {}
+
+      renderApp(getProps())
+      getMockConnectionManager(isConnected)
+
+      const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
+        HostCommunicationManager
+      )
+
+      sendNewSession({
+        ...NEW_SESSION_JSON,
+        mainScriptHash: "main_hash",
+        pageScriptHash: "page1_hash",
+      })
+      sendForwardMessage("navigation", {
+        appPages: MULTIPAGE_APP_PAGES,
+        pageScriptHash: "page1_hash",
+        sections: [],
+        position: Navigation.Position.SIDEBAR,
+      })
+      sendTextDelta("Common main-script content", [0, 0], "main_hash")
+      sendTextDelta("Page 1 content", [0, 1], "page1_hash")
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning,
+      })
+
+      const navLinks = screen.getAllByTestId("stSidebarNavLink")
+      expect(navLinks).toHaveLength(2)
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+
+      // Sidebar nav links can have pointer-events: none in this test context.
+      const user = userEvent.setup({
+        pointerEventsCheck: PointerEventsCheckLevel.Never,
+      })
+
+      return {
+        hostCommunicationMgr,
+        page1Link: navLinks[0],
+        page2Link: navLinks[1],
+        user,
+      }
+    }
+
+    it("optimistically clears old page elements, updates active nav link, sets RERUN_REQUESTED, and clears stray deltas on full-app NewSession", async () => {
+      const { hostCommunicationMgr, page1Link, page2Link, user } =
+        setupMultipageApp()
+
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+
+      await user.click(page2Link)
+
+      // Optimistic updates take effect immediately before NewSession arrives.
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RERUN_REQUESTED
+      )
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "SCRIPT_RUN_STATE_CHANGED",
+        scriptRunState: ScriptRunState.RERUN_REQUESTED,
+      })
+
+      // Simulate a stray Page 1 delta arriving before Page 2's NewSession;
+      // the full-app NewSession below must still clear it even though
+      // currentPageScriptHash already matches Page 2.
+      sendTextDelta("Stray Page 1 delta", [0, 1], "page1_hash")
+      expect(screen.getByText("Stray Page 1 delta")).toBeVisible()
+
+      // A stray fragment NewSession must not consume the pending page change.
+      // Use page2_hash so prevPageScriptHash === newPageScriptHash and this
+      // verifies the flag itself, not a hash mismatch, triggers clearAppState below.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "fragment_run_id", fragmentIds: ["frag_1"] }
+      )
+      expect(screen.getByText("Stray Page 1 delta")).toBeVisible()
+
+      // Full-app NewSession for Page 2 runs clearAppState and drops the stray delta.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      expect(screen.queryByText("Stray Page 1 delta")).not.toBeInTheDocument()
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+    })
+
+    it("does not downgrade scriptRunState when switching pages while a script is already running", async () => {
+      const { page2Link, user } = setupMultipageApp({ scriptIsRunning: true })
+
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RUNNING
+      )
+
+      await user.click(page2Link)
+
+      // Keep scriptRunState as RUNNING so the server's eventual
+      // scriptIsRunning=false transitions cleanly to NOT_RUNNING.
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RUNNING
+      )
+
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: false,
+      })
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.NOT_RUNNING
+      )
+    })
+
+    it.each([
+      {
+        scenario: "clicking the current page",
+        isConnected: true,
+        targetPage: "page1" as const,
+      },
+      {
+        scenario: "disconnected from the server",
+        isConnected: false,
+        targetPage: "page2" as const,
+      },
+    ])(
+      "does not optimistically update UI when $scenario",
+      async ({ isConnected, targetPage }) => {
+        const { hostCommunicationMgr, page1Link, page2Link, user } =
+          setupMultipageApp({
+            isConnected,
+          })
+
+        await user.click(targetPage === "page1" ? page1Link : page2Link)
+
+        expect(screen.getByText("Page 1 content")).toBeVisible()
+        expect(page1Link).toHaveAttribute("aria-current", "page")
+        expect(page2Link).not.toHaveAttribute("aria-current")
+        expect(screen.getByTestId("stApp")).toHaveAttribute(
+          "data-test-script-state",
+          ScriptRunState.NOT_RUNNING
+        )
+        expect(
+          hostCommunicationMgr.sendMessageToHost
+        ).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: "SCRIPT_RUN_STATE_CHANGED" })
+        )
+      }
+    )
+  })
+
   describe("App.processThemeInput", () => {
     it("passing a custom theme adds the custom theme and removes preset themes", () => {
       // Simplest custom theme (no light/dark versions)
