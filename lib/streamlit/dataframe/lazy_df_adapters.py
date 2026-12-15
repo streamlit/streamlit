@@ -782,8 +782,9 @@ def try_create_native_source(
         ineligible, has_user_ordering = _check_snowpark_lazy_eligibility(data)
         if ineligible is not None:
             if lazy is True:
+                error_id = ineligible.error_id
                 raise StreamlitAPIException(
-                    ineligible.api_error_message, error_id=ineligible.error_id
+                    ineligible.api_error_message, error_id=error_id
                 )
             _LOGGER.debug(
                 "Snowpark dataframe is not eligible for lazy loading (%s); "
