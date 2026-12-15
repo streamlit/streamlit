@@ -222,11 +222,10 @@ interface State {
   // The hash of the current page executing
   currentPageScriptHash: string
   /**
-   * Target page hash while an optimistic page switch is awaiting the server's
-   * confirming full-app `NewSession`, or `null` when idle. Kept separate from
-   * `currentPageScriptHash` so `sendRerunBackMsg` and `handlePageProfileMsg`
-   * still read the confirmed page while the UI highlights the target link and
-   * hides previous-page elements without mutating `state.elements`.
+   * Target page hash awaiting a confirming full-app `NewSession`, or `null`
+   * when no page switch is pending. Used for display only (active nav
+   * highlight and filtered elements); `currentPageScriptHash` keeps the
+   * confirmed page for `sendRerunBackMsg` page-change checks and telemetry.
    */
   pendingPageScriptHash: string | null
   // In MPAv2, the main page is executed before and after the current
@@ -373,7 +372,7 @@ export class App extends PureComponent<Props, State> {
    * Memoizes the main-script-filtered render tree while `pendingPageScriptHash`
    * is set so unrelated re-renders keep stable `AppRoot` references.
    */
-  private filteredElementsCache: {
+  private pendingPageElementsCache: {
     elements: AppRoot
     mainScriptHash: string
     result: AppRoot
@@ -889,11 +888,12 @@ export class App extends PureComponent<Props, State> {
       // @ts-expect-error - prerenderReady flag is missing from Window
       window.prerenderReady = true
     }
+    // Drop the cached tree once the page switch settles so old nodes aren't retained.
     if (
       this.state.pendingPageScriptHash === null &&
-      this.filteredElementsCache !== null
+      this.pendingPageElementsCache !== null
     ) {
-      this.filteredElementsCache = null
+      this.pendingPageElementsCache = null
     }
     if (this.state.scriptRunState !== prevState.scriptRunState) {
       mark(this.state.scriptRunState)
@@ -1119,15 +1119,32 @@ export class App extends PureComponent<Props, State> {
       this.backendOperationClient.cleanup()
     }
 
+    // Disconnecting drops any in-flight optimistic page switch. Also revert an
+    // optimistic RERUN_REQUESTED so the restored previous page isn't left dimmed
+    // and reconnect doesn't issue a stale rerun for the old page.
     const updateConnectionState = (
       prevState: State
-    ): Pick<State, "connectionState" | "pendingPageScriptHash"> => ({
-      connectionState: newState,
-      pendingPageScriptHash:
-        newState === ConnectionState.CONNECTED
-          ? prevState.pendingPageScriptHash
-          : null,
-    })
+    ): Pick<
+      State,
+      "connectionState" | "pendingPageScriptHash" | "scriptRunState"
+    > => {
+      const isDroppingPendingPage =
+        newState !== ConnectionState.CONNECTED &&
+        prevState.pendingPageScriptHash !== null
+
+      return {
+        connectionState: newState,
+        pendingPageScriptHash:
+          newState === ConnectionState.CONNECTED
+            ? prevState.pendingPageScriptHash
+            : null,
+        scriptRunState:
+          isDroppingPendingPage &&
+          prevState.scriptRunState === ScriptRunState.RERUN_REQUESTED
+            ? ScriptRunState.NOT_RUNNING
+            : prevState.scriptRunState,
+      }
+    }
 
     if (this.isInitializingConnectionManager) {
       // If we use `flushSync` while the component is mounting, we will see a warning about
@@ -1482,6 +1499,7 @@ export class App extends PureComponent<Props, State> {
    * @param statusChangeProto a SessionStatus protobuf
    */
   handleSessionStatusChanged = (statusChangeProto: SessionStatus): void => {
+    const runStartedAfterLatestRequest = this.hasReceivedNewSession
     this.setState((prevState: State) => {
       // Determine our new ScriptRunState
       let { scriptRunState, pendingPageScriptHash } = prevState
@@ -1512,7 +1530,15 @@ export class App extends PureComponent<Props, State> {
         // if we don't have a pending rerun request, and we don't have
         // a script compilation failure
         scriptRunState = ScriptRunState.NOT_RUNNING
-        pendingPageScriptHash = null
+        // Clear any pending switch if the latest run settled without a matching
+        // NewSession (or was explicitly stopped), but ignore idle status from a
+        // previous run that finished before the navigation started.
+        if (
+          runStartedAfterLatestRequest ||
+          prevState.scriptRunState === ScriptRunState.STOP_REQUESTED
+        ) {
+          pendingPageScriptHash = null
+        }
       }
 
       return {
@@ -2535,11 +2561,11 @@ export class App extends PureComponent<Props, State> {
       isHistoryNavigation
     )
 
-    // Update the UI optimistically so page switches feel immediate instead of
-    // waiting for the server's NewSession. Keep state.elements and
-    // state.currentPageScriptHash untouched until NewSession so in-flight
-    // deltas apply without throwing and overlapping clicks keep page-change
-    // query-param semantics.
+    // Update the UI optimistically instead of waiting for NewSession:
+    // - Keep state.elements intact so late deltas from the old page apply safely.
+    // - Keep state.currentPageScriptHash on the confirmed page so overlapping
+    //   clicks still apply page-change query-param filtering.
+    // Skip clicks on the confirmed page unless they cancel a pending switch.
     if (
       this.isServerConnected() &&
       this.getBaseUriParts() &&
@@ -2547,14 +2573,22 @@ export class App extends PureComponent<Props, State> {
       (pageScriptHash !== currentPageScriptHash ||
         pendingPageScriptHash !== null)
     ) {
+      if (pageScriptHash !== currentPageScriptHash) {
+        this.pendingPageElementsCache = {
+          elements,
+          mainScriptHash,
+          result: nextPageElements,
+        }
+      }
       this.setState(prevState => ({
         pendingPageScriptHash:
           pageScriptHash === prevState.currentPageScriptHash
             ? null
             : pageScriptHash,
-        // Only move scriptRunState from NOT_RUNNING: when a script is already
-        // running, the server may not re-emit scriptIsRunning=true, which
-        // would strand the UI in RERUN_REQUESTED.
+        // Only move scriptRunState from NOT_RUNNING. With runner.fastReruns
+        // (default), the server replaces a running script without emitting
+        // scriptIsRunning updates, so RERUN_REQUESTED would stay set after the
+        // new run finishes.
         scriptRunState:
           prevState.scriptRunState === ScriptRunState.NOT_RUNNING
             ? ScriptRunState.RERUN_REQUESTED
@@ -2591,7 +2625,7 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { currentPageScriptHash } = this.state
+    const { currentPageScriptHash, pendingPageScriptHash } = this.state
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
@@ -2603,6 +2637,9 @@ export class App extends PureComponent<Props, State> {
       isEmbedded: isEmbed(),
       colorScheme: this.getThemeColorScheme(),
     }
+
+    const implicitPageScriptHash =
+      pendingPageScriptHash ?? currentPageScriptHash
 
     if (pageScriptHash) {
       // The user specified exactly which page to run. We can simply use this
@@ -2623,11 +2660,12 @@ export class App extends PureComponent<Props, State> {
           queryParams: queryString ? `?${queryString}` : "",
         })
       }
-    } else if (currentPageScriptHash) {
+    } else if (implicitPageScriptHash) {
       // The user didn't specify which page to run, which happens when they
-      // click the "Rerun" button in the main menu. In this case, we
-      // rerun the current page.
-      pageScriptHash = currentPageScriptHash
+      // interact with a shared widget or click the "Rerun" button in the main
+      // menu. Prefer pendingPageScriptHash so an implicit rerun during an
+      // in-flight page switch targets the destination instead of cancelling it.
+      pageScriptHash = implicitPageScriptHash
     } else {
       let pathname
       if (StreamlitConfig.MAIN_PAGE_BASE_URL) {
@@ -3055,16 +3093,16 @@ export class App extends PureComponent<Props, State> {
     mainScriptHash: string
   ): AppRoot {
     if (
-      this.filteredElementsCache?.elements === elements &&
-      this.filteredElementsCache.mainScriptHash === mainScriptHash
+      this.pendingPageElementsCache?.elements === elements &&
+      this.pendingPageElementsCache.mainScriptHash === mainScriptHash
     ) {
-      return this.filteredElementsCache.result
+      return this.pendingPageElementsCache.result
     }
     const result = this.appNavigation.clearPageElements(
       elements,
       mainScriptHash
     )
-    this.filteredElementsCache = { elements, mainScriptHash, result }
+    this.pendingPageElementsCache = { elements, mainScriptHash, result }
     return result
   }
 

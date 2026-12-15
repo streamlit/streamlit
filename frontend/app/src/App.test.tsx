@@ -3234,11 +3234,11 @@ describe("App", () => {
       })
     })
 
-    it("keeps the delta tree intact for in-flight deltas at removed indices, nested containers, and fragments before NewSession", async () => {
+    it("applies late old-page deltas without crashing and keeps them hidden until the new page's NewSession", async () => {
       const { page2Link, user } = setupMultipageApp()
 
-      // Add a Page 1 container block and trailing element so removing Page 1
-      // from state.elements would shrink main.children and drop the container.
+      // Add a Page 1 fragment container at [0, 2] so mutating state.elements on
+      // click would drop it before late deltas arrive.
       sendForwardMessage(
         "delta",
         {
@@ -3454,12 +3454,56 @@ describe("App", () => {
       expect(page2Link).not.toHaveAttribute("aria-current")
     })
 
-    it("clears pending page state when pageNotFound is received or websocket disconnects", async () => {
-      const { page1Link, page2Link, user } = setupMultipageApp()
+    it("targets the pending page on implicit reruns from shared widgets before NewSession", async () => {
+      const { connectionManager, page2Link, user } = setupMultipageApp()
+
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "button",
+            button: {
+              id: "shared_btn",
+              label: "Shared Button",
+              default: false,
+              help: "",
+              formId: "",
+              isFormSubmitter: false,
+              type: "secondary",
+              disabled: false,
+            },
+          },
+        },
+        { deltaPath: [0, 2], activeScriptHash: "main_hash" }
+      )
+
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      await user.click(page2Link)
+      await user.click(
+        await screen.findByRole("button", { name: "Shared Button" })
+      )
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[1][0].rerunScript.pageScriptHash).toBe("page2_hash")
+    })
+
+    it("clears pending page state on disconnect without triggering a stale reconnect rerun, and on pageNotFound or compile error", async () => {
+      const { connectionManager, page1Link, page2Link, user } =
+        setupMultipageApp()
 
       await user.click(page2Link)
       expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
       expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RERUN_REQUESTED
+      )
+
+      ;(connectionManager.sendMessage as Mock).mockClear()
 
       act(() => {
         getMockConnectionManagerProp("connectionStateChanged")(
@@ -3469,13 +3513,20 @@ describe("App", () => {
       expect(screen.getByText("Page 1 content")).toBeVisible()
       expect(page1Link).toHaveAttribute("aria-current", "page")
       expect(page2Link).not.toHaveAttribute("aria-current")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.NOT_RUNNING
+      )
 
-      // Reconnect and verify pageNotFound also clears pending page state.
+      // Reconnecting must not send a stale rerun for Page 1.
       act(() => {
         getMockConnectionManagerProp("connectionStateChanged")(
           ConnectionState.CONNECTED
         )
       })
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+
+      // Verify pageNotFound also clears pending page state.
       await user.click(page2Link)
       expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
       expect(page2Link).toHaveAttribute("aria-current", "page")
@@ -3484,10 +3535,36 @@ describe("App", () => {
       expect(screen.getByText("Page 1 content")).toBeVisible()
       expect(page1Link).not.toHaveAttribute("aria-current")
       expect(page2Link).not.toHaveAttribute("aria-current")
+
+      // Restore Page 1 and verify scriptCompilationException clears pending page state.
+      sendNewSession({
+        ...NEW_SESSION_JSON,
+        mainScriptHash: "main_hash",
+        pageScriptHash: "page1_hash",
+      })
+      sendTextDelta("Page 1 content", [0, 1], "page1_hash")
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: false,
+      })
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      sendForwardMessage("sessionEvent", {
+        type: "scriptCompilationException",
+        scriptCompilationException: { message: "SyntaxError" },
+      })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
     })
 
-    it("does not downgrade scriptRunState when switching pages while a script is already running", async () => {
-      const { page2Link, user } = setupMultipageApp({ scriptIsRunning: true })
+    it("keeps scriptRunState RUNNING and preserves pending UI through an old run's completion", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp({
+        scriptIsRunning: true,
+      })
 
       expect(screen.getByTestId("stApp")).toHaveAttribute(
         "data-test-script-state",
@@ -3505,6 +3582,8 @@ describe("App", () => {
         ScriptRunState.RUNNING
       )
 
+      // An in-flight scriptIsRunning=false from the previous run before Page 2's
+      // NewSession arrives must not flash Page 1 back.
       sendForwardMessage("sessionStatusChanged", {
         runOnSave: false,
         scriptIsRunning: false,
@@ -3513,6 +3592,24 @@ describe("App", () => {
         "data-test-script-state",
         ScriptRunState.NOT_RUNNING
       )
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+
+      // Confirming Page 2 NewSession clears pending state and renders Page 2.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
     })
 
     it.each([
