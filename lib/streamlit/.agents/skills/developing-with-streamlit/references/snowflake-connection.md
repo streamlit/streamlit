@@ -31,9 +31,10 @@ viewer.
 
 ## Lazy display of large Snowpark results
 
-`conn.query()` materializes its result as a pandas DataFrame. To keep a large
-result in Snowflake, create a Snowpark DataFrame through the connection's session
-and pass it directly to `st.dataframe`:
+`conn.query()` caches and materializes its result as a pandas DataFrame. For
+results too large to cache or materialize, create a Snowpark DataFrame through
+the connection's session and pass it directly to `st.dataframe` (Streamlit
+queries Snowflake again on each rerun and while viewers scroll or sort):
 
 ```python
 conn = st.connection("snowflake")
@@ -42,17 +43,23 @@ orders = conn.session().table("ORDERS")
 st.dataframe(orders)
 ```
 
-With the default `lazy=None`, Streamlit loads Snowpark results with more than
-10,000 rows in chunks and pushes sorting into the Snowpark query. Lazy loading
-requires a thread-safe Snowpark session and a read-only `SELECT` query without
-a top-level `LIMIT`; unsupported sessions or queries keep the capped preview.
-Use `lazy=True` to request lazy loading for smaller results; results with 1,000
-rows or fewer are still loaded eagerly. Search, CSV download, and selections
-aren't available in lazy mode. Each chunk, including the first page on every
-rerun, runs a Snowflake query that orders the full result, so large results can
-take time and consume warehouse credits. To control the order and keep paging
-stable, `.sort(...)` on a unique key column; otherwise Streamlit orders by all
-orderable columns. Use `lazy=False` to keep the capped 10,000-row preview.
+With the default `lazy=None`, eligible Snowpark results with more than 10,000
+rows load in chunks and push sorting into Snowflake:
+
+- **Thresholds & opt-out:** `lazy=True` requests lazy loading above 1,000 rows
+  (results with 1,000 rows or fewer still load eagerly); `lazy=False` keeps the
+  capped 10,000-row preview.
+- **Eligibility:** Requires a thread-safe Snowpark session and a read-only
+  `SELECT` query without a top-level `LIMIT`. Raw `session.sql("... ORDER BY ...")`
+  queries stay on the capped preview because `OFFSET` pagination wraps them in a
+  subquery; order via `.sort(...)` instead.
+- **Cost & sort stability:** Every chunk, including page 0 on each rerun, runs a
+  full-result `ORDER BY` query on Snowflake. Call `.sort(...)` on a unique key
+  column to control order and keep paging stable; otherwise Streamlit orders by
+  all orderable columns.
+- **Limitations:** Search, CSV download, and selections are unavailable in lazy
+  mode. Keep the Snowpark session open with the same role, database, and schema
+  while viewers browse.
 
 ## Caller's rights connection (Streamlit in Snowflake only)
 

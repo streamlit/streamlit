@@ -337,12 +337,10 @@ def _validate_lazy_columns(data: object) -> None:
 def _try_create_native_source(
     data: object, *, lazy: bool | None = None
 ) -> DataframeSource | None:
-    """Return a native lazy adapter for an unevaluated object, or ``None``.
+    """Return a built-in native lazy adapter for ``data``, or ``None`` if unsupported.
 
-    Available adapters (Polars ``LazyFrame``, Snowpark ``DataFrame``/``Table``)
-    are registered here. Objects without a ready adapter return ``None`` so the
-    caller can fall back to the capped-preview path (``lazy=None``) or raise
-    (``lazy=True``).
+    Raises ``StreamlitAPIException`` for known incompatibilities when
+    ``lazy=True``.
     """
     from streamlit.dataframe import lazy_df_adapters
 

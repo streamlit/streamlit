@@ -67,6 +67,7 @@ from streamlit.errors import (
     StreamlitIncompatibleParametersError,
     StreamlitValueError,
 )
+from streamlit.logger import get_logger
 from streamlit.proto.Dataframe_pb2 import (
     Dataframe as DataframeProto,
 )
@@ -573,6 +574,9 @@ def _validate_selection_state(
     return {"selection": validated_selection}
 
 
+_LOGGER: Final = get_logger(__name__)
+
+
 def _get_dataframe_source_mgr() -> DataframeSourceManager | None:
     """Return the runtime's dataframe source manager, or ``None`` if no runtime.
 
@@ -949,24 +953,19 @@ class ArrowMixin:
             - ``None`` (default): Streamlit chooses automatically. In-memory
               ``pandas`` and ``polars`` dataframes and ``pyarrow.Table`` objects
               are loaded lazily when they have more than 150,000 rows.
-              Unevaluated objects, such as a Polars ``LazyFrame`` or Snowpark
-              dataframe, are loaded lazily when they have more than 10,000
-              rows. Snowpark dataframes load lazily only when their session is
-              thread-safe and the query is a read-only ``SELECT`` without a
-              top-level ``LIMIT``; otherwise they use the capped preview. For
-              remote sources such as Snowpark, Streamlit runs a query in the
-              source system for every loaded chunk and sort; pass
-              ``lazy=False`` to opt out. Everything else is loaded eagerly,
-              including the capped preview for unsupported unevaluated objects.
-            - ``True``: Always load rows lazily. For inputs that support lazy
-              access natively (for example, a Polars ``LazyFrame`` or Snowpark
-              dataframe), Streamlit reads rows directly from the source. Other
-              supported inputs are held in the app server's memory and served
-              in chunks. Small datasets (1,000 rows or fewer) are still loaded
-              eagerly as an optimization. If lazy loading is incompatible with
-              the data or the other parameters (for example, dataframes with
-              multi-level, ``MultiIndex``, column headers), Streamlit raises a
-              ``StreamlitAPIException``.
+              Unevaluated objects, such as a Polars ``LazyFrame`` or eligible
+              Snowpark dataframe, are loaded lazily when they have more than
+              10,000 rows. Everything else is loaded eagerly, including the
+              capped preview for unsupported unevaluated objects.
+            - ``True``: Request lazy loading for compatible inputs. For inputs
+              that support lazy access natively (for example, a Polars
+              ``LazyFrame`` or Snowpark dataframe), Streamlit reads rows
+              directly from the source. Other supported inputs are held in the
+              app server's memory and served in chunks. Small datasets (1,000
+              rows or fewer) are still loaded eagerly as an optimization. If
+              lazy loading is incompatible with the data or the other parameters
+              (for example, dataframes with multi-level, ``MultiIndex``, column
+              headers), Streamlit raises a ``StreamlitAPIException``.
             - ``False``: Never load rows lazily. Streamlit loads data eagerly
               and uses the capped preview for unevaluated data objects.
 
@@ -974,12 +973,13 @@ class ArrowMixin:
                 When rows are loaded lazily, search, CSV download, selections
                 (``on_select``), and ``pandas.Styler`` styling are not
                 supported. Server-side sorting is supported when all columns
-                can be ordered by the source. For Snowpark dataframes, keep the
-                Snowpark session open (and avoid changing its active role,
-                database, or schema) while users browse the dataframe, or use
-                ``lazy=False`` if you need to close or switch session context
-                after rendering. To use unsupported features, set
-                ``lazy=False``.
+                can be ordered by the source. For remote sources such as
+                Snowpark, lazy loading requires a thread-safe session and a
+                read-only ``SELECT`` without a top-level ``LIMIT``, runs a
+                query in the source system for every loaded chunk and sort, and
+                requires keeping the session open with the same active role,
+                database, and schema while users browse. Pass ``lazy=False`` to
+                opt out or use unsupported features.
 
         alt : str or None
             A short, plain-text accessible name for the dataframe. If this is
@@ -1219,10 +1219,20 @@ class ArrowMixin:
         has_range_index: bool = False
 
         # Try lazy delivery first. If there's no active runtime (e.g. bare
-        # "python myscript.py" mode), fall back to eager rendering below.
+        # "python myscript.py" mode), or if auto-lazy (``lazy=None``) fails
+        # while loading the initial chunk, fall back to eager rendering below.
         lazy_marshalled = False
         if lazy_source is not None:
-            lazy_marshalled = _marshall_lazy_dataframe(proto, lazy_source, self.dg)
+            try:
+                lazy_marshalled = _marshall_lazy_dataframe(proto, lazy_source, self.dg)
+            except Exception as ex:
+                if lazy is True:
+                    raise
+                _LOGGER.warning(
+                    "Failed to initialize lazy dataframe; falling back to eager "
+                    "rendering.",
+                    exc_info=ex,
+                )
             if lazy_marshalled:
                 apply_data_specific_configs(
                     column_config_mapping, dataframe_util.determine_data_format(data)

@@ -86,6 +86,9 @@ class _FakeSnowparkSession:
             self.active_queries -= 1
 
 
+_UNSET_QUERIES: Any = object()
+
+
 @dataclass
 class _FakeSnowparkState:
     """Data and recorded calls shared across clones of one fake query plan."""
@@ -97,7 +100,7 @@ class _FakeSnowparkState:
     snowpark_schema: object | None = None
     queries: dict[str, list[str]] | None = None
     plan: object | None = None
-    unsortable_columns: set[str] = field(default_factory=set)
+    unorderable_columns: set[str] = field(default_factory=set)
     fail_unordered: bool = False
     query_error: Exception | None = None
     chunk_factory: Callable[[int, int], pd.DataFrame] | None = None
@@ -125,9 +128,9 @@ class _FakeSnowparkDataFrame:
         session: _FakeSnowparkSession | None = None,
         snowpark_columns: list[str] | None = None,
         snowpark_schema: object | None = None,
-        queries: dict[str, list[str]] | None = None,
+        queries: dict[str, list[str]] | None = _UNSET_QUERIES,
         plan: object | None = None,
-        unsortable_columns: set[str] | None = None,
+        unorderable_columns: set[str] | None = None,
         fail_unordered: bool = False,
         query_error: Exception | None = None,
         chunk_factory: Callable[[int, int], pd.DataFrame] | None = None,
@@ -136,15 +139,20 @@ class _FakeSnowparkDataFrame:
     ) -> None:
         resolved_columns = snowpark_columns or [str(column) for column in pdf.columns]
         assert len(resolved_columns) == len(pdf.columns)
+        resolved_queries: dict[str, list[str]] | None = (
+            {"queries": ["SELECT * FROM t"], "post_actions": []}
+            if queries is _UNSET_QUERIES
+            else queries
+        )
         self._state = _FakeSnowparkState(
             pdf=pdf,
             snowpark_columns=resolved_columns,
             explicit_count=row_count,
             session=session or _FakeSnowparkSession(),
             snowpark_schema=snowpark_schema,
-            queries=queries,
+            queries=resolved_queries,
             plan=plan,
-            unsortable_columns=unsortable_columns or set(),
+            unorderable_columns=unorderable_columns or set(),
             fail_unordered=fail_unordered,
             query_error=query_error,
             chunk_factory=chunk_factory,
@@ -259,7 +267,7 @@ class _FakeSnowparkDataFrame:
                     raise RuntimeError("unordered query failed")
                 result = self._state.pdf
             else:
-                unorderable = self._state.unsortable_columns.intersection(ordered)
+                unorderable = self._state.unorderable_columns.intersection(ordered)
                 if unorderable:
                     raise ValueError(
                         f"Columns {sorted(unorderable)} cannot be used in an ORDER BY."
@@ -474,7 +482,7 @@ def test_snowpark_falls_back_to_primary_sort_column_on_order_error() -> None:
     """
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
 
@@ -491,7 +499,7 @@ def test_snowpark_memoizes_full_order_failure_across_chunks(
     """Once a full ORDER BY fails, later chunks skip it and warn only once."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
@@ -508,7 +516,7 @@ def test_snowpark_primary_sort_error_propagates() -> None:
     """Explicit sort failures propagate instead of serving unsorted rows."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
 
@@ -525,7 +533,7 @@ def test_snowpark_final_unordered_query_error_propagates() -> None:
     """A genuine failure in the final unordered attempt reaches the caller."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2], "b": [2, 1]}),
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
         fail_unordered=True,
     )
     source = SnowparkDataframeSource(fake)
@@ -592,7 +600,7 @@ def test_snowpark_excludes_unorderable_schema_types_proactively(
             ("geo", _fake_snowpark_type("GeographyType")),
             ("vec", _fake_snowpark_type("VectorType")),
         ),
-        unsortable_columns={"geo", "vec"},
+        unorderable_columns={"geo", "vec"},
     )
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
@@ -615,7 +623,7 @@ def test_snowpark_ignores_sort_when_unorderable_schema_types_disable_sortable(
             ("id", _fake_snowpark_type("LongType")),
             ("geo", _fake_snowpark_type("GeographyType")),
         ),
-        unsortable_columns={"geo"},
+        unorderable_columns={"geo"},
     )
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
@@ -636,7 +644,7 @@ def test_snowpark_keeps_tiebreakers_enabled_when_both_sort_attempts_fail(
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
         queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
     warnings = _capture_warnings(monkeypatch)
@@ -807,7 +815,7 @@ def test_snowpark_sort_tiebreaker_failure_degrades_after_user_ordered_probe() ->
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2, 3], "b": [3, 2, 1]}),
         queries={"queries": ["SELECT a, b FROM t ORDER BY b DESC"]},
-        unsortable_columns={"a"},
+        unorderable_columns={"a"},
     )
     source = SnowparkDataframeSource(fake)
     # Chunk 0 preserved user ordering without attempting full ORDER BY.
@@ -978,7 +986,7 @@ def test_snowpark_schema_probe_degrades_when_ordering_unsupported() -> None:
     """The first-page schema probe falls back to an unordered query when no column is orderable."""
     fake = _FakeSnowparkDataFrame(
         pd.DataFrame({"a": [1, 2], "b": [3, 4]}),
-        unsortable_columns={"a", "b"},
+        unorderable_columns={"a", "b"},
     )
     source = SnowparkDataframeSource(fake)
 
@@ -1267,6 +1275,29 @@ def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
         (
             _FakeSnowparkDataFrame(
                 _make_pandas_df(),
+                queries=None,
+            ),
+            "could not verify",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={"queries": ["SELECT * FROM TABLE(RESULT_SCAN(-1))"]},
+            ),
+            "LAST_QUERY_ID",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
+                queries={
+                    "queries": ["SELECT * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()))"]
+                },
+            ),
+            "LAST_QUERY_ID",
+        ),
+        (
+            _FakeSnowparkDataFrame(
+                _make_pandas_df(),
                 queries={"queries": ["SELECT TOP 20000 a, b FROM t ORDER BY b DESC"]},
             ),
             "top-level `LIMIT`",
@@ -1288,6 +1319,9 @@ def test_snowpark_concurrent_chunk_loads_run_in_parallel() -> None:
         "missing_queries_key",
         "empty_queries_list",
         "select_sql_with_order_by",
+        "none_queries",
+        "relative_result_scan",
+        "last_query_id_result_scan",
         "select_top_sql",
     ],
 )
@@ -1375,11 +1409,46 @@ def test_try_create_native_source_rejects_broken_snowpark_queries_property(
         try_create_native_source(broken, lazy=True)
 
 
+def test_try_create_native_source_rejects_paginated_pre_action_result_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queries whose offset-paginated plan adds a pre-action RESULT_SCAN are rejected."""
+
+    class _PreActionLimitSnowpark(_FakeSnowparkDataFrame):
+        def limit(self, n: int, offset: int = 0) -> _FakeSnowparkDataFrame:
+            inner = (self.queries or {})["queries"][-1]
+            return _FakeSnowparkDataFrame(
+                self._state.pdf,
+                session=self._state.session,
+                queries={
+                    "queries": [
+                        inner,
+                        f"SELECT * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID())) LIMIT {n} OFFSET {offset}",
+                    ]
+                },
+            )
+
+    commented_df = _PreActionLimitSnowpark(
+        _make_pandas_df(),
+        queries={"queries": ["-- leading comment\nSELECT a, b FROM t"]},
+    )
+    monkeypatch.setattr(dataframe_util, "is_polars_lazyframe", lambda _data: False)
+    monkeypatch.setattr(
+        dataframe_util, "is_snowpark_data_object", lambda data: data is commented_df
+    )
+
+    assert try_create_native_source(commented_df, lazy=None) is None
+    with pytest.raises(StreamlitAPIException, match="RESULT_SCAN"):
+        try_create_native_source(commented_df, lazy=True)
+
+
 @pytest.mark.parametrize(
     "sql",
     [
         "SELECT a, b FROM t;",
         "/* lead */ WITH cte AS (SELECT a FROM t) SELECT a FROM cte",
+        "WITH cte AS (SELECT 1 AS call, 2 AS x) SELECT call, x AS procedure FROM cte",
+        "SELECT * FROM TABLE(RESULT_SCAN('01b2c3d4-0000-0000-0000-000000000000'))",
         "SELECT top, b FROM t",
         "SELECT * FROM (SELECT a, b FROM t LIMIT 100) sub",
         "(SELECT a FROM t1) UNION ALL (SELECT a FROM t2)",
@@ -1387,6 +1456,8 @@ def test_try_create_native_source_rejects_broken_snowpark_queries_property(
     ids=[
         "trailing_semicolon",
         "comment_and_cte",
+        "cte_selecting_call_and_procedure_alias",
+        "fixed_query_id_result_scan",
         "column_named_top",
         "subquery_limit",
         "parenthesized_union",

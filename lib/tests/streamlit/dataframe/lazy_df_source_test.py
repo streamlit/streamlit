@@ -95,7 +95,11 @@ class _FakeSnowparkObject:
         self.session = SimpleNamespace(
             _conn=SimpleNamespace(_thread_safe_session_enabled=thread_safe)
         )
-        self.queries = queries
+        self.queries = (
+            {"queries": ["SELECT * FROM t"], "post_actions": []}
+            if queries is None
+            else queries
+        )
         self.count_calls = 0
 
     def count(self) -> int:
