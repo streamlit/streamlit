@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import functools
 import json
 import math
 import os
@@ -3548,3 +3549,412 @@ class TestAppSecrets:
             assert response.status_code == 200
 
             assert secrets_singleton["auto_start_secret"] == "value"
+
+
+# Module-level helpers for TestCallableEntrypoint
+def _module_callable_main() -> None:
+    """Zero-argument synchronous entrypoint for callable st.App tests."""
+    return
+
+
+def _module_callable_with_args(label: str, *, suffix: str = "!") -> None:
+    """Entrypoint requiring one positional argument."""
+    _ = (label, suffix)
+
+
+async def _module_async_main() -> None:
+    """Async coroutine entrypoint (unsupported)."""
+    return
+
+
+async def _module_async_gen_main():
+    """Async generator entrypoint (unsupported)."""
+    yield 1
+
+
+def _module_sync_gen_main():
+    """Synchronous generator entrypoint (unsupported)."""
+    yield 1
+
+
+class _SyncCallableObject:
+    """Callable class instance accepting zero arguments."""
+
+    def __call__(self) -> None:
+        return None
+
+
+class _InheritedCallableObject(_SyncCallableObject):
+    """Subclass inheriting __call__ from its base class."""
+
+
+class _CallableObjectRequiringArg:
+    """Callable class instance requiring an argument."""
+
+    def __call__(self, required: int) -> None:
+        _ = required
+
+
+class _AsyncCallableObject:
+    """Callable class instance with async __call__."""
+
+    async def __call__(self) -> None:
+        return None
+
+
+class _GeneratorCallableObject:
+    """Callable class instance with generator __call__."""
+
+    def __call__(self):
+        yield 1
+
+
+class _MethodHost:
+    """Helper class providing a bound method entrypoint."""
+
+    def render(self) -> None:
+        return None
+
+
+class _SyncPartialSubclass(functools.partial):
+    """Partial subclass overriding __call__ with a zero-arg sync signature."""
+
+    def __call__(self) -> None:  # type: ignore[override]
+        return None
+
+
+class _ArgPartialSubclass(functools.partial):
+    """Partial subclass overriding __call__ with a required argument."""
+
+    def __call__(self, required: str) -> None:  # type: ignore[override]
+        _ = required
+
+
+class _AsyncPartialSubclass(functools.partial):
+    """Partial subclass overriding __call__ with an async coroutine."""
+
+    async def __call__(self) -> None:  # type: ignore[override]
+        return None
+
+
+class _StaticAsyncCallableObject:
+    """Helper callable whose __call__ is an async staticmethod."""
+
+    @staticmethod
+    async def __call__() -> None:
+        return None
+
+
+class _ClassAsyncCallableObject:
+    """Helper callable whose __call__ is an async classmethod."""
+
+    @classmethod
+    async def __call__(cls) -> None:
+        return None
+
+
+class _StaticGeneratorCallableObject:
+    """Helper callable whose __call__ is a generator staticmethod."""
+
+    @staticmethod
+    def __call__() -> Any:
+        yield "item"
+
+
+class _CallablePathLike:
+    """Object implementing both os.PathLike and __call__."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def __fspath__(self) -> str:
+        return self._path
+
+    def __call__(self) -> None:
+        raise AssertionError("PathLike object should take the path branch")
+
+
+class _BytesPathLike:
+    """Object implementing os.PathLike returning bytes (unsupported)."""
+
+    def __fspath__(self) -> bytes:
+        return b"main.py"
+
+
+class TestCallableEntrypoint:
+    """Tests for callable entrypoints in st.App."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_runtime(self, reset_runtime: None) -> None:
+        """Auto-use the reset_runtime fixture for all tests in this class."""
+
+    def test_accepts_valid_callable_shapes(self) -> None:
+        """All synchronous zero-arg file-backed callable shapes are accepted."""
+        this_file = Path(__file__).resolve()
+
+        def sync_decorator(fn: Any) -> Any:
+            @functools.wraps(fn)
+            def wrapper() -> None:
+                fn()
+
+            return wrapper
+
+        decorated = sync_decorator(_module_callable_main)
+
+        def with_defaults(x: int = 1, *args: Any, **kwargs: Any) -> None:
+            _ = (x, args, kwargs)
+
+        callables: list[Any] = [
+            _module_callable_main,
+            lambda: None,
+            _MethodHost().render,
+            functools.partial(_module_callable_with_args, "hi"),
+            functools.partial(
+                functools.partial(_module_callable_with_args, "hi"),
+                suffix="?",
+            ),
+            functools.partial(_SyncCallableObject()),
+            _SyncCallableObject(),
+            _InheritedCallableObject(),
+            decorated,
+            _SyncPartialSubclass(_module_callable_with_args),
+            with_defaults,
+        ]
+
+        for fn in callables:
+            app = App(fn)
+            assert app.script_path == this_file
+            assert app._script_entrypoint is fn
+
+    @pytest.mark.parametrize(
+        "bad_input",
+        [None, 123, ["main.py"], _BytesPathLike()],
+        ids=["none", "int", "list", "bytes_pathlike"],
+    )
+    def test_rejects_unsupported_script_path_types(self, bad_input: Any) -> None:
+        """Non-path, non-callable inputs raise StreamlitInvalidParameterTypeError."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
+            App(bad_input)
+        assert "script_path" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "async_callable",
+        [
+            _module_async_main,
+            _module_async_gen_main,
+            functools.partial(_module_async_main),
+            _AsyncCallableObject(),
+            functools.partial(_AsyncCallableObject()),
+            _AsyncPartialSubclass(_module_callable_main),
+            _StaticAsyncCallableObject(),
+            _ClassAsyncCallableObject(),
+        ],
+        ids=[
+            "async_fn",
+            "async_gen_fn",
+            "partial_async_fn",
+            "async_callable_obj",
+            "partial_async_callable_obj",
+            "async_partial_subclass",
+            "static_async_callable_obj",
+            "class_async_callable_obj",
+        ],
+    )
+    def test_rejects_async_callables(self, async_callable: Any) -> None:
+        """Async functions, async generators, and async callable instances are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(async_callable)
+        assert exc_info.value.error_id == "app-async-callable-not-supported"
+
+    @pytest.mark.parametrize(
+        "generator_callable",
+        [
+            _module_sync_gen_main,
+            functools.partial(_module_sync_gen_main),
+            _GeneratorCallableObject(),
+            functools.partial(_GeneratorCallableObject()),
+            _StaticGeneratorCallableObject(),
+        ],
+        ids=[
+            "sync_gen_fn",
+            "partial_sync_gen_fn",
+            "gen_callable_obj",
+            "partial_gen_callable_obj",
+            "static_gen_callable_obj",
+        ],
+    )
+    def test_rejects_generator_callables(self, generator_callable: Any) -> None:
+        """Generator functions and generator callable instances are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(generator_callable)
+        assert exc_info.value.error_id == "app-generator-callable-not-supported"
+
+    @pytest.mark.parametrize(
+        "arg_callable",
+        [
+            _module_callable_with_args,
+            functools.partial(_module_callable_with_args, suffix="?"),
+            _CallableObjectRequiringArg(),
+            _ArgPartialSubclass(_module_callable_main),
+        ],
+        ids=[
+            "fn_with_required_arg",
+            "partial_missing_required_arg",
+            "callable_obj_requiring_arg",
+            "arg_partial_subclass",
+        ],
+    )
+    def test_rejects_callables_requiring_arguments(self, arg_callable: Any) -> None:
+        """Callables whose signature cannot bind zero arguments are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(arg_callable)
+        assert exc_info.value.error_id == "app-callable-requires-arguments"
+
+    def test_rejects_non_file_backed_callables(self) -> None:
+        """Callables defined via exec() or C builtins without a source file are rejected."""
+        namespace: dict[str, Any] = {}
+        exec("def dynamic_main():\n    pass\n", namespace)
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(namespace["dynamic_main"])
+        assert exc_info.value.error_id == "app-callable-missing-source-file"
+
+        with pytest.raises(StreamlitAPIException) as builtin_exc:
+            App(dict)  # type: ignore[arg-type]
+        assert builtin_exc.value.error_id == "app-callable-missing-source-file"
+
+    def test_resolves_cross_module_callable_and_broken_wrapped_descriptor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Cross-module callables anchor to their own module, and broken __wrapped__ falls back."""
+        import importlib
+
+        external_file = tmp_path / "external_ui_mod.py"
+        external_file.write_text("def render_ui() -> None:\n    pass\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        mod = importlib.import_module("external_ui_mod")
+        try:
+            app = App(mod.render_ui)
+            assert app.script_path == external_file.resolve()
+        finally:
+            sys.modules.pop("external_ui_mod", None)
+
+        class _BrokenWrappedCallable:
+            @property
+            def __wrapped__(self) -> Any:
+                raise RuntimeError("broken descriptor")
+
+            def __call__(self) -> None:
+                return None
+
+        fallback_app = App(_BrokenWrappedCallable())
+        assert fallback_app.script_path == Path(__file__).resolve()
+
+    def test_pathlike_takes_precedence_over_callable(self, simple_script: Path) -> None:
+        """An object implementing both __fspath__ and __call__ stays on the path branch."""
+        dual = _CallablePathLike(str(simple_script))
+        app = App(dual)  # type: ignore[arg-type]
+        assert app.script_path == Path(str(simple_script))
+        assert app._script_entrypoint is None
+
+    def test_create_runtime_forwards_script_entrypoint(self) -> None:
+        """_create_runtime populates RuntimeConfig.script_entrypoint."""
+        app = App(_module_callable_main)
+        runtime_instance = app._create_runtime()
+        assert runtime_instance._script_entrypoint is _module_callable_main
+        assert runtime_instance._main_script_path == str(Path(__file__).resolve())
+
+    def test_app_run_keeps_callable_source_path_and_anchors_config_to_launcher(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """App.run() pins config._main_script_path to launcher while keeping callable's path."""
+        launcher = tmp_path / "launcher.py"
+        launcher.write_text("import streamlit as st\n")
+
+        monkeypatch.setattr(config, "_main_script_path", None)
+        monkeypatch.setattr(config, "_server_mode", None)
+        monkeypatch.setattr(sys, "argv", [str(launcher)])
+
+        app = App(_module_callable_main)
+        expected_source = Path(__file__).resolve()
+        assert app.script_path == expected_source
+
+        with (
+            patch("streamlit.web.bootstrap.load_config_options"),
+            patch("streamlit.web.bootstrap._prepare_asgi_app_run_context"),
+            patch("streamlit.web.server.starlette.starlette_server.UvicornRunner"),
+        ):
+            app.run()
+
+        assert config._main_script_path == str(launcher.resolve())
+        assert app._resolve_script_path() == expected_source
+
+    @pytest.mark.parametrize(
+        ("initial_mode", "external_lifespan", "mounted_fallback", "expected_mode"),
+        [
+            ("starlette-app", False, False, "starlette-app-callable"),
+            ("starlette-app-direct", False, False, "starlette-app-direct-callable"),
+            (None, False, False, "asgi-server-callable"),
+            ("starlette-app", True, False, "asgi-mounted-callable"),
+            (None, False, True, "asgi-mounted-callable"),
+            ("asgi-server-callable", False, False, "asgi-server-callable"),
+        ],
+        ids=[
+            "starlette_app",
+            "starlette_app_direct",
+            "asgi_server",
+            "external_lifespan",
+            "mounted_fallback",
+            "already_callable",
+        ],
+    )
+    def test_set_server_mode_records_callable_variants(
+        self,
+        initial_mode: Any,
+        external_lifespan: bool,
+        mounted_fallback: bool,
+        expected_mode: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """_set_server_mode maps callable apps to their -callable mode idempotently."""
+        monkeypatch.setattr(config, "_server_mode", initial_mode)
+        app = App(_module_callable_main)
+        app._external_lifespan = external_lifespan
+
+        app._set_server_mode(mounted_fallback=mounted_fallback)
+        assert config._server_mode == expected_mode
+
+        # Calling a second time is idempotent.
+        app._set_server_mode(mounted_fallback=mounted_fallback)
+        assert config._server_mode == expected_mode
+
+    @patch_config_options(
+        {
+            "server.baseUrlPath": "",
+            "global.developmentMode": False,
+            "server.enableXsrfProtection": False,
+            "server.scriptHealthCheckEnabled": True,
+        }
+    )
+    def test_callable_app_serves_health_and_script_health_check(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Callable App runs end-to-end under TestClient and passes script health check."""
+        monkeypatch.setattr(config, "_server_mode", None)
+        calls: list[str] = []
+
+        def entrypoint() -> None:
+            calls.append("ran")
+
+        app = App(entrypoint)
+        with TestClient(app) as client:
+            assert config._server_mode == "asgi-server-callable"
+            health = client.get("/_stcore/health")
+            assert health.status_code == 200
+
+            script_health = client.get("/_stcore/script-health-check")
+            assert script_health.status_code == 200
+            assert script_health.text == "ok"
+            assert calls == ["ran"]

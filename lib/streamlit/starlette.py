@@ -15,10 +15,22 @@
 """Starlette integration for Streamlit.
 
 This module provides the ASGI-compatible App class for running Streamlit
-applications with any ASGI server (uvicorn, hypercorn, etc.).
+applications directly via ``App.run()``, ``streamlit run``, or any ASGI server
+(uvicorn, hypercorn, etc.).
 
 Example
 -------
+Single-file app with a callable entrypoint:
+
+>>> import streamlit as st
+>>>
+>>> def main():
+...     st.title("Hello")
+>>>
+>>> app = st.App(main)
+
+Path-based app:
+
 >>> import streamlit as st
 >>> app = st.App("main.py")
 

@@ -27,7 +27,7 @@ Invoke this skill when the user's request involves:
 - Building chat, conversational, or agentic UIs (AI assistants, thinking expanders, chain-of-thought, tool-call timelines)
 - Styling widgets (button colors, backgrounds, CSS customization)
 - Accessibility, WCAG, captions, contrast, or accessible naming (`alt=`, labels, screen readers)
-- Advanced server configuration with `st.App`, ASGI, Starlette, FastAPI integration, custom routes, middleware, or lifespan hooks
+- Single-file Python-executable apps (`python app.py` / `uv run app.py` with `st.App` and `App.run()`) and advanced server configuration with `st.App`, ASGI, Starlette, FastAPI integration, custom routes, middleware, or lifespan hooks
 - Any question about Streamlit widgets, layouts, or components
 
 **Trigger phrases:** "streamlit", "st.", "st.App", "dashboard", "app.py", "beautify app", "make it look better", "modernize", "style", "CSS", "color", "background", "theme", "button", "slow rerun", "session state", "performance", "faster", "cache", "chat", "agentic", "chain of thought", "accessibility", "a11y", "WCAG", "alt text", "captions", "contrast", "screen reader", "readable contrast"
@@ -181,7 +181,7 @@ Use this routing table to select reference(s). **Always read the reference file*
 | **Structuring app code** — when to split into modules vs keep in one file, helper functions, and clean project organization patterns | read `references/code-organization.md` |
 | **Environment and dependency setup** — Python environment management, installing packages, scaffolding a production-ready project (`assets/templates/project-starter/`), configuring linting/formatting (`ruff`) and type checking (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
 | **Streamlit CLI and configuration** — `streamlit run`, `streamlit config`, looking up docstrings (`streamlit docs <command>`), `.streamlit/config.toml` (script-level and project-level), port settings, and server options | read `references/cli.md` |
-| **Advanced server configuration** — `st.App`, ASGI entry points, custom HTTP routes, middleware, lifespan hooks, programmatic secrets, exception handlers, and FastAPI/Starlette mounting | read `references/server-asgi.md` |
+| **Advanced server configuration & single-file launchers** — `st.App` (script paths or callable entrypoints), direct `python app.py` / `uv run app.py` launchers (`App.run()`), ASGI entry points, custom HTTP routes, middleware, lifespan hooks, programmatic secrets, exception handlers, and FastAPI/Starlette mounting | read `references/server-asgi.md` |
 | **Requiring users to sign in** — `st.login`/`st.logout`/`st.user` with OIDC, gating on `st.user.is_logged_in`, and `[auth]` secrets configuration (not a hand-rolled password gate) | read `references/authentication.md` |
 | **Checking that a change works, debugging a running app, or writing automated tests** — the agent API (`--server.enableAgentApi=true`, `POST /_stcore/agent/interact`) to drive the real app over HTTP while you develop, and `st.testing.v1.AppTest` for headless, in-process tests (simulate widgets, assert on elements) instead of launching a browser | read `references/testing.md` |
 

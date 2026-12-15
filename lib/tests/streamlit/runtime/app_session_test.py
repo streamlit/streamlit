@@ -404,6 +404,7 @@ class AppSessionTest(unittest.TestCase):
             on_script_error=None,
             local_sources_watcher=session._local_sources_watcher,
             event_loop=session._script_event_loop,
+            script_entrypoint=None,
         )
 
         assert session._scriptrunner is not None
@@ -4203,3 +4204,54 @@ def test_create_detached_script_run_ctx_shares_state_and_drops_messages() -> Non
 
     contextvars.copy_context().run(enqueue_with_thread_state)
     assert session.flush_browser_queue() == []
+
+
+def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> None:
+    """Callable entrypoints disable LocalSourcesWatcher and pages/ while keeping config/secrets watchers."""
+
+    def main() -> None:
+        return None
+
+    with (
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(),
+        ),
+        patch("streamlit.runtime.app_session.LocalSourcesWatcher") as mock_watcher,
+        patch(
+            "streamlit.runtime.app_session.config.on_config_parsed",
+            return_value=MagicMock(),
+        ) as mock_on_config_parsed,
+        patch(
+            "streamlit.runtime.app_session.secrets_singleton.file_change_listener.connect"
+        ) as mock_secrets_connect,
+        patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner,
+    ):
+        session = AppSession(
+            script_data=ScriptData("/fake/script_path.py", script_entrypoint=main),
+            uploaded_file_manager=MagicMock(spec=UploadedFileManager),
+            script_cache=MagicMock(),
+            message_enqueued_callback=None,
+            user_info={"email": "test@example.com"},
+        )
+        try:
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert session._pages_manager._disable_pages_directory is True
+            mock_on_config_parsed.assert_called_once()
+            mock_secrets_connect.assert_called_once()
+
+            # Reconnecting (disconnect + register_file_watchers) still does not
+            # create LocalSourcesWatcher.
+            session.disconnect_file_watchers()
+            session.register_file_watchers()
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert mock_on_config_parsed.call_count == 2
+            assert mock_secrets_connect.call_count == 2
+
+            session._create_scriptrunner(initial_rerun_data=RerunData())
+            assert mock_scriptrunner.call_args.kwargs["script_entrypoint"] is main
+            assert mock_scriptrunner.call_args.kwargs["local_sources_watcher"] is None
+        finally:
+            session.shutdown()

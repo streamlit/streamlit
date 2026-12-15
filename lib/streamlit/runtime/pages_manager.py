@@ -39,12 +39,15 @@ class PagesManager:
         self,
         main_script_path: ScriptPath,
         script_cache: ScriptCache | None = None,
+        *,
+        disable_pages_directory: bool = False,
         **kwargs: Any,
     ) -> None:
         self._lock = threading.Lock()
         self._main_script_path = main_script_path
         self._main_script_hash: PageHash = calc_hash(main_script_path)
         self._script_cache = script_cache
+        self._disable_pages_directory = disable_pages_directory
         self._intended_page_script_hash: PageHash | None = None
         self._intended_page_name: PageName | None = None
         self._current_page_script_hash: PageHash = ""
@@ -57,10 +60,17 @@ class PagesManager:
         # NOTE: we will update the feature if the flag has not been set
         #       this means that if users use v2 behavior, the flag will
         #       always be set to False
-        if PagesManager.uses_pages_directory is None:
+        if not disable_pages_directory and PagesManager.uses_pages_directory is None:
             PagesManager.uses_pages_directory = Path(
                 self.main_script_parent / "pages"
             ).exists()
+
+    @property
+    def is_pages_directory_enabled(self) -> bool:
+        """Whether legacy ``pages/`` directory mode is active for this manager."""
+        if self._disable_pages_directory:
+            return False
+        return bool(PagesManager.uses_pages_directory)
 
     @property
     def main_script_path(self) -> ScriptPath:

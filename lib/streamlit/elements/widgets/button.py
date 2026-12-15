@@ -59,6 +59,7 @@ from streamlit.errors import (
 from streamlit.file_util import get_main_script_directory, normalize_path_join
 from streamlit.navigation.page import (
     Page,
+    _raise_if_page_created_outside_run,
     _raise_if_unsafe_page_path,
     _validate_registered_page,
 )
@@ -71,7 +72,6 @@ from streamlit.proto.LinkButton_pb2 import LinkButton as LinkButtonProto
 from streamlit.proto.PageLink_pb2 import PageLink as PageLinkProto
 from streamlit.runtime.download_data_util import convert_data_to_bytes_and_infer_mime
 from streamlit.runtime.metrics_util import gather_metrics
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import ScriptRunContext, get_script_run_ctx
 from streamlit.runtime.state import (
     WidgetArgs,
@@ -1777,6 +1777,7 @@ class ButtonMixin:
             page_link_proto.help = to_help_str(help)
 
         if isinstance(page, Page):
+            _raise_if_page_created_outside_run(page)
             if label is None:
                 page_link_proto.label = page.title
             if icon is None:
@@ -1857,7 +1858,10 @@ class ButtonMixin:
                 raise StreamlitPageNotFoundError(
                     page=page,
                     main_script_directory=main_script_directory,
-                    uses_pages_directory=bool(PagesManager.uses_pages_directory),
+                    # Identity check avoids truthy MagicMock values in unit tests.
+                    uses_pages_directory=(
+                        ctx.pages_manager.is_pages_directory_enabled is True
+                    ),
                 )
 
         return self.dg._enqueue(

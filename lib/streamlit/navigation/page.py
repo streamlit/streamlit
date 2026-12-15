@@ -331,6 +331,8 @@ class Page:
         pg.run()
     """
 
+    _created_outside_run: bool = False
+
     @gather_metrics("Page", _positional_arg_offset=1)
     def __init__(
         self,
@@ -347,6 +349,9 @@ class Page:
         # have a _default property. This way we can always tell which script needs to run.
         self._default: bool = default
         self._external_url: str | None = None
+        self._created_outside_run: bool = False
+        # Set to True by st.navigation on the selected page.
+        self._can_be_called: bool = False
 
         # Validate and store visibility before potential early return
         if visibility not in {"visible", "hidden"}:
@@ -356,6 +361,7 @@ class Page:
 
         ctx = get_script_run_ctx()
         if not ctx:
+            self._created_outside_run = True
             return
 
         # Check if page is an external URL
@@ -395,7 +401,6 @@ class Page:
                 )
             _raise_if_nested_url_path(self._url_path)
 
-            self._can_be_called: bool = False
             return
 
         if isinstance(page, (str, Path)):
@@ -458,9 +463,6 @@ class Page:
             self._url_path = stripped_url_path
             _raise_if_nested_url_path(self._url_path)
 
-        # used by st.navigation to ordain a page as runnable
-        self._can_be_called = False
-
     @property
     def title(self) -> str:
         """The title of the page.
@@ -472,6 +474,7 @@ class Page:
 
         The title supports GitHub-flavored Markdown as described in ``st.Page``.
         """
+        _raise_if_page_created_outside_run(self)
         return self._title
 
     @property
@@ -480,6 +483,7 @@ class Page:
 
         If no icon was declared in ``st.Page``, this property returns ``""``.
         """
+        _raise_if_page_created_outside_run(self)
         return self._icon
 
     @property
@@ -505,6 +509,7 @@ class Page:
         The default page will always have a ``url_path`` of ``""`` to indicate
         the root URL (e.g. homepage).
         """
+        _raise_if_page_created_outside_run(self)
         return "" if self._default else self._url_path
 
     @property
@@ -527,6 +532,7 @@ class Page:
         the external URL in a new browser tab instead of navigating within
         the app.
         """
+        _raise_if_page_created_outside_run(self, only_in_script_run=True)
         return self._external_url is not None
 
     @property
@@ -535,6 +541,7 @@ class Page:
 
         Returns ``None`` if this is not an external URL page.
         """
+        _raise_if_page_created_outside_run(self, only_in_script_run=True)
         return self._external_url
 
     def run(self) -> None:
@@ -549,6 +556,11 @@ class Page:
         to the external URL is handled by the frontend.
 
         """
+        # Keep bare-mode `st.navigation(...).run()` a no-op outside a script run
+        # (st.navigation marks the returned page callable), while rejecting both
+        # direct `.run()` calls and any `.run()` inside an active script run.
+        _raise_if_page_created_outside_run(self, only_in_script_run=self._can_be_called)
+
         if not self._can_be_called:
             raise StreamlitAPIException(
                 "This page cannot be called directly. Only the page returned from st.navigation can be called once.",
@@ -585,6 +597,23 @@ class Page:
 # Keep this alias for backward compatibility with existing imports and
 # isinstance checks.
 StreamlitPage = Page
+
+
+def _raise_if_page_created_outside_run(
+    page: Page, *, only_in_script_run: bool = False
+) -> None:
+    """Raise an error if ``page`` was instantiated outside a script run."""
+    # Identity check avoids triggering on truthy MagicMock(spec=Page) instances in tests.
+    if getattr(page, "_created_outside_run", False) is not True:
+        return
+    if only_in_script_run and get_script_run_ctx(suppress_warning=True) is None:
+        return
+    raise StreamlitAPIException(
+        "This `st.Page` object was created outside of a Streamlit script run "
+        "(for example, at module import time in an `st.App` callable app). "
+        "Create `st.Page` objects inside your app entrypoint callable instead.",
+        error_id="page-created-outside-script-run",
+    )
 
 
 def _create_page(page: str | Path, *, default: bool = False) -> Page:

@@ -235,7 +235,9 @@ class AppSession:
         self._script_cache = script_cache
         self._on_script_error = on_script_error
         self._pages_manager = PagesManager(
-            script_data.main_script_path, self._script_cache
+            script_data.main_script_path,
+            self._script_cache,
+            disable_pages_directory=script_data.script_entrypoint is not None,
         )
 
         # The browser queue contains messages that haven't yet been
@@ -341,12 +343,16 @@ class AppSession:
         if config.get_option("server.fileWatcherType") == "none":
             return
 
-        if self._local_sources_watcher is None:
-            self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+        # AppSession retains callable entrypoints for the process lifetime, so
+        # evicting modules on edit would leave stale callable globals and trigger
+        # no-op reruns.
+        if self._script_data.script_entrypoint is None:
+            if self._local_sources_watcher is None:
+                self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
 
-        self._local_sources_watcher.register_file_change_callback(
-            self._on_source_file_changed
-        )
+            self._local_sources_watcher.register_file_change_callback(
+                self._on_source_file_changed
+            )
         self._stop_config_listener = config.on_config_parsed(
             self._on_source_file_changed, force_connect=True
         )
@@ -786,6 +792,7 @@ class AppSession:
             on_script_error=self._on_script_error,
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
+            script_entrypoint=self._script_data.script_entrypoint,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:

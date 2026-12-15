@@ -17,11 +17,14 @@
 from __future__ import annotations
 
 import copy
+import functools
+import inspect
+import os
 import sys
 from collections.abc import Mapping as MappingABC
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
 
 from streamlit import config
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
@@ -97,6 +100,163 @@ _RESERVED_ROUTE_PREFIXES: Final[tuple[str, ...]] = (
     f"/{BASE_ROUTE_COMPONENT}/",  # Custom component serving
     f"/{BASE_ROUTE_STATIC}/",  # Frontend assets (JS/CSS bundles)
 )
+
+_CALLABLE_SERVER_MODES: Final[
+    dict[
+        str,
+        Literal[
+            "starlette-app-callable",
+            "starlette-app-direct-callable",
+            "asgi-server-callable",
+            "asgi-mounted-callable",
+        ],
+    ]
+] = {
+    "starlette-app": "starlette-app-callable",
+    "starlette-app-direct": "starlette-app-direct-callable",
+    "asgi-server": "asgi-server-callable",
+    "asgi-mounted": "asgi-mounted-callable",
+}
+
+
+def _is_custom_partial(obj: Any) -> TypeGuard[functools.partial[Any]]:
+    """Return whether ``obj`` is a ``functools.partial`` subclass overriding ``__call__``."""
+    return (
+        isinstance(obj, functools.partial)
+        and type(obj).__call__ is not functools.partial.__call__
+    )
+
+
+def _unwrap_inherited_partial(obj: Any) -> Any:
+    """Unwrap ``functools.partial`` layers that inherit ``partial.__call__``.
+
+    Stops at subclasses that override ``__call__`` so validation and source
+    resolution inspect the custom ``__call__`` instead of the wrapped ``func``.
+    """
+    current = obj
+    seen: set[int] = set()
+    while isinstance(current, functools.partial) and not _is_custom_partial(current):
+        obj_id = id(current)
+        if obj_id in seen:  # pragma: no cover - defensive
+            break
+        seen.add(obj_id)
+        current = current.func
+    return current
+
+
+def _get_type_call_attr(obj_type: type[Any]) -> Any:
+    """Return the underlying function for ``obj_type.__call__``, unwrapping descriptors."""
+    call_attr = inspect.getattr_static(obj_type, "__call__", None)
+    if isinstance(call_attr, (staticmethod, classmethod)):
+        return call_attr.__func__
+    return call_attr
+
+
+def _is_callable_instance(obj: Any) -> bool:
+    """Return whether ``obj`` should be inspected via ``type(obj).__call__``.
+
+    ``functools.partial`` subclasses overriding ``__call__`` need an explicit
+    check because ``functools.partial`` implements ``__get__`` (making
+    ``inspect.isroutine`` return ``True`` on Python 3.14+).
+    """
+    return (
+        not inspect.isroutine(obj) and not isinstance(obj, type)
+    ) or _is_custom_partial(obj)
+
+
+def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
+    """Validate that a callable entrypoint is synchronous and accepts zero arguments."""
+    unwrapped = _unwrap_inherited_partial(entrypoint)
+    candidates: list[Any] = [unwrapped]
+    if _is_callable_instance(unwrapped):
+        call_attr = _get_type_call_attr(type(unwrapped))
+        if call_attr is not None:
+            candidates.append(call_attr)
+
+    for candidate in candidates:
+        if inspect.iscoroutinefunction(candidate) or inspect.isasyncgenfunction(
+            candidate
+        ):
+            raise StreamlitAPIException(
+                "st.App does not support async callables as entrypoints. "
+                "Pass a synchronous zero-argument callable instead.",
+                error_id="app-async-callable-not-supported",
+            )
+        if inspect.isgeneratorfunction(candidate):
+            raise StreamlitAPIException(
+                "st.App does not support generator functions as entrypoints. "
+                "Pass a regular synchronous zero-argument callable instead.",
+                error_id="app-generator-callable-not-supported",
+            )
+
+    # inspect.signature inspects functools.partial.func instead of __call__, so
+    # pass __call__ directly for partial subclasses that override it.
+    sig_target: Any = (
+        entrypoint.__call__ if _is_custom_partial(entrypoint) else entrypoint
+    )
+    try:
+        signature = inspect.signature(sig_target, follow_wrapped=False)
+    except (ValueError, TypeError):
+        # Some callables (e.g., C builtins) have no inspectable signature;
+        # avoid falsely rejecting them here.
+        return
+
+    try:
+        signature.bind()
+    except TypeError as exc:
+        raise StreamlitAPIException(
+            "st.App callable entrypoints must be invokable with no arguments. "
+            "Bind any required parameters with `functools.partial` or a wrapper "
+            "function.",
+            error_id="app-callable-requires-arguments",
+        ) from exc
+
+
+def _resolve_callable_source_path(entrypoint: Callable[[], None]) -> Path:
+    """Resolve the filesystem source file for a callable entrypoint."""
+    target = _unwrap_inherited_partial(entrypoint)
+    try:
+        unwrapped = inspect.unwrap(target)
+    except Exception:
+        # Fall back to target if a custom __wrapped__ descriptor raises or cycles.
+        unwrapped = target
+
+    base_candidates: list[Any] = [unwrapped]
+    if unwrapped is not target:
+        base_candidates.append(target)
+
+    candidates: list[Any] = []
+    for candidate in base_candidates:
+        candidates.append(candidate)
+        if _is_callable_instance(candidate):
+            candidate_type = type(candidate)
+            candidates.append(candidate_type)
+            call_attr = _get_type_call_attr(candidate_type)
+            if call_attr is not None:
+                candidates.append(call_attr)
+
+    for candidate in candidates:
+        try:
+            source_file = inspect.getsourcefile(candidate)
+        except (TypeError, OSError):
+            continue
+
+        # Skip synthetic filenames such as <string> or <stdin>.
+        if not source_file or (
+            source_file.startswith("<") and source_file.endswith(">")
+        ):
+            continue
+
+        resolved_path = Path(source_file).resolve()
+        if resolved_path.is_file():
+            return resolved_path
+
+    raise StreamlitAPIException(
+        "Could not determine a source file for the st.App callable entrypoint. "
+        "Define the callable in a Python source file on disk instead of an "
+        "interactive session, `python -c`, or dynamically evaluated code.",
+        error_id="app-callable-missing-source-file",
+    )
 
 
 def _validate_run_config(
@@ -317,11 +477,34 @@ class App:
 
     Parameters
     ----------
-    script_path : str | Path
-        Path to the main Streamlit script. Can be absolute or relative. Relative
-        paths are resolved based on context: when started via ``streamlit run``,
-        they resolve relative to the main script; when started directly via uvicorn
-        or another ASGI server, they resolve relative to the current working directory.
+    script_path : str | Path | Callable[[], None]
+        The app entrypoint: either a path to a Streamlit script or a
+        zero-argument synchronous callable defined in a Python source file on
+        disk.
+
+        - If a path (``str`` or ``Path``), relative paths are resolved based on
+          context: when started via ``streamlit run`` or ``App.run()``, they
+          resolve relative to the launcher script; when started directly via
+          uvicorn or another ASGI server, they resolve relative to the current
+          working directory.
+        - If a callable, Streamlit invokes it directly on every full app rerun
+          (so ``if __name__ == "__main__":`` guards do not re-enter), and
+          anchors static file serving and relative ``st.Page`` paths to its
+          source file. Callable entrypoints differ from script paths in a few
+          ways:
+
+          - Streamlit rejects async functions, generators, and callables that
+            require arguments.
+          - Local source file auto-reload is disabled (restart the process
+            after edits, or use ``uvicorn app:app --reload``).
+          - Streamlit ignores legacy ``pages/`` directories; use
+            ``st.navigation`` and create ``st.Page`` objects inside the
+            callable.
+          - Streamlit magic does not rewrite bare expressions inside the
+            callable.
+          - Module globals and closure state persist across reruns and
+            concurrent sessions; store per-session state in
+            ``st.session_state``.
     secrets : Mapping[str, SecretsValue] | None
         A dictionary of secrets to make available via ``st.secrets``. Supported
         value types are: ``str``, ``int``, ``float``, ``bool``, ``list``, and nested
@@ -370,7 +553,16 @@ class App:
 
     Examples
     --------
-    Basic usage:
+    Single-file app with a callable entrypoint:
+
+    >>> import streamlit as st
+    >>>
+    >>> def main():
+    ...     st.title("Hello from a single file")
+    >>>
+    >>> app = st.App(main)
+
+    Basic path-based usage:
 
     >>> import streamlit as st
     >>> app = st.App("main.py")
@@ -440,7 +632,7 @@ class App:
 
     def __init__(
         self,
-        script_path: str | Path,
+        script_path: str | Path | Callable[[], None],
         *,
         secrets: Mapping[str, SecretsValue] | None = None,
         lifespan: (
@@ -454,7 +646,29 @@ class App:
     ) -> None:
         from streamlit.runtime.secrets import _validate_secrets_value
 
-        self._script_path = Path(script_path)
+        self._script_entrypoint: Callable[[], None] | None = None
+        # Check PathLike before callable so objects implementing both stay on the path branch.
+        if isinstance(script_path, (str, os.PathLike)):
+            raw_path = os.fspath(script_path)
+            if not isinstance(raw_path, str):
+                raise StreamlitInvalidParameterTypeError(
+                    "script_path",
+                    type(script_path).__name__,
+                    ["str", "Path", "Callable"],
+                )
+            self._script_path = (
+                script_path if isinstance(script_path, Path) else Path(raw_path)
+            )
+        elif callable(script_path):
+            _validate_callable_entrypoint(script_path)
+            self._script_path = _resolve_callable_source_path(script_path)
+            self._script_entrypoint = script_path
+        else:
+            raise StreamlitInvalidParameterTypeError(
+                "script_path",
+                type(script_path).__name__,
+                ["str", "Path", "Callable"],
+            )
         self._user_lifespan = lifespan
         self._user_routes = list(routes) if routes else []
         self._user_middleware = list(middleware) if middleware else []
@@ -528,7 +742,7 @@ class App:
 
     @property
     def script_path(self) -> Path:
-        """The entry point script path."""
+        """The entry point script path, or the resolved source file for a callable entrypoint."""
         return self._script_path
 
     @property
@@ -539,13 +753,14 @@ class App:
     def run(self, *, config: Mapping[str, Any] | None = None) -> None:
         """Start a local Streamlit server for this app and block until stopped.
 
-        Intended for launching an st.App launcher module directly, e.g.
-        ``python app.py``, ``uv run app.py``, or
-        ``uvx --with streamlit python app.py``. Reuses the same embedded ASGI
-        server runner that ``streamlit run`` uses for st.App scripts.
+        Intended for launching a single-file ``st.App(main)`` script or
+        ``st.App`` launcher module directly, e.g. ``python app.py``,
+        ``uv run app.py``, or ``uvx --with streamlit python app.py``. Reuses
+        the same embedded ASGI server runner that ``streamlit run`` uses for
+        ``st.App`` scripts.
 
-        ``uv run app.py`` is useful for shareable launcher scripts that declare
-        their dependencies inline with PEP 723 script metadata.
+        ``uv run app.py`` is useful for self-contained apps that declare their
+        dependencies inline with PEP 723 script metadata.
 
         Parameters
         ----------
@@ -558,34 +773,45 @@ class App:
 
         Examples
         --------
-        Launch a launcher module directly with ``python app.py``:
+        Launch a single-file callable app directly with ``python app.py``:
 
         >>> import streamlit as st
         >>>
-        >>> app = st.App("dashboard.py")
+        >>> def main():
+        ...     st.title("Hello from a single file")
+        >>>
+        >>> app = st.App(main)
         >>>
         >>> if __name__ == "__main__":
         ...     app.run()
 
-        Pin server settings so the launcher is fully self-contained:
+        Pin server settings so the script is fully self-contained:
 
         >>> if __name__ == "__main__":
         ...     app.run(config={"server.port": 8502, "server.address": "0.0.0.0"})
 
-        A launcher run with ``uv run app.py`` can include its dependencies in
-        the script:
+        A single-file app run with ``uv run app.py`` can include its
+        dependencies inline using PEP 723 metadata:
 
-        # /// script
-        # dependencies = [
-        #   "streamlit",
-        # ]
-        # ///
-        import streamlit as st
+        .. code-block:: python
+           :filename: app.py
 
-        app = st.App("dashboard.py")
+           # /// script
+           # dependencies = [
+           #   "streamlit",
+           # ]
+           # ///
+           import streamlit as st
 
-        if __name__ == "__main__":
-            app.run()
+
+           def main():
+               st.title("Self-contained Streamlit app")
+
+
+           app = st.App(main)
+
+           if __name__ == "__main__":
+               app.run()
         """
         import click
 
@@ -749,8 +975,23 @@ class App:
                     ttl_seconds=config.get_option("server.disconnectedSessionTTL")
                 ),
                 on_script_error=self._on_script_error,
+                script_entrypoint=self._script_entrypoint,
             ),
         )
+
+    def _set_server_mode(self, *, mounted_fallback: bool = False) -> None:
+        """Set ``config._server_mode`` for telemetry, using the ``-callable`` variant when applicable."""
+        if self._external_lifespan:
+            # App is mounted on another framework - this takes precedence over CLI mode
+            # because it reflects the actual architectural pattern being used.
+            config._server_mode = "asgi-mounted"
+        elif config._server_mode is None:
+            config._server_mode = "asgi-mounted" if mounted_fallback else "asgi-server"
+
+        if self._script_entrypoint is not None and config._server_mode is not None:
+            callable_mode = _CALLABLE_SERVER_MODES.get(config._server_mode)
+            if callable_mode is not None:
+                config._server_mode = callable_mode
 
     @asynccontextmanager
     async def _combined_lifespan(self, _app: Starlette) -> AsyncGenerator[None, None]:
@@ -767,17 +1008,7 @@ class App:
             )
 
         # Set server mode for metrics tracking.
-        # We need to detect if the app is mounted on another framework (FastAPI, etc.)
-        # based on the _external_lifespan flag, which is set when lifespan() is called.
-        if self._external_lifespan:
-            # App is mounted on another framework - this takes precedence over CLI mode
-            # because it reflects the actual architectural pattern being used.
-            config._server_mode = "asgi-mounted"
-        elif config._server_mode is None:
-            # Standalone st.App started directly via external ASGI server (not CLI)
-            config._server_mode = "asgi-server"
-        # If config._server_mode is already "starlette-app" (set by CLI) and
-        # _external_lifespan is False, keep it as "starlette-app"
+        self._set_server_mode()
 
         # Prepare the Streamlit environment (secrets, pydeck, static folder check)
         # Use resolved path to ensure correct directory for static folder check
@@ -932,8 +1163,7 @@ class App:
         # Set server mode for metrics tracking. Only set to "asgi-mounted" when
         # the app is actually mounted (external lifespan not used means direct mount).
         # Do not override an explicit mode set by the embedding environment.
-        if config._server_mode is None:
-            config._server_mode = "asgi-mounted"
+        self._set_server_mode(mounted_fallback=True)
 
         # Prepare the Streamlit environment
         prepare_streamlit_environment(str(self._resolve_script_path()))
