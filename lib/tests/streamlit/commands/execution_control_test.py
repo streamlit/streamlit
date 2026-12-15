@@ -376,6 +376,7 @@ def test_st_switch_page_context_info(patched_get_script_run_ctx):
 
     # Mock the Page object and its _script_hash attribute
     mock_page = MagicMock(spec=Page)
+    mock_page._created_outside_run = False
     mock_page._script_hash = "target_page_hash"
     mock_page.is_external = False
 
@@ -416,6 +417,7 @@ def test_st_switch_page_applies_query_params(patched_get_script_run_ctx):
     mock_query_params.replace_unbound.side_effect = _replace_unbound_side_effect
 
     mocked_page = MagicMock(spec=Page)
+    mocked_page._created_outside_run = False
     mocked_page._script_hash = "target_page_hash"
     mocked_page.is_external = False
 
@@ -460,6 +462,7 @@ def test_st_switch_page_applies_iterable_query_params(patched_get_script_run_ctx
     mock_query_params.replace_unbound.side_effect = _replace_unbound_side_effect
 
     mocked_page = MagicMock(spec=Page)
+    mocked_page._created_outside_run = False
     mocked_page._script_hash = "target_page_hash"
     mocked_page.is_external = False
 
@@ -608,6 +611,7 @@ def test_st_switch_page_rejects_invalid_query_params(patched_get_script_run_ctx)
     patched_get_script_run_ctx.return_value = ctx
 
     mocked_page = MagicMock(spec=Page)
+    mocked_page._created_outside_run = False
     mocked_page._script_hash = "target_page_hash"
     mocked_page.is_external = False
 
@@ -628,6 +632,7 @@ def test_st_switch_page_raises_for_external_page(patched_get_script_run_ctx):
     patched_get_script_run_ctx.return_value = ctx
 
     mock_page = MagicMock(spec=Page)
+    mock_page._created_outside_run = False
     mock_page.is_external = True
 
     with pytest.raises(StreamlitAPIException, match=r"external URL pages"):

@@ -1858,10 +1858,7 @@ class ButtonMixin:
                 raise StreamlitPageNotFoundError(
                     page=page,
                     main_script_directory=main_script_directory,
-                    # Identity check avoids truthy MagicMock values in unit tests.
-                    uses_pages_directory=(
-                        ctx.pages_manager.is_pages_directory_enabled is True
-                    ),
+                    uses_pages_directory=ctx.pages_manager.is_pages_directory_enabled,
                 )
 
         return self.dg._enqueue(

@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -29,6 +30,7 @@ from streamlit.navigation.page import Page, StreamlitPage
 from streamlit.proto.Navigation_pb2 import Navigation as NavigationProto
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SCRIPT_RUN_CONTEXT_ATTR_NAME,
     ScriptRunContext,
     add_script_run_ctx,
     get_script_run_ctx,
@@ -809,6 +811,16 @@ def _make_callable_app_script_run_ctx(main_script_path: str) -> ScriptRunContext
     )
 
 
+def _restore_script_run_ctx(original_ctx: ScriptRunContext | None) -> None:
+    """Restore or clear the current thread's ScriptRunContext."""
+    thread = threading.current_thread()
+    if original_ctx is None:
+        if hasattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME):
+            delattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME)
+    else:
+        add_script_run_ctx(ctx=original_ctx)
+
+
 def test_import_time_page_raises_helpful_error_in_script_run() -> None:
     """st.Page created outside a script run raises page-created-outside-script-run."""
 
@@ -880,7 +892,7 @@ def test_import_time_page_raises_helpful_error_in_script_run() -> None:
             _ = import_time_page.external_url
         assert exc_info.value.error_id == "page-created-outside-script-run"
     finally:
-        add_script_run_ctx(ctx=original_ctx)
+        _restore_script_run_ctx(original_ctx)
 
 
 def test_switch_page_and_page_link_use_navigation_hint_when_pages_dir_disabled(
@@ -908,4 +920,4 @@ def test_switch_page_and_page_link_use_navigation_hint_when_pages_dir_disabled(
         assert "pages/" not in str(link_exc.value)
         assert PagesManager.uses_pages_directory is True
     finally:
-        add_script_run_ctx(ctx=original_ctx)
+        _restore_script_run_ctx(original_ctx)

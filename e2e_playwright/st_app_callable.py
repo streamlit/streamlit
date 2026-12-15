@@ -27,9 +27,6 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
 
-_main_guard_entered = False
-
-
 async def api_ping(request: Request) -> JSONResponse:  # noqa: ARG001
     """Return a JSON payload from a custom ASGI route alongside the callable app."""
     return JSONResponse({"status": "ok", "mode": "callable"})
@@ -51,7 +48,6 @@ def home_page() -> None:
     """Default page rendered via st.navigation inside the callable entrypoint."""
     st.title("Callable st.App Test")
     st.write(f"Main runs: {st.session_state['main_runs']}")
-    st.write(f"Main guard entered: {_main_guard_entered}")
 
     if "counter" not in st.session_state:
         st.session_state["counter"] = 0
@@ -91,7 +87,3 @@ app = st.App(
     main,
     routes=[Route("/api/ping", api_ping)],
 )
-
-if __name__ == "__main__":
-    _main_guard_entered = True
-    app.run()

@@ -49,7 +49,7 @@ def convert_to_streamlit_page(
 ) -> Page:
     """Convert various input types to Page objects."""
     if isinstance(page_input, Page):
-        _raise_if_page_created_outside_run(page_input, only_in_script_run=True)
+        _raise_if_page_created_outside_run(page_input, raise_only_in_script_run=True)
         return page_input
 
     if isinstance(page_input, str):

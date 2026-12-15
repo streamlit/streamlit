@@ -283,6 +283,10 @@ class ScriptRunner:
             never closes it. After this runner emits ``SHUTDOWN``, it no longer
             uses the loop. The caller determines when no other runner is using
             the loop and it is safe to close.
+
+        script_entrypoint
+            Zero-argument callable invoked on each full rerun. If ``None``,
+            the runner executes the script file.
         """
         self._session_id = session_id
         self._main_script_path = main_script_path

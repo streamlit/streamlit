@@ -343,9 +343,9 @@ class AppSession:
         if config.get_option("server.fileWatcherType") == "none":
             return
 
-        # AppSession retains callable entrypoints for the process lifetime, so
-        # evicting modules on edit would leave stale callable globals and trigger
-        # no-op reruns.
+        # Callable entrypoints skip source watching: the session holds the callable
+        # for the process lifetime, so reloading its module on edit would only rerun
+        # the stale function.
         if self._script_data.script_entrypoint is None:
             if self._local_sources_watcher is None:
                 self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
@@ -1230,7 +1230,10 @@ class AppSession:
         self._populate_app_pages(
             msg.new_session, pages or self._pages_manager.get_pages()
         )
-        _populate_config_msg(msg.new_session.config)
+        _populate_config_msg(
+            msg.new_session.config,
+            is_callable_entrypoint=self._script_data.script_entrypoint is not None,
+        )
 
         # Handles theme sections
         # [theme] configs
@@ -1586,10 +1589,12 @@ def _get_show_error_links() -> Config.ShowErrorLinks.ValueType:
     return value_to_enum[config_value]
 
 
-def _populate_config_msg(msg: Config) -> None:
+def _populate_config_msg(msg: Config, *, is_callable_entrypoint: bool = False) -> None:
     msg.gather_usage_stats = config.get_option("browser.gatherUsageStats")
     msg.max_cached_message_age = config.get_option("global.maxCachedMessageAge")
-    msg.allow_run_on_save = config.get_option("server.allowRunOnSave")
+    msg.allow_run_on_save = (
+        False if is_callable_entrypoint else config.get_option("server.allowRunOnSave")
+    )
     msg.hide_top_bar = config.get_option("ui.hideTopBar")
     if config.get_option("client.showSidebarNavigation") is False:
         msg.hide_sidebar_nav = True

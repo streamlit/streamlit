@@ -4253,5 +4253,14 @@ def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> 
             session._create_scriptrunner(initial_rerun_data=RerunData())
             assert mock_scriptrunner.call_args.kwargs["script_entrypoint"] is main
             assert mock_scriptrunner.call_args.kwargs["local_sources_watcher"] is None
+
+            # Callable sessions disable allow_run_on_save so the developer menu
+            # does not advertise a non-functional Auto rerun toggle.
+            with patch_config_options({"server.allowRunOnSave": True}):
+                new_session_msg = session._create_new_session_message(
+                    page_script_hash="",
+                    run_descriptor=RunDescriptor.create(),
+                )
+            assert new_session_msg.new_session.config.allow_run_on_save is False
         finally:
             session.shutdown()

@@ -54,7 +54,7 @@ Represents a single browser tab or agent API session.
 
 An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` validates against the session's last snapshot. When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
 
-**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes. For callable entrypoints (`st.App(main)`), `AppSession` skips `LocalSourcesWatcher` (preventing stale reruns and `sys.modules` split-brain while retaining the callable) and disables legacy `pages/` detection on `PagesManager`; config.toml and secrets.toml listeners stay active.
+**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes. For callable entrypoints (`st.App(main)`), `AppSession` skips `LocalSourcesWatcher` (the session holds the callable for the process lifetime, so reloading its module on edit would rerun the stale function), disables `allow_run_on_save` in session config, and disables legacy `pages/` detection on `PagesManager`; config.toml and secrets.toml listeners stay active.
 
 **Script event loop**: Owns one non-running asyncio loop for the script thread, reused across `ScriptRunner` instances and closed on session shutdown.
 
@@ -87,7 +87,7 @@ Executes user scripts in isolated thread.
 5. Process widget callbacks before execution
 6. Handle fragments for partial reruns
 
-For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `ScriptRunner`), full runs skip steps 1, 2, and `modified_sys_path`, invoking the callable directly via `_invoke_script_entrypoint` (rejecting awaitable/generator return values). Fragment reruns still invoke only the fragment without re-entering the top-level callable.
+For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `ScriptRunner`), full runs skip compiling the script, creating the fake `__main__` module, and `modified_sys_path`, invoking the callable directly via `_invoke_script_entrypoint` (rejecting awaitable/generator return values). Fragment reruns still invoke only the fragment without re-entering the top-level callable.
 
 **Script events**:
 - `SCRIPT_STARTED`

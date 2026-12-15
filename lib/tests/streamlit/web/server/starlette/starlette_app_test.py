@@ -20,9 +20,13 @@ import functools
 import json
 import math
 import os
+import socket
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -3616,51 +3620,6 @@ class _MethodHost:
         return None
 
 
-class _SyncPartialSubclass(functools.partial):
-    """Partial subclass overriding __call__ with a zero-arg sync signature."""
-
-    def __call__(self) -> None:  # type: ignore[override]
-        return None
-
-
-class _ArgPartialSubclass(functools.partial):
-    """Partial subclass overriding __call__ with a required argument."""
-
-    def __call__(self, required: str) -> None:  # type: ignore[override]
-        _ = required
-
-
-class _AsyncPartialSubclass(functools.partial):
-    """Partial subclass overriding __call__ with an async coroutine."""
-
-    async def __call__(self) -> None:  # type: ignore[override]
-        return None
-
-
-class _StaticAsyncCallableObject:
-    """Helper callable whose __call__ is an async staticmethod."""
-
-    @staticmethod
-    async def __call__() -> None:
-        return None
-
-
-class _ClassAsyncCallableObject:
-    """Helper callable whose __call__ is an async classmethod."""
-
-    @classmethod
-    async def __call__(cls) -> None:
-        return None
-
-
-class _StaticGeneratorCallableObject:
-    """Helper callable whose __call__ is a generator staticmethod."""
-
-    @staticmethod
-    def __call__() -> Any:
-        yield "item"
-
-
 class _CallablePathLike:
     """Object implementing both os.PathLike and __call__."""
 
@@ -3717,7 +3676,6 @@ class TestCallableEntrypoint:
             _SyncCallableObject(),
             _InheritedCallableObject(),
             decorated,
-            _SyncPartialSubclass(_module_callable_with_args),
             with_defaults,
         ]
 
@@ -3745,9 +3703,6 @@ class TestCallableEntrypoint:
             functools.partial(_module_async_main),
             _AsyncCallableObject(),
             functools.partial(_AsyncCallableObject()),
-            _AsyncPartialSubclass(_module_callable_main),
-            _StaticAsyncCallableObject(),
-            _ClassAsyncCallableObject(),
         ],
         ids=[
             "async_fn",
@@ -3755,9 +3710,6 @@ class TestCallableEntrypoint:
             "partial_async_fn",
             "async_callable_obj",
             "partial_async_callable_obj",
-            "async_partial_subclass",
-            "static_async_callable_obj",
-            "class_async_callable_obj",
         ],
     )
     def test_rejects_async_callables(self, async_callable: Any) -> None:
@@ -3773,14 +3725,12 @@ class TestCallableEntrypoint:
             functools.partial(_module_sync_gen_main),
             _GeneratorCallableObject(),
             functools.partial(_GeneratorCallableObject()),
-            _StaticGeneratorCallableObject(),
         ],
         ids=[
             "sync_gen_fn",
             "partial_sync_gen_fn",
             "gen_callable_obj",
             "partial_gen_callable_obj",
-            "static_gen_callable_obj",
         ],
     )
     def test_rejects_generator_callables(self, generator_callable: Any) -> None:
@@ -3795,13 +3745,11 @@ class TestCallableEntrypoint:
             _module_callable_with_args,
             functools.partial(_module_callable_with_args, suffix="?"),
             _CallableObjectRequiringArg(),
-            _ArgPartialSubclass(_module_callable_main),
         ],
         ids=[
             "fn_with_required_arg",
             "partial_missing_required_arg",
             "callable_obj_requiring_arg",
-            "arg_partial_subclass",
         ],
     )
     def test_rejects_callables_requiring_arguments(self, arg_callable: Any) -> None:
@@ -3830,12 +3778,25 @@ class TestCallableEntrypoint:
         import importlib
 
         external_file = tmp_path / "external_ui_mod.py"
-        external_file.write_text("def render_ui() -> None:\n    pass\n")
+        external_file.write_text(
+            "def render_ui(prefix: str = '') -> None:\n    _ = prefix\n"
+        )
         monkeypatch.syspath_prepend(str(tmp_path))
         mod = importlib.import_module("external_ui_mod")
         try:
             app = App(mod.render_ui)
             assert app.script_path == external_file.resolve()
+
+            # A decorator using functools.wraps around a functools.partial must
+            # resolve to the wrapped function's file, not stdlib functools.py.
+            bound_partial = functools.partial(mod.render_ui, "hi")
+
+            @functools.wraps(bound_partial)
+            def decorated_partial() -> None:
+                bound_partial()
+
+            decorated_partial_app = App(decorated_partial)
+            assert decorated_partial_app.script_path == external_file.resolve()
         finally:
             sys.modules.pop("external_ui_mod", None)
 
@@ -3958,3 +3919,93 @@ class TestCallableEntrypoint:
             assert script_health.status_code == 200
             assert script_health.text == "ok"
             assert calls == ["ran"]
+
+    def test_direct_launch_callable_app_reruns_without_reentering_main_guard(
+        self, tmp_path: Path
+    ) -> None:
+        """Direct `python app.py` via App.run() serves initial run and rerun without re-entering __main__."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+
+        app_file = tmp_path / "direct_callable_app.py"
+        app_file.write_text(
+            f"""import streamlit as st
+
+_main_guard_runs = 0
+
+
+def main() -> None:
+    st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+    st.write(f"runs={{st.session_state['runs']}} guard={{_main_guard_runs}}")
+
+
+app = st.App(main)
+
+if __name__ == "__main__":
+    _main_guard_runs += 1
+    app.run(
+        config={{
+            "global.developmentMode": False,
+            "server.address": "127.0.0.1",
+            "server.port": {port},
+            "server.headless": True,
+            "server.enableAgentApi": True,
+            "browser.gatherUsageStats": False,
+        }}
+    )
+""",
+            encoding="utf-8",
+        )
+
+        proc = subprocess.Popen(
+            [sys.executable, str(app_file)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    _, stderr = proc.communicate()
+                    pytest.fail(
+                        f"Direct launch exited early with code {proc.returncode}:\n{stderr}"
+                    )
+                try:
+                    with urllib.request.urlopen(
+                        f"{base_url}/_stcore/health", timeout=1.0
+                    ) as resp:
+                        if resp.status == HTTPStatus.OK:
+                            break
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    time.sleep(0.1)
+            else:
+                pytest.fail("Timed out waiting for direct-launched callable app")
+
+            def _interact(payload: dict[str, Any]) -> dict[str, Any]:
+                req = urllib.request.Request(
+                    f"{base_url}/_stcore/agent/interact",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10.0) as resp:
+                    assert resp.status == HTTPStatus.OK
+                    return json.loads(resp.read().decode("utf-8"))
+
+            first = _interact({})
+            assert first["status"] == "ready"
+            assert "runs=1 guard=1" in json.dumps(first)
+
+            second = _interact({"session_id": first["session_id"]})
+            assert second["status"] == "ready"
+            assert "runs=2 guard=1" in json.dumps(second)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)

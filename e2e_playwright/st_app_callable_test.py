@@ -29,10 +29,9 @@ if TYPE_CHECKING:
 
 def test_callable_app_scenario(app: Page, app_base_url: str) -> None:
     """Verify single-file callable st.App UI, reruns, fragments, navigation, routes, static, and health."""
-    # === Part 1: Initial render & no __main__ re-entry ===
+    # === Part 1: Initial render ===
     expect(app.get_by_text("Callable st.App Test")).to_be_visible()
     expect(app.get_by_text("Main runs: 1", exact=True)).to_be_visible()
-    expect(app.get_by_text("Main guard entered: False", exact=True)).to_be_visible()
     expect(app.get_by_text("Counter: 0", exact=True)).to_be_visible()
     expect(app.get_by_text("Fragment counter: 0", exact=True)).to_be_visible()
 

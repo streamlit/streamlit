@@ -24,7 +24,7 @@ import sys
 from collections.abc import Mapping as MappingABC
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from streamlit import config
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
@@ -119,59 +119,24 @@ _CALLABLE_SERVER_MODES: Final[
 }
 
 
-def _is_custom_partial(obj: Any) -> TypeGuard[functools.partial[Any]]:
-    """Return whether ``obj`` is a ``functools.partial`` subclass overriding ``__call__``."""
-    return (
-        isinstance(obj, functools.partial)
-        and type(obj).__call__ is not functools.partial.__call__
-    )
-
-
-def _unwrap_inherited_partial(obj: Any) -> Any:
-    """Unwrap ``functools.partial`` layers that inherit ``partial.__call__``.
-
-    Stops at subclasses that override ``__call__`` so validation and source
-    resolution inspect the custom ``__call__`` instead of the wrapped ``func``.
-    """
+def _unwrap_partial(obj: Any) -> Any:
+    """Unwrap plain ``functools.partial`` wrappers to the underlying callable."""
     current = obj
-    seen: set[int] = set()
-    while isinstance(current, functools.partial) and not _is_custom_partial(current):
-        obj_id = id(current)
-        if obj_id in seen:  # pragma: no cover - defensive
-            break
-        seen.add(obj_id)
+    while type(current) is functools.partial:
         current = current.func
     return current
 
 
-def _get_type_call_attr(obj_type: type[Any]) -> Any:
-    """Return the underlying function for ``obj_type.__call__``, unwrapping descriptors."""
-    call_attr = inspect.getattr_static(obj_type, "__call__", None)
-    if isinstance(call_attr, (staticmethod, classmethod)):
-        return call_attr.__func__
-    return call_attr
-
-
-def _is_callable_instance(obj: Any) -> bool:
-    """Return whether ``obj`` should be inspected via ``type(obj).__call__``.
-
-    ``functools.partial`` subclasses overriding ``__call__`` need an explicit
-    check because ``functools.partial`` implements ``__get__`` (making
-    ``inspect.isroutine`` return ``True`` on Python 3.14+).
-    """
-    return (
-        not inspect.isroutine(obj) and not isinstance(obj, type)
-    ) or _is_custom_partial(obj)
-
-
 def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
     """Validate that a callable entrypoint is synchronous and accepts zero arguments."""
-    unwrapped = _unwrap_inherited_partial(entrypoint)
-    candidates: list[Any] = [unwrapped]
-    if _is_callable_instance(unwrapped):
-        call_attr = _get_type_call_attr(type(unwrapped))
-        if call_attr is not None:
-            candidates.append(call_attr)
+    target = _unwrap_partial(entrypoint)
+    candidates: list[Any] = [target]
+    if (
+        not inspect.isroutine(target)
+        and not isinstance(target, type)
+        and callable(target)
+    ):
+        candidates.append(target.__call__)
 
     for candidate in candidates:
         if inspect.iscoroutinefunction(candidate) or inspect.isasyncgenfunction(
@@ -189,13 +154,8 @@ def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
                 error_id="app-generator-callable-not-supported",
             )
 
-    # inspect.signature inspects functools.partial.func instead of __call__, so
-    # pass __call__ directly for partial subclasses that override it.
-    sig_target: Any = (
-        entrypoint.__call__ if _is_custom_partial(entrypoint) else entrypoint
-    )
     try:
-        signature = inspect.signature(sig_target, follow_wrapped=False)
+        signature = inspect.signature(entrypoint, follow_wrapped=False)
     except (ValueError, TypeError):
         # Some callables (e.g., C builtins) have no inspectable signature;
         # avoid falsely rejecting them here.
@@ -214,26 +174,19 @@ def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
 
 def _resolve_callable_source_path(entrypoint: Callable[[], None]) -> Path:
     """Resolve the filesystem source file for a callable entrypoint."""
-    target = _unwrap_inherited_partial(entrypoint)
+    target = _unwrap_partial(entrypoint)
     try:
-        unwrapped = inspect.unwrap(target)
+        unwrapped = _unwrap_partial(inspect.unwrap(target))
     except Exception:
         # Fall back to target if a custom __wrapped__ descriptor raises or cycles.
         unwrapped = target
 
-    base_candidates: list[Any] = [unwrapped]
-    if unwrapped is not target:
-        base_candidates.append(target)
-
+    base_candidates = [unwrapped] if unwrapped is target else [unwrapped, target]
     candidates: list[Any] = []
     for candidate in base_candidates:
         candidates.append(candidate)
-        if _is_callable_instance(candidate):
-            candidate_type = type(candidate)
-            candidates.append(candidate_type)
-            call_attr = _get_type_call_attr(candidate_type)
-            if call_attr is not None:
-                candidates.append(call_attr)
+        if not inspect.isroutine(candidate) and not isinstance(candidate, type):
+            candidates.append(type(candidate))
 
     for candidate in candidates:
         try:
@@ -488,10 +441,13 @@ class App:
           uvicorn or another ASGI server, they resolve relative to the current
           working directory.
         - If a callable, Streamlit invokes it directly on every full app rerun
-          (so ``if __name__ == "__main__":`` guards do not re-enter), and
-          anchors static file serving and relative ``st.Page`` paths to its
-          source file. Callable entrypoints differ from script paths in a few
-          ways:
+          without re-executing the launcher's top-level code (so
+          ``if __name__ == "__main__":`` guards do not re-enter). Relative
+          ``st.Page`` paths and static file serving anchor to the callable's
+          source file, while script-level config and secrets anchor to the
+          launched file under ``streamlit run`` and ``App.run()`` (and to the
+          callable's source file otherwise). Callable entrypoints differ from
+          script paths in a few ways:
 
           - Streamlit rejects async functions, generators, and callables that
             require arguments.
@@ -555,12 +511,17 @@ class App:
     --------
     Single-file app with a callable entrypoint:
 
-    >>> import streamlit as st
-    >>>
-    >>> def main():
-    ...     st.title("Hello from a single file")
-    >>>
-    >>> app = st.App(main)
+    .. code-block:: python
+       :filename: app.py
+
+       import streamlit as st
+
+
+       def main():
+           st.title("Hello from a single file")
+
+
+       app = st.App(main)
 
     Basic path-based usage:
 
@@ -742,7 +703,7 @@ class App:
 
     @property
     def script_path(self) -> Path:
-        """The entry point script path, or the resolved source file for a callable entrypoint."""
+        """The entrypoint script path, or the resolved source file for a callable entrypoint."""
         return self._script_path
 
     @property
@@ -980,7 +941,7 @@ class App:
         )
 
     def _set_server_mode(self, *, mounted_fallback: bool = False) -> None:
-        """Set ``config._server_mode`` for telemetry, using the ``-callable`` variant when applicable."""
+        """Record ``config._server_mode`` for telemetry, with a ``-callable`` suffix for callable entrypoints."""
         if self._external_lifespan:
             # App is mounted on another framework - this takes precedence over CLI mode
             # because it reflects the actual architectural pattern being used.
