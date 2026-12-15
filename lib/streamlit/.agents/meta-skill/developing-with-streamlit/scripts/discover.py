@@ -591,16 +591,16 @@ def _install_step(
     if not upgrade and candidate.outside_project and manager_command is None:
         return (
             "If this task sets up a new app or project environment, or the "
-            "user agrees, create a project environment with Python 3.10 or "
+            "user agrees, create a project environment with Python 3.11 or "
             "newer and install Streamlit in it before writing app code, then "
             "re-run this script. For a new app with no dependency files yet, "
-            'run `uv init --bare --python ">=3.10" && uv add streamlit` or '
-            '`uv venv --python ">=3.10" && uv pip install --python .venv '
+            'run `uv init --bare --python ">=3.11" && uv add streamlit` or '
+            '`uv venv --python ">=3.11" && uv pip install --python .venv '
             "streamlit`; for an existing repo with `requirements.txt` or "
-            "`pyproject.toml`, create `.venv` with Python 3.10+ and install "
-            "from its declared dependencies instead. If the app should run "
-            "with this outside-project Python instead, install Streamlit into "
-            "it only if the user agrees."
+            "`pyproject.toml`, create `.venv` with a compatible Python and "
+            "install from its declared dependencies instead. If the app should "
+            "run with this outside-project Python instead, install Streamlit "
+            "into it only if the user agrees."
         )
     # A package manager picks the Python for the environment it creates, so an
     # old Python outside any project environment (such as the launcher's) is no
@@ -717,7 +717,7 @@ def _report_found(
         steps.append(
             "This Streamlit is outside the project, so do not modify it on "
             "your own. If this task sets up a new app or project environment, "
-            "create that environment with Python 3.10 or newer and Streamlit "
+            "create that environment with Python 3.11 or newer and Streamlit "
             "before writing app code, then re-run this script."
         )
     steps.append(_install_step(result, candidate, project_dir, upgrade=True))

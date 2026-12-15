@@ -310,7 +310,7 @@ def test_old_streamlit_outside_project_advises_project_env_first(
         "This Streamlit is outside the project, so do not modify it on your own."
     )
     assert project_env_step in stderr
-    assert "Python 3.10 or newer" in stderr
+    assert "Python 3.11 or newer" in stderr
     assert "before writing app code" in stderr
     assert expected_second_step in stderr
     assert forbidden not in stderr
@@ -747,7 +747,7 @@ def test_not_installed_report_explains_every_way_forward(
             "3.12",
             None,
             False,
-            "create a project environment with Python 3.10 or newer",
+            "create a project environment with Python 3.11 or newer",
             "-m pip install",
             id="system-python-no-lockfile",
         ),
@@ -831,10 +831,10 @@ def test_activated_env_discovery_classifies_inside_vs_outside_project(
     monkeypatch.setenv("VIRTUAL_ENV", str(outside_env))
     assert discover.main(["--project-dir", str(project)]) == 1
     outside_err = capsys.readouterr().err
-    assert "create a project environment with Python 3.10 or newer" in outside_err
-    assert 'uv init --bare --python ">=3.10" && uv add streamlit' in outside_err
+    assert "create a project environment with Python 3.11 or newer" in outside_err
+    assert 'uv init --bare --python ">=3.11" && uv add streamlit' in outside_err
     assert (
-        'uv venv --python ">=3.10" && uv pip install --python .venv streamlit'
+        'uv venv --python ">=3.11" && uv pip install --python .venv streamlit'
         in outside_err
     )
     assert "requirements.txt" in outside_err
