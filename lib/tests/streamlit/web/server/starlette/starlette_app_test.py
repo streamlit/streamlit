@@ -3958,54 +3958,55 @@ if __name__ == "__main__":
             encoding="utf-8",
         )
 
-        proc = subprocess.Popen(
+        base_url = f"http://127.0.0.1:{port}"
+        with subprocess.Popen(
             [sys.executable, str(app_file)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-        )
-        base_url = f"http://127.0.0.1:{port}"
-        try:
-            deadline = time.monotonic() + 20.0
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    _, stderr = proc.communicate()
-                    pytest.fail(
-                        f"Direct launch exited early with code {proc.returncode}:\n{stderr}"
-                    )
-                try:
-                    with urllib.request.urlopen(
-                        f"{base_url}/_stcore/health", timeout=1.0
-                    ) as resp:
-                        if resp.status == HTTPStatus.OK:
-                            break
-                except (urllib.error.URLError, TimeoutError, OSError):
-                    time.sleep(0.1)
-            else:
-                pytest.fail("Timed out waiting for direct-launched callable app")
-
-            def _interact(payload: dict[str, Any]) -> dict[str, Any]:
-                req = urllib.request.Request(
-                    f"{base_url}/_stcore/agent/interact",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=10.0) as resp:
-                    assert resp.status == HTTPStatus.OK
-                    return json.loads(resp.read().decode("utf-8"))
-
-            first = _interact({})
-            assert first["status"] == "ready"
-            assert "runs=1 guard=1" in json.dumps(first)
-
-            second = _interact({"session_id": first["session_id"]})
-            assert second["status"] == "ready"
-            assert "runs=2 guard=1" in json.dumps(second)
-        finally:
-            proc.terminate()
+        ) as proc:
             try:
-                proc.communicate(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate(timeout=5.0)
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        _, stderr = proc.communicate()
+                        pytest.fail(
+                            f"Direct launch exited early with code {proc.returncode}:\n{stderr}"
+                        )
+                    try:
+                        with urllib.request.urlopen(
+                            f"{base_url}/_stcore/health", timeout=1.0
+                        ) as resp:
+                            if resp.status == HTTPStatus.OK:
+                                break
+                    except (urllib.error.URLError, TimeoutError, OSError):
+                        time.sleep(0.1)
+                else:
+                    pytest.fail("Timed out waiting for direct-launched callable app")
+
+                def _interact(payload: dict[str, Any]) -> dict[str, Any]:
+                    req = urllib.request.Request(
+                        f"{base_url}/_stcore/agent/interact",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10.0) as resp:
+                        assert resp.status == HTTPStatus.OK
+                        return json.loads(resp.read().decode("utf-8"))
+
+                first = _interact({})
+                assert first["status"] == "ready"
+                assert "runs=1 guard=1" in json.dumps(first)
+
+                second = _interact({"session_id": first["session_id"]})
+                assert second["status"] == "ready"
+                assert "runs=2 guard=1" in json.dumps(second)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.communicate(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate(timeout=5.0)
