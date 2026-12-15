@@ -53,6 +53,7 @@ class FileWatcherTest(unittest.TestCase):
         warning_message = mock_warning.call_args.args[0]
         assert "watchdog" in warning_message
         assert "disabled" in warning_message
+        assert "pip install watchdog" in warning_message
         mock_echo.assert_not_called()
 
     @patch_config_options({"server.fileWatcherType": "watchdog"})
@@ -94,7 +95,7 @@ class FileWatcherTest(unittest.TestCase):
     def test_report_watchdog_availability_silent_without_probing(
         self, watcher_type: str
     ) -> None:
-        """Stay silent without probing watchdog for watcher types other than "watchdog" outside WSL."""
+        """Stay silent and skip the watchdog probe for "auto" (outside WSL), "poll", and "none"."""
         with (
             patch_config_options({"server.fileWatcherType": watcher_type}),
             patch("streamlit.env_util.IS_WSL", new=False),

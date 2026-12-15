@@ -87,12 +87,14 @@ def report_watchdog_availability() -> None:
         _report_wsl_polling_once()
         return
 
-    # Only probe when "watchdog" is explicitly configured so "auto" keeps
-    # watchdog lazy-loaded.
+    # Skip the import probe in "auto" mode: it falls back to polling on its own,
+    # and defers importing watchdog until a watcher is selected.
     if watcher_type == "watchdog" and not _is_watchdog_available():
         _LOGGER.warning(
             'server.fileWatcherType is set to "watchdog", but the watchdog '
-            "module is not installed. File watching is disabled."
+            "module is not installed, so file watching is disabled. Install "
+            "watchdog with `pip install watchdog`, or set "
+            'server.fileWatcherType to "auto" or "poll".'
         )
 
 
