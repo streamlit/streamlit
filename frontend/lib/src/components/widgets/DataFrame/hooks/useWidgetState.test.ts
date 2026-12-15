@@ -2224,5 +2224,104 @@ describe("useWidgetState hook", () => {
       )
       expect(result.current.editStateHydrationCount).toBe(1)
     })
+
+    it("does not duplicate incomplete draft rows when rebasing a stale clear while locked", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { note: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const unlockedRequiredCol = {
+        ...createMockColumn("req", 0, true),
+        isRequired: true,
+      }
+      const unlockedOptionalCol = createMockColumn("note", 1, true)
+      const unlockedColumns = [unlockedRequiredCol, unlockedOptionalCol]
+
+      const lockedColumns = [
+        { ...unlockedRequiredCol, isEditable: false },
+        { ...unlockedOptionalCol, isEditable: false },
+      ]
+
+      const initialElement = DataframeProto.create({
+        id: "stale-clear-draft-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.DYNAMIC,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({
+          element,
+          originalNumRows,
+          originalColumns,
+          isDisabledDuringCommit,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+          originalColumns: typeof unlockedColumns
+          isDisabledDuringCommit: boolean
+        }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows,
+            originalColumns,
+            isDisabledDuringCommit,
+          }),
+        {
+          initialProps: {
+            element: initialElement,
+            originalNumRows: 2,
+            originalColumns: unlockedColumns,
+            isDisabledDuringCommit: false,
+          },
+        }
+      )
+
+      // Add a completed cell edit for batch B AND one incomplete draft row
+      // (missing required column 0).
+      act(() => {
+        result.current.editingState.current.setCell(
+          1,
+          0,
+          createTextCell("batch_B")
+        )
+        result.current.editingState.current.addRow(
+          new Map([[1, createTextCell("draft")]])
+        )
+        result.current.updateNumRows()
+      })
+      expect(result.current.numRows).toBe(3)
+
+      // While locked for batch B (all originalColumns have isEditable: false),
+      // a late repeat clear for batch A arrives with a new source row count (3).
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-draft-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.DYNAMIC,
+          clearEditingState: true,
+          clearedSubmissionId: "1",
+        }),
+        originalNumRows: 3,
+        originalColumns: lockedColumns,
+        isDisabledDuringCommit: true,
+      })
+
+      // 3 source rows + 1 incomplete draft row = 4 rows (draft NOT duplicated!).
+      expect(result.current.numRows).toBe(4)
+      expect(result.current.editingState.current.getCell(1, 0)).toEqual(
+        unlockedOptionalCol.getCell("batch_B")
+      )
+      expect(result.current.editingState.current.getCell(1, 3)).toEqual(
+        unlockedOptionalCol.getCell("draft")
+      )
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+    })
   })
 })

@@ -4090,3 +4090,129 @@ def test_commit_edits_readonly_column_empty_typed_and_positional_temporal_valida
     at_pos.run()
     assert len(at_pos.exception) == 1
     assert at_pos.dataframe[0].proto.clear_editing_state is False
+
+
+@pytest.mark.filterwarnings("ignore:Setting an item of incompatible dtype")
+def test_empty_int8_overflow_populated_categorical_and_implicit_empty_return() -> None:
+    """Verify lossless int8 restoration, populated Categorical append, and implicit empty-index return."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            if mode == "implicit_empty_return":
+                return pd.DataFrame(
+                    {"a": pd.Series(dtype="int64")},
+                    index=pd.Index([], dtype=object),
+                )
+            if mode == "named_empty_return":
+                return pd.DataFrame(
+                    {"a": pd.Series(dtype="int64")},
+                    index=pd.Index([], dtype=object, name="custom"),
+                )
+            return edited_df.reset_index(drop=True)
+
+        if mode == "int8_commit":
+            df = pd.DataFrame({"n": pd.Series(dtype="int8")})
+            st.session_state.res = st.data_editor(
+                df, key="int8_ed", num_rows="add", commit_edits=commit
+            )
+        elif mode == "int8_plain":
+            df = pd.DataFrame({"n": pd.Series(dtype="int8")})
+            st.session_state.res = st.data_editor(
+                df, key="int8_plain_ed", num_rows="add"
+            )
+        elif mode == "categorical_populated":
+            df = pd.DataFrame(
+                {"status": pd.Categorical(["open"], categories=["open", "closed"])}
+            )
+            st.session_state.res = st.data_editor(
+                df, key="cat_ed", num_rows="add", commit_edits=commit
+            )
+        elif mode in {"implicit_empty_return", "named_empty_return"}:
+            df = pd.DataFrame({"a": pd.Series([1], dtype="int64")})
+            st.session_state.res = st.data_editor(
+                df, key="del_empty_ed", num_rows="delete", commit_edits=commit
+            )
+
+    # 1) Out-of-range int8 insert (200) in commit mode raises instead of wrapping to -56.
+    at_int8 = AppTest.from_function(script)
+    at_int8.session_state["mode"] = "int8_commit"
+    at_int8.run()
+    at_int8.session_state["int8_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"n": 200}],
+        "deleted_rows": [],
+    }
+    at_int8.run()
+    assert len(at_int8.exception) == 1
+    assert "out of range" in at_int8.exception[0].message
+    assert at_int8.session_state.calls == 0
+
+    # 2) Out-of-range int8 insert (200) in ordinary editor preserves 200 (never wraps to -56).
+    at_plain = AppTest.from_function(script)
+    at_plain.session_state["mode"] = "int8_plain"
+    at_plain.run()
+    at_plain.session_state["int8_plain_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"n": 200}],
+        "deleted_rows": [],
+    }
+    at_plain.run()
+    assert not at_plain.exception
+    assert at_plain.session_state.res["n"].tolist() == [200]
+
+    # 3) Adding a valid category to a populated Categorical column preserves dtype.
+    at_cat = AppTest.from_function(script)
+    at_cat.session_state["mode"] = "categorical_populated"
+    at_cat.run()
+    at_cat.session_state["cat_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"status": "closed"}],
+        "deleted_rows": [],
+    }
+    at_cat.run()
+    assert not at_cat.exception
+    assert at_cat.session_state.calls == 1
+    assert isinstance(at_cat.session_state.res["status"].dtype, pd.CategoricalDtype)
+    assert at_cat.session_state.res["status"].tolist() == ["open", "closed"]
+
+    # 4) Deleting the last row and returning an implicit unnamed empty object Index
+    #    (as pandas 1.x pd.DataFrame(columns=...) produces) is normalized and accepted.
+    at_empty_ret = AppTest.from_function(script)
+    at_empty_ret.session_state["mode"] = "implicit_empty_return"
+    at_empty_ret.run()
+    at_empty_ret.session_state["del_empty_ed"] = {
+        "edited_rows": {},
+        "added_rows": [],
+        "deleted_rows": [0],
+    }
+    at_empty_ret.run()
+    assert not at_empty_ret.exception
+    assert at_empty_ret.dataframe[0].proto.clear_editing_state is True
+    assert isinstance(at_empty_ret.session_state.res.index, pd.RangeIndex)
+
+    # 5) Returning a named empty object Index is still rejected.
+    at_named_ret = AppTest.from_function(script)
+    at_named_ret.session_state["mode"] = "named_empty_return"
+    at_named_ret.run()
+    at_named_ret.session_state["del_empty_ed"] = {
+        "edited_rows": {},
+        "added_rows": [],
+        "deleted_rows": [0],
+    }
+    at_named_ret.run()
+    assert len(at_named_ret.exception) == 1
+    assert at_named_ret.dataframe[0].proto.clear_editing_state is False

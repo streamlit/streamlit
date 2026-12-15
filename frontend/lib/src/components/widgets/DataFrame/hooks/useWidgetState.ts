@@ -396,12 +396,16 @@ function useWidgetState({
       setNumRows(nextEditingState.getNumRows())
     } else if (rowCountChanged) {
       // Rebase EditingState to the new baseline row count while preserving the
-      // newer unacknowledged batch and any local incomplete draft rows.
-      const preservedJson = editingStateRef.current.toJson(originalColumns)
+      // newer unacknowledged batch and any local incomplete draft rows. Use
+      // columnsForDraftCheck so incomplete drafts are omitted from toJson while
+      // locked (when originalColumns are all non-editable) and not duplicated.
+      const preservedJson = editingStateRef.current.toJson(
+        columnsForDraftCheck
+      )
       const incompleteDraftRows =
         editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
       const rebasedState = new EditingState(originalNumRows)
-      rebasedState.fromJson(preservedJson, originalColumns)
+      rebasedState.fromJson(preservedJson, columnsForDraftCheck)
       incompleteDraftRows.forEach(row => rebasedState.addRow(row))
       editingStateRef.current = rebasedState
       setNumRows(rebasedState.getNumRows())

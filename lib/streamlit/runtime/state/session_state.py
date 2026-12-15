@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import json
 import pickle  # noqa: S403
+import threading
 from collections.abc import (
     Callable,
     Iterator,
@@ -690,11 +691,11 @@ class SessionState:
     # - Received: on_script_will_rerun records changed tracked widget IDs (and
     #   pre-run unmapped keys) and keeps a reference to fresh_widget_states
     #   without serializing protos eagerly.
-    # - Attempted: mark_widget_change_attempted discards the widget ID right
+    # - Claimed: claim_widget_change atomically removes the widget ID right
     #   before processing begins (after any pre-callback enqueue yield point),
-    #   so failed attempts never auto-retry while unattempted IDs (including
-    #   after fastReruns premature stops or unrelated fragment runs) remain
-    #   eligible for the next run.
+    #   so only one runner processes a batch and failed attempts never
+    #   auto-retry, while unattempted IDs (including after fastReruns premature
+    #   stops or unrelated fragment runs) remain eligible for the next run.
     # - Consumed: reset_widget_value compare-and-clears against the finished
     #   batch, records its wire bytes and reset token in _consumed_wire_states,
     #   and arms _pending_reset_tokens. _apply_fresh_widget_states skips stale
@@ -702,8 +703,14 @@ class SessionState:
     #   until a clean run completes.
     # - Completed: on_script_finished(remove_stale_widgets=True) clears changed
     #   IDs in the completed run's scope, drops _incoming_fresh_widget_states,
-    #   and removes rendered IDs from _pending_reset_tokens.
+    #   and retires only the exact reset tokens that this run emitted.
     #
+    # Shared lock across all SafeSessionState wrappers over this SessionState so
+    # concurrent ScriptRunners under runner.fastReruns serialize mutations.
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock, repr=False, compare=False
+    )
+
     # Widget IDs whose incoming value changed and has not yet been attempted.
     _unattempted_changed_widget_ids: set[str] = field(default_factory=set)
 
@@ -722,6 +729,15 @@ class SessionState:
 
     def __repr__(self) -> str:
         return util.repr_(self)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Exclude the non-picklable ``_lock`` when copying or pickling."""
+        return {slot: getattr(self, slot) for slot in self.__slots__ if slot != "_lock"}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        for slot, value in state.items():
+            setattr(self, slot, value)
+        self._lock = threading.RLock()
 
     # is it possible for a value to get through this without being deserialized?
     def _compact_state(self) -> None:
@@ -837,16 +853,25 @@ class SessionState:
                 else:
                     self._carried_wire_states[state.id] = wire_bytes
 
-    def mark_widget_change_attempted(self, widget_id: str) -> None:
-        """Mark ``widget_id``'s incoming change as attempted so a failed attempt
-        is not retried on subsequent reruns.
+    def claim_widget_change(self, widget_id: str) -> bool:
+        """Atomically claim ``widget_id``'s incoming change so only one runner
+        processes a batch and failed attempts are not retried on subsequent reruns.
         """
-        self._unattempted_changed_widget_ids.discard(widget_id)
+        claimed = False
+        if widget_id in self._unattempted_changed_widget_ids:
+            self._unattempted_changed_widget_ids.discard(widget_id)
+            claimed = True
         user_key = self._key_id_mapper.id_key_mapping.get(widget_id)
-        if user_key is not None and self._unattempted_changed_user_keys is not None:
+        if (
+            user_key is not None
+            and self._unattempted_changed_user_keys is not None
+            and user_key in self._unattempted_changed_user_keys
+        ):
             self._unattempted_changed_user_keys.discard(user_key)
             if not self._unattempted_changed_user_keys:
                 self._unattempted_changed_user_keys = None
+            claimed = True
+        return claimed
 
     def reset_widget_value(
         self,
@@ -1135,10 +1160,10 @@ class SessionState:
             can restore their values.
         """
         self._reset_triggers()
-        # Any ID still in _unattempted_changed_widget_ids was never attempted by
-        # register_widget (for example because fastReruns stopped the previous
-        # runner before it reached the widget, or an unrelated fragment ran).
-        # Snapshot its wire bytes before fresh_widget_states overwrites
+        # Any ID still in _unattempted_changed_widget_ids has not reached
+        # claim_widget_change yet (for example because fastReruns stopped the
+        # previous runner early, or an unrelated fragment ran). Snapshot its
+        # wire bytes before fresh_widget_states overwrites
         # _incoming_fresh_widget_states, and keep it eligible for this run.
         if self._unattempted_changed_widget_ids:
             self._snapshot_carried_wire_states(self._unattempted_changed_widget_ids)
@@ -1629,6 +1654,7 @@ class SessionState:
         widget_ids_this_run: frozenset[str],
         *,
         remove_stale_widgets: bool = True,
+        emitted_reset_tokens: Mapping[str, str] | None = None,
     ) -> None:
         """Called by ScriptRunner when a script run ends, whether or not its body ran.
         Updates widgets to prepare for the next script run.
@@ -1680,23 +1706,37 @@ class SessionState:
                 self._carried_wire_states = None
             self._incoming_fresh_widget_states = None
             if self._pending_reset_tokens is not None:
-                for wid in widget_ids_this_run:
-                    self._pending_reset_tokens.pop(wid, None)
+                if emitted_reset_tokens is not None:
+                    for wid, emitted_token in emitted_reset_tokens.items():
+                        if self._pending_reset_tokens.get(wid) == emitted_token:
+                            self._pending_reset_tokens.pop(wid, None)
+                else:
+                    for wid in widget_ids_this_run:
+                        self._pending_reset_tokens.pop(wid, None)
                 if not self._pending_reset_tokens:
                     self._pending_reset_tokens = None
             self._remove_stale_widgets(widget_ids_this_run)
         else:
-            # A rerun stopped this run before every widget registered. Drop
-            # eligibility for widgets that already registered so Streamlit does
-            # not retry a failed callback, and keep unregistered widgets
-            # eligible for the next run (even if that run arrives with fresh
-            # widget states).
-            self._unattempted_changed_widget_ids.difference_update(widget_ids_this_run)
+            # A rerun stopped this run before every widget registered. Tracked
+            # widgets claim their own changes via claim_widget_change once
+            # processing begins, so any tracked ID still present here was
+            # interrupted before processing (e.g. during a pre-callback enqueue)
+            # and must stay eligible for the replacement run.
+            untracked_registered = {
+                wid
+                for wid in widget_ids_this_run
+                if not (
+                    (meta := self._new_widget_state.widget_metadata.get(wid))
+                    is not None
+                    and meta.track_incoming_changes
+                )
+            }
+            self._unattempted_changed_widget_ids.difference_update(untracked_registered)
             if self._unattempted_changed_user_keys:
                 wid_key_map = self._key_id_mapper.id_key_mapping
                 registered_keys = {
                     wid_key_map[wid]
-                    for wid in widget_ids_this_run
+                    for wid in untracked_registered
                     if wid in wid_key_map
                 }
                 self._unattempted_changed_user_keys.difference_update(registered_keys)
@@ -2039,14 +2079,10 @@ class SessionState:
                 # itself changes the resolved value; flag the frontend to re-sync.
                 disabled_value_discarded = True
 
-        # A widget registered for the first time with an incoming frontend value
-        # had no metadata during _call_callbacks, so treat that initial incoming
-        # widget state as a change here.
-        has_incoming_first_run_value = (
-            not url_binding_resolved
-            and widget_id in self._new_widget_state
-            and widget_id not in self._old_state
-        )
+        # Tracked widgets report incoming_value_changed only for explicit
+        # per-interaction changes (or AppTest pre-run seeding), not on a
+        # first-run browser reconnect that resends stored widget states into a
+        # brand-new AppSession.
         incoming_value_changed = not metadata.disabled and (
             widget_id in self._unattempted_changed_widget_ids
             or (
@@ -2054,7 +2090,6 @@ class SessionState:
                 and self._unattempted_changed_user_keys is not None
                 and user_key in self._unattempted_changed_user_keys
             )
-            or has_incoming_first_run_value
         )
 
         if (

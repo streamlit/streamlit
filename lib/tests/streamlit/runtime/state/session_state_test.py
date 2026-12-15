@@ -6599,9 +6599,11 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     assert res_after_preempt.value == "pending_edit"
     assert res_after_preempt.incoming_value_changed is True
 
-    # If the widget was interrupted BEFORE mark_widget_change_attempted (e.g.
-    # at the initial _enqueue yield point under fastReruns), eligibility stays
-    # intact on the replacement run.
+    # If the widget was interrupted BEFORE claim_widget_change (e.g.
+    # at the initial _enqueue yield point under fastReruns=False via
+    # RerunException where widget_ids_this_run already includes metadata.id),
+    # eligibility stays intact on the replacement run.
+    state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=False)
     ws_other_mid = WidgetStatesProto()
     w_mid = ws_other_mid.widgets.add()
     w_mid.id = untracked_meta.id
@@ -6609,9 +6611,11 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     state.on_script_will_rerun(ws_other_mid)
     res_retry_after_enqueue_interrupt = state.register_widget(metadata, "interrupt_key")
     assert res_retry_after_enqueue_interrupt.incoming_value_changed is True
-    # Once mark_widget_change_attempted runs (commit_edits started), a failure
+    # Exclusive claim succeeds once; a second concurrent caller gets False.
+    assert state.claim_widget_change(metadata.id) is True
+    assert state.claim_widget_change(metadata.id) is False
+    # Once claim_widget_change runs (commit_edits started), a failure
     # or subsequent rerun will NOT auto-retry it.
-    state.mark_widget_change_attempted(metadata.id)
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=False)
     state.on_script_will_rerun(None)
     res_after_attempted = state.register_widget(metadata, "interrupt_key")
@@ -6640,7 +6644,7 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
 
 
 def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
-    """Compare-and-clear protects newer batches; StopException does not mutate state."""
+    """Compare-and-clear acknowledges matching batches on Stop/Rerun while protecting newer ones."""
     from streamlit.runtime.scriptrunner_utils.exceptions import (
         RerunException,
         StopException,
@@ -6783,3 +6787,55 @@ def test_carried_wire_bytes_and_unrelated_fragment_preserve_edit() -> None:
     assert res_replay.incoming_value_changed is False
     assert res_replay.value == "default"
     assert state.get_pending_widget_reset_token(meta_a.id) == "1"
+
+
+def test_shared_lock_exclusive_claim_and_emitted_reset_retirement() -> None:
+    """Concurrent SafeSessionState wrappers share one lock, claim exclusively, and retire only emitted tokens."""
+    from streamlit.runtime.state.safe_session_state import SafeSessionState
+
+    state = SessionState()
+    safe_a = SafeSessionState(state, lambda: None)
+    safe_b = SafeSessionState(state, lambda: None)
+    assert safe_a._lock is safe_b._lock
+
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-shared_key",
+        deserializer=lambda x: x if x is not None else "default",
+        serializer=lambda x: x,
+        value_type="string_value",
+        track_incoming_changes=True,
+    )
+    # First-run browser reconnect sending a stored value into a fresh session
+    # must NOT report incoming_value_changed=True.
+    ws_reconnect = WidgetStatesProto()
+    w_rec = ws_reconnect.widgets.add()
+    w_rec.id = metadata.id
+    w_rec.string_value = "stale_from_old_session"
+    safe_a.on_script_will_rerun(ws_reconnect)
+    res_reconnect = safe_a.register_widget(metadata, "shared_key")
+    assert res_reconnect.incoming_value_changed is False
+    safe_a.on_script_finished(frozenset({metadata.id}))
+
+    # Fresh user submission: only one concurrent wrapper can claim it.
+    ws_edit = WidgetStatesProto()
+    w_edit = ws_edit.widgets.add()
+    w_edit.id = metadata.id
+    w_edit.string_value = "edit_1"
+    safe_a.on_script_will_rerun(ws_edit)
+    assert safe_a.register_widget(metadata, "shared_key").incoming_value_changed is True
+    assert safe_a.claim_widget_change(metadata.id) is True
+    assert safe_b.claim_widget_change(metadata.id) is False
+
+    # Replacement runner B renders the widget without emitting clear_editing_state,
+    # then runner A finishes commit_edits and records reset_token="1", then
+    # runner B finishes. Runner B must NOT retire token "1" because it did not emit it.
+    safe_a.reset_widget_value(
+        metadata.id, "default", expected_value="edit_1", reset_token="1"
+    )
+    safe_b.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
+    assert state.get_pending_widget_reset_token(metadata.id) == "1"
+
+    # Subsequent runner emits token "1" and finishes -> token is retired.
+    safe_b.record_emitted_widget_reset(metadata.id, "1")
+    safe_b.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
+    assert state.get_pending_widget_reset_token(metadata.id) is None

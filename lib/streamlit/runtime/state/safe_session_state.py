@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +24,7 @@ from streamlit.runtime.scriptrunner_utils.exceptions import (
 from streamlit.runtime.state.session_state import _UNSET
 
 if TYPE_CHECKING:
+    import threading
     from collections.abc import Callable, Generator, Mapping
 
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
@@ -47,15 +47,17 @@ class SafeSessionState:
     _state: SessionState
     _lock: threading.RLock
     _yield_callback: Callable[[], None]
+    _emitted_reset_tokens: dict[str, str]
 
     def __init__(self, state: SessionState, yield_callback: Callable[[], None]) -> None:
         # Fields must be set using the object's setattr method to avoid
         # infinite recursion from trying to look up the fields we're setting.
         object.__setattr__(self, "_state", state)
-        # TODO: we'd prefer this be a threading.Lock instead of RLock -
-        #  but `call_callbacks` first needs to be rewritten.
-        object.__setattr__(self, "_lock", threading.RLock())
+        # Share the underlying SessionState's lock so concurrent ScriptRunners
+        # (under runner.fastReruns) serialize all SessionState access.
+        object.__setattr__(self, "_lock", state._lock)
         object.__setattr__(self, "_yield_callback", yield_callback)
+        object.__setattr__(self, "_emitted_reset_tokens", {})
 
     def register_widget(
         self, metadata: WidgetMetadata[T], user_key: str | None
@@ -74,6 +76,7 @@ class SafeSessionState:
     ) -> None:
         self._yield_callback()
         with self._lock:
+            self._emitted_reset_tokens.clear()
             # TODO: rewrite this to copy the callbacks list into a local
             #  variable so that we don't need to hold our lock for the
             #  duration. (This will also allow us to downgrade our RLock
@@ -92,8 +95,12 @@ class SafeSessionState:
         remove_stale_widgets: bool = True,
     ) -> None:
         with self._lock:
+            emitted_tokens = dict(self._emitted_reset_tokens)
+            self._emitted_reset_tokens.clear()
             self._state.on_script_finished(
-                widget_ids_this_run, remove_stale_widgets=remove_stale_widgets
+                widget_ids_this_run,
+                remove_stale_widgets=remove_stale_widgets,
+                emitted_reset_tokens=emitted_tokens,
             )
 
     def maybe_check_serializable(self) -> None:
@@ -128,12 +135,20 @@ class SafeSessionState:
         with self._lock:
             return self._state.get_incoming_widget_wire_bytes(widget_id)
 
-    def mark_widget_change_attempted(self, widget_id: str) -> None:
-        """Mark ``widget_id``'s incoming change as attempted so a failed attempt
-        is not retried on subsequent reruns.
+    def claim_widget_change(self, widget_id: str) -> bool:
+        """Atomically claim ``widget_id``'s incoming change after a yield check
+        so only one runner processes a batch and failed attempts are not retried.
+        """
+        self._yield_callback()
+        with self._lock:
+            return self._state.claim_widget_change(widget_id)
+
+    def record_emitted_widget_reset(self, widget_id: str, reset_token: str) -> None:
+        """Record that this runner enqueued a clear delta for ``reset_token``
+        so only this runner's completed finish can retire it.
         """
         with self._lock:
-            self._state.mark_widget_change_attempted(widget_id)
+            self._emitted_reset_tokens[widget_id] = reset_token
 
     def reset_widget_value(
         self,
