@@ -331,7 +331,7 @@ _QUICK_SELECT_DATE_FORMS: Final[list[str]] = [
 
 
 def _is_date_sequence(value: object) -> bool:
-    """Whether ``value`` is a list-like of dates rather than a scalar date."""
+    """Whether ``value`` is a sequence other than ``str``."""
     return isinstance(value, Sequence) and not isinstance(value, str)
 
 
@@ -391,10 +391,10 @@ def _parse_quick_select_options(
     *,
     is_range: bool,
 ) -> tuple[DateInputProto.QuickSelectMode.ValueType, list[tuple[str, list[date]]]]:
-    """Validate ``quick_select_options`` and resolve its dates.
+    """Validate quick-select option labels, shapes, and date values.
 
-    Only the shape is validated. A preset that cannot be chosen because of
-    bounds or availability is not an error; the frontend shows it disabled.
+    A preset that cannot be chosen because of bounds or availability is not an
+    error; the frontend shows it disabled.
     """
     if quick_select_options is None:
         return DateInputProto.QuickSelectMode.DEFAULT, []
@@ -424,7 +424,8 @@ def _parse_quick_select_options(
                     ["a (start, end) pair of dates for each range preset"],
                     detail=(
                         f"Preset {label!r} has {preset!r}, but this date range "
-                        "input needs exactly two dates per preset."
+                        "input needs a list or tuple of exactly two dates per "
+                        "preset."
                     ),
                 )
             dates = [_convert_quick_select_date(v, label) for v in preset]  # ty: ignore[not-iterable]
@@ -2826,8 +2827,9 @@ class TimeWidgetsMixin:
         quick_select_options : dict, False, or None
             Presets for the quick-select control below the calendar. If this
             is ``None`` (default), range inputs show Streamlit's built-in
-            presets when ``min_value`` is more than two years in the past, and
-            single-date inputs show no quick-select control.
+            presets when the earliest selectable date is more than two years
+            in the past (true for the default ``min_value``), and single-date
+            inputs show no quick-select control.
 
             If this is ``False`` or an empty dictionary, Streamlit hides the
             control.
@@ -2846,8 +2848,10 @@ class TimeWidgetsMixin:
             under ``enabled_dates`` or ``disabled_dates``, or form a range that
             ends before it starts appears disabled and cannot be selected. It
             is not an error, so presets computed from today's date work on
-            every day. Pass a ``key`` when presets move with the calendar,
-            because changing them otherwise resets an unkeyed widget.
+            every day. The calendar stays open after a preset is chosen, and
+            choosing the active preset again clears a widget that allows an
+            empty value. Pass a ``key`` when presets are computed from today's
+            date. Without a key, changing the presets resets the widget.
 
         Returns
         -------
@@ -3097,9 +3101,9 @@ class TimeWidgetsMixin:
             required=required,
             enabled_dates=enabled_dates_id,
             disabled_dates=disabled_dates_id,
-            # Passed for every widget. ``key_as_main_identity`` keeps only
-            # ``format`` when a key is set, so changing the presets resets an
-            # unkeyed widget and leaves a keyed widget's value alone.
+            # Changing the presets resets an unkeyed widget. With a key, only
+            # ``format`` stays in the identity, so a keyed widget keeps its
+            # value.
             quick_select_options=_quick_select_options_for_id(quick_select_options),
         )
         _validate_date_format(format)

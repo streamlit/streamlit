@@ -299,6 +299,21 @@ describe("DateInput custom quick select (single date)", () => {
     expect(trigger).toHaveFocus()
   })
 
+  it("closes only the list when Tab is pressed inside it", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
+    await openCalendar(user, /year/i)
+    await openQuickSelect(user, "Quick select a date")
+    await screen.findAllByRole("option")
+
+    await user.tab()
+
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
   it("moves Tab from the calendar to the trigger, then closes the calendar", async () => {
     const user = userEvent.setup()
     render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
@@ -407,7 +422,7 @@ describe("DateInput custom quick select (date range)", () => {
     ).toBeVisible()
   })
 
-  it("does not fall back to the built-in presets when no custom preset is usable", async () => {
+  it("does not fall back to built-in presets when every custom preset is skipped", async () => {
     const user = userEvent.setup()
     render(
       <DateInput

@@ -2488,7 +2488,7 @@ class DateInputQuickSelectOptionsTest(DeltaGeneratorTestCase):
 
             return FixedDateTime
 
-        ids = []
+        date_input_protos = []
         for day in (10, 11):
             with (
                 patch(
@@ -2501,13 +2501,17 @@ class DateInputQuickSelectOptionsTest(DeltaGeneratorTestCase):
                 ),
             ):
                 st.date_input("day", quick_select_options={"Today": "today"})
-            ids.append(self.get_delta_from_queue().new_element.date_input)
-        assert ids[0].id == ids[1].id
+            date_input_protos.append(self.get_delta_from_queue().new_element.date_input)
+        assert date_input_protos[0].id == date_input_protos[1].id
         # The payload still resolves "today" for the browser.
-        assert list(ids[0].quick_select_options[0].dates) == ["2026-08-10"]
-        assert list(ids[1].quick_select_options[0].dates) == ["2026-08-11"]
+        assert list(date_input_protos[0].quick_select_options[0].dates) == [
+            "2026-08-10"
+        ]
+        assert list(date_input_protos[1].quick_select_options[0].dates) == [
+            "2026-08-11"
+        ]
 
-    def test_presets_not_in_keyed_id(self) -> None:
+    def test_keyed_widget_keeps_id_when_presets_change(self) -> None:
         """A keyed widget keeps its identity when the presets change."""
         with patch(
             "streamlit.elements.lib.utils._register_element_id",

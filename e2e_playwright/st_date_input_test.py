@@ -1710,3 +1710,26 @@ def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
     expect(quick_select.locator("span")).to_have_attribute(
         "title", "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces"
     )
+
+
+def test_custom_quick_select_tab_closes_list_and_focuses_trigger(app: Page):
+    """Tab inside the open preset list closes it and moves focus to the trigger."""
+    for key, trigger_name in (
+        ("custom_quick_select_single", "Quick select a date"),
+        ("custom_quick_select_range", "Quick select a date range"),
+    ):
+        date_input = get_element_by_key(app, key)
+        _open_calendar_via_segment(date_input)
+        trigger = app.get_by_role("button", name=trigger_name, exact=True)
+        trigger.click()
+        listbox = app.get_by_role("listbox", name=trigger_name)
+        expect(listbox).to_be_focused()
+
+        app.keyboard.press("Tab")
+
+        expect(listbox).not_to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+        expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+        app.keyboard.press("Escape")
+        expect(app.get_by_test_id("stDateInputCalendar")).not_to_be_visible()

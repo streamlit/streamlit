@@ -171,7 +171,7 @@ function DateInput({
     getInitialFocusedDate(value, minDateCalendar, maxDateCalendar)
   )
 
-  const enableQuickSelect = useMemo(
+  const showBuiltInQuickSelect = useMemo(
     () => shouldShowBuiltInQuickSelect(element, minDateCalendar),
     [element, minDateCalendar]
   )
@@ -550,7 +550,7 @@ function DateInput({
           error={displayedError}
           locale={locale}
           isInSidebar={isInSidebar}
-          enableQuickSelect={enableQuickSelect}
+          showBuiltInQuickSelect={showBuiltInQuickSelect}
           customQuickSelectPresets={customQuickSelectPresets}
           focusedValue={focusedValue}
           onFocusChange={setFocusedValue}
@@ -577,7 +577,7 @@ function DateInput({
           error={displayedError}
           locale={locale}
           isInSidebar={isInSidebar}
-          quickSelectPresets={customQuickSelectPresets}
+          customQuickSelectPresets={customQuickSelectPresets}
           focusedValue={focusedValue}
           onFocusChange={setFocusedValue}
           onValidate={handleValidate}

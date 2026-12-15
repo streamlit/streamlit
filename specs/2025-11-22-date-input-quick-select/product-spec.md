@@ -325,7 +325,7 @@ keyboard selection, Escape behavior, selected-state announcement, sidebar positi
 and theming remain unchanged. Single-date mode adds the same row below its calendar only
 when a custom mapping is supplied. The range control keeps the visible label
 `Date range` and the accessible name `Quick select a date range`. The single-date control
-uses `Date` and `Quick select a date` so the chrome is not range-worded. Design should
+uses `Date` and `Quick select a date` so the controls do not use range-specific wording. Design should
 confirm the visible `Date` label, since it sits next to the field's own label.
 
 Disabled presets use React Aria's disabled item state, so keyboard navigation skips them

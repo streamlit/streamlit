@@ -150,7 +150,7 @@ interface SingleDateInputProps {
   isDateUnavailable?: (date: DateValue) => boolean
   /** App-defined quick-select presets, one date each (`start`). Shown below
    * the calendar. Unselectable presets are disabled. */
-  quickSelectPresets?: QuickSelectPreset[]
+  customQuickSelectPresets?: QuickSelectPreset[]
 }
 
 /** True when close/blur should notify the parent, including a full clear
@@ -221,7 +221,7 @@ function SingleDateInput({
   formCommit,
   formResetKey,
   isDateUnavailable,
-  quickSelectPresets,
+  customQuickSelectPresets,
 }: SingleDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -583,29 +583,30 @@ function SingleDateInput({
   const quickSelectTriggerRef = useRef<HTMLButtonElement | null>(null)
   const quickSelectItems = useMemo(
     () =>
-      quickSelectPresets?.map(({ id, label, isDisabled }) => ({
+      customQuickSelectPresets?.map(({ id, label, isDisabled }) => ({
         id,
         label,
         isDisabled,
       })) ?? [],
-    [quickSelectPresets]
+    [customQuickSelectPresets]
   )
   const activePresetId =
-    quickSelectPresets?.find(preset => datesEqual(preset.start, displayValue))
-      ?.id ?? null
+    customQuickSelectPresets?.find(preset =>
+      datesEqual(preset.start, displayValue)
+    )?.id ?? null
 
   // Like the range input, choosing a preset commits the value but leaves the
   // calendar open; only the quick-select list closes.
   const handleQuickSelect = useCallback(
     (presetId: string): void => {
-      const preset = quickSelectPresets?.find(p => p.id === presetId)
+      const preset = customQuickSelectPresets?.find(p => p.id === presetId)
       if (preset) {
         setDisplayValue(preset.start)
         hasEditedRef.current = false
         onChange(preset.start)
       }
     },
-    [onChange, quickSelectPresets]
+    [onChange, customQuickSelectPresets]
   )
 
   // Toggle the active calendar dialog (React Aria DatePicker pattern: popup

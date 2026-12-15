@@ -132,7 +132,7 @@ interface RangeDateInputProps {
   locale: string
   isInSidebar: boolean
   /** Show the built-in presets. Ignored when `customQuickSelectPresets` is set. */
-  enableQuickSelect: boolean
+  showBuiltInQuickSelect: boolean
   /** App-defined presets. Used as given: unselectable ones are disabled rather
    * than snapped or dropped. */
   customQuickSelectPresets?: QuickSelectPreset[]
@@ -415,7 +415,7 @@ function RangeDateInput({
   error,
   locale,
   isInSidebar,
-  enableQuickSelect,
+  showBuiltInQuickSelect,
   customQuickSelectPresets,
   focusedValue,
   onFocusChange,
@@ -432,13 +432,13 @@ function RangeDateInput({
   const popoverDescId = `${id}-calendar-desc`
   const triggerRef = useRef<HTMLDivElement | null>(null)
   const safeLocale = useMemo(() => getSafeLocale(locale), [locale])
-  // today() inside getQuickSelectPresets is intentionally not a dep — the
-  // component remounts on each script rerun, so stale-day is not possible.
+  // Derived bounds change when a rerun delivers the updated element, so
+  // built-in presets are recalculated. today() is intentionally not a dep.
   const quickSelectPresets = useMemo(() => {
     if (customQuickSelectPresets !== undefined) {
       return customQuickSelectPresets
     }
-    if (!enableQuickSelect) {
+    if (!showBuiltInQuickSelect) {
       return []
     }
     return filterQuickSelectPresets(
@@ -449,7 +449,7 @@ function RangeDateInput({
     )
   }, [
     customQuickSelectPresets,
-    enableQuickSelect,
+    showBuiltInQuickSelect,
     minDate,
     maxDate,
     isDateUnavailable,

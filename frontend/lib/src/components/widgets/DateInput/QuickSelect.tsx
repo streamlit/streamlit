@@ -15,7 +15,6 @@
  */
 
 import {
-  type KeyboardEvent,
   memo,
   type MutableRefObject,
   type ReactElement,
@@ -90,10 +89,14 @@ function QuickSelect({
   const { setFloatingRef, setReferenceRef } = useOverlayDismissal({
     isOpen,
     onClose: () => setIsOpen(false),
+    // React Aria positions this popover, so there is no floating-ui node.
     floatingSetFn: noop,
     // The calendar stays open after Escape closes the list, so keep focus on
     // the trigger instead of losing it with the unmounted listbox.
     restoreFocusFn: () => triggerRef.current?.focus(),
+    // React Aria's popover focus scope moves focus out of the list on Tab
+    // before any handler on the list sees the key, so close it from here.
+    closeOnTab: true,
   })
 
   const setTrigger = useCallback(
@@ -117,19 +120,6 @@ function QuickSelect({
       setIsOpen(false)
     },
     [onClear, onSelect]
-  )
-
-  // Tab leaves the listbox instead of moving through the page behind it.
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLDivElement>): void => {
-      if (e.key === "Tab") {
-        e.preventDefault()
-        e.stopPropagation()
-        setIsOpen(false)
-        triggerRef.current?.focus()
-      }
-    },
-    [triggerRef]
   )
 
   const activeLabel = items.find(item => item.id === activeId)?.label
@@ -162,27 +152,24 @@ function QuickSelect({
         placement="bottom end"
         data-testid="stDateInputQuickSelectPopover"
       >
-        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
-        <div onKeyDown={handleKeyDown}>
-          <StyledDropdownListBox
-            aria-label={ariaLabel}
-            selectionMode="single"
-            disallowEmptySelection={!clearable}
-            selectedKeys={activeId !== null ? [activeId] : []}
-            onSelectionChange={handleSelectionChange}
-            autoFocus
-          >
-            {items.map(item => (
-              <StyledDropdownListBoxItem
-                key={item.id}
-                id={item.id}
-                isDisabled={item.isDisabled}
-              >
-                {item.label}
-              </StyledDropdownListBoxItem>
-            ))}
-          </StyledDropdownListBox>
-        </div>
+        <StyledDropdownListBox
+          aria-label={ariaLabel}
+          selectionMode="single"
+          disallowEmptySelection={!clearable}
+          selectedKeys={activeId !== null ? [activeId] : []}
+          onSelectionChange={handleSelectionChange}
+          autoFocus
+        >
+          {items.map(item => (
+            <StyledDropdownListBoxItem
+              key={item.id}
+              id={item.id}
+              isDisabled={item.isDisabled}
+            >
+              {item.label}
+            </StyledDropdownListBoxItem>
+          ))}
+        </StyledDropdownListBox>
       </StyledDropdownPopover>
     </StyledQuickSelectRow>
   )
