@@ -33,7 +33,6 @@ import {
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { shouldWidthStretch } from "~lib/components/core/Layout/utils"
-import { mapProtoButtonSize } from "~lib/components/shared/BaseButton/buttonSize"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import {
   StyledButtonGroup,
@@ -41,6 +40,7 @@ import {
   StyledSegmentedControlToggleButton,
   StyledToggleButtonGroup,
 } from "~lib/components/shared/BaseButton/styled-components"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
@@ -214,7 +214,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   const groupRef = useRef<HTMLDivElement>(null)
 
   // Pills and segmented controls are 2rem tall by default, which is "medium".
-  const controlSize = mapProtoButtonSize(element.size, "medium")
+  const controlSize = useButtonControlSize(element.size, "medium")
 
   const overflowLayoutKey = useMemo(
     () => options.map(getOptionBaseContent).join("\0"),

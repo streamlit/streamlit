@@ -33,6 +33,8 @@ Use `st.App` for:
 
 Do not use it just to set ports, headless mode, theme options, or regular Streamlit config. Use `.streamlit/config.toml` or `streamlit run` flags for those.
 
+To let an MCP client, such as an AI assistant or coding agent, use the app, don't build an MCP route with `st.App`. Enable `server.enableAgentApi` on the deployment the MCP client will reach (the API is then served wherever that app runs), and add `<app URL>/_stcore/agent/mcp` as a remote MCP server. The API is experimental, and callers get no more access than the app gives a browser. If the app trusts identity headers (`server.trustedUserHeaders`), the proxy must strip client-supplied copies on `/_stcore/agent/` too, not only on the WebSocket.
+
 ## Basic ASGI wrapper
 
 Keep the Streamlit UI in a normal script, then create a separate ASGI wrapper.

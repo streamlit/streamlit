@@ -24,6 +24,7 @@ import { fireCopyEvent, render } from "~lib/test_util"
 
 import {
   focusNearestSegmentOnMouseDown,
+  hasPartiallyTypedField,
   setCopyEventText,
 } from "./segmentedField"
 
@@ -208,5 +209,31 @@ describe("focusNearestSegmentOnMouseDown", () => {
 
     expect(document.body).toHaveFocus()
     expect(segments[0]).not.toHaveFocus()
+  })
+
+  it("leaves focus alone when the field has no segments", async () => {
+    const user = userEvent.setup()
+    render(
+      createElement(
+        "div",
+        { onMouseDown: focusNearestSegmentOnMouseDown },
+        createElement("span", { "data-testid": "separator" }, "–"),
+        createElement("span", { "data-type": "literal" }, "/")
+      )
+    )
+
+    await user.pointer({
+      keys: "[MouseLeft>]",
+      target: screen.getByTestId("separator"),
+      coords: { clientX: 5 },
+    })
+
+    expect(document.body).toHaveFocus()
+  })
+})
+
+describe("hasPartiallyTypedField", () => {
+  it("returns false when there is no container", () => {
+    expect(hasPartiallyTypedField(null)).toBe(false)
   })
 })

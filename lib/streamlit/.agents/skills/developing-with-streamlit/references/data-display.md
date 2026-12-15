@@ -230,7 +230,7 @@ st.dataframe(
 )
 
 # GOOD: Styler for colors only + column_config for formatting
-styled = df.style.background_gradient(subset=["revenue"], cmap="Greens")
+styled = df.style.highlight_max(subset=["revenue"])
 st.dataframe(
     styled,
     column_config={
