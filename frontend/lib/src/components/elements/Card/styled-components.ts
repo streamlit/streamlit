@@ -16,7 +16,6 @@
 
 import styled from "@emotion/styled"
 
-import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolbar/overlayToolbarSpacing"
 import { MARKDOWN_ELLIPSIS_CLASS } from "~lib/hooks/useLabelTitleTooltip"
 import { STALE_TRANSITION_PARAMS } from "~lib/theme/consts"
 
@@ -188,11 +187,10 @@ export const StyledCardHeaderExtras = styled.div({
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body. The wrapper clips its edges, so the top padding
- * leaves room for the floating toolbar of the first element, like a
- * fixed-height `st.container`. The negative top margin cancels the card's gap
- * below the header, so this padding is the only space between the header and
- * the first element.
+ * wrapper scrolls the body. Body toolbars sit beside their element, limited to
+ * this wrapper's height, so this wrapper reserves no space for them. The
+ * focus-ring padding keeps a focus ring on the first or last widget from being
+ * clipped by the scroll box; the negative margin keeps the body spacing intact.
  */
 export const StyledCardScrollBody = styled.div(({ theme }) => ({
   display: "flex",
@@ -200,6 +198,6 @@ export const StyledCardScrollBody = styled.div(({ theme }) => ({
   flex: "1 1 0",
   minHeight: 0,
   overflowY: "auto",
-  marginTop: `calc(-1 * ${theme.spacing.lg})`,
-  paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+  paddingBlock: theme.sizes.focusRingWidth,
+  marginBlock: `-${theme.sizes.focusRingWidth}`,
 }))
