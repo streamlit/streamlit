@@ -84,8 +84,7 @@ describe("custom quick select (single date)", () => {
     render(<DateInput {...getProps({ quickSelectMode: custom }, presets)} />)
     await openCalendar(user, /year/i)
 
-    // The row looks the same as the range input's row.
-    expect(screen.getByText("Date range")).toBeVisible()
+    expect(screen.getByText("Date")).toBeVisible()
     await openQuickSelect(user, "Quick select a date")
     const options = await screen.findAllByRole("option")
     expect(options.map(option => option.textContent)).toEqual([
@@ -119,6 +118,23 @@ describe("custom quick select (single date)", () => {
     expect(
       await screen.findByRole("button", { name: "Quick select a date" })
     ).toHaveTextContent("Next Monday")
+  })
+
+  it("exposes the full label as a tooltip on the (truncated) trigger text", async () => {
+    const user = userEvent.setup()
+    const longLabel = "The first Monday of the next fiscal quarter"
+    const props = getProps({ quickSelectMode: custom }, [
+      { label: longLabel, dates: ["2024-03-18"] },
+    ])
+    render(<DateInput {...props} />)
+    await openCalendar(user, /year/i)
+    await user.click(
+      await screen.findByRole("button", { name: "Quick select a date" })
+    )
+    await user.click(await screen.findByRole("option", { name: longLabel }))
+
+    await openCalendar(user, /year/i)
+    expect(await screen.findByTitle(longLabel)).toBeInTheDocument()
   })
 
   it("shows the first label when presets share a date", async () => {

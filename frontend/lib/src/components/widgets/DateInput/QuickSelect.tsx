@@ -38,6 +38,7 @@ import {
   StyledQuickSelectLabel,
   StyledQuickSelectRow,
   StyledQuickSelectTrigger,
+  StyledQuickSelectTriggerText,
 } from "./styled-components"
 
 /** Marks the quick-select popover so the calendar ignores nested clicks and Escape. */
@@ -141,7 +142,9 @@ function QuickSelect({
         aria-haspopup="listbox"
         onPress={() => setIsOpen(prev => !prev)}
       >
-        {activeLabel ?? "Select..."}
+        <StyledQuickSelectTriggerText title={activeLabel}>
+          {activeLabel ?? "Select..."}
+        </StyledQuickSelectTriggerText>
         <StyledCalendarHeaderSelectChevron>
           <KeyboardArrowDown size={theme.iconSizes.base} aria-hidden="true" />
         </StyledCalendarHeaderSelectChevron>

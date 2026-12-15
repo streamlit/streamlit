@@ -986,7 +986,7 @@ function SingleDateInput({
               <QuickSelect
                 items={quickSelectItems}
                 activeId={activePresetId}
-                rowLabel="Date range"
+                rowLabel="Date"
                 ariaLabel="Quick select a date"
                 clearable={clearable}
                 onSelect={handleQuickSelect}
