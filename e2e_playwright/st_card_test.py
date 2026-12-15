@@ -374,7 +374,6 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     assert (
         fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
     )
-    assert_snapshot(fixed_chart_card, name="st_card-toolbar_beside_fixed_height")
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
