@@ -1680,7 +1680,8 @@ def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
     _open_calendar_via_segment(date_input)
     calendar = app.get_by_test_id("stDateInputCalendar")
     quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
-    calendar_width = calendar.bounding_box()["width"]
+    calendar_box = calendar.bounding_box()
+    assert calendar_box is not None
 
     quick_select.click()
     long_option = app.get_by_role("option", name="Supercalifragilistic")
@@ -1689,6 +1690,7 @@ def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
     # scrollbar and the popover stays open instead of being dismissed.
     list_box = app.get_by_role("listbox", name="Quick select a date")
     box = list_box.bounding_box()
+    assert box is not None
     assert box["x"] >= 0
     assert box["x"] + box["width"] <= 390
     assert app.evaluate("document.documentElement.scrollWidth") <= 390
@@ -1699,7 +1701,9 @@ def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
     expect(calendar).to_be_visible()
     # The selected label is truncated, so the calendar keeps its width.
     expect(quick_select).to_contain_text("Supercalifragilistic")
-    assert calendar.bounding_box()["width"] == calendar_width
+    new_calendar_box = calendar.bounding_box()
+    assert new_calendar_box is not None
+    assert new_calendar_box["width"] == calendar_box["width"]
     expect(quick_select.locator("span")).to_have_attribute(
         "title", "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces"
     )
