@@ -572,9 +572,24 @@ def _install_step(
         f'"streamlit>={_FIRST_VERSION_WITH_SKILLS}"' if upgrade else "streamlit"
     )
     manager_command = _manager_install_command(project_dir, requirement)
+    # Never suggest installing into an outside-project Python (such as one on
+    # PATH) when the project has no environment or lockfile; suggest a new
+    # project environment instead, regardless of that Python's version.
+    if not upgrade and candidate.outside_project and manager_command is None:
+        return (
+            "If this task sets up a new app or project environment (or the "
+            "user agrees), create a project environment and install Streamlit "
+            "first (before writing app code), then re-run this script "
+            "(for example, `uv init && uv add streamlit` or `uv venv && "
+            "uv pip install streamlit`, or create a `.venv` and install "
+            "`streamlit` into it)."
+        )
     # A package manager picks the Python for the environment it creates, so an
-    # old Python outside any environment (such as the launcher's) is no obstacle.
-    manager_picks_python = manager_command is not None and candidate.env_root is None
+    # old Python outside any project environment (such as the launcher's) is no
+    # obstacle.
+    manager_picks_python = manager_command is not None and (
+        candidate.env_root is None or candidate.outside_project
+    )
     with contextlib.suppress(ValueError):
         python = tuple(int(part) for part in result.python.split("."))
         if python < _MIN_PYTHON_WITH_SKILLS and not manager_picks_python:
@@ -592,11 +607,16 @@ def _install_step(
             f"it with Streamlit {_FIRST_VERSION_WITH_SKILLS} or newer, then re-run "
             "this script."
         )
-    action = "upgrade Streamlit" if upgrade else "install Streamlit"
     command = _install_command(candidate, project_dir, requirement)
+    if upgrade:
+        return (
+            "Only if the user asked for it or agrees, upgrade Streamlit, then "
+            f"re-run this script:\n     {command}"
+        )
     return (
-        f"Only if the user asked for it or agrees, {action}, then re-run this "
-        f"script:\n     {command}"
+        "If this task already requires installing Streamlit (such as creating "
+        "a new app) or the user agrees, install it before writing app code, "
+        f"then re-run this script:\n     {command}"
     )
 
 
@@ -618,8 +638,10 @@ def _report_found(
         elif candidate.outside_project:
             print(
                 f"NOTE: found in {_describe(candidate)}, not in a project "
-                "environment. If the app runs with another Python, re-run this "
-                "script with --python <that Python> so the docs match its Streamlit.",
+                "environment. If you are creating a project environment for "
+                "this app, set it up with Streamlit first and re-run this "
+                "script; if the app already runs with another Python, re-run "
+                "with --python <that Python> so the docs match its Streamlit.",
                 file=sys.stderr,
             )
         return 0
@@ -647,12 +669,21 @@ def _report_found(
         return 4
 
     version = f"Streamlit {result.version}" if result.version else "Streamlit"
+    steps: list[str] = []
+    if candidate.outside_project:
+        steps.append(
+            "This Streamlit is outside the project. If this task sets up a new "
+            "app or project environment, create that environment with Streamlit "
+            "first (before writing app code), then re-run this script instead "
+            "of modifying the interpreter above."
+        )
+    steps.append(_install_step(result, candidate, project_dir, upgrade=True))
     _print_error(
         f"{version} is installed but predates bundled skills "
         f"(added in {_FIRST_VERSION_WITH_SKILLS}).",
         "The skill ships inside the Streamlit package, and this installed version "
         "has none. Re-running this script will not help until Streamlit is upgraded.",
-        [_install_step(result, candidate, project_dir, upgrade=True)],
+        steps,
         attempts,
         location,
     )

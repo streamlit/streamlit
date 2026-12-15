@@ -265,7 +265,31 @@ def test_skill_found_outside_the_project_suggests_python_flag(
     captured = capsys.readouterr()
     assert os.path.samefile(captured.out.strip(), skill)
     assert "not in a project environment" in captured.err
+    assert "set it up with Streamlit first" in captured.err
     assert "--python" in captured.err
+
+
+def test_old_streamlit_outside_project_advises_project_env_first(
+    discover: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An old global Streamlit suggests creating a project env rather than modifying it."""
+    env_root = _env_without_interpreter(tmp_path / "global")
+    package_dir = _plant_streamlit(env_root, skill=False, version="1.50.0").parents[3]
+    candidate = discover._Candidate(
+        "python3 on PATH", ["python3"], outside_project=True
+    )
+    result = discover._Result(
+        "found", package_dir=package_dir, version="1.50.0", python="3.12"
+    )
+
+    assert discover._report_found(package_dir, [(candidate, result)], tmp_path) == 2
+    stderr = capsys.readouterr().err
+    project_env_step = "This Streamlit is outside the project"
+    upgrade_step = "Only if the user asked for it or agrees, upgrade Streamlit"
+    assert project_env_step in stderr
+    assert "before writing app code" in stderr
+    assert upgrade_step in stderr
+    assert stderr.index(project_env_step) < stderr.index(upgrade_step)
 
 
 def test_broken_interpreter_with_old_streamlit_is_not_given_pip_advice(
@@ -677,7 +701,7 @@ def test_not_installed_report_explains_every_way_forward(
             discover._Result("failed", "has no Python executable (deleted or broken)"),
         ),
         (
-            discover._Candidate("python3 on PATH", ["python3"]),
+            discover._Candidate("--python", ["python3"]),
             discover._Result(
                 "missing", "ran, but Streamlit is not installed", python=python
             ),
@@ -688,6 +712,71 @@ def test_not_installed_report_explains_every_way_forward(
     stderr = capsys.readouterr().err
     assert advice in stderr
     assert "Some environments could not be checked (.venv)" in stderr
+
+
+@pytest.mark.parametrize(
+    ("python", "manifest", "has_env_root", "expected", "forbidden"),
+    [
+        pytest.param(
+            "3.12",
+            None,
+            False,
+            "create a project environment and install Streamlit first",
+            "-m pip install",
+            id="system-python-no-lockfile",
+        ),
+        pytest.param(
+            "3.9",
+            None,
+            True,
+            "create a project environment and install Streamlit first",
+            "uses Python 3.9",
+            id="old-agent-venv-no-lockfile",
+        ),
+        pytest.param(
+            "3.9",
+            "uv.lock",
+            True,
+            "uv add streamlit",
+            "uses Python 3.9",
+            id="old-agent-venv-with-uv-lock",
+        ),
+    ],
+)
+def test_not_installed_outside_project_advises_creating_project_env(
+    discover: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    python: str,
+    manifest: str | None,
+    has_env_root: bool,
+    expected: str,
+    forbidden: str,
+) -> None:
+    """Outside-project interpreters advise setting up a project env, not installing globally."""
+    if manifest is not None:
+        (tmp_path / manifest).write_text("", encoding="utf-8")
+    env_root = tmp_path / "agent-venv" if has_env_root else None
+    candidate = discover._Candidate(
+        "python3 on PATH",
+        ["python3"],
+        env_root=env_root,
+        outside_project=True,
+    )
+    attempts = [
+        (
+            candidate,
+            discover._Result(
+                "missing", "ran, but Streamlit is not installed", python=python
+            ),
+        ),
+    ]
+
+    assert discover._report_not_found(attempts, tmp_path) == 1
+    stderr = capsys.readouterr().err
+    assert expected in stderr
+    assert "before writing app code" in stderr
+    assert forbidden not in stderr
 
 
 def test_unexpected_error_is_explained(
