@@ -150,9 +150,6 @@ test = [
   "streamlit[auth,charts,pdf,performance]",
   # Test-only packages not provided by any extra:
   "seaborn",
-  # watchdog is skipped on macOS by the core deps; install it here so CI also
-  # exercises the watchdog-based file watcher on macOS.
-  "watchdog",
   # Improved exception formatting (only bundled in the `all` extra):
   "rich",
   # Used by vega-lite / altair e2e tests:
