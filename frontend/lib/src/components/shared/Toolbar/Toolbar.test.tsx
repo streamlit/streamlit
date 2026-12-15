@@ -95,7 +95,7 @@ const toolbarRect = {
   toJSON: () => ({}),
 }
 
-/** Provides a clipping boundary that does not contain its descendants' layout. */
+/** Provides a clipping boundary whose mocked rect (`farBoundaryRect`) lies outside the element's rect. */
 function BoundaryHost({ children }: { children: ReactNode }): ReactElement {
   const [boundary, setBoundary] = useState<HTMLElement | null>(null)
   return (
@@ -592,7 +592,10 @@ describe("Toolbar beside an element", () => {
       const toolbar = await screen.findByTestId("stElementToolbar")
       await flushFloatingUi()
       // A bar whose element is outside the boundary hides; overlays ignore it.
+      // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
+      // clip-hiding rather than a bar that never showed.
       expect(toolbar).toHaveStyle({
+        opacity: "1",
         visibility: isHidden ? "hidden" : "visible",
       })
     }
@@ -636,7 +639,10 @@ describe("Toolbar beside an element", () => {
       })
       await flushFloatingUi()
 
+      // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
+      // clip-hiding rather than a bar that never showed.
       expect(toolbar).toHaveStyle({
+        opacity: "1",
         visibility: isHidden ? "hidden" : "visible",
       })
     }

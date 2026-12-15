@@ -35,9 +35,10 @@
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
  * - Placement: the bar never covers its own element. It flips to the opposite
- *   side before overlapping it and shifts only along its alignment axis. While
- *   the element is in view, every action stays vertically within the clipping
- *   boundary (the viewport, or a card's scroll body when one is provided).
+ *   side before overlapping it and shifts only along its alignment axis. The
+ *   bar shifts vertically toward the visible area. A card can provide its
+ *   scroll body as the vertical limit; if the bar is taller than that area, it
+ *   can extend past it.
  *   Main-page bars without a custom boundary also stay below the app header.
  *   The bar may briefly overlap neighboring content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
@@ -312,10 +313,11 @@ export function BesideToolbar({
       whileElementsMounted: isShown ? autoUpdate : undefined,
       middleware: [
         offset(gapPx),
-        // Prefer the opposite side before shifting over the element (narrow /
-        // right-edge layouts must not cover map/DF chrome).
-        // The bar sits outside a card's scroll body, so flip measures against the
-        // viewport only, not the custom boundary.
+        // Flip to the opposite side before shifting over the element, so narrow
+        // or right-edge layouts don't cover map or dataframe controls. Keep
+        // flip on the viewport rather than the custom boundary: the bar sits
+        // outside a card's scroll body, so measuring against it would block
+        // flipping left.
         flip({
           fallbackPlacements: isInExpandedFullscreen
             ? ["top-start", "bottom-end"]
@@ -720,11 +722,11 @@ export function BesideToolbar({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                // Clip-hide only while shown and focus is outside the bar.
-                // Hiding a focused bar drops keyboard focus when the element
-                // was below the fold at mount (`referenceHidden` stays true
-                // until autoUpdate runs). Focus on the element itself (such as
-                // a selected dataframe cell) must not keep a clipped bar open.
+                // Hide a shown bar whose element is clipped, unless focus is in
+                // the bar. Hiding a focused bar drops keyboard focus
+                // (`referenceHidden` can stay true until autoUpdate runs).
+                // Focus on the element alone, such as a selected dataframe
+                // cell, doesn't keep a clipped bar visible.
                 visibility:
                   isShown && referenceHidden && !isKeyboardInToolbar
                     ? "hidden"

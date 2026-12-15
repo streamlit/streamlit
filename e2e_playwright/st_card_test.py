@@ -16,7 +16,7 @@ import re
 
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
-from e2e_playwright.conftest import ImageCompareFunction, wait_until
+from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import (
     expect_help_tooltip,
     expect_markdown,
@@ -354,11 +354,12 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     )
     assert focused_in_beside_portal is False
 
-    # Fixed-height cards also use beside bars; the scroll body has no overlay
-    # top padding (header/body spacing comes from the card gap alone).
+    # Fixed-height cards also use beside bars; the scroll body reserves no
+    # overlay space (header/body spacing comes from the card gap alone).
     fixed = _card(app, "fixed_height")
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
-    assert padding_top == 0
+    # Only the focus-ring inset, so a focus ring on the first widget isn't clipped.
+    assert 0 < padding_top < 8
 
     fixed_chart_card = _card(app, "fixed_height_chart")
     fixed_chart = fixed_chart_card.get_by_test_id("stVegaLiteChart")
@@ -378,27 +379,15 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
         fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
     )
 
-    # Scrolling the chart out of the scroll body hides its bar. Hover-out later
-    # closes the bar again and reverts `visibility`, so record every frame from
-    # before the scroll and require that the bar was hidden at some point.
-    fixed_toolbar.evaluate(
-        """el => {
-          window.__barWasHidden = false
-          const tick = () => {
-            if (getComputedStyle(el).visibility === "hidden") {
-              window.__barWasHidden = true
-            } else {
-              requestAnimationFrame(tick)
-            }
-          }
-          tick()
-        }"""
-    )
+    # Hovering the bar holds it open while the body scrolls the chart out of
+    # view; the clipped bar must then hide.
+    fixed_toolbar.hover()
     fixed_chart_card.get_by_test_id("stCardScrollBody").evaluate(
         "el => { el.scrollTop = el.scrollHeight }"
     )
     expect(fixed_chart).not_to_be_in_viewport()
-    wait_until(app, lambda: app.evaluate("window.__barWasHidden"))
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("visibility", "hidden")
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
@@ -447,8 +436,8 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
 def test_fixed_height_card_hides_toolbar_of_focused_dataframe_scrolled_out(
     app: Page,
 ):
-    """A dataframe with a selected cell keeps focus, but its bar still hides once
-    the card body scrolls the table out of view.
+    """A selected cell locks the dataframe's bar open and keeps focus in the
+    grid. The bar must still hide once the card body scrolls the table out of view.
     """
     card = _card(app, "fixed_height_df")
     dataframe = card.get_by_test_id("stDataFrame")
@@ -462,6 +451,7 @@ def test_fixed_height_card_hides_toolbar_of_focused_dataframe_scrolled_out(
         "el => { el.scrollTop = el.scrollHeight }"
     )
     expect(dataframe).not_to_be_in_viewport()
+    expect(toolbar).to_have_css("opacity", "1")
     expect(toolbar).to_have_css("visibility", "hidden")
 
 
