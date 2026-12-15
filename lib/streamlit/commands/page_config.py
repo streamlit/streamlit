@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 import random
 from collections.abc import Mapping
 from datetime import timedelta
@@ -144,7 +145,7 @@ def _get_favicon_string(page_icon: PageIcon) -> str:
 def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
     """Validate and convert a non-``None`` ``run_every`` value to seconds."""
     if isinstance(run_every, bool) or not isinstance(
-        run_every, (int, float, timedelta, str)
+        run_every, (numbers.Real, timedelta, str)
     ):
         raise StreamlitInvalidParameterTypeError(
             "run_every",
@@ -157,7 +158,7 @@ def _resolve_run_every(run_every: int | float | timedelta | str) -> float:
     if not is_finite or seconds < _MIN_RUN_EVERY_SECONDS:
         resolved_suffix = (
             f" ({seconds:g}s)"
-            if is_finite and not isinstance(run_every, (int, float))
+            if is_finite and isinstance(run_every, (timedelta, str))
             else ""
         )
         raise StreamlitValueError(
@@ -287,30 +288,29 @@ def set_page_config(
         The time interval between automatic full-page reruns. This can be one
         of the following:
 
-        - ``None`` (default): Auto-rerun is disabled. The page only reruns
-          from user interactions or explicit calls to ``st.rerun()``.
-        - An ``int`` or ``float`` specifying the interval in seconds (minimum
-          1 second).
+        - ``None`` (default): Disables automatic full-page reruns.
+        - An ``int`` or ``float`` specifying the interval in seconds.
         - A string specifying the time in a format supported by `Pandas'
           Timedelta constructor <https://pandas.pydata.org/docs/reference/api/pandas.Timedelta.html>`_,
-          e.g. ``"5s"``, ``"1m"``, ``"1.5 days"``, or ``"1h23s"`` (minimum
-          1 second).
+          e.g. ``"5s"``, ``"1m"``, ``"1.5 days"``, or ``"1h23s"``.
         - A ``timedelta`` object from `Python's built-in datetime library
           <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
-          e.g. ``timedelta(seconds=30)`` (minimum 1 second).
+          e.g. ``timedelta(seconds=30)``.
 
-        Intervals below 1 second raise a ``StreamlitAPIException``; pass
-        ``run_every=None`` to disable auto-rerun.
+        Unlike ``@st.fragment``, the interval must be at least 1 second.
+        Shorter intervals, including ``0``, raise a ``StreamlitAPIException``.
+        To disable auto-rerun, pass ``None``.
 
-        The countdown starts when each script run finishes, and any full
+        The countdown starts when each script run finishes, and any full app
         rerun—including one triggered by a user interaction—restarts it.
 
         When calling ``st.set_page_config`` multiple times in one script run,
         omitting ``run_every`` leaves the current run's setting unchanged,
         while passing ``run_every=None`` explicitly disables auto-rerun. If no
-        call in a full run sets ``run_every``, Streamlit clears any timer from
-        the previous run. Leaving the page during multipage navigation also
-        clears the timer.
+        call sets ``run_every`` during a full app rerun, auto-rerun stops.
+        Fragment reruns keep the current timer unless the fragment itself calls
+        ``st.set_page_config(run_every=...)``. Leaving the page during
+        multipage navigation also stops auto-rerun.
 
         For more targeted updates, prefer |st.fragment|_ with ``run_every``.
         Page-level ``run_every`` re-executes the entire script and re-renders

@@ -408,11 +408,12 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer and
-   * its requested interval in seconds. Cleared by `resetPageAutoRerunState`
-   * when a full rerun is sent, Stop is requested, a full-app NewSession
-   * starts, the active page changes, or the app unmounts, and re-armed by
-   * `applyPendingPageAutoRerun` on script finish so slow runs complete before
-   * the next countdown starts.
+   * its interval in seconds.
+   *
+   * - `resetPageAutoRerunState` clears it on full reruns, Stop, full-app
+   *   `NewSession`, and unmount.
+   * - `applyPendingPageAutoRerun` arms it on script finish so slow runs
+   *   complete before the next countdown starts.
    */
   private pageAutoRerun: {
     timer: ReturnType<typeof setInterval>
@@ -429,13 +430,30 @@ export class App extends PureComponent<Props, State> {
   private pendingPageAutoRerunSeconds: number | undefined = undefined
 
   /**
-   * Script run ID from the latest `NewSession` (full or fragment);
-   * `resetPageAutoRerunState` resets it to `null`. Tracking the run ID instead
-   * of `hasReceivedNewSession` lets an in-flight full run keep its pending
-   * `run_every` interval when a queued fragment rerun fires, while still
-   * ignoring stale messages after a page change, stop, or superseded run.
+   * Script run ID from the latest `NewSession` (full or fragment) whose
+   * `PageConfig` and finish may update the page timer;
+   * `resetPageAutoRerunState` resets it to `null`. Tracking this run ID
+   * instead of `hasReceivedNewSession` lets an in-flight full run keep its
+   * pending `run_every` interval when a queued fragment rerun fires, while
+   * still ignoring stale messages after a stop or superseded run.
    */
-  private currentScriptRunId: string | null = null
+  private pageAutoRerunRunId: string | null = null
+
+  /**
+   * Whether an active page auto-rerun timer was suspended by a full rerun
+   * (`sendRerunBackMsg`) and is awaiting `NewSession`. Lets reconnect recovery
+   * request a rerun if the WebSocket drops before `sessionStatusChanged` or
+   * `NewSession` arrives.
+   */
+  private isPageAutoRerunSuspended: boolean = false
+
+  /**
+   * Whether a user-initiated fragment rerun (`fragmentId` set and
+   * `isAutoRerun !== true`) is pending or running. Page auto-rerun ticks skip
+   * while this is true so a tick cannot preempt the fragment runner and drop
+   * one-shot triggers (e.g. button clicks or form submits).
+   */
+  private hasPendingUserFragmentRerun: boolean = false
 
   // Whether the skills-install nudge has been shown this page load.
   // `handleInitialization` re-runs on websocket reconnect, so this guards
@@ -1104,7 +1122,11 @@ export class App extends PureComponent<Props, State> {
         // Script is using fragments (fragments in last run or
         // fragment auto-reruns configured):
         this.state.fragmentIdsThisRun.length > 0 ||
-        this.autoRerunIntervals.size > 0
+        this.autoRerunIntervals.size > 0 ||
+        // A page auto-rerun or user fragment rerun was in flight before
+        // sessionStatusChanged / NewSession arrived:
+        this.isPageAutoRerunSuspended ||
+        this.hasPendingUserFragmentRerun
       ) {
         LOG.info("Requesting a script run.")
         this.widgetMgr.sendUpdateWidgetsMessage(undefined)
@@ -1288,7 +1310,7 @@ export class App extends PureComponent<Props, State> {
 
     this.appNavigation.handlePageConfigChanged(pageConfig)
 
-    if (notNullOrUndefined(runEvery) && this.currentScriptRunId !== null) {
+    if (notNullOrUndefined(runEvery) && this.pageAutoRerunRunId !== null) {
       this.pendingPageAutoRerunSeconds = runEvery
     }
 
@@ -1667,7 +1689,7 @@ export class App extends PureComponent<Props, State> {
     if (!fragmentIdsThisRun.length) {
       // This is a normal rerun, remove all the auto reruns intervals
       this.cleanupAutoReruns()
-      this.currentScriptRunId = scriptRunId
+      this.pageAutoRerunRunId = scriptRunId
 
       const config = newSessionProto.config as Config
       const themeInput = newSessionProto.customTheme as
@@ -1702,7 +1724,7 @@ export class App extends PureComponent<Props, State> {
       // Fragment-only reruns preserve an active page auto-rerun timer, while
       // resetting any pending value so only explicit calls in this fragment
       // run can update or disable it.
-      this.currentScriptRunId = scriptRunId
+      this.pageAutoRerunRunId = scriptRunId
       this.pendingPageAutoRerunSeconds = undefined
       this.setState({
         fragmentIdsThisRun,
@@ -2164,15 +2186,16 @@ export class App extends PureComponent<Props, State> {
       }))
     }
 
-    // Clear history replaceState only on a real finish for the latest
-    // requested run. An interrupt (FINISHED_EARLY_FOR_RERUN) from an older
-    // history run must not drop the flag for a newer history request that is
-    // still pending.
+    // Clear history replaceState and any deferred user-fragment guard only on a
+    // real finish for the latest requested run. An interrupt
+    // (FINISHED_EARLY_FOR_RERUN) from an older run must not drop flags for a
+    // newer request that is still pending.
     if (
       this.hasReceivedNewSession &&
       status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
     ) {
       this.historyNavigationEpoch = null
+      this.hasPendingUserFragmentRerun = false
     }
 
     if (
@@ -2447,7 +2470,9 @@ export class App extends PureComponent<Props, State> {
   private resetPageAutoRerunState(): void {
     this.clearPageAutoRerun()
     this.pendingPageAutoRerunSeconds = undefined
-    this.currentScriptRunId = null
+    this.pageAutoRerunRunId = null
+    this.isPageAutoRerunSuspended = false
+    this.hasPendingUserFragmentRerun = false
   }
 
   /**
@@ -2460,7 +2485,7 @@ export class App extends PureComponent<Props, State> {
     status: ForwardMsg.ScriptFinishedStatus,
     finishedRun: FinishedRun | undefined
   ): void {
-    if (this.currentScriptRunId === null) {
+    if (this.pageAutoRerunRunId === null) {
       return
     }
 
@@ -2478,7 +2503,7 @@ export class App extends PureComponent<Props, State> {
     // exception) cannot be stale-checked, so apply it.
     if (
       finishedRun !== undefined &&
-      finishedRun.scriptRunId !== this.currentScriptRunId
+      finishedRun.scriptRunId !== this.pageAutoRerunRunId
     ) {
       return
     }
@@ -2487,6 +2512,8 @@ export class App extends PureComponent<Props, State> {
     this.pendingPageAutoRerunSeconds = undefined
 
     if (nextInterval === undefined) {
+      // Defensive guard: full-app NewSession already clears the timer, so this
+      // also covers finishes without a preceding NewSession reset.
       if (isFullRun) {
         this.clearPageAutoRerun()
       }
@@ -2512,8 +2539,15 @@ export class App extends PureComponent<Props, State> {
     this.clearPageAutoRerun()
 
     const delayMs = Math.min(intervalSeconds * 1000, MAX_TIMER_DELAY_MS)
+    // Use setInterval even though a sent tick immediately clears the timer via
+    // sendRerunBackMsg: repeating lets skipped ticks (disconnected, open user
+    // st.dialog, or in-flight user fragment rerun) retry on the next interval.
     const timer = setInterval(() => {
-      if (!this.isServerConnected() || hasOpenUserDialog()) {
+      if (
+        !this.isServerConnected() ||
+        hasOpenUserDialog() ||
+        this.hasPendingUserFragmentRerun
+      ) {
         return
       }
       this.widgetMgr.sendUpdateWidgetsMessage(undefined, true)
@@ -2755,8 +2789,18 @@ export class App extends PureComponent<Props, State> {
       // Suspend the page auto-rerun timer while a full rerun is in flight so a
       // tick cannot fire before NewSession arrives and preempt/drop a user
       // trigger (e.g. button click or form submit), and detach from any prior
-      // run so stale finishes cannot re-arm it.
+      // run so stale finishes cannot re-arm it. Remember if an active timer was
+      // suspended so reconnect recovery can re-trigger the run if the socket
+      // drops before NewSession arrives.
+      const hadActivePageAutoRerun =
+        this.pageAutoRerun !== null || this.isPageAutoRerunSuspended
       this.resetPageAutoRerunState()
+      this.isPageAutoRerunSuspended = hadActivePageAutoRerun
+    } else if (isAutoRerun !== true) {
+      // Defer page auto-rerun ticks while a user-triggered fragment rerun is
+      // pending or running so a page tick cannot preempt the fragment runner
+      // and drop one-shot triggers (e.g. button clicks or form submits).
+      this.hasPendingUserFragmentRerun = true
     }
     // Reset hasReceivedNewSession to false to ensure that we are aware
     // if a finished message is from a previous script run.

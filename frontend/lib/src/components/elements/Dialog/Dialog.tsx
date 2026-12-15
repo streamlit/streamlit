@@ -228,6 +228,7 @@ const Dialog: React.FC<React.PropsWithChildren<Props>> = ({
       position={mapDialogPositionToModalPosition(position)}
     >
       <ModalHeader>
+        {/* Marks an open st.dialog for hasOpenUserDialog(); the title renders only while open. */}
         <StyledDialogTitle data-st-user-dialog="true">
           {icon && (
             <StyledDialogIcon data-testid="stDialogIcon">

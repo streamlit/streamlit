@@ -14,8 +14,10 @@
 
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
+import numpy as np
 import pytest
 from parameterized import param, parameterized
 
@@ -213,10 +215,11 @@ class PageConfigTest(DeltaGeneratorTestCase):
             param("str_compound", "1h23s", 3623.0),
             param("min_timedelta", timedelta(seconds=1), 1.0),
             param("timedelta", timedelta(minutes=2, seconds=30), 150.0),
+            param("numpy_int", np.int64(5), 5.0),
         ]
     )
     def test_set_page_config_run_every_valid(
-        self, _name: str, value: int | float | timedelta | str, expected: float
+        self, _name: str, value: Any, expected: float
     ) -> None:
         """Valid ``run_every`` values resolve to float seconds on the proto."""
         st.set_page_config(run_every=value)
