@@ -59,6 +59,44 @@ class EditingState {
   }
 
   /**
+   * Returns true if an added row is missing a value in any editable required
+   * column and therefore stays as a local draft instead of being submitted.
+   */
+  private isIncompleteAddedRow(
+    row: Map<number, GridCell>,
+    columnsByIndex: Map<number, BaseColumn>
+  ): boolean {
+    for (const [colIndex, cell] of row.entries()) {
+      const column = columnsByIndex.get(colIndex)
+      if (
+        column?.isRequired === true &&
+        column.isEditable &&
+        isMissingValueCell(cell)
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Returns local added rows that are still incomplete (missing required
+   * values) so they can be preserved when a committed batch is cleared.
+   */
+  getIncompleteAddedRows(columns: BaseColumn[]): Array<Map<number, GridCell>> {
+    if (this.addedRows.length === 0) {
+      return []
+    }
+    const columnsByIndex = new Map<number, BaseColumn>()
+    columns.forEach(column => {
+      columnsByIndex.set(column.indexNumber, column)
+    })
+    return this.addedRows.filter(row =>
+      this.isIncompleteAddedRow(row, columnsByIndex)
+    )
+  }
+
+  /**
    * Convert the current editing state to a JSON string.
    *
    * @param columns - The columns of the table
@@ -99,35 +137,20 @@ class EditingState {
     // we use for the JSON-compatible widget state:
     // List of column name -> edited value
     this.addedRows.forEach((row: Map<number, GridCell>) => {
+      if (this.isIncompleteAddedRow(row, columnsByIndex)) {
+        return
+      }
       const addedRow: Record<string, unknown> = {}
-      // This flags is used to check if the row is incomplete
-      // (i.e. missing required values) and should therefore not be included in
-      // the current state version.
-      let isIncomplete = false
-      row.forEach((cell: GridCell, colIndex: number, _map) => {
+      row.forEach((cell: GridCell, colIndex: number) => {
         const column = columnsByIndex.get(colIndex)
         if (column) {
           const cellValue = column.getCellValue(cell)
-
-          if (
-            column.isRequired === true &&
-            column.isEditable &&
-            isMissingValueCell(cell)
-          ) {
-            // If the cell is missing a required value, the row is incomplete
-            isIncomplete = true
-          }
-
           if (notNullOrUndefined(cellValue)) {
             addedRow[getColumnName(column)] = cellValue
           }
         }
       })
-      // TypeScript doesn't see the write to isIncomplete inside row.forEach.
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- written in forEach
-      if (!isIncomplete) {
-        currentState.added_rows.push(addedRow)
-      }
+      currentState.added_rows.push(addedRow)
     })
 
     // The deleted rows don't need to be transformed

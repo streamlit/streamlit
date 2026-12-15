@@ -33,7 +33,6 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import type { BaseColumn } from "~lib/components/widgets/DataFrame/columns"
 import { useDebouncedCallback } from "~lib/hooks/useDebouncedCallback"
-import { useExecuteWhenChanged } from "~lib/hooks/useExecuteWhenChanged"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import EditingState, { getColumnName } from "./EditingState"
@@ -43,6 +42,29 @@ import EditingState, { getColumnName } from "./EditingState"
 export const DEBOUNCE_TIME_MS = 150
 
 const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
+
+// Monotonic client-side token attached to commit_edits submissions so the
+// backend can distinguish a stale queued snapshot (e.g. a run_every timer
+// firing during a slow commit) from a genuinely repeated user edit.
+let nextEditSubmissionId = 0
+
+function stripSubmissionId(
+  widgetStateJson: string | undefined
+): string | undefined {
+  if (
+    isNullOrEmptyString(widgetStateJson) ||
+    !widgetStateJson.includes('"_submission_id"')
+  ) {
+    return widgetStateJson
+  }
+  try {
+    const parsed = JSON.parse(widgetStateJson) as Record<string, unknown>
+    delete parsed._submission_id
+    return JSON.stringify(parsed)
+  } catch {
+    return widgetStateJson
+  }
+}
 
 /**
  * Selection JSON persisted on the widget. The arrays are optional because a
@@ -280,29 +302,41 @@ function useWidgetState({
 
   // Track the last element reference whose one-shot clear was applied so
   // re-renders with the same element do not wipe subsequent edits.
-  // Because the backend sets has_one_shot_effect=True, each clear arrives as
-  // a fresh element reference—even when reverting to an identical source_df.
+  // Released as soon as a normal delta replaces it so large Arrow payloads are
+  // not retained across subsequent reruns.
   const [lastClearedElement, setLastClearedElement] =
     useState<DataframeProto | null>(() =>
       element.clearEditingState ? element : null
     )
   const processedClearEffectRef = useRef<DataframeProto | null>(null)
+  const [prevOriginalNumRows, setPrevOriginalNumRows] =
+    useState(originalNumRows)
 
-  // Reset editing state when originalNumRows changes.
-  // Using useExecuteWhenChanged instead of useEffect to follow React best practices
-  // for adjusting state when props change (avoids extra render cycle).
-  // See: https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
-  useExecuteWhenChanged(() => {
-    editingStateRef.current = new EditingState(originalNumRows)
-    setNumRows(editingStateRef.current.getNumRows())
-  }, [originalNumRows])
-
-  // Apply one-shot backend edit clearing synchronously during render so
-  // stale pending edits do not flash or get reconciled onto committed data.
+  // Apply one-shot backend edit clearing synchronously during render so stale
+  // pending edits do not flash or get reconciled onto committed data. Preserve
+  // local incomplete draft rows (which EditingState.toJson omits from the
+  // submitted batch) so committing another edit does not discard them.
   if (element.clearEditingState && lastClearedElement !== element) {
     setLastClearedElement(element)
-    editingStateRef.current = new EditingState(originalNumRows)
-    setNumRows(editingStateRef.current.getNumRows())
+    if (prevOriginalNumRows !== originalNumRows) {
+      setPrevOriginalNumRows(originalNumRows)
+    }
+    const incompleteDraftRows =
+      editingStateRef.current.getIncompleteAddedRows(originalColumns)
+    const nextEditingState = new EditingState(originalNumRows)
+    incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
+    editingStateRef.current = nextEditingState
+    setNumRows(nextEditingState.getNumRows())
+  } else {
+    if (!element.clearEditingState && lastClearedElement !== null) {
+      setLastClearedElement(null)
+    }
+    // Reset editing state when originalNumRows changes on a normal render.
+    if (prevOriginalNumRows !== originalNumRows) {
+      setPrevOriginalNumRows(originalNumRows)
+      editingStateRef.current = new EditingState(originalNumRows)
+      setNumRows(editingStateRef.current.getNumRows())
+    }
   }
 
   /**
@@ -377,17 +411,27 @@ function useWidgetState({
     }
 
     const currentEditingState = editingStateRef.current.toJson(originalColumns)
-    let currentWidgetState = widgetMgr.getStringValue({
+    const rawWidgetState = widgetMgr.getStringValue({
       id: element.id,
       formId: element.formId,
     })
 
-    // Create an empty widget state when the manager has no value yet.
-    currentWidgetState ??= EMPTY_EDITING_STATE_JSON
+    // Compare canonical editing state (without any internal _submission_id)
+    // and treat an unset widget value as empty.
+    const currentWidgetState =
+      stripSubmissionId(rawWidgetState) ?? EMPTY_EDITING_STATE_JSON
 
     // Only update if there is actually a difference between editing and widget state
     if (currentEditingState !== currentWidgetState) {
-      widgetMgr.setStringValue(element.id, currentEditingState, {
+      const valueToStore =
+        element.disableOnEdit &&
+        currentEditingState !== EMPTY_EDITING_STATE_JSON
+          ? JSON.stringify({
+              ...(JSON.parse(currentEditingState) as Record<string, unknown>),
+              _submission_id: ++nextEditSubmissionId,
+            })
+          : currentEditingState
+      widgetMgr.setStringValue(element.id, valueToStore, {
         formId: element.formId,
         fragmentId,
         fromUser: true,
@@ -403,6 +447,7 @@ function useWidgetState({
     element.id,
     element.formId,
     element.ignoreRerun,
+    element.disableOnEdit,
     widgetMgr,
     fragmentId,
     disabled,
@@ -418,10 +463,11 @@ function useWidgetState({
   // Synchronize WidgetStateManager when the backend signals a one-shot edit
   // clear, and cancel any pending debounced edit sync.
   useEffect(() => {
-    if (
-      !element.clearEditingState ||
-      processedClearEffectRef.current === element
-    ) {
+    if (!element.clearEditingState) {
+      processedClearEffectRef.current = null
+      return
+    }
+    if (processedClearEffectRef.current === element) {
       return
     }
 

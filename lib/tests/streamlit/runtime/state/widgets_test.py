@@ -587,6 +587,7 @@ class ComputeElementIdTests(DeltaGeneratorTestCase):
         expected_sig["column_config_mapping"] = ANY
         del expected_sig["hide_index"]
         del expected_sig["column_config"]
+        del expected_sig["commit_edits"]
 
         patched_compute_and_register_element_id.assert_called_with(ANY, **expected_sig)
 

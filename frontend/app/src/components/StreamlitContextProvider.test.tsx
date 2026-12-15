@@ -66,6 +66,7 @@ describe("StreamlitContextProvider", () => {
         scriptRunId="script-run-id"
         fragmentIdsThisRun={[]}
         scriptRunFinishedSequence={0}
+        scriptRunFinishedId="script-run-id"
         scriptRunFinishedFragmentIds={[]}
         formsData={createFormsData()}
       >

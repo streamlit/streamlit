@@ -1981,7 +1981,7 @@ describe("useWidgetState hook", () => {
       expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
       expect(onEditBatchSubmitted).not.toHaveBeenCalled()
 
-      // Actual edit -> submits and invokes onEditBatchSubmitted once.
+      // Actual edit -> submits with a _submission_id and invokes onEditBatchSubmitted once.
       act(() => {
         result.current.editingState.current.setCell(
           0,
@@ -1993,6 +1993,101 @@ describe("useWidgetState hook", () => {
       })
       expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
       expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
+      const submittedPayload = JSON.parse(
+        mockWidgetMgr.setStringValue.mock.calls[0][1] as string
+      ) as Record<string, unknown>
+      expect(submittedPayload.edited_rows).toEqual({
+        "0": { col1: "changed" },
+      })
+      expect(typeof submittedPayload._submission_id).toBe("number")
+
+      // Calling syncEditState again with no further edits must NOT re-submit
+      // even though widgetMgr holds the _submission_id field.
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        mockWidgetMgr.setStringValue.mock.calls[0][1] as string
+      )
+      act(() => {
+        result.current.syncEditState()
+        vi.advanceTimersByTime(200)
+      })
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
+    })
+
+    it("preserves local incomplete draft rows when clearEditingState clears a committed batch", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const requiredCol = {
+        ...createMockColumn("required_col", 0),
+        isRequired: true,
+        isEditable: true,
+      }
+      const optionalCol = {
+        ...createMockColumn("optional_col", 1),
+        isRequired: false,
+        isEditable: true,
+      }
+      const columns = [requiredCol, optionalCol]
+
+      const initialElement = DataframeProto.create({
+        id: "draft-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.DYNAMIC,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({
+          element,
+          originalNumRows,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+        }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement, originalNumRows: 2 } }
+      )
+
+      // Add an incomplete local draft row (required_col missing, optional_col filled)
+      // alongside an edit to an existing row.
+      const draftRow = new Map([
+        [0, requiredCol.getCell(null)],
+        [1, optionalCol.getCell("draft note")],
+      ])
+      act(() => {
+        result.current.editingState.current.addRow(draftRow)
+        result.current.editingState.current.setCell(
+          1,
+          0,
+          createTextCell("committed edit")
+        )
+        result.current.updateNumRows()
+      })
+      expect(result.current.numRows).toBe(3)
+
+      // Backend commits the existing-row edit (and even adds a server row, changing
+      // originalNumRows from 2 to 3) and sends clearEditingState=true.
+      rerender({
+        element: DataframeProto.create({
+          id: "draft-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.DYNAMIC,
+          clearEditingState: true,
+        }),
+        originalNumRows: 3,
+      })
+
+      // Existing-row edit is cleared, while the incomplete draft row is preserved
+      // at the bottom of the new baseline (row index 3 -> 4 total rows).
+      expect(result.current.editingState.current.getCell(1, 0)).toBeUndefined()
+      expect(result.current.numRows).toBe(4)
+      expect(result.current.editingState.current.getCell(1, 3)).toEqual(
+        optionalCol.getCell("draft note")
+      )
     })
   })
 })

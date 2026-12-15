@@ -295,7 +295,7 @@ class _AppTestSessionState:
         return self._state[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
-        self._state[key] = value
+        self._state.set_pre_run_value(key, value)
 
     def __delitem__(self, key: str) -> None:
         del self._state[key]

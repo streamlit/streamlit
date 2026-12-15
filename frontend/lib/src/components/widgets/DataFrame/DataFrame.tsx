@@ -365,6 +365,16 @@ function DataFrameInner({
       (editingMode === DataframeProto.EditingMode.DYNAMIC ||
         editingMode === DataframeProto.EditingMode.DELETE_ONLY))
 
+  // Keep the Add row toolbar action mounted (with aria-disabled) during
+  // transient commit_edits locks so keyboard focus is preserved when
+  // activating Add row submits a complete row.
+  const showAddRowAction =
+    canAddRows ||
+    (isDisabledDuringCommit &&
+      dataDimensions.numDataColumns > 0 &&
+      (editingMode === DataframeProto.EditingMode.DYNAMIC ||
+        editingMode === DataframeProto.EditingMode.ADD_ONLY))
+
   const [columnOrder, setColumnOrder] = useState(element.columnOrder)
 
   // Update the column order if the element.columnOrder value changes
@@ -1200,10 +1210,11 @@ function DataFrameInner({
             labelContext={accessibleName}
           />
         )}
-        {canAddRows && !isRowSelected && (
+        {showAddRowAction && !isRowSelected && (
           <ToolbarAction
             label="Add row"
             icon={Add}
+            ariaDisabled={!canAddRows}
             onClick={() => {
               if (onRowAppended) {
                 setIsFocused(true)
@@ -1681,6 +1692,11 @@ function DataFrameInner({
   )
 }
 
+/**
+ * Isolates the `ScriptRunContext` subscription to editors with `disableOnEdit`
+ * (`commit_edits`) so plain dataframes and standard editors do not re-render on
+ * every script run completion.
+ */
 function DataFrameWithCommitLock(
   props: Readonly<DataFrameProps>
 ): ReactElement {

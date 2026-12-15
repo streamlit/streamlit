@@ -69,6 +69,15 @@ export interface ScriptRunContextProps {
   scriptRunFinishedSequence: number
 
   /**
+   * The `scriptRunId` of the run that just finished, from `scriptFinished`
+   * metadata. Compared against the run ID active at widget submit time so an
+   * already-in-flight run finishing never unlocks a newly started commit run.
+   *
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedId: string
+
+  /**
    * IDs of the fragments that ran in the run that just finished; empty for a
    * full-script run. A single rerun can batch multiple fragments (e.g. several
    * run_every auto-reruns coming due at once), so this may contain more than one.
@@ -101,6 +110,7 @@ export const ScriptRunContext = createContext<ScriptRunContextProps>({
   scriptRunId: INITIAL_SCRIPT_RUN_ID,
   fragmentIdsThisRun: [],
   scriptRunFinishedSequence: 0,
+  scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
   scriptRunFinishedFragmentIds: [],
   stopScript: noop,
 })

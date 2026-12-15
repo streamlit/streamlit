@@ -121,6 +121,17 @@ class SafeSessionState:
         with self._lock:
             self._state.reset_widget_value(widget_id, value)
 
+    def has_pending_widget_reset(self, widget_id: str) -> bool:
+        """True if a widget reset clear delta is still awaiting a completed render."""
+        with self._lock:
+            return self._state.has_pending_widget_reset(widget_id)
+
+    def set_pre_run_value(self, user_key: str, value: Any) -> None:
+        """Set a session_state value outside an active script run (for AppTest)."""
+        self._yield_callback()
+        with self._lock:
+            self._state.set_pre_run_value(user_key, value)
+
     @property
     def filtered_state(self) -> dict[str, Any]:
         """The combined session and widget state, excluding keyless widgets."""

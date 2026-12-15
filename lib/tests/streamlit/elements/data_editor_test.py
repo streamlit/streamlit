@@ -2555,6 +2555,7 @@ def test_commit_edits_schema_validation_rejects_incompatible_returns(
     """Incompatible callback returns raise StreamlitAPIException and preserve edits."""
 
     def script() -> None:
+
         import pandas as pd
 
         import streamlit as st
@@ -2691,6 +2692,7 @@ def test_commit_edits_preserves_non_pandas_return_types(
     """Non-pandas inputs pass DataFrames to commit_edits and convert results back."""
 
     def script() -> None:
+
         import numpy as np
         import pandas as pd
         import pyarrow as pa
@@ -2900,3 +2902,419 @@ def test_commit_edits_preserves_polars_dataframe_return_type() -> None:
     assert not at.exception
     assert isinstance(at.session_state.res, pl.DataFrame)
     assert at.session_state.res["a"].to_list() == [42, 2]
+
+
+def test_commit_edits_allows_empty_and_all_none_source_columns() -> None:
+    """Empty or all-None source columns (Arrow null / EMPTY) accept committed types."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "df" not in st.session_state:
+            st.session_state.df = pd.DataFrame(columns=["name", "qty"])
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            committed = edited_df.reset_index(drop=True)
+            st.session_state.df = committed
+            return committed
+
+        st.session_state.res = st.data_editor(
+            st.session_state.df,
+            key="empty_ed",
+            num_rows="dynamic",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    at.session_state["empty_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "Widget", "qty": 3}],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception
+    assert at.dataframe[0].proto.clear_editing_state is True
+    assert at.session_state.res["name"].tolist() == ["Widget"]
+    assert at.session_state.res["qty"].tolist() == [3]
+
+
+def test_commit_edits_rejects_disallowed_num_rows_and_disabled_columns() -> None:
+    """Server-side validation rejects forged num_rows and disabled-column edits before callback."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        df = pd.DataFrame({"id": [1, 2], "name": ["a", "b"]})
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            df,
+            key="guarded_ed",
+            num_rows=st.session_state.get("num_rows", "fixed"),
+            disabled=["id"],
+            column_config={"id": st.column_config.NumberColumn(default=99)},
+            commit_edits=commit,
+        )
+
+    # 1) Adding rows when num_rows="fixed" is rejected without calling commit_edits.
+    at = AppTest.from_function(script).run()
+    at.session_state["guarded_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "forged"}],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "Adding rows is not allowed" in at.exception[0].message
+    assert at.session_state.calls == 0
+
+    # 2) Deleting rows when num_rows="fixed" is rejected without calling commit_edits.
+    at.session_state["guarded_ed"] = {
+        "edited_rows": {},
+        "added_rows": [],
+        "deleted_rows": [0],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "Deleting rows is not allowed" in at.exception[0].message
+    assert at.session_state.calls == 0
+
+    # 3) Editing a disabled column is rejected without calling commit_edits.
+    at.session_state["guarded_ed"] = {
+        "edited_rows": {0: {"id": 999}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "disabled column `id`" in at.exception[0].message
+    assert at.session_state.calls == 0
+
+    # 4) In dynamic mode, forged value for disabled column on added_rows is rejected,
+    # while the configured column default value is allowed.
+    at_dyn = AppTest.from_function(script)
+    at_dyn.session_state["num_rows"] = "dynamic"
+    at_dyn.run()
+    at_dyn.session_state["guarded_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"id": 777, "name": "forged"}],
+        "deleted_rows": [],
+    }
+    at_dyn.run()
+    assert len(at_dyn.exception) == 1
+    assert "disabled column `id`" in at_dyn.exception[0].message
+    assert at_dyn.session_state.calls == 0
+
+    at_dyn.session_state["guarded_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"id": 99, "name": "valid"}],
+        "deleted_rows": [],
+    }
+    at_dyn.run()
+    assert not at_dyn.exception
+    assert at_dyn.session_state.calls == 1
+
+
+def test_commit_edits_deletes_by_position_with_duplicate_index_labels() -> None:
+    """Deleting one row with duplicate index labels leaves sibling rows intact."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "df" not in st.session_state:
+            st.session_state.df = pd.DataFrame(
+                {"val": ["first", "second", "third"]},
+                index=pd.Index(["dup", "dup", "ok"]),
+            )
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            st.session_state.seen_vals = edited_df["val"].tolist()
+            st.session_state.df = edited_df
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            st.session_state.df,
+            key="dup_idx_ed",
+            num_rows="delete",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    at.session_state["dup_idx_ed"] = {
+        "edited_rows": {},
+        "added_rows": [],
+        "deleted_rows": [0],
+    }
+    at.run()
+    assert not at.exception
+    assert at.session_state.seen_vals == ["second", "third"]
+    assert at.session_state.res["val"].tolist() == ["second", "third"]
+
+
+def test_commit_edits_failed_mutation_does_not_corrupt_mutable_list_cells() -> None:
+    """Mutating a list cell inside commit_edits before raising leaves baseline untouched."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "df" not in st.session_state:
+            st.session_state.df = pd.DataFrame({"tags": [["a"]], "score": [1]})
+
+        def commit(
+            source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            edited_df.at[0, "tags"].append("mutated_edited")
+            source_df.at[0, "tags"].append("mutated_source")
+            raise ValueError("Commit failed")
+
+        st.session_state.res = st.data_editor(
+            st.session_state.df,
+            key="list_ed",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    at.session_state["list_ed"] = {
+        "edited_rows": {0: {"score": 2}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert len(at.exception) == 1
+    assert "Commit failed" in at.exception[0].message
+    assert at.session_state.df.at[0, "tags"] == ["a"]
+    assert at.session_state.res.at[0, "tags"] == ["a"]
+
+
+def test_commit_edits_reject_followed_by_st_rerun_delivers_clear_flag() -> None:
+    """Calling st.rerun() right after st.data_editor still delivers clear_editing_state."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        df = pd.DataFrame({"amount": [10, 20]})
+
+        def commit(
+            source_df: pd.DataFrame,
+            _edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            st.session_state.need_rerun = True
+            return source_df
+
+        st.data_editor(df, key="rerun_clear_ed", commit_edits=commit)
+        if st.session_state.pop("need_rerun", False):
+            st.rerun()
+
+    at = AppTest.from_function(script).run()
+    assert at.dataframe[0].proto.clear_editing_state is False
+
+    at.session_state["rerun_clear_ed"] = {
+        "edited_rows": {0: {"amount": -5}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception
+    # The superseding render after st.rerun() must still carry clear_editing_state=True.
+    assert at.dataframe[0].proto.clear_editing_state is True
+    # Subsequent normal rerun clears the flag again.
+    at.run()
+    assert at.dataframe[0].proto.clear_editing_state is False
+
+
+def test_commit_edits_first_run_session_state_seeding_commits() -> None:
+    """Assigning edit state on at.session_state before the first .run() triggers commit_edits."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            pd.DataFrame({"val": [1, 2]}),
+            key="seeded_ed",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script)
+    at.session_state["seeded_ed"] = {
+        "edited_rows": {0: {"val": 42}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at.run()
+    assert not at.exception
+    assert at.session_state.calls == 1
+    assert at.dataframe[0].proto.clear_editing_state is True
+    assert at.session_state.res["val"].tolist() == [42, 2]
+    assert at.session_state["seeded_ed"]["edited_rows"] == {}
+
+
+def test_commit_edits_survives_preempting_button_callback_rerun() -> None:
+    """An edit submitted alongside a button whose on_click calls st.rerun() still commits."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "df" not in st.session_state:
+            st.session_state.df = pd.DataFrame({"val": [1, 2]})
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        def on_click() -> None:
+            st.session_state.clicked = True
+            st.rerun()
+
+        st.button("Preempt", key="preempt_btn", on_click=on_click)
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: DataEditorState,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            st.session_state.df = edited_df
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            st.session_state.df,
+            key="preempted_ed",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    btn_id = at.button[0].proto.id
+    ed_id = at.dataframe[0].proto.id
+
+    # Stage both the button click (whose callback calls st.rerun()) and the edit together.
+    ws = WidgetStatesProto()
+    w_btn = ws.widgets.add()
+    w_btn.id = btn_id
+    w_btn.trigger_value = True
+    w_ed = ws.widgets.add()
+    w_ed.id = ed_id
+    w_ed.string_value = json.dumps(
+        {
+            "edited_rows": {"0": {"val": 99}},
+            "added_rows": [],
+            "deleted_rows": [],
+            "_submission_id": 1,
+        }
+    )
+    at._run(widget_state=ws)
+    assert not at.exception
+    assert at.session_state.clicked is True
+    assert at.session_state.calls == 1
+    assert at.session_state.res["val"].tolist() == [99, 2]
+    assert at.dataframe[0].proto.clear_editing_state is True
+
+
+def test_commit_edits_ignores_stale_queued_snapshot_and_accepts_new_submission() -> (
+    None
+):
+    """Replaying the exact same wire payload (e.g. run_every snapshot) does not re-commit."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "df" not in st.session_state:
+            st.session_state.df = pd.DataFrame({"val": [1, 2]})
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            edits: DataEditorState,
+        ) -> pd.DataFrame:
+            # _submission_id must never leak into DataEditorState.
+            assert "_submission_id" not in edits
+            st.session_state.calls += 1
+            st.session_state.df = edited_df
+            return edited_df
+
+        st.session_state.res = st.data_editor(
+            st.session_state.df,
+            key="replay_ed",
+            commit_edits=commit,
+        )
+
+    at = AppTest.from_function(script).run()
+    ed_id = at.dataframe[0].proto.id
+
+    def make_ws(val: int, submission_id: int) -> WidgetStatesProto:
+        ws = WidgetStatesProto()
+        w = ws.widgets.add()
+        w.id = ed_id
+        w.string_value = json.dumps(
+            {
+                "edited_rows": {"0": {"val": val}},
+                "added_rows": [],
+                "deleted_rows": [],
+                "_submission_id": submission_id,
+            }
+        )
+        return ws
+
+    # First submission commits once.
+    at._run(widget_state=make_ws(10, 1))
+    assert not at.exception
+    assert at.session_state.calls == 1
+    assert at.session_state.res["val"].tolist() == [10, 2]
+
+    # Replaying the exact same queued snapshot (same _submission_id) is ignored.
+    at._run(widget_state=make_ws(10, 1))
+    assert not at.exception
+    assert at.session_state.calls == 1
+    assert at.session_state["replay_ed"]["edited_rows"] == {}
+
+    # A new user edit with a fresh _submission_id commits normally.
+    at._run(widget_state=make_ws(10, 2))
+    assert not at.exception
+    assert at.session_state.calls == 2

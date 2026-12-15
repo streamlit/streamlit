@@ -76,6 +76,7 @@ export function useSubmittedRunScope({
 }: UseSubmittedRunScopeParams): UseSubmittedRunScopeReturn {
   const {
     scriptRunFinishedFragmentIds,
+    scriptRunFinishedId,
     scriptRunFinishedSequence,
     scriptRunId,
   } = useContext(ScriptRunContext)
@@ -106,10 +107,10 @@ export function useSubmittedRunScope({
   // Stop tracking the submission once the run this widget triggered finishes.
   // We act on a scriptFinished only when it:
   //   1. arrives after the submission (sequence guard), and
-  //   2. comes from a run that started after the submission. The run we trigger
-  //      gets a new scriptRunId when it starts, so ignoring the id that was
-  //      active at submit time keeps us from re-enabling when an unrelated run
-  //      that was already in flight finishes.
+  //   2. reports a finished run ID different from the run that was active at
+  //      submit time. Comparing scriptRunFinishedId (rather than the active
+  //      scriptRunId) ensures an already-in-flight run finishing never unlocks
+  //      the widget when the triggered commit run starts.
   // We then re-enable when the completion matches our run: the same fragment,
   // or any full-script run (which supersedes pending fragment work and also
   // covers st.rerun(), stops, and compile errors that report no fragment ids).
@@ -118,7 +119,7 @@ export function useSubmittedRunScope({
       submittedRunScope === undefined ||
       scriptRunFinishedSequence <=
         submittedRunScope.scriptRunFinishedSequence ||
-      scriptRunId === submittedRunScope.scriptRunIdAtSubmit
+      scriptRunFinishedId === submittedRunScope.scriptRunIdAtSubmit
     ) {
       return
     }
@@ -133,8 +134,8 @@ export function useSubmittedRunScope({
     }
   }, [
     scriptRunFinishedFragmentIds,
+    scriptRunFinishedId,
     scriptRunFinishedSequence,
-    scriptRunId,
     submittedRunScope,
     setSubmittedRunScope,
   ])

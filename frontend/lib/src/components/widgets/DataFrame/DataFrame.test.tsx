@@ -1901,6 +1901,7 @@ describe("DataFrame widget", () => {
       scriptRunId: "run-1",
       fragmentIdsThisRun: [],
       scriptRunFinishedSequence: 1,
+      scriptRunFinishedId: "run-0",
       scriptRunFinishedFragmentIds: [],
       stopScript: vi.fn(),
       ...overrides,
@@ -1963,12 +1964,17 @@ describe("DataFrame widget", () => {
       expect(propsWhilePending.getCellContent([1, 0])).toEqual(
         expect.objectContaining({ data: 777, readonly: true })
       )
+      // Add row toolbar action stays mounted with aria-disabled="true" so
+      // keyboard focus is preserved while preventing activation.
+      const addRowButton = screen.getByRole("button", { name: "Add row" })
+      expect(addRowButton).toHaveAttribute("aria-disabled", "true")
 
       // Matching full-script run completes -> editor re-enables.
       rerender(
         <ScriptRunContext.Provider
           value={createScriptRunContext({
             scriptRunId: "run-2",
+            scriptRunFinishedId: "run-2",
             scriptRunFinishedSequence: 2,
             scriptRunFinishedFragmentIds: [],
           })}
@@ -2038,6 +2044,7 @@ describe("DataFrame widget", () => {
         <ScriptRunContext.Provider
           value={createScriptRunContext({
             scriptRunId: "run-2",
+            scriptRunFinishedId: "run-2",
             scriptRunFinishedSequence: 2,
             scriptRunFinishedFragmentIds: ["frag-other"],
           })}
@@ -2058,6 +2065,7 @@ describe("DataFrame widget", () => {
         <ScriptRunContext.Provider
           value={createScriptRunContext({
             scriptRunId: "run-3",
+            scriptRunFinishedId: "run-3",
             scriptRunFinishedSequence: 3,
             scriptRunFinishedFragmentIds: ["frag-owner"],
           })}

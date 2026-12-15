@@ -273,7 +273,12 @@ edited["total"] = edited["qty"] * edited["price"]
 st.dataframe(edited)
 ```
 
-**Transactional write-back (`commit_edits`)** — Pass `commit_edits(source_df, edited_df, edits) -> pd.DataFrame` (requires `key`; incompatible with `on_change` callbacks/`"ignore"`, `st.form`, `pandas.Styler`, and async callbacks) to validate, persist, or reject an edit batch and clear pending edits in one rerun. Map positional `edited_rows`/`deleted_rows` via `source_df.iloc[pos]`, persist the result (session state, database, or cleared cache), and return a schema-compatible DataFrame (use `reset_index(drop=True)` after deleting `RangeIndex` rows and nullable dtypes like `Int64` if added/cleared cells widen integers to float); return `source_df` to revert, or raise to keep pending edits and return the baseline.
+**Transactional write-back (`commit_edits`)** — Pass `commit_edits(source_df, edited_df, edits) -> pd.DataFrame` to save, transform, or reject an edit batch and clear pending edits in one rerun.
+
+- Requires `key`; not allowed with `on_change` callbacks/`"ignore"`, `st.form`, `pandas.Styler`, or async callbacks.
+- Map `edited_rows`/`deleted_rows` positions with `source_df.iloc[pos]`.
+- Return a DataFrame with an editing-compatible schema: `reset_index(drop=True)` after deleting `RangeIndex` rows, and explicit nullable dtypes (`Int64`, `string`) so added or cleared cells don't widen integer columns to float.
+- Return `source_df` to reject; raise to keep pending edits and return the baseline.
 
 ## Row, column and cell selections
 

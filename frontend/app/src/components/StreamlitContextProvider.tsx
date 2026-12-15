@@ -100,6 +100,7 @@ type ScriptRunContextValues = {
   scriptRunId: string
   fragmentIdsThisRun: Array<string>
   scriptRunFinishedSequence: number
+  scriptRunFinishedId: string
   scriptRunFinishedFragmentIds: Array<string>
 }
 
@@ -172,6 +173,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
   scriptRunId,
   fragmentIdsThisRun,
   scriptRunFinishedSequence,
+  scriptRunFinishedId,
   scriptRunFinishedFragmentIds,
   // FormsContext
   formsData,
@@ -274,6 +276,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunId,
       fragmentIdsThisRun,
       scriptRunFinishedSequence,
+      scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
     }),
     [
@@ -282,6 +285,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunId,
       fragmentIdsThisRun,
       scriptRunFinishedSequence,
+      scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
     ]
   )

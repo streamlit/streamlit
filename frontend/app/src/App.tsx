@@ -229,10 +229,12 @@ interface State {
   latestRunTime: number
   fragmentIdsThisRun: Array<string>
   // Monotonic counter bumped on every scriptFinished message; lets widgets
-  // detect that a run completed. Consumed by ChatInput.
+  // detect that a run completed. Consumed by ChatInput and DataFrame.
   scriptRunFinishedSequence: number
+  // The scriptRunId of the run that just finished (from scriptFinished metadata).
+  scriptRunFinishedId: string
   // Fragments that ran in the run that just finished; empty for full-script
-  // runs, and may contain more than one. Consumed by ChatInput.
+  // runs, and may contain more than one. Consumed by ChatInput and DataFrame.
   scriptRunFinishedFragmentIds: Array<string>
   // host communication info
   isOwner: boolean
@@ -497,6 +499,7 @@ export class App extends PureComponent<Props, State> {
       latestRunTime: performance.now(),
       fragmentIdsThisRun: [],
       scriptRunFinishedSequence: 0,
+      scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
       scriptRunFinishedFragmentIds: [],
       // Information sent from the host
       isOwner: false,
@@ -2104,6 +2107,7 @@ export class App extends PureComponent<Props, State> {
     if (finishedRun) {
       this.setState(prevState => ({
         scriptRunFinishedSequence: prevState.scriptRunFinishedSequence + 1,
+        scriptRunFinishedId: finishedRun.scriptRunId,
         // Widgets in a fragment whose output was dropped re-enable when that
         // fragment's own rerun finishes.
         scriptRunFinishedFragmentIds:
@@ -3057,6 +3061,7 @@ export class App extends PureComponent<Props, State> {
         availableThemes={this.props.theme.availableThemes}
         fragmentIdsThisRun={this.state.fragmentIdsThisRun}
         scriptRunFinishedSequence={this.state.scriptRunFinishedSequence}
+        scriptRunFinishedId={this.state.scriptRunFinishedId}
         scriptRunFinishedFragmentIds={this.state.scriptRunFinishedFragmentIds}
         locale={window.navigator.language}
         formsData={this.state.formsData}

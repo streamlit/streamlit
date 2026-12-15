@@ -36,6 +36,7 @@ function createContextValue(
     scriptRunId: "run-1",
     fragmentIdsThisRun: [],
     scriptRunFinishedSequence: 1,
+    scriptRunFinishedId: "run-0",
     scriptRunFinishedFragmentIds: [],
     stopScript: vi.fn(),
     ...overrides,
@@ -83,6 +84,20 @@ describe("useSubmittedRunScope", () => {
     // Unrelated in-flight run with the same scriptRunIdAtSubmit finishes -> stay pending.
     updateContext({
       scriptRunId: "run-1",
+      scriptRunFinishedId: "run-1",
+      scriptRunFinishedSequence: 2,
+      scriptRunFinishedFragmentIds: [],
+    })
+    rerender()
+    expect(result.current.isRunPending).toBe(true)
+
+    // The triggered run STARTS (scriptRunId changes to "run-2", while
+    // scriptRunFinishedId is still "run-1" from the earlier in-flight finish)
+    // -> MUST stay pending and not unlock mid-commit.
+    updateContext({
+      scriptRunState: ScriptRunState.RUNNING,
+      scriptRunId: "run-2",
+      scriptRunFinishedId: "run-1",
       scriptRunFinishedSequence: 2,
       scriptRunFinishedFragmentIds: [],
     })
@@ -92,6 +107,7 @@ describe("useSubmittedRunScope", () => {
     // Stale sequence (<= submit sequence) -> stay pending.
     updateContext({
       scriptRunId: "run-2",
+      scriptRunFinishedId: "run-2",
       scriptRunFinishedSequence: 1,
       scriptRunFinishedFragmentIds: [],
     })
@@ -101,7 +117,8 @@ describe("useSubmittedRunScope", () => {
     // Matching full-script run finishes -> clears pending state.
     updateContext({
       scriptRunId: "run-2",
-      scriptRunFinishedSequence: 2,
+      scriptRunFinishedId: "run-2",
+      scriptRunFinishedSequence: 3,
       scriptRunFinishedFragmentIds: [],
     })
     rerender()
@@ -133,6 +150,7 @@ describe("useSubmittedRunScope", () => {
     // Unrelated fragment finishes -> stay pending.
     updateContext({
       scriptRunId: "run-2",
+      scriptRunFinishedId: "run-2",
       scriptRunFinishedSequence: 2,
       scriptRunFinishedFragmentIds: ["frag-b"],
     })
@@ -142,6 +160,7 @@ describe("useSubmittedRunScope", () => {
     // Matching fragment finishes -> clears.
     updateContext({
       scriptRunId: "run-3",
+      scriptRunFinishedId: "run-3",
       scriptRunFinishedSequence: 3,
       scriptRunFinishedFragmentIds: ["frag-b", "frag-a"],
     })
@@ -156,6 +175,7 @@ describe("useSubmittedRunScope", () => {
 
     updateContext({
       scriptRunId: "run-4",
+      scriptRunFinishedId: "run-4",
       scriptRunFinishedSequence: 4,
       scriptRunFinishedFragmentIds: [],
     })
@@ -188,6 +208,7 @@ describe("useSubmittedRunScope", () => {
 
     updateContext({
       scriptRunId: "run-2",
+      scriptRunFinishedId: "run-2",
       scriptRunFinishedSequence: 2,
       scriptRunFinishedFragmentIds: [],
     })
@@ -211,6 +232,7 @@ describe("useSubmittedRunScope", () => {
 
     updateContext({
       scriptRunId: "run-2",
+      scriptRunFinishedId: "run-2",
       scriptRunFinishedSequence: 2,
       scriptRunFinishedFragmentIds: [],
     })
