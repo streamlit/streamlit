@@ -41,7 +41,7 @@ from e2e_playwright.shared.app_utils import (
     type_date,
 )
 
-NUM_DATE_INPUTS = 41
+NUM_DATE_INPUTS = 42
 
 
 def test_date_input_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -1671,3 +1671,35 @@ def test_custom_quick_select_in_form_commits_on_submit(app: Page):
     app.get_by_role("button", name="Submit quick select form").click()
     wait_for_app_run(app)
     expect_markdown(app, "Value custom quick select form: 2024-03-12")
+
+
+def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
+    """A long preset label is truncated in the trigger and wraps in the list."""
+    app.set_viewport_size({"width": 390, "height": 800})
+    date_input = get_element_by_key(app, "long_label_quick_select")
+    _open_calendar_via_segment(date_input)
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
+    calendar_width = calendar.bounding_box()["width"]
+
+    quick_select.click()
+    long_option = app.get_by_role("option", name="Supercalifragilistic")
+    expect(long_option).to_be_visible()
+    # The list is capped to the viewport, so the page doesn't gain a horizontal
+    # scrollbar and the popover stays open instead of being dismissed.
+    list_box = app.get_by_role("listbox", name="Quick select a date")
+    box = list_box.bounding_box()
+    assert box["x"] >= 0
+    assert box["x"] + box["width"] <= 390
+    assert app.evaluate("document.documentElement.scrollWidth") <= 390
+
+    long_option.click()
+    wait_for_app_run(app)
+    expect(list_box).not_to_be_visible()
+    expect(calendar).to_be_visible()
+    # The selected label is truncated, so the calendar keeps its width.
+    expect(quick_select).to_contain_text("Supercalifragilistic")
+    assert calendar.bounding_box()["width"] == calendar_width
+    expect(quick_select.locator("span")).to_have_attribute(
+        "title", "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces"
+    )

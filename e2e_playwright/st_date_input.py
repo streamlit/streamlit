@@ -383,3 +383,21 @@ with st.form("quick_select_form"):
     )
     st.form_submit_button("Submit quick select form")
 st.write("Value custom quick select form:", form_quick_single)
+
+long_label_quick_select = st.date_input(
+    "Long quick select labels",
+    value=date(2024, 3, 13),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    key="long_label_quick_select",
+    quick_select_options={
+        "Short": date(2024, 3, 13),
+        "The first Monday of the next fiscal quarter after the board offsite": date(
+            2024, 4, 1
+        ),
+        "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces": date(
+            2024, 3, 20
+        ),
+    },
+)
+st.write("Value long label quick select:", long_label_quick_select)
