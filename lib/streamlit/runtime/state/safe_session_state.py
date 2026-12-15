@@ -18,7 +18,10 @@ import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.exceptions import (
+    RerunException,
+    StopException,
+)
 from streamlit.runtime.state.session_state import _UNSET
 
 if TYPE_CHECKING:
@@ -125,6 +128,13 @@ class SafeSessionState:
         with self._lock:
             return self._state.get_incoming_widget_wire_bytes(widget_id)
 
+    def mark_widget_change_attempted(self, widget_id: str) -> None:
+        """Mark ``widget_id``'s incoming change as attempted so a failed attempt
+        is not retried on subsequent reruns.
+        """
+        with self._lock:
+            self._state.mark_widget_change_attempted(widget_id)
+
     def reset_widget_value(
         self,
         widget_id: str,
@@ -137,10 +147,11 @@ class SafeSessionState:
         """Reset a widget's value so this run and the next rerun both observe ``value``."""
         try:
             self._yield_callback()
-        except RerunException:
-            # Record the completed batch before propagating a rerun that
-            # interrupts this runner. Let StopException propagate without
-            # mutating the replacement runner's state.
+        except (RerunException, StopException):
+            # Record the completed batch via compare-and-clear before
+            # propagating a rerun or fastReruns StopException so a completed
+            # write cannot replay against shifted rows, while newer pending
+            # submissions are protected by expected_value.
             with self._lock:
                 self._state.reset_widget_value(
                     widget_id,

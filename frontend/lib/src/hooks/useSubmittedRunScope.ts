@@ -107,16 +107,12 @@ export function useSubmittedRunScope({
     [canPersist, widgetMgr, id]
   )
 
-  // Stop tracking the submission once the run this widget triggered finishes.
-  // We act on a scriptFinished only when it:
-  //   1. arrives after the submission (sequence guard), and
-  //   2. reports a finished run ID different from the run that was active at
-  //      submit time. Comparing scriptRunFinishedId (rather than the active
-  //      scriptRunId) ensures an already-in-flight run finishing never unlocks
-  //      the widget when the triggered commit run starts.
-  // We then re-enable when the completion matches our run: the same fragment,
-  // or any full-script run (which supersedes pending fragment work and also
-  // covers st.rerun(), stops, and compile errors that report no fragment ids).
+  // Ignore finishes observed before submission and finishes from the run
+  // already active at submission (comparing scriptRunFinishedId rather than
+  // the active scriptRunId ensures that an already-in-flight run finishing
+  // never unlocks the widget once the run it triggered starts). Accept a later
+  // full-script finish or one covering the widget's fragment. Editors can also
+  // wait through an early finish for its replacement run.
   useEffect(() => {
     if (
       submittedRunScope === undefined ||

@@ -380,21 +380,31 @@ function useWidgetState({
   // submitted batch) so committing another edit does not discard them.
   if (element.clearEditingState && lastClearedElement !== element) {
     setLastClearedElement(element)
-    // Always sync prevOriginalNumRows here so an ignored stale clear does not
-    // re-render into the `else` branch and wipe newer local edits.
-    if (prevOriginalNumRows !== originalNumRows) {
+    const rowCountChanged = prevOriginalNumRows !== originalNumRows
+    if (rowCountChanged) {
       setPrevOriginalNumRows(originalNumRows)
     }
+    const columnsForDraftCheck = isDisabledDuringCommit
+      ? unlockedColumnsRef.current
+      : originalColumns
     if (doesClearMatchCurrentBatch(element, widgetMgr)) {
-      const columnsForDraftCheck = isDisabledDuringCommit
-        ? unlockedColumnsRef.current
-        : originalColumns
       const incompleteDraftRows =
         editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
       const nextEditingState = new EditingState(originalNumRows)
       incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
       editingStateRef.current = nextEditingState
       setNumRows(nextEditingState.getNumRows())
+    } else if (rowCountChanged) {
+      // Rebase EditingState to the new baseline row count while preserving the
+      // newer unacknowledged batch and any local incomplete draft rows.
+      const preservedJson = editingStateRef.current.toJson(originalColumns)
+      const incompleteDraftRows =
+        editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
+      const rebasedState = new EditingState(originalNumRows)
+      rebasedState.fromJson(preservedJson, originalColumns)
+      incompleteDraftRows.forEach(row => rebasedState.addRow(row))
+      editingStateRef.current = rebasedState
+      setNumRows(rebasedState.getNumRows())
     }
   } else {
     if (!element.clearEditingState && lastClearedElement !== null) {
@@ -544,16 +554,10 @@ function useWidgetState({
 
     processedClearEffectRef.current = element
 
-    const ackSubmissionId = element.clearedSubmissionId ?? ""
-    if (widgetMgr && !isNullOrEmptyString(ackSubmissionId)) {
-      const storedSubId = getSubmissionId(
-        widgetMgr.getStringValue({ id: element.id, formId: element.formId })
-      )
-      if (storedSubId !== undefined && storedSubId !== ackSubmissionId) {
-        // Ignore a late repeat clear for an older batch when a newer edit
-        // batch is already stored in WidgetStateManager.
-        return
-      }
+    if (!doesClearMatchCurrentBatch(element, widgetMgr)) {
+      // Ignore a late repeat clear for an older batch when a newer edit
+      // batch is already stored in WidgetStateManager.
+      return
     }
 
     cancelSyncEditState()

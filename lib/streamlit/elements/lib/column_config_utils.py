@@ -138,6 +138,11 @@ _EDITING_COMPATIBILITY_MAPPING: Final[dict[ColumnType, list[ColumnDataKind]]] = 
 }
 
 
+def is_editable_column_type(column_type: ColumnType) -> bool:
+    """Return True if ``column_type`` supports user editing in ``st.data_editor``."""
+    return column_type in _EDITING_COMPATIBILITY_MAPPING
+
+
 def is_type_compatible(column_type: ColumnType, data_kind: ColumnDataKind) -> bool:
     """Check if the column type is compatible with the underlying data kind.
 

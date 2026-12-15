@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import inspect
 import json
 import logging
@@ -52,6 +53,7 @@ from streamlit.elements.lib.column_config_utils import (
     described_hide_index,
     determine_dataframe_schema,
     extract_button_column_configs,
+    is_editable_column_type,
     is_type_compatible,
     marshall_column_config,
     process_config_mapping,
@@ -243,9 +245,10 @@ def _compute_data_editor_signature(
     """Compute a stable signature over the data's schema for keyed editor identity.
 
     Value-only changes keep the same signature. Set ``include_row_count=False``,
-    ``include_index_values=False``, or ``include_column_types=False`` when row
-    counts, index labels, or inferred empty/null column types may change across
-    commits without resetting widget identity.
+    ``include_index_values=False``, or ``include_column_types=False`` to keep
+    widget identity when row counts, index labels, or column types change
+    across commits (for example, an empty column whose inferred type becomes
+    concrete).
     """
     import pandas as pd
 
@@ -619,6 +622,9 @@ def _apply_row_additions(
 
     import pandas as pd
 
+    was_empty = df.empty
+    source_dtypes = df.dtypes.copy() if was_empty else None
+
     index_type: Literal["range", "integer", "other"] = "other"
     # This is only used if the dataframe has a range or integer index that can be
     # auto incremented:
@@ -717,6 +723,20 @@ def _apply_row_additions(
         restored = pd.RangeIndex(index_start, index_stop, index_step, name=index_name)
         if len(df) == len(restored):
             df.index = restored
+
+    # Appending into an empty DataFrame via df.loc[...] causes pandas to
+    # re-infer wider dtypes (e.g. Int32 -> int64, float32 -> float64). Restore
+    # explicit non-object source dtypes when values fit.
+    if source_dtypes is not None and not df.empty:
+        for col_name, orig_dtype in source_dtypes.items():
+            if (
+                not pd.api.types.is_object_dtype(orig_dtype)
+                and df[col_name].dtype != orig_dtype
+            ):
+                try:
+                    df[col_name] = df[col_name].astype(orig_dtype)
+                except (TypeError, ValueError, OverflowError):
+                    pass
 
 
 def _apply_row_deletions(
@@ -1022,6 +1042,27 @@ def _ensure_data_editor_state(value: Any) -> DataEditorState:
     return _empty_data_editor_state()
 
 
+_DATA_EDITOR_STATE_KEYS: Final[frozenset[str]] = frozenset(
+    {"edited_rows", "added_rows", "deleted_rows"}
+)
+
+
+def _present_data_editor_state(value: Any, _session_state: Any) -> Any:
+    """Present staged data-editor dict payloads as ``DataEditorState`` while
+    leaving unrelated Session State values (such as a reused key after the
+    editor stops rendering) untouched.
+    """
+    if isinstance(value, DataEditorState):
+        return value
+    if (
+        isinstance(value, Mapping)
+        and value
+        and set(value.keys()) <= _DATA_EDITOR_STATE_KEYS
+    ):
+        return _ensure_data_editor_state(value)
+    return value
+
+
 def _has_pending_edits(edits: DataEditorState) -> bool:
     """Return True if ``edits`` contains at least one cell edit, addition, or deletion."""
     return bool(edits["edited_rows"] or edits["added_rows"] or edits["deleted_rows"])
@@ -1112,6 +1153,9 @@ _IMMUTABLE_CELL_TYPES: Final = (
     bool,
     type(None),
     Decimal,
+    dt.date,
+    dt.time,
+    dt.timedelta,
 )
 
 
@@ -1324,15 +1368,27 @@ def _validate_edits_against_config(
                 error_id="data-editor-commit-edits-disallowed-edit",
             )
 
+    def _is_read_only_config(col_cfg: Mapping[str, Any]) -> bool:
+        if col_cfg.get("disabled") is True:
+            return True
+        type_cfg = col_cfg.get("type_config")
+        if isinstance(type_cfg, Mapping):
+            col_type = type_cfg.get("type")
+            if isinstance(col_type, str) and not is_editable_column_type(
+                cast("Any", col_type)
+            ):
+                return True
+        return False
+
     resolved_configs = _resolve_column_config(data_df, column_config_mapping)
     disabled_column_defaults: dict[str, Any] = {}
     index_cfg = resolved_configs[INDEX_IDENTIFIER]
-    if isinstance(data_df.index, pd.RangeIndex) or index_cfg.get("disabled") is True:
+    if isinstance(data_df.index, pd.RangeIndex) or _is_read_only_config(index_cfg):
         disabled_column_defaults[INDEX_IDENTIFIER] = index_cfg.get("default")
 
     for col_name in data_df.columns:
         col_cfg = resolved_configs[col_name]
-        if col_cfg.get("disabled") is True:
+        if _is_read_only_config(col_cfg):
             disabled_column_defaults[col_name] = col_cfg.get("default")
 
     if not disabled_column_defaults:
@@ -1530,7 +1586,12 @@ def _validate_committed_dataframe(
                 )
         if column_config_mapping is not None:
             _check_type_compatibilities(
-                result, column_config_mapping, committed_dataframe_schema
+                result,
+                cast(
+                    "ColumnConfigMapping",
+                    _resolve_column_config(result, column_config_mapping),
+                ),
+                committed_dataframe_schema,
             )
 
     committed_arrow_bytes = dataframe_util.convert_arrow_table_to_arrow_bytes(
@@ -1873,11 +1934,12 @@ class DataEditorMixin:
                 applies only with ``num_rows="fixed"`` and only while the data's
                 structure stays the same; edits reset when the columns, column
                 types, row count, or index labels change. With ``commit_edits``,
-                the editor keeps its identity when row counts, index labels, or
-                column types change, as long as ``num_rows`` stays the same.
-                Pending edits refer to row positions, so keep the source row
-                order unchanged while edits are pending. Omit ``key`` to reset
-                all edits whenever the data changes.
+                changes to row count, index labels, or inferred column types
+                alone do not reset a keyed editor. Changes to column names or
+                order, index structure, disabled columns, or ``num_rows`` can
+                still reset it. Pending edits refer to row positions, so keep
+                the source row order unchanged while edits are pending. Omit
+                ``key`` to reset all edits whenever the data changes.
 
         on_change : callable, "rerun", "ignore", or None
             How the data editor should respond to value changes. This controls
@@ -1951,11 +2013,12 @@ class DataEditorMixin:
               ``edited_rows``, ``added_rows``, and ``deleted_rows`` (supporting
               both attribute and item access).
 
-            The callback must return an Arrow-serializable ``pandas.DataFrame``
-            with an editing-compatible schema (same column names and order,
-            index structure, Arrow field types/nullability, and column data
-            kinds). Cell values, row count, and index values may change. To
-            preserve a ``RangeIndex`` after deleting rows, use
+            Return an Arrow-serializable ``pandas.DataFrame`` with the same
+            column names, order, and index structure. Preserve column types,
+            except for compatible type inference when values are added to or
+            removed from empty columns. Cell values, row count, and index
+            labels may change. To preserve a ``RangeIndex`` after deleting
+            rows, use
             ``edited_df.reset_index(drop=True).rename_axis(source_df.index.name)``.
 
             - On a valid return, Streamlit displays the returned DataFrame for
@@ -2453,9 +2516,10 @@ class DataEditorMixin:
             # `disabled` may be a list of column names for partial disabling;
             # only enforce server-side when the entire editor is disabled.
             disabled=disabled is True,
-            # Normalize staged dict values (e.g. AppTest at.session_state[key]
-            # assignments) into DataEditorState on Session State reads.
-            presenter=lambda value, _ss: _ensure_data_editor_state(value),
+            # Normalize staged edit dicts (e.g. AppTest at.session_state[key]
+            # assignments) into DataEditorState while leaving unrelated values
+            # on reused keys untouched.
+            presenter=_present_data_editor_state,
             track_incoming_changes=commit_edits is not None,
         )
 
@@ -2526,16 +2590,22 @@ class DataEditorMixin:
                 layout_config=layout_config,
                 agent_props=_build_agent_props(self.dg),
             )
+            # Claim the incoming change after the initial enqueue's yield point
+            # so a fastReruns StopException hitting _enqueue leaves the batch
+            # eligible for the replacement run, while a failure inside
+            # commit_edits will never auto-retry.
+            if ctx is not None:
+                ctx.session_state.mark_widget_change_attempted(proto.id)
             try:
+                effective_schema = _resolve_empty_temporal_schema(
+                    dataframe_schema, column_config_mapping, baseline_df
+                )
                 _validate_edits_against_config(
                     edits,
                     num_rows=num_rows,
                     data_df=baseline_df,
                     column_config_mapping=column_config_mapping,
-                    dataframe_schema=dataframe_schema,
-                )
-                effective_schema = _resolve_empty_temporal_schema(
-                    dataframe_schema, column_config_mapping, baseline_df
+                    dataframe_schema=effective_schema,
                 )
                 edited_df = _apply_dataframe_edits(
                     _deepcopy_mutable_cells(baseline_df),

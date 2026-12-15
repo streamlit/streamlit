@@ -78,9 +78,9 @@ export interface ScriptRunContextProps {
   scriptRunFinishedId: string
 
   /**
-   * IDs of the fragments that ran in the run that just finished; empty for a
-   * full-script run. A single rerun can batch multiple fragments (e.g. several
-   * run_every auto-reruns coming due at once), so this may contain more than one.
+   * Fragment IDs used for widget completion. When delivery metadata identifies
+   * dropped output, this normally lists only the delivered fragments. Empty for
+   * a full-script finish.
    *
    * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
    */

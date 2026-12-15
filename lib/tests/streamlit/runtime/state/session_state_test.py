@@ -6441,7 +6441,7 @@ def test_incoming_value_changed_and_reset_widget_value() -> None:
     # the changed marker for this run, and records a pending clear reset.
     assert state.reset_widget_value(metadata.id, "default") is True
     assert state["my_key"] == "default"
-    assert metadata.id not in state._changed_widget_ids_this_run
+    assert metadata.id not in state._unattempted_changed_widget_ids
     assert state.get_pending_widget_reset_token(metadata.id) is not None
     state.on_script_finished(frozenset({metadata.id}))
     assert state.get_pending_widget_reset_token(metadata.id) is None
@@ -6576,13 +6576,13 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     state.register_widget(untracked_meta, "untracked_key")
     state.on_script_finished(frozenset({metadata.id, untracked_meta.id}))
 
-    # Untracked widget changes never populate _changed_widget_ids_this_run.
+    # Untracked widget changes never populate _unattempted_changed_widget_ids.
     ws_untracked = WidgetStatesProto()
     wu = ws_untracked.widgets.add()
     wu.id = untracked_meta.id
     wu.string_value = "ignored_edit"
     state.on_script_will_rerun(ws_untracked)
-    assert not state._changed_widget_ids_this_run
+    assert not state._unattempted_changed_widget_ids
     assert state._carried_wire_states is None
     state.on_script_finished(frozenset({metadata.id, untracked_meta.id}))
 
@@ -6599,8 +6599,19 @@ def test_rerun_interrupt_keeps_unregistered_widget_eligible() -> None:
     assert res_after_preempt.value == "pending_edit"
     assert res_after_preempt.incoming_value_changed is True
 
-    # If the widget DID register and then st.rerun() ran later, eligibility is
-    # dropped so a failed attempt does not auto-retry.
+    # If the widget was interrupted BEFORE mark_widget_change_attempted (e.g.
+    # at the initial _enqueue yield point under fastReruns), eligibility stays
+    # intact on the replacement run.
+    ws_other_mid = WidgetStatesProto()
+    w_mid = ws_other_mid.widgets.add()
+    w_mid.id = untracked_meta.id
+    w_mid.string_value = "mid_enqueue_click"
+    state.on_script_will_rerun(ws_other_mid)
+    res_retry_after_enqueue_interrupt = state.register_widget(metadata, "interrupt_key")
+    assert res_retry_after_enqueue_interrupt.incoming_value_changed is True
+    # Once mark_widget_change_attempted runs (commit_edits started), a failure
+    # or subsequent rerun will NOT auto-retry it.
+    state.mark_widget_change_attempted(metadata.id)
     state.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=False)
     state.on_script_will_rerun(None)
     res_after_attempted = state.register_widget(metadata, "interrupt_key")
@@ -6656,30 +6667,35 @@ def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
     wire1 = state.get_incoming_widget_wire_bytes(metadata.id)
     assert wire1 is not None
 
-    # Stopped runner (StopException under fastReruns) must NOT reset state.
+    # Stopped runner (StopException under fastReruns) whose batch still matches
+    # expected_value acknowledges the completed batch before propagating so it
+    # cannot replay against shifted rows.
     def raise_stop() -> None:
         raise StopException()
 
     stopped_safe = SafeSessionState(state, raise_stop)
     with pytest.raises(StopException):
         stopped_safe.reset_widget_value(
-            metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
+            metadata.id,
+            "default",
+            expected_value="edit_1",
+            expected_wire_bytes=wire1,
+            reset_token="1",
         )
-    assert state["race_key"] == "edit_1"
+    assert state["race_key"] == "default"
+    assert state.get_pending_widget_reset_token(metadata.id) == "1"
 
-    # Replacement batch arrives ("edit_2"): a late reset expecting "edit_1"
-    # returns False and must NOT overwrite "edit_2".
+    # Replacement batch arrives ("edit_2"): a late stopped runner expecting
+    # "edit_1" must NOT overwrite "edit_2" (compare-and-clear protects it).
     ws2 = WidgetStatesProto()
     w2 = ws2.widgets.add()
     w2.id = metadata.id
     w2.string_value = "edit_2"
     state.on_script_will_rerun(ws2)
-    assert (
-        state.reset_widget_value(
+    with pytest.raises(StopException):
+        stopped_safe.reset_widget_value(
             metadata.id, "default", expected_value="edit_1", expected_wire_bytes=wire1
         )
-        is False
-    )
     assert state["race_key"] == "edit_2"
 
     # Queued rerun on the same runner (RerunException) records the reset for

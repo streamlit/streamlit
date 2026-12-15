@@ -224,8 +224,9 @@ class WidgetMetadata(Generic[T]):
     disabled: bool = False
 
     # Whether SessionState should track incoming changes across reruns and
-    # carry unattempted submissions across interrupted runs (used by widgets
-    # that consume and reset their own pending state, such as commit_edits).
+    # carry unattempted submissions across interrupted runs. Used by widgets
+    # that consume and reset their own pending state, such as st.data_editor
+    # with commit_edits.
     track_incoming_changes: bool = False
 
     def __repr__(self) -> str:

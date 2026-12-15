@@ -2164,10 +2164,11 @@ describe("useWidgetState hook", () => {
         originalNumRows: 3,
       })
 
-      // Batch B must NOT be wiped locally or in WidgetStateManager (even on
-      // the follow-up render caused by setLastClearedElement).
+      // Batch B must NOT be wiped locally or in WidgetStateManager, and
+      // EditingState must rebase to the 3 new source rows so row 3 is visible.
+      expect(result.current.numRows).toBe(3)
       expect(result.current.editingState.current.getCell(0, 0)).toEqual(
-        createTextCell("batch_B")
+        columns[0].getCell("batch_B")
       )
       expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
 

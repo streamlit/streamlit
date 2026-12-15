@@ -279,6 +279,7 @@ st.dataframe(edited)
 - Map `edited_rows`/`deleted_rows` positions with `source_df.iloc[pos]`.
 - Return a DataFrame with an editing-compatible schema: `reset_index(drop=True)` after deleting `RangeIndex` rows, and explicit nullable dtypes (`Int64`, `string`) so added or cleared cells don't widen integer columns to float.
 - Return `source_df` to reject; raise to keep pending edits and return the baseline.
+- The returned table applies only to the current render. To keep it on later reruns, persist the result and pass that updated table as `data`.
 
 ## Row, column and cell selections
 

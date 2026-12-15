@@ -3948,3 +3948,145 @@ def test_commit_edits_strict_parse_bounds_temporal_empty_and_partial_apptest_dic
     assert not at_temp.exception
     assert at_temp.session_state.calls == 1
     assert at_temp.dataframe[0].proto.clear_editing_state is True
+
+
+def test_data_editor_presenter_preserves_reused_unmounted_session_state_key() -> None:
+    """Reusing an unmounted keyed st.data_editor's Session State key keeps unrelated values."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if st.session_state.get("show_editor", True):
+            st.data_editor(pd.DataFrame({"a": [1, 2]}), key="shared_key")
+        else:
+            if "assign_value" in st.session_state:
+                st.session_state["shared_key"] = st.session_state.pop("assign_value")
+            st.session_state.observed = st.session_state.get("shared_key")
+
+    at = AppTest.from_function(script).run()
+    assert not at.exception
+
+    # Unmount the editor and reuse "shared_key" for an unrelated string and dict.
+    at.session_state["show_editor"] = False
+    at.session_state["assign_value"] = "unrelated_value"
+    at.run()
+    assert not at.exception
+    assert at.session_state.observed == "unrelated_value"
+    assert at.session_state["shared_key"] == "unrelated_value"
+
+    at.session_state["assign_value"] = {"custom": 123}
+    at.run()
+    assert not at.exception
+    assert at.session_state.observed == {"custom": 123}
+    assert at.session_state["shared_key"] == {"custom": 123}
+
+
+def test_commit_edits_readonly_column_empty_typed_and_positional_temporal_validation() -> (
+    None
+):
+    """Verify read-only ProgressColumn, empty Int32 insert, empty disabled DatetimeColumn, and positional DateColumn."""
+
+    def script() -> None:
+        from datetime import datetime
+
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            if mode == "positional_date_bad_return":
+                out = edited_df.copy()
+                out["d"] = ["not-a-date"]
+                return out
+            return edited_df.reset_index(drop=True)
+
+        if mode == "readonly_progress":
+            df = pd.DataFrame({"pct": [50, 75], "name": ["a", "b"]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="ro_ed",
+                column_config={"pct": st.column_config.ProgressColumn()},
+                commit_edits=commit,
+            )
+        elif mode == "empty_int32_and_dt":
+            df = pd.DataFrame(
+                {
+                    "n": pd.Series(dtype="Int32"),
+                    "ts": pd.Series(dtype=object),
+                }
+            )
+            st.session_state.res = st.data_editor(
+                df,
+                key="typed_empty_ed",
+                num_rows="add",
+                column_config={
+                    "ts": st.column_config.DatetimeColumn(
+                        disabled=True,
+                        default=datetime(2024, 1, 1, 12, 0, 0),
+                    )
+                },
+                commit_edits=commit,
+            )
+        elif mode == "positional_date_bad_return":
+            df = pd.DataFrame({"d": [None]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="pos_date_ed",
+                column_config={1: st.column_config.DateColumn()},
+                commit_edits=commit,
+            )
+
+    # 1) Forged edit to inherently read-only ProgressColumn is rejected before commit_edits.
+    at_ro = AppTest.from_function(script)
+    at_ro.session_state["mode"] = "readonly_progress"
+    at_ro.run()
+    at_ro.session_state["ro_ed"] = {
+        "edited_rows": {0: {"pct": 99}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_ro.run()
+    assert len(at_ro.exception) == 1
+    assert "disabled column `pct`" in at_ro.exception[0].message
+    assert at_ro.session_state.calls == 0
+
+    # 2) Inserting into an empty Int32 + empty disabled DatetimeColumn preserves
+    #    Int32 and accepts browser `.000` milliseconds on whole-second default.
+    at_empty = AppTest.from_function(script)
+    at_empty.session_state["mode"] = "empty_int32_and_dt"
+    at_empty.run()
+    at_empty.session_state["typed_empty_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"n": 7, "ts": "2024-01-01T12:00:00.000"}],
+        "deleted_rows": [],
+    }
+    at_empty.run()
+    assert not at_empty.exception
+    assert at_empty.session_state.calls == 1
+    assert str(at_empty.session_state.res["n"].dtype) == "Int32"
+    assert at_empty.session_state.res["n"].tolist() == [7]
+
+    # 3) Positional DateColumn config rejects incompatible string return.
+    at_pos = AppTest.from_function(script)
+    at_pos.session_state["mode"] = "positional_date_bad_return"
+    at_pos.run()
+    at_pos.session_state["pos_date_ed"] = {
+        "edited_rows": {0: {"d": "2024-06-15"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_pos.run()
+    assert len(at_pos.exception) == 1
+    assert at_pos.dataframe[0].proto.clear_editing_state is False
