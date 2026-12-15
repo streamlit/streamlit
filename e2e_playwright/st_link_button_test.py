@@ -21,12 +21,13 @@ from playwright.sync_api import Locator, Page, expect
 from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
+    expect_label_truncated,
     expect_prefixed_markdown,
     get_element_by_key,
     get_expander,
 )
 
-LINK_BUTTON_ELEMENTS = 20
+LINK_BUTTON_ELEMENTS = 25
 
 
 def _click_link_and_wait_for_rerun(app: Page, link: Locator) -> None:
@@ -175,3 +176,25 @@ def test_link_button_shortcut_triggers(app: Page):
     popup = popup_info.value
     expect(popup).to_have_url(re.compile(r"https://streamlit\.io/?"))
     popup.close()
+
+
+def test_wrap_false_truncates_and_sets_native_title(app: Page):
+    """wrap=False ellipsizes an overflowing label and exposes the full label via
+    a native title so it stays recoverable on hover.
+    """
+    container = get_element_by_key(app, "wrap_false_link_button")
+    expect_label_truncated(container)
+    expect(
+        container.get_by_title(
+            "Regenerate the complete quarterly report now", exact=True
+        )
+    ).to_be_visible()
+
+
+def test_link_button_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "link_button_sizes")
+    expect(size_row.get_by_test_id("stLinkButton")).to_have_count(4)
+    assert_snapshot(size_row, name="st_link_button-sizes")

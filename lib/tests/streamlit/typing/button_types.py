@@ -14,9 +14,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from typing_extensions import assert_type
+from typing import TYPE_CHECKING, assert_type
 
 # Perform some "type checking testing"; mypy should flag any assignments that are
 # incorrect.
@@ -73,6 +71,18 @@ if TYPE_CHECKING:
     assert_type(button("Shortcut", shortcut="Ctrl+S"), bool)
     assert_type(button("Shortcut", shortcut=None), bool)
 
+    # Button with wrap parameter
+    assert_type(button("Wrap", wrap=True), bool)
+    assert_type(button("Wrap", wrap=False), bool)
+    assert_type(button("Wrap", wrap=None), bool)
+
+    # Button with size parameter
+    assert_type(button("Size", size=None), bool)
+    assert_type(button("Size", size="xsmall"), bool)
+    assert_type(button("Size", size="small"), bool)
+    assert_type(button("Size", size="medium"), bool)
+    assert_type(button("Size", size="large"), bool)
+
     # Button with on_click callback
     def my_callback() -> None:
         pass
@@ -98,9 +108,13 @@ if TYPE_CHECKING:
             kwargs=None,
             type="primary",
             icon="🚀",
+            icon_position="right",
             disabled=False,
+            use_container_width=True,
             width="stretch",
             shortcut="Enter",
+            wrap=False,
+            size="large",
         ),
         bool,
     )
@@ -164,6 +178,16 @@ if TYPE_CHECKING:
     assert_type(download_button("Download", data="content", key="dl_key"), bool)
     assert_type(download_button("Download", data="content", key=456), bool)
     assert_type(download_button("Download", data="content", shortcut="Ctrl+D"), bool)
+    assert_type(download_button("Download", data="content", wrap=True), bool)
+    assert_type(download_button("Download", data="content", wrap=False), bool)
+    assert_type(download_button("Download", data="content", wrap=None), bool)
+
+    # Download button with size parameter
+    assert_type(download_button("Download", data="content", size=None), bool)
+    assert_type(download_button("Download", data="content", size="xsmall"), bool)
+    assert_type(download_button("Download", data="content", size="small"), bool)
+    assert_type(download_button("Download", data="content", size="medium"), bool)
+    assert_type(download_button("Download", data="content", size="large"), bool)
 
     # Download button with all parameters combined
     assert_type(
@@ -179,9 +203,13 @@ if TYPE_CHECKING:
             kwargs=None,
             type="primary",
             icon=":material/download:",
+            icon_position="right",
             disabled=False,
+            use_container_width=True,
             width="stretch",
             shortcut="Ctrl+Shift+D",
+            wrap=False,
+            size="large",
         ),
         bool,
     )
@@ -251,6 +279,26 @@ if TYPE_CHECKING:
         link_button("Link", "https://example.com", shortcut=None), DeltaGenerator
     )
 
+    # Link button with wrap parameter
+    assert_type(link_button("Link", "https://example.com", wrap=True), DeltaGenerator)
+    assert_type(link_button("Link", "https://example.com", wrap=False), DeltaGenerator)
+    assert_type(link_button("Link", "https://example.com", wrap=None), DeltaGenerator)
+
+    # Link button with size parameter
+    assert_type(link_button("Link", "https://example.com", size=None), DeltaGenerator)
+    assert_type(
+        link_button("Link", "https://example.com", size="xsmall"), DeltaGenerator
+    )
+    assert_type(
+        link_button("Link", "https://example.com", size="small"), DeltaGenerator
+    )
+    assert_type(
+        link_button("Link", "https://example.com", size="medium"), DeltaGenerator
+    )
+    assert_type(
+        link_button("Link", "https://example.com", size="large"), DeltaGenerator
+    )
+
     # Link button with on_click parameter - supports "rerun", "ignore", or callable
     assert_type(
         link_button("Link", "https://example.com", on_click="ignore"), DeltaGenerator
@@ -288,9 +336,13 @@ if TYPE_CHECKING:
             help="Visit Streamlit",
             type="primary",
             icon="🚀",
+            icon_position="right",
             disabled=False,
+            use_container_width=True,
             width="stretch",
             shortcut="Ctrl+Shift+S",
+            wrap=False,
+            size="large",
         ),
         bool,
     )
@@ -300,14 +352,14 @@ if TYPE_CHECKING:
     # =====================================================================
 
     # Basic page link - returns DeltaGenerator
-    # page parameter accepts str, Path, or StreamlitPage
+    # page parameter accepts str, Path, or Page
     assert_type(page_link("pages/page1.py"), DeltaGenerator)
     assert_type(page_link(Path("pages/page1.py")), DeltaGenerator)
     assert_type(page_link("https://example.com", label="External"), DeltaGenerator)
 
-    # Page link with StreamlitPage object
-    streamlit_page = Page("page1.py")
-    assert_type(page_link(streamlit_page), DeltaGenerator)
+    # Page link with Page object
+    page = Page("page1.py")
+    assert_type(page_link(page), DeltaGenerator)
 
     # Page link with label
     assert_type(page_link("pages/page1.py", label="Page 1"), DeltaGenerator)
@@ -346,8 +398,10 @@ if TYPE_CHECKING:
             "pages/page1.py",
             label="Page 1",
             icon="📄",
+            icon_position="right",
             help="Navigate to page 1",
             disabled=False,
+            use_container_width=True,
             width="stretch",
             query_params={"utm_source": "app"},
         ),
@@ -395,6 +449,18 @@ if TYPE_CHECKING:
     assert_type(form_submit_button("Submit", shortcut="Ctrl+Enter"), bool)
     assert_type(form_submit_button("Submit", shortcut=None), bool)
 
+    # Form submit button with wrap
+    assert_type(form_submit_button("Submit", wrap=True), bool)
+    assert_type(form_submit_button("Submit", wrap=False), bool)
+    assert_type(form_submit_button("Submit", wrap=None), bool)
+
+    # Form submit button with size parameter
+    assert_type(form_submit_button("Submit", size=None), bool)
+    assert_type(form_submit_button("Submit", size="xsmall"), bool)
+    assert_type(form_submit_button("Submit", size="small"), bool)
+    assert_type(form_submit_button("Submit", size="medium"), bool)
+    assert_type(form_submit_button("Submit", size="large"), bool)
+
     # Form submit button with on_click callback
     assert_type(form_submit_button("Submit", on_click=my_callback), bool)
     assert_type(
@@ -419,9 +485,13 @@ if TYPE_CHECKING:
             key="full_submit",
             type="primary",
             icon="🚀",
+            icon_position="right",
             disabled=False,
+            use_container_width=True,
             width="stretch",
             shortcut="Ctrl+Enter",
+            wrap=False,
+            size="large",
         ),
         bool,
     )

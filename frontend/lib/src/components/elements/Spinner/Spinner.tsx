@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import { memo, ReactElement, useEffect, useRef, useState } from "react"
+import { memo, type ReactElement, useContext } from "react"
 
-import classNames from "classnames"
+import type { Spinner as SpinnerProto } from "@streamlit/protobuf"
 
-import { Spinner as SpinnerProto } from "@streamlit/protobuf"
-
+import { PendingSkeletonContext } from "~lib/components/core/Block/PendingSkeletonContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 
@@ -29,50 +28,46 @@ import {
   StyledSpinnerText,
   StyledSpinnerTimeText,
 } from "./styled-components"
+import { useElapsedSeconds } from "./useElapsedSeconds"
 import { formatTime } from "./utils"
 
 export interface SpinnerProps {
   element: SpinnerProto
 }
 
-function Spinner({ element }: Readonly<SpinnerProps>): ReactElement {
-  const { cache, showTime } = element
-  const [elapsedTime, setElapsedTime] = useState(0)
-  const initialTimeRef = useRef<number | null>(null)
+function Spinner({ element }: Readonly<SpinnerProps>): ReactElement | null {
+  const { cache, showTime, inSkeletonSlot } = element
+  const isInPendingSkeleton = useContext(PendingSkeletonContext)
+  const elapsedTime = useElapsedSeconds(showTime)
 
-  useEffect(() => {
-    if (!showTime) return
-
-    // Record the start time when the component mounts
-    initialTimeRef.current = Date.now()
-
-    const updateElapsedTime = (): void => {
-      if (initialTimeRef.current !== null) {
-        const currentTime = Date.now()
-        const elapsed = (currentTime - initialTimeRef.current) / 1000 // Convert to seconds
-        setElapsedTime(elapsed)
-      }
-    }
-
-    // Update immediately
-    updateElapsedTime()
-
-    // Set up interval to update every 100ms
-    const timer = setInterval(updateElapsedTime, 100)
-
-    return () => clearInterval(timer)
-  }, [showTime])
+  // While its skeleton shows, the skeleton renders this spinner as its label.
+  if (inSkeletonSlot && isInPendingSkeleton) {
+    return null
+  }
 
   return (
     <StyledSpinner
-      className={classNames({ stSpinner: true, stCacheSpinner: cache })}
+      className={cache ? "stSpinner stCacheSpinner" : "stSpinner"}
       data-testid="stSpinner"
       cache={cache}
     >
       <StyledSpinnerContainer>
+        {/* `DynamicIcon` marks the spinner icon aria-hidden; the label below
+            carries the accessible name. */}
         <DynamicIcon size="lg" iconValue="spinner" />
         <StyledSpinnerText>
-          <StreamlitMarkdown source={element.text} allowHTML={false} />
+          {/* Scope the live region to the label. `role="status"` implies
+              `aria-atomic="true"`, and the elapsed time is rewritten every
+              100ms, so a region spanning both would re-read the label on every
+              tick. Outside the region, the time is still reachable on demand.
+
+              This region mounts already populated, which many screen readers
+              do not announce — the same trade-off as `SkillsInstallCallout`.
+              Accepted here: the label is in the accessibility tree, where
+              previously nothing was exposed. */}
+          <div role="status">
+            <StreamlitMarkdown source={element.text} allowHTML={false} />
+          </div>
           {showTime && (
             <StyledSpinnerTimeText>
               {formatTime(elapsedTime)}

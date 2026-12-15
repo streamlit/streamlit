@@ -29,14 +29,21 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.widgets.button import marshall_file
-from streamlit.errors import StreamlitAPIException, StreamlitPageNotFoundError
-from streamlit.navigation.page import StreamlitPage
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitDuplicateElementId,
+    StreamlitPageNotFoundError,
+    StreamlitValueError,
+)
+from streamlit.navigation.page import Page
 from streamlit.proto.ButtonLikeIconPosition_pb2 import (
     ButtonLikeIconPosition as ProtoButtonLikeIconPosition,
 )
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.DownloadButton_pb2 import (
     DownloadButton as DownloadButtonProto,
 )
+from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -114,6 +121,15 @@ class ButtonTest(DeltaGeneratorTestCase):
         assert not c.is_form_submitter
         assert not c.disabled
 
+    @parameterized.expand(get_button_command_matrix([123]))
+    def test_non_string_label_is_coerced(
+        self, name: str, command: Callable[..., Any], label: int
+    ) -> None:
+        """Non-string labels are coerced to strings for protobuf assignment."""
+        command(label=label)
+        c = getattr(self.get_delta_from_queue().new_element, name)
+        assert c.label == "123"
+
     @parameterized.expand(
         [
             (name, command, type_)
@@ -148,7 +164,7 @@ class ButtonTest(DeltaGeneratorTestCase):
         self, name: str, command: Callable[..., Any]
     ) -> None:
         """Test that invalid icon_position values raise an error."""
-        with pytest.raises(StreamlitAPIException):
+        with pytest.raises(StreamlitValueError, match=r"Invalid `icon_position` value"):
             command(icon_position="center")  # type: ignore[arg-type]
 
     @parameterized.expand(
@@ -254,6 +270,15 @@ class ButtonTest(DeltaGeneratorTestCase):
         """Test that invalid shortcuts raise an exception."""
         with pytest.raises(StreamlitAPIException):
             st.button("invalid", shortcut="A+B")
+
+    @parameterized.expand([("ignore",), ("rerun",)])
+    def test_on_click_mode_not_supported(self, mode: str) -> None:
+        """st.button only accepts a callback, and the error names on_click."""
+        with pytest.raises(
+            StreamlitAPIException,
+            match=f'`on_click="{mode}"` is not supported on this widget',
+        ):
+            st.button("the label", on_click=mode)  # type: ignore[arg-type]
 
     def test_stable_id_button_with_key(self):
         """Test that the button ID is stable when a stable key is provided."""
@@ -524,11 +549,182 @@ class ButtonTest(DeltaGeneratorTestCase):
             if name != "page_link"
         ]
     )
+    def test_button_wrap_default(self, name: str, command: Callable[..., Any]):
+        """By default wrap is left unset (auto) so the frontend can resolve it
+        based on the layout."""
+        command()
+        el = getattr(self.get_delta_from_queue().new_element, name)
+        assert not el.HasField("wrap")
+
+    @parameterized.expand(
+        [
+            (name, command, wrap_value)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+            for wrap_value in (True, False)
+        ]
+    )
+    def test_button_wrap(
+        self, name: str, command: Callable[..., Any], wrap_value: bool
+    ):
+        """The wrap parameter is forwarded to the button proto."""
+        command(wrap=wrap_value)
+        el = getattr(self.get_delta_from_queue().new_element, name)
+        assert el.wrap is wrap_value
+
+    def test_button_wrap_excluded_from_id(self):
+        """wrap is layout-only and must not change the element id.
+
+        Two otherwise-identical buttons that differ only in wrap collide on the
+        same auto-generated id, proving wrap is excluded from id computation and
+        so preserves widget state when toggled.
+        """
+        st.button("same label")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.button("same label", wrap=False)
+
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+        ]
+    )
+    def test_button_default_size_is_unspecified_in_proto(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+        command()
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            (name, command, size, proto_value)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+            for size, proto_value in [
+                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+                ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+                ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+                ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+            ]
+        ]
+    )
+    def test_button_size_is_forwarded_to_proto(
+        self, name: str, command: Callable[..., Any], size: str, proto_value: int
+    ):
+        """Each public size maps to its own proto value, including "large"."""
+        command(size=size)
+        element_proto = getattr(self.get_delta_from_queue().new_element, name)
+        assert element_proto.size == proto_value
+
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+        ]
+    )
+    def test_button_invalid_size_error_lists_all_options(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            command(size="huge")
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    @parameterized.expand(
+        [
+            ("button", lambda **kwargs: st.button("retry label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("retry label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "retry label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
+        ]
+    )
+    def test_button_invalid_size_does_not_register_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed command after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            command(size=[])
+        command()
+
+    @parameterized.expand(
+        [
+            ("button", lambda **kwargs: st.button("same label", **kwargs)),
+            (
+                "download_button",
+                lambda **kwargs: st.download_button("same label", "data", **kwargs),
+            ),
+            # st.link_button only has an element ID when it reruns the script.
+            (
+                "link_button",
+                lambda **kwargs: st.link_button(
+                    "same label", "https://example.com", on_click="rerun", **kwargs
+                ),
+            ),
+        ]
+    )
+    def test_button_size_changes_element_id(
+        self, name: str, command: Callable[..., Any]
+    ):
+        """`size` is part of the element ID, like `width`.
+
+        Otherwise identical unkeyed buttons that differ only in size don't collide.
+        """
+        command()
+        unset_id = getattr(self.get_delta_from_queue().new_element, name).id
+        command(size="small")
+        small_id = getattr(self.get_delta_from_queue().new_element, name).id
+        command(size="large")
+        large_id = getattr(self.get_delta_from_queue().new_element, name).id
+        assert unset_id
+        assert len({unset_id, small_id, large_id}) == 3
+
+    def test_unkeyed_buttons_with_same_label_and_size_raise_duplicate_id(self):
+        """Unkeyed buttons with the same label and size still collide."""
+        st.button("same label", size="small")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.button("same label", size="small")
+
+    def test_page_link_does_not_support_size(self):
+        """st.page_link is intentionally excluded from the size parameter."""
+        with pytest.raises(TypeError):
+            st.page_link("https://example.com", label="Example", size="small")
+
+    def test_page_link_does_not_support_wrap(self):
+        """st.page_link is intentionally excluded from the wrap parameter."""
+        with pytest.raises(TypeError):
+            st.page_link("https://example.com", label="Example", wrap=False)
+
+    @parameterized.expand(
+        [
+            (name, command)
+            for name, command in get_button_command_matrix()
+            if name != "page_link"
+        ]
+    )
     def test_invalid_type(self, name: str, command: Callable[..., Any]):
         """Test with invalid type parameter."""
-        with pytest.raises(StreamlitAPIException) as exc_info:
+        with pytest.raises(StreamlitValueError) as exc_info:
             command(type="invalid")
-        assert 'must be "primary", "secondary", or "tertiary"' in str(exc_info.value)
+        assert "Invalid `type` value" in str(exc_info.value)
 
     @parameterized.expand(
         [
@@ -614,6 +810,31 @@ class ButtonTest(DeltaGeneratorTestCase):
                     assert c.page_script_hash == "hash123"
                     assert c.label == "Page 1"
 
+    def test_page_link_missing_url_pathname_does_not_raise_keyerror(self):
+        """Pages without ``url_pathname`` (default registry payload) still resolve."""
+        ctx = MagicMock()
+        ctx.main_script_path = "/app/main.py"
+        ctx.pages_manager.get_pages.return_value = {
+            "page1": {
+                "script_path": "/app/pages/page1.py",
+                "page_name": "Page 1",
+                "page_script_hash": "hash123",
+            }
+        }
+
+        with patch(
+            "streamlit.elements.widgets.button.get_script_run_ctx", return_value=ctx
+        ):
+            with patch(
+                "streamlit.file_util.get_main_script_directory", return_value="/app"
+            ):
+                with patch("os.path.realpath", return_value="/app/pages/page1.py"):
+                    st.page_link("pages/page1.py")
+                    c = self.get_delta_from_queue().new_element.page_link
+                    assert c.page == ""
+                    assert c.page_script_hash == "hash123"
+                    assert c.label == "Page 1"
+
     def test_page_link_page_not_found(self):
         """Test page_link with non-existent page."""
         ctx = MagicMock()
@@ -633,10 +854,10 @@ class ButtonTest(DeltaGeneratorTestCase):
                         st.page_link("pages/nonexistent.py")
 
     def test_page_link_with_streamlit_page(self):
-        """Test page_link with StreamlitPage object."""
-        # Create a StreamlitPage manually without going through the constructor
+        """Test page_link with Page object."""
+        # Create a Page manually without going through the constructor
         # that checks for file existence
-        page = MagicMock(spec=StreamlitPage)
+        page = MagicMock(spec=Page)
         page._page = Path("/app/page.py")
         page._title = "Test Page"
         page._icon = "🏠"
@@ -645,6 +866,7 @@ class ButtonTest(DeltaGeneratorTestCase):
         page._default = False
         page.title = "Test Page"
         page.icon = "🏠"
+        page.help = "Test help"
         page.url_path = "test-page"
         page.is_external = False
 
@@ -658,6 +880,7 @@ class ButtonTest(DeltaGeneratorTestCase):
             assert c.page_script_hash == "test_hash"
             assert c.label == "Test Page"
             assert c.icon == "🏠"
+            assert c.help == "Test help"
 
     def test_marshall_file_with_text_io(self):
         """Test marshall_file with TextIOWrapper."""
@@ -801,3 +1024,58 @@ class ButtonTest(DeltaGeneratorTestCase):
         st.download_button("test", data="data", on_click=callback)
         c = self.get_delta_from_queue().new_element.download_button
         assert c.ignore_rerun is False
+
+    def test_download_button_on_click_invalid_value_names_on_click(self) -> None:
+        """Invalid on_click values report on_click, not on_change."""
+        with pytest.raises(StreamlitValueError, match="Invalid `on_click` value"):
+            st.download_button("test", data="data", on_click=123)  # type: ignore[arg-type]
+
+    def test_download_button_on_click_typo_lists_supported_modes(self) -> None:
+        """Typos on download_button list ignore/rerun, not only a callback."""
+        with pytest.raises(
+            StreamlitValueError, match="Invalid `on_click` value"
+        ) as exc:
+            st.download_button("test", data="data", on_click="ignroe")  # type: ignore[arg-type]
+        message = str(exc.value)
+        assert "'ignore'" in message
+        assert "'rerun'" in message
+        assert "a callback function" in message
+
+    def test_link_button_on_click_typo_lists_supported_modes(self) -> None:
+        """Typos on link_button list ignore/rerun, not only a callback."""
+        with pytest.raises(
+            StreamlitValueError, match="Invalid `on_click` value"
+        ) as exc:
+            st.link_button("test", url="https://example.com", on_click="ignroe")  # type: ignore[arg-type]
+        message = str(exc.value)
+        assert "'ignore'" in message
+        assert "'rerun'" in message
+        assert "a callback function" in message
+
+    def test_link_button_on_click_invalid_value_names_on_click(self) -> None:
+        """Invalid on_click values report on_click, not on_change."""
+        with pytest.raises(StreamlitValueError, match="Invalid `on_click` value"):
+            st.link_button("test", url="https://example.com", on_click=123)  # type: ignore[arg-type]
+
+
+def test_size_is_available_on_apptest_elements() -> None:
+    """AppTest exposes the size of every button command on the element proto."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.button("Button", size="xsmall")
+        st.download_button("Download", "data", size="small")
+        st.link_button("Link", "https://example.com", size="large")
+        with st.form("form"):
+            st.form_submit_button("Submit", size="medium")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    sizes = ButtonLikeSizeProto
+    # st.form_submit_button renders as a button element, after st.button.
+    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
+    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
+    assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM

@@ -25,11 +25,12 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     click_button,
     click_checkbox,
+    get_element_by_key,
     goto_app,
 )
 
-AUDIO_ELEMENTS_WITH_PATH = 3
-AUDIO_ELEMENTS_WITH_URL = 3
+AUDIO_ELEMENTS_WITH_PATH = 5
+AUDIO_ELEMENTS_WITH_URL = 5
 
 
 def check_audio_source_error_count(messages: list[str], expected_count: int):
@@ -49,12 +50,25 @@ def check_audio_source_error_count(messages: list[str], expected_count: int):
 
 
 def test_audio_has_correct_properties(app: Page):
-    """Test that `st.audio` renders correct properties."""
+    """Test that `st.audio` renders correct properties, including `alt`."""
     audio_elements = app.get_by_test_id("stAudio")
-    expect(audio_elements).to_have_count(8)
+    expect(audio_elements).to_have_count(10)
     expect(audio_elements.nth(0)).to_be_visible()
     expect(audio_elements.nth(0)).to_have_attribute("controls", "")
-    expect(audio_elements.nth(0)).to_have_attribute("src", re.compile(r".*media.*wav"))
+    expect(audio_elements.nth(0)).to_have_attribute("src", re.compile(r".*media.*mp3"))
+
+    # `alt` becomes the player's accessible name. Assert the *computed* name and
+    # not just the attribute: `<audio>` has no mapped ARIA role, so the name
+    # computation is less well specified than for role-bearing elements.
+    labeled_audio = get_element_by_key(app, "audio_alt").get_by_test_id("stAudio")
+    expect(labeled_audio).to_have_attribute("aria-label", "A cat purring contentedly")
+    expect(labeled_audio).to_have_accessible_name("A cat purring contentedly")
+
+    # Audio without `alt` must not get an accessible name at all - an empty
+    # aria-label would be worse than none.
+    unlabeled_audio = get_element_by_key(app, "audio_no_alt").get_by_test_id("stAudio")
+    expect(unlabeled_audio).not_to_have_attribute("aria-label", re.compile(r".*"))
+    expect(unlabeled_audio).to_have_accessible_name("")
 
 
 @pytest.mark.skip_browser("webkit")
@@ -162,20 +176,31 @@ def test_audio_uses_unified_height(
     """Check that the audio component uses our default element height."""
     audio_element = themed_app.get_by_test_id("stAudio").first
 
-    # To prevent flakiness, we wait for the audio to finish loading:
+    # Firefox paints the buffered range on its native scrubber, and page CSS
+    # can't hide it. readyState === 4 only means playback can start, so we also
+    # wait until the buffered range reaches the end of the track.
     wait_until(
         themed_app,
-        lambda: audio_element.evaluate("el => el.readyState") == 4,
+        lambda: audio_element.evaluate(
+            """el => el.readyState === 4
+                && Number.isFinite(el.duration) && el.duration > 0
+                && el.buffered.length > 0
+                && el.buffered.end(el.buffered.length - 1) >= el.duration"""
+        ),
         timeout=15000,
     )
 
     expect(audio_element).to_have_css("height", "40px")
-    # Additional wait to ensure that the audio element is fully loaded
-    # and that its not causing flakiness in screenshots.
-    # This might not be 100% necessary.
-    themed_app.wait_for_timeout(1000)
 
-    assert_snapshot(audio_element, name="st_audio-unified_height")
+    # Hide the timeline on Chromium and WebKit (same approach as
+    # test_audio_width_configurations) so it doesn't affect the snapshot.
+    # Firefox ignores this style, which is why the wait above is needed.
+    hide_timeline_style = """
+    audio::-webkit-media-controls-timeline { display: none; }
+    """
+    assert_snapshot(
+        audio_element, name="st_audio-unified_height", style=hide_timeline_style
+    )
 
 
 # TODO(mgbarnes): Figure out why this test is flaky on firefox & webkit.
@@ -198,7 +223,7 @@ def test_audio_source_error_with_url(app: Page, app_base_url: str):
     goto_app(app, app_base_url)
 
     # Wait until the expected error is logged, indicating CLIENT_ERROR was sent
-    # Should be 3 instances of the error, one for each audio element with url
+    # Wait for one error per audio element loaded from an external URL
     wait_until(
         app, lambda: check_audio_source_error_count(messages, AUDIO_ELEMENTS_WITH_URL)
     )
@@ -224,7 +249,7 @@ def test_audio_source_error_with_path(app: Page, app_base_url: str):
     goto_app(app, app_base_url)
 
     # Wait until the expected errors are logged, indicating CLIENT_ERROR was sent
-    # Should be 3 instances of the error, one for each audio element with path
+    # Wait for one error per audio element loaded from a media-endpoint path
     wait_until(
         app, lambda: check_audio_source_error_count(messages, AUDIO_ELEMENTS_WITH_PATH)
     )

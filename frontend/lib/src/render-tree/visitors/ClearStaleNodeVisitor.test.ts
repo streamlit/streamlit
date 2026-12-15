@@ -16,6 +16,7 @@
 
 import { Element, ForwardMsgMetadata } from "@streamlit/protobuf"
 
+import type { AppNode } from "~lib/AppNode"
 import { TransientNode } from "~lib/render-tree/TransientNode"
 
 import { BlockNode } from "src/render-tree/BlockNode"
@@ -44,6 +45,44 @@ describe("ClearStaleNodeVisitor", () => {
       const result = visitor.visitElementNode(staleElement)
 
       expect(result).toBeUndefined()
+    })
+
+    it("preserves a stale toast node instead of pruning it (issue #7740)", () => {
+      // Toasts emitted right before st.rerun() carry the interrupted run's
+      // scriptRunId. They must not be pruned as stale, otherwise the toast node
+      // can be removed before its component mounts and registers the toast.
+      const currentRunId = "current_run"
+      const staleToast = new ElementNode(
+        makeProto(Element, { toast: { body: "Toast survives rerun" } }),
+        ForwardMsgMetadata.create(),
+        "old_run",
+        "script_hash"
+      )
+      const visitor = new ClearStaleNodeVisitor(currentRunId)
+
+      const result = visitor.visitElementNode(staleToast)
+
+      expect(result).toBe(staleToast)
+    })
+
+    it("preserves a stale toast node during a fragment run", () => {
+      const currentRunId = "current_run"
+      const staleToast = new ElementNode(
+        makeProto(Element, { toast: { body: "Toast survives rerun" } }),
+        ForwardMsgMetadata.create(),
+        "old_run",
+        "script_hash",
+        "fragment1"
+      )
+      const visitor = new ClearStaleNodeVisitor(
+        currentRunId,
+        ["fragment1"],
+        "fragment1"
+      )
+
+      const result = visitor.visitElementNode(staleToast)
+
+      expect(result).toBe(staleToast)
     })
 
     describe("when running fragments", () => {
@@ -430,6 +469,139 @@ describe("ClearStaleNodeVisitor", () => {
       expect(result.children).toHaveLength(2)
       expect((result.children[0] as BlockNode).children[0]).toBe(element1)
       expect((result.children[1] as BlockNode).children[0]).toBe(element2)
+    })
+  })
+
+  describe("preserved fragments", () => {
+    const currentRunId = "current_run"
+    const fragmentText = (
+      body: string,
+      scriptRunId: string,
+      fragmentId: string
+    ): ElementNode =>
+      new ElementNode(
+        makeProto(Element, { text: { body } }),
+        ForwardMsgMetadata.create(),
+        scriptRunId,
+        "script_hash",
+        fragmentId
+      )
+    const fragmentBlock = (
+      children: AppNode[],
+      scriptRunId: string,
+      fragmentId: string
+    ): BlockNode =>
+      new BlockNode(
+        "script_hash",
+        children,
+        undefined,
+        scriptRunId,
+        fragmentId
+      )
+
+    /**
+     * Parent fragment P reran in the current run. Nested fragment N's output
+     * from that run was dropped, so all of N's nodes still carry the old run.
+     */
+    const renderParentWithNestedFragment = (
+      nestedFragment: BlockNode
+    ): { parent: BlockNode; current: ElementNode; stale: ElementNode } => {
+      const current = fragmentText("P current", currentRunId, "P")
+      const stale = fragmentText("P stale", "old_run", "P")
+      const parent = fragmentBlock(
+        [current, nestedFragment, stale],
+        currentRunId,
+        "P"
+      )
+      return { parent, current, stale }
+    }
+
+    it("keeps a preserved fragment's content inside a container its parent rewrote", () => {
+      const nestedContent = fragmentText("N content", "old_run", "N")
+      const nestedBlock = fragmentBlock(
+        [fragmentText("N nested", "old_run", "N")],
+        "old_run",
+        "N"
+      )
+      const container = fragmentBlock(
+        [nestedContent, nestedBlock],
+        currentRunId,
+        "P"
+      )
+      const { parent, current } = renderParentWithNestedFragment(container)
+      const visitor = new ClearStaleNodeVisitor(
+        currentRunId,
+        ["P"],
+        undefined,
+        new Set(["N"])
+      )
+
+      const result = visitor.visitBlockNode(parent) as BlockNode
+
+      expect(result.children).toHaveLength(2)
+      expect(result.children[0]).toBe(current)
+      expect(result.children[1]).toBe(container)
+    })
+
+    it("keeps a preserved fragment's own container with its subtree", () => {
+      const nestedContainer = fragmentBlock(
+        [fragmentText("N content", "old_run", "N")],
+        "old_run",
+        "N"
+      )
+      const { parent, current } =
+        renderParentWithNestedFragment(nestedContainer)
+      const visitor = new ClearStaleNodeVisitor(
+        currentRunId,
+        ["P"],
+        undefined,
+        new Set(["N"])
+      )
+
+      const result = visitor.visitBlockNode(parent) as BlockNode
+
+      expect(result.children).toHaveLength(2)
+      expect(result.children[0]).toBe(current)
+      expect(result.children[1]).toBe(nestedContainer)
+    })
+
+    it("removes a nested fragment's old content when it is not preserved", () => {
+      const nestedContainer = fragmentBlock(
+        [fragmentText("N content", "old_run", "N")],
+        "old_run",
+        "N"
+      )
+      const { parent, current } =
+        renderParentWithNestedFragment(nestedContainer)
+      const visitor = new ClearStaleNodeVisitor(currentRunId, ["P"])
+
+      const result = visitor.visitBlockNode(parent) as BlockNode
+
+      expect(result.children).toEqual([current])
+    })
+
+    it("keeps a delivered nested fragment's old content until a preserved parent reruns", () => {
+      const nestedContainer = fragmentBlock(
+        [
+          fragmentText("N current", currentRunId, "N"),
+          fragmentText("N stale", "old_run", "N"),
+        ],
+        currentRunId,
+        "N"
+      )
+      const parent = fragmentBlock(
+        [fragmentText("P content", "old_run", "P"), nestedContainer],
+        "old_run",
+        "P"
+      )
+      const visitor = new ClearStaleNodeVisitor(
+        currentRunId,
+        ["P", "N"],
+        undefined,
+        new Set(["P"])
+      )
+
+      expect(visitor.visitBlockNode(parent)).toBe(parent)
     })
   })
 })

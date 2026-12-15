@@ -14,6 +14,7 @@
 
 """Arrow DataFrame tests."""
 
+import copy
 import enum
 import json
 from typing import Any
@@ -30,18 +31,29 @@ import streamlit as st
 from streamlit.dataframe.lazy_df_source import InMemoryDataframeSource
 from streamlit.dataframe_util import (
     convert_arrow_bytes_to_pandas_df,
+    convert_arrow_table_to_arrow_bytes,
     is_pandas_version_less_than,
 )
+from streamlit.elements import arrow
 from streamlit.elements.arrow import (
     DataframeSelectionSerde,
+    DataframeSelectionState,
+    DataframeState,
+    _lazy_dataframe_data,
     _validate_selection_state,
     parse_selection_mode,
 )
 from streamlit.elements.lib.column_config_utils import (
     INDEX_IDENTIFIER,
     ButtonClickSerde,
+    ButtonColumnClickState,
 )
-from streamlit.errors import StreamlitAPIException
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitIncompatibleParametersError,
+    StreamlitValueError,
+)
+from streamlit.proto.ArrowData_pb2 import ArrowData as ArrowDataProto
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
 from streamlit.proto.Dataframe_pb2 import LazyDataframe as LazyDataframeProto
 from streamlit.testing.v1 import AppTest
@@ -173,6 +185,79 @@ class ArrowDataFrameProtoTest(DeltaGeneratorTestCase):
         proto = self.get_delta_from_queue().new_element.dataframe
         assert proto.placeholder == "-"
 
+    def test_dataframe_marshals_nonempty_alt_and_omits_blank_values(self) -> None:
+        """A non-empty alt is stored on the proto; omitted/None/blank leave it unset."""
+        df = pd.DataFrame({"A": [1, 2]})
+
+        st.dataframe(df, alt="Top 20 customers by revenue")
+        el = self.get_delta_from_queue().new_element.dataframe
+        assert el.HasField("alt")
+        assert el.alt == "Top 20 customers by revenue"
+
+        st.dataframe(df)
+        assert not self.get_delta_from_queue().new_element.dataframe.HasField("alt")
+
+        st.dataframe(df, alt=None)
+        assert not self.get_delta_from_queue().new_element.dataframe.HasField("alt")
+
+        st.dataframe(df, alt="")
+        assert not self.get_delta_from_queue().new_element.dataframe.HasField("alt")
+
+        st.dataframe(df, alt="  ")
+        assert not self.get_delta_from_queue().new_element.dataframe.HasField("alt")
+
+    def test_dataframe_alt_strips_whitespace(self) -> None:
+        """Leading and trailing whitespace is stripped from alt."""
+        st.dataframe(pd.DataFrame({"A": [1]}), alt="  Top customers  ")
+        el = self.get_delta_from_queue().new_element.dataframe
+        assert el.HasField("alt")
+        assert el.alt == "Top customers"
+
+    def test_dataframe_alt_preserves_adversarial_plain_text(self) -> None:
+        """Quotes and angle brackets stay literal on the proto (no HTML path)."""
+        adversarial = 'Grid of "A < B" & values <script>alert(1)</script>'
+        st.dataframe(pd.DataFrame({"A": [1]}), alt=adversarial)
+        el = self.get_delta_from_queue().new_element.dataframe
+        assert el.HasField("alt")
+        assert el.alt == adversarial
+
+    def test_selectable_dataframe_alt_is_included_in_element_id(self) -> None:
+        """Changing only alt remounts a selection-activated dataframe."""
+        df = pd.DataFrame({"A": [1, 2]})
+
+        def dataframe_id(**kwargs: object) -> str:
+            # Each call below produces the same element ID, so clear the registry
+            # to avoid a duplicate-ID error.
+            self.script_run_ctx.shared.widget_ids_this_run.clear()
+            st.dataframe(df, on_select="rerun", **kwargs)
+            return self.get_delta_from_queue().new_element.dataframe.id
+
+        with_alt = dataframe_id(alt="First description")
+        with_other_alt = dataframe_id(alt="A totally different description")
+
+        assert with_alt != ""
+        assert with_alt != with_other_alt
+        assert dataframe_id(alt="First description") == with_alt
+
+    def test_keyed_selectable_dataframe_id_stable_when_alt_changes(self) -> None:
+        """Keyed selection dataframes ignore alt for identity (key_as_main_identity)."""
+        df = pd.DataFrame({"A": [1, 2]})
+
+        st.dataframe(df, on_select="rerun", key="stable_alt", alt="First description")
+        id_a = self.get_delta_from_queue().new_element.dataframe.id
+
+        self.script_run_ctx.shared.reset()
+        self.clear_queue()
+
+        st.dataframe(
+            df,
+            on_select="rerun",
+            key="stable_alt",
+            alt="A totally different description",
+        )
+        id_b = self.get_delta_from_queue().new_element.dataframe.id
+        assert id_a == id_b
+
     def test_uuid(self):
         df = mock_data_frame()
         styler = df.style
@@ -270,7 +355,7 @@ class ArrowDataFrameProtoTest(DeltaGeneratorTestCase):
     def test_dataframe_with_invalid_on_select(self):
         """Test that an exception is thrown if the on_select parameter is invalid."""
         df = pd.DataFrame([[1, 2], [3, 4]], columns=["col1", "col2"])
-        with pytest.raises(StreamlitAPIException):
+        with pytest.raises(StreamlitValueError):
             st.dataframe(df, on_select="invalid")
 
     @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
@@ -386,19 +471,25 @@ class ArrowDataFrameProtoTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            (["invalid", "single-row"],),
-            (["single-row", "multi-row"],),
-            (["single-row-required", "single-row"],),
-            (["single-row-required", "multi-row"],),
-            (["single-column", "multi-column"],),
-            (["single-cell", "multi-cell"],),
+            (["invalid", "single-row"], StreamlitValueError),
+            (["single-row", "multi-row"], StreamlitIncompatibleParametersError),
+            (
+                ["single-row-required", "single-row"],
+                StreamlitIncompatibleParametersError,
+            ),
+            (
+                ["single-row-required", "multi-row"],
+                StreamlitIncompatibleParametersError,
+            ),
+            (["single-column", "multi-column"], StreamlitIncompatibleParametersError),
+            (["single-cell", "multi-cell"], StreamlitIncompatibleParametersError),
         ]
     )
-    def test_selection_mode_parsing_invalid(self, invalid_modes):
+    def test_selection_mode_parsing_invalid(self, invalid_modes, expected_error):
         """Test that an exception is thrown if the selection_mode parameter is invalid."""
         df = pd.DataFrame([[1, 2], [3, 4]], columns=["col1", "col2"])
 
-        with pytest.raises(StreamlitAPIException):
+        with pytest.raises(expected_error):
             st.dataframe(df, on_select="rerun", selection_mode=invalid_modes)
 
     def test_selection_mode_deactivated(self):
@@ -465,7 +556,10 @@ class ArrowDataFrameProtoTest(DeltaGeneratorTestCase):
         """Test that selection_default requires on_select to be activated."""
         df = pd.DataFrame([[1, 2], [3, 4]], columns=["col1", "col2"])
 
-        with pytest.raises(StreamlitAPIException):
+        with pytest.raises(
+            StreamlitIncompatibleParametersError,
+            match=r"Set `on_select` to `'rerun'` or a callback",
+        ):
             st.dataframe(df, selection_default={"selection": {"rows": [0]}})
 
     def test_row_selection_auto_hides_range_index(self):
@@ -519,7 +613,7 @@ class ArrowDataFrameProtoTest(DeltaGeneratorTestCase):
     def test_use_right_display_values(self):
         """Test that _use_display_values gets correct value for "display_value" instead of the original one."""
 
-        class Status(str, enum.Enum):
+        class Status(str, enum.Enum):  # noqa: UP042
             success = "Success status"
 
         df = pd.DataFrame({"pipeline": ["Success"], "status": [Status.success]})
@@ -1263,8 +1357,9 @@ class TestButtonClickSerde:
 
         # Attribute access must work in addition to key access.
         assert result is not None
-        assert result.row == 2  # type: ignore[attr-defined]
-        assert result.label == "Delete"  # type: ignore[attr-defined]
+        assert isinstance(result, ButtonColumnClickState)
+        assert result.row == 2
+        assert result.label == "Delete"
         assert result["row"] == 2
 
         # The dict is read-only; mutating it must raise.
@@ -1316,14 +1411,33 @@ def test_dataframe_selection_serde_deserialize_rows(
 
 
 def test_dataframe_selection_serde_deserialize_returns_attribute_dictionary() -> None:
-    """``deserialize`` wraps the result in a read-only ``ReadOnlyAttributeDictionary``."""
+    """``deserialize`` returns typed, read-only state classes."""
     result = DataframeSelectionSerde().deserialize(None)
 
     # Attribute access must work for users (regression: #14454).
-    assert result.selection.rows == []  # type: ignore[attr-defined]
+    assert isinstance(result, DataframeState)
+    assert isinstance(result.selection, DataframeSelectionState)
+    assert result.selection.rows == []
+    assert result["selection"]["rows"] == []
+    # Nested selection must be a stable stored instance (not a per-access copy).
+    assert result["selection"] is result["selection"]
+    assert result.selection is result["selection"]
     # The dict is read-only; mutating the top-level mapping must raise.
     with pytest.raises(TypeError):
         result["selection"] = {"rows": [99], "columns": [], "cells": []}  # type: ignore[index]
+
+
+def test_dataframe_selection_serde_deserialize_survives_deepcopy() -> None:
+    """A deep-copied state keeps its typed classes.
+
+    Session State deep-copies the initial widget value, so a copy that collapsed
+    to the base ``ReadOnlyAttributeDictionary`` would make ``st.session_state[key]``
+    fail ``isinstance(..., DataframeState)`` checks (regression).
+    """
+    copied = copy.deepcopy(DataframeSelectionSerde().deserialize(None))
+
+    assert isinstance(copied, DataframeState)
+    assert isinstance(copied.selection, DataframeSelectionState)
 
 
 def test_dataframe_selection_serde_returns_empty_when_no_default() -> None:
@@ -1365,8 +1479,8 @@ def test_dataframe_selection_serde_serialize_roundtrip() -> None:
 
 
 def test_parse_selection_mode_with_invalid_mode_raises() -> None:
-    """``parse_selection_mode`` raises ``StreamlitAPIException`` for unknown modes."""
-    with pytest.raises(StreamlitAPIException, match="Invalid selection mode"):
+    """``parse_selection_mode`` raises ``StreamlitValueError`` for unknown modes."""
+    with pytest.raises(StreamlitValueError, match=r"Invalid `selection_mode` value"):
         parse_selection_mode("not-a-real-mode")  # type: ignore[arg-type]
 
 
@@ -1411,17 +1525,24 @@ def test_programmatic_selection_returns_attribute_dictionary() -> None:
         )
         # Attribute access would raise AttributeError if result is a plain dict.
         st.text(f"rows: {result.selection.rows}")
+        # Nested selection must stay identity-stable after programmatic set.
+        st.session_state["_selection_stable"] = (
+            result["selection"] is result.selection
+            and result["selection"] is result["selection"]
+        )
 
     at = AppTest.from_function(script).run()
     assert at.text[0].value == "rows: []"
 
     at = at.run()
     assert at.text[0].value == "rows: [1]"
+    assert at.session_state["_selection_stable"] is True
 
     # Third run without modifying session state: selection should persist
     # as AttributeDictionary (verifies the fix applies across subsequent reruns).
     at = at.run()
     assert at.text[0].value == "rows: [1]"
+    assert at.session_state["_selection_stable"] is True
 
 
 def test_selection_state_is_read_only() -> None:
@@ -1595,6 +1716,18 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
 
         assert mgr.get_source_count() == source_count
 
+    def test_lazy_true_without_runtime_falls_back_to_eager(self) -> None:
+        """Without a runtime to serve chunks, lazy=True renders the data eagerly."""
+        df = pd.DataFrame({"a": np.arange(5_000)})
+        with patch("streamlit.runtime.exists", return_value=False):
+            st.dataframe(df, lazy=True)
+
+        proto = self._last_dataframe_proto()
+        assert not proto.HasField("lazy_data")
+        pd.testing.assert_frame_equal(
+            convert_arrow_bytes_to_pandas_df(proto.arrow_data.data), df
+        )
+
     def test_lazy_column_config_applied(self):
         """Column configuration is applied to lazy dataframes."""
         df = pd.DataFrame({"a": np.arange(5_000), "b": np.arange(5_000)})
@@ -1604,3 +1737,74 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
         assert proto.HasField("lazy_data")
         assert list(proto.column_order) == ["b", "a"]
         assert proto.columns != ""
+
+
+def test_dataframe_state_missing_key_raises() -> None:
+    """Unknown keys raise ``KeyError`` for item access and ``AttributeError`` for attribute access."""
+    state = DataframeState({"selection": {"rows": [], "columns": [], "cells": []}})
+
+    with pytest.raises(KeyError):
+        state["missing"]
+    with pytest.raises(AttributeError, match="missing"):
+        _ = state.missing
+
+
+def _lazy_proto(row_count: int | None) -> LazyDataframeProto:
+    """Build a lazy dataframe proto whose first chunk holds two rows."""
+    lazy_data = LazyDataframeProto()
+    lazy_data.initial_chunk.data = convert_arrow_table_to_arrow_bytes(
+        pa.table({"a": [1, 2]})
+    )
+    if row_count is not None:
+        lazy_data.row_count = row_count
+    return lazy_data
+
+
+@pytest.mark.parametrize(
+    ("row_count", "expected_row_count"),
+    [(10_000, 10_000), (None, None)],
+    ids=["known_row_count", "unknown_row_count"],
+)
+def test_lazy_dataframe_data_reports_source_row_count(
+    row_count: int | None, expected_row_count: int | None
+) -> None:
+    """The agent data uses the source's row count, never the first chunk's."""
+    data = _lazy_dataframe_data(_lazy_proto(row_count))
+
+    assert data is not None
+    assert data["unavailable"] == "lazy_loading"
+    # The first chunk is fully previewed, but it is not the whole table.
+    assert data["complete"] is False
+    assert data.get("row_count") == expected_row_count
+
+
+def test_lazy_dataframe_data_returns_none_for_unreadable_chunk() -> None:
+    """An unreadable first chunk yields no agent data."""
+    lazy_data = LazyDataframeProto()
+    lazy_data.initial_chunk.data = b"not an arrow stream"
+
+    assert _lazy_dataframe_data(lazy_data) is None
+
+
+@pytest.mark.parametrize("default_uuid", [None, 123], ids=["none", "int"])
+def test_marshall_styler_requires_string_default_uuid(default_uuid: Any) -> None:
+    """Marshalling a Styler without a string default UUID raises."""
+    styler = pd.DataFrame({"a": [1, 2]}).style
+    proto = ArrowDataProto()
+
+    with pytest.raises(StreamlitAPIException, match="Default UUID must be a string"):
+        arrow.marshall(proto, styler, default_uuid=default_uuid)
+    assert proto.data == b""
+
+
+def test_marshall_styler_keeps_styler_uuid_and_data() -> None:
+    """A Styler is marshalled with its own UUID, its styling, and the data."""
+    df = pd.DataFrame({"a": [1, 2]})
+    styler = df.style.highlight_max()
+    proto = ArrowDataProto()
+
+    arrow.marshall(proto, styler, default_uuid="fallback-uuid")
+
+    assert proto.styler.uuid == styler.uuid
+    assert proto.styler.styles != ""
+    pd.testing.assert_frame_equal(convert_arrow_bytes_to_pandas_df(proto.data), df)

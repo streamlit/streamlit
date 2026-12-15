@@ -100,22 +100,25 @@ from the handler described above. The triggering widget can live anywhere, in th
 inside another fragment:
 
 ```python
-@st.fragment(key="charts")                # name the fragment (see "Addressing fragments")
+@st.fragment(key="charts")  # name the fragment (see "Addressing fragments")
 def charts():
-    df = load(st.session_state.region)    # read shared state, recompute
+    df = load(st.session_state.region)  # read shared state, recompute
     st.line_chart(df)
     st.dataframe(df)
+
 
 charts()
 
 st.selectbox(
-    "Region", REGIONS, key="region",
-    on_change=lambda: st.rerun("charts"),   # event → re-run only the charts
+    "Region",
+    REGIONS,
+    key="region",
+    on_change=lambda: st.rerun("charts"),  # event → re-run only the charts
 )
 ```
 
-`scope` therefore accepts `"app"`, `"fragment"`, a **single fragment key**, or a **list of keys**
-(`Literal["app", "fragment"] | Key | list[Key]`); passing a list reruns all of them in one ordered
+`scope` therefore accepts `"app"`, `"fragment"`, a **single fragment key**, or a **sequence of keys**
+(`Literal["app", "fragment"] | Key | Sequence[Key]`); passing a sequence reruns all of them in one ordered
 pass. `"app"` and `"fragment"` remain reserved level names — any other value is read as a fragment
 key. Every key must match a fragment that has rendered at least once — an unknown key (a single
 `scope` or anywhere in a list) raises a `StreamlitAPIException`, so a typo or stale key fails loudly
@@ -192,13 +195,14 @@ instead needs two independently-targetable regions, they define two fragment fun
 shared logic into a plain helper:
 
 ```python
-@st.fragment(key="charts")       # names the fragment function
+@st.fragment(key="charts")  # names the fragment function
 def charts():
-    df = load(st.session_state.region)   # shared logic lives in a cached helper
+    df = load(st.session_state.region)  # shared logic lives in a cached helper
     st.line_chart(df)
     st.dataframe(df)
 
-charts()                          # any number of call sites; all rerun together on target
+
+charts()  # any number of call sites; all rerun together on target
 st.button("Refresh", on_click=lambda: st.rerun("charts"))  # reruns every call site
 ```
 
@@ -241,11 +245,16 @@ the same function can back many independently-addressable fragments. Two variant
 # A1: opt in via a decorator flag, then pass key at the call site
 @st.fragment(addressable=True)
 def charts(): ...
+
+
 charts(key="charts")
+
 
 # A2: always reserve `key` at call time, no flag
 @st.fragment
 def charts(): ...
+
+
 charts(key="charts")
 ```
 
@@ -273,7 +282,7 @@ precedence") to refresh several dependents in one ordered pass:
 
 ```python
 def on_filter_change():
-    st.rerun(["charts", "table"])   # both rerun in a single ordered pass
+    st.rerun(["charts", "table"])  # both rerun in a single ordered pass
 ```
 
 Dependencies can also be *conditional*, because they're just code:
@@ -323,9 +332,13 @@ reasons:
 
 **A targeted rerun replaces the interaction's default rerun.** A widget interaction normally schedules
 a full-app rerun once its callbacks have run (or a fragment-scoped rerun, if the triggering widget
-already lives inside a fragment). When a callback issues a targeted rerun, that default full-app rerun
-is **skipped** — Streamlit runs only the targeted fragment(s), not the whole app; running the full app
-in addition would just redo those fragments and erase the partial-update benefit.
+already lives inside a fragment). When a callback issues a targeted rerun, that default rerun is
+**skipped** — Streamlit runs only the targeted fragment(s), not the whole app or enclosing fragment;
+running the default in addition would just redo those fragments and erase the partial-update benefit.
+Callback-less widget changes (e.g. form fields) do not override this — their values are already in
+session state and will render on the next full rerun. Escalation to a full-app rerun happens only when
+another callback explicitly expects the default (returns normally or calls plain `st.rerun()`); the
+escalated run replays widget values with callbacks suppressed to avoid re-firing.
 
 Beyond replacing that default rerun, targeted reruns make it normal for a **single interaction to
 produce several rerun requests at once** — a list of keys, multiple `st.rerun` calls, or reruns from

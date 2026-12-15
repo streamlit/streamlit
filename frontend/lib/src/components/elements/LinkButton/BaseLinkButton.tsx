@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { forwardRef, memo, ReactElement } from "react"
+import { forwardRef, memo, type ReactElement } from "react"
 
 import {
   BaseButtonKind,
   BaseButtonSize,
-  BaseLinkButtonProps as BaseLinkButtonPropsT,
+  type BaseLinkButtonProps as BaseLinkButtonPropsT,
   StyledPrimaryLinkButton,
   StyledSecondaryLinkButton,
   StyledTertiaryLinkButton,
@@ -31,7 +31,18 @@ const BaseLinkButton = forwardRef<
   HTMLAnchorElement,
   Readonly<BaseLinkButtonPropsT>
 >(function BaseLinkButtonWithRef(
-  { kind, size, disabled, children, autoFocus, href, rel, target, onClick },
+  {
+    kind,
+    size,
+    controlSize,
+    disabled,
+    children,
+    autoFocus,
+    href,
+    rel,
+    target,
+    onClick,
+  },
   ref
 ): ReactElement {
   let ComponentType = StyledPrimaryLinkButton
@@ -46,15 +57,16 @@ const BaseLinkButton = forwardRef<
     <ComponentType
       ref={ref}
       kind={kind}
-      size={size || BaseButtonSize.MEDIUM}
+      size={size ?? BaseButtonSize.MEDIUM}
+      controlSize={controlSize ?? "large"}
       containerWidth={true}
-      disabled={disabled || false}
-      autoFocus={autoFocus || false}
+      disabled={disabled ?? false}
+      autoFocus={autoFocus ?? false}
       href={href}
       target={target}
       rel={rel}
       onClick={onClick}
-      tabIndex={disabled ? -1 : 0}
+      tabIndex={disabled === true ? -1 : 0}
       data-testid={`stBaseLinkButton-${kind}`}
     >
       {children}

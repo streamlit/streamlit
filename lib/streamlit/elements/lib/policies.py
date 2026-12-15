@@ -28,6 +28,7 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
 )
 from streamlit.runtime.state import WidgetCallback, get_session_state
 from streamlit.runtime.state.common import require_valid_user_key
+from streamlit.string_util import to_str
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -62,7 +63,8 @@ def check_session_state_rules(
     is not allowed.
 
     Additionally, if `global.disableWidgetStateDuplicationWarning` is False, logs a
-    warning when a widget has a default value but its value is also set via session state.
+    warning when a widget has a default value but the script body also set its value
+    via session state.
 
     Raises
     ------
@@ -81,16 +83,18 @@ def check_session_state_rules(
     if not writes_allowed:
         raise StreamlitValueAssignmentNotAllowedError(key=key)
 
+    # Setting a widget's key from a callback is the supported way to reset or
+    # change the widget, so only warn for values set in the script body.
     if (
         default_value is not None
         and not _shown_default_value_warning
+        and not session_state.was_set_by_callback(key)
         and not config.get_option("global.disableWidgetStateDuplicationWarning")
     ):
         _LOGGER.warning(
             'The widget with key "%s" was created with a default value but also had '
             "its value set via the Session State API.",
             key,
-            stack_info=True,
         )
         _shown_default_value_warning = True
 
@@ -120,9 +124,11 @@ def check_cache_replay_rules() -> None:
     if in_cached_function.get():
         from streamlit import exception
 
-        # We use an exception here to show a proper stack trace
-        # that indicates to the user where the issue is.
-        exception(CachedWidgetWarning())
+        # st.exception renders the warning at the widget call site; the log
+        # makes it visible to CLI users and agents.
+        warning = CachedWidgetWarning()
+        _LOGGER.warning("%s", warning, stack_info=True)
+        exception(warning)
 
 
 def check_widget_policies(
@@ -145,8 +151,24 @@ def check_widget_policies(
     )
 
 
-def maybe_raise_label_warnings(label: str | None, label_visibility: str | None) -> None:
-    if not label:
+def validate_label_visibility(label_visibility: str | None) -> None:
+    """Raise if ``label_visibility`` is not a supported value."""
+    if label_visibility not in {"visible", "hidden", "collapsed"}:
+        raise errors.StreamlitValueError(
+            "label_visibility", ["'visible'", "'hidden'", "'collapsed'"]
+        )
+
+
+def maybe_raise_label_warnings(
+    label: object | None, label_visibility: str | None
+) -> str:
+    """Coerce ``label`` to ``str``, warn if empty, and validate ``label_visibility``.
+
+    Returns the coerced label so callers can assign it to protobuf string
+    fields without raising a protobuf ``TypeError``.
+    """
+    coerced = "" if label is None else to_str(label)
+    if not coerced:
         _LOGGER.warning(
             "`label` got an empty value. This is discouraged for accessibility "
             "reasons and may be disallowed in the future by raising an exception. "
@@ -154,8 +176,5 @@ def maybe_raise_label_warnings(label: str | None, label_visibility: str | None) 
             "if needed.",
             stack_info=True,
         )
-    if label_visibility not in {"visible", "hidden", "collapsed"}:
-        raise errors.StreamlitAPIException(
-            f"Unsupported label_visibility option '{label_visibility}'. "
-            f"Valid values are 'visible', 'hidden' or 'collapsed'."
-        )
+    validate_label_visibility(label_visibility)
+    return coerced

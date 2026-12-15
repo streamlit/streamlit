@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Literal
+
 import streamlit as st
 
 st.link_button("Default Link", url="https://streamlit.io")
@@ -130,3 +132,27 @@ st.link_button(
     "javascript:alert('xss')",
     key="dangerous_link_button",
 )
+
+# wrap=False keeps the button on one row and ellipsizes an overflowing label,
+# exposing the full label via a native title. A fixed width narrower than the
+# label forces the truncation.
+st.link_button(
+    "Regenerate the complete quarterly report now",
+    "https://streamlit.io",
+    width=200,
+    wrap=False,
+    key="wrap_false_link_button",
+)
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="link_button_sizes"):
+    for size in SIZES:
+        st.link_button(
+            size, "https://streamlit.io", size=size, key=f"link_button_size_{size}"
+        )

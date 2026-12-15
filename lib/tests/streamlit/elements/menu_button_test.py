@@ -24,8 +24,16 @@ from parameterized import parameterized
 import streamlit as st
 from streamlit.elements.lib.options_selector_utils import create_mappings
 from streamlit.elements.widgets.menu_button import MenuButtonSerde
-from streamlit.errors import StreamlitAPIException, StreamlitInvalidWidthError
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitDuplicateElementId,
+    StreamlitInvalidWidthError,
+    StreamlitMissingRequiredParameterError,
+    StreamlitValueError,
+)
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.Common_pb2 import StringTriggerValue
+from streamlit.testing.v1 import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -45,12 +53,112 @@ class MenuButtonTest(DeltaGeneratorTestCase):
         assert c.help == ""
         assert c.icon == ""
 
+    def test_non_string_label_is_coerced(self) -> None:
+        """Non-string labels are coerced to strings for protobuf assignment."""
+        st.menu_button(123, ["Option A"])  # type: ignore[arg-type]
+        c = self.get_delta_from_queue().new_element.menu_button
+        assert c.label == "123"
+
+    def test_none_label_is_coerced_to_empty(self) -> None:
+        """None labels become an empty string instead of raising TypeError."""
+        st.menu_button(None, ["Option A"])  # type: ignore[arg-type]
+        c = self.get_delta_from_queue().new_element.menu_button
+        assert c.label == ""
+
     def test_disabled(self):
         """Test that disabled param is set correctly."""
         st.menu_button("the label", ["Option A", "Option B"], disabled=True)
 
         c = self.get_delta_from_queue().new_element.menu_button
         assert c.disabled
+
+    def test_wrap_default(self):
+        """By default wrap is left unset (auto) so the frontend resolves it."""
+        st.menu_button("the label", ["Option A"])
+
+        c = self.get_delta_from_queue().new_element.menu_button
+        assert not c.HasField("wrap")
+
+    @parameterized.expand([(True,), (False,)])
+    def test_wrap(self, wrap_value: bool):
+        """The wrap parameter is forwarded to the menu button proto."""
+        st.menu_button("the label", ["Option A"], wrap=wrap_value)
+
+        c = self.get_delta_from_queue().new_element.menu_button
+        assert c.wrap is wrap_value
+
+    def test_wrap_excluded_from_id(self):
+        """wrap is layout-only and must not change the menu button element id.
+
+        Two otherwise-identical menu buttons that differ only in wrap collide on
+        the same auto-generated id, proving wrap is excluded from id computation
+        and so preserves widget state when toggled.
+        """
+        st.menu_button("same label", ["Option A"])
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.menu_button("same label", ["Option A"], wrap=False)
+
+    def test_default_size_is_unspecified_in_proto(self):
+        """Omitting size sends UNSPECIFIED, which the frontend renders as large."""
+        st.menu_button("the label", ["Option A"])
+
+        element_proto = self.get_delta_from_queue().new_element.menu_button
+        assert element_proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
+
+    @parameterized.expand(
+        [
+            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
+            ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
+            ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
+            ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
+        ]
+    )
+    def test_size_is_forwarded_to_proto(self, size: str, proto_value: int):
+        """Each public size maps to its own proto value, including "large"."""
+        st.menu_button("the label", ["Option A"], size=size)  # type: ignore[arg-type]
+
+        element_proto = self.get_delta_from_queue().new_element.menu_button
+        assert element_proto.size == proto_value
+
+    def test_invalid_size_error_lists_all_options(self):
+        """An unknown size raises a StreamlitValueError that lists every option."""
+        with pytest.raises(StreamlitValueError) as exc_info:
+            st.menu_button("the label", ["Option A"], size="huge")  # type: ignore[arg-type]
+
+        message = str(exc_info.value)
+        assert "size" in message
+        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+            assert option in message
+
+    def test_invalid_size_does_not_register_element_id(self):
+        """A rejected size, even an unhashable one, doesn't reserve the element ID.
+
+        Retrying the same unkeyed menu button after the failure would raise a
+        duplicate-ID error if validation ran after the ID was registered.
+        """
+        with pytest.raises(StreamlitValueError):
+            st.menu_button("retry label", ["Option A"], size=[])  # type: ignore[arg-type]
+        st.menu_button("retry label", ["Option A"])
+
+    def test_size_changes_element_id(self):
+        """`size` is part of the element ID, like `width`.
+
+        Otherwise identical unkeyed menu buttons that differ only in size don't
+        collide.
+        """
+        st.menu_button("same label", ["Option A"])
+        unset_id = self.get_delta_from_queue().new_element.menu_button.id
+        st.menu_button("same label", ["Option A"], size="small")
+        small_id = self.get_delta_from_queue().new_element.menu_button.id
+        st.menu_button("same label", ["Option A"], size="large")
+        large_id = self.get_delta_from_queue().new_element.menu_button.id
+        assert len({unset_id, small_id, large_id}) == 3
+
+    def test_unkeyed_menu_buttons_with_same_label_and_size_raise_duplicate_id(self):
+        """Unkeyed menu buttons with the same label and size still collide."""
+        st.menu_button("same label", ["Option A"], size="small")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.menu_button("same label", ["Option A"], size="small")
 
     @parameterized.expand(["primary", "secondary", "tertiary"])
     def test_button_types(self, button_type: str):
@@ -118,9 +226,10 @@ class MenuButtonTest(DeltaGeneratorTestCase):
 
     def test_empty_options_raises(self):
         """Test that empty options raises an exception."""
-        with pytest.raises(StreamlitAPIException) as exc:
+        with pytest.raises(StreamlitMissingRequiredParameterError) as exc:
             st.menu_button("the label", [])
-        assert "must contain at least one option" in str(exc.value)
+        assert "The `options` parameter is required" in str(exc.value)
+        assert "Provide at least one option" in str(exc.value)
 
     def test_duplicate_formatted_labels_raises(self):
         """Test that duplicate formatted labels raise an exception."""
@@ -326,3 +435,17 @@ class TestMenuButtonSerde:
         result = serde.deserialize("2")
         assert result == 2
         assert isinstance(result, int)
+
+
+def test_size_is_available_on_apptest_element() -> None:
+    """AppTest exposes the size of a menu button on the element proto."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.menu_button("Actions", ["Option A"], size="xsmall")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    assert at.menu_button[0].proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import time
+from typing import Literal
 
 import streamlit as st
 
@@ -126,8 +127,8 @@ test_fragment()
 st.header("Pills - unmount")
 if st.button("Create some elements to unmount component"):
     for _ in range(3):
-        # The sleep here is needed, because it won't unmount the
-        # component if this is too fast.
+        # The sleep lets the browser render each element on its own, so the
+        # component below is displaced (and kept mounted) before it is re-emitted.
         time.sleep(1)
         st.write("Another element")
 
@@ -361,3 +362,190 @@ st.text(
 if st.button("Switch to ES", key="switch_to_es_btn"):
     st.session_state["dynamic_fmt_lang"] = "es"
     st.rerun()
+
+# --- Interdependent pills with dynamic format_func (gh-16269) ---
+# Regression test: when a parent pill's selection is cleared, the child pill's
+# format_func output (a record count embedded in the label) changes for the
+# still-selected option. The child must stay visually selected at its new label
+# instead of silently deselecting, and its return value must be preserved.
+
+st.header("Pills - interdependent format_func")
+
+# Both the child option set and the per-option counts depend on whether the
+# parent filter is active, mirroring the original repro where a dataframe is
+# filtered by the parent selection: with the parent active fewer rows remain,
+# so the option list shrinks and the counts drop. This exercises the case where
+# a still-selected option ("D") keeps its value across both a label change and a
+# change to the surrounding options list.
+if st.session_state.get("idf_parent"):
+    _idf_counts = {"D": 1, "E": 1}
+else:
+    _idf_counts = {"D": 3, "E": 2, "F": 4}
+
+st.pills("idf parent", options=["A", "B"], key="idf_parent")
+idf_child_val = st.pills(
+    "idf child",
+    options=list(_idf_counts),
+    format_func=lambda x: f"{x} ({_idf_counts[x]})",
+    key="idf_child",
+)
+st.text(f"idf_child value: {idf_child_val}")
+
+# --- Wrap parameter ---
+
+st.header("Pills - wrap")
+
+_WRAP_OPTIONS = [
+    "Today",
+    "7 days",
+    "30 days",
+    "Quarter",
+    "Year",
+    "All time",
+    "Custom range",
+    "Last 90 days",
+    "Last 180 days",
+    "Year to date",
+    "Previous year",
+    "Lifetime",
+]
+
+st.pills(
+    "Wrap false scroll",
+    _WRAP_OPTIONS,
+    wrap=False,
+    width=280,
+    key="pills_wrap_false",
+)
+
+st.pills(
+    "Wrap true multi-row",
+    _WRAP_OPTIONS,
+    wrap=True,
+    width=280,
+    key="pills_wrap_true",
+)
+
+st.pills(
+    "Wrap auto vertical",
+    _WRAP_OPTIONS,
+    width=280,
+    key="pills_wrap_auto_vertical",
+)
+
+with st.container(horizontal=True, width=320, key="pills_wrap_auto_horizontal"):
+    st.pills(
+        "Wrap auto horizontal",
+        _WRAP_OPTIONS,
+        key="pills_wrap_auto_h",
+    )
+
+st.pills(
+    "Wrap false selected into view",
+    _WRAP_OPTIONS,
+    default="Lifetime",
+    wrap=False,
+    width=280,
+    key="pills_wrap_selected_into_view",
+)
+
+with st.container(width=280, key="pills_wrap_stretch_container"):
+    st.pills(
+        "Wrap false stretch",
+        _WRAP_OPTIONS,
+        wrap=False,
+        width="stretch",
+        key="pills_wrap_false_stretch",
+    )
+
+_wrap_toggle = st.toggle("Enable wrap", value=False, key="pills_wrap_toggle")
+_wrap_val = st.pills(
+    "Wrap toggle preserves selection",
+    ["Alpha", "Beta", "Gamma"],
+    default="Beta",
+    wrap=_wrap_toggle,
+    key="pills_wrap_preserve",
+)
+st.text(f"pills_wrap_preserve: {_wrap_val}")
+
+# --- on_change="ignore" pills ---
+# Reuses the script-run counter above ("Runs:").
+
+ignore_single = st.pills(
+    "Ignore change pills",
+    ["alpha", "beta", "gamma"],
+    key="ignore_pills",
+    on_change="ignore",
+    bind="query-params",
+)
+st.text(f"ignore_pills: {ignore_single}")
+
+ignore_multi = st.pills(
+    "Ignore change multi pills",
+    ["Red", "Green", "Blue"],
+    selection_mode="multi",
+    key="ignore_pills_multi",
+    on_change="ignore",
+    bind="query-params",
+)
+st.text(f"ignore_pills_multi: {ignore_multi}")
+
+if st.button("Apply ignore pills", key="apply_ignore_pills"):
+    st.text(f"Applied ignore pills: {ignore_single}")
+    st.text(f"Applied ignore multi pills: {ignore_multi}")
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="pills_sizes"):
+    for size in SIZES:
+        st.pills(
+            f"{size} pills",
+            [size, "Other"],
+            default=size,
+            size=size,
+            label_visibility="collapsed",
+            key=f"pills_size_{size}",
+        )
+
+# Compact groups with text, an icon only, and a multi selection share one
+# centered row, so any difference in their wrapper heights shows up as
+# misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.pills(
+        "Compact text",
+        ["Alpha", "Beta"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_text",
+    )
+    st.pills(
+        "Compact icon",
+        [":material/star:", ":material/home:"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_icon",
+    )
+    st.pills(
+        "Compact multi",
+        ["Alpha", "Beta"],
+        selection_mode="multi",
+        default=["Alpha"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_multi",
+    )
+
+# A fixed-width compact group whose option label is too long to fit.
+st.pills(
+    "Compact long label",
+    ["A long option label that is too wide for the available space"],
+    size="xsmall",
+    width=150,
+    label_visibility="collapsed",
+    key="compact_long_label",
+)

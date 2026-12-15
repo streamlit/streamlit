@@ -18,9 +18,10 @@ import { act, screen, waitFor } from "@testing-library/react"
 
 import { Spinner as SpinnerProto } from "@streamlit/protobuf"
 
+import { PendingSkeletonContext } from "~lib/components/core/Block/PendingSkeletonContext"
 import { render } from "~lib/test_util"
 
-import Spinner, { SpinnerProps } from "./Spinner"
+import Spinner, { type SpinnerProps } from "./Spinner"
 
 const getProps = (
   propOverrides: Partial<SpinnerProps> = {},
@@ -48,6 +49,20 @@ describe("Spinner component", () => {
     const spinnerContainer = screen.getByTestId("stSpinner")
     expect(spinnerContainer).toBeInTheDocument()
     expect(spinnerContainer).toHaveClass("stSpinner")
+  })
+
+  it.each([
+    ["renders nothing while its skeleton shows it as a label", true, true, 0],
+    ["renders when it wasn't created in a skeleton slot", false, true, 1],
+    ["renders once its skeleton no longer shows", true, false, 1],
+  ])("%s", (_, inSkeletonSlot, isInPendingSkeleton, spinnerCount) => {
+    render(
+      <PendingSkeletonContext.Provider value={isInPendingSkeleton}>
+        <Spinner {...getProps({}, { inSkeletonSlot })} />
+      </PendingSkeletonContext.Provider>
+    )
+
+    expect(screen.queryAllByTestId("stSpinner")).toHaveLength(spinnerCount)
   })
 
   it("sets the text and width correctly", () => {
@@ -127,6 +142,40 @@ describe("Spinner component", () => {
         screen.getByText(/\(1 minute, [5-7]\.[0-9] seconds\)/)
       ).toBeInTheDocument()
     })
+  })
+
+  it("puts the label in a live region", () => {
+    render(<Spinner {...getProps()} />)
+
+    const status = screen.getByRole("status")
+    expect(status).toHaveTextContent("Loading...")
+  })
+
+  it("keeps the elapsed time out of the live region", () => {
+    render(<Spinner {...getProps({}, { showTime: true })} />)
+
+    // The timer is rewritten every 100ms, so it must sit outside the live
+    // region to avoid queueing an announcement on every tick.
+    const status = screen.getByRole("status")
+    expect(status).not.toHaveTextContent("seconds")
+    expect(screen.getByText("(0.0 seconds)")).toBeInTheDocument()
+  })
+
+  it("does not rewrite the live region as the timer ticks", async () => {
+    render(<Spinner {...getProps({}, { showTime: true })} />)
+
+    const status = screen.getByRole("status")
+
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText(/\([1-3]\.[0-9] seconds\)/)).toBeInTheDocument()
+    })
+
+    expect(screen.getByRole("status")).toBe(status)
+    expect(status).toHaveTextContent("Loading...")
   })
 
   it("does not show timer when showTime is false", () => {

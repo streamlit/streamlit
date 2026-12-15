@@ -37,7 +37,7 @@ export const StyledDeployCard = styled.div(({ theme }) => ({
     borderRightStyle: "none",
     borderBottomRightRadius: theme.radii.xl,
   },
-  "&:first-child": { borderBottomLeftRadius: theme.radii.xl },
+  "&:first-of-type": { borderBottomLeftRadius: theme.radii.xl },
   [`@media (max-width: ${theme.breakpoints.md})`]: {
     padding: theme.spacing.xl,
     "&:last-child": { borderBottomLeftRadius: theme.radii.xl },
@@ -80,7 +80,7 @@ export const StyledCardContainer = styled.div(({ theme }) => ({
   display: "grid",
   maxWidth: `calc(1.25 * ${theme.sizes.contentMaxWidth})`,
   gridTemplateColumns: "1fr 1fr 1fr",
-  gridGap: theme.spacing.none,
+  gap: theme.spacing.none,
 
   [`@media (max-width: ${theme.breakpoints.md})`]: {
     gridTemplateColumns: "1fr",

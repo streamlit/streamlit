@@ -14,9 +14,16 @@
  * limitations under the License.
  */
 
-import { ReactElement } from "react"
+import {
+  createContext,
+  type FC,
+  type PropsWithChildren,
+  type ReactElement,
+  useContext,
+  useId,
+} from "react"
 
-import { EmotionIcon } from "@emotion-icons/emotion-icon"
+import type { EmotionIcon } from "@emotion-icons/emotion-icon"
 import { Fullscreen, FullscreenExit } from "@emotion-icons/material-outlined"
 
 import Button, {
@@ -28,25 +35,56 @@ import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 
 import {
+  BesideToolbar,
+  BesideToolbarTooltipContext,
+  type BesideToolbarTooltipSide,
+} from "./BesideToolbar"
+import { reactNodeHasElement } from "./reactNodeHasElement"
+import {
   StyledToolbar,
   StyledToolbarWrapper,
   type StyledToolbarWrapperProps,
 } from "./styled-components"
+import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
+
+/**
+ * Whether element toolbars sit beside their element instead of floating above
+ * it. `Card` sets this for bodies that do not have a fixed height, so the bar
+ * cannot cover the card header.
+ */
+export const ToolbarBesideContext = createContext(false)
+ToolbarBesideContext.displayName = "ToolbarBesideContext"
+
+function toolbarActionTooltipPlacement(
+  side: BesideToolbarTooltipSide
+): Placement {
+  if (side === "left") {
+    return Placement.LEFT
+  }
+  if (side === "right") {
+    return Placement.RIGHT
+  }
+  return Placement.TOP
+}
 
 export interface ToolbarActionProps {
   label: string
   icon?: EmotionIcon
   show_label?: boolean
   onClick: () => void
+  /** Element name composed into aria-label only (not the tooltip). */
+  labelContext?: string
 }
 
 export function ToolbarAction({
   label,
-  show_label,
+  show_label = false,
   icon,
   onClick,
+  labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
+  const tooltipSide = useContext(BesideToolbarTooltipContext)
 
   const displayLabel = show_label ? label : ""
   return (
@@ -59,7 +97,7 @@ export function ToolbarAction({
             style={{ fontSize: theme.fontSizes.sm }}
           />
         }
-        placement={Placement.TOP}
+        placement={toolbarActionTooltipPlacement(tooltipSide)}
         // The default tooltip delay (== how fast the tooltip is triggered) of 200ms
         // is a bit too fast for the toolbar use case. Therefore, we are setting it to 1000ms.
         onMouseEnterDelay={1000}
@@ -70,13 +108,11 @@ export function ToolbarAction({
       >
         <Button
           onClick={event => {
-            if (onClick) {
-              onClick()
-            }
+            onClick()
             event.stopPropagation()
           }}
           kind={BaseButtonKind.ELEMENT_TOOLBAR}
-          aria-label={label}
+          aria-label={toolbarActionAriaLabel(label, labelContext)}
         >
           {icon && (
             <Icon
@@ -99,45 +135,79 @@ export interface ToolbarProps {
   locked?: boolean
   target?: StyledToolbarWrapperProps["target"]
   disableFullscreenMode?: boolean
+  /**
+   * Element name composed into Fullscreen / Close fullscreen aria-labels.
+   * Child ToolbarActions must pass the same prop.
+   */
+  labelContext?: string
 }
 
-const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
+const Toolbar: FC<PropsWithChildren<ToolbarProps>> = ({
   onExpand,
   onCollapse,
-  isFullScreen,
-  locked,
+  isFullScreen = false,
+  locked = false,
   children,
   target,
-  disableFullscreenMode,
+  disableFullscreenMode = false,
+  labelContext,
 }): ReactElement => {
+  const toolbarId = useId()
   const showFullscreenButton =
-    onExpand && !disableFullscreenMode && !isFullScreen
+    onExpand !== undefined && !disableFullscreenMode && !isFullScreen
   const showCloseFullscreenButton =
-    onCollapse && !disableFullscreenMode && isFullScreen
+    onCollapse !== undefined && !disableFullscreenMode && isFullScreen
+  const isBeside = useContext(ToolbarBesideContext)
+
+  const actions = (
+    <>
+      {children}
+      {showFullscreenButton && (
+        <ToolbarAction
+          label="Fullscreen"
+          icon={Fullscreen}
+          onClick={() => onExpand()}
+          labelContext={labelContext}
+        />
+      )}
+      {showCloseFullscreenButton && (
+        <ToolbarAction
+          label="Close fullscreen"
+          icon={FullscreenExit}
+          onClick={() => onCollapse()}
+          labelContext={labelContext}
+        />
+      )}
+    </>
+  )
+
+  if (isBeside) {
+    return (
+      <BesideToolbar
+        locked={locked || isFullScreen}
+        hasActions={
+          showFullscreenButton ||
+          showCloseFullscreenButton ||
+          reactNodeHasElement(children)
+        }
+        toolbarId={toolbarId}
+        labelContext={labelContext}
+      >
+        {actions}
+      </BesideToolbar>
+    )
+  }
 
   return (
     <StyledToolbarWrapper
       className="stElementToolbar"
       data-testid="stElementToolbar"
+      data-st-toolbar-id={toolbarId}
       locked={locked || isFullScreen}
       target={target}
     >
       <StyledToolbar data-testid="stElementToolbarButtonContainer">
-        {children}
-        {showFullscreenButton && (
-          <ToolbarAction
-            label="Fullscreen"
-            icon={Fullscreen}
-            onClick={() => onExpand()}
-          />
-        )}
-        {showCloseFullscreenButton && (
-          <ToolbarAction
-            label="Close fullscreen"
-            icon={FullscreenExit}
-            onClick={() => onCollapse()}
-          />
-        )}
+        {actions}
       </StyledToolbar>
     </StyledToolbarWrapper>
   )

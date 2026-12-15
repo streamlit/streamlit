@@ -14,6 +14,7 @@
 
 from pathlib import Path
 from random import random
+from typing import Literal
 
 import streamlit as st
 from streamlit import runtime
@@ -194,3 +195,25 @@ st.download_button(
     icon_position="right",
     key="download_emoji_right",
 )
+
+# wrap=False keeps the button on one row and ellipsizes an overflowing label,
+# exposing the full label via a native title. A fixed width narrower than the
+# label forces the truncation.
+st.download_button(
+    "Regenerate the complete quarterly report now",
+    data="data",
+    width=200,
+    wrap=False,
+    key="wrap_false_download_button",
+)
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="download_button_sizes"):
+    for size in SIZES:
+        st.download_button(size, "data", size=size, key=f"download_button_size_{size}")

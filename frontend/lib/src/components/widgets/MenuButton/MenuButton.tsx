@@ -16,7 +16,7 @@
 
 import {
   memo,
-  ReactElement,
+  type ReactElement,
   useCallback,
   useId,
   useMemo,
@@ -25,10 +25,11 @@ import {
 } from "react"
 
 import { FloatingPortal } from "@floating-ui/react"
-import { type Key } from "react-aria-components"
+import type { Key } from "react-aria-components"
 
-import { MenuButton as MenuButtonProto } from "@streamlit/protobuf"
+import type { MenuButton as MenuButtonProto } from "@streamlit/protobuf"
 
+import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import { Box } from "~lib/components/shared/Base/styled-components"
 import BaseButton, {
   BaseButtonKind,
@@ -36,17 +37,19 @@ import BaseButton, {
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
+import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import {
   DynamicIcon,
   extractLeadingMaterialIcon,
-  isMenuStyleIconLabel,
+  getMenuTriggerAccessibleName,
 } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useFloatingOverlay } from "~lib/hooks/useFloatingOverlay"
 import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
 import { convertRemToPx } from "~lib/theme/utils"
-import { WidgetStateManager } from "~lib/WidgetStateManager"
+import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
   StyledMenuButtonExpansionIcon,
@@ -87,7 +90,7 @@ function MenuButton(props: Props): ReactElement {
   // Floating UI provides scroll-tracking via autoUpdate. RAC's Popover is
   // fully replaced with FloatingPortal here because Menu is a self-contained
   // collection root — it doesn't need to be a child of any other RAC component.
-  const { refs, floatingStyles } = useFloatingOverlay({
+  const { floatingStyles, setFloating, setReference } = useFloatingOverlay({
     open: isOpen,
     placement: "bottom-start",
     offsetPx: convertRemToPx(theme.spacing.twoXS),
@@ -99,8 +102,8 @@ function MenuButton(props: Props): ReactElement {
   const { setFloatingRef, setReferenceRef } = useOverlayDismissal({
     isOpen,
     onClose: () => setIsOpen(false),
-    floatingSetFn: refs.setFloating,
-    referenceSetFn: refs.setReference,
+    floatingSetFn: setFloating,
+    referenceSetFn: setReference,
     restoreFocusFn: () =>
       containerRef.current
         ?.querySelector<HTMLButtonElement>("button")
@@ -128,7 +131,20 @@ function MenuButton(props: Props): ReactElement {
   const buttonDisabled =
     disabled || element.disabled || element.options.length === 0
 
-  const hideChevron = isMenuStyleIconLabel(element.icon, element.label)
+  // An icon-only menu-style trigger (e.g. :material/more_vert:) hides the chevron,
+  // and both it and the menu it opens are named by purpose ("More options"),
+  // not by glyph.
+  const menuTriggerName = getMenuTriggerAccessibleName(
+    element.icon,
+    element.label
+  )
+  const hideChevron = menuTriggerName !== undefined
+
+  // When wrap resolves to no-wrap, reveal the full label on hover via a native
+  // title, skipped when help is set since help provides the tooltip.
+  const wrap = useResolvedWrap(element.wrap)
+  const controlSize = useButtonControlSize(element.size)
+  const addTitleTooltip = !wrap && !element.help
 
   const handleItemSelect = useCallback(
     (key: Key) => {
@@ -137,12 +153,12 @@ function MenuButton(props: Props): ReactElement {
       }
       // Strip the instance prefix added for DOM id uniqueness
       const value = String(key).slice(instanceId.length)
-      widgetMgr.setStringTriggerValue(
-        element,
-        value,
-        { fromUi: true },
-        fragmentId
-      )
+      widgetMgr.setStringTriggerValue(element.id, value, {
+        // Menu buttons cannot be placed inside a form.
+        formId: undefined,
+        fragmentId,
+        fromUser: true,
+      })
       setIsOpen(false)
     },
     [buttonDisabled, element, widgetMgr, fragmentId, instanceId]
@@ -159,14 +175,24 @@ function MenuButton(props: Props): ReactElement {
           data-testid="stMenuButtonButton"
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           disabled={buttonDisabled}
           containerWidth={true}
           onClick={() => setIsOpen(o => !o)}
+          aria-label={menuTriggerName}
           aria-haspopup="menu"
           aria-expanded={isOpen}
         >
-          <StyledMenuButtonLabelContainer $hideChevron={hideChevron}>
-            <DynamicButtonLabel icon={element.icon} label={element.label} />
+          <StyledMenuButtonLabelContainer
+            $hideChevron={hideChevron}
+            $truncate={!wrap}
+          >
+            <DynamicButtonLabel
+              icon={element.icon}
+              label={element.label}
+              wrap={wrap}
+              addTitleTooltip={addTitleTooltip}
+            />
             {!hideChevron && (
               <StyledMenuButtonExpansionIcon aria-hidden="true">
                 <DynamicIcon
@@ -183,7 +209,7 @@ function MenuButton(props: Props): ReactElement {
         </BaseButton>
       </BaseButtonTooltip>
       {isOpen && (
-        <FloatingPortal>
+        <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
           <StyledMenuPopover
             ref={setFloatingRef}
             data-testid="stMenuButtonBody"
@@ -192,7 +218,8 @@ function MenuButton(props: Props): ReactElement {
             <StyledMenuList
               onAction={handleItemSelect}
               aria-label={
-                extractLeadingMaterialIcon(element.label).text || "Menu"
+                menuTriggerName ??
+                (extractLeadingMaterialIcon(element.label).text || "Menu")
               }
               autoFocus="first"
             >
@@ -205,7 +232,7 @@ function MenuButton(props: Props): ReactElement {
                     textValue={text}
                   >
                     <StyledMenuOptionLabel>
-                      {icon && (
+                      {icon !== null && (
                         <StyledMenuOptionIcon aria-hidden="true">
                           <DynamicIcon iconValue={icon} size="md" />
                         </StyledMenuOptionIcon>

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from datetime import date, time
+from typing import Literal
 
 import streamlit as st
 
@@ -300,3 +301,29 @@ with st.form("form_with_dynamic_button"):
             key="dynamic_button_with_key",
         )
         st.write("Clicked initial button:", clicked)
+
+# wrap=False keeps the submit button on one row and ellipsizes an overflowing
+# label, exposing the full label via a native title. A fixed width narrower than
+# the label forces the truncation.
+with st.form("wrap_submit_form"):
+    st.write("Form with a no-wrap submit button")
+    st.form_submit_button(
+        "Regenerate the complete quarterly report now",
+        width=200,
+        wrap=False,
+        key="wrap_false_submit_button",
+    )
+
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with (
+    st.form("size_form"),
+    st.container(horizontal=True, key="form_submit_button_sizes"),
+):
+    for size in SIZES:
+        st.form_submit_button(size, size=size, key=f"form_submit_button_size_{size}")

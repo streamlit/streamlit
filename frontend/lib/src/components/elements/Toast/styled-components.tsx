@@ -110,7 +110,7 @@ export const StyledCloseButton = styled(Button)(({ theme }) => ({
 export const StyledViewButton = styled.button(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.base,
-  color: theme.colors.fadedText60,
+  color: theme.colors.fadedText70,
   backgroundColor: theme.colors.transparent,
   fontFamily: "inherit",
   margin: theme.spacing.none,
@@ -161,6 +161,7 @@ export const StyledClampedText = styled.div<StyledClampedTextProps>(
     ...(clamped && {
       display: "-webkit-box",
       WebkitLineClamp: 3,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
       WebkitBoxOrient: "vertical",
       overflow: "hidden",
     }),
