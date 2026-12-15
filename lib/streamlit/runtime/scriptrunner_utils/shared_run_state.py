@@ -51,7 +51,6 @@ class SharedRunState:
         self._telemetry_lock = threading.Lock()
         self._tracked_commands: list[Command] = []
         self._tracked_commands_counter: collections.Counter[str] = collections.Counter()
-        self._page_run_every_seconds: float | None = None
 
         # reset() replaces these rather than clearing them, so a cached call,
         # timed query or parallel fragment still running from the previous run
@@ -77,7 +76,6 @@ class SharedRunState:
         with self._telemetry_lock:
             self._tracked_commands = []
             self._tracked_commands_counter = collections.Counter()
-            self._page_run_every_seconds = None
 
         self.stats = RunStats()
         self.parallel_fragments = ParallelFragmentUsageStats(self.stats)
@@ -120,17 +118,6 @@ class SharedRunState:
         """Return how many times a command name has been tracked."""
         with self._telemetry_lock:
             return self._tracked_commands_counter[name]
-
-    @property
-    def page_run_every_seconds(self) -> float | None:
-        """Resolved ``st.set_page_config(run_every=...)`` interval in seconds for this run."""
-        with self._telemetry_lock:
-            return self._page_run_every_seconds
-
-    def set_page_run_every_seconds(self, seconds: float | None) -> None:
-        """Record the resolved page-level ``run_every`` interval for this run."""
-        with self._telemetry_lock:
-            self._page_run_every_seconds = seconds
 
     def register_fragment_user_key(self, user_key: str, definition_id: str) -> bool:
         """Atomically claim a fragment user key for the given definition this run.

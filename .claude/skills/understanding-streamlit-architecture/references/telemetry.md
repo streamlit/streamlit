@@ -32,7 +32,6 @@ The proto field comments are the source of truth for each field's meaning. The f
 | | `agent_api_usage` | Agent API counts since the process started. Unset while every count is zero. |
 | Errors | `uncaught_exception` | The exception type name, with a suffix only from fixed categories (see `format_uncaught_exception`). |
 | Configuration | `config` | Names of config options set explicitly, never their values. `<name>:default` when set to the default value. |
-| Page auto-rerun | `page_run_every_seconds` | Resolved `st.set_page_config(run_every=...)` interval in seconds for the run. Unset when page-level auto-rerun is not configured. |
 | Dependencies | `attributions` | Modules from `_ATTRIBUTIONS_TO_CHECK` that are imported in the process. |
 | Environment | `os`, `timezone`, `headless`, `server_mode`, `installed_skills`, `installed_agents` | Where and how the app runs, and which agent harnesses and Streamlit skills are installed. |
 

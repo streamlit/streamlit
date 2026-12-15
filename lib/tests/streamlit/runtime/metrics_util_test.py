@@ -1598,19 +1598,6 @@ def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
     assert not msg.page_profile.HasField("query_usage")
     assert not msg.page_profile.HasField("snowflake_queries")
     assert not msg.page_profile.HasField("server_uptime_seconds")
-    assert not msg.page_profile.HasField("page_run_every_seconds")
-
-
-def test_create_page_profile_message_reports_page_run_every_seconds() -> None:
-    """``page_run_every_seconds`` mirrors ``ctx.shared.page_run_every_seconds``."""
-    ctx = create_mock_script_run_ctx()
-    ctx.shared.set_page_run_every_seconds(12.5)
-
-    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
-        msg = metrics_util.create_page_profile_message([], 0, 0)
-
-    assert msg.page_profile.HasField("page_run_every_seconds")
-    assert msg.page_profile.page_run_every_seconds == 12.5
 
 
 def _record_parallel_fragment_run(

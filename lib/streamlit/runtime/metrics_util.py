@@ -1131,8 +1131,6 @@ def create_page_profile_message(
         page_profile.server_uptime_seconds = server_uptime_seconds
     if ctx is not None:
         now = time.perf_counter()
-        if (page_run_every := ctx.shared.page_run_every_seconds) is not None:
-            page_profile.page_run_every_seconds = page_run_every
         page_profile.arrow_bytes = sum(
             stats.arrow_bytes for stats in ctx.shared.stats.all_thread_stats()
         )

@@ -36,7 +36,6 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.PageConfig_pb2 import PageConfig as PageConfigProto
-from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.string_util import is_emoji
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -290,44 +289,6 @@ class PageConfigTest(DeltaGeneratorTestCase):
         """``run_every`` cannot be passed as a 6th positional argument."""
         with pytest.raises(TypeError):
             st.set_page_config(None, None, None, None, None, 5)  # type: ignore[call-arg]
-
-    def test_set_page_config_run_every_records_telemetry(self) -> None:
-        """``SharedRunState.page_run_every_seconds`` tracks resolved ``run_every``."""
-        ctx = get_script_run_ctx()
-        assert ctx is not None
-        ctx.gather_usage_stats = True
-
-        assert ctx.shared.page_run_every_seconds is None
-
-        st.set_page_config(run_every=5)
-        assert ctx.shared.page_run_every_seconds == 5.0
-
-        # Omitting run_every in a subsequent call preserves the recorded interval.
-        st.set_page_config(page_title="Updated")
-        assert ctx.shared.page_run_every_seconds == 5.0
-
-        # Passing a new interval updates it.
-        st.set_page_config(run_every="10s")
-        assert ctx.shared.page_run_every_seconds == 10.0
-
-        # Explicit None clears it.
-        st.set_page_config(run_every=None)
-        assert ctx.shared.page_run_every_seconds is None
-
-        # reset() clears any recorded interval between runs.
-        st.set_page_config(run_every=3)
-        assert ctx.shared.page_run_every_seconds == 3.0
-        ctx.shared.reset()
-        assert ctx.shared.page_run_every_seconds is None
-
-    def test_set_page_config_run_every_skips_telemetry_when_disabled(self) -> None:
-        """Skip recording ``page_run_every_seconds`` when ``gather_usage_stats`` is disabled."""
-        ctx = get_script_run_ctx()
-        assert ctx is not None
-        ctx.gather_usage_stats = False
-
-        st.set_page_config(run_every=5)
-        assert ctx.shared.page_run_every_seconds is None
 
     @parameterized.expand(
         [

@@ -445,21 +445,16 @@ def set_page_config(
         menu_items_proto = msg.page_config_changed.menu_items
         set_menu_items_proto(lowercase_menu_items, menu_items_proto)
 
-    resolved_run_every: float | None = None
-    has_run_every = run_every is not _RUN_EVERY_UNSET
-    if has_run_every:
+    if run_every is not _RUN_EVERY_UNSET:
         if run_every is None:
             # 0.0 signals an explicit disable (run_every=None) to the frontend.
             msg.page_config_changed.run_every = 0.0
         else:
-            resolved_run_every = _resolve_run_every(run_every)
-            msg.page_config_changed.run_every = resolved_run_every
+            msg.page_config_changed.run_every = _resolve_run_every(run_every)
 
     ctx = get_script_run_ctx()
     if ctx is None:
         return
-    if has_run_every and ctx.gather_usage_stats:
-        ctx.shared.set_page_run_every_seconds(resolved_run_every)
     ctx.enqueue(msg)
 
 
