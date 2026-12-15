@@ -85,7 +85,10 @@ if __name__ == "__main__":
 ```
 
 Use `app.run(config={...})` for programmatic config overrides that would otherwise be
-passed as `streamlit run` flags:
+passed as `streamlit run` flags. Config comes from `config.toml` and `STREAMLIT_*`
+environment variables (env vars override `config.toml`), and `app.run(config=...)`
+overrides both; unknown and sensitive options (such as `server.cookieSecret`) are
+rejected:
 
 ```python
 if __name__ == "__main__":

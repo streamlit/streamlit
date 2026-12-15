@@ -5,64 +5,38 @@ Compose metrics, charts, and data into clean dashboard layouts.
 
 The layout examples on this page use built-in charts for brevity. Draw a real dashboard's charts with `st.echarts_chart` (see [Choosing charts for a dashboard](#choosing-charts-for-a-dashboard)); the same layouts work unchanged.
 
-## Cards with borders
+## Cards
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`:
+Use `st.card` for titled dashboard panels. It provides a fixed header (`label`, optional `icon`, `caption`, and `help`), a right-aligned `header_extras` slot for controls, and `height="stretch"` by default so sibling cards in a row line up. Use `st.metric(..., border=True)` for single-KPI tiles, and `st.container(border=True)` for untitled bordered groups:
 
 ```python
-# Container card
-with st.container(border=True):
-    st.subheader("Sales Overview")
+# Titled dashboard card
+with st.card("Sales overview", caption="Last 30 days"):
     st.line_chart(sales_data, alt="Sales over time")
+
+# Filled card without an outline (e.g. inside an already-bordered container)
+with st.card("Top products", border=False, background=True):
+    st.dataframe(top_products, alt="Top products")
 
 # Metric card
 st.metric("Revenue", "$1.2M", "+12%", border=True)
-
-# Column cards
-for col in st.columns(3, border=True):
-    with col:
-        st.metric("Users", "1.2k")
 ```
 
-## Card labels
-
-Add context to cards with headers or bold text:
-
-```python
-# With subheader
-with st.container(border=True):
-    st.subheader("Monthly Trends")
-    st.line_chart(data, alt="Monthly trends over time")
-
-# With bold label
-with st.container(border=True):
-    st.markdown("**Top Products**")
-    st.dataframe(top_products, alt="Top products")
-```
+Pass `border=False` when nesting a card inside another bordered container or `st.grid(border=True)` so borders do not stack. `background=True` fills the card with the theme's secondary background and swaps element surfaces inside it.
 
 ## Card headers and menus
 
-In BI dashboards, give every card the same header: a bold title, an optional caption, and controls aligned right. Mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+Put card controls and menus in `card.header_extras` instead of hand-building nested header containers. Button-like widgets in `header_extras` default to `size="xsmall"`. Mark certified metrics with a badge in `label`, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
-def card_header(title: str, caption: str | None = None, *, certified: bool = False):
-    with st.container(horizontal=True, vertical_alignment="center"):
-        with st.container(gap=None):
-            badge = " :green-badge[:material/verified:]" if certified else ""
-            st.markdown(f"**{title}**{badge}")
-            if caption:
-                st.caption(caption)
-        return st.container(
-            horizontal=True, horizontal_alignment="right", width="content"
-        )
-
-
-with st.container(border=True):
-    controls = card_header("MRR by plan", "Monthly recurring revenue", certified=True)
-    view = controls.segmented_control(
+with st.card(
+    "MRR by plan :green-badge[:material/verified:]",
+    caption="Monthly recurring revenue",
+) as card:
+    view = card.header_extras.segmented_control(
         "View", ["$", "%"], default="$", required=True, label_visibility="collapsed"
     )
-    action = controls.menu_button(
+    action = card.header_extras.menu_button(
         ":material/more_vert:",
         [":material/menu_book: What's measured"],
         type="tertiary",
@@ -70,9 +44,11 @@ with st.container(border=True):
     )
     if action:
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
+    st.area_chart(mrr if view == "$" else mrr_share, alt="MRR by plan over time")
 ```
 
-- A label that is only `:material/more_vert:` (or `:material/more_horiz:` or `:material/menu:`) makes an icon-only trigger without a chevron.
+- A label that is only `:material/more_vert:`, `:material/more_horiz:`, or `:material/menu:` makes an icon-only trigger without a chevron and is announced as `"More options"` or `"Menu"`.
+- Use `label_visibility="collapsed"` for labeled widgets in `header_extras`, and move extra controls into an `st.popover` when the card is narrow.
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
 - Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
@@ -147,19 +123,14 @@ with st.container(horizontal=True):
 
 # Charts row
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")
-        st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
+with col1.card("Revenue by region"):
+    st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
 
-with col2:
-    with st.container(border=True):
-        st.subheader("Monthly Trend")
-        st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
+with col2.card("Monthly trend"):
+    st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
 
 # Data table
-with st.container(border=True):
-    st.subheader("Recent Orders")
+with st.card("Recent orders"):
     st.dataframe(orders_df, hide_index=True, alt="Recent orders")
 ```
 
@@ -210,16 +181,12 @@ def orders_body():
 
 
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")  # Drawn by the main script
-        with st.skeleton(height=260):  # Holds the slot until the chart arrives
-            revenue_body()
-with col2:
-    with st.container(border=True):
-        st.subheader("Recent Orders")
-        with st.skeleton(height=260):
-            orders_body()
+with col1.card("Revenue by region"):  # Frame and title drawn by the main script
+    with st.skeleton(height=260):  # Holds the slot until the chart arrives
+        revenue_body()
+with col2.card("Recent orders"):
+    with st.skeleton(height=260):
+        orders_body()
 ```
 
 Draw each card's frame and title in the main script, and call its parallel fragment inside `with st.skeleton(height=...)`. The main script sends every card's title and skeleton with the layout, so each card has its final size while the queries run. The fragment's first visible element replaces the skeleton, so draw that element first. On reruns that hit the cache, each chart updates in place without a skeleton; on a cache miss, the skeleton covers the old chart at its size after half a second. A cached function's custom `show_spinner` text appears on the skeleton.
@@ -236,8 +203,7 @@ def live_orders():
         st.bar_chart(load_live_orders(), height=340, alt="Orders per minute")
 
 
-with st.container(border=True):
-    st.markdown("**Live orders**")
+with st.card("Live orders"):
     with st.skeleton(height=340):  # Sizes the first load
         live_orders()
 ```
@@ -258,8 +224,7 @@ Cache the loaders (`@st.cache_data`) so cards render instantly on later reruns. 
 When cards depend on each other, such as a chart selection that filters a table, they can't be independent fragments. Paint the layout first anyway: draw each card's frame, header, and a standalone `st.skeleton()` placeholder, then load the data once and fill each placeholder. On reruns, a placeholder keeps its previous content until the new content arrives, and the skeleton covers it only after half a second. The load runs outside any skeleton block, so a cached loader's spinner would show as its own element: cache it with `show_spinner=False`.
 
 ```python
-with st.container(border=True):
-    st.markdown("**Accounts**")
+with st.card("Accounts"):
     table_slot = st.skeleton(height=400)  # Drawn before any data loads
 
 accounts = load_accounts()
