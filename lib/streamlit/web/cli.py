@@ -594,7 +594,7 @@ def main_skills(global_mode: bool, yes: bool) -> None:
     "-f",
     "--force",
     is_flag=True,
-    help="Overwrite files in the target directory that the template would replace.",
+    help="Overwrite existing files that the template also creates.",
 )
 def main_init(
     directory: str | None = None,
@@ -637,6 +637,8 @@ def main_init(
 
     if app_path is not None:
         click.echo("\nStarting Streamlit...")
+        # Run from the project root so .streamlit/config.toml, app_pages/, and
+        # utils/ resolve against the scaffolded project instead of the caller's cwd.
         os.chdir(app_path.parent)
         _main_run(app_path.name)
 

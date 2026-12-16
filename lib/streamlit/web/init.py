@@ -40,6 +40,7 @@ _IGNORED_EMPTY_DIR_ENTRIES: Final[frozenset[str]] = frozenset({".git", ".DS_Stor
 # project-starter/ can contain. lib/MANIFEST.in already keeps them out of wheels.
 _SKIPPED_TEMPLATE_ENTRIES: Final[frozenset[str]] = frozenset(
     {
+        ".git",
         "__pycache__",
         ".ruff_cache",
         ".pytest_cache",
@@ -169,6 +170,8 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
         return _ProjectTarget(cwd, ".", package_name, app_title)
 
     child_dir = cwd / package_name
+    # Check child_dir here because _validate_target_paths treats
+    # project_dir.resolve() as the root and would not detect a link at child_dir itself.
     if os.path.lexists(child_dir):
         try:
             resolved_child = child_dir.resolve()
@@ -375,9 +378,9 @@ def _print_next_steps(
         click.secho(f"   {step}", fg="blue")
 
     if template == "advanced":
-        skills_cmd = (
-            "uv run streamlit skills --yes" if has_uv else "streamlit skills --yes"
-        )
+        # Omit --yes so users confirm the resolved project root if the new
+        # directory sits inside an enclosing Git repo without its own .git.
+        skills_cmd = "uv run streamlit skills" if has_uv else "streamlit skills"
         skills_label = (
             "🤖 Optional (for AI coding agents): "
             if display_dir == "."
@@ -427,6 +430,14 @@ def _validate_target_paths(
                     f"Cannot create directory {parent_rel.as_posix()} in "
                     f"{target.display_dir}: a non-directory already exists at that path."
                 )
+
+    for rel_path in planned_files:
+        dest_path = target.project_dir / rel_path
+        if dest_path.is_dir() and not dest_path.is_symlink():
+            raise click.ClickException(
+                f"Cannot write file {rel_path.as_posix()} in "
+                f"{target.display_dir}: a directory already exists at that path."
+            )
 
     # Check is_symlink() too so broken symlinks count as conflicts instead of
     # letting write_text() create targets outside project_dir.
@@ -501,10 +512,14 @@ def init_project(
         for rel_path, content in planned_files.items():
             dest_path = target.project_dir / rel_path
             dest_path.parent.mkdir(exist_ok=True, parents=True)
-            # Unlink symlinks so --force replaces the link rather than writing through it.
-            if dest_path.is_symlink():
-                dest_path.unlink()
-            dest_path.write_text(content, encoding="utf-8")
+            if force:
+                # Unlink symlinks so --force replaces the link rather than writing through it.
+                if dest_path.is_symlink():
+                    dest_path.unlink()
+                dest_path.write_text(content, encoding="utf-8")
+            else:
+                with dest_path.open("x", encoding="utf-8") as f:
+                    f.write(content)
     except OSError as e:
         raise click.ClickException(f"Failed to write project files: {e}") from e
 

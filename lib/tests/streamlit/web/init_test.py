@@ -238,6 +238,28 @@ def test_init_yes_skips_prompts_and_launch_even_in_tty(
     assert (tmp_path / "streamlit_app.py").is_file()
 
 
+def test_init_non_tty_without_yes_uses_defaults_and_skips_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-TTY invocation without --yes uses defaults without prompting or launching."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    with (
+        patch("streamlit.web.init._is_interactive", return_value=False),
+        patch("click.prompt") as mock_prompt,
+        patch("click.confirm") as mock_confirm,
+        patch("streamlit.web.cli._main_run") as mock_main_run,
+    ):
+        result = runner.invoke(cli.main, ["init"])
+
+    assert result.exit_code == 0
+    mock_prompt.assert_not_called()
+    mock_confirm.assert_not_called()
+    mock_main_run.assert_not_called()
+    assert (tmp_path / "streamlit_app.py").is_file()
+
+
 @pytest.mark.usefixtures("isolated_utils_module")
 def test_init_advanced_template_scaffolds_project_starter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -519,6 +541,28 @@ def test_init_rejects_file_blocking_required_parent_directory(
     assert not (project_dir / "streamlit_app.py").exists()
 
 
+def test_init_rejects_directory_at_planned_file_path_even_with_force(
+    tmp_path: Path,
+) -> None:
+    """Abort before overwriting anything when a directory occupies a planned file path."""
+    project_dir = tmp_path / "dir-at-file-app"
+    project_dir.mkdir()
+    (project_dir / "streamlit_app.py").mkdir()
+    (project_dir / "pyproject.toml").write_text("# keep existing\n", encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.main,
+        ["init", str(project_dir), "--template", "simple", "--yes", "--force"],
+    )
+
+    assert result.exit_code != 0
+    assert "Cannot write file streamlit_app.py" in result.output
+    assert (project_dir / "pyproject.toml").read_text(encoding="utf-8") == (
+        "# keep existing\n"
+    )
+
+
 def test_init_advanced_skips_local_dev_and_secret_artifacts(tmp_path: Path) -> None:
     """Advanced template excludes editable-install caches, lockfiles, and secret files."""
     fake_starter = tmp_path / "starter"
@@ -578,9 +622,9 @@ def test_init_abort_exits_cleanly(
                 "uv sync",
                 "uv run streamlit run streamlit_app.py",
                 "run inside uv-app for AI coding agents",
-                "uv run streamlit skills --yes",
+                "uv run streamlit skills",
             ),
-            (),
+            ("streamlit skills --yes",),
         ),
         (
             None,
@@ -589,9 +633,9 @@ def test_init_abort_exits_cleanly(
             (
                 "streamlit run streamlit_app.py",
                 "Optional (for AI coding agents):",
-                "streamlit skills --yes",
+                "streamlit skills",
             ),
-            ("cd ", "uv sync", "run inside"),
+            ("cd ", "uv sync", "run inside", "streamlit skills --yes"),
         ),
         (
             None,
@@ -601,9 +645,9 @@ def test_init_abort_exits_cleanly(
                 "cd pip-app",
                 "streamlit run streamlit_app.py",
                 "run inside pip-app for AI coding agents",
-                "streamlit skills --yes",
+                "streamlit skills",
             ),
-            ("uv sync",),
+            ("uv sync", "streamlit skills --yes"),
         ),
         (
             "/usr/local/bin/uv",
@@ -718,7 +762,7 @@ def test_init_raises_on_missing_starter_dir(tmp_path: Path) -> None:
 def test_init_write_oserror_raises_click_exception(tmp_path: Path) -> None:
     """Filesystem errors while writing files surface as a ClickException."""
     with (
-        patch.object(Path, "write_text", side_effect=OSError("read-only filesystem")),
+        patch.object(Path, "open", side_effect=OSError("read-only filesystem")),
         pytest.raises(click.ClickException, match="Failed to write project files"),
     ):
         st_init.init_project(

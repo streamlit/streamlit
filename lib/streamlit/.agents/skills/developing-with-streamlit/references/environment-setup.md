@@ -18,7 +18,7 @@ When setting up a new project or fixing an existing one, **always check and upda
 
 ### Simple prototype (venv only)
 
-For a quick single-file script (or run `streamlit init my-app --template simple --yes` to scaffold `streamlit_app.py`, a minimal `pyproject.toml`, and `.gitignore`):
+For a quick single-file script:
 
 ```bash
 uv venv
@@ -26,6 +26,8 @@ source .venv/bin/activate  # or .venv\Scripts\activate on Windows
 uv pip install streamlit
 streamlit run streamlit_app.py
 ```
+
+Or run `streamlit init my-app --template simple --yes` to scaffold `streamlit_app.py`, a minimal `pyproject.toml`, and `.gitignore`.
 
 ### Production-ready project (`project-starter`)
 
