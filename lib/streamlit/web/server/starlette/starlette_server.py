@@ -249,10 +249,10 @@ def _get_uvicorn_config_kwargs() -> dict[str, Any]:
     return {
         "ssl_certfile": cert_file,
         "ssl_keyfile": key_file,
-        # Match uvicorn.run(app)'s default WebSocket protocol selection (#18389):
-        # - uvicorn < 0.50.0: uses WebSocketProtocol, avoiding websockets-sansio's
-        #   unsplit Sec-WebSocket-Protocol bug.
-        # - uvicorn >= 0.50.0: selects WebSocketsSansIOProtocol automatically.
+        # Let uvicorn choose the WebSocket protocol so `App.run()` and `streamlit run`
+        # match `uvicorn.run(app)`. Don't force "websockets-sansio": before uvicorn
+        # 0.50.1 it passes a comma-separated Sec-WebSocket-Protocol header to mounted
+        # ASGI apps as one subprotocol, breaking apps like BokehASGI (#18389).
         "ws": "auto",
         "ws_ping_interval": ws_ping_interval,
         "ws_ping_timeout": ws_ping_timeout,

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import json
 import select
 import socket
 from importlib.metadata import PackageNotFoundError
@@ -347,7 +346,7 @@ class TestGetUvicornConfigKwargs:
         }
     )
     def test_uses_auto_websocket_protocol(self) -> None:
-        """Test that uvicorn config always uses the 'auto' WebSocket protocol."""
+        """Streamlit's uvicorn config lets uvicorn pick the WebSocket implementation, matching uvicorn.run(app)."""
         kwargs = _get_uvicorn_config_kwargs()
 
         assert kwargs["ws"] == "auto"
@@ -1645,10 +1644,14 @@ class TestServerProperties:
         "server.enableWebsocketCompression": True,
     }
 )
-def test_mounted_asgi_websocket_subprotocols_with_uvicorn_config(
+def test_mounted_asgi_app_receives_separate_websocket_subprotocols(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test that mounted ASGI WebSocket sub-apps receive split subprotocols."""
+    """Smoke-test that a mounted ASGI WebSocket app receives split subprotocols.
+
+    Exercises `st.App` served with Streamlit's uvicorn config over a live
+    WebSocket connection.
+    """
     script = tmp_path / "page.py"
     script.write_text('import streamlit as st\nst.write("Hello")\n')
 
@@ -1656,7 +1659,9 @@ def test_mounted_asgi_websocket_subprotocols_with_uvicorn_config(
     static_dir.mkdir()
     (static_dir / "index.html").write_text("<html>test</html>")
     monkeypatch.setattr(file_util, "get_static_dir", lambda: str(static_dir))
+    # Snapshot module-level config state so monkeypatch restores it after st.App mutates it.
     monkeypatch.setattr(config, "_server_mode", config._server_mode)
+    monkeypatch.setattr(config, "_main_script_path", config._main_script_path)
     monkeypatch.setattr(
         BidiComponentManager,
         "discover_and_register_components",
@@ -1665,23 +1670,20 @@ def test_mounted_asgi_websocket_subprotocols_with_uvicorn_config(
 
     received_subprotocols: list[str] = []
 
-    async def subprotocol_echo_asgi(scope: Scope, receive: Receive, send: Send) -> None:
+    async def subprotocol_recording_asgi(
+        scope: Scope, receive: Receive, send: Send
+    ) -> None:
         if scope["type"] != "websocket":
             return
         event = await receive()
         assert event["type"] == "websocket.connect"
-        subprotocols = list(scope.get("subprotocols", []))
-        received_subprotocols.extend(subprotocols)
-        if len(subprotocols) != 2 or subprotocols[0] != "bokeh":
-            await send({"type": "websocket.close", "code": 1002})
-            return
+        received_subprotocols.extend(scope.get("subprotocols", []))
         await send({"type": "websocket.accept", "subprotocol": "bokeh"})
-        await send({"type": "websocket.send", "text": json.dumps(subprotocols)})
         await send({"type": "websocket.close", "code": 1000})
 
-    app = st.App(script, routes=[Mount("/sub", app=subprotocol_echo_asgi)])
+    app = st.App(script, routes=[Mount("/sub", app=subprotocol_recording_asgi)])
 
-    async def run_server_and_connect() -> tuple[str | None, list[str]]:
+    async def run_server_and_connect() -> str | None:
         sock = _bind_socket("127.0.0.1", 0, 100)
         port = sock.getsockname()[1]
         uvicorn_config = uvicorn.Config(
@@ -1706,9 +1708,8 @@ def test_mounted_asgi_websocket_subprotocols_with_uvicorn_config(
                 subprotocols=[Subprotocol("bokeh"), Subprotocol("token123")],
                 open_timeout=5,
             ) as ws:
-                payload = await asyncio.wait_for(ws.recv(), timeout=5)
-                assert isinstance(payload, str)
-                return ws.subprotocol, json.loads(payload)
+                await asyncio.wait_for(ws.wait_closed(), timeout=5)
+                return ws.subprotocol
         finally:
             if started:
                 await server.shutdown(sockets=[sock])
@@ -1719,10 +1720,9 @@ def test_mounted_asgi_websocket_subprotocols_with_uvicorn_config(
 
     Runtime._instance = None
     try:
-        negotiated, echoed = asyncio.run(run_server_and_connect())
+        negotiated = asyncio.run(run_server_and_connect())
     finally:
         Runtime._instance = None
 
     assert negotiated == "bokeh"
-    assert echoed == ["bokeh", "token123"]
     assert received_subprotocols == ["bokeh", "token123"]
