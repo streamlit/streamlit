@@ -1063,6 +1063,11 @@ def _server_address() -> str | None:
     If set, the server will only be accessible from this address, and not from
     any aliases (like localhost).
 
+    When left unset (the default), Streamlit binds to the IPv6 dual-stack
+    wildcard ("::"), serving both IPv6 and IPv4 clients and automatically
+    falling back to "0.0.0.0" on IPv4-only systems. Setting "0.0.0.0"
+    explicitly binds IPv4 only.
+
     Default: (unset)
     """
     return None

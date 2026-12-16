@@ -606,6 +606,10 @@ class CacheDataAPI:
               <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
               e.g. ``timedelta(days=1)``.
 
+            Expired entries are evicted lazily on subsequent cache writes rather
+            than by a background thread. To bound memory usage, pair ``ttl``
+            with ``max_entries``, ``max_size``, or ``server.maxCacheDataSize``.
+
             Note that ``ttl`` will be ignored if ``persist="disk"`` or ``persist=True``.
 
         max_entries : int or None
