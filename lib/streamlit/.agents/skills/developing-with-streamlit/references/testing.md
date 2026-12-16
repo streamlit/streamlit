@@ -214,6 +214,8 @@ Pills and segmented-control `.options` keep a leading icon (`":material/map: Map
 
 `st.tabs(..., key=)` stores that key on the tab container, not on the panels in `at.tabs`. Use `at.get_by_key("sections")`. `at.tabs("sections")` raises `KeyError`.
 
+`at.card` nodes expose `label`, `icon`, `caption_text`, and `help_text` for the card header. `caption` and `help` are the collections of `st.caption` and `st.help` elements inside the card.
+
 `at.get()` accepts public command names (`datetime_input`, `help`, `pills`, `segmented_control`, `columns`) as well as stored node types (`date_time_input`, `help_info`).
 
 Do not `set_value`, `click`, or otherwise update a disabled widget — that raises `AppTestError` (from `streamlit.testing.v1`), matching a browser user who cannot interact with it.
@@ -348,7 +350,7 @@ def test_counter_increments():
 
 ### Mocking app code
 
-To mock app code, patch a helper module that the script imports, not the script itself. `AppTest` runs the script from its source on every run; it does not import it. `unittest.mock.patch("app.fetch_data")` imports `app.py` as a regular module. That import runs the script's top-level code outside `AppTest`, and `.run()` never uses the patched module. If that code opens an `st.dialog`, the import raises `StreamlitAPIException`. Keep every `.run()` that should see the mock inside the `with` block:
+To mock app code, patch a helper module that the script imports, not the script itself. `AppTest` runs the script from its source on every run; it does not import it. `unittest.mock.patch("app.fetch_data")` imports `app.py` as a regular module. That import runs the script's top-level code outside `AppTest`, and `.run()` never uses the patched module. Keep every `.run()` that should see the mock inside the `with` block:
 
 ```python
 # data_source.py
@@ -378,7 +380,7 @@ def test_with_mocked_data():
 
 `patch` imports `data_source` when the `with` block starts, before `.run()` adds the script's directory to `sys.path`. The app's directory must already be on the test's `sys.path` (for example, through pytest's `pythonpath` option when tests live in another directory).
 
-Test `@st.fragment` and `@st.dialog` functions through `AppTest`. Called directly from test code, outside a running script, a fragment returns `None` without running its body, and a dialog raises `StreamlitAPIException`.
+Test `@st.fragment` and `@st.dialog` functions through `AppTest`. Called directly from test code, outside a running script, a fragment or dialog returns `None` without running its body.
 
 ## Worked example: a filtered dataframe
 

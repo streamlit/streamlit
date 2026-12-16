@@ -29,6 +29,8 @@ import { PageProfile } from "@streamlit/protobuf"
 import {
   DEFAULT_METRICS_CONFIG,
   LEGACY_METRICS_CONFIG_CACHE_KEY,
+  MAX_CONTEXT_TITLE_LENGTH,
+  MAX_CONTEXT_URL_LENGTH,
   METRICS_CONFIG_CACHE_KEY,
   METRICS_CONFIG_TTL_MS,
   MetricsManager,
@@ -395,6 +397,7 @@ describe("metrics helpers", () => {
               hits: 2,
               misses: 1,
               computeTime: 1500,
+              longestComputeTime: 900,
               overheadTime: 40,
             },
             time: 1540,
@@ -418,6 +421,7 @@ describe("metrics helpers", () => {
         hits: "2",
         misses: "1",
         computeTime: "1500",
+        longestComputeTime: "900",
         overheadTime: "40",
       },
       time: "1540",
@@ -438,10 +442,24 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           parallelFragmentUsage: {
-            runs: [{ startTime: 10, execTime: 900, cacheTime: 600 }],
+            runs: [
+              {
+                startTime: 10,
+                execTime: 900,
+                cacheTime: 600,
+                longestQueryTime: 250,
+              },
+            ],
+            overflow: { queryTime: 200, longestQueryTime: 80 },
             runCount: 1,
-            cacheUsage: { cacheData: { misses: 1 }, time: 600 },
+            cacheUsage: {
+              cacheData: { misses: 1, longestComputeTime: 500 },
+              time: 600,
+            },
             waitTime: 700,
+            mainCacheDataLongestComputeTime: 300,
+            mainCacheResourceLongestComputeTime: 40,
+            mainLongestQueryTime: 120,
           },
         })
       )
@@ -451,10 +469,24 @@ describe("metrics helpers", () => {
       .toJSON()
 
     expect(withUsage.parallelFragmentUsage).toStrictEqual({
-      runs: [{ startTime: "10", execTime: "900", cacheTime: "600" }],
+      runs: [
+        {
+          startTime: "10",
+          execTime: "900",
+          cacheTime: "600",
+          longestQueryTime: "250",
+        },
+      ],
+      overflow: { queryTime: "200", longestQueryTime: "80" },
       runCount: "1",
-      cacheUsage: { cacheData: { misses: "1" }, time: "600" },
+      cacheUsage: {
+        cacheData: { misses: "1", longestComputeTime: "500" },
+        time: "600",
+      },
       waitTime: "700",
+      mainCacheDataLongestComputeTime: "300",
+      mainCacheResourceLongestComputeTime: "40",
+      mainLongestQueryTime: "120",
     })
     expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
   })
@@ -511,6 +543,7 @@ describe("metrics helpers", () => {
             time: 3000,
             timeInCache: 2500,
             timeInCommands: 500,
+            longestTime: 1800,
           },
         })
       )
@@ -525,9 +558,62 @@ describe("metrics helpers", () => {
       time: "3000",
       timeInCache: "2500",
       timeInCommands: "500",
+      longestTime: "1800",
     })
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })
+
+  const pageProfileWithSnowflakeQueries = (): ReturnType<
+    typeof PageProfile.toObject
+  > =>
+    decodedPageProfile({
+      execTime: 5,
+      snowflakeQueries: {
+        queries: [
+          {
+            queryId: "01b2c3d4-0000-1111-0000-000000000001",
+            inCache: true,
+            appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+          },
+        ],
+        dropped: 2,
+      },
+    })
+
+  it("buildEventProto forwards snowflakeQueries for postMessage - pageProfile", async () => {
+    const mm = getMetricsManager(undefined, "postMessage")
+    await mm.initialize({ gatherUsageStats: true })
+
+    const event = mm
+      .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+      .toJSON()
+
+    expect(event.snowflakeQueries).toStrictEqual({
+      queries: [
+        {
+          queryId: "01b2c3d4-0000-1111-0000-000000000001",
+          inCache: true,
+          appFrames: [{ fileHash: "0123456789ab", line: 12 }],
+        },
+      ],
+      dropped: "2",
+    })
+  })
+
+  it.each(["", "https://metrics.example.com/events"])(
+    "buildEventProto drops snowflakeQueries for HTTP destinations - metricsUrl %s",
+    async metricsUrl => {
+      const mm = getMetricsManager(undefined, metricsUrl)
+      await mm.initialize({ gatherUsageStats: true })
+
+      const event = mm
+        .buildEventProto("pageProfile", pageProfileWithSnowflakeQueries())
+        .toJSON()
+
+      expect(event.execTime).toBe("5")
+      expect(event).not.toHaveProperty("snowflakeQueries")
+    }
+  )
 
   it("buildEventProto forwards arrowBytes and receivedMessages through toJSON - pageProfile", async () => {
     const mm = getMetricsManager()
@@ -1113,5 +1199,110 @@ describe("getAnonymousId reuse", () => {
 
     expect(mm.anonymousId).toEqual("raw-stored-id")
     expect(document.cookie).toContain("ajs_anonymous_id=raw-stored-id")
+  })
+})
+
+describe("page context bounds", () => {
+  const originalHref = window.location.href
+  const originalTitle = document.title
+  const { origin } = window.location
+  const longState = "a".repeat(MAX_CONTEXT_URL_LENGTH + 1000)
+
+  const setReferrer = (referrer: string): void => {
+    vi.spyOn(document, "referrer", "get").mockReturnValue(referrer)
+  }
+
+  const buildViewReport = async (): Promise<MetricsEvent> => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+    return mm.buildEventProto("viewReport")
+  }
+
+  afterEach(() => {
+    window.history.replaceState(null, "", originalHref)
+    document.title = originalTitle
+    vi.restoreAllMocks()
+  })
+
+  it("sends normal-sized values unchanged", async () => {
+    window.history.replaceState(null, "", "/app/page?foo=bar#section")
+    setReferrer("https://example.com/from?x=1")
+    document.title = "My app"
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toBe(`${origin}/app/page?foo=bar#section`)
+    expect(event.contextPageSearch).toBe("?foo=bar")
+    expect(event.contextPageReferrer).toBe("https://example.com/from?x=1")
+    expect(event.contextPageTitle).toBe("My app")
+  })
+
+  it("drops the query string from an oversized URL and truncates the search", async () => {
+    const search = `?state=${longState}`
+    window.history.replaceState(null, "", `/app/page${search}#section`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
+    expect(event.contextPagePath).toBe("/app/page")
+    expect(event.contextPageSearch).toBe(
+      search.slice(0, MAX_CONTEXT_URL_LENGTH)
+    )
+    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+  })
+
+  it("drops the query string from an oversized same-origin referrer", async () => {
+    setReferrer(`${origin}/other?state=${longState}#top`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
+  })
+
+  it("only truncates an oversized cross-origin referrer", async () => {
+    const referrer = `https://example.com/other?state=${longState}`
+    setReferrer(referrer)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageReferrer).toBe(
+      referrer.slice(0, MAX_CONTEXT_URL_LENGTH)
+    )
+    expect(event.contextPageReferrer).toContain("?state=")
+  })
+
+  it("truncates a URL that is still too long without its query string", async () => {
+    window.history.replaceState(null, "", `/app?x=1#${longState}`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageUrl).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageUrl.startsWith(`${origin}/app#aaa`)).toBe(true)
+    expect(event.contextPageUrl).not.toContain("?x=1")
+    expect(event.contextPageSearch).toBe("?x=1")
+  })
+
+  it("truncates a long title", async () => {
+    document.title = "t".repeat(MAX_CONTEXT_TITLE_LENGTH + 100)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageTitle).toBe("t".repeat(MAX_CONTEXT_TITLE_LENGTH))
+  })
+
+  it("bounds the context strings sent via postMessage", async () => {
+    window.history.replaceState(null, "", `/app?state=${longState}`)
+    document.title = "t".repeat(MAX_CONTEXT_TITLE_LENGTH + 100)
+    const mm = getMetricsManager(undefined, "postMessage")
+    await mm.initialize({ gatherUsageStats: true })
+
+    mm.enqueue("viewReport")
+
+    expect(mm.track).not.toHaveBeenCalled()
+    expect(mm.postMessageEvent).toHaveBeenCalledTimes(1)
+    const event = mm.postMessageEvent.mock.calls[0][1]
+    expect(event.contextPageUrl).toBe(`${origin}/app`)
+    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageTitle).toHaveLength(MAX_CONTEXT_TITLE_LENGTH)
   })
 })

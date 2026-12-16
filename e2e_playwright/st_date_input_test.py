@@ -16,7 +16,7 @@
 import re
 from datetime import date, datetime, timedelta
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import (
     ImageCompareFunction,
@@ -29,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     clear_date_segments,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -40,7 +41,7 @@ from e2e_playwright.shared.app_utils import (
     type_date,
 )
 
-NUM_DATE_INPUTS = 37
+NUM_DATE_INPUTS = 42
 
 
 def test_date_input_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -1095,7 +1096,7 @@ def test_calendar_header_with_year_crossing_bounds(app: Page):
 
 
 def test_range_date_input_whole_range_paste(app: Page):
-    """Pasting a full start-end string into the range start field commits both dates."""
+    """Pasting a full start-end string into the start or end date field commits both dates."""
     date_input = get_date_input(app, "Range, no date")
     date_field = date_input.get_by_test_id("stDateInputField")
     spinbuttons = date_field.get_by_role("spinbutton")
@@ -1135,11 +1136,91 @@ def test_range_date_input_whole_range_paste(app: Page):
     wait_for_app_run(app)
     expect_markdown(
         app,
-        "Value 3: (datetime.date(2024, 3, 6), datetime.date(2024, 3, 8))",
+        "Value 3: (datetime.date(2025, 1, 1), datetime.date(2025, 1, 31))",
     )
-    expect(end_year).to_have_text("2024")
-    expect(end_month).to_have_text("03")
-    expect(end_day).to_have_text("08")
+    expect(start_year).to_have_text("2025")
+    expect(start_month).to_have_text("01")
+    expect(start_day).to_have_text("01")
+    expect(end_year).to_have_text("2025")
+    expect(end_month).to_have_text("01")
+    expect(end_day).to_have_text("31")
+
+
+def test_date_input_copy_uses_widget_format(app: Page):
+    """Copy from any segment yields the displayed value in the widget's format."""
+    single_segments = (
+        get_date_input(app, "Single date with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(single_segments.first) == "01-01-1970"
+
+    range_segments = (
+        get_date_input(app, "Range, two dates with format")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    expected_range = "07/06/2019 \u2013 07/08/2019"
+    assert copy_from(range_segments.first) == expected_range
+    assert copy_from(range_segments.last) == expected_range
+
+    # An empty field keeps the browser's default copy behavior.
+    empty_segments = (
+        get_date_input(app, "Range, no date")
+        .get_by_test_id("stDateInputField")
+        .get_by_role("spinbutton")
+    )
+    assert copy_from(empty_segments.first) is None
+
+
+def test_date_input_click_outside_segments_focuses_a_segment(app: Page):
+    """Clicking the separator or the field padding focuses a segment so copy and
+    paste work from there.
+    """
+    range_field = get_date_input(app, "Range, two dates").get_by_test_id(
+        "stDateInputField"
+    )
+    range_segments = range_field.get_by_role("spinbutton")
+    focused = range_field.locator(":focus")
+
+    # The en dash sits between the start and end dates.
+    range_field.get_by_text("\u2013", exact=True).click()
+    expect(focused).to_have_attribute("role", "spinbutton")
+    assert copy_from(focused) == "2019/07/06 \u2013 2019/07/08"
+
+    # The left padding belongs to the start date and the right edge to the end
+    # date.
+    range_field.click(position={"x": 3, "y": 10})
+    expect(range_segments.first).to_be_focused()
+    box = range_field.bounding_box()
+    assert box is not None
+    range_field.click(position={"x": box["width"] - 3, "y": 10})
+    expect(range_segments.last).to_be_focused()
+
+    single_field = get_date_input(app, "Single date with format").get_by_test_id(
+        "stDateInputField"
+    )
+    single_box = single_field.bounding_box()
+    assert single_box is not None
+    single_field.click(position={"x": single_box["width"] - 3, "y": 10})
+    expect(single_field.locator(":focus")).to_have_attribute("role", "spinbutton")
+
+
+def test_range_date_input_copied_range_pastes_into_end_field(app: Page):
+    """A range copied from one date input can be pasted into another one."""
+    source = get_date_input(app, "Range, two dates").get_by_test_id("stDateInputField")
+    copied = copy_from(source.get_by_role("spinbutton").first)
+    assert copied == "2019/07/06 \u2013 2019/07/08"
+
+    target = get_date_input(app, "Range, no date").get_by_test_id("stDateInputField")
+    target_end_day = target.get_by_role("spinbutton").last
+    target_end_day.click()
+    paste_into(target_end_day, copied)
+    wait_for_app_run(app)
+
+    expect_markdown(
+        app, "Value 3: (datetime.date(2019, 7, 6), datetime.date(2019, 7, 8))"
+    )
 
 
 def test_date_input_on_change_ignore(app: Page):
@@ -1480,3 +1561,175 @@ def test_unavailable_range_endpoint_not_selectable(app: Page):
         app,
         "Value weekdays only range: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
     )
+
+
+def _open_calendar_via_segment(date_input: Locator) -> None:
+    date_input.get_by_test_id("stDateInputField").get_by_role(
+        "spinbutton"
+    ).first.click()
+    expect(date_input.page.get_by_test_id("stDateInputCalendar")).to_be_visible()
+
+
+def test_custom_quick_select_single_commits_and_keeps_calendar_open(app: Page):
+    """A custom single-date preset commits the value and closes only the list."""
+    date_input = get_element_by_key(app, "custom_quick_select_single")
+    _open_calendar_via_segment(date_input)
+
+    quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
+    expect(quick_select).to_have_text("Select...")
+    quick_select.click()
+    expect(app.get_by_role("option")).to_have_text(
+        ["Yesterday", "Next Friday", "Next Saturday", "Last year"]
+    )
+    app.get_by_role("option", name="Next Friday").click()
+    wait_for_app_run(app)
+
+    expect_markdown(app, "Value custom quick select single: 2024-03-15")
+    expect(app.get_by_role("option")).to_have_count(0)
+    expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+    expect(
+        app.get_by_role("button", name="Quick select a date", exact=True)
+    ).to_have_text("Next Friday")
+
+
+def test_custom_quick_select_single_disables_unselectable_presets(app: Page):
+    """Presets on an unavailable day or outside min/max are disabled, not hidden."""
+    date_input = get_element_by_key(app, "custom_quick_select_single")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date", exact=True).click()
+
+    for name in ("Next Saturday", "Last year"):
+        option = app.get_by_role("option", name=name)
+        expect(option).to_have_attribute("aria-disabled", "true")
+        option.click(force=True)
+        # A committed preset would close the list, so the option staying
+        # visible shows the click was ignored.
+        expect(option).to_be_visible()
+    expect_markdown(app, "Value custom quick select single: 2024-03-13")
+    expect(app.get_by_role("option", name="Yesterday")).not_to_have_attribute(
+        "aria-disabled", "true"
+    )
+
+
+def test_custom_quick_select_range_commits_and_keeps_calendar_open(app: Page):
+    """A custom range preset commits both dates and leaves the calendar open."""
+    date_input = get_element_by_key(app, "custom_quick_select_range")
+    _open_calendar_via_segment(date_input)
+
+    app.get_by_role("button", name="Quick select a date range").click()
+    # Custom presets replace Streamlit's built-in ones.
+    expect(app.get_by_role("option")).to_have_text(
+        ["Next week", "Friday to Monday", "Through Saturday", "Reversed"]
+    )
+    app.get_by_role("option", name="Next week").click()
+    wait_for_app_run(app)
+
+    expect_markdown(
+        app,
+        "Value custom quick select range: "
+        "(datetime.date(2024, 3, 11), datetime.date(2024, 3, 15))",
+    )
+    expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+
+
+def test_custom_quick_select_range_disables_unselectable_endpoints(app: Page):
+    """Unavailable endpoints and inverted ranges are disabled; interior gaps are not."""
+    date_input = get_element_by_key(app, "custom_quick_select_range")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date range").click()
+
+    for name in ("Through Saturday", "Reversed"):
+        expect(app.get_by_role("option", name=name)).to_have_attribute(
+            "aria-disabled", "true"
+        )
+    # Friday to Monday spans a disabled weekend but both endpoints are available.
+    friday_to_monday = app.get_by_role("option", name="Friday to Monday")
+    expect(friday_to_monday).not_to_have_attribute("aria-disabled", "true")
+    friday_to_monday.click()
+    wait_for_app_run(app)
+    expect_markdown(
+        app,
+        "Value custom quick select range: "
+        "(datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
+    )
+
+
+def test_quick_select_options_false_hides_range_quick_select(app: Page):
+    """quick_select_options=False hides the control the default rule would show."""
+    date_input = get_element_by_key(app, "hidden_quick_select_range")
+    _open_calendar_via_segment(date_input)
+    expect(app.get_by_role("button", name="Quick select a date range")).to_have_count(0)
+
+
+def test_custom_quick_select_in_form_commits_on_submit(app: Page):
+    """Inside a form, choosing a preset is buffered until the form is submitted."""
+    date_input = get_element_by_key(app, "custom_quick_select_form")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date", exact=True).click()
+    app.get_by_role("option", name="Pick March 12").click()
+
+    expect(date_input.get_by_test_id("stDateInputField")).to_contain_text("2024/03/12")
+    expect_markdown(app, "Value custom quick select form: None")
+
+    app.get_by_role("button", name="Submit quick select form").click()
+    wait_for_app_run(app)
+    expect_markdown(app, "Value custom quick select form: 2024-03-12")
+
+
+def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
+    """A long preset label is truncated in the trigger and wraps in the list."""
+    app.set_viewport_size({"width": 390, "height": 800})
+    date_input = get_element_by_key(app, "long_label_quick_select")
+    _open_calendar_via_segment(date_input)
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
+    calendar_box = calendar.bounding_box()
+    assert calendar_box is not None
+
+    quick_select.click()
+    long_option = app.get_by_role("option", name="Supercalifragilistic")
+    expect(long_option).to_be_visible()
+    # The list is capped to the viewport, so the page doesn't gain a horizontal
+    # scrollbar and the popover stays open instead of being dismissed.
+    list_box = app.get_by_role("listbox", name="Quick select a date")
+    box = list_box.bounding_box()
+    assert box is not None
+    assert box["x"] >= 0
+    assert box["x"] + box["width"] <= 390
+    assert app.evaluate("document.documentElement.scrollWidth") <= 390
+
+    long_option.click()
+    wait_for_app_run(app)
+    expect(list_box).not_to_be_visible()
+    expect(calendar).to_be_visible()
+    # The selected label is truncated, so the calendar keeps its width.
+    expect(quick_select).to_contain_text("Supercalifragilistic")
+    new_calendar_box = calendar.bounding_box()
+    assert new_calendar_box is not None
+    assert new_calendar_box["width"] == calendar_box["width"]
+    expect(quick_select.locator("span")).to_have_attribute(
+        "title", "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces"
+    )
+
+
+def test_custom_quick_select_tab_closes_list_and_focuses_trigger(app: Page):
+    """Tab inside the open preset list closes it and moves focus to the trigger."""
+    for key, trigger_name in (
+        ("custom_quick_select_single", "Quick select a date"),
+        ("custom_quick_select_range", "Quick select a date range"),
+    ):
+        date_input = get_element_by_key(app, key)
+        _open_calendar_via_segment(date_input)
+        trigger = app.get_by_role("button", name=trigger_name, exact=True)
+        trigger.click()
+        listbox = app.get_by_role("listbox", name=trigger_name)
+        expect(listbox).to_be_focused()
+
+        app.keyboard.press("Tab")
+
+        expect(listbox).not_to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+        expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+        app.keyboard.press("Escape")
+        expect(app.get_by_test_id("stDateInputCalendar")).not_to_be_visible()

@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""AppTest smoke tests for the dashboard templates bundled with the agent skill."""
+"""AppTest smoke tests for the app and project templates bundled with the agent skill."""
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import time
 from itertools import starmap
@@ -30,7 +31,7 @@ from streamlit.testing.v1 import AppTest
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-_APPS_DIR = (
+_TEMPLATES_DIR = (
     Path(__file__).resolve().parents[3]
     / "streamlit"
     / ".agents"
@@ -38,8 +39,9 @@ _APPS_DIR = (
     / "developing-with-streamlit"
     / "assets"
     / "templates"
-    / "apps"
 )
+_APPS_DIR = _TEMPLATES_DIR / "apps"
+_PROJECT_STARTER_DIR = _TEMPLATES_DIR / "project-starter"
 _TEMPLATES = sorted(path.name for path in _APPS_DIR.iterdir() if path.is_dir())
 # These templates import packages from the integration dependency group.
 _INTEGRATION_TEMPLATES = {"act-review-queue"}  # sqlalchemy, for st.connection
@@ -210,3 +212,71 @@ def test_chat_analyst_answers_suggestions_and_retries(template: str) -> None:
     roles = [message["role"] for message in retried.session_state["chats"]["c1"]]
     assert roles == ["user", "assistant"]
     assert interrupted not in [caption.value for caption in retried.caption]
+
+
+@pytest.fixture
+def isolated_project_starter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Isolate project-starter's `utils` package, caches, and cwd from other tests."""
+
+    def _pop_utils_modules() -> dict[str, Any]:
+        return {
+            name: sys.modules.pop(name)
+            for name in list(sys.modules)
+            if name == "utils" or name.startswith("utils.")
+        }
+
+    saved = _pop_utils_modules()
+    monkeypatch.chdir(tmp_path)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    yield
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    _pop_utils_modules()
+    sys.modules.update(saved)
+
+
+@pytest.mark.usefixtures("isolated_project_starter")
+def test_project_starter_multipage_flows() -> None:
+    """Global region filters persist across page navigation and combine with table search."""
+    at = AppTest.from_file(
+        str(_PROJECT_STARTER_DIR / "streamlit_app.py"), default_timeout=60
+    ).run()
+    _assert_renders_cleanly(at)
+
+    at.pills(key="regions").set_value(["Europe"]).run()
+    at.switch_page("app_pages/explorer.py").run()
+    _assert_renders_cleanly(at)
+    assert at.session_state["regions"] == ["Europe"]
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 12
+
+    at.text_input(key="explorer_search").set_value("Jan").run()
+    _assert_renders_cleanly(at)
+    assert len(at.dataframe[0].value) == 1
+
+
+@pytest.mark.usefixtures("isolated_project_starter")
+@pytest.mark.parametrize("test_file", ["test_data.py", "test_app.py"])
+def test_project_starter_bundled_tests_pass(
+    test_file: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit and AppTest tests shipped inside project-starter/ pass."""
+    monkeypatch.syspath_prepend(str(_PROJECT_STARTER_DIR))
+    path = _PROJECT_STARTER_DIR / "tests" / test_file
+    spec = importlib.util.spec_from_file_location(f"starter_{path.stem}", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    test_funcs = [
+        fn
+        for name, fn in vars(module).items()
+        if name.startswith("test_") and callable(fn)
+    ]
+    assert test_funcs, f"expected at least one test function in {test_file}"
+    for fn in test_funcs:
+        fn()

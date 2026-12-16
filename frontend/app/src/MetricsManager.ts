@@ -46,6 +46,16 @@ export const LEGACY_METRICS_CONFIG_CACHE_KEY = "stMetricsConfig"
 /** How long a cached metrics.json response is reused before refetching. */
 export const METRICS_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
+/**
+ * Maximum length, in characters, of the page URL, referrer and query string
+ * in metrics events. Browsers allow megabyte-long URLs, which can push an
+ * event over the telemetry pipeline's size limit.
+ */
+export const MAX_CONTEXT_URL_LENGTH = 2000
+
+/** Maximum length of the page title in metrics events. */
+export const MAX_CONTEXT_TITLE_LENGTH = 500
+
 const LOG = getLogger("MetricsManager")
 
 type EventName = "viewReport" | "updateReport" | "pageProfile" | "menuClick"
@@ -438,8 +448,15 @@ export class MetricsManager {
         eventProperties.surface = data.surface
       }
     } else if (evName === "pageProfile") {
+      // Query IDs aren't anonymous, so they only go to a host app that
+      // receives metrics by postMessage, never to an HTTP destination.
+      const { snowflakeQueries, ...pageProfile } = data
       // Merge plain property objects; a MetricsEvent instance is not a plain record.
-      return new MetricsEvent({ ...eventProperties, ...data })
+      return new MetricsEvent({
+        ...eventProperties,
+        ...pageProfile,
+        ...(this.metricsUrl === "postMessage" ? { snowflakeQueries } : {}),
+      })
     }
 
     return new MetricsEvent(eventProperties)
@@ -468,11 +485,14 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: window.location.href,
-      contextPageTitle: document.title,
+      contextPageUrl: boundContextUrl(window.location.href),
+      contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
-      contextPageReferrer: document.referrer,
-      contextPageSearch: window.location.search,
+      contextPageReferrer: boundContextUrl(document.referrer),
+      contextPageSearch: window.location.search.slice(
+        0,
+        MAX_CONTEXT_URL_LENGTH
+      ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
     }
@@ -523,6 +543,32 @@ export class MetricsManager {
       }
     }
   }
+}
+
+/**
+ * Cap a metrics page URL or referrer at `MAX_CONTEXT_URL_LENGTH`. Values
+ * within the limit are returned unchanged.
+ *
+ * - Same-origin: drop the query string, then truncate if still too long.
+ *   The current page's query stays in `contextPageSearch`; a referrer's
+ *   query is discarded.
+ * - Cross-origin or unparseable: truncate only.
+ */
+function boundContextUrl(url: string): string {
+  if (url.length <= MAX_CONTEXT_URL_LENGTH) {
+    return url
+  }
+  let bounded = url
+  try {
+    const parsed = new URL(url)
+    if (parsed.origin === window.location.origin) {
+      parsed.search = ""
+      bounded = parsed.href
+    }
+  } catch {
+    // Not a parseable URL, so only truncate it.
+  }
+  return bounded.slice(0, MAX_CONTEXT_URL_LENGTH)
 }
 
 function isWebdriver(): boolean {

@@ -31,7 +31,7 @@ export const sizes = {
   // minSidebarWidth is also the drag floor for st.dialog left/right drawers.
   minSidebarWidth: "12.5rem",
   // Preferred st.grid cell floor (~200px at a 16px root).
-  gridMinColumnWidth: "12.5rem",
+  gridMinColumnWidth: "12.5rem" as const,
   defaultSidebarWidth: "18.75rem",
   maxSidebarWidth: "37.5rem",
   toastWidth: "21rem",

@@ -29,7 +29,10 @@ from typing import TYPE_CHECKING, Final
 
 from streamlit.logger import get_logger
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import ThreadCacheStats
-from streamlit.runtime.scriptrunner_utils.query_run_stats import QueryTotals
+from streamlit.runtime.scriptrunner_utils.query_run_stats import (
+    QueryTotals,
+    SnowflakeQueryLog,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -93,7 +96,9 @@ class ThreadRunStats:
 
 
 class RunStats:
-    """The ``ThreadRunStats`` of every thread that recorded something this run."""
+    """The ``ThreadRunStats`` of every thread that recorded something this run,
+    and the run's Snowflake queries.
+    """
 
     def __init__(self) -> None:
         # Holds each thread's own stats, visible only to that thread.
@@ -102,6 +107,7 @@ class RunStats:
         # and parallel fragment run.
         self._threads_lock = threading.Lock()
         self._threads: list[ThreadRunStats] = []
+        self.snowflake_queries = SnowflakeQueryLog()
 
     def current_thread_stats(self) -> ThreadRunStats:
         """Return the calling thread's stats, creating them on first use."""

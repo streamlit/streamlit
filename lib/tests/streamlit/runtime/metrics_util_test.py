@@ -52,6 +52,11 @@ from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
 )
 from streamlit.navigation.page import _create_page
+from streamlit.proto.PageProfile_pb2 import (
+    SnowflakeQueries,
+    SnowflakeQuery,
+    SourceLocation,
+)
 from streamlit.runtime import metrics_util
 from streamlit.runtime.agent import usage as agent_usage
 from streamlit.runtime.caching import cache_data_api, cache_resource_api
@@ -61,8 +66,9 @@ from streamlit.runtime.scriptrunner import (
     get_script_run_ctx,
     magic_funcs,
 )
-from streamlit.runtime.scriptrunner_utils import run_stats
+from streamlit.runtime.scriptrunner_utils import query_run_stats, run_stats
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.query_run_stats import SnowflakeQueryRecord
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
     ScriptRunContext,
@@ -1475,6 +1481,7 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     stats.cache_data.misses = 1
     stats.cache_data.stale_hits = 1
     stats.cache_data.compute_time = 1.5
+    stats.cache_data.longest_compute_time = 1.5
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
     stats.close_call(2.0, 1.751)
@@ -1489,6 +1496,7 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     assert usage.cache_data.misses == 1
     assert usage.cache_data.stale_hits == 1
     assert usage.cache_data.compute_time == 1_500_000
+    assert usage.cache_data.longest_compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
     # The compute, wait and overhead times minus the async overlap.
@@ -1506,6 +1514,7 @@ def test_create_page_profile_message_reports_query_usage() -> None:
     totals.time = 2.5
     totals.time_in_cache = 1.0
     totals.time_in_commands = 0.5
+    totals.longest_time = 2.0
 
     def worker() -> None:
         ctx.shared.stats.current_thread_stats().query.queries = 2
@@ -1522,11 +1531,63 @@ def test_create_page_profile_message_reports_query_usage() -> None:
     assert usage.time == 2_500_000
     assert usage.time_in_cache == 1_000_000
     assert usage.time_in_commands == 500_000
+    assert usage.longest_time == 2_000_000
+
+
+def test_create_page_profile_message_reports_snowflake_queries() -> None:
+    """``snowflake_queries`` lists the run's queries in order, with their app
+    frames, and the number dropped past the limit.
+    """
+    ctx = create_mock_script_run_ctx()
+    log = ctx.shared.stats.snowflake_queries
+    records = [
+        SnowflakeQueryRecord(
+            query_id="query-1",
+            run_location=SnowflakeQuery.FRAGMENT,
+            in_cache=True,
+            in_command=False,
+            app_frames=(("0123456789ab", 12), ("ba9876543210", 3)),
+        ),
+        SnowflakeQueryRecord(
+            query_id="query-2",
+            run_location=SnowflakeQuery.MAIN_SCRIPT,
+            in_cache=False,
+            in_command=True,
+            app_frames=(),
+        ),
+    ]
+    with patch.object(query_run_stats, "MAX_SNOWFLAKE_QUERIES", 2):
+        for record in records:
+            index = log.reserve()
+            assert index is not None
+            log.set(index, record)
+        assert log.reserve() is None
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    expected = SnowflakeQueries(
+        queries=[
+            SnowflakeQuery(
+                query_id="query-1",
+                run_location=SnowflakeQuery.FRAGMENT,
+                in_cache=True,
+                app_frames=[
+                    SourceLocation(file_hash="0123456789ab", line=12),
+                    SourceLocation(file_hash="ba9876543210", line=3),
+                ],
+            ),
+            SnowflakeQuery(query_id="query-2", in_command=True),
+        ],
+        dropped=1,
+    )
+    assert msg.page_profile.snowflake_queries == expected
 
 
 def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
-    """``cache_usage``, ``query_usage`` and ``server_uptime_seconds`` stay unset
-    without cached calls, queries or a known uptime.
+    """``cache_usage``, ``query_usage``, ``snowflake_queries`` and
+    ``server_uptime_seconds`` stay unset without cached calls, queries or a
+    known uptime.
     """
     ctx = create_mock_script_run_ctx()
 
@@ -1535,6 +1596,7 @@ def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
 
     assert not msg.page_profile.HasField("cache_usage")
     assert not msg.page_profile.HasField("query_usage")
+    assert not msg.page_profile.HasField("snowflake_queries")
     assert not msg.page_profile.HasField("server_uptime_seconds")
 
 
@@ -1650,6 +1712,122 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
     assert usage.overflow.query_time_in_commands == 375_000
     assert usage.overflow.start_time == 0
     assert usage.cache_usage.cache_data.compute_time == 1_750_000
+
+
+def test_page_profile_reports_main_script_longest_times_separately() -> None:
+    """The page-level longest times are the max over every thread, and the main
+    script's longest times are still reported when a parallel fragment has the
+    longer call.
+    """
+    ctx = create_mock_script_run_ctx()
+    main = ctx.shared.stats.current_thread_stats()
+    main.cache.cache_data.calls = 2
+    main.cache.cache_data.misses = 2
+    main.cache.cache_data.compute_time = 2.0
+    main.cache.cache_data.longest_compute_time = 1.5
+    main.cache.cache_resource.calls = 1
+    main.cache.cache_resource.misses = 1
+    main.cache.cache_resource.compute_time = 0.25
+    main.cache.cache_resource.longest_compute_time = 0.25
+    main.query.queries = 2
+    main.query.time = 0.7
+    main.query.longest_time = 0.4
+
+    def worker() -> None:
+        stats = ctx.shared.stats.current_thread_stats()
+        stats.cache.cache_data.calls = 1
+        stats.cache.cache_data.misses = 1
+        stats.cache.cache_data.compute_time = 2.5
+        stats.cache.cache_data.longest_compute_time = 2.5
+        stats.query.queries = 1
+        stats.query.time = 0.2
+        stats.query.longest_time = 0.2
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(5)
+
+    with ctx.shared.parallel_fragments.recording_run():
+        fragment_cache = ctx.shared.stats.current_thread_stats().cache
+        fragment_cache.cache_data.calls = 1
+        fragment_cache.cache_data.misses = 1
+        fragment_cache.cache_data.compute_time = 4.0
+        fragment_cache.cache_data.longest_compute_time = 4.0
+        fragment_cache.cache_resource.calls = 1
+        fragment_cache.cache_resource.misses = 1
+        fragment_cache.cache_resource.compute_time = 0.1
+        fragment_cache.cache_resource.longest_compute_time = 0.1
+        fragment_query = ctx.shared.stats.current_thread_stats().query
+        fragment_query.queries = 1
+        fragment_query.time = 1.5
+        fragment_query.longest_time = 1.5
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message(
+            [], 0, 0, run_start=time.perf_counter()
+        )
+
+    profile = msg.page_profile
+    cache_data = profile.cache_usage.cache_data
+    assert cache_data.compute_time == 8_500_000
+    assert cache_data.longest_compute_time == 4_000_000
+    cache_resource = profile.cache_usage.cache_resource
+    assert cache_resource.compute_time == 350_000
+    assert cache_resource.longest_compute_time == 250_000
+    assert profile.query_usage.time == 2_400_000
+    assert profile.query_usage.longest_time == 1_500_000
+
+    fragments = profile.parallel_fragment_usage
+    assert fragments.cache_usage.cache_data.longest_compute_time == 4_000_000
+    assert fragments.cache_usage.cache_resource.longest_compute_time == 100_000
+    assert fragments.runs[0].longest_query_time == 1_500_000
+    assert fragments.main_cache_data_longest_compute_time == 2_500_000
+    assert fragments.main_cache_resource_longest_compute_time == 250_000
+    assert fragments.main_longest_query_time == 400_000
+
+
+def test_page_profile_reports_no_longest_without_misses_or_timed_queries() -> None:
+    """A run with only cache hits leaves the longest miss at 0, and a run with
+    no queries leaves query usage unset.
+    """
+    ctx = create_mock_script_run_ctx()
+    stats = ctx.shared.stats.current_thread_stats().cache
+    stats.cache_data.calls = 1
+    stats.cache_data.hits = 1
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    profile = msg.page_profile
+    assert profile.cache_usage.cache_data.hits == 1
+    assert profile.cache_usage.cache_data.longest_compute_time == 0
+    assert profile.cache_usage.cache_data.compute_time == 0
+    assert not profile.HasField("query_usage")
+    assert not profile.HasField("parallel_fragment_usage")
+
+
+def test_overflow_longest_query_is_the_max() -> None:
+    """Runs combined into overflow keep the longest query, and sum the time."""
+    ctx = create_mock_script_run_ctx()
+    run_start = time.perf_counter()
+    for longest, total in ((0.25, 0.4), (1.5, 2.0), (0.4, 0.4)):
+        run = _record_parallel_fragment_run(ctx, query_time=total)
+        run.stats.query.longest_time = longest
+
+    with (
+        patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx),
+        patch.object(metrics_util, "_MAX_PARALLEL_FRAGMENT_RUNS", 1),
+    ):
+        msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
+
+    usage = msg.page_profile.parallel_fragment_usage
+    assert usage.runs[0].query_time == 400_000
+    assert usage.runs[0].longest_query_time == 250_000
+    assert usage.overflow.query_time == 2_400_000
+    assert usage.overflow.longest_query_time == 1_500_000
+    assert msg.page_profile.query_usage.time == 2_800_000
+    assert msg.page_profile.query_usage.longest_time == 1_500_000
+    assert usage.main_longest_query_time == 0
 
 
 def test_create_page_profile_message_reports_unfinished_parallel_fragment() -> None:

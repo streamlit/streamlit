@@ -12,7 +12,8 @@ Add a keyword-only `size` preset to `st.button`, `st.download_button`,
 be compact in dense layouts such as toolbars, dashboards, and card headers. The values are
 `"xsmall"`, `"small"`, `"medium"`, and `"large"`. They set the button's minimum height and
 padding, and `"large"` is today's height. When `size` is omitted, buttons look exactly as they
-do today. `st.pills`, `st.segmented_control`, and `st.page_link` follow later (see
+do today. `st.pills` and `st.segmented_control` take the same values and render as `"medium"`
+when `size` is omitted. `st.page_link` follows later (see
 [Scope](#scope-across-the-button-family)).
 
 ## Problem
@@ -131,10 +132,11 @@ with st.form("search"):
   - `st.popover` leaves `size` out of its ID so its open state survives a size change. Only
     stateful popovers (`on_change` other than `"ignore"`) have an ID, so unkeyed stateful
     popovers with the same label still collide and need a `key`.
-- **Other widgets' buttons.** `size` only changes the six commands above. The built-in
+- **Other widgets' buttons.** `size` only changes the eight commands above. The built-in
   buttons of the file uploader, camera input, and similar widgets keep their current look.
-  Omitting `size`, or setting it to `"large"`, reproduces today's rendering, including
-  wrapped labels.
+  Omitting `size` reproduces today's rendering on every command, including wrapped
+  labels. So does `"large"` on the button commands, `st.popover`, and `st.menu_button`, but
+  not on pills and segmented control, where `"large"` is taller than today.
 - **Reruns.** None of the interaction behavior changes.
 - **Placement.** `size` behaves the same in forms, fragments, dialogs, the sidebar, columns,
   and horizontal containers. It does not change container layout beyond the button's own
@@ -195,14 +197,22 @@ Exceptions and limits:
 | ---------------------------------------------------------------------------- | -------------------------- |
 | `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button` | Yes                        |
 | `st.popover`, `st.menu_button`                                               | Yes, on the trigger button |
-| `st.pills`, `st.segmented_control`, `st.page_link`                           | Follow-ups                 |
+| `st.pills`, `st.segmented_control`                                           | Yes, `None` is `"medium"`  |
+| `st.page_link`                                                               | Follow-up                  |
 
-Toolbars and card headers mix buttons with popover and menu triggers, so all six share one
-parameter, one set of values, and one set of heights.
+Toolbars and card headers mix buttons with popover and menu triggers, pills, and segmented
+controls, so all eight share one parameter, one set of values, and one set of heights.
 
-`st.pills`, `st.segmented_control`, and `st.page_link` have a different default height, so
-the same value names would not mean the same heights on them. Each needs its own decision
-about which value matches its default height, and gets its own follow-up.
+`st.pills` and `st.segmented_control` are 2rem tall by default, which is `"medium"`. They use
+the same four values and heights as buttons, so `"large"` makes them as tall as a standard
+button. Omitting `size` renders them as `"medium"`, unlike buttons, where it renders as
+`"large"`. The contract is the same: an omitted `size` is distinct from an explicit one.
+Unlike a button, an option has a fixed height and truncates a label that is too wide, so
+`size` sets its height rather than a minimum height. Like `wrap`, `size` stays out of their
+element ID, so changing it keeps the selection.
+
+`st.page_link` is a navigation row with no border or background, with a 28px link inside a
+32px row. The button heights don't map onto it, so it needs its own decision and follow-up.
 
 ### Why `size`, and why these names
 
@@ -275,8 +285,7 @@ A larger step such as `"xlarge"` could be added later without changing existing 
 
 ## Out of scope (future work)
 
-- `size` on `st.pills`, `st.segmented_control`, and `st.page_link` (follow-ups), and on
-  `st.feedback`.
+- `size` on `st.page_link` (a follow-up), and on `st.feedback`.
 - A theme option for the default button height.
 - Card header actions, which are sized in their own change.
 - Merging the internal button padding presets with the public size. This is an internal

@@ -28,6 +28,7 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     clear_date_segments,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -156,6 +157,28 @@ def test_handles_typing_selection(app: Page):
     wait_for_app_run(app)
 
     expect_markdown(app, "Value 1: 2026-01-01 09:30:00")
+
+
+def test_copied_datetime_pastes_into_another_datetime_input(app: Page):
+    """Copy yields the displayed datetime and paste accepts it back."""
+    source = get_datetime_input(app, "Datetime input 1 (base)").get_by_test_id(
+        "stDateTimeInputField"
+    )
+    copied = copy_from(source.get_by_role("spinbutton").first)
+    assert copied == "2025/11/19, 16:45"
+
+    target = get_datetime_input(app, "Datetime input 8 (empty)").get_by_test_id(
+        "stDateTimeInputField"
+    )
+    # An empty field keeps the browser's default copy behavior.
+    assert copy_from(target.get_by_role("spinbutton").first) is None
+
+    target_first_segment = target.get_by_role("spinbutton").first
+    target_first_segment.click()
+    paste_into(target_first_segment, copied)
+    wait_for_app_run(app)
+
+    expect_markdown(app, "Value 8: 2025-11-19 16:45:00")
 
 
 def test_handles_datetime_selection_with_popover(app: Page):

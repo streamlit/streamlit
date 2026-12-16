@@ -63,8 +63,9 @@ updates:
         versions: [">=0.17.0"]
       - dependency-name: "@luma.gl/*"
         # deck.gl 9.x needs luma.gl 9.x. A major bump of either side alone installs
-        # a second @luma.gl/core, and patchLumaCanvasContext then patches the copy
-        # DeckGL doesn't use. Remove both ignores in one deck.gl 10 upgrade.
+        # a second @luma.gl/core, and DeckGlJsonChart/patchLumaCanvasContext.ts then
+        # patches the copy DeckGL doesn't use. Remove both ignores together in the
+        # deck.gl 10 upgrade.
         versions: [">=10.0.0"]
       - dependency-name: "@deck.gl/*"
         # Held back together with @luma.gl/* above.
@@ -75,8 +76,8 @@ updates:
         patterns:
           - "@deck.gl/*"
           - "deck.gl"
-          - "@luma.gl/*"
           - "@loaders.gl/*"
+          - "@luma.gl/*"
           - "mapbox-gl"
       vega:
         patterns:

@@ -56,6 +56,11 @@ import {
   usePopoverInteractionFlag,
 } from "~lib/components/widgets/DateInput/focusLeave"
 import { ReorderedSegments } from "~lib/components/widgets/DateInput/ReorderedSegments"
+import {
+  focusNearestSegmentOnMouseDown,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { stepIncludesSeconds } from "~lib/components/widgets/timeStepSnap"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
@@ -70,11 +75,11 @@ import {
   calendarDateTimeToIso,
   computeStepSnap,
   dateTimesEqual,
+  formatCalendarDateTime,
   getSegmentState,
   getTypedDateFromDom,
   getTypedTimeFromDom,
   parsePastedDateTime,
-  SEGMENT_SELECTOR,
   validateDateTime,
 } from "./dateTimeInputUtils"
 import {
@@ -732,6 +737,19 @@ function SingleDateTimeInput({
     [disabled, format, includeSeconds, onChange, onEdit, toIso]
   )
 
+  // Copies the displayed datetime in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        displayValue
+          ? formatCalendarDateTime(displayValue, format, includeSeconds)
+          : null
+      )
+    },
+    [displayValue, format, includeSeconds]
+  )
+
   // Shared step-snap handler for ArrowUp/ArrowDown on time segments.
   const applyStepSnap = useCallback(
     (
@@ -1008,6 +1026,8 @@ function SingleDateTimeInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDownCapture={handleFieldKeyDown}
       >

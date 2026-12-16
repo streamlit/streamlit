@@ -24,7 +24,15 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import click
 
-from streamlit import cli_util, config, env_util, file_util, net_util, secrets
+from streamlit import (
+    cli_util,
+    config,
+    env_util,
+    file_util,
+    net_util,
+    secrets,
+    url_util,
+)
 from streamlit.errors import StreamlitSecretNotFoundError
 from streamlit.logger import get_logger
 from streamlit.watcher import report_watchdog_availability, watch_file
@@ -304,12 +312,12 @@ def _print_url(is_running_hello: bool) -> None:
     else:
         title_message = "You can now view your Streamlit app in your browser."
 
-    named_urls = []
+    named_urls: list[tuple[str, str]]
+    primary_url: str | None = None
 
     if config.is_manually_set("browser.serverAddress"):
-        named_urls = [
-            ("URL", server_util.get_url(config.get_option("browser.serverAddress")))
-        ]
+        primary_url = server_util.get_url(config.get_option("browser.serverAddress"))
+        named_urls = [("URL", primary_url)]
 
     elif (
         config.is_manually_set("server.address")
@@ -317,9 +325,8 @@ def _print_url(is_running_hello: bool) -> None:
         and config.get_option("server.address") not in {"0.0.0.0", "::"}  # noqa: S104
     ):
         # Non-wildcard specific address - show single URL
-        named_urls = [
-            ("URL", server_util.get_url(config.get_option("server.address"))),
-        ]
+        primary_url = server_util.get_url(config.get_option("server.address"))
+        named_urls = [("URL", primary_url)]
 
     elif server_address_is_unix_socket():
         named_urls = [
@@ -327,9 +334,8 @@ def _print_url(is_running_hello: bool) -> None:
         ]
 
     else:
-        named_urls = [
-            ("Local URL", server_util.get_url("localhost")),
-        ]
+        primary_url = server_util.get_url("localhost")
+        named_urls = [("Local URL", primary_url)]
 
         internal_ip = net_util.get_internal_ip()
         if internal_ip:
@@ -349,6 +355,34 @@ def _print_url(is_running_hello: bool) -> None:
         cli_util.print_to_cli(url, bold=True)
 
     cli_util.print_to_cli("")
+
+    if config.get_option("server.enableAgentApi"):
+        from streamlit.web.server.starlette import starlette_agent_routes
+
+        # Link to the schema so users can open it to learn how to call the API.
+        agent_endpoints = (
+            ("Agent API", starlette_agent_routes.ROUTE_AGENT_SCHEMA),
+            ("MCP Server", starlette_agent_routes.ROUTE_AGENT_MCP),
+        )
+        if primary_url is not None:
+            agent_base = primary_url.rstrip("/")
+            agent_urls = [
+                (label, f"{agent_base}/{path}") for label, path in agent_endpoints
+            ]
+        else:
+            # Unix socket servers have no HTTP origin, so print root-relative
+            # paths under `server.baseUrlPath`.
+            base_url_path = config.get_option("server.baseUrlPath")
+            agent_urls = [
+                (label, url_util.make_url_path(base_url_path, path))
+                for label, path in agent_endpoints
+            ]
+
+        for label, url in agent_urls:
+            cli_util.print_to_cli(f"  {label}: ", nl=False, fg="blue")
+            cli_util.print_to_cli(url, bold=True)
+
+        cli_util.print_to_cli("")
 
     if is_running_hello:
         cli_util.print_to_cli("  Ready to create your own Python apps super quickly?")

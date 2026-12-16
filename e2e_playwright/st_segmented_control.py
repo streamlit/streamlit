@@ -459,6 +459,62 @@ if st.button("Apply ignore segmented control", key="apply_ignore_sc"):
     st.text(f"Applied ignore segmented control: {ignore_single}")
     st.text(f"Applied ignore multi segmented control: {ignore_multi}")
 
+# Render all sizes in one row so a single snapshot compares their dimensions.
+SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
+    "xsmall",
+    "small",
+    "medium",
+    "large",
+]
+with st.container(horizontal=True, key="segmented_control_sizes"):
+    for size in SIZES:
+        st.segmented_control(
+            f"{size} segmented_control",
+            [size, "Other"],
+            default=size,
+            size=size,
+            label_visibility="collapsed",
+            key=f"segmented_control_size_{size}",
+        )
+
+# Compact groups with text, an icon only, and a multi selection share one
+# centered row, so any difference in their wrapper heights shows up as
+# misalignment.
+with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
+    st.segmented_control(
+        "Compact text",
+        ["Alpha", "Beta"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_text",
+    )
+    st.segmented_control(
+        "Compact icon",
+        [":material/star:", ":material/home:"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_icon",
+    )
+    st.segmented_control(
+        "Compact multi",
+        ["Alpha", "Beta"],
+        selection_mode="multi",
+        default=["Alpha"],
+        size="xsmall",
+        label_visibility="collapsed",
+        key="compact_multi",
+    )
+
+# A fixed-width compact group whose option label is too long to fit.
+st.segmented_control(
+    "Compact long label",
+    ["A long option label that is too wide for the available space"],
+    size="xsmall",
+    width=150,
+    label_visibility="collapsed",
+    key="compact_long_label",
+)
+
 # Keep this block last so it does not shift elements that earlier snapshot
 # tests capture.
 # A stretched, selected segment sits directly above a dataframe so the

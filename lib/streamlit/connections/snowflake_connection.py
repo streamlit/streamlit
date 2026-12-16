@@ -149,7 +149,7 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             params: Any = None,
         ) -> DataFrame:
             cur = self._instance.cursor()
-            with query_telemetry.record_query():
+            with query_telemetry.record_query(cur):
                 cur.execute(sql, params=params, **kwargs)
             return cur.fetch_pandas_all()  # type: ignore
 

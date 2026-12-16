@@ -35,6 +35,8 @@ import {
   findAvailableOnOrAfter,
   findAvailableOnOrBefore,
   formatCalendarDate,
+  formatDateFieldCopy,
+  getCustomQuickSelectPresets,
   getFocusedDateFallback,
   getInitialFocusedDate,
   getIsoWeekday,
@@ -53,6 +55,7 @@ import {
   parsePastedDateRange,
   readCalendarDateFromField,
   reorderSegments,
+  shouldShowBuiltInQuickSelect,
   snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
@@ -295,6 +298,42 @@ describe("formatCalendarDate", () => {
   })
 })
 
+describe("formatDateFieldCopy", () => {
+  const start = new CalendarDate(2026, 11, 1)
+  const end = new CalendarDate(2026, 11, 30)
+
+  it("formats a single date and a range", () => {
+    expect(formatDateFieldCopy([start], "DD.MM.YYYY")).toBe("01.11.2026")
+    expect(formatDateFieldCopy([start, end], "DD.MM.YYYY")).toBe(
+      "01.11.2026 \u2013 30.11.2026"
+    )
+  })
+
+  it("skips empty endpoints and returns null when there is nothing to copy", () => {
+    expect(formatDateFieldCopy([start, null], "YYYY/MM/DD")).toBe("2026/11/01")
+    expect(formatDateFieldCopy([null, null], "YYYY/MM/DD")).toBeNull()
+    expect(formatDateFieldCopy([], "YYYY/MM/DD")).toBeNull()
+  })
+
+  it.each(["YYYY/MM/DD", "DD.MM.YYYY", "MM-DD-YYYY", "YYYY-MM-DD"])(
+    "output round-trips through parseDateFieldPaste for %s",
+    format => {
+      expect(
+        parseDateFieldPaste(
+          formatDateFieldCopy([start, end], format) ?? "",
+          format,
+          {
+            allowRangePaste: true,
+          }
+        )
+      ).toEqual({ kind: "range", start, end })
+      expect(
+        parseDateFieldPaste(formatDateFieldCopy([start], format) ?? "", format)
+      ).toEqual({ kind: "date", date: start })
+    }
+  )
+})
+
 describe("createDateErrorMessage", () => {
   it("returns null when there's no error", () => {
     expect(
@@ -368,6 +407,10 @@ describe("parsePastedDate", () => {
     // verify the constructed day matches the input to reject ambiguous
     // pastes rather than silently clamping.
     expect(parsePastedDate("2024/04/31", "YYYY/MM/DD")).toBeNull()
+  })
+
+  it("returns null when the format has no token for one of the parts", () => {
+    expect(parsePastedDate("2024/01/15", "YYYY/MM")).toBeNull()
   })
 
   it("accepts valid day-of-month at month boundary (April 30)", () => {
@@ -651,6 +694,22 @@ describe("quick-select availability snapping", () => {
     })
   })
 
+  it.each([
+    {
+      description: "end is before minDate",
+      start: new CalendarDate(2019, 12, 1),
+      end: new CalendarDate(2019, 12, 8),
+    },
+    {
+      description: "start is after its end",
+      start: new CalendarDate(2024, 3, 15),
+      end: new CalendarDate(2024, 3, 8),
+    },
+  ])("drops a preset whose $description", ({ start, end }) => {
+    const preset = { id: "pastWeek", label: "Past Week", start, end }
+    expect(snapQuickSelectPreset(preset, minDate, maxDate, null)).toBeNull()
+  })
+
   it("drops a preset whose start is after maxDate", () => {
     const tightMax = new CalendarDate(2024, 3, 1)
     const preset = {
@@ -724,6 +783,20 @@ describe("quick-select availability snapping", () => {
         maxDate,
         () => true
       )
+    ).toBeNull()
+  })
+
+  it("findAvailableOnOrAfter/OnOrBefore return null at the calendar's year limits", () => {
+    // CalendarDate clamps at its limits, so stepping past them returns the same
+    // date. findAvailable stops there instead of looping forever.
+    const latest = new CalendarDate(9999, 12, 31)
+    expect(
+      findAvailableOnOrAfter(latest, minDate, undefined, () => true)
+    ).toBeNull()
+
+    const earliest = new CalendarDate("BC", 9999, 1, 1)
+    expect(
+      findAvailableOnOrBefore(earliest, earliest, undefined, () => true)
     ).toBeNull()
   })
 })
@@ -858,6 +931,13 @@ describe("readCalendarDateFromField", () => {
   it("returns null for a missing field", () => {
     expect(readCalendarDateFromField(null)).toBeNull()
   })
+
+  it("returns null for a field without date segments", () => {
+    expect(
+      readCalendarDateFromField(makeField([{ type: "literal", text: "/" }]))
+    ).toBeNull()
+    expect(readCalendarDateFromField(makeField([]))).toBeNull()
+  })
 })
 
 describe("calendarDateFromSegments", () => {
@@ -895,6 +975,32 @@ describe("calendarDateFromSegments", () => {
         { lenient: true }
       )?.toString()
     ).toBe("2020-01-10")
+  })
+
+  it("skips short years in lenient mode and returns null when no full year remains", () => {
+    // Lenient mode skips the 2-digit year and keeps reading; strict mode would
+    // abort here.
+    expect(
+      calendarDateFromSegments(
+        [
+          makeSegment("year", "20"),
+          makeSegment("year", "2020"),
+          makeSegment("month", "01"),
+          makeSegment("day", "10"),
+        ],
+        { lenient: true }
+      )?.toString()
+    ).toBe("2020-01-10")
+    expect(
+      calendarDateFromSegments(
+        [
+          makeSegment("year", "20"),
+          makeSegment("month", "01"),
+          makeSegment("day", "10"),
+        ],
+        { lenient: true }
+      )
+    ).toBeNull()
   })
 
   it("aborts on a non-numeric segment in strict mode", () => {
@@ -1024,5 +1130,120 @@ describe("createDateErrorMessage unavailable", () => {
     expect(createDateErrorMessage("unavailable", false, "", "")).toBe(
       "**Error**: Date is unavailable. Choose an available date."
     )
+  })
+})
+
+describe("shouldShowBuiltInQuickSelect", () => {
+  const oldMin = new CalendarDate(2000, 1, 1)
+  const make = (
+    quickSelectMode: DateInputProto.QuickSelectMode,
+    isRange: boolean
+  ): DateInputProto => DateInputProto.create({ quickSelectMode, isRange })
+
+  it("shows built-in presets only for default-mode ranges with an old minimum", () => {
+    const mode = DateInputProto.QuickSelectMode
+    expect(
+      shouldShowBuiltInQuickSelect(make(mode.DEFAULT, true), oldMin)
+    ).toBe(true)
+    expect(
+      shouldShowBuiltInQuickSelect(make(mode.DEFAULT, false), oldMin)
+    ).toBe(false)
+    expect(shouldShowBuiltInQuickSelect(make(mode.HIDDEN, true), oldMin)).toBe(
+      false
+    )
+    expect(shouldShowBuiltInQuickSelect(make(mode.CUSTOM, true), oldMin)).toBe(
+      false
+    )
+  })
+})
+
+describe("getCustomQuickSelectPresets", () => {
+  const minDate = new CalendarDate(2024, 1, 1)
+  const maxDate = new CalendarDate(2024, 12, 31)
+  const make = (
+    isRange: boolean,
+    options: { label: string; dates: string[] }[],
+    quickSelectMode = DateInputProto.QuickSelectMode.CUSTOM
+  ): DateInputProto =>
+    DateInputProto.create({
+      isRange,
+      quickSelectMode,
+      quickSelectOptions: options.map(option =>
+        DateInputProto.QuickSelectOption.create(option)
+      ),
+    })
+
+  it("returns undefined unless the mode is custom", () => {
+    const options = [{ label: "A", dates: ["2024-03-01"] }]
+    expect(
+      getCustomQuickSelectPresets(
+        make(false, options, DateInputProto.QuickSelectMode.DEFAULT),
+        minDate,
+        maxDate
+      )
+    ).toBeUndefined()
+    expect(
+      getCustomQuickSelectPresets(
+        make(false, options, DateInputProto.QuickSelectMode.HIDDEN),
+        minDate,
+        maxDate
+      )
+    ).toBeUndefined()
+  })
+
+  it("keeps order, labels, and dates without snapping", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "B", dates: ["2023-06-01", "2024-02-01"] },
+        { label: "A", dates: ["2024-03-01", "2024-03-05"] },
+      ]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.map(p => p.label)).toEqual(["B", "A"])
+    expect(presets?.map(p => p.id)).toEqual(["0", "1"])
+    expect(presets?.[0].start.toString()).toBe("2023-06-01")
+    expect(presets?.[0].end.toString()).toBe("2024-02-01")
+    expect(presets?.map(p => p.isDisabled)).toEqual([true, false])
+  })
+
+  it("uses the single date as both start and end", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(false, [{ label: "A", dates: ["2024-03-01"] }]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.[0].start.toString()).toBe("2024-03-01")
+    expect(presets?.[0].end.toString()).toBe("2024-03-01")
+    expect(presets?.[0].isDisabled).toBe(false)
+  })
+
+  it("disables inverted ranges and unavailable endpoints", () => {
+    const isDateUnavailable = (date: DateValue): boolean =>
+      date.toString() === "2024-03-02"
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "Inverted", dates: ["2024-03-05", "2024-03-01"] },
+        { label: "Unavailable end", dates: ["2024-03-01", "2024-03-02"] },
+        { label: "Same day", dates: ["2024-03-01", "2024-03-01"] },
+      ]),
+      minDate,
+      maxDate,
+      isDateUnavailable
+    )
+    expect(presets?.map(p => p.isDisabled)).toEqual([true, true, false])
+  })
+
+  it("skips entries whose dates do not fit the widget mode", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "One date", dates: ["2024-03-01"] },
+        { label: "Bad", dates: ["2024-03-01", "nope"] },
+        { label: "Good", dates: ["2024-03-01", "2024-03-02"] },
+      ]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.map(p => p.label)).toEqual(["Good"])
   })
 })

@@ -37,6 +37,7 @@ import {
 } from "~lib/AppNode"
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { STEP_BLOCK_ATTRIBUTE } from "~lib/components/core/Layout/stepConnector"
+import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import {
   forwardMsgMetadata,
@@ -559,6 +560,59 @@ describe("FlexBoxContainer layout props", () => {
         },
       })
 
+    it.each([
+      [
+        "pixel-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { pixelHeight: 400 },
+        true,
+      ],
+      [
+        "rem-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { remHeight: 20 },
+        true,
+      ],
+      [
+        "content-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { useContent: true },
+        false,
+      ],
+      [
+        "stretch-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { useStretch: true },
+        false,
+      ],
+      [
+        "fixed-height horizontal",
+        BlockProto.FlexContainer.Direction.HORIZONTAL,
+        { pixelHeight: 400 },
+        false,
+      ],
+    ])(
+      "sets the fixed-height print attribute only on pixel- or rem-height vertical containers: %s",
+      (_label, direction, heightConfig, expected) => {
+        renderWithContexts(
+          makeVerticalBlockComponent(
+            makeVerticalBlock([], {
+              heightConfig,
+              flexContainer: { direction },
+            })
+          )
+        )
+
+        const testId =
+          direction === BlockProto.FlexContainer.Direction.VERTICAL
+            ? "stVerticalBlock"
+            : "stHorizontalBlock"
+        expect(
+          screen.getByTestId(testId).hasAttribute(PRINT_FIXED_HEIGHT_ATTRIBUTE)
+        ).toBe(expected)
+      }
+    )
+
     it("keeps flex for a stretch-height container in a fixed-height parent", () => {
       renderWithContexts(
         makeVerticalBlockComponent(
@@ -830,6 +884,129 @@ describe("BlockNodeRenderer step blocks", () => {
       STEP_BLOCK_ATTRIBUTE,
       "true"
     )
+  })
+})
+
+describe("BlockNodeRenderer card blocks", () => {
+  const widgetMgr = new WidgetStateManager({
+    sendRerunBackMsg: vi.fn(),
+    formsDataChanged: vi.fn(),
+  })
+
+  function makeBlockNodeComponent(node: BlockNode): ReactElement {
+    return (
+      <BlockNodeRenderer
+        node={node}
+        scriptRunId=""
+        scriptRunState={ScriptRunState.NOT_RUNNING}
+        widgetsDisabled={false}
+        widgetMgr={widgetMgr}
+        // @ts-expect-error - uploadClient is required
+        uploadClient={undefined}
+      />
+    )
+  }
+
+  function makeSlot(
+    children: AppNode[],
+    direction: BlockProto.FlexContainer.Direction
+  ): BlockNode {
+    return new BlockNode(
+      FAKE_SCRIPT_HASH,
+      children,
+      new BlockProto({
+        allowEmpty: false,
+        flexContainer: { direction },
+        widthConfig: { useContent: true },
+      })
+    )
+  }
+
+  function makeCard(
+    slots: { extras?: AppNode[]; body?: AppNode[] },
+    cardProps: Partial<BlockProto.Card.$Properties> = {},
+    blockProps: Partial<BlockProto.$Properties> = {}
+  ): BlockNode {
+    const { Direction } = BlockProto.FlexContainer
+    return new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [
+        makeSlot(slots.body ?? [], Direction.VERTICAL),
+        makeSlot(slots.extras ?? [], Direction.HORIZONTAL),
+      ],
+      new BlockProto({
+        allowEmpty: true,
+        card: { label: "Revenue", border: true, ...cardProps },
+        heightConfig: { useStretch: true },
+        widthConfig: { useStretch: true },
+        ...blockProps,
+      })
+    )
+  }
+
+  it("renders the header with an empty body and no slots", () => {
+    renderWithContexts(makeBlockNodeComponent(makeCard({})))
+
+    expect(screen.getByRole("group", { name: "Revenue" })).toBeVisible()
+    expect(screen.queryByTestId("stCardHeaderExtras")).not.toBeInTheDocument()
+  })
+
+  it("renders each slot's children in its own place", () => {
+    renderWithContexts(
+      makeBlockNodeComponent(
+        makeCard({
+          extras: [text("extras child")],
+          body: [text("body child")],
+        })
+      )
+    )
+
+    const card = screen.getByTestId("stCard")
+    const header = screen.getByTestId("stCardHeader")
+    expect(card).toContainElement(screen.getByText("body child"))
+    expect(screen.getByTestId("stCardHeaderExtras")).toContainElement(
+      screen.getByText("extras child")
+    )
+    expect(header).toContainElement(screen.getByTestId("stCardHeaderExtras"))
+    expect(header).not.toContainElement(screen.getByText("body child"))
+  })
+
+  it("keeps a stretching card at least a grid column wide in a row", () => {
+    const row = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [makeCard({}, {}, { id: "$$ID-abc123-row_card" })],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {
+          direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+        },
+        widthConfig: { useStretch: true },
+      })
+    )
+    renderWithContexts(makeBlockNodeComponent(row))
+
+    const cardWrapper = screen
+      .getAllByTestId("stLayoutWrapper")
+      .find(wrapper => wrapper.classList.contains("st-key-row_card"))
+    expect(cardWrapper).toHaveStyle({ flex: "1 1 12.5rem" })
+  })
+
+  it("places st-key-* on the layout wrapper", () => {
+    renderWithContexts(
+      makeBlockNodeComponent(
+        makeCard(
+          { body: [text("body child")] },
+          {},
+          { id: "$$ID-abc123-my_card" }
+        )
+      )
+    )
+
+    // The card's own wrapper is the outermost one, ahead of its slots'.
+    expect(screen.getAllByTestId("stLayoutWrapper")[0]).toHaveClass(
+      "st-key-my_card"
+    )
+    expect(screen.getByTestId("stCard").className).not.toContain("st-key-")
   })
 })
 

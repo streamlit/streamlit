@@ -75,12 +75,12 @@ _LOGGER: Final = get_logger(__name__)
 _T = TypeVar("_T")
 
 _ROUTE_AGENT_INTERACT: Final = "_stcore/agent/interact"
-_ROUTE_AGENT_SCHEMA: Final = "_stcore/agent/openapi.json"
+ROUTE_AGENT_SCHEMA: Final = "_stcore/agent/openapi.json"
 # Must stay at the same depth as `_ROUTE_AGENT_INTERACT`: the `interact` tool
 # returns the interact route's response body unchanged, and its media URLs
 # (`../../media/<id>`) are relative to the request path. The MCP route tests
 # resolve those URLs from this path and fail if it moves.
-_ROUTE_AGENT_MCP: Final = "_stcore/agent/mcp"
+ROUTE_AGENT_MCP: Final = "_stcore/agent/mcp"
 
 # Every method a route registers, so none falls through to the static files
 # mount. Starlette adds HEAD to GET.
@@ -431,8 +431,8 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
     enabled = bool(config.get_option("server.enableAgentApi"))
     registry = interaction.AgentSessionRegistry(runtime) if enabled else None
     interact_path = make_url_path(base_url or "", _ROUTE_AGENT_INTERACT)
-    schema_path = make_url_path(base_url or "", _ROUTE_AGENT_SCHEMA)
-    mcp_path = make_url_path(base_url or "", _ROUTE_AGENT_MCP)
+    schema_path = make_url_path(base_url or "", ROUTE_AGENT_SCHEMA)
+    mcp_path = make_url_path(base_url or "", ROUTE_AGENT_MCP)
 
     # Built on the first request so an app that never serves it pays nothing,
     # then cached: it depends only on `enabled`, read once above, and on the

@@ -20,7 +20,12 @@ from streamlit import runtime
 from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import is_in_form
-from streamlit.elements.lib.layout_utils import Width, create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
+    Width,
+    create_layout_config,
+    get_button_like_size_proto,
+)
 from streamlit.elements.lib.options_selector_utils import create_mappings
 from streamlit.elements.lib.policies import check_widget_policies
 from streamlit.elements.lib.utils import (
@@ -126,6 +131,7 @@ class MenuButtonMixin:
         width: Width = "content",
         format_func: Callable[[Any], str] = str,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> T | None:
         r"""Display a dropdown menu button widget.
 
@@ -273,6 +279,24 @@ class MenuButtonMixin:
             expansion arrow remain visible. This parameter controls only the
             trigger label; menu option labels are unaffected.
 
+        size : "xsmall", "small", "medium", "large", or None
+            The minimum height of the menu button. This can be one of the
+            following:
+
+            - ``None`` (default): The menu button uses the standard height,
+              which looks the same as ``"large"``.
+            - ``"xsmall"``: 1.5rem.
+            - ``"small"``: 1.75rem.
+            - ``"medium"``: 2rem.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the menu
+            button taller. ``size`` doesn't change what ``width`` means, but
+            with ``width="content"`` smaller sizes make the menu button
+            narrower. Use ``"xsmall"`` and ``"small"`` for dense desktop
+            toolbars, because touch screens need larger targets.
+
         Returns
         -------
         any or None
@@ -316,6 +340,7 @@ class MenuButtonMixin:
             width=width,
             format_func=format_func,
             wrap=wrap,
+            size=size,
             ctx=ctx,
         )
 
@@ -335,10 +360,12 @@ class MenuButtonMixin:
         width: Width = "content",
         format_func: Callable[[Any], str] = str,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         ctx: ScriptRunContext | None = None,
     ) -> T | None:
         key = to_key(key)
         label = "" if label is None else to_str(label)
+        size_proto = get_button_like_size_proto(size)
         on_click = validate_on_change_mode(
             on_click,
             supported_modes=(),
@@ -398,6 +425,7 @@ class MenuButtonMixin:
             type=type,
             icon=icon,
             width=width,
+            size=size,
         )
 
         menu_button_proto = MenuButtonProto()
@@ -406,6 +434,7 @@ class MenuButtonMixin:
         menu_button_proto.options[:] = formatted_options
         menu_button_proto.type = type
         menu_button_proto.disabled = disabled
+        menu_button_proto.size = size_proto
         if wrap is not None:
             menu_button_proto.wrap = wrap
 

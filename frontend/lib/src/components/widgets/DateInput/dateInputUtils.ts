@@ -26,18 +26,14 @@ import type { DateSegment as IDateSegment } from "react-stately"
 
 import { DateInput as DateInputProto } from "@streamlit/protobuf"
 
+import { SEGMENT_SELECTOR } from "~lib/components/widgets/segmentedField"
+
 /**
  * Date utilities using `@internationalized/date`. Wire format is always
  * ISO 8601 (`YYYY-MM-DD`). `element.format` controls display order only.
  */
 
 type FormatToken = "Y" | "M" | "D"
-
-/**
- * Editable segments. Matched on `data-type` rather than `role`, which React Aria
- * replaces with `textbox` on iOS. Literals are the separators between segments.
- */
-export const SEGMENT_SELECTOR = '[data-type]:not([data-type="literal"])'
 
 const TOKEN_TO_SEGMENT_TYPE: Record<FormatToken, "year" | "month" | "day"> = {
   Y: "year",
@@ -190,7 +186,10 @@ export interface QuickSelectPreset {
   id: string
   label: string
   start: CalendarDate
+  /** Equals `start` for a single-date preset. */
   end: CalendarDate
+  /** Set for custom presets that cannot be chosen. They stay in the list. */
+  isDisabled?: boolean
 }
 
 /** Range-mode quick-select presets. `end` is always today. */
@@ -348,6 +347,62 @@ export function filterQuickSelectPresets(
     .filter((preset): preset is QuickSelectPreset => preset !== null)
 }
 
+/**
+ * Whether to show the built-in presets. Only the default mode does: range
+ * inputs whose `minDate` is more than two years in the past.
+ */
+export function shouldShowBuiltInQuickSelect(
+  element: DateInputProto,
+  minDate: CalendarDate
+): boolean {
+  return (
+    element.quickSelectMode === DateInputProto.QuickSelectMode.DEFAULT &&
+    element.isRange &&
+    isOlderThanTwoYears(minDate)
+  )
+}
+
+/**
+ * Builds the app-defined quick-select presets, or returns `undefined` when the
+ * app did not supply any. Keeps presets as given without snapping or dropping
+ * them, and marks a preset disabled when an endpoint is outside min/max or
+ * unavailable, or when a range ends before it starts.
+ */
+export function getCustomQuickSelectPresets(
+  element: DateInputProto,
+  minDate: CalendarDate,
+  maxDate: CalendarDate | undefined,
+  isDateUnavailable?: ((date: DateValue) => boolean) | null
+): QuickSelectPreset[] | undefined {
+  if (element.quickSelectMode !== DateInputProto.QuickSelectMode.CUSTOM) {
+    return undefined
+  }
+  const presets: QuickSelectPreset[] = []
+  element.quickSelectOptions.forEach((option, index) => {
+    const dates = (option.dates ?? []).map(iso => isoToCalendarDate(iso))
+    const start = dates[0]
+    const end = element.isRange ? dates[1] : start
+    // Defensive: the backend always sends one ISO date per single preset and
+    // two per range; skip anything malformed instead of rendering a broken item.
+    if (!start || !end || dates.length !== (element.isRange ? 2 : 1)) {
+      return
+    }
+    presets.push({
+      id: String(index),
+      label: option.label ?? "",
+      start,
+      end,
+      isDisabled:
+        start.compare(end) > 0 ||
+        [start, end].some(
+          date =>
+            validateDate(date, minDate, maxDate, isDateUnavailable) !== null
+        ),
+    })
+  })
+  return presets
+}
+
 export type DateValidationErrorType =
   | "beforeMin"
   | "afterMax"
@@ -426,6 +481,21 @@ export function formatCalendarDate(
       return pad(date.day, 2)
     })
     .join(separator)
+}
+
+/**
+ * Formats a date field's clipboard text: each non-empty date in `format`,
+ * joined by ` – `. `parseDateFieldPaste` accepts the result. Returns null
+ * when every date is empty.
+ */
+export function formatDateFieldCopy(
+  dates: readonly (CalendarDate | null)[],
+  format: string
+): string | null {
+  const formatted = dates.flatMap(date =>
+    date ? [formatCalendarDate(date, format)] : []
+  )
+  return formatted.length > 0 ? formatted.join(" \u2013 ") : null
 }
 
 /**

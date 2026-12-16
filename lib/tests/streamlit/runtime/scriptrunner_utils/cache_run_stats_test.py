@@ -207,12 +207,18 @@ def test_is_in_cache_code_is_false_while_waiting_or_computing() -> None:
 
 
 def test_totals_add_every_count_and_time() -> None:
-    """Adding run totals sums every count and time, and the overlap."""
+    """Adding run totals sums every count and time, and keeps the longer miss."""
     totals = RunCacheTotals()
     other = RunCacheTotals(
-        cache_data=CacheTotals(calls=4, hits=3, misses=1, stale_hits=1),
+        cache_data=CacheTotals(
+            calls=4, hits=3, misses=1, stale_hits=1, longest_compute_time=1.25
+        ),
         cache_resource=CacheTotals(
-            calls=1, compute_time=2.0, wait_time=1.0, overhead_time=0.5
+            calls=1,
+            compute_time=2.0,
+            wait_time=1.0,
+            overhead_time=0.5,
+            longest_compute_time=2.0,
         ),
         async_overlap_time=0.25,
     )
@@ -220,9 +226,15 @@ def test_totals_add_every_count_and_time() -> None:
     totals.add(other)
     totals.add(other)
 
-    assert totals.cache_data == CacheTotals(calls=8, hits=6, misses=2, stale_hits=2)
+    assert totals.cache_data == CacheTotals(
+        calls=8, hits=6, misses=2, stale_hits=2, longest_compute_time=1.25
+    )
     assert totals.cache_resource == CacheTotals(
-        calls=2, compute_time=4.0, wait_time=2.0, overhead_time=1.0
+        calls=2,
+        compute_time=4.0,
+        wait_time=2.0,
+        overhead_time=1.0,
+        longest_compute_time=2.0,
     )
     assert totals.async_overlap_time == 0.5
 

@@ -22,10 +22,11 @@ The proto field comments are the source of truth for each field's meaning. The f
 | Commands | `commands` | Tracked `st.*` commands in call order: name, arguments (keyword, type name, position, and `len:<n>` or `val:<bool>` metadata) and time. See [Command tracking](#command-tracking). |
 | Run timing | `exec_time`, `prep_time` | Microseconds. See [Run timing](#run-timing). |
 | Run type | `is_fragment_run` | Whether the run was fragment-only. |
-| Cache | `cache_usage` | For `st.cache_data` and `st.cache_resource` separately, the run's hits, misses and stale hits, and the time spent computing on misses, waiting for another caller's computation and on other cache overhead; and the run's total cache time across both. See [Cache totals](#cache-totals). |
-| Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's start, wall-clock, CPU, command, cache and query times, and how long the script thread waited for them. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
+| Cache | `cache_usage` | For `st.cache_data` and `st.cache_resource` separately: hits, misses, stale hits, compute, wait, and overhead time, and the longest miss's compute time. Also the run's total cache time across both. See [Cache totals](#cache-totals). |
+| Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's start, wall-clock, CPU, command, cache, and query times, including that run's longest query, and how long the script thread waited. Also the main script's longest cache miss and query. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
 | CPU time | `script_cpu_time`, `command_cpu_time`, `parallel_fragment_cpu_time`, `process_cpu_time` | Microseconds of CPU time of the script thread, listed commands, parallel fragment runs and the whole process. `optional`, so 0 is still sent. See [CPU time](#cpu-time). |
-| Queries | `query_usage` | The run's query count across the Snowflake connector, SQLAlchemy and Snowpark, and their time, with the time inside listed commands and cached functions. Unset when no query was recorded. See [Query totals](#query-totals). |
+| Queries | `query_usage` | The run's query count across the Snowflake connector, SQLAlchemy, and Snowpark; their time, including time inside listed commands and cached functions; and the longest timed query. Unset when no query was recorded. See [Query totals](#query-totals). |
+| | `snowflake_queries` | The run's first 50 Snowflake query IDs, each with where it ran and its hashed app source locations. Present in the `PageProfile` sent to each browser, and forwarded only to a host that receives metrics by `postMessage`. See [Snowflake queries](#snowflake-queries). |
 | Data size | `arrow_bytes` | Bytes of the Arrow data the run serialized for dataframes, data editors, tables, Arrow-backed charts and custom component dataframe arguments. `optional`, so 0 is still sent. See [Data size](#data-size). |
 | Server process | `server_uptime_seconds` | Seconds since the runtime started, read at the start of the run. `optional`, so 0 is still sent. |
 | | `agent_api_usage` | Agent API counts since the process started. Unset while every count is zero. |
@@ -43,7 +44,7 @@ The proto field comments are the source of truth for each field's meaning. The f
 - **IDs**: the anonymous ID cookie, machine IDs, `reportHash` (a hash of the installation ID and main script path), `appId` and `sessionId`.
 - **Versions and environment**: `source` (`"browser"`), the Streamlit and Python versions, the server OS, `isHello`, `hasDisplay`, `isWebdriver` and `dev`.
 - **Host metadata**, when the host provides it: `hostedAt`, `owner`, `repo`, `branch`, `mainModule` and `creatorId`.
-- **Page context**: URL, title, path, referrer, query string, locale and user agent.
+- **Page context**: URL, title, path, referrer, query string, locale and user agent. `MetricsManager` caps the URL, referrer and query string at `MAX_CONTEXT_URL_LENGTH` and the title at `MAX_CONTEXT_TITLE_LENGTH`. For an oversized same-origin URL or referrer, it drops the query string before truncating.
 
 The event schema is `proto/streamlit/proto/MetricsEvent.proto`. Each page profile field is mirrored there under the same name ("Same as PageProfile.x"), because the event is built by spreading the page profile.
 
@@ -56,6 +57,8 @@ Other usage events are `viewReport` (once per page load), `updateReport` (each `
 - **Unset or `""`**: the HTTPS destinations listed in the JSON file at `DEFAULT_METRICS_CONFIG`, cached in `localStorage`.
 - **`"postMessage"`**: each event goes to the host window as a `METRICS_EVENT` message.
 - **An HTTPS URL**: that URL instead of the defaults. A non-HTTPS URL is rejected, which turns sending off.
+
+`buildEventProto` drops `snowflakeQueries` from the `pageProfile` event unless `metricsUrl` is `"postMessage"`, so query IDs are forwarded only to the host window, never to an HTTP destination. The server still sends them to every browser viewing the app, in the `PageProfile` message, because it doesn't know where the browser sends metrics.
 
 Dev builds of the frontend (`IS_DEV_ENV`) log events to the console instead of sending them. `make debug` passes `--browser.gatherUsageStats=false`, so it produces no page profiles. To check new fields end to end, run the app with `uv run streamlit run` and inspect the `page_profile` ForwardMsg or the event. A source checkout runs in development mode, which rejects `--server.port`, so also pass `--global.developmentMode=false` to choose a port.
 
@@ -104,6 +107,8 @@ Async cached calls awaited concurrently on one event loop each count the wall-cl
 
 The overlap is measured only within one thread. Times from different threads are added together, so when cached calls on several threads run at the same time, the totals can exceed the time the run took. `parallel_fragment_usage` reports the parallel fragments' share. Other threads the app attaches have no such breakdown, so subtracting their cache times from `exec_time` can give a negative user code time.
 
+`longest_compute_time`, on `cache_data` and on `cache_resource`, is the compute time of the run's longest single miss of that type. Next to `compute_time`, it shows whether the run's miss time came from one slow call or from several. It's measured the same way as `compute_time`: listed commands during the miss are left out, and a nested cached call counts as part of the outer miss. `CacheTotals.add` keeps the max across threads, including parallel fragment workers, so it's never more than `compute_time`. For the fragments' and the main script's longest misses, see [Parallel fragments](#parallel-fragments).
+
 Each thread records into its own `ThreadRunStats` (`lib/streamlit/runtime/scriptrunner_utils/run_stats.py`) without a lock, which keeps a cache hit's added cost to one or two microseconds. The record holds the thread's listed command time, its `ThreadCacheStats` and its `QueryTotals`, and new per-thread values belong there too. A thread takes `RunStats`'s lock only once per run, to register, and a parallel fragment once per fragment run. `create_page_profile_message` combines the threads' totals. A thread the script doesn't join can still be adding to its totals while they're read, so its calls can be partly included.
 
 ## Parallel fragments
@@ -111,12 +116,20 @@ Each thread records into its own `ThreadRunStats` (`lib/streamlit/runtime/script
 Fragments with `parallel=True` run on worker threads alongside the main script, and only in full runs. When the run gathers usage stats, `_run_parallel_fragment` (`fragment.py`) records each one with `ParallelFragmentUsageStats.recording_run` (`lib/streamlit/runtime/scriptrunner_utils/parallel_fragment_stats.py`). For each fragment run, `parallel_fragment_usage` reports:
 
 - When it started, measured from the start of the script run, and its wall-clock time. A run still going when the page profile is built counts up to then.
-- The time of its listed commands, its cache time, and its query time with the parts inside recorded cached calls and listed commands. `RunStats.recording_into` gives the worker thread the fragment run's own `ThreadRunStats` while the fragment runs, because one worker thread can run several fragments one after another. Threads the fragment attaches get their own records, so only the worker counts toward the fragment.
+- Its listed-command time, its cache time, and its query time, including the parts inside recorded cached calls and listed commands. `RunStats.recording_into` gives the worker thread the fragment run's own `ThreadRunStats` while the fragment runs, because one worker thread can run several fragments one after another. Threads the fragment attaches get their own records, so only the worker counts toward the fragment.
+- `longest_query_time`: the time of its longest timed query, measured the same way as `query_time`.
 - Its worker thread's CPU time. See [CPU time](#cpu-time).
 
-The first `_MAX_PARALLEL_FRAGMENT_RUNS` (25) runs to start are listed, and later ones are added together into `overflow`. `run_count` and `cache_usage`, which has the per-type cache counts and times, cover every run. `wait_time` is how long the script thread waited for the fragments after the script ended. Normally that's `ParallelFragmentCoordinator.join()`. When the script ends early, for example with `st.stop()`, a rerun or an uncaught exception, it's `drain()`. If `join()` itself raises, both count, because `drain()` runs after it.
+The first `_MAX_PARALLEL_FRAGMENT_RUNS` (25) runs to start are listed individually. Later runs are combined into `overflow`, which sums their times, except `longest_query_time`, which is the longest across those runs. `run_count` and `cache_usage` cover every run, so each `longest_compute_time` in that `cache_usage` is the longest miss across all fragment runs. `wait_time` is how long the script thread waited for the fragments after the script ended. Normally that's `ParallelFragmentCoordinator.join()`. When the script ends early, for example with `st.stop()`, a rerun or an uncaught exception, it's `drain()`. If `join()` itself raises, both count, because `drain()` runs after it.
 
 The fragments' commands, cached calls and queries are also in the top-level `commands`, `cache_usage` and `query_usage`. A fragment's user code time is its `exec_time` minus its command and cache times. Its `query_time - query_time_in_cache - query_time_in_commands` is the part of that spent in queries. The main script's is `exec_time - prep_time - wait_time`, minus the top-level command and cache times less the fragments'. Threads that a fragment attaches with `add_script_run_ctx` count toward the main script. Their time usually overlaps `wait_time`, while the script thread waits for the fragment, so subtracting both can make the main script's user code time negative. A nested parallel fragment is a run of its own, and its parent doesn't wait for it.
+
+The page-level longest times include the fragment workers. A total minus the fragments' part gives the main script's total, but that doesn't work for a longest time, so `ParallelFragmentUsage` reports the main script's longest times directly:
+
+- `main_cache_data_longest_compute_time` and `main_cache_resource_longest_compute_time`: its longest miss of each cache type.
+- `main_longest_query_time`: its longest timed query.
+
+`_fill_parallel_fragment_usage` takes each max over every thread except the fragment workers, so threads a fragment attaches with `add_script_run_ctx` count toward the main script. When no parallel fragment ran, `parallel_fragment_usage` is unset, and the page-level longest times are the main script's.
 
 ## Query totals
 
@@ -129,12 +142,17 @@ The fragments' commands, cached calls and queries are also in the top-level `com
 How queries are counted:
 
 - **What's timed**: only the driver's execute call, not fetching results.
+- **Longest query**: `longest_time` is the time of the run's longest single timed query. Next to `time`, it shows whether the run's query time came from one slow query or from several. `QueryTotals.add` keeps the max across threads, including parallel fragment workers, so it's never more than `time`. Untimed Snowpark queries don't affect it. For the fragments' and the main script's longest queries, see [Parallel fragments](#parallel-fragments).
 - **Cache hits and retries**: a cache hit runs no query, so nothing is recorded for it. Each retry counts as its own query.
 - **Overlap with commands and cache**: each timed query's time also counts toward at most one overlap total: `time_in_commands` if it ran inside a listed command, otherwise `time_in_cache` if a recorded cached call was open on its thread (`ThreadCacheStats.is_in_call`). That's the test command time uses, so it matches everything the call's times include: its computation, the cache's own work such as `hash_funcs`, and in async code, other tasks' queries while it awaits. Analysis can then subtract query time without counting it twice.
 - **Failed commands**: the overlap is decided when the query runs. A listed command that raises is listed with time 0, and its time stays in user code, but its queries' time still counts in `time_in_commands`. In runs where a command fails, part of the user code time can be query time.
 - **Snowpark**: a Snowpark query counts toward the run that's current when it finishes, so one still running on an attached thread across a rerun counts toward the next run. The active session is watched from the start of a run, so a session the script creates or first gets with Snowpark directly, rather than through `SnowflakeConnection.session()`, is watched only from the next run.
 - **Attached threads**: threads a cached function attaches with `add_script_run_ctx` record their queries as their own, so those are counted twice: as queries and in the outer call's compute time.
 - **Usage stats off**: nothing is installed when `browser.gatherUsageStats` is off.
+
+## Snowflake queries
+
+`snowflake_queries` lists the run's Snowflake query IDs and where each one ran. The recorded queries are the same ones as the totals, including failed queries, except Snowpark's describe queries. Each location is a line number and a hash of the whole file, not a path or a function name. The hash is SHA-256 of the file's bytes, not `calc_hash`, so it can be reproduced from the file. The proto comments and `query_telemetry.py` define the fields and which queries are listed.
 
 ## CPU time
 
@@ -195,7 +213,7 @@ Choose the channel first. The page profile is for understanding how apps behave 
 
 Rules for new page profile fields:
 
-- **Anonymous.** Record counts, durations, values from a small fixed set, and random IDs. Never record names, keys, labels, paths, argument values or query text, and never hashes of them, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
+- **Anonymous.** Record counts, durations, values from a small fixed set, and identifiers that carry no content, such as a random ID or a Snowflake query ID. Snowflake assigns a UUID to each query. That ID is not a name, a path, or the SQL, and it identifies the query only for someone allowed to read that account's query history. A hash of a whole file's bytes is the same kind of identifier: it is not a hash of a short name, so it matches a file only for someone who already has the file. Never record names, keys, labels, paths, argument values or query text, and never hashes of those, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
 - **Fixed size per run.** Prefer per-run totals. If a list is needed, cap it and document what happens past the cap.
 - **Only what varies between real apps.** Record values that depend on the app, its data, its hosting, the network, the device or how people use it. Costs that are fixed for a given input, such as how long one element type takes to draw, belong in the performance suite (`.github/workflows/performance.yml`).
 - **Measure where the value is already known.** Don't add a serialization pass or a lock to the hot path to get a number. Keep overhead negligible next to the work being measured, for example a cache hit's argument hashing.

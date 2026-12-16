@@ -44,6 +44,11 @@ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constant
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+import {
+  focusNearestSegmentOnMouseDown,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
   SHIFT_VIEWPORT_PADDING,
@@ -61,18 +66,22 @@ import {
   applyPartialSegmentToDate,
   calendarDateToIso,
   datesEqual,
+  formatDateFieldCopy,
   getSafeLocale,
   isSegmentCleared,
   isValidSegmentValue,
   parseDateFieldPaste,
+  type QuickSelectPreset,
   readCalendarDateFromField,
-  SEGMENT_SELECTOR,
 } from "./dateInputUtils"
 import {
   handlePassivePreviewFieldTab,
   isConcreteOutsideLeave,
   usePopoverInteractionFlag,
 } from "./focusLeave"
+import QuickSelect, {
+  DATE_INPUT_QUICK_SELECT_POPOVER_CLASS,
+} from "./QuickSelect"
 import { ReorderedSegments } from "./ReorderedSegments"
 import {
   StyledCalendarButton,
@@ -93,6 +102,7 @@ import {
 
 const POPOVER_EXCLUDE_SELECTORS = [
   `.${DATE_INPUT_HEADER_PICKER_POPOVER_CLASS}`,
+  `.${DATE_INPUT_QUICK_SELECT_POPOVER_CLASS}`,
 ] as const
 
 interface SingleDateInputProps {
@@ -138,6 +148,9 @@ interface SingleDateInputProps {
   formResetKey: number
   /** When set, dates matching the predicate cannot be selected. */
   isDateUnavailable?: (date: DateValue) => boolean
+  /** App-defined quick-select presets, one date each (`start`). Shown below
+   * the calendar. Unselectable presets are disabled. */
+  customQuickSelectPresets?: QuickSelectPreset[]
 }
 
 /** True when close/blur should notify the parent, including a full clear
@@ -208,6 +221,7 @@ function SingleDateInput({
   formCommit,
   formResetKey,
   isDateUnavailable,
+  customQuickSelectPresets,
 }: SingleDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -566,6 +580,35 @@ function SingleDateInput({
     onChange(null)
   }, [onChange])
 
+  const quickSelectTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const quickSelectItems = useMemo(
+    () =>
+      customQuickSelectPresets?.map(({ id, label, isDisabled }) => ({
+        id,
+        label,
+        isDisabled,
+      })) ?? [],
+    [customQuickSelectPresets]
+  )
+  const activePresetId =
+    customQuickSelectPresets?.find(preset =>
+      datesEqual(preset.start, displayValue)
+    )?.id ?? null
+
+  // Like the range input, choosing a preset commits the value but leaves the
+  // calendar open; only the quick-select list closes.
+  const handleQuickSelect = useCallback(
+    (presetId: string): void => {
+      const preset = customQuickSelectPresets?.find(p => p.id === presetId)
+      if (preset) {
+        setDisplayValue(preset.start)
+        hasEditedRef.current = false
+        onChange(preset.start)
+      }
+    },
+    [onChange, customQuickSelectPresets]
+  )
+
   // Toggle the active calendar dialog (React Aria DatePicker pattern: popup
   // state lives on this button, not the roleless field wrapper).
   const handleCalendarButtonClick = useCallback(
@@ -632,6 +675,14 @@ function SingleDateInput({
     [disabled, format, onChange, displayValue, minDate]
   )
 
+  // Copies the displayed date in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(e, formatDateFieldCopy([displayValue], format))
+    },
+    [displayValue, format]
+  )
+
   // Passive preview stays open on Tab to the calendar button; closes on leave.
   // Alt+ArrowDown opens the active calendar.
   const handleFieldKeyDown = useCallback(
@@ -666,15 +717,26 @@ function SingleDateInput({
   )
 
   // In active mode: Tab cycles focus within the calendar (focus trap).
-  // In passive mode: Tab closes the popover and returns focus to the field.
-  // Scoped to popoverRef only — portaled month/year pickers self-dismiss on
-  // Tab (stopPropagation + restore trigger focus in CalendarPopoverHeader).
+  // In passive mode: Tab moves to the quick-select trigger when there is one,
+  // then closes the popover and returns focus to the field.
+  // Scoped to popoverRef only — the portaled month/year pickers and the
+  // quick-select list handle their own Tab (CalendarPopoverHeader, QuickSelect).
   const handleCalendarKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>): void => {
       if (e.key !== "Tab") return
       e.preventDefault()
 
       if (!isCalendarActiveRef.current) {
+        // Passive mode: Tab moves to quick-select before closing the popover.
+        const quickSelectBtn = quickSelectTriggerRef.current
+        if (
+          !e.shiftKey &&
+          quickSelectBtn &&
+          !quickSelectBtn.contains(e.target as Node)
+        ) {
+          quickSelectBtn.focus()
+          return
+        }
         setIsOpen(false)
         restoreFocusToField()
         return
@@ -792,6 +854,8 @@ function SingleDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onPaste={handlePaste}
         onKeyDown={handleFieldKeyDown}
       >
@@ -923,6 +987,18 @@ function SingleDateInput({
                 </StyledCalendarGrid>
               </StyledCalendarRoot>
             </I18nProvider>
+            {quickSelectItems.length > 0 && (
+              <QuickSelect
+                items={quickSelectItems}
+                activeId={activePresetId}
+                rowLabel="Date"
+                ariaLabel="Quick select a date"
+                clearable={clearable}
+                onSelect={handleQuickSelect}
+                onClear={handleClear}
+                triggerRef={quickSelectTriggerRef}
+              />
+            )}
           </StyledCalendarPopover>
         </FloatingPortal>
       )}

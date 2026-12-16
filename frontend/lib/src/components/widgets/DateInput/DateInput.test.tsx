@@ -31,7 +31,7 @@ import {
 } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
-import { render, renderWithContexts } from "~lib/test_util"
+import { fireCopyEvent, render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import DateInput, { type Props } from "./DateInput"
@@ -2837,6 +2837,64 @@ describe("DateInput single-mode active calendar (Alt+ArrowDown)", () => {
     expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
   })
 
+  it("Shift+Tab cycles backward within the active calendar", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({ default: ["2020-06-15"], min: "2000-01-01" })}
+      />
+    )
+
+    const { year } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(year)
+    await screen.findByTestId("stDateInputCalendar")
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+    const calendar = screen.getByTestId("stDateInputCalendar")
+    const selectedDay = screen.getByRole("button", { name: /June 15, 2020/ })
+    await waitFor(() => {
+      expect(selectedDay).toHaveFocus()
+    })
+
+    const prevMonthBtn = within(calendar).getByLabelText("Previous month")
+    act(() => prevMonthBtn.focus())
+
+    // From the first control, Shift+Tab wraps to the focused day cell.
+    await user.tab({ shift: true })
+    expect(selectedDay).toHaveFocus()
+
+    // From the day cell, it moves back to the header's last control.
+    await user.tab({ shift: true })
+    expect(within(calendar).getByLabelText("Next month")).toHaveFocus()
+    expect(calendar).toBeVisible()
+    expect(year).not.toHaveFocus()
+  })
+
+  it("Alt+ArrowDown opens the active calendar after Escape closed it", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps()} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(day)
+    await screen.findByTestId("stDateInputCalendar")
+    await user.keyboard("{Escape}")
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("stDateInputCalendar")
+      ).not.toBeInTheDocument()
+    })
+    expect(day).toHaveFocus()
+
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+    const calendar = await screen.findByTestId("stDateInputCalendar")
+    expect(calendar).toHaveAttribute("role", "dialog")
+    await waitFor(() => {
+      expect(calendar).toContainElement(document.activeElement as HTMLElement)
+    })
+    expect(day).not.toHaveFocus()
+  })
+
   it("Escape from active calendar returns focus to originating segment", async () => {
     const user = userEvent.setup()
     render(<DateInput {...getProps()} />)
@@ -3618,6 +3676,68 @@ describe("DateInput single-mode paste handling", () => {
       ).toBe(true)
     })
   })
+
+  it.each([
+    { segment: "day", text: "25", expected: "1970-01-25" },
+    { segment: "month", text: "6", expected: "1970-06-20" },
+    { segment: "year", text: "2021", expected: "2021-01-20" },
+  ] as const)(
+    "pasting digits into the $segment segment changes only that part",
+    async ({ segment, text, expected }) => {
+      const user = userEvent.setup()
+      const props = getProps()
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      spy.mockClear()
+
+      const segments = getSingleDateSegments(screen.getByTestId("stDateInput"))
+      await user.click(segments[segment])
+      await user.paste(text)
+
+      expect(spy).toHaveBeenCalledExactlyOnceWith(
+        props.element.id,
+        [expected],
+        expect.objectContaining({ fromUser: true })
+      )
+    }
+  )
+
+  it("rejects a pasted day that does not exist in the displayed month", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2020-02-10"] })
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    spy.mockClear()
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await user.click(day)
+    await user.paste("30")
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(day).toHaveTextContent("10")
+  })
+
+  it("ignores a paste into a focused segment once the widget is disabled", async () => {
+    const user = userEvent.setup()
+    const props = getProps()
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    const { rerender } = render(<DateInput {...props} />)
+
+    const { year, month, day } = getSingleDateSegments(
+      screen.getByTestId("stDateInput")
+    )
+    await user.click(year)
+    rerender(<DateInput {...props} disabled />)
+    expect(year).toHaveFocus()
+    spy.mockClear()
+
+    await user.paste("2024/03/15")
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(year).toHaveTextContent("1970")
+    expect(month).toHaveTextContent("01")
+    expect(day).toHaveTextContent("20")
+  })
 })
 
 describe("DateInput range-mode paste handling", () => {
@@ -3718,26 +3838,64 @@ describe("DateInput range-mode paste handling", () => {
     })
   })
 
-  it("pasting a full range string into the end field is ignored", async () => {
+  it.each([
+    { label: "an existing range", default: ["2019-07-06", "2019-07-08"] },
+    { label: "an empty range", default: [] },
+  ])(
+    "pasting a full range string into the end field replaces $label",
+    async ({ default: defaultValue }) => {
+      const user = userEvent.setup()
+      const props = getProps({
+        isRange: true,
+        default: defaultValue,
+        min: "2019-01-01",
+      })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateInput {...props} />)
+      spy.mockClear()
+
+      const region = screen.getByTestId("stDateInput")
+      const start = getRangeDateSegments(region, "start")
+      const end = getRangeDateSegments(region, "end")
+
+      await user.click(end.year)
+      await user.paste("2024/03/06 – 2024/03/08")
+
+      await waitFor(() => {
+        expect(spy).toHaveBeenCalledWith(
+          props.element.id,
+          ["2024-03-06", "2024-03-08"],
+          expect.objectContaining({ fromUser: true })
+        )
+      })
+      expect(start.day).toHaveTextContent("06")
+      expect(end.year).toHaveTextContent("2024")
+      expect(end.day).toHaveTextContent("08")
+    }
+  )
+
+  it("pasting a single full date into the end field only changes the end date", async () => {
     const user = userEvent.setup()
     const props = getProps({
       isRange: true,
       default: ["2019-07-06", "2019-07-08"],
     })
-    vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
     render(<DateInput {...props} />)
-    vi.mocked(props.widgetMgr.setStringArrayValue).mockClear()
+    spy.mockClear()
 
     const region = screen.getByTestId("stDateInput")
-    const end = getRangeDateSegments(region, "end")
+    await user.click(getRangeDateSegments(region, "end").year)
+    await user.paste("2019/07/20")
 
-    await user.click(end.year)
-    await user.paste("2024/03/06 – 2024/03/08")
-
-    expect(props.widgetMgr.setStringArrayValue).not.toHaveBeenCalled()
-    expect(end.year).toHaveTextContent("2019")
-    expect(end.month).toHaveTextContent("07")
-    expect(end.day).toHaveTextContent("08")
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        ["2019-07-06", "2019-07-20"],
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+    expect(getRangeDateSegments(region, "start").day).toHaveTextContent("06")
   })
 
   it("pasting an out-of-range range does not commit", async () => {
@@ -3998,6 +4156,141 @@ describe("DateInput range-mode paste handling", () => {
     await user.click(document.body)
     expect(spy).not.toHaveBeenCalled()
     expect(props.widgetMgr.getStringArrayValue(props.element)).toEqual([])
+  })
+})
+
+describe("DateInput copy handling", () => {
+  it("copies a single date in the widget format", () => {
+    const props = getProps({
+      default: ["2026-11-01"],
+      min: "2026-01-01",
+      format: "DD.MM.YYYY",
+    })
+    render(<DateInput {...props} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    const copied = fireCopyEvent(day)
+
+    expect(copied.text).toBe("01.11.2026")
+    expect(copied.defaultPrevented).toBe(true)
+  })
+
+  it("copies a range as start – end in the widget format", () => {
+    const props = getProps({
+      isRange: true,
+      default: ["2026-11-01", "2026-11-30"],
+      min: "2026-01-01",
+      format: "DD.MM.YYYY",
+    })
+    render(<DateInput {...props} />)
+
+    const region = screen.getByTestId("stDateInput")
+    expect(fireCopyEvent(getRangeDateSegments(region, "start").day).text).toBe(
+      "01.11.2026 – 30.11.2026"
+    )
+    expect(fireCopyEvent(getRangeDateSegments(region, "end").day).text).toBe(
+      "01.11.2026 – 30.11.2026"
+    )
+  })
+
+  it("copies only the start date of a range without an end date", () => {
+    const props = getProps({ isRange: true, default: ["2019-07-06"] })
+    render(<DateInput {...props} />)
+
+    const copied = fireCopyEvent(
+      getRangeDateSegments(screen.getByTestId("stDateInput"), "start").day
+    )
+
+    expect(copied.text).toBe("2019/07/06")
+  })
+
+  it("leaves the default copy alone when a single date is partially cleared", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2026-11-01"], min: "2026-01-01" })
+    render(<DateInput {...props} />)
+
+    const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+    await clearSegment(user, day)
+    const copied = fireCopyEvent(day)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it.each(["start", "end"] as const)(
+    "leaves the default copy alone when the range %s date is partially cleared",
+    async which => {
+      const user = userEvent.setup()
+      const props = getProps({
+        isRange: true,
+        default: ["2026-11-01", "2026-11-30"],
+        min: "2026-01-01",
+      })
+      render(<DateInput {...props} />)
+
+      const region = screen.getByTestId("stDateInput")
+      const { day } = getRangeDateSegments(region, which)
+      await clearSegment(user, day)
+      const copied = fireCopyEvent(day)
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    }
+  )
+
+  it.each([
+    { label: "single", isRange: false },
+    { label: "range", isRange: true },
+  ])(
+    "leaves the default copy alone when the $label field is empty",
+    ({ isRange }) => {
+      const props = getProps({ isRange, default: [], min: "2019-01-01" })
+      render(<DateInput {...props} />)
+
+      const region = screen.getByTestId("stDateInput")
+      const day = isRange
+        ? getRangeDateSegments(region, "start").day
+        : getSingleDateSegments(region).day
+      const copied = fireCopyEvent(day)
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    }
+  )
+})
+
+describe("DateInput focus from field wrapper", () => {
+  it("focuses a range segment when the separator is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ isRange: true })} />)
+    const region = screen.getByTestId("stDateInput")
+    expect(document.body).toHaveFocus()
+
+    await user.click(within(region).getByText("–"))
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    expect(region).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it("focuses a segment when the single field wrapper is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps()} />)
+    const region = screen.getByTestId("stDateInput")
+    expect(document.body).toHaveFocus()
+
+    await user.click(within(region).getByTestId("stDateInputField"))
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+  })
+
+  it("does not focus a segment when the disabled field is pressed", async () => {
+    const user = userEvent.setup()
+    render(<DateInput {...getProps({ isRange: true }, { disabled: true })} />)
+    const region = screen.getByTestId("stDateInput")
+
+    await user.click(within(region).getByText("–"))
+
+    expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
   })
 })
 
@@ -4452,23 +4745,23 @@ describe("DateInput range-mode Escape with the calendar closed", () => {
   )
 })
 
-describe("DateInput range-mode commit-on-blur", () => {
-  /** Moves focus to a control outside the widget while the calendar is
-   * still open, so the field blur (not an outside pointerdown) closes it. */
-  const renderWithOutsideButton = (props: Props): void => {
-    render(
-      <>
-        <DateInput {...props} />
-        <button type="button">Outside</button>
-      </>
-    )
-  }
-  const focusOutsideButton = (): void => {
-    act(() => {
-      screen.getByRole("button", { name: "Outside" }).focus()
-    })
-  }
+/** Renders DateInput next to an outside button so `focusOutsideButton` can
+ * blur the field while the calendar is still open. */
+const renderWithOutsideButton = (props: Props): void => {
+  render(
+    <>
+      <DateInput {...props} />
+      <button type="button">Outside</button>
+    </>
+  )
+}
+const focusOutsideButton = (): void => {
+  act(() => {
+    screen.getByRole("button", { name: "Outside" }).focus()
+  })
+}
 
+describe("DateInput range-mode commit-on-blur", () => {
   it.each([
     ["outside a form", "", 1],
     ["inside a form", "form", 0],
@@ -4783,6 +5076,104 @@ describe("DateInput range-mode commit-on-blur", () => {
       props.element.id,
       ["2019-07-06"],
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
+    )
+  })
+})
+
+describe("DateInput single-mode commit-on-blur", () => {
+  it.each([
+    ["outside a form", "", 1],
+    ["inside a form", "form", 0],
+  ])(
+    "commits when focus moves to another control with the calendar open (%s)",
+    async (_label, formId, expectedReruns) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+      widgetMgr.setFormSubmitBehaviors("form", true)
+      const props = getProps({ formId }, { widgetMgr })
+      const spy = vi.spyOn(widgetMgr, "setStringArrayValue")
+      renderWithOutsideButton(props)
+      spy.mockClear()
+      sendRerunBackMsg.mockClear()
+
+      const { day } = getSingleDateSegments(screen.getByTestId("stDateInput"))
+      await typeIntoSegment(user, day, "25")
+      expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+      expect(spy).not.toHaveBeenCalled()
+
+      focusOutsideButton()
+
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("stDateInputCalendar")
+        ).not.toBeInTheDocument()
+      })
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        ["1970-01-25"],
+        expect.objectContaining({ formId, fromUser: true })
+      )
+      expect(spy).not.toHaveBeenCalledWith(
+        props.element.id,
+        [originalDateWire],
+        expect.anything()
+      )
+      expect(widgetMgr.getStringArrayValue(props.element)).toEqual([
+        "1970-01-25",
+      ])
+      await waitForRerunFlush()
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(expectedReruns)
+    }
+  )
+})
+
+describe("DateInput single-mode clear button and sidebar", () => {
+  it("does not open the calendar when the clear button receives focus", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateInput
+        {...getProps({ default: [], value: ["2020-01-01"], setValue: true })}
+      />
+    )
+
+    act(() => {
+      screen.getByTestId("stDateInputClearButton").focus()
+    })
+    expect(screen.queryByTestId("stDateInputCalendar")).not.toBeInTheDocument()
+
+    await user.click(
+      getSingleDateSegments(screen.getByTestId("stDateInput")).year
+    )
+    expect(await screen.findByTestId("stDateInputCalendar")).toBeVisible()
+  })
+
+  it("still opens the calendar and commits a clicked date when rendered in the sidebar", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: ["2019-07-06"] })
+    const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+    render(
+      <IsSidebarContext.Provider value={true}>
+        <DateInput {...props} />
+      </IsSidebarContext.Provider>
+    )
+    spy.mockClear()
+
+    await user.click(
+      getSingleDateSegments(screen.getByTestId("stDateInput")).year
+    )
+    expect(await screen.findByTestId("stDateInputCalendar")).toBeVisible()
+
+    await user.click(screen.getByLabelText("Wednesday, July 10, 2019"))
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("stDateInputCalendar")
+      ).not.toBeInTheDocument()
+    })
+    expect(spy).toHaveBeenLastCalledWith(
+      props.element.id,
+      ["2019-07-10"],
+      expect.objectContaining({ fromUser: true })
     )
   })
 })
@@ -6072,6 +6463,36 @@ describe("required", () => {
       [],
       expect.anything()
     )
+  })
+
+  it("submits the last committed date when a non-clearable field is submitted while still cleared", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const setStringArrayValueSpy = vi.spyOn(widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    setStringArrayValueSpy.mockClear()
+
+    const region = screen.getByTestId("stDateInput")
+    await clearAllSingleSegments(user, region)
+    expect(getSingleDateSegments(region).year).toHaveTextContent("yyyy")
+    expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).toHaveBeenCalled()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(setStringArrayValueSpy).not.toHaveBeenCalledWith(
+      props.element.id,
+      [],
+      expect.anything()
+    )
+    expect(widgetMgr.getStringArrayValue(props.element)).toEqual([
+      originalDateWire,
+    ])
   })
 
   it("does not submit empty after a partial-segment revert in a form", async () => {

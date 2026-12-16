@@ -18,11 +18,12 @@ syntax = "proto3";
 
 package streamlit;
 
-// Shared size preset (minimum height and padding) for button-like elements.
+// Shared size preset (height and padding) for button-like elements.
 // Values are prefixed because protobuf enum values share the package scope,
 // and GapSize already defines SMALL and MEDIUM.
 enum ButtonLikeSize {
-  // The caller omitted `size`. The frontend currently renders this like LARGE.
+  // The caller omitted `size`. The frontend renders this at the element's
+  // standard height: LARGE for buttons, MEDIUM for pills and segmented controls.
   // Keeping it distinct lets a containing component supply a contextual default.
   BUTTON_LIKE_SIZE_UNSPECIFIED = 0;
   BUTTON_LIKE_SIZE_XSMALL = 1;

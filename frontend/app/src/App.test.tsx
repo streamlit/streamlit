@@ -37,6 +37,7 @@ import { MetricsManager } from "@streamlit/app/src/MetricsManager"
 import {
   ConnectionManager,
   ConnectionState,
+  DefaultStreamlitEndpoints,
   type ErrorDetails,
   mockEndpoints,
   type ReceivedMessageSize,
@@ -74,13 +75,16 @@ import { mockWindowLocation } from "@streamlit/lib/testing"
 import {
   type AuthRedirect,
   type AutoRerun,
+  type BackendOperationResponse,
   Config,
   CustomThemeConfig,
   type Delta,
   type Element,
   Exception,
+  type FileURLsResponse,
   ForwardMsg,
   ForwardMsgMetadata,
+  GitInfo,
   type Logo,
   Navigation,
   type NewSession,
@@ -380,6 +384,8 @@ const NAVIGATION_JSON: Navigation.$Properties = {
   sections: [],
 }
 
+vi.mock("iframe-resizer/js/iframeResizer.contentWindow", () => ({}))
+
 // Prevent "moment-timezone requires moment" exception when mocking "moment".
 vi.mock("moment-timezone", () => ({ default: vi.fn() }))
 vi.mock("moment", () => ({
@@ -447,6 +453,9 @@ type ForwardMsgType =
   | ForwardMsg.ScriptFinishedStatus
   | AuthRedirect.$Properties
   | AutoRerun.$Properties
+  | BackendOperationResponse.$Properties
+  | FileURLsResponse.$Properties
+  | GitInfo.$Properties
   | Logo.$Properties
   | Navigation.$Properties
   | NewSession.$Properties
@@ -1757,6 +1766,103 @@ describe("App", () => {
       // Deploy button should not appear even in DEVELOPER mode when not on localhost
       expect(screen.queryByTestId("stAppDeployButton")).not.toBeInTheDocument()
     })
+
+    describe("deploy flow", () => {
+      const sendDeveloperSession = (): void => {
+        sendNewSession({
+          ...NEW_SESSION_JSON,
+          config: {
+            ...NEW_SESSION_JSON.config,
+            toolbarMode: Config.ToolbarMode.DEVELOPER,
+          },
+        })
+      }
+
+      it("requests git info and opens the deploy dialog when clicked", async () => {
+        const user = userEvent.setup()
+        renderApp(getProps())
+        sendDeveloperSession()
+        const connectionManager = getMockConnectionManager(true)
+        const metricsMgr = getStoredValue<MetricsManager>(MetricsManager)
+
+        expect(
+          screen.queryByText("Streamlit Community Cloud")
+        ).not.toBeInTheDocument()
+
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mockClear()
+        await user.click(screen.getByRole("button", { name: "Deploy" }))
+
+        expect(metricsMgr.enqueue).toHaveBeenCalledWith("menuClick", {
+          label: "deployButtonInApp",
+        })
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual({ loadGitInfo: true })
+        expect(screen.getByText("Streamlit Community Cloud")).toBeVisible()
+      })
+
+      it("shows a deploy error for a detached HEAD and re-requests git info on Try again", async () => {
+        const user = userEvent.setup()
+        renderApp(getProps())
+        sendDeveloperSession()
+        const connectionManager = getMockConnectionManager(true)
+
+        sendForwardMessage("gitInfoChanged", {
+          repository: "streamlit/app",
+          branch: "main",
+          module: "streamlit_app.py",
+          untrackedFiles: [],
+          uncommittedFiles: [],
+          state: GitInfo.GitStates.HEAD_DETACHED,
+        })
+
+        await user.click(screen.getByRole("button", { name: "Deploy" }))
+        await user.click(screen.getByRole("button", { name: "Deploy now" }))
+
+        expect(screen.getByText("Unable to deploy")).toBeVisible()
+        expect(
+          screen.getByText("This Git tree is in a detached HEAD state.")
+        ).toBeVisible()
+        // The error dialog replaces the deploy dialog.
+        expect(
+          screen.queryByText("Streamlit Community Cloud")
+        ).not.toBeInTheDocument()
+
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mockClear()
+        await user.click(screen.getByRole("button", { name: "Try again" }))
+
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual({ loadGitInfo: true })
+      })
+
+      it("does not request git info when disconnected", async () => {
+        const user = userEvent.setup()
+        const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+        try {
+          renderApp(getProps())
+          sendDeveloperSession()
+          const connectionManager = getMockConnectionManager(false)
+
+          await user.click(screen.getByRole("button", { name: "Deploy" }))
+
+          expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+          expect(logErrorSpy).toHaveBeenCalledWith(
+            "Cannot load git information when disconnected from server."
+          )
+          // The dialog still opens so the user can read the deploy options.
+          expect(screen.getByText("Streamlit Community Cloud")).toBeVisible()
+        } finally {
+          logErrorSpy.mockRestore()
+        }
+      })
+    })
   })
 
   describe("App.onHistoryChange", () => {
@@ -2139,6 +2245,50 @@ describe("App", () => {
       })
 
       expect(document.title).toBe("Jabberwocky")
+    })
+
+    it("sends the page favicon to the host when 'PageConfig.favicon' is set", () => {
+      renderApp(getProps())
+      const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
+        HostCommunicationManager
+      )
+
+      sendForwardMessage("pageConfigChanged", {
+        favicon: ":material/home:",
+      })
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "SET_PAGE_FAVICON",
+        favicon:
+          "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/home/default/24px.svg",
+      })
+    })
+
+    it("shows the About dialog from the menu and hides About once cleared", async () => {
+      const user = userEvent.setup()
+      renderApp(getProps())
+      sendNewSession(NEW_SESSION_JSON)
+
+      sendForwardMessage("pageConfigChanged", {
+        menuItems: { aboutSectionMd: "Custom about text" },
+      })
+
+      await openMenu()
+      await user.click(screen.getByRole("menuitem", { name: "About" }))
+
+      expect(screen.getByText("Custom about text")).toBeVisible()
+
+      await user.click(screen.getByRole("button", { name: /close/i }))
+      expect(screen.queryByText("Custom about text")).not.toBeInTheDocument()
+
+      sendForwardMessage("pageConfigChanged", {
+        menuItems: { clearAboutMd: true },
+      })
+
+      await openMenu()
+      expect(
+        screen.queryByRole("menuitem", { name: "About" })
+      ).not.toBeInTheDocument()
     })
   })
 
@@ -2712,6 +2862,47 @@ describe("App", () => {
       ).toBe("some_other_page_hash")
     })
 
+    it("reports a dark color scheme when the active theme has a dark background", () => {
+      const props = getProps()
+      renderApp({
+        ...props,
+        theme: { ...props.theme, activeTheme: darkTheme },
+      })
+
+      const widgetStateManager =
+        getStoredValue<WidgetStateManager>(WidgetStateManager)
+      const connectionManager = getMockConnectionManager()
+
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
+
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].rerunScript.contextInfo
+          .colorScheme
+      ).toBe("dark")
+    })
+
+    it("does not send a rerun when the websocket has no base URI", () => {
+      const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+      try {
+        renderApp(getProps())
+
+        const widgetStateManager =
+          getStoredValue<WidgetStateManager>(WidgetStateManager)
+        const connectionManager = getMockConnectionManager()
+        connectionManager.getBaseUriParts = vi.fn().mockReturnValue(undefined)
+
+        widgetStateManager.sendUpdateWidgetsMessage(undefined)
+
+        expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+        expect(logErrorSpy).toHaveBeenCalledWith(
+          "Cannot send rerun backMessage when disconnected from server."
+        )
+      } finally {
+        logErrorSpy.mockRestore()
+      }
+    })
+
     it("sends cached messages if connection manager has cached messages", () => {
       renderApp(getProps())
 
@@ -2914,6 +3105,642 @@ describe("App", () => {
       expect(setQueryParamCalls).toHaveLength(1)
       expect(setQueryParamCalls[0][0].queryParams).toBe("")
     })
+  })
+
+  describe("App.onPageChange optimistic updates", () => {
+    afterEach(() => {
+      window.history.replaceState({}, "", "/")
+    })
+
+    const MULTIPAGE_APP_PAGES = [
+      {
+        pageScriptHash: "page1_hash",
+        pageName: "Page 1",
+        urlPathname: "page1",
+        isDefault: true,
+      },
+      {
+        pageScriptHash: "page2_hash",
+        pageName: "Page 2",
+        urlPathname: "page2",
+      },
+    ]
+
+    const sendTextDelta = (
+      body: string,
+      deltaPath: number[],
+      activeScriptHash: string
+    ): void => {
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "text",
+            text: { body, help: "" },
+          },
+        },
+        { deltaPath, activeScriptHash }
+      )
+    }
+
+    const setupMultipageApp = (options?: {
+      isConnected?: boolean
+      scriptIsRunning?: boolean
+    }): {
+      connectionManager: ReturnType<typeof getMockConnectionManager>
+      hostCommunicationMgr: HostCommunicationManager
+      page1Link: HTMLElement
+      page2Link: HTMLElement
+      user: ReturnType<typeof userEvent.setup>
+    } => {
+      const { isConnected = true, scriptIsRunning = false } = options ?? {}
+
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(isConnected)
+      if (isConnected) {
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+      }
+
+      const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
+        HostCommunicationManager
+      )
+
+      sendNewSession({
+        ...NEW_SESSION_JSON,
+        mainScriptHash: "main_hash",
+        pageScriptHash: "page1_hash",
+      })
+      sendForwardMessage("navigation", {
+        appPages: MULTIPAGE_APP_PAGES,
+        pageScriptHash: "page1_hash",
+        sections: [],
+        position: Navigation.Position.SIDEBAR,
+      })
+      sendTextDelta("Common main-script content", [0, 0], "main_hash")
+      sendTextDelta("Page 1 content", [0, 1], "page1_hash")
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning,
+      })
+
+      const navLinks = screen.getAllByTestId("stSidebarNavLink")
+      expect(navLinks).toHaveLength(2)
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      // Sidebar nav links can have pointer-events: none in this test context.
+      const user = userEvent.setup({
+        pointerEventsCheck: PointerEventsCheckLevel.Never,
+      })
+
+      return {
+        connectionManager,
+        hostCommunicationMgr,
+        page1Link: navLinks[0],
+        page2Link: navLinks[1],
+        user,
+      }
+    }
+
+    it("optimistically hides old page elements, updates active nav link, and sets RERUN_REQUESTED", async () => {
+      const { hostCommunicationMgr, page1Link, page2Link, user } =
+        setupMultipageApp()
+
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+
+      await user.click(page2Link)
+
+      // Optimistic updates take effect immediately before NewSession arrives.
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RERUN_REQUESTED
+      )
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "SCRIPT_RUN_STATE_CHANGED",
+        scriptRunState: ScriptRunState.RERUN_REQUESTED,
+      })
+    })
+
+    it.each([
+      {
+        label: "hides a page-local logo",
+        activeScriptHash: "page1_hash",
+        assertLogo: () => {
+          expect(screen.queryByTestId("stSidebarLogo")).not.toBeInTheDocument()
+        },
+      },
+      {
+        label: "keeps a main-script logo visible",
+        activeScriptHash: "main_hash",
+        assertLogo: () => {
+          expect(screen.getByTestId("stSidebarLogo")).toBeVisible()
+        },
+      },
+    ])(
+      "optimistically $label before NewSession arrives",
+      async ({ activeScriptHash, assertLogo }) => {
+        const { page2Link, user } = setupMultipageApp()
+
+        sendForwardMessage(
+          "logo",
+          {
+            image: "https://example.com/logo.png",
+          },
+          { activeScriptHash }
+        )
+        expect(screen.getByTestId("stSidebarLogo")).toBeVisible()
+
+        await user.click(page2Link)
+
+        assertLogo()
+        expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+        expect(screen.getByText("Common main-script content")).toBeVisible()
+      }
+    )
+
+    it("accepts late deltas without rendering outgoing page content", async () => {
+      const { page2Link, user } = setupMultipageApp()
+
+      // Add a Page 1 fragment container at [0, 2] to verify late nested deltas
+      // still find their parent block while the switch is pending.
+      sendForwardMessage(
+        "delta",
+        {
+          type: "addBlock",
+          addBlock: { vertical: {}, allowEmpty: true },
+          fragmentId: "frag_1",
+        },
+        { deltaPath: [0, 2], activeScriptHash: "page1_hash" }
+      )
+      sendTextDelta("Nested Page 1 content", [0, 2, 0], "page1_hash")
+      expect(screen.getByText("Nested Page 1 content")).toBeVisible()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Nested Page 1 content")
+      ).not.toBeInTheDocument()
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+
+      // The live tree still accepts late deltas that add a child to the hidden
+      // block or append a new sibling, and keeps them hidden while the switch
+      // is pending.
+      sendTextDelta("Late nested Page 1 delta", [0, 2, 1], "page1_hash")
+      sendTextDelta("Late trailing Page 1 delta", [0, 3], "page1_hash")
+      expect(
+        screen.queryByText("Late nested Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Late trailing Page 1 delta")
+      ).not.toBeInTheDocument()
+
+      // An in-flight fragment NewSession and delta from the old page must not
+      // clear pendingPageScriptHash or crash.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page1_hash",
+        },
+        { scriptRunId: "fragment_run_id", fragmentIds: ["frag_1"] }
+      )
+      sendTextDelta("Late fragment delta", [0, 2, 2], "page1_hash")
+      expect(screen.queryByText("Late fragment delta")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      // Full-app NewSession for Page 2 clears old page state and renders Page 2.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
+      expect(screen.getByText("Common main-script content")).toBeVisible()
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(
+        screen.queryByText("Late nested Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Late trailing Page 1 delta")
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText("Late fragment delta")).not.toBeInTheDocument()
+    })
+
+    it("keeps the optimistic nav highlight when an in-flight full-app NewSession for the previous page arrives", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+
+      // In-flight full-app NewSession from Page 1 and its completion must not
+      // flash the highlight or elements back to Page 1.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page1_hash",
+        },
+        { scriptRunId: "stale_page1_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Stale Page 1 rerun content", [0, 1], "page1_hash")
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: false,
+      })
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(
+        screen.queryByText("Stale Page 1 rerun content")
+      ).not.toBeInTheDocument()
+
+      // Confirming full-app NewSession for Page 2 clears pending state and renders Page 2.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(
+        screen.queryByText("Stale Page 1 rerun content")
+      ).not.toBeInTheDocument()
+    })
+
+    it("preserves page-change query param filtering when re-clicking the pending nav link before NewSession", async () => {
+      window.history.replaceState({}, "", "/?foo=bar")
+      const { connectionManager, hostCommunicationMgr, page2Link, user } =
+        setupMultipageApp()
+
+      sendForwardMessage("pageInfoChanged", {
+        queryString: "foo=bar",
+      })
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      // Click the pending Page 2 nav link twice before NewSession arrives.
+      await user.click(page2Link)
+      await user.click(page2Link)
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[0][0].rerunScript.queryString).toBe("")
+      expect(rerunCalls[1][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[1][0].rerunScript.queryString).toBe("")
+
+      const setQueryParamCalls = (
+        hostCommunicationMgr.sendMessageToHost as Mock
+      ).mock.calls.filter(call => call[0]?.type === "SET_QUERY_PARAM")
+      expect(setQueryParamCalls).toHaveLength(2)
+      expect(setQueryParamCalls[0][0].queryParams).toBe("")
+      expect(setQueryParamCalls[1][0].queryParams).toBe("")
+    })
+
+    it("preserves embed params and updates SET_QUERY_PARAM on back-to-back st.page_link clicks to the same destination before NewSession", async () => {
+      window.history.replaceState({}, "", "/?embed=true&foo=bar")
+      const { connectionManager, hostCommunicationMgr, user } =
+        setupMultipageApp()
+
+      // Render two main-script st.page_link elements targeting Page 2 with
+      // different query_params so both stay mounted during the pending window.
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "pageLink",
+            pageLink: {
+              page: "page2",
+              label: "Page 2 Tab 1",
+              pageScriptHash: "page2_hash",
+              queryString: "tab=1",
+              external: false,
+            },
+          },
+        },
+        { deltaPath: [0, 2], activeScriptHash: "main_hash" }
+      )
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "pageLink",
+            pageLink: {
+              page: "page2",
+              label: "Page 2 Tab 2",
+              pageScriptHash: "page2_hash",
+              queryString: "tab=2",
+              external: false,
+            },
+          },
+        },
+        { deltaPath: [0, 3], activeScriptHash: "main_hash" }
+      )
+
+      ;(hostCommunicationMgr.sendMessageToHost as Mock).mockClear()
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      await user.click(
+        await screen.findByRole("link", { name: "Page 2 Tab 1" })
+      )
+      await user.click(screen.getByRole("link", { name: "Page 2 Tab 2" }))
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.queryString).toBe("embed=true&tab=1")
+      expect(rerunCalls[1][0].rerunScript.queryString).toBe("embed=true&tab=2")
+
+      const setQueryParamCalls = (
+        hostCommunicationMgr.sendMessageToHost as Mock
+      ).mock.calls.filter(call => call[0]?.type === "SET_QUERY_PARAM")
+      expect(setQueryParamCalls).toHaveLength(2)
+      expect(setQueryParamCalls[0][0].queryParams).toBe("?embed=true&tab=1")
+      expect(setQueryParamCalls[1][0].queryParams).toBe("?embed=true&tab=2")
+    })
+
+    it("restores the current page highlight and elements when navigating back to the current page before NewSession", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      await user.click(page1Link)
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("targets the pending page without leaking outgoing query params on implicit reruns from shared widgets before NewSession", async () => {
+      window.history.replaceState({}, "", "/?foo=bar")
+      const { connectionManager, page2Link, user } = setupMultipageApp()
+
+      sendForwardMessage("pageInfoChanged", {
+        queryString: "foo=bar",
+      })
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "button",
+            button: {
+              id: "shared_btn",
+              label: "Shared Button",
+              default: false,
+              help: "",
+              formId: "",
+              isFormSubmitter: false,
+              type: "secondary",
+              disabled: false,
+            },
+          },
+        },
+        { deltaPath: [0, 2], activeScriptHash: "main_hash" }
+      )
+
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      await user.click(page2Link)
+      await user.click(
+        await screen.findByRole("button", { name: "Shared Button" })
+      )
+
+      const rerunCalls = (connectionManager.sendMessage as Mock).mock.calls
+      expect(rerunCalls).toHaveLength(2)
+      expect(rerunCalls[0][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[0][0].rerunScript.queryString).toBe("")
+      expect(rerunCalls[1][0].rerunScript.pageScriptHash).toBe("page2_hash")
+      expect(rerunCalls[1][0].rerunScript.queryString).toBe("")
+    })
+
+    it("clears pending page state on disconnect without triggering a stale reconnect rerun", async () => {
+      const { connectionManager, page1Link, page2Link, user } =
+        setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RERUN_REQUESTED
+      )
+
+      ;(connectionManager.sendMessage as Mock).mockClear()
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTING
+        )
+      })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.NOT_RUNNING
+      )
+
+      // Reconnecting must not send a stale rerun for Page 1.
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+    })
+
+    it("clears pending page state when pageNotFound is received", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      sendForwardMessage("pageNotFound", { pageName: "page2" })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("clears pending page state when scriptCompilationException is received", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      sendForwardMessage("sessionEvent", {
+        type: "scriptCompilationException",
+        scriptCompilationException: { message: "SyntaxError" },
+      })
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("clears pending page state when a full-app NewSession arrives with an empty pageScriptHash", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp()
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      // Matches AppSession.handle_backmsg_exception sending NewSession("").
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "",
+        },
+        { scriptRunId: "error_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Error message", [0, 1], "error_hash")
+
+      expect(screen.getByText("Error message")).toBeVisible()
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("clears pending page state when an explicitly stopped run settles to idle", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp({
+        scriptIsRunning: true,
+      })
+
+      await user.click(page2Link)
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+
+      await user.click(await screen.findByRole("button", { name: "Stop" }))
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.STOP_REQUESTED
+      )
+
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: false,
+      })
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.NOT_RUNNING
+      )
+      expect(screen.getByText("Page 1 content")).toBeVisible()
+      expect(page1Link).toHaveAttribute("aria-current", "page")
+      expect(page2Link).not.toHaveAttribute("aria-current")
+    })
+
+    it("keeps RUNNING on click and preserves the pending page through the old run's completion", async () => {
+      const { page1Link, page2Link, user } = setupMultipageApp({
+        scriptIsRunning: true,
+      })
+
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RUNNING
+      )
+
+      await user.click(page2Link)
+
+      // Keep scriptRunState as RUNNING so the server's eventual
+      // scriptIsRunning=false transitions cleanly to NOT_RUNNING.
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.RUNNING
+      )
+
+      // An in-flight scriptIsRunning=false from the previous run before Page 2's
+      // NewSession arrives must not flash Page 1 back.
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: false,
+      })
+      expect(screen.getByTestId("stApp")).toHaveAttribute(
+        "data-test-script-state",
+        ScriptRunState.NOT_RUNNING
+      )
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(page1Link).not.toHaveAttribute("aria-current")
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+
+      // Confirming Page 2 NewSession clears pending state and renders Page 2.
+      sendNewSession(
+        {
+          ...NEW_SESSION_JSON,
+          mainScriptHash: "main_hash",
+          pageScriptHash: "page2_hash",
+        },
+        { scriptRunId: "page2_run_id", fragmentIds: [] }
+      )
+      sendTextDelta("Page 2 content", [0, 1], "page2_hash")
+
+      expect(page2Link).toHaveAttribute("aria-current", "page")
+      expect(screen.getByText("Page 2 content")).toBeVisible()
+      expect(screen.queryByText("Page 1 content")).not.toBeInTheDocument()
+    })
+
+    it.each([
+      {
+        scenario: "clicking the current page",
+        isConnected: true,
+        targetPage: "page1" as const,
+      },
+      {
+        scenario: "disconnected from the server",
+        isConnected: false,
+        targetPage: "page2" as const,
+      },
+    ])(
+      "does not optimistically update UI when $scenario",
+      async ({ isConnected, targetPage }) => {
+        const { hostCommunicationMgr, page1Link, page2Link, user } =
+          setupMultipageApp({
+            isConnected,
+          })
+
+        await user.click(targetPage === "page1" ? page1Link : page2Link)
+
+        expect(screen.getByText("Page 1 content")).toBeVisible()
+        expect(page1Link).toHaveAttribute("aria-current", "page")
+        expect(page2Link).not.toHaveAttribute("aria-current")
+        expect(screen.getByTestId("stApp")).toHaveAttribute(
+          "data-test-script-state",
+          ScriptRunState.NOT_RUNNING
+        )
+        expect(
+          hostCommunicationMgr.sendMessageToHost
+        ).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: "SCRIPT_RUN_STATE_CHANGED" })
+        )
+      }
+    )
   })
 
   describe("App.processThemeInput", () => {
@@ -4703,6 +5530,124 @@ describe("App", () => {
     })
   })
 
+  describe("iframe resizer", () => {
+    let prevWindowParent: Window
+
+    beforeEach(() => {
+      prevWindowParent = window.parent
+    })
+
+    afterEach(() => {
+      window.parent = prevWindowParent
+      Reflect.deleteProperty(window, "iFrameResizer")
+    })
+
+    it("reports the bottom of the lowest tagged element as the content height", () => {
+      // Simulate running inside an iframe so App installs window.iFrameResizer on mount.
+      // @ts-expect-error - parent is typed as Window, not a partial
+      window.parent = { postMessage: vi.fn() }
+      renderApp(getProps())
+
+      const bottoms = [120.2, 250.4]
+      const taggedEls = bottoms.map(bottom => {
+        const el = document.createElement("div")
+        el.setAttribute("data-iframe-height", "")
+        el.getBoundingClientRect = () => ({ bottom }) as DOMRect
+        document.body.appendChild(el)
+        return el
+      })
+
+      try {
+        expect(window.iFrameResizer.heightCalculationMethod()).toBe(251)
+      } finally {
+        taggedEls.forEach(el => el.remove())
+      }
+    })
+
+    it("does not install the resizer when the app is not in a child frame", () => {
+      renderApp(getProps())
+
+      expect(window.iFrameResizer).toBeUndefined()
+    })
+  })
+
+  describe("window.streamlitDebug", () => {
+    it.each([
+      ["shutdownRuntime", { debugShutdownRuntime: true }],
+      ["disconnectWebsocket", { debugDisconnectWebsocket: true }],
+    ] as const)(
+      "%s sends the matching debug BackMsg when connected",
+      (method, expectedMsg) => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(true)
+
+        window.streamlitDebug[method]()
+
+        expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+        expect(
+          // @ts-expect-error - sendMessage is not typed as a vitest mock
+          connectionManager.sendMessage.mock.calls[0][0].toJSON()
+        ).toStrictEqual(expectedMsg)
+      }
+    )
+
+    it.each(["shutdownRuntime", "disconnectWebsocket"] as const)(
+      "%s does nothing when disconnected",
+      method => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(false)
+
+        window.streamlitDebug[method]()
+
+        expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+      }
+    )
+
+    describe("clearForwardMsgCache", () => {
+      let prevWindowLocation: Location
+
+      beforeEach(() => {
+        prevWindowLocation = window.location
+      })
+
+      afterEach(() => {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      })
+
+      const attachMessageCache = (): Map<string, unknown> => {
+        const messages = new Map<string, unknown>([["hash1", {}]])
+        const connectionManager = getMockConnectionManager(true)
+        Object.assign(connectionManager, {
+          websocketConnection: { cache: { messages } },
+        })
+        return messages
+      }
+
+      it("clears the websocket message cache on localhost", () => {
+        renderApp(getProps())
+        const messages = attachMessageCache()
+
+        window.streamlitDebug.clearForwardMsgCache()
+
+        expect(messages.size).toBe(0)
+      })
+
+      it("leaves the message cache untouched when not on localhost", () => {
+        renderApp(getProps())
+        const messages = attachMessageCache()
+        mockWindowLocation("myapp.streamlit.app")
+
+        window.streamlitDebug.clearForwardMsgCache()
+
+        expect(messages.size).toBe(1)
+      })
+    })
+  })
+
   describe("Logo handling", () => {
     it("adds logo on receipt of logo ForwardMsg", () => {
       renderApp(getProps())
@@ -5549,6 +6494,39 @@ describe("App", () => {
           "Connection lost. Please wait for the app to reconnect, then try again.",
       })
     })
+
+    it("resolves fetched file URLs from the fileUrlsResponse ForwardMsg", async () => {
+      renderApp(getProps())
+      const sessionInfo = getStoredValue<SessionInfo>(SessionInfo)
+      sessionInfo.setCurrent(mockSessionInfoProps())
+      const connectionManager = getMockConnectionManager(true)
+      const fileUploadClient =
+        getStoredValue<FileUploadClient>(FileUploadClient)
+
+      const fileUrlsPromise = fileUploadClient.fetchFileURLs([
+        new File([""], "file1.txt"),
+      ])
+
+      const requestId =
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].fileUrlsRequest
+          .requestId
+      const fileUrls = [
+        {
+          fileId: "file1",
+          uploadUrl: "/upload/file1",
+          deleteUrl: "/delete/file1",
+        },
+      ]
+      sendForwardMessage("fileUrlsResponse", {
+        responseId: requestId,
+        fileUrls,
+      })
+
+      await expect(fileUrlsPromise).resolves.toEqual([
+        expect.objectContaining(fileUrls[0]),
+      ])
+    })
   })
 
   describe("Test Main Menu shortcut functionality", () => {
@@ -5621,6 +6599,44 @@ describe("App", () => {
       await user.keyboard("{Escape}")
 
       expect(props.screenCast.stopRecording).toHaveBeenCalled()
+    })
+
+    it("sends setRunOnSave to the server when Auto rerun is toggled", async () => {
+      const user = userEvent.setup()
+      renderApp(getProps())
+      sendNewSession({
+        ...NEW_SESSION_JSON,
+        config: {
+          ...NEW_SESSION_JSON.config,
+          allowRunOnSave: true,
+          toolbarMode: Config.ToolbarMode.DEVELOPER,
+        },
+      })
+      const connectionManager = getMockConnectionManager(true)
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      // @ts-expect-error - sendMessage is not typed as a vitest mock
+      connectionManager.sendMessage.mockClear()
+
+      await openMenu()
+      const toggle = screen.getByRole("menuitemcheckbox", {
+        name: /Auto rerun/,
+      })
+      expect(toggle).toHaveAttribute("aria-checked", "false")
+
+      await user.click(toggle)
+
+      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].toJSON()
+      ).toStrictEqual({ setRunOnSave: true })
+      expect(
+        screen.getByRole("menuitemcheckbox", { name: /Auto rerun/ })
+      ).toHaveAttribute("aria-checked", "true")
     })
   })
 
@@ -6033,9 +7049,10 @@ describe("App", () => {
 
   describe("handles HostCommunication messaging", () => {
     function prepareHostCommunicationManager(
-      options = {}
+      options = {},
+      props = getProps()
     ): HostCommunicationManager {
-      renderApp(getProps())
+      renderApp(props)
 
       const hostCommunicationMgr = getStoredValue<HostCommunicationManager>(
         HostCommunicationManager
@@ -6267,6 +7284,216 @@ describe("App", () => {
       } finally {
         printSpy.mockRestore()
       }
+    })
+
+    it("waits for the script to finish running before printing on PRINT_APP", () => {
+      vi.useFakeTimers()
+      const printSpy = vi.spyOn(window, "print").mockImplementation(() => {})
+      try {
+        prepareHostCommunicationManager()
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: true,
+        })
+
+        fireWindowPostMessage({ type: "PRINT_APP" })
+        act(() => {
+          vi.advanceTimersByTime(500)
+        })
+        expect(printSpy).not.toHaveBeenCalled()
+
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+        act(() => {
+          vi.advanceTimersByTime(500)
+        })
+        expect(printSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        printSpy.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      ["Light", lightTheme.name],
+      ["Dark", darkTheme.name],
+    ] as const)(
+      "switches to the %s preset theme on SET_CUSTOM_THEME_CONFIG",
+      (themeName, expectedName) => {
+        const props = getProps()
+        prepareHostCommunicationManager({}, props)
+
+        fireWindowPostMessage({ type: "SET_CUSTOM_THEME_CONFIG", themeName })
+
+        expect(props.theme.setTheme).toHaveBeenCalledWith(
+          expect.objectContaining({ name: expectedName })
+        )
+        expect(props.theme.setImportedTheme).not.toHaveBeenCalled()
+      }
+    )
+
+    it("imports the host theme on SET_CUSTOM_THEME_CONFIG with themeInfo", () => {
+      const props = getProps()
+      prepareHostCommunicationManager({}, props)
+      const themeInfo = { primaryColor: "#ff00ff" }
+
+      fireWindowPostMessage({ type: "SET_CUSTOM_THEME_CONFIG", themeInfo })
+
+      expect(props.theme.setImportedTheme).toHaveBeenCalledWith(themeInfo)
+      expect(props.theme.setTheme).not.toHaveBeenCalled()
+    })
+
+    it("passes the host file upload config to the endpoints", () => {
+      prepareHostCommunicationManager()
+      const endpoints = getStoredValue<ReturnType<typeof mockEndpoints>>(
+        DefaultStreamlitEndpoints
+      )
+      endpoints.setFileUploadClientConfig = vi.fn()
+      const fileUploadConfig = {
+        prefix: "https://uploads.streamlit.test/",
+        headers: { "X-Upload-Token": "token" },
+      }
+
+      fireWindowPostMessage({
+        type: "SET_FILE_UPLOAD_CLIENT_CONFIG",
+        ...fileUploadConfig,
+      })
+
+      expect(endpoints.setFileUploadClientConfig).toHaveBeenCalledWith(
+        fileUploadConfig
+      )
+    })
+
+    it("uses the host page link base URL when building sidebar nav links", () => {
+      prepareHostCommunicationManager()
+      const endpoints = getStoredValue<ReturnType<typeof mockEndpoints>>(
+        DefaultStreamlitEndpoints
+      )
+      sendNewSession({ ...NEW_SESSION_JSON, appPages: [] })
+      sendForwardMessage("navigation", {
+        ...NAVIGATION_JSON,
+        appPages: [
+          ...(NAVIGATION_JSON.appPages ?? []),
+          { pageScriptHash: "hash2", pageName: "page2", urlPathname: "page2" },
+        ],
+      })
+      vi.mocked(endpoints.buildAppPageURL).mockClear()
+
+      fireWindowPostMessage({
+        type: "SET_PAGE_LINK_BASE_URL",
+        pageLinkBaseUrl: "https://share.streamlit.test/app",
+      })
+
+      expect(endpoints.buildAppPageURL).toHaveBeenCalledWith(
+        "https://share.streamlit.test/app",
+        expect.objectContaining({ pageName: "page2" })
+      )
+    })
+
+    it("shows developer menu items once the host reports the user is an owner", async () => {
+      const prevWindowLocation = window.location
+      try {
+        mockWindowLocation("remoteHost")
+        prepareHostCommunicationManager()
+        sendNewSession(NEW_SESSION_JSON)
+
+        await openMenu()
+        expect(getMenuLabels()).not.toContain("Rerun")
+
+        fireWindowPostMessage({ type: "SET_IS_OWNER", isOwner: true })
+
+        expect(getMenuLabels()).toContain("Rerun")
+      } finally {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      }
+    })
+
+    it.each([
+      ["RERUN_SCRIPT", "Cannot rerun script when disconnected from server."],
+      ["STOP_SCRIPT", "Cannot stop app when disconnected from server."],
+      ["CLEAR_CACHE", "Cannot clear cache: disconnected from server"],
+      [
+        "SEND_APP_HEARTBEAT",
+        "Cannot send app heartbeat: disconnected from server",
+      ],
+    ] as const)(
+      "does not send a BackMsg for %s while disconnected",
+      (type, expectedError) => {
+        const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+        try {
+          prepareHostCommunicationManager()
+          const connectionManager = getMockConnectionManager(false)
+
+          fireWindowPostMessage({ type })
+
+          expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+          expect(logErrorSpy).toHaveBeenCalledWith(expectedError)
+        } finally {
+          logErrorSpy.mockRestore()
+        }
+      }
+    )
+
+    it("ignores STOP_SCRIPT when the script is not running", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+      const connectionManager = getMockConnectionManager(true)
+
+      fireWindowPostMessage({ type: "STOP_SCRIPT" })
+
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+      expect(hostCommunicationMgr.sendMessageToHost).not.toHaveBeenCalledWith({
+        type: "SCRIPT_RUN_STATE_CHANGED",
+        scriptRunState: ScriptRunState.STOP_REQUESTED,
+      })
+    })
+
+    it("forwards websocket client errors to the host", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+
+      getMockConnectionManagerProp("sendClientError")(
+        403,
+        "Forbidden",
+        "https://devel.streamlit.test/_stcore/health"
+      )
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "CLIENT_ERROR",
+        component: "Websocket Connection",
+        error: 403,
+        message: "Forbidden",
+        source: "https://devel.streamlit.test/_stcore/health",
+      })
+    })
+
+    it("forwards endpoint client errors to the host", () => {
+      const hostCommunicationMgr = prepareHostCommunicationManager()
+      const endpointsProps = vi
+        .mocked(DefaultStreamlitEndpoints)
+        .mock.calls.at(-1)?.[0]
+
+      expect(endpointsProps).toBeDefined()
+      endpointsProps?.sendClientError(
+        "Custom Component",
+        404,
+        "Not Found",
+        "https://devel.streamlit.test/component/index.html",
+        "my_component"
+      )
+
+      expect(hostCommunicationMgr.sendMessageToHost).toHaveBeenCalledWith({
+        type: "CLIENT_ERROR",
+        component: "Custom Component",
+        error: 404,
+        message: "Not Found",
+        source: "https://devel.streamlit.test/component/index.html",
+        customComponentName: "my_component",
+      })
     })
 
     it("fires appHeartbeat BackMsg when SEND_APP_HEARTBEAT window message has been received", () => {
@@ -7715,6 +8942,48 @@ describe("App.hasReceivedNewSession flag behavior", () => {
         // Now test that other dialog types are not affected
         // This validates that only CONNECTION_ERROR dialogs are auto-closed
       })
+
+      it("rescinds the error dialog without a rerun when reconnecting to an idle session", () => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(false)
+        const widgetStateManager =
+          getStoredValue<WidgetStateManager>(WidgetStateManager)
+
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendNewSession(NEW_SESSION_JSON)
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+
+        // Disconnecting records the idle session in `sessionInfo.last`, which
+        // the reconnect handler checks to decide whether a rerun is needed.
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.PINGING_SERVER
+          )
+        })
+        triggerConnectionError(connectionManager, {
+          message: "Connection lost",
+        })
+        expect(screen.getByText("Connection error")).toBeVisible()
+
+        vi.mocked(widgetStateManager.sendUpdateWidgetsMessage).mockClear()
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+
+        expect(screen.queryByText("Connection error")).not.toBeInTheDocument()
+        expect(
+          widgetStateManager.sendUpdateWidgetsMessage
+        ).not.toHaveBeenCalled()
+      })
     })
 
     describe("reconnection behavior", () => {
@@ -9005,6 +10274,41 @@ describe("Skills install nudge", () => {
     // Both stores are written: the browser flag AND the server-side marker.
     expect(window.localStorage.getItem("stSkillsNudgeDismissed")).toBe("true")
     expect(dismissSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("persists 'Don't show again' through the server and logs a warning when the server rejects it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const logWarnSpy = vi.spyOn(LOG, "warn").mockImplementation(() => {})
+    renderApp(getProps())
+    const connectionManager = getMockConnectionManager(true)
+    sendRecommendingNewSession()
+
+    await user.click(screen.getByRole("button", { name: "Don't show again" }))
+
+    const backMsg = (connectionManager.sendMessage as Mock).mock.calls
+      .map(([msg]) => msg)
+      .find(msg => msg.type === "backendOperationRequest")
+    expect(backMsg.backendOperationRequest).toEqual(
+      expect.objectContaining({
+        sessionId: "sessionId",
+        dismissSkillsNudge: expect.anything(),
+      })
+    )
+    expect(logWarnSpy).not.toHaveBeenCalledWith(
+      "Failed to persist skills nudge dismissal",
+      expect.anything()
+    )
+
+    sendForwardMessage("backendOperationResponse", {
+      requestId: backMsg.backendOperationRequest.requestId,
+      errorMsg: "Read-only file system",
+    })
+    await flushInstall()
+
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      "Failed to persist skills nudge dismissal",
+      expect.objectContaining({ message: "Read-only file system" })
+    )
   })
 
   it("stays visible while an app toast comes and goes (coexistence)", () => {

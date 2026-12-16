@@ -46,6 +46,10 @@ import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredF
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
 import {
+  focusNearestSegmentOnMouseDown,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
+import {
   snapTimeParts,
   stepIncludesSeconds,
 } from "~lib/components/widgets/timeStepSnap"
@@ -581,6 +585,25 @@ function TimeInput({
   )
 
   /**
+   * Copies the time as 24-hour HH:MM (HH:MM:SS with a seconds step), even when
+   * the field shows AM/PM, because that is the format `handlePaste` accepts.
+   * Keeps the browser's default copy while a rejected paste is shown, because
+   * the segments then show text that isn't the field's value.
+   * `setCopyEventText` also keeps that default when a segment is cleared.
+   */
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        isNullOrUndefined(displayValue) || pasteOverride
+          ? null
+          : timeToString(stringToTime(displayValue), stepToGranularity(step))
+      )
+    },
+    [displayValue, pasteOverride, step]
+  )
+
+  /**
    * Capture-phase key handler for spinbutton segments. Handles:
    * - Enter: commits the current display value and, when the form allows it
    *   and no validation error is visible, submits the form.
@@ -769,6 +792,8 @@ function TimeInput({
           data-has-error={displayedError !== null ? "" : undefined}
           onKeyDownCapture={handleKeyCapture}
           onPaste={handlePaste}
+          onCopy={handleCopy}
+          onMouseDown={focusNearestSegmentOnMouseDown}
         >
           <I18nProvider locale={locale}>
             {/*

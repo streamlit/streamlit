@@ -152,17 +152,21 @@ revenue_col.metric("Revenue", "$1.2M", "+8%", border=True, height="stretch")
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 ```
 
-Use bordered containers for visual grouping.
+Use bordered containers for visual grouping and `st.card` for a titled panel.
 
 ```python
 with st.container(border=True):
+    st.metric("Revenue", "$1.2M", delta="8%")
+    st.caption("Last 30 days")
+
+with st.card("Revenue"):
     st.metric("Revenue", "$1.2M", delta="8%")
     st.caption("Last 30 days")
 ```
 
 ## Navigation and pages
 
-Use `st.navigation` with an `app_pages/` directory. Give every `st.Page` a context-appropriate Material Symbols icon. Avoid the legacy `pages/` auto-discovery pattern and app-body navigation built from `st.page_link`.
+Use `st.navigation` with an `app_pages/` directory. Give every `st.Page` a context-appropriate Material Symbols icon and a short `help` tooltip that says what the page is. Avoid the legacy `pages/` auto-discovery pattern and app-body navigation built from `st.page_link`.
 
 ```python
 # GOOD: streamlit_app.py
@@ -170,8 +174,18 @@ import streamlit as st
 
 page = st.navigation(
     [
-        st.Page("app_pages/home.py", title="Home", icon=":material/home:"),
-        st.Page("app_pages/sales.py", title="Sales", icon=":material/analytics:"),
+        st.Page(
+            "app_pages/home.py",
+            title="Home",
+            icon=":material/home:",
+            help="Overview of key metrics and recent activity.",
+        ),
+        st.Page(
+            "app_pages/sales.py",
+            title="Sales",
+            icon=":material/analytics:",
+            help="Sales trends by region and product.",
+        ),
     ]
 )
 

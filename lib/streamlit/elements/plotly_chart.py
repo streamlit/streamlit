@@ -608,10 +608,8 @@ class PlotlyMixin:
             already have.
 
         .. Important::
-            You must install ``plotly>=4.0.0`` to use this command. Your app's
-            performance may be enhanced by installing ``orjson`` as well. You
-            can install all charting dependencies as an extra
-            with Streamlit:
+            You must install ``plotly>=4.0.0`` to use this command. You can
+            install all charting dependencies as an extra with Streamlit:
 
             .. code-block:: shell
 

@@ -30,11 +30,7 @@ import {
   useState,
 } from "react"
 
-import {
-  DateRange,
-  ErrorOutline,
-  KeyboardArrowDown,
-} from "@emotion-icons/material-outlined"
+import { DateRange, ErrorOutline } from "@emotion-icons/material-outlined"
 import { Cancel } from "@emotion-icons/material-rounded"
 import { FloatingPortal } from "@floating-ui/react"
 import type { CalendarDate, DateValue } from "@internationalized/date"
@@ -43,7 +39,6 @@ import {
   CalendarGridHeader,
   DateField,
   I18nProvider,
-  type Key,
   RangeCalendarStateContext,
 } from "react-aria-components"
 
@@ -51,6 +46,13 @@ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constant
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+import {
+  focusNearestSegmentOnMouseDown,
+  hasPartiallyTypedField,
+  isFieldPartiallyTyped,
+  SEGMENT_SELECTOR,
+  setCopyEventText,
+} from "~lib/components/widgets/segmentedField"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import {
   SHIFT_VIEWPORT_PADDING,
@@ -69,14 +71,14 @@ import {
   calendarDateToIso,
   datesEqual,
   filterQuickSelectPresets,
+  formatDateFieldCopy,
   getQuickSelectPresets,
   getSafeLocale,
   isSegmentCleared,
   isValidSegmentValue,
-  noop,
   parseDateFieldPaste,
+  type QuickSelectPreset,
   readCalendarDateFromField,
-  SEGMENT_SELECTOR,
   validateDate,
 } from "./dateInputUtils"
 import {
@@ -84,34 +86,27 @@ import {
   isConcreteOutsideLeave,
   usePopoverInteractionFlag,
 } from "./focusLeave"
+import QuickSelect, {
+  DATE_INPUT_QUICK_SELECT_POPOVER_CLASS,
+} from "./QuickSelect"
 import { ReorderedSegments } from "./ReorderedSegments"
 import {
   StyledCalendarButton,
   StyledCalendarCell,
   StyledCalendarGrid,
   StyledCalendarHeaderCell,
-  StyledCalendarHeaderSelectChevron,
   StyledCalendarPopover,
   StyledClearButton,
   StyledDateField,
   StyledDateFieldContainer,
   StyledDateFieldsScroller,
   StyledDateInputWrapper,
-  StyledDropdownListBox,
-  StyledDropdownListBoxItem,
-  StyledDropdownPopover,
   StyledErrorIconContainer,
-  StyledQuickSelectLabel,
-  StyledQuickSelectRow,
-  StyledQuickSelectTrigger,
   StyledRangeCalendarRoot,
   StyledRangeSeparator,
   StyledTrailingIcons,
   StyledVisuallyHidden,
 } from "./styled-components"
-
-/** Marks the quick-select popover so the calendar ignores nested clicks and Escape. */
-const DATE_INPUT_QUICK_SELECT_POPOVER_CLASS = "stDateInputQuickSelectPopover"
 
 const POPOVER_EXCLUDE_SELECTORS = [
   `.${DATE_INPUT_HEADER_PICKER_POPOVER_CLASS}`,
@@ -136,7 +131,11 @@ interface RangeDateInputProps {
   error: string | null
   locale: string
   isInSidebar: boolean
-  enableQuickSelect: boolean
+  /** Show the built-in presets. Ignored when `customQuickSelectPresets` is set. */
+  showBuiltInQuickSelect: boolean
+  /** App-defined presets. Used as given: unselectable ones are disabled rather
+   * than snapped or dropped. */
+  customQuickSelectPresets?: QuickSelectPreset[]
   focusedValue: CalendarDate
   onFocusChange: (value: CalendarDate) => void
   onValidate: (date: CalendarDate | null) => void
@@ -242,16 +241,8 @@ function compact(dates: (CalendarDate | null)[]): CalendarDate[] {
   return dates.filter((d): d is CalendarDate => d !== null)
 }
 
-function isFieldPartiallyTyped(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
-  const placeholders = field.querySelectorAll(
-    '[role="spinbutton"][data-placeholder="true"]'
-  )
-  return placeholders.length > 0 && placeholders.length < segs.length
-}
-
 function isFieldFullyCleared(field: Element): boolean {
-  const segs = field.querySelectorAll('[role="spinbutton"]')
+  const segs = field.querySelectorAll(SEGMENT_SELECTOR)
   if (segs.length === 0) {
     return false
   }
@@ -408,12 +399,6 @@ function shouldNotifyRangePending(
   return !rangeEqual(pending, committed) || (pending.length === 0 && hasEdited)
 }
 
-function hasPartiallyTypedField(container: HTMLElement | null): boolean {
-  const fields = container?.querySelectorAll("[data-range-field]")
-  if (!fields) return false
-  return Array.from(fields).some(isFieldPartiallyTyped)
-}
-
 function RangeDateInput({
   startValue,
   endValue,
@@ -430,7 +415,8 @@ function RangeDateInput({
   error,
   locale,
   isInSidebar,
-  enableQuickSelect,
+  showBuiltInQuickSelect,
+  customQuickSelectPresets,
   focusedValue,
   onFocusChange,
   onValidate,
@@ -446,10 +432,13 @@ function RangeDateInput({
   const popoverDescId = `${id}-calendar-desc`
   const triggerRef = useRef<HTMLDivElement | null>(null)
   const safeLocale = useMemo(() => getSafeLocale(locale), [locale])
-  // today() inside getQuickSelectPresets is intentionally not a dep — the
-  // component remounts on each script rerun, so stale-day is not possible.
+  // Derived bounds change when a rerun delivers the updated element, so
+  // built-in presets are recalculated. today() is intentionally not a dep.
   const quickSelectPresets = useMemo(() => {
-    if (!enableQuickSelect) {
+    if (customQuickSelectPresets !== undefined) {
+      return customQuickSelectPresets
+    }
+    if (!showBuiltInQuickSelect) {
       return []
     }
     return filterQuickSelectPresets(
@@ -458,8 +447,22 @@ function RangeDateInput({
       maxDate,
       isDateUnavailable
     )
-  }, [enableQuickSelect, minDate, maxDate, isDateUnavailable])
-  const quickSelectRef = useRef<HTMLDivElement>(null)
+  }, [
+    customQuickSelectPresets,
+    showBuiltInQuickSelect,
+    minDate,
+    maxDate,
+    isDateUnavailable,
+  ])
+  const quickSelectItems = useMemo(
+    () =>
+      quickSelectPresets.map(({ id, label, isDisabled }) => ({
+        id,
+        label,
+        isDisabled,
+      })),
+    [quickSelectPresets]
+  )
 
   const clearButtonRef = useRef<HTMLButtonElement | null>(null)
   const calendarButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -569,8 +572,6 @@ function RangeDateInput({
       ) ?? null
     )
   }, [displayStart, displayEnd, quickSelectPresets])
-
-  const activePresetLabel = activePreset?.label ?? "Select..."
 
   const displayStartRef = useRef(displayStart)
   displayStartRef.current = displayStart
@@ -835,24 +836,7 @@ function RangeDateInput({
     [setReferenceRef]
   )
 
-  const [isQuickSelectOpen, setIsQuickSelectOpen] = useState(false)
   const quickSelectTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const {
-    setFloatingRef: setQuickSelectFloatingRef,
-    setReferenceRef: setQuickSelectReferenceRef,
-  } = useOverlayDismissal({
-    isOpen: isQuickSelectOpen,
-    onClose: () => setIsQuickSelectOpen(false),
-    floatingSetFn: noop,
-  })
-
-  const setQuickSelectTrigger = useCallback(
-    (node: HTMLButtonElement | null): void => {
-      quickSelectTriggerRef.current = node
-      setQuickSelectReferenceRef(node)
-    },
-    [setQuickSelectReferenceRef]
-  )
 
   // Opens the passive preview when focus enters a date segment. Focus on the
   // clear or calendar button is ignored so those controls do not reopen it.
@@ -1147,7 +1131,7 @@ function RangeDateInput({
   // In passive mode: Tab moves to quick-select or closes the popover.
   // Scoped to popoverRef only — portaled month/year pickers and the
   // quick-select listbox self-dismiss on Tab (stopPropagation + restore
-  // trigger focus in CalendarPopoverHeader / handleQuickSelectKeyDown).
+  // trigger focus in CalendarPopoverHeader / QuickSelect).
   const handlePopoverKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>): void => {
       if (e.key !== "Tab") return
@@ -1256,8 +1240,9 @@ function RangeDateInput({
     (presetId: string): void => {
       const preset = quickSelectPresets.find(p => p.id === presetId)
       if (!preset) return
-      // Presets are already snapped; re-check at commit so quick select can
-      // never commit an unavailable endpoint.
+      // Built-in presets are snapped and custom ones are disabled when
+      // unselectable; re-check at commit so quick select can never commit an
+      // unavailable endpoint.
       if (hasUnavailableEndpoint([preset.start, preset.end])) {
         validateBothFields(preset.start, preset.end)
         onEdit([preset.start, preset.end].map(calendarDateToIso))
@@ -1269,7 +1254,6 @@ function RangeDateInput({
       setDisplayEnd(preset.end)
       hasEditedRef.current = false
       onChange([preset.start, preset.end])
-      setIsQuickSelectOpen(false)
     },
     [
       hasUnavailableEndpoint,
@@ -1280,33 +1264,6 @@ function RangeDateInput({
     ]
   )
 
-  const handleQuickSelectSelection = useCallback(
-    (keys: "all" | Set<Key>): void => {
-      if (keys === "all") return
-      const key = [...keys][0]
-      // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions -- an empty selection has no key and clears the field
-      if (key) {
-        handleQuickSelect(String(key))
-      } else {
-        handleClear()
-        setIsQuickSelectOpen(false)
-      }
-    },
-    [handleClear, handleQuickSelect]
-  )
-
-  const handleQuickSelectKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLDivElement>): void => {
-      if (e.key === "Tab") {
-        e.preventDefault()
-        e.stopPropagation()
-        setIsQuickSelectOpen(false)
-        quickSelectTriggerRef.current?.focus()
-      }
-    },
-    []
-  )
-
   const makeHandlePaste = useCallback(
     (
       currentValue: CalendarDate | null,
@@ -1315,7 +1272,6 @@ function RangeDateInput({
     ) =>
       (e: ClipboardEvent<HTMLDivElement>): void => {
         if (disabled) return
-        if (!isStartField && !displayStartRef.current) return
         const text = e.clipboardData.getData("text").trim()
         const target = e.target as HTMLElement
         const segmentType =
@@ -1323,13 +1279,21 @@ function RangeDateInput({
             ? target.getAttribute("data-type")
             : null
 
+        // A whole-range paste replaces both endpoints from either half.
         const parsed = parseDateFieldPaste(text, format, {
-          // A whole-range paste replaces both endpoints only from the start field.
-          // The end field continues to accept a single date or segment.
-          allowRangePaste: isStartField,
+          allowRangePaste: true,
           segmentType,
         })
         if (!parsed) return
+        // A single date or segment cannot go into the end half before a start
+        // date exists.
+        if (
+          parsed.kind !== "range" &&
+          !isStartField &&
+          !displayStartRef.current
+        ) {
+          return
+        }
         e.preventDefault()
 
         if (parsed.kind === "range") {
@@ -1399,6 +1363,17 @@ function RangeDateInput({
   const handleEndPaste = useMemo(
     () => makeHandlePaste(displayEnd, setDisplayEnd, false),
     [makeHandlePaste, displayEnd]
+  )
+
+  // Copies the displayed range in a format the paste handler accepts.
+  const handleCopy = useCallback(
+    (e: ClipboardEvent<HTMLDivElement>): void => {
+      setCopyEventText(
+        e,
+        formatDateFieldCopy([displayStart, displayEnd], format)
+      )
+    },
+    [displayStart, displayEnd, format]
   )
 
   // Commit buffered edits when focus leaves the field (matches TimeInput).
@@ -1507,6 +1482,8 @@ function RangeDateInput({
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClickCapture={handleClickCapture}
+        onMouseDown={focusNearestSegmentOnMouseDown}
+        onCopy={handleCopy}
         onKeyDown={handleFieldKeyDown}
       >
         <StyledDateFieldsScroller data-testid="stDateInputFieldsScroller">
@@ -1676,60 +1653,17 @@ function RangeDateInput({
                 </StyledCalendarGrid>
               </StyledRangeCalendarRoot>
             </I18nProvider>
-            {enableQuickSelect && quickSelectPresets.length > 0 && (
-              <StyledQuickSelectRow
-                ref={quickSelectRef}
-                data-testid="stDateInputQuickSelect"
-              >
-                <StyledQuickSelectLabel>Date range</StyledQuickSelectLabel>
-                <StyledQuickSelectTrigger
-                  ref={setQuickSelectTrigger}
-                  $isPlaceholder={!activePreset}
-                  aria-label="Quick select a date range"
-                  aria-expanded={isQuickSelectOpen}
-                  aria-haspopup="listbox"
-                  onPress={() => setIsQuickSelectOpen(prev => !prev)}
-                >
-                  {activePresetLabel}
-                  <StyledCalendarHeaderSelectChevron>
-                    <KeyboardArrowDown
-                      size={theme.iconSizes.base}
-                      aria-hidden="true"
-                    />
-                  </StyledCalendarHeaderSelectChevron>
-                </StyledQuickSelectTrigger>
-                <StyledDropdownPopover
-                  className={DATE_INPUT_QUICK_SELECT_POPOVER_CLASS}
-                  ref={setQuickSelectFloatingRef}
-                  triggerRef={quickSelectTriggerRef}
-                  isOpen={isQuickSelectOpen}
-                  onOpenChange={setIsQuickSelectOpen}
-                  isNonModal
-                  placement="bottom end"
-                  data-testid="stDateInputQuickSelectPopover"
-                >
-                  {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
-                  <div onKeyDown={handleQuickSelectKeyDown}>
-                    <StyledDropdownListBox
-                      aria-label="Quick select a date range"
-                      selectionMode="single"
-                      disallowEmptySelection={!clearable}
-                      selectedKeys={activePreset ? [activePreset.id] : []}
-                      onSelectionChange={handleQuickSelectSelection}
-                      autoFocus
-                    >
-                      {quickSelectPresets.map(preset => (
-                        <StyledDropdownListBoxItem
-                          key={preset.id}
-                          id={preset.id}
-                        >
-                          {preset.label}
-                        </StyledDropdownListBoxItem>
-                      ))}
-                    </StyledDropdownListBox>
-                  </div>
-                </StyledDropdownPopover>
-              </StyledQuickSelectRow>
+            {quickSelectPresets.length > 0 && (
+              <QuickSelect
+                items={quickSelectItems}
+                activeId={activePreset?.id ?? null}
+                rowLabel="Date range"
+                ariaLabel="Quick select a date range"
+                clearable={clearable}
+                onSelect={handleQuickSelect}
+                onClear={handleClear}
+                triggerRef={quickSelectTriggerRef}
+              />
             )}
           </StyledCalendarPopover>
         </FloatingPortal>
