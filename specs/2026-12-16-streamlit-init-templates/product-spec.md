@@ -7,11 +7,12 @@ created: 2026-12-16
 
 ## Summary
 
-Modernize `streamlit init` to scaffold `pyproject.toml`-based Streamlit projects with two
-templates (`simple` and `advanced`), interactive prompts, scriptable `--yes` / `--force`
-flags, and overwrite protection. Simplify the bundled `project-starter/` skill template into
-a lightweight stdlib-only skeleton so it serves as the single source of truth for
-`streamlit init --template advanced` as well as coding-agent workflows.
+Modernize `streamlit init` to scaffold `pyproject.toml`-based projects from two templates
+(`simple` for a quick single-file starter and `advanced` for a multipage project with
+linting, type checking, tests, and agent guidance), with interactive prompts, scriptable
+`--yes` / `--force` flags, and overwrite protection. Simplify the bundled `project-starter/`
+template to standard-library-only sample code so `streamlit init --template advanced` and
+coding agents share a single source of truth.
 
 ## Problem
 
@@ -25,10 +26,10 @@ coding agents:
   `assets/templates/project-starter/`) recommends `pyproject.toml`, `uv`, Ruff, `ty`,
   `pytest`/`AppTest`, `.gitignore`, and `AGENTS.md`, while `streamlit init` still emits
   `requirements.txt` and legacy snippet patterns.
-- **Hard to scaffold `project-starter/`:** The `project-starter/` template already ships
-  inside the `streamlit` wheel, but humans have no CLI command to scaffold it and coding
-  agents must copy 12 files manually and remember to rename `AGENTS.template.md` to
-  `AGENTS.md`.
+- **No one-command way to start from `project-starter/`:** The `project-starter/` template
+  already ships inside the `streamlit` wheel, but humans have no CLI command to scaffold it
+  and coding agents must copy 12 files manually and remember to rename `AGENTS.template.md`
+  to `AGENTS.md`.
 - **Heavy sample domain code in `project-starter/`:** `project-starter/` currently ships a
   synthetic regional-sales BI dashboard (~300 lines across 6 files) with `pandas` and
   `numpy` dependencies. Developers building non-sales apps—and agents pairing the scaffold
@@ -78,10 +79,13 @@ Keeps onboarding fast for quick prototypes and beginners (`$1 Simplicity First`,
 
 ```text
 my-app/
-├── pyproject.toml      # Minimal PEP 621 metadata: streamlit, [tool.uv] package = false
+├── pyproject.toml      # name, version="0.1.0", requires-python=">=3.11", dependencies=["streamlit"], [tool.uv] package=false
 ├── .gitignore          # .streamlit/secrets.toml, .env*, .venv/, __pycache__/
 └── streamlit_app.py    # st.set_page_config, st.title with Material icon, st.markdown
 ```
+
+Including `requires-python = ">=3.11"` prevents `uv` from emitting a missing-version
+warning on every command.
 
 #### `advanced`
 
@@ -116,9 +120,10 @@ my-app/
     └── test_app.py         # Multipage st.testing.v1.AppTest UI tests
 ```
 
-Dropping `pandas` and `numpy` from `project-starter/pyproject.toml` keeps dependencies to
-`["streamlit[performance]"]` and lets `streamlit init` launch the generated app immediately
-in the caller's active Streamlit environment without running `uv sync` first.
+The simplified `advanced` app code uses only Streamlit and the Python standard library (no
+`pandas` or `numpy` imports), so `streamlit init` can launch the generated app immediately
+in the caller's active environment without running `uv sync` first. Its `pyproject.toml`
+declares `dependencies = ["streamlit[performance]"]`.
 
 ### Interactive Flow
 
@@ -154,9 +159,12 @@ Input handling follows the same Click conventions as `streamlit skills`:
   - Pros: Preserves 10-second onboarding for single-file prototypes (`$1`, `$2`) while
     giving production repos and coding agents one-command access to `project-starter/`.
     Using `--template` as a string enum (`$16`) leaves room to add presets later without
-    breaking the CLI.
+    breaking the CLI. `simple` / `advanced` is a short, memorable pairing contrasting a
+    minimal starter with a full project setup.
   - Cons: Two code paths (`simple` generated inline, `advanced` copied from bundled
-    `project-starter/`).
+    `project-starter/`). Naming trade-off (`$8`): `simple`/`advanced` describes complexity
+    rather than layout (unlike `single-file`/`multipage` or `minimal`/`project`), which is
+    worth confirming before shipping permanent CLI preset names.
 - **Option 2: Replace `streamlit init` with only `project-starter/`**
   - Pros: Single output layout.
   - Cons: Too heavy (12 files, 4 subdirectories) for quick scripts and tutorials.
@@ -171,9 +179,11 @@ Input handling follows the same Click conventions as `streamlit skills`:
   - Pros: Matches PEP 621, `uv`, and `references/environment-setup.md`; avoids creating two
     competing dependency files that drift out of sync.
   - Cons: Deliberate breaking change (`$42`) for workflows running
-    `pip install -r requirements.txt` immediately after `streamlit init`. On Community Cloud,
-    running `uv sync` produces `uv.lock` for `uv`-based deployments (or users can add a
-    `requirements.txt` if their deployment pipeline requires one).
+    `pip install -r requirements.txt` immediately after `streamlit init`. Deployment
+    compatibility (`$36`): Community Cloud treats a standalone `pyproject.toml` as Poetry
+    input and requires a committed `uv.lock` (generated via `uv sync`) for `uv`-based
+    deployments—or an explicit `requirements.txt`. Local `uv` and Snowflake container
+    runtimes accept `pyproject.toml` directly (`uv.lock` recommended for reproducibility).
 - **Option 2: Keep `requirements.txt` for `simple` and use `pyproject.toml` for `advanced`**
   - Pros: Preserves legacy `simple` output.
   - Cons: Fragments Streamlit's own packaging guidance across the two templates.
@@ -181,14 +191,16 @@ Input handling follows the same Click conventions as `streamlit skills`:
 #### 3. Target directory when `DIRECTORY` is omitted in a non-empty cwd
 
 - **Option 1: Scaffold in place when cwd is empty; create `./<slug>` (`my-app/` by default) when non-empty** ✅ PREFERRED
-  - Pros: Matches `mkdir foo && cd foo && streamlit init` (writes in place, ignoring `.git`
-    and `.DS_Store`) while preventing `streamlit init` run inside a workspace folder such as
-    `~/projects` from scattering files into the workspace root. Users who want to
+  - Pros: Matches `mkdir foo && cd foo && streamlit init` (including after creating a local
+    `.venv` or opening the folder in an editor—ignoring `.git`, `.venv`, `.DS_Store`,
+    `.vscode`, and `.idea`) while preventing `streamlit init` run inside a workspace folder
+    such as `~/projects` from scattering files into the workspace root. Users who want to
     initialize inside an existing non-empty repo (for example, a freshly cloned GitHub repo
     with `README.md` or `LICENSE`) can pass `streamlit init .` explicitly.
   - Cons: In an empty cwd, changing the prompted project name updates `pyproject.toml` and
     the app title in place rather than creating a subfolder; in a freshly cloned repo with
-    `README.md`, omitting `.` creates a nested `./my-app/` folder.
+    `README.md` or `.gitignore`, omitting `.` creates a nested `./my-app/` folder, and
+    `streamlit init .` hits the overwrite guard unless `--force` is passed.
 - **Option 2: Always write in place unless planned files conflict**
   - Pros: Works in freshly cloned repos with `README.md` when using `simple`.
   - Cons: Pollutes non-project working directories (such as `$HOME` or `~/projects`) with
@@ -199,7 +211,7 @@ Input handling follows the same Click conventions as `streamlit skills`:
 - **Option 1: Both `--yes` and non-TTY stdin use defaults and skip launching the app** ✅ PREFERRED
   - Pros: Commands like `streamlit init my-app --template advanced` work cleanly in scripts,
     CI, and coding-agent shells without failing on missing `--yes` or hanging on a blocking
-    web server.
+    web server (fixing today's EOF abort when stdin is closed).
   - Cons: Deliberately differs from `streamlit skills` (`$10 Same Name, Same Behavior`),
     which fails in non-TTY without `--yes` because it writes to user/repo agent config
     directories. Here, `--yes` also declines the interactive `"Run the app now?"` prompt
@@ -207,50 +219,72 @@ Input handling follows the same Click conventions as `streamlit skills`:
     differences are explicitly called out in `--help` and CLI docs.
 - **Option 2: Error in non-TTY unless `--yes` is passed (exact `streamlit skills` parity)**
   - Pros: Identical non-TTY rule across `skills` and `init`.
-  - Cons: Breaks existing non-interactive invocations such as `streamlit init my-app` when
-    all choices are already clear from arguments/defaults.
+  - Cons: Forces `--yes` even on unambiguous invocations such as `streamlit init my-app`
+    (which today fail on EOF unless `n` is piped to stdin).
 
 ### Behavioral Contract
 
-- **Target resolution & name normalization:**
+- **Target resolution, prompts & name normalization:**
   - When `DIRECTORY` is provided (including `.` or relative paths), derive the project name
-    from `Path(directory).resolve().name` and skip the project-name prompt. Blank/whitespace
+    from the resolved directory basename and skip the project-name prompt. Blank/whitespace
     `DIRECTORY` falls back to `.`.
+  - When `DIRECTORY` is omitted in an effectively empty cwd (containing at most `.git`,
+    `.venv`, `.DS_Store`, `.vscode`, and `.idea`), scaffold in place and use the cwd
+    basename as the default project name (both for the interactive prompt and under
+    `--yes`/non-TTY).
+  - When `DIRECTORY` is omitted in a non-empty cwd, default the project name to `"my-app"`
+    and target `./<slug>`. If `./<slug>` already exists (as a directory, file, or symlink),
+    fail even when `--force` is passed, instructing the user to pass `DIRECTORY` explicitly
+    or choose a different project name (`$23`, `$48`).
+  - Passing `--template` without `--yes` skips only the template prompt; project name (if
+    `DIRECTORY` is omitted) and `"Run the app now?"` are still prompted interactively.
   - Package names normalize to lowercase PEP 508 kebab-case slugs (`[a-z0-9-]`), falling
     back to `"my-app"` when empty, and mapping `"streamlit"` to `"streamlit-app"` to avoid a
     self-dependency in `pyproject.toml`.
-  - App titles preserve explicit mixed-case titles without hyphens or underscores (e.g.,
-    `"Sales Dashboard"`, `"MyApp"`), and otherwise replace separators with spaces and
-    capitalize the first character (`"my-app"` → `"My app"`). Non-ASCII/emoji titles are
-    serialized safely via `json.dumps(..., ensure_ascii=False)`.
+  - App title formatting:
+    - Preserve explicit mixed-case titles without hyphens or underscores (e.g.,
+      `"Sales Dashboard"`, `"MyApp"`).
+    - Otherwise replace hyphens, underscores, and extra whitespace with single spaces and
+      capitalize the first character (`"my-app"` → `"My app"`).
+    - Escape non-ASCII and emoji titles safely in generated Python source.
 - **Overwrite and path safety (`$48 Secure by Default`, `$23 Fail Fast, Fail Helpfully`):**
   - Validate all planned parent directories and destination paths before writing any file.
   - Refuse to overwrite existing files or symlinks (including broken/dangling symlinks)
-    unless `--force` is passed, listing all conflicting paths in the error message.
-  - Reject symlinked or junctioned parent directories (and auto-selected child directories)
-    that resolve outside the target root, and reject non-directory collisions at planned
-    parent paths or directory collisions at planned file paths.
-  - Write with exclusive creation (`"x"`) when `--force` is not set; with `--force`, unlink
-    any existing destination symlink before writing so writes never follow a link outside the
-    project directory.
+    unless `--force` is passed; the error lists all conflicting paths and advises passing
+    `--force` to overwrite or choosing a different target directory. All template files use
+    this uniform rule (no silent skip of `.gitignore` or `README.md`, so secret-ignore rules
+    are never omitted unexpectedly).
+  - Reject symlinked or junctioned parent directories that resolve outside the target root,
+    and reject non-directory collisions at planned parent paths or directory collisions at
+    planned file paths.
+  - Write files with exclusive creation when `--force` is not set; with `--force`, replace
+    any existing destination symlink rather than writing through it outside the project
+    directory.
 - **Editable-install filtering:** When copying `project-starter/` from a local source
-  checkout, skip caches, lockfiles, and secrets (`.git`, `.venv`, `__pycache__`,
-  `.ruff_cache`, `.pytest_cache`, `.mypy_cache`, `uv.lock`, `.coverage`, `htmlcov`,
-  `secrets.toml`, `.env`, `.env.*`, `*.py[cod]`), matching `lib/MANIFEST.in`.
+  checkout, copy only regular files (skipping source symlinks). Exclude `.venv`,
+  `.ruff_cache`, `.pytest_cache`, `.mypy_cache`, `uv.lock`, `secrets.toml`, `.env`,
+  `.env.*` (except `.env.example`), `*.py[cod]`, and `.DS_Store`, matching
+  `lib/MANIFEST.in`. Also exclude `.git`, `__pycache__`, `.coverage`, and `htmlcov` as
+  additional local-checkout artifacts.
 - **Next steps & immediate launch:**
-  - Detect `uv` via `shutil.which("uv")`. Print `cd <dir>` (when not `.`), `uv sync` (for
-    `advanced` with `uv`), and `uv run streamlit run streamlit_app.py` (or
+  - When `uv` is available on `PATH`, print `cd <dir>` (when not `.`), `uv sync` for
+    `advanced` (to generate `uv.lock` and populate `.venv` with dev tools before opening an
+    editor or deploying), and `uv run streamlit run streamlit_app.py` (or
     `streamlit run streamlit_app.py` without `uv`), with platform-appropriate shell quoting.
   - For `advanced`, also print an optional `uv run streamlit skills` / `streamlit skills`
-    hint (omitting `--yes` so users confirm the detected project root if nested inside an
-    enclosing Git repository).
-  - If the user confirms `"Run the app now?"` interactively, `os.chdir` to the created
-    project directory before launching `_main_run("streamlit_app.py")` so
-    `.streamlit/config.toml`, `app_pages/`, and `utils/` resolve against the new project.
-- **Cost (`$52 Pay Only for What You Use`):** `cli.py` imports `streamlit.web.init` lazily
-  inside `main_init`, adding zero import-time or runtime overhead to `streamlit run`.
+    hint omitting `--yes` so humans confirm the detected project root interactively if
+    nested inside an enclosing Git repository. Because coding agents run in non-TTY shells
+    where `streamlit skills` requires `--yes`, `AGENTS.template.md` keeps
+    `uv run streamlit skills --yes` and adds a note advising agents to run `git init` or
+    verify the enclosing Git root before installing skills in a nested directory.
+  - If the user confirms `"Run the app now?"` interactively, launch the app with the
+    created project directory as the working directory so `.streamlit/config.toml`,
+    `app_pages/`, and `utils/` resolve against the new project.
+- **Cost (`$52 Pay Only for What You Use`):** Load `streamlit init` lazily on invocation so
+  `streamlit run` and other CLI commands pay zero import-time or runtime overhead.
 - **Compatibility (`$42 Behavioral Compatibility Is API Compatibility`):**
-  - Intentional breaking changes to call out in release notes and CLI docs:
+  - Intentional breaking changes to call out in release notes and CLI docs (along with
+    pip-install guidance for non-`uv` users of `advanced`):
     1. Replaces `requirements.txt` with `pyproject.toml` and `.gitignore`.
     2. Omitting `DIRECTORY` in a non-empty cwd creates a subdirectory (`my-app/` by default)
        instead of writing into `.` (`streamlit init .` restores in-place placement).
@@ -258,6 +292,11 @@ Input handling follows the same Click conventions as `streamlit skills`:
        overwrite behavior).
     4. Non-TTY stdin no longer reads `"Run the app now?"` from piped input (for example,
        `echo y | streamlit init` no longer launches Streamlit).
+    5. Launching immediately from `"Run the app now?"` uses the new project directory as the
+       working directory rather than the caller's original cwd, so `.streamlit/config.toml`
+       and `secrets.toml` in the original cwd are no longer picked up (running
+       `streamlit run <dir>/streamlit_app.py` from the original directory preserves the old
+       lookup).
   - `project-starter/` becomes part of the `streamlit init --template advanced` CLI contract;
     placeholder strings and shipped file lists are guarded by unit and packaging tests.
 
@@ -273,8 +312,8 @@ Input handling follows the same Click conventions as `streamlit skills`:
 
 | Item | ✅ or comment |
 |---|---|
-| Works on SiS, Cloud, etc? | ✅ Local CLI scaffolding command only; generated `pyproject.toml` works with `uv` (`uv sync` produces `uv.lock` for Cloud) and standard Python tooling |
-| No breaking API changes | ⚠️ Intentional CLI behavior changes documented under Behavioral Contract (`requirements.txt` → `pyproject.toml`, overwrite refusal without `--force`, non-empty cwd nesting, non-TTY default handling) |
+| Works on SiS, Cloud, etc? | ✅ Local CLI scaffolding command only. Generated `pyproject.toml` works directly with local `uv` and SiS container runtime; Community Cloud treats bare `pyproject.toml` as Poetry input and requires `uv sync` + committed `uv.lock` for `uv` deployments (or an explicit `requirements.txt`) |
+| No breaking API changes | ⚠️ Intentional CLI behavior changes documented under Behavioral Contract (`requirements.txt` → `pyproject.toml`, overwrite refusal without `--force`, non-empty cwd nesting, non-TTY default handling, immediate-launch working directory) |
 | No new dependencies | ✅ Uses existing Click dependency and Python stdlib |
 | Metrics collected | None — local CLI scaffolding only; no new CLI telemetry proposed |
 | Any security/legal impact? | Low — local filesystem writes only; guards against symlink/junction escapes and skips local secret files on editable installs |
