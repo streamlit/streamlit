@@ -261,10 +261,11 @@ def test_sidebar_section_chart_colors(app: Page, assert_snapshot: ImageCompareFu
     )
 
 
-def _tooltip_background_for(chart: Locator) -> str:
+def _expected_tooltip_background(chart: Locator) -> str:
     """Return the tooltip background a chart gets: its surface color at 95% opacity.
 
-    The surface is the nearest ancestor that paints a background.
+    The surface is the nearest ancestor that paints a background, and the
+    opacity matches the Vega-Lite tooltip styles.
     """
     background = chart.evaluate(
         """el => {
@@ -296,8 +297,8 @@ def test_tooltip_follows_hovered_chart_theme(app: Page):
     expect(sidebar_chart).to_be_visible()
     expect(main_chart).to_be_visible()
 
-    sidebar_background = _tooltip_background_for(sidebar_chart)
-    main_background = _tooltip_background_for(main_chart)
+    sidebar_background = _expected_tooltip_background(sidebar_chart)
+    main_background = _expected_tooltip_background(main_chart)
     assert sidebar_background != main_background
 
     tooltip = app.locator("#vg-tooltip-element")

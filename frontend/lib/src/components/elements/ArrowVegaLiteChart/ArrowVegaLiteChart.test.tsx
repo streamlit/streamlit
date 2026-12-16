@@ -974,7 +974,7 @@ describe("hasNestedComposition", () => {
 describe("ArrowVegaLiteChart tooltip theme", () => {
   // Every chart styles the one shared `#vg-tooltip-element` with its own theme.
   // The rule that comes last in the stylesheet is the one that applies.
-  const toCssColor = (color: string): string => {
+  const normalizeCssColor = (color: string): string => {
     const element = document.createElement("div")
     element.style.color = color
     return element.style.color
@@ -992,7 +992,7 @@ describe("ArrowVegaLiteChart tooltip theme", () => {
         }
       }
     }
-    return toCssColor(colors.at(-1) ?? "")
+    return normalizeCssColor(colors.at(-1) ?? "")
   }
 
   const renderThemedCharts = (): HTMLElement[] => {
@@ -1013,7 +1013,7 @@ describe("ArrowVegaLiteChart tooltip theme", () => {
     renderThemedCharts()
 
     expect(getAppliedTooltipColor()).toBe(
-      toCssColor(darkTheme.emotion.colors.bodyText)
+      normalizeCssColor(darkTheme.emotion.colors.bodyText)
     )
   })
 
@@ -1023,12 +1023,12 @@ describe("ArrowVegaLiteChart tooltip theme", () => {
 
     await user.hover(lightChart)
     expect(getAppliedTooltipColor()).toBe(
-      toCssColor(lightTheme.emotion.colors.bodyText)
+      normalizeCssColor(lightTheme.emotion.colors.bodyText)
     )
 
     await user.hover(darkChart)
     expect(getAppliedTooltipColor()).toBe(
-      toCssColor(darkTheme.emotion.colors.bodyText)
+      normalizeCssColor(darkTheme.emotion.colors.bodyText)
     )
   })
 })
