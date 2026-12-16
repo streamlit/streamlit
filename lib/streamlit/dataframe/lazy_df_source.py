@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 from streamlit import config, dataframe_util
 from streamlit.errors import StreamlitAPIException, StreamlitIncompatibleParametersError
 from streamlit.logger import get_logger
+from streamlit.runtime.scriptrunner_utils.script_run_context import in_cached_function
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -334,16 +335,17 @@ def _validate_lazy_columns(data: object) -> None:
         )
 
 
-def _try_create_native_source(data: object) -> DataframeSource | None:
-    """Return a native lazy adapter for an unevaluated object, or ``None``.
+def _try_create_native_source(
+    data: object, *, lazy: bool | None = None
+) -> DataframeSource | None:
+    """Return a built-in native lazy adapter for ``data``, or ``None`` if unsupported.
 
-    Available adapters (currently Polars ``LazyFrame``) are registered here.
-    Objects without a ready adapter return ``None`` so the caller can fall back
-    to the capped-preview path (``lazy=None``) or raise (``lazy=True``).
+    Raises ``StreamlitAPIException`` for known incompatibilities when
+    ``lazy=True``.
     """
     from streamlit.dataframe import lazy_df_adapters
 
-    return lazy_df_adapters.try_create_native_source(data)
+    return lazy_df_adapters.try_create_native_source(data, lazy=lazy)
 
 
 def _get_native_row_count(source: DataframeSource, lazy: bool | None) -> int | None:
@@ -437,12 +439,21 @@ def resolve_lazy_source(
         # truncated to the initial chunk.
         return None
 
+    if in_cached_function.get():
+        # Cached message replay re-enqueues the recorded proto without
+        # re-registering lazy sources in ``DataframeSourceManager``, so a lazy
+        # source registered during a cache miss is pruned on the next rerun and
+        # unavailable to other sessions. Keep cached renders eager so replayed
+        # dataframes remain self-contained.
+        return None
+
     # 1) Native adapter for supported unevaluated objects (currently Polars
-    # LazyFrame). For ``lazy=True``, known small sources keep eager rendering as
-    # the bounded small-data optimization. For ``lazy=None``, compatible
-    # unevaluated sources auto-switch to lazy only above the existing
-    # capped-preview threshold; smaller sources preserve today's eager path.
-    native = _try_create_native_source(data)
+    # LazyFrame and Snowpark DataFrame/Table). For ``lazy=True``, known small
+    # sources keep eager rendering as the bounded small-data optimization. For
+    # ``lazy=None``, compatible unevaluated sources auto-switch to lazy only
+    # above the existing capped-preview threshold; smaller sources preserve
+    # today's eager path.
+    native = _try_create_native_source(data, lazy=lazy)
     if native is not None:
         # TODO(lazy-dataframe): For ``lazy=None`` this reads ``row_count`` on
         # every rerun to decide whether to auto-lazy. For a native source like a
@@ -450,7 +461,8 @@ def resolve_lazy_source(
         # count/scan re-run each time, even when the size hasn't changed.
         # Consider caching the count across reruns, gating auto-lazy on a cheap
         # row-count capability, or deferring the count until the frontend first
-        # requests a chunk.
+        # requests a chunk. A Snowpark source has the same cost concern because
+        # ``DataFrame.count()`` executes a separate Snowflake query.
         native_row_count = _get_native_row_count(native, lazy)
         if native_row_count is None:
             return None

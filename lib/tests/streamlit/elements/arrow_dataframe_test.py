@@ -17,6 +17,7 @@
 import copy
 import enum
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -1737,6 +1738,109 @@ class ArrowDataFrameLazyTest(DeltaGeneratorTestCase):
         assert proto.HasField("lazy_data")
         assert list(proto.column_order) == ["b", "a"]
         assert proto.columns != ""
+
+    def test_dataframe_marshals_snowpark_as_lazy_data(self) -> None:
+        """Detected Snowpark objects marshal through ``st.dataframe`` into ``lazy_data``."""
+
+        class _FakeSnowparkFrame:
+            def __init__(self) -> None:
+                self.session = SimpleNamespace(
+                    _conn=SimpleNamespace(_thread_safe_session_enabled=True)
+                )
+                self.columns = ["a", "b"]
+                self.queries = {"queries": ["SELECT a, b FROM orders"]}
+
+            def count(self) -> int:
+                return 12_000
+
+            def sort(self, *_cols: str, ascending: list[bool] | None = None) -> object:
+                return self
+
+            def limit(self, _n: int, offset: int = 0) -> object:
+                return self
+
+            def to_pandas(self) -> pd.DataFrame:
+                return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+        fake_snowpark = _FakeSnowparkFrame()
+        with patch(
+            "streamlit.dataframe_util.is_snowpark_data_object",
+            side_effect=lambda obj: obj is fake_snowpark,
+        ):
+            st.dataframe(fake_snowpark)
+
+        proto = self._last_dataframe_proto()
+        assert proto.HasField("lazy_data")
+        assert proto.lazy_data.row_count == 12_000
+        assert proto.lazy_data.sortable is True
+        initial_df = convert_arrow_bytes_to_pandas_df(
+            proto.lazy_data.initial_chunk.data
+        )
+        assert list(initial_df.index) == [0, 1]
+        assert list(initial_df.columns) == ["a", "b"]
+
+    def test_auto_lazy_initial_load_failure_falls_back_to_eager(self) -> None:
+        """Under ``lazy=None``, initial chunk load errors fall back to eager rendering."""
+        source = InMemoryDataframeSource(pa.table({"a": list(range(5_000))}))
+        df = pd.DataFrame({"a": [1, 2]})
+
+        with (
+            patch(
+                "streamlit.elements.arrow.dataframe_source.resolve_lazy_source",
+                return_value=source,
+            ),
+            patch.object(source, "load_rows", side_effect=RuntimeError("timeout")),
+        ):
+            st.dataframe(df)
+
+        proto = self._last_dataframe_proto()
+        assert not proto.HasField("lazy_data")
+        pd.testing.assert_frame_equal(
+            convert_arrow_bytes_to_pandas_df(proto.arrow_data.data), df
+        )
+
+    def test_forced_lazy_initial_load_failure_reraises(self) -> None:
+        """Under ``lazy=True``, initial chunk load errors propagate instead of falling back."""
+        source = InMemoryDataframeSource(pa.table({"a": list(range(5_000))}))
+        df = pd.DataFrame({"a": [1, 2]})
+
+        with (
+            patch(
+                "streamlit.elements.arrow.dataframe_source.resolve_lazy_source",
+                return_value=source,
+            ),
+            patch.object(source, "load_rows", side_effect=RuntimeError("timeout")),
+            pytest.raises(RuntimeError, match="timeout"),
+        ):
+            st.dataframe(df, lazy=True)
+
+    def test_cached_dataframe_stays_eager_on_miss_and_replay(self) -> None:
+        """``st.dataframe`` inside ``@st.cache_data`` replays eager Arrow data."""
+        df = pd.DataFrame({"a": np.arange(5_000)})
+
+        @st.cache_data(show_spinner=False)
+        def render_cached() -> int:
+            st.dataframe(df, lazy=True)
+            return 1
+
+        try:
+            assert render_cached() == 1
+            miss_count = len(self.forward_msg_queue)
+            miss_proto = self._last_dataframe_proto()
+            assert not miss_proto.HasField("lazy_data")
+            pd.testing.assert_frame_equal(
+                convert_arrow_bytes_to_pandas_df(miss_proto.arrow_data.data), df
+            )
+
+            assert render_cached() == 1
+            assert len(self.forward_msg_queue) > miss_count
+            replay_proto = self._last_dataframe_proto()
+            assert not replay_proto.HasField("lazy_data")
+            pd.testing.assert_frame_equal(
+                convert_arrow_bytes_to_pandas_df(replay_proto.arrow_data.data), df
+            )
+        finally:
+            render_cached.clear()
 
 
 def test_dataframe_state_missing_key_raises() -> None:

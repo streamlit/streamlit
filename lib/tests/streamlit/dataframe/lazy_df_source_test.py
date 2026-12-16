@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -25,7 +26,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from streamlit import dataframe_util
 from streamlit.dataframe import lazy_df_source as dataframe_source
+from streamlit.dataframe.lazy_df_adapters import SnowparkDataframeSource
 from streamlit.dataframe.lazy_df_source import (
     AUTO_LAZY_ROW_THRESHOLD,
     FORCED_LAZY_MIN_ROWS,
@@ -74,6 +77,36 @@ class _UnknownRowCountSource:
         self, offset: int, limit: int, *, sort: SortSpec | None = None
     ) -> pa.Table:
         return pa.table({"a": []}, schema=self.schema)
+
+
+class _FakeSnowparkObject:
+    """Minimal Snowpark-like object exercising real native-adapter resolution."""
+
+    def __init__(
+        self,
+        row_count: int,
+        *,
+        count_raises: bool = False,
+        thread_safe: bool = True,
+        queries: dict[str, list[str]] | None = None,
+    ) -> None:
+        self._row_count = row_count
+        self._count_raises = count_raises
+        self.session = SimpleNamespace(
+            _conn=SimpleNamespace(_thread_safe_session_enabled=thread_safe)
+        )
+        self.queries = (
+            {"queries": ["SELECT * FROM t"], "post_actions": []}
+            if queries is None
+            else queries
+        )
+        self.count_calls = 0
+
+    def count(self) -> int:
+        self.count_calls += 1
+        if self._count_raises:
+            raise RuntimeError("Snowflake count query failed")
+        return self._row_count
 
 
 def test_in_memory_source_exposes_metadata() -> None:
@@ -351,7 +384,9 @@ def test_resolve_auto_lazy_native_source_above_unevaluated_threshold(
         _make_table(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
     )
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_source,
+        "_try_create_native_source",
+        lambda _data, **_kwargs: native_source,
     )
 
     source = resolve_lazy_source(object(), None, is_selection_activated=False)
@@ -367,7 +402,9 @@ def test_resolve_auto_lazy_native_source_at_unevaluated_threshold_stays_eager(
         _make_table(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD)
     )
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_source,
+        "_try_create_native_source",
+        lambda _data, **_kwargs: native_source,
     )
 
     assert resolve_lazy_source(object(), None, is_selection_activated=False) is None
@@ -379,7 +416,9 @@ def test_resolve_forced_lazy_native_source_small_short_circuits(
     """``lazy=True`` keeps bounded native sources eager at <=1,000 rows."""
     native_source = InMemoryDataframeSource(_make_table(FORCED_LAZY_MIN_ROWS))
     monkeypatch.setattr(
-        dataframe_source, "_try_create_native_source", lambda _data: native_source
+        dataframe_source,
+        "_try_create_native_source",
+        lambda _data, **_kwargs: native_source,
     )
 
     assert resolve_lazy_source(object(), True, is_selection_activated=False) is None
@@ -392,7 +431,7 @@ def test_resolve_auto_lazy_unknown_row_count_native_source_falls_back(
     monkeypatch.setattr(
         dataframe_source,
         "_try_create_native_source",
-        lambda _data: _UnknownRowCountSource(),
+        lambda _data, **_kwargs: _UnknownRowCountSource(),
     )
 
     assert resolve_lazy_source(object(), None, is_selection_activated=False) is None
@@ -405,11 +444,186 @@ def test_resolve_forced_lazy_unknown_row_count_native_source_raises(
     monkeypatch.setattr(
         dataframe_source,
         "_try_create_native_source",
-        lambda _data: _UnknownRowCountSource(),
+        lambda _data, **_kwargs: _UnknownRowCountSource(),
     )
 
     with pytest.raises(StreamlitAPIException, match="known row count"):
         resolve_lazy_source(object(), True, is_selection_activated=False)
+
+
+@pytest.mark.parametrize(
+    ("lazy", "row_count", "expected_lazy"),
+    [
+        (None, UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD, False),
+        (None, UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1, True),
+        (True, FORCED_LAZY_MIN_ROWS, False),
+        (True, FORCED_LAZY_MIN_ROWS + 1, True),
+    ],
+    ids=[
+        "auto_at_threshold",
+        "auto_above_threshold",
+        "forced_at_threshold",
+        "forced_above_threshold",
+    ],
+)
+def test_resolve_snowpark_native_source_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+    lazy: bool | None,
+    row_count: int,
+    expected_lazy: bool,
+) -> None:
+    """Detected Snowpark objects resolve through SnowparkDataframeSource."""
+    fake = _FakeSnowparkObject(row_count)
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
+    )
+
+    resolved = resolve_lazy_source(fake, lazy, is_selection_activated=False)
+
+    if expected_lazy:
+        assert isinstance(resolved, SnowparkDataframeSource)
+        assert resolved.row_count == row_count
+    else:
+        assert resolved is None
+    assert fake.count_calls == 1
+
+
+def test_resolve_snowpark_count_failure_falls_back_for_auto(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``lazy=None`` logs and falls back to the preview path when Snowpark ``count()`` fails."""
+    fake = _FakeSnowparkObject(0, count_raises=True)
+    info_messages: list[str] = []
+
+    def record_info(message: str, *args: object, **_kwargs: object) -> None:
+        info_messages.append(message % args)
+
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
+    )
+    monkeypatch.setattr(dataframe_source._LOGGER, "info", record_info)
+
+    resolved = resolve_lazy_source(fake, None, is_selection_activated=False)
+
+    assert resolved is None
+    assert fake.count_calls == 1
+    assert len(info_messages) == 1
+    assert "Could not determine row count" in info_messages[0]
+
+
+def test_resolve_snowpark_count_failure_raises_when_forced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit lazy request surfaces a failed Snowpark count as an API error."""
+    fake = _FakeSnowparkObject(0, count_raises=True)
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
+    )
+
+    with pytest.raises(StreamlitAPIException, match="could not determine"):
+        resolve_lazy_source(fake, True, is_selection_activated=False)
+
+
+def test_resolve_lazy_false_bypasses_snowpark_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """lazy=False preserves the capped preview without calling Snowpark count."""
+    fake = _FakeSnowparkObject(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
+    )
+
+    assert resolve_lazy_source(fake, False, is_selection_activated=False) is None
+    assert fake.count_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("fake", "expected_error_match"),
+    [
+        (
+            _FakeSnowparkObject(
+                UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1, thread_safe=False
+            ),
+            "thread-safe sessions enabled",
+        ),
+        (
+            _FakeSnowparkObject(
+                UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1,
+                queries={"queries": ["CREATE TABLE t (a INT)"]},
+            ),
+            "command-backed Snowpark",
+        ),
+        (
+            _FakeSnowparkObject(
+                UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1,
+                queries={"queries": ["SELECT a FROM t ORDER BY a LIMIT 20000"]},
+            ),
+            "top-level `LIMIT`",
+        ),
+    ],
+    ids=["non_thread_safe_session", "command_backed_sql", "top_level_limit"],
+)
+def test_resolve_ineligible_snowpark_skips_count_before_fallback_or_error(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: _FakeSnowparkObject,
+    expected_error_match: str,
+) -> None:
+    """Ineligible Snowpark plans never execute ``count()`` under auto or forced mode."""
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake,
+    )
+
+    assert resolve_lazy_source(fake, None, is_selection_activated=False) is None
+    assert fake.count_calls == 0
+
+    with pytest.raises(StreamlitAPIException, match=expected_error_match):
+        resolve_lazy_source(fake, True, is_selection_activated=False)
+    assert fake.count_calls == 0
+
+
+def test_resolve_lazy_source_stays_eager_inside_cached_function(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached functions render eagerly so replayed protos never hold pruned source IDs."""
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        in_cached_function,
+    )
+
+    fake_snowpark = _FakeSnowparkObject(UNEVALUATED_AUTO_LAZY_ROW_THRESHOLD + 1)
+    large_df = pd.DataFrame({"a": np.arange(FORCED_LAZY_MIN_ROWS + 1)})
+    monkeypatch.setattr(
+        dataframe_util,
+        "is_snowpark_data_object",
+        lambda data: data is fake_snowpark,
+    )
+
+    token = in_cached_function.set(True)
+    try:
+        assert (
+            resolve_lazy_source(fake_snowpark, None, is_selection_activated=False)
+            is None
+        )
+        assert (
+            resolve_lazy_source(fake_snowpark, True, is_selection_activated=False)
+            is None
+        )
+        assert fake_snowpark.count_calls == 0
+        assert resolve_lazy_source(large_df, True, is_selection_activated=False) is None
+        # Parameter validation still fails fast inside cached functions.
+        with pytest.raises(StreamlitIncompatibleParametersError):
+            resolve_lazy_source(large_df, True, is_selection_activated=True)
+    finally:
+        in_cached_function.reset(token)
 
 
 @pytest.mark.require_integration

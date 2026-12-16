@@ -29,6 +29,39 @@ connector configuration (`connections.toml`, `config.toml`, or `SNOWFLAKE_CONNEC
 `SNOWFLAKE_HOST`, and the service token. Use `"snowflake-callers-rights"` to query as the
 viewer.
 
+## Lazy display of large Snowpark results
+
+`conn.query()` caches and materializes its result as a pandas DataFrame. For
+results too large to cache or materialize, create a Snowpark DataFrame through
+the connection's session and pass it directly to `st.dataframe` (Streamlit
+queries Snowflake again on each rerun and while viewers scroll or sort):
+
+```python
+conn = st.connection("snowflake")
+orders = conn.session().table("ORDERS")
+
+st.dataframe(orders)
+```
+
+With the default `lazy=None`, eligible Snowpark results with more than 10,000
+rows load in chunks and push sorting into Snowflake:
+
+- **Thresholds & opt-out:** `lazy=True` requests lazy loading above 1,000 rows
+  (results with 1,000 rows or fewer still load eagerly); `lazy=False` keeps the
+  capped 10,000-row preview.
+- **Eligibility:** Requires a thread-safe Snowpark session
+  (`PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION`) and a read-only `SELECT` query
+  without a top-level `LIMIT`. Raw `session.sql("... ORDER BY ...")` queries
+  stay on the capped preview because `OFFSET` pagination wraps them in a
+  subquery; order via `.sort(...)` instead.
+- **Cost & sort stability:** Each rerun runs a `count()` query plus an ordered
+  first-page query, and each further chunk or sort runs another query. Call
+  `.sort(...)` on a unique key column to control order and keep paging stable;
+  otherwise Streamlit orders by all orderable columns.
+- **Limitations:** Search, CSV download, and selections are unavailable in lazy
+  mode. Keep the Snowpark session open with the same role, database, and schema
+  while viewers browse.
+
 ## Caller's rights connection (Streamlit in Snowflake only)
 
 > **Prerequisite:** This feature requires running your app inside Snowflake (Streamlit in Snowflake). It is not available for OSS Streamlit deployments.
