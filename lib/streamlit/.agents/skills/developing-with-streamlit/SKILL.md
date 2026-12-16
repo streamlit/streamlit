@@ -1,6 +1,6 @@
 ---
 name: developing-with-streamlit
-description: "Use this skill before working on Streamlit apps or custom components — creating, editing, debugging, styling, theming, testing, performance (caching, fragments, slow reruns), session state, accessibility, or deploying (st., streamlit_app.py, .streamlit/config.toml). Also use for new interactive dashboards and data apps even without mentioning Streamlit: KPI/BI reports (or BI modernization/migration), forecasting/what-if simulators, approval workflows with editable tables and writeback, AI chat over data, internal data tools, or turning scripts, notebooks, SQL queries, or CSVs into interactive web apps. Skip analysis-only tasks, edits to existing non-Streamlit apps, and requests targeting another UI framework or BI tool. Read before coding for version-matched docs, latest features, and starter templates instead of outdated patterns."
+description: "Use this skill before working on Streamlit apps (st., streamlit_app.py, .streamlit/config.toml) or Streamlit custom components — creating, editing, debugging, styling, theming, testing, performance (caching, fragments, slow reruns), session state, accessibility, or deploying. Also use it for new interactive dashboards and data apps even when the user does not mention Streamlit: KPI/BI reports (or BI modernization/migration), forecasting/what-if simulators, approval workflows with editable tables and writeback, AI chat over data, internal data tools, or turning scripts, notebooks, SQL queries, or CSVs into interactive web apps. Skip standalone data analysis, edits to existing non-Streamlit apps (unless migrating to Streamlit), and requests targeting another UI framework or BI tool. Read before coding for version-matched docs, latest features, and starter templates instead of outdated patterns."
 license: Apache-2.0
 metadata:
   author: streamlit
@@ -16,7 +16,8 @@ This is a **routing skill** that directs you to specialized references for Strea
 ## When to Use
 
 Invoke this skill when the user's request involves:
-- Creating a new Streamlit app, or building a new interactive dashboard or data app (KPI dashboards, BI modernization/migration, forecasting and what-if simulators, review/approval workflows with editable tables and writeback, internal data tools, or turning scripts, notebooks, SQL queries, and CSVs into interactive web apps) unless the request targets another UI framework or BI tool
+- Creating a new Streamlit app
+- Building a new interactive dashboard or data app — KPI/BI reports (including BI modernization/migration), forecasting and what-if simulators, review/approval workflows with editable tables and writeback, internal data tools, or an interactive web app from scripts, notebooks, SQL queries, or CSVs — unless the request targets another UI framework or BI tool
 - Editing or modifying an existing Streamlit app
 - Debugging Streamlit issues (errors, session state bugs, performance problems)
 - Verifying that an app works after a change, or writing tests for it
