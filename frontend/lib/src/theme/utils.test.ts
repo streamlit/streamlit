@@ -3867,6 +3867,12 @@ describe("shouldDeriveChrome", () => {
     ).toBe(false)
   })
 
+  it("compares colors by value, not by spelling", () => {
+    expect(
+      shouldDeriveChrome({ bgColor: "white" }, { ...base, bgColor: "#FFFFFF" })
+    ).toBe(false)
+  })
+
   it.each([
     ["bgColor", "#112233"],
     ["secondaryBg", "#112233"],
@@ -3939,15 +3945,16 @@ describe("resolveChromeColors", () => {
     expect(chrome.dataframeBorderColor).toBe("#00aa00")
   })
 
-  it("derives an unset dataframe border but keeps a configured border", () => {
+  it("derives the border but keeps a configured dataframe border", () => {
     const chrome = resolveChromeColors(
       colors,
-      { borderColor: "#aa0000" },
+      { dataframeBorderColor: "#00aa00" },
       true
     )
 
-    expect(chrome.borderColor).toBe("#aa0000")
-    expect(chrome.dataframeBorderColor).toBe(chrome.borderColorLight)
+    expect(chrome.borderColor).toBe("#111111")
+    expect(chrome.borderColorLight).toBe("#050505")
+    expect(chrome.dataframeBorderColor).toBe("#00aa00")
   })
 
   it("does not mutate its inputs", () => {
@@ -3967,7 +3974,7 @@ describe("applyRadiiOverrides", () => {
     expect(result).not.toBe(radii)
   })
 
-  it("scales the other radii from the base radius and sets the button", () => {
+  it("scales the other radii from the base radius and sets the button radius", () => {
     expect(applyRadiiOverrides(radii, "8px", undefined)).toMatchObject({
       default: "8px",
       button: "8px",

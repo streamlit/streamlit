@@ -829,12 +829,13 @@ type ChromeColorKey =
   | "dataframeHeaderBackgroundColor"
   | "dataframeHeaderTextColor"
 
+/** Border and fill colors that follow a theme's surfaces rather than its text. */
 type ChromeColors = Pick<EmotionTheme["colors"], ChromeColorKey>
 
 /**
- * Whether a theme's surfaces or primary color differ from the base palette, so
- * unset border and fill chrome is derived from the new colors instead of kept
- * from the base.
+ * Returns true when a theme's surfaces or primary color differ from the base
+ * palette, so callers should derive unset border and fill chrome from the new
+ * colors instead of keeping the base values.
  *
  * Compare values, not presence: createTheme fills every theme input with the
  * base primary/background colors, so presence alone is always true.
@@ -859,6 +860,12 @@ export const shouldDeriveChrome = (
  * Resolves border and fill chrome. A configured value always wins. When
  * `deriveUnset` is true, unset values come from the faded text and background
  * mix colors of `colors`, otherwise they keep the current value in `colors`.
+ *
+ * Exceptions: a configured `borderColor` also sets `borderColorLight` and an
+ * unset `dataframeBorderColor`, even when `deriveUnset` is false, and an unset
+ * `dataframeHeaderTextColor` always keeps its current value. Callers pass
+ * validated colors with `fadedText10`, `fadedText05`, and `bgMix` already
+ * computed from the effective palette.
  */
 export const resolveChromeColors = (
   colors: ChromeColors &
@@ -888,17 +895,11 @@ export const resolveChromeColors = (
         chrome.dataframeBorderColor = colors.fadedText05
       }
     }
-    if (!notNullOrUndefined(configured.codeBackgroundColor)) {
-      chrome.codeBackgroundColor = colors.bgMix
-    }
-    if (!notNullOrUndefined(configured.dataframeHeaderBackgroundColor)) {
-      chrome.dataframeHeaderBackgroundColor = colors.bgMix
-    }
+    chrome.codeBackgroundColor = colors.bgMix
+    chrome.dataframeHeaderBackgroundColor = colors.bgMix
   }
 
   // Configured code/header chrome wins over both stock and derived defaults.
-  // The header text keeps the fadedText70 default from createEmotionColors,
-  // which already tracks textColor, when it is not configured.
   chrome.codeBackgroundColor =
     configured.codeBackgroundColor ?? chrome.codeBackgroundColor
   chrome.dataframeHeaderBackgroundColor =
@@ -927,7 +928,8 @@ export const resolveChromeColors = (
 
 /**
  * Applies `baseRadius` and `buttonRadius` to a copy of `radii`. `baseRadius`
- * scales the other radii and is the fallback for the button radius, and an
+ * sets `default`, scales `sm`, `md2`, `xl`, and `xxl`, and is the fallback for
+ * `button`. Fixed tokens such as `full` keep their current values, and an
  * invalid value is ignored with a warning.
  */
 export const applyRadiiOverrides = (
@@ -1086,7 +1088,7 @@ export const createEmotionTheme = (
       showSidebarBorder ?? baseThemeConfig.emotion.showSidebarBorder,
     linkUnderline: linkUnderline ?? baseThemeConfig.emotion.linkUnderline,
     // Copy over the default values for the other configurable theme properties
-    radii: { ...baseThemeConfig.emotion.radii },
+    radii: baseThemeConfig.emotion.radii,
     fontSizes: { ...baseThemeConfig.emotion.fontSizes },
     fontWeights: { ...baseThemeConfig.emotion.fontWeights },
     // Page content padding: parsed below. Undefined keeps the built-in spacing.
@@ -1099,10 +1101,6 @@ export const createEmotionTheme = (
   // Built-in themes keep the opaque chrome from themeColors.ts. A custom theme
   // whose backgroundColor, secondaryBackgroundColor, or primaryColor differs
   // from the base palette derives unset chrome from its own surfaces instead.
-  //
-  // Compare values, not presence: createTheme fills every theme input with the
-  // base primary/background colors, so presence alone is always true.
-  // textColor alone does not trigger derivation.
   const shouldDeriveUnsetChrome = shouldDeriveChrome(
     { bgColor, secondaryBg, primary },
     colors
