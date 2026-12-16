@@ -306,8 +306,10 @@ def test_tooltip_follows_hovered_chart_theme(app: Page):
         (main_chart, main_background),
         (sidebar_chart, sidebar_background),
     ):
-        get_vega_graphics_document(chart).hover(
-            position={"x": 100, "y": 100}, force=True
-        )
+        graphics = get_vega_graphics_document(chart)
+        graphics.hover(position={"x": 100, "y": 100}, force=True)
+        # Firefox can drop the first move onto a chart while its hover toolbar
+        # appears, so move again to make Vega report the hovered mark.
+        graphics.hover(position={"x": 102, "y": 102}, force=True)
         expect(tooltip).to_be_visible()
         expect(tooltip).to_have_css("background-color", background)
