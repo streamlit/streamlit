@@ -44,6 +44,18 @@ that includes:
 
 Detailed feature requests help us understand community needs and prioritize our roadmap.
 
+### Improve the documentation
+
+[Search existing documentation issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue+label%3Atype%3Adocs)
+first. If the issue or improvement has not already been reported,
+[open a documentation improvement request](https://github.com/streamlit/streamlit/issues/new?template=docs_improvement.yml)
+that includes:
+
+1. A clear, descriptive title and summary of what is incorrect, outdated, or missing.
+2. A link to the relevant documentation page on [docs.streamlit.io](https://docs.streamlit.io), when applicable.
+3. The Streamlit feature, command, or topic involved.
+4. What you think the documentation should say or cover.
+
 ### Help improve existing issues and specs
 
 - Add relevant details to [existing issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue%20state%3Aopen%20sort%3Areactions-%2B1-desc),

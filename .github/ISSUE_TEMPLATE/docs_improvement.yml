@@ -1,0 +1,57 @@
+name: 📚 Documentation improvement
+description: Report a documentation issue or suggest an improvement to Streamlit's docs
+labels: ["type:docs", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to help improve Streamlit's documentation!
+        We really appreciate the community's efforts to make our docs clearer and more accurate ❤️
+
+        If you have a general usage question, please ask in our [community forum](https://discuss.streamlit.io/) instead.
+  - type: checkboxes
+    attributes:
+      label: Checklist
+      description: Please confirm and check all the following options.
+      options:
+        - label: I have searched the [existing issues](https://github.com/streamlit/streamlit/issues) for similar documentation issues.
+          required: true
+        - label: I added a descriptive title and summary to this issue.
+          required: true
+  - type: textarea
+    attributes:
+      label: Summary
+      description: Type here a clear and concise description of the documentation issue or improvement request. Aim for 2-3 sentences.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Documentation URL
+      description: Link to the documentation page in question (if applicable).
+      placeholder: https://docs.streamlit.io/...
+    validations:
+      required: false
+  - type: input
+    attributes:
+      label: Related Streamlit Feature or Command
+      description: Name of the Streamlit feature, command, or topic whose documentation needs improvement (if applicable).
+      placeholder: e.g., st.dataframe, st.cache_data, theming, deployment
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Suggested Changes
+      description: |
+        Describe what you think the documentation should say, or what is currently incorrect, outdated, or missing.
+        Don't worry if you don't have exact wording in mind; any details help!
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Additional Context
+      description: |
+        Links, references, screenshots, or anything else that gives us more context about this documentation request.
+
+        _Tip: You can attach images by clicking this area to highlight it and then dragging files in._
+    validations:
+      required: false
