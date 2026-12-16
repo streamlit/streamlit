@@ -62,7 +62,7 @@ st.Page(
 
 Like `st.page_link`, the tooltip opens on hover over the item itself and has no question-mark icon:
 
-- Hover waits 1000ms, because the pointer crosses the nav on the way to most clicks. `st.page_link` and button help keep 500ms.
+- Hover waits 1500ms, because the pointer crosses the nav on the way to most clicks. `st.page_link` and button help keep 500ms.
 - Once one tooltip has opened, the shared tooltip warm-up opens the next item's tooltip right away, so scanning the list waits only once.
 - Keyboard focus opens it immediately. Touch shows no popup.
 - The nav link always exposes `help` as its accessible description, at every breakpoint and while the popup is closed. The nav item renders `help` into a visually hidden, `aria-hidden` element that the link's `aria-describedby` references. That copy renders the Markdown like a widget label, with links as plain text, so it adds no tab stops. Line-start block syntax such as `- item` reads literally there, as it does in labels. That render is reused until `help` changes, so an app with many pages does not re-render every page's `help` on each nav update. There is no backend pass that strips Markdown.

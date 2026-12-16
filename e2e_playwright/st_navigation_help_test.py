@@ -90,7 +90,7 @@ def test_sidebar_nav_help_and_page_link_inheritance(
 
     reset_hovering(app)
     revenue_link.hover()
-    # Not open yet right after hover; unit tests pin the 1000ms delay.
+    # Not open yet right after hover; unit tests pin the 1500ms delay.
     expect(tooltip).not_to_be_attached()
     expect(tooltip).to_be_visible()
     expect(tooltip).to_have_text(_REVENUE_HELP)
@@ -111,7 +111,7 @@ def test_sidebar_nav_help_and_page_link_inheritance(
     home_link.focus()
     app.keyboard.press("Tab")
     expect(revenue_link).to_be_focused()
-    # Below the 1000ms hover delay, so this proves focus opens it immediately.
+    # Below the 1500ms hover delay, so this proves focus opens it immediately.
     expect(tooltip).to_have_text(_REVENUE_HELP, timeout=900)
     app.keyboard.press("Escape")
     expect(tooltip).not_to_be_attached()
