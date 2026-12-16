@@ -3549,8 +3549,8 @@ __metadata:
     unified: "npm:^11.0.5"
     unist-util-visit: "npm:^5.2.0"
     urlpattern-polyfill: "npm:^10.1.0"
-    vega: "npm:^6.4.0"
-    vega-embed: "npm:^7.3.0"
+    vega: "npm:^6.4.2"
+    vega-embed: "npm:^7.5.0"
     vega-interpreter: "npm:^2.3.2"
     vega-lite: "npm:6.5.0"
     vfile: "npm:^6.0.0"
@@ -14981,9 +14981,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-embed@npm:^7.3.0":
-  version: 7.3.0
-  resolution: "vega-embed@npm:7.3.0"
+"vega-embed@npm:^7.5.0":
+  version: 7.5.0
+  resolution: "vega-embed@npm:7.5.0"
   dependencies:
     fast-json-patch: "npm:^3.1.1"
     json-stringify-pretty-compact: "npm:^4.0.0"
@@ -14992,11 +14992,11 @@ __metadata:
     vega-interpreter: "npm:^2.3.2"
     vega-schema-url-parser: "npm:^3.0.2"
     vega-themes: "npm:3.0.0"
-    vega-tooltip: "npm:1.1.0"
+    vega-tooltip: "npm:^1.1.1"
   peerDependencies:
     vega: "*"
     vega-lite: "*"
-  checksum: 10c0/9313c91f6be7a1dcc23fa80fde8894e7646ae7a6b8f869849ec9b7dd5e56fe68530635fa2f31afc86a14603738e5b82ab351a0ec50fb32dfc933143d4ddffb85
+  checksum: 10c0/7fe13a3c5b18e5cc88c0f63e8df298f3083602e8d1e22270bfba0d2b09f5e6a1eb69581788ec5b2ffd9a79adfff94a87d5a041c312a4c4f4c0cf0243137f9e12
   languageName: node
   linkType: hard
 
@@ -15054,7 +15054,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-functions@npm:^6.2.0, vega-functions@npm:~6.2.0":
+"vega-functions@npm:^6.2.0":
   version: 6.2.0
   resolution: "vega-functions@npm:6.2.0"
   dependencies:
@@ -15071,6 +15071,26 @@ __metadata:
     vega-time: "npm:^3.3.0"
     vega-util: "npm:^2.1.3"
   checksum: 10c0/20c40460d3be0f6a7ceb57b7baf37f7755e0833207373f09948a3482030b57ecb9260a72a6544fc960f2d1c47a9f60033f143942fea4f5825f0e9416a12324bf
+  languageName: node
+  linkType: hard
+
+"vega-functions@npm:~6.2.2":
+  version: 6.2.2
+  resolution: "vega-functions@npm:6.2.2"
+  dependencies:
+    d3-array: "npm:^3.2.4"
+    d3-color: "npm:^3.1.0"
+    d3-ease: "npm:^3.0.1"
+    d3-geo: "npm:^3.1.1"
+    vega-dataflow: "npm:^6.1.3"
+    vega-expression: "npm:^6.2.2"
+    vega-scale: "npm:^8.1.3"
+    vega-scenegraph: "npm:^5.3.0"
+    vega-selections: "npm:^6.1.5"
+    vega-statistics: "npm:^2.0.0"
+    vega-time: "npm:^3.3.0"
+    vega-util: "npm:^2.1.3"
+  checksum: 10c0/f9d7cec93443ca61222f50cf3c704ca55ad9a0aed3b531d4644434a70cc79d508be7a73297f0d3105ea7480e929d886da504007ab9e6e22cc7d45f763ac05621
   languageName: node
   linkType: hard
 
@@ -15277,12 +15297,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-tooltip@npm:1.1.0":
-  version: 1.1.0
-  resolution: "vega-tooltip@npm:1.1.0"
+"vega-tooltip@npm:^1.1.1":
+  version: 1.1.1
+  resolution: "vega-tooltip@npm:1.1.1"
   dependencies:
     vega-util: "npm:^2.1.0"
-  checksum: 10c0/ea07d63a30da9c3adaa25d6e7b3477f2becd89e80da04465e53586672ef4493894f43f0138b64e8f42e1f34fc8caf501094715dc6c15244386ed0391cb0c0968
+  checksum: 10c0/28b287fc5ef99dcd6173f64334d344b409ab731dbead05c2871372ceca9bb342707d084a1be6b47d2a3d166a5ac873e618f6092257c0652742a4d0a0657d8e21
   languageName: node
   linkType: hard
 
@@ -15369,9 +15389,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega@npm:^6.4.0":
-  version: 6.4.0
-  resolution: "vega@npm:6.4.0"
+"vega@npm:^6.4.2":
+  version: 6.4.2
+  resolution: "vega@npm:6.4.2"
   dependencies:
     vega-crossfilter: "npm:~5.1.3"
     vega-dataflow: "npm:~6.1.3"
@@ -15380,7 +15400,7 @@ __metadata:
     vega-expression: "npm:~6.2.2"
     vega-force: "npm:~5.1.3"
     vega-format: "npm:~2.1.3"
-    vega-functions: "npm:~6.2.0"
+    vega-functions: "npm:~6.2.2"
     vega-geo: "npm:~5.1.3"
     vega-hierarchy: "npm:~5.1.3"
     vega-label: "npm:~2.1.3"
@@ -15400,7 +15420,7 @@ __metadata:
     vega-view-transforms: "npm:~5.2.2"
     vega-voronoi: "npm:~5.1.3"
     vega-wordcloud: "npm:~5.1.3"
-  checksum: 10c0/181cbb65feb3e2c3c559834572b6e015113a071a3f147ebed70060a9babf5b7c63824fd26208c445a2c458cc75cf4e7bcf6c2651de04da990b27000916e71b9b
+  checksum: 10c0/428bc510037371cc753a3f09ef6c852506198e7593b0cea4f7ca3e0bf319eb1374bffe099fc6dd3b9161a9dfec74da5238930032cd6d462692bad04b1148da14
   languageName: node
   linkType: hard
 
