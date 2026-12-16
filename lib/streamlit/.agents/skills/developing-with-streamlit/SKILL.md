@@ -1,6 +1,6 @@
 ---
 name: developing-with-streamlit
-description: "Build fast, modern data apps and dashboards and handle any Streamlit task with the latest features, current best practices, and starter templates — load before coding to avoid outdated APIs and patterns. Make sure to use this skill for any Streamlit app (st., streamlit_app.py, .streamlit/config.toml) or project using streamlit, OR whenever the user wants a dashboard, data app, KPI/BI view (including modernizing or migrating BI), forecasting/what-if simulator, review/approval workflow with editable tables and writeback, AI chat/agent UI over data, internal data tool, or to turn a script, notebook, SQL query, CSV, or dataset into an interactive web app — even without mentioning Streamlit. Skip if another UI framework is requested or already used. Also covers debugging, testing, beautifying, theming, performance (caching, fragments, slow reruns), session state, accessibility (WCAG/alt text), and custom components."
+description: "Use this skill before working on Streamlit apps or custom components — building, editing, debugging, testing, styling, theming, performance, accessibility, deploying, or API questions (st., streamlit_app.py, .streamlit/config.toml, st.session_state, st.cache_data, st.fragment, st.components.v2, CCv2). Also use for new interactive dashboards and data apps even without mentioning Streamlit: KPI/BI reports (or BI modernization/migration), forecasting/what-if simulators, approval workflows with editable tables and writeback, AI chat over data, internal data tools, or turning scripts, notebooks, SQL queries, or CSVs into interactive web apps. Skip analysis-only tasks and requests targeting another UI framework or BI tool. Provides version-matched docs, best practices, and starter templates to avoid outdated patterns."
 license: Apache-2.0
 metadata:
   author: streamlit
@@ -16,7 +16,7 @@ This is a **routing skill** that directs you to specialized references for Strea
 ## When to Use
 
 Invoke this skill when the user's request involves:
-- Creating a new Streamlit app, or building a new data app (dashboard, KPI/BI view, modernizing or migrating BI, forecasting/what-if simulator, review/approval workflow with editable tables and writeback, internal data tool, or turning a script, notebook, SQL query, CSV, or dataset into an interactive web app) when no other UI framework is requested or already used
+- Creating a new Streamlit app, or building a new interactive dashboard or data app (KPI dashboards, BI modernization/migration, forecasting and what-if simulators, review/approval workflows with editable tables and writeback, internal data tools, or turning scripts, notebooks, SQL queries, and CSVs into interactive web apps) unless the request targets another UI framework or BI tool
 - Editing or modifying an existing Streamlit app
 - Debugging Streamlit issues (errors, session state bugs, performance problems)
 - Verifying that an app works after a change, or writing tests for it
@@ -29,8 +29,6 @@ Invoke this skill when the user's request involves:
 - Accessibility, WCAG, captions, contrast, or accessible naming (`alt=`, labels, screen readers)
 - Advanced server configuration with `st.App`, ASGI, Starlette, FastAPI integration, custom routes, middleware, or lifespan hooks
 - Any question about Streamlit widgets, layouts, or components
-
-**Trigger phrases:** "streamlit", "st.", "st.App", "streamlit_app.py", "data app", "dashboard", "KPI", "BI", "modernize BI", "migrate BI", "forecasting", "what-if simulator", "approval queue", "editable table", "writeback", "internal tool", "interactive web app", "app.py", "beautify app", "make it look better", "modernize", "theme", "slow rerun", "session state", "performance", "faster", "cache", "chat", "agentic", "chain of thought", "accessibility", "a11y", "WCAG", "alt text", "captions", "contrast", "screen reader", "readable contrast"
 
 ## Best practices quick reference
 

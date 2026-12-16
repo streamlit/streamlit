@@ -485,11 +485,12 @@ def test_shipped_skills_declare_license_and_author(skill_file: Path) -> None:
     [_SHIPPED_META_SKILL / "SKILL.md", _SHIPPED_SKILL / "SKILL.md"],
     ids=["meta-skill", "bundled-skill"],
 )
-def test_shipped_skill_descriptions_meet_portable_constraints(
+def test_shipped_skill_descriptions_fit_agent_skills_limits(
     skill_file: Path,
 ) -> None:
-    """Both shipped skills keep their frontmatter description within the
-    1,024-character Agent Skills limit and free of XML angle brackets.
+    """Both shipped skill descriptions stay within the 1,024-character Agent
+    Skills limit and contain no angle brackets, which some agent harnesses
+    reject in frontmatter.
     """
     _, frontmatter, _ = skill_file.read_text(encoding="utf-8").split("---\n", 2)
     match = re.search(r'^description: "(.*)"$', frontmatter, flags=re.MULTILINE)
