@@ -415,6 +415,7 @@ function DataFrameInner({
     fragmentId,
     originalNumRows,
     originalColumns,
+    isDisabled: effectiveDisabled,
     isDisabledDuringCommit,
     onEditBatchSubmitted,
   })

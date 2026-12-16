@@ -563,6 +563,29 @@ def _assign_row_values(
     """
     import warnings
 
+    import numpy as np
+
+    row_mapping: dict[Any, Any] = {}
+    uint64_max = int(np.iinfo(np.uint64).max)
+    for col_name, raw_val in zip(df.columns, row_values, strict=True):
+        val = raw_val
+        if (
+            df[col_name].dtype == np.uint64
+            and isinstance(raw_val, int)
+            and not isinstance(raw_val, bool)
+        ):
+            # Cast in-range Python ints to np.uint64 so pandas does not promote
+            # existing uint64 values > 2**53 through float64 during concat.
+            if 0 <= raw_val <= uint64_max:
+                val = np.uint64(raw_val)
+            elif strict:
+                raise StreamlitAPIException(
+                    f"st.data_editor: Value for column `{col_name}` is out of "
+                    f"range for `uint64` ([0, {uint64_max}]).",
+                    error_id="data-editor-commit-edits-invalid-edit",
+                )
+        row_mapping[col_name] = val
+
     # Suppress pandas FutureWarning about dtype inference during concatenation.
     # When assigning to a new row via .loc[], pandas internally performs concat
     # and warns (in pandas 2.1-2.x) about changing how it handles empty/NA columns.
@@ -575,7 +598,7 @@ def _assign_row_values(
                 message="The behavior of DataFrame concatenation with empty or all-NA entries is deprecated",
                 category=FutureWarning,
             )
-            df.loc[row_label] = dict(zip(df.columns, row_values, strict=True))
+            df.loc[row_label] = row_mapping
     except (TypeError, ValueError, OverflowError) as ex:
         if strict:
             raise StreamlitAPIException(
@@ -600,8 +623,9 @@ def _restore_column_dtype_after_append(
     """Restore ``orig_dtype`` after appending rows via ``df.loc[...]`` when the
     conversion is lossless.
 
-    In ``strict=True`` (commit mode), raises ``StreamlitAPIException`` if an
-    added value overflows a narrow integer dtype or is not an existing category;
+    In ``strict=True`` (commit mode), raises ``StreamlitAPIException`` when an
+    added value cannot be cast back to ``orig_dtype`` losslessly (for example,
+    integer overflow, invalid categories, incompatible types, or truncation);
     in non-strict mode, leaves pandas's widened dtype intact.
     """
     import numpy as np
@@ -621,6 +645,16 @@ def _restore_column_dtype_after_append(
                 )
             return series
         return converted
+
+    if (
+        pd.api.types.is_bool_dtype(orig_dtype)
+        and series.isna().any()
+        and not isinstance(orig_dtype, pd.api.extensions.ExtensionDtype)
+    ):
+        # Non-nullable NumPy bool columns cannot store NA (e.g. an untouched
+        # CheckboxColumn on an added row); preserve pandas's widened dtype
+        # so commit_edits can fill missing values and cast back.
+        return series
 
     if pd.api.types.is_integer_dtype(orig_dtype):
         if series.isna().any() and not isinstance(
@@ -670,22 +704,23 @@ def _restore_column_dtype_after_append(
     # Reject lossy casts (such as timedelta64[ns] -> timedelta64[s] truncation
     # or float -> int truncation); float32 precision rounding is allowed as long
     # as finite values do not overflow to inf.
+    non_na_mask = series.notna()
     if pd.api.types.is_float_dtype(orig_dtype):
-        non_na_mask = series.notna()
-        orig_vals = series[non_na_mask]
-        conv_vals = converted[non_na_mask]
-        lossy = bool((np.isfinite(orig_vals) & ~np.isfinite(conv_vals)).any())
-    else:
-        non_na_mask = series.notna()
-        if bool((non_na_mask != converted.notna()).any()):
-            lossy = True
-        elif bool(non_na_mask.any()):
-            try:
-                lossy = not bool((converted[non_na_mask] == series[non_na_mask]).all())
-            except TypeError:
-                lossy = True
-        else:
+        if not bool(non_na_mask.any()):
             lossy = False
+        else:
+            orig_vals = series[non_na_mask].astype(np.float64)
+            conv_vals = converted[non_na_mask].astype(np.float64)
+            lossy = bool((np.isfinite(orig_vals) & ~np.isfinite(conv_vals)).any())
+    elif bool((non_na_mask != converted.notna()).any()):
+        lossy = True
+    elif bool(non_na_mask.any()):
+        try:
+            lossy = not bool((converted[non_na_mask] == series[non_na_mask]).all())
+        except TypeError:
+            lossy = True
+    else:
+        lossy = False
 
     if lossy:
         if strict:
@@ -811,7 +846,10 @@ def _apply_row_additions(
 
         if index_stop is not None and index_step is not None:
             # Case 2: Range or integer index that can be auto incremented.
-            # Add row using the next value in the sequence
+            # Advance past any label already inserted explicitly earlier in this
+            # batch so generated labels never overwrite an earlier added row.
+            while index_stop in df.index:
+                index_stop += index_step
             if _assign_row_values(df, index_stop, new_row, strict=strict):
                 index_stop += index_step
             continue
@@ -1392,6 +1430,13 @@ def _resolve_column_config(
         pos_key = f"_pos:{idx_pos}"
         if pos_key in column_config_mapping:
             _merge_non_none(index_merged, column_config_mapping[pos_key])
+    index_name = data_df.index.name
+    if (
+        isinstance(index_name, str)
+        and index_name != INDEX_IDENTIFIER
+        and index_name in column_config_mapping
+    ):
+        _merge_non_none(index_merged, column_config_mapping[index_name])
     resolved[INDEX_IDENTIFIER] = index_merged
 
     for col_pos, col_name in enumerate(data_df.columns):
@@ -1535,19 +1580,26 @@ def _validate_edits_against_config(
                     )
 
 
-def _arrow_field_types_compatible(src_type: str, dst_type: str) -> bool:
+def _arrow_field_types_compatible(
+    src_type: str,
+    dst_type: str,
+    *,
+    allow_dst_null: bool = True,
+) -> bool:
     """Return True if Arrow field types are identical or represent a compatible
     empty/null inference transition (such as empty object columns or empty
     list columns gaining or losing concrete element values).
     """
     if src_type == dst_type:
         return True
-    if "null" in {src_type, dst_type}:
+    if src_type == "null":
+        return True
+    if dst_type == "null" and allow_dst_null:
         return True
     for list_prefix in ("list<item: ", "large_list<item: "):
         if src_type.startswith(list_prefix) and dst_type.startswith(list_prefix):
             empty_list = f"{list_prefix}null>"
-            if empty_list in {src_type, dst_type}:
+            if src_type == empty_list or (dst_type == empty_list and allow_dst_null):
                 return True
     return False
 
@@ -1639,13 +1691,26 @@ def _validate_committed_dataframe(
             error_id="data-editor-commit-edits-incompatible-schema",
         ) from ex
 
+    def _is_untyped_source_field(field_name: str) -> bool:
+        if field_name in source_df.columns:
+            return bool(pd.api.types.is_object_dtype(source_df[field_name].dtype))
+        if field_name == source_df.index.name or field_name.startswith(
+            "__index_level_"
+        ):
+            return bool(pd.api.types.is_object_dtype(source_df.index.dtype))
+        return False
+
     source_fields = [(f.name, str(f.type), f.nullable) for f in source_arrow_schema]
     committed_fields = [
         (f.name, str(f.type), f.nullable) for f in committed_arrow_table.schema
     ]
     fields_compatible = len(source_fields) == len(committed_fields) and all(
         src_name == dst_name
-        and _arrow_field_types_compatible(src_type, dst_type)
+        and _arrow_field_types_compatible(
+            src_type,
+            dst_type,
+            allow_dst_null=_is_untyped_source_field(src_name),
+        )
         and (src_type == "null" or dst_type == "null" or src_nullable == dst_nullable)
         for (src_name, src_type, src_nullable), (
             dst_name,
@@ -1687,7 +1752,20 @@ def _validate_committed_dataframe(
             if src_kind == ColumnDataKind.EMPTY:
                 if dst_kind != ColumnDataKind.EMPTY:
                     populated_empty_columns.append(col_name)
-            elif dst_kind not in {src_kind, ColumnDataKind.EMPTY}:
+            elif dst_kind == ColumnDataKind.EMPTY:
+                # Only untyped object columns may collapse to EMPTY when all
+                # values become None; explicitly typed columns (e.g. Int64)
+                # must preserve their dtype even when all-null.
+                if not (
+                    col_name == INDEX_IDENTIFIER
+                    and pd.api.types.is_object_dtype(source_df.index.dtype)
+                ) and not (
+                    col_name in source_df.columns
+                    and pd.api.types.is_object_dtype(source_df[col_name].dtype)
+                ):
+                    kinds_compatible = False
+                    break
+            elif dst_kind != src_kind:
                 kinds_compatible = False
                 break
 
@@ -2383,10 +2461,15 @@ class DataEditorMixin:
 
         # Older pandas versions (1.x) create empty DataFrames such as
         # pd.DataFrame(columns=[...]) with an unnamed empty object Index rather
-        # than RangeIndex(0, 0). Normalize that implicit default index in
-        # commit_edits mode so row additions, widget identity, and return
-        # schema validation behave identically across pandas 1.x-3.x.
-        if commit_edits is not None and _has_implicit_empty_default_index(data_df):
+        # than RangeIndex(0, 0). Normalize that implicit default index on pandas
+        # 1.x in commit_edits mode so row additions, widget identity, and return
+        # schema validation behave identically across pandas 1.x-3.x without
+        # overriding an explicit empty object Index on pandas 2.x+.
+        if (
+            commit_edits is not None
+            and int(pd.__version__.split(".")[0]) < 2
+            and _has_implicit_empty_default_index(data_df)
+        ):
             data_df.index = pd.RangeIndex(0, 0)
 
         # Check if the index is supported.
@@ -2797,6 +2880,27 @@ class DataEditorMixin:
                             )
                     else:
                         has_converted_result = False
+            elif ctx is not None:
+                # Another concurrent runner already claimed this batch. If it
+                # already finished and armed a pending reset, emit the clear on
+                # this replacement run so the browser drops the committed edits.
+                pending_clear_token = ctx.session_state.get_pending_widget_reset_token(
+                    proto.id
+                )
+                if pending_clear_token is not None:
+                    proto.clear_editing_state = True
+                    if pending_clear_token:
+                        proto.cleared_submission_id = pending_clear_token
+                    editor_dg._enqueue(
+                        "dataframe",
+                        proto,
+                        layout_config=layout_config,
+                        has_one_shot_effect=True,
+                        agent_props=_build_agent_props(editor_dg),
+                    )
+                    ctx.session_state.record_emitted_widget_reset(
+                        proto.id, pending_clear_token
+                    )
         else:
             if commit_edits is None:
                 result_df = _apply_dataframe_edits(baseline_df, edits, dataframe_schema)

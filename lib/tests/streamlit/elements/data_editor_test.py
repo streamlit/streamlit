@@ -4130,7 +4130,7 @@ def test_empty_int8_overflow_populated_categorical_and_implicit_empty_return() -
                 df, key="int8_ed", num_rows="add", commit_edits=commit
             )
         elif mode == "int8_plain":
-            df = pd.DataFrame({"n": pd.Series(dtype="int8")})
+            df = pd.DataFrame({"n": pd.Series(dtype="int8")}, index=pd.RangeIndex(0))
             st.session_state.res = st.data_editor(
                 df, key="int8_plain_ed", num_rows="add"
             )
@@ -4216,3 +4216,175 @@ def test_empty_int8_overflow_populated_categorical_and_implicit_empty_return() -
     at_named_ret.run()
     assert len(at_named_ret.exception) == 1
     assert at_named_ret.dataframe[0].proto.clear_editing_state is False
+
+
+@pytest.mark.filterwarnings("ignore:Setting an item of incompatible dtype")
+def test_append_edge_cases_float_bool_uint64_named_index_and_typed_null() -> None:
+    """Cover blank float32, bool checkbox, uint64 precision, named index, int collision, and typed null."""
+
+    def script() -> None:
+        import numpy as np
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            if mode == "numpy_bool_add":
+                out = edited_df.copy()
+                out["done"] = out["done"].fillna(False).astype(bool)
+                return out.reset_index(drop=True)
+            if mode == "int64_to_object_null":
+                return pd.DataFrame(
+                    {"n": pd.Series([None], dtype=object)},
+                    index=pd.RangeIndex(1),
+                )
+            if mode == "named_index_override":
+                return edited_df
+            return edited_df.reset_index(drop=True)
+
+        if mode == "plain_empty_float32":
+            df = pd.DataFrame(
+                {"x": pd.Series(dtype="float32"), "name": pd.Series(dtype=object)},
+                index=pd.RangeIndex(0),
+            )
+            st.session_state.res = st.data_editor(df, key="f32_plain", num_rows="add")
+        elif mode == "numpy_bool_add":
+            df = pd.DataFrame({"name": ["a"], "done": pd.Series([True], dtype=bool)})
+            st.session_state.res = st.data_editor(
+                df, key="bool_ed", num_rows="add", commit_edits=commit
+            )
+        elif mode == "uint64_precision":
+            df = pd.DataFrame(
+                {"big": pd.Series([np.uint64(2**53 + 1)], dtype="uint64")}
+            )
+            st.session_state.res = st.data_editor(
+                df, key="u64_ed", num_rows="add", commit_edits=commit
+            )
+        elif mode == "named_index_disabled":
+            df = pd.DataFrame({"v": [1]}, index=pd.Index(["k1"], name="row_id"))
+            st.session_state.res = st.data_editor(
+                df, key="named_idx_dis", disabled=["row_id"], commit_edits=commit
+            )
+        elif mode == "named_index_override":
+            df = pd.DataFrame({"v": [1]}, index=pd.Index(["k1"], name="row_id"))
+            st.session_state.res = st.data_editor(
+                df,
+                key="named_idx_ovr",
+                disabled=["_index"],
+                column_config={"row_id": st.column_config.TextColumn(disabled=False)},
+                commit_edits=commit,
+            )
+        elif mode == "int64_to_object_null":
+            df = pd.DataFrame({"n": pd.Series([1], dtype="Int64")})
+            st.session_state.res = st.data_editor(
+                df, key="typed_null_ed", commit_edits=commit
+            )
+
+    # 1) Ordinary editor: adding a row with omitted float32 cell does not crash.
+    at_f32 = AppTest.from_function(script)
+    at_f32.session_state["mode"] = "plain_empty_float32"
+    at_f32.run()
+    at_f32.session_state["f32_plain"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "only_name"}],
+        "deleted_rows": [],
+    }
+    at_f32.run()
+    assert not at_f32.exception
+    assert len(at_f32.session_state.res) == 1
+
+    # 2) NumPy bool column with omitted checkbox reaches commit_edits cleanly.
+    at_bool = AppTest.from_function(script)
+    at_bool.session_state["mode"] = "numpy_bool_add"
+    at_bool.run()
+    at_bool.session_state["bool_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "b"}],
+        "deleted_rows": [],
+    }
+    at_bool.run()
+    assert not at_bool.exception
+    assert at_bool.session_state.calls == 1
+    assert at_bool.session_state.res["done"].tolist() == [True, False]
+
+    # 3) uint64 > 2**53 preserves exact precision when appending Python int 0.
+    at_u64 = AppTest.from_function(script)
+    at_u64.session_state["mode"] = "uint64_precision"
+    at_u64.run()
+    at_u64.session_state["u64_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"big": 0}],
+        "deleted_rows": [],
+    }
+    at_u64.run()
+    assert not at_u64.exception
+    assert int(at_u64.session_state.res["big"].iloc[0]) == 2**53 + 1
+    assert int(at_u64.session_state.res["big"].iloc[1]) == 0
+
+    # 4) Named index disabled via its index name is enforced server-side.
+    at_ndis = AppTest.from_function(script)
+    at_ndis.session_state["mode"] = "named_index_disabled"
+    at_ndis.run()
+    at_ndis.session_state["named_idx_dis"] = {
+        "edited_rows": {0: {"_index": "forged"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_ndis.run()
+    assert len(at_ndis.exception) == 1
+    assert at_ndis.session_state.calls == 0
+
+    # 5) Named index disabled=False override allows editing _index.
+    at_novr = AppTest.from_function(script)
+    at_novr.session_state["mode"] = "named_index_override"
+    at_novr.run()
+    at_novr.session_state["named_idx_ovr"] = {
+        "edited_rows": {0: {"_index": "k2"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_novr.run()
+    assert not at_novr.exception
+    assert at_novr.session_state.calls == 1
+    assert list(at_novr.session_state.res.index) == ["k2"]
+
+    # 6) Returning untyped all-None object column for typed Int64 source is rejected.
+    at_tn = AppTest.from_function(script)
+    at_tn.session_state["mode"] = "int64_to_object_null"
+    at_tn.run()
+    at_tn.session_state["typed_null_ed"] = {
+        "edited_rows": {0: {"n": None}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_tn.run()
+    assert len(at_tn.exception) == 1
+    assert at_tn.dataframe[0].proto.clear_editing_state is False
+
+    # 7) Mixed explicit/generated integer index additions never overwrite earlier row.
+    df_int = pd.DataFrame({"val": ["a", "b"]}, index=pd.Index([10, 20]))
+    schema_int = determine_dataframe_schema(df_int, _get_arrow_schema(df_int))
+    edited_int = _apply_dataframe_edits(
+        df_int.copy(),
+        DataEditorState(
+            {
+                "edited_rows": {},
+                "added_rows": [{"_index": 21, "val": "explicit"}, {"val": "generated"}],
+                "deleted_rows": [],
+            }
+        ),
+        schema_int,
+        strict=True,
+    )
+    assert list(edited_int.index) == [10, 20, 21, 22]
+    assert edited_int["val"].tolist() == ["a", "b", "explicit", "generated"]

@@ -75,7 +75,6 @@ from streamlit.runtime.state.session_state import (
     SessionStateStatProvider,
     Value,
     WStates,
-    _CallbackRerunVotes,
     _is_stale_widget,
     _sanitize_url_array,
 )
@@ -3483,8 +3482,10 @@ def test_trigger_dispatch_ignores_widget_without_state() -> None:
 
     # _call_callbacks only dispatches widgets that have state, so this guards
     # against inconsistent internal state.
-    ss._dispatch_trigger_callbacks(_CallbackRerunVotes(), "w-trig", metadata, (), {})
+    pending: list[Any] = []
+    ss._collect_trigger_callbacks(pending, "w-trig", metadata, (), {})
 
+    assert pending == []
     assert called == []
 
 
@@ -6839,3 +6840,78 @@ def test_shared_lock_exclusive_claim_and_emitted_reset_retirement() -> None:
     safe_b.record_emitted_widget_reset(metadata.id, "1")
     safe_b.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
     assert state.get_pending_widget_reset_token(metadata.id) is None
+
+
+def test_blocking_callback_does_not_stall_replacement_and_obsolete_finish_preserves_changes() -> (
+    None
+):
+    """User callbacks run outside the shared lock, and an obsolete runner's finish never clears newer changes."""
+    import threading
+
+    from streamlit.runtime.state.safe_session_state import SafeSessionState
+
+    state = SessionState()
+    safe_old = SafeSessionState(state, lambda: None)
+    safe_new = SafeSessionState(state, lambda: None)
+
+    callback_entered = threading.Event()
+    release_callback = threading.Event()
+
+    def slow_cb() -> None:
+        callback_entered.set()
+        release_callback.wait(timeout=5)
+
+    cb_meta: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-slow_cb_widget",
+        deserializer=lambda x: x if x is not None else "init",
+        serializer=lambda x: x,
+        value_type="string_value",
+        callback=slow_cb,
+    )
+    tracked_meta: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-tracked_ed",
+        deserializer=lambda x: x if x is not None else "empty",
+        serializer=lambda x: x,
+        value_type="string_value",
+        track_incoming_changes=True,
+    )
+    safe_old.on_script_will_rerun(None)
+    safe_old.register_widget(cb_meta, "slow_cb_widget")
+    safe_old.register_widget(tracked_meta, "tracked_ed")
+    safe_old.on_script_finished(frozenset({cb_meta.id, tracked_meta.id}))
+
+    # Thread 1 triggers the blocking callback on safe_old.
+    import contextvars
+
+    ws_cb = WidgetStatesProto()
+    w_cb = ws_cb.widgets.add()
+    w_cb.id = cb_meta.id
+    w_cb.string_value = "trigger_slow"
+
+    thread_ctx = contextvars.copy_context()
+    t = threading.Thread(
+        target=thread_ctx.run, args=(safe_old.on_script_will_rerun, ws_cb)
+    )
+    t.start()
+    assert callback_entered.wait(timeout=2)
+
+    # While safe_old's callback is blocked, replacement runner safe_new MUST
+    # run on_script_will_rerun with a tracked edit without waiting on Thread 1.
+    ws_edit = WidgetStatesProto()
+    w_ed = ws_edit.widgets.add()
+    w_ed.id = tracked_meta.id
+    w_ed.string_value = "new_edit"
+    safe_new.on_script_will_rerun(ws_edit)
+
+    # Release Thread 1 and let obsolete runner safe_old call on_script_finished
+    # BEFORE safe_new registers tracked_meta. safe_old's obsolete finish must
+    # NOT clear safe_new's unattempted edit eligibility!
+    release_callback.set()
+    t.join(timeout=2)
+    assert not t.is_alive()
+
+    safe_old.on_script_finished(frozenset({cb_meta.id}), remove_stale_widgets=True)
+    res_new = safe_new.register_widget(tracked_meta, "tracked_ed")
+    assert res_new.incoming_value_changed is True
+    assert safe_new.claim_widget_change(tracked_meta.id) is True
+    safe_new.on_script_finished(frozenset({cb_meta.id, tracked_meta.id}))

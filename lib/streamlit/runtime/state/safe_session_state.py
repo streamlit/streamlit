@@ -48,6 +48,7 @@ class SafeSessionState:
     _lock: threading.RLock
     _yield_callback: Callable[[], None]
     _emitted_reset_tokens: dict[str, str]
+    _run_epoch: int | None
 
     def __init__(self, state: SessionState, yield_callback: Callable[[], None]) -> None:
         # Fields must be set using the object's setattr method to avoid
@@ -58,6 +59,7 @@ class SafeSessionState:
         object.__setattr__(self, "_lock", state._lock)
         object.__setattr__(self, "_yield_callback", yield_callback)
         object.__setattr__(self, "_emitted_reset_tokens", {})
+        object.__setattr__(self, "_run_epoch", None)
 
     def register_widget(
         self, metadata: WidgetMetadata[T], user_key: str | None
@@ -77,16 +79,19 @@ class SafeSessionState:
         self._yield_callback()
         with self._lock:
             self._emitted_reset_tokens.clear()
-            # TODO: rewrite this to copy the callbacks list into a local
-            #  variable so that we don't need to hold our lock for the
-            #  duration. (This will also allow us to downgrade our RLock
-            #  to a Lock.)
-            self._state.on_script_will_rerun(
-                fresh_widget_states,
-                replay_trigger_states=replay_trigger_states,
-                replay_trigger_values=replay_trigger_values,
-                is_history_navigation=is_history_navigation,
+            # Bypass SafeSessionState.__setattr__ (which writes to session state).
+            object.__setattr__(  # noqa: PLC2801
+                self, "_run_epoch", self._state.advance_run_epoch()
             )
+        # SessionState.on_script_will_rerun acquires the shared lock around its
+        # state updates and releases it while invoking user callbacks so a
+        # blocking callback never stalls a fastReruns replacement runner.
+        self._state.on_script_will_rerun(
+            fresh_widget_states,
+            replay_trigger_states=replay_trigger_states,
+            replay_trigger_values=replay_trigger_values,
+            is_history_navigation=is_history_navigation,
+        )
 
     def on_script_finished(
         self,
@@ -101,6 +106,7 @@ class SafeSessionState:
                 widget_ids_this_run,
                 remove_stale_widgets=remove_stale_widgets,
                 emitted_reset_tokens=emitted_tokens,
+                run_epoch=self._run_epoch,
             )
 
     def maybe_check_serializable(self) -> None:

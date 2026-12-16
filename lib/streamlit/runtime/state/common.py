@@ -268,9 +268,10 @@ class RegisterWidgetResult(Generic[T_co]):
         detect that a stored selection's formatted label changed between runs
         even when the deserialized value is unchanged.
     incoming_value_changed : bool
-        True if the widget received a new incoming value for this run (from
-        frontend widget state or a pre-run session state assignment) that
-        differs from its previous value. Always False for disabled widgets.
+        True if a widget registered with ``track_incoming_changes=True``
+        received a new incoming value for this run (from frontend widget state
+        or a pre-run session state assignment) that differs from its previous
+        value. Always False for untracked widgets and disabled widgets.
     """
 
     value: T_co

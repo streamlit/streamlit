@@ -256,6 +256,8 @@ interface UseWidgetStateParams {
   fragmentId?: string
   originalNumRows: number
   originalColumns: BaseColumn[]
+  /** True when the grid is currently disabled (including commit lock or app-wide disconnect). */
+  isDisabled?: boolean
   /** True only while a transient commit_edits lock is active (independent of explicit disabled). */
   isDisabledDuringCommit?: boolean
   /** Invoked when a changed edit batch is submitted to WidgetStateManager. */
@@ -328,10 +330,12 @@ function useWidgetState({
   fragmentId,
   originalNumRows,
   originalColumns,
+  isDisabled,
   isDisabledDuringCommit = false,
   onEditBatchSubmitted,
 }: UseWidgetStateParams): UseWidgetStateReturn {
   const { READ_ONLY } = DataframeProto.EditingMode
+  const isGridDisabled = isDisabled ?? isDisabledDuringCommit
 
   // EditingState management
   const editingStateRef = useRef<EditingState>(
@@ -363,16 +367,17 @@ function useWidgetState({
   const [prevOriginalNumRows, setPrevOriginalNumRows] =
     useState(originalNumRows)
 
-  // Remember column editability from the last unlocked render. When
-  // clearEditingState arrives before SCRIPT_FINISHED, isDisabledDuringCommit
-  // is still true (marking every column in originalColumns non-editable), so
-  // draft-row detection uses the unlocked columns instead.
+  // Remember column editability from the last enabled render. When
+  // clearEditingState arrives while the grid is temporarily disabled (either
+  // during an in-flight commit or across an app-wide disconnect disable, which
+  // marks every column in originalColumns non-editable), draft-row detection
+  // uses these unlocked columns instead.
   const unlockedColumnsRef = useRef(originalColumns)
   useEffect(() => {
-    if (!isDisabledDuringCommit) {
+    if (!isGridDisabled) {
       unlockedColumnsRef.current = originalColumns
     }
-  }, [isDisabledDuringCommit, originalColumns])
+  }, [isGridDisabled, originalColumns])
 
   // Apply one-shot backend edit clearing synchronously during render so stale
   // pending edits do not flash or get reconciled onto committed data. Preserve
@@ -384,7 +389,7 @@ function useWidgetState({
     if (rowCountChanged) {
       setPrevOriginalNumRows(originalNumRows)
     }
-    const columnsForDraftCheck = isDisabledDuringCommit
+    const columnsForDraftCheck = isGridDisabled
       ? unlockedColumnsRef.current
       : originalColumns
     if (doesClearMatchCurrentBatch(element, widgetMgr)) {

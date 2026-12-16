@@ -2236,10 +2236,10 @@ describe("useWidgetState hook", () => {
         })
       )
       const unlockedRequiredCol = {
-        ...createMockColumn("req", 0, true),
+        ...createMockColumn("req", 0),
         isRequired: true,
       }
-      const unlockedOptionalCol = createMockColumn("note", 1, true)
+      const unlockedOptionalCol = createMockColumn("note", 1)
       const unlockedColumns = [unlockedRequiredCol, unlockedOptionalCol]
 
       const lockedColumns = [
@@ -2259,11 +2259,13 @@ describe("useWidgetState hook", () => {
           element,
           originalNumRows,
           originalColumns,
+          isDisabled,
           isDisabledDuringCommit,
         }: {
           element: DataframeProto
           originalNumRows: number
           originalColumns: typeof unlockedColumns
+          isDisabled: boolean
           isDisabledDuringCommit: boolean
         }) =>
           useWidgetState({
@@ -2271,6 +2273,7 @@ describe("useWidgetState hook", () => {
             widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
             originalNumRows,
             originalColumns,
+            isDisabled,
             isDisabledDuringCommit,
           }),
         {
@@ -2278,13 +2281,14 @@ describe("useWidgetState hook", () => {
             element: initialElement,
             originalNumRows: 2,
             originalColumns: unlockedColumns,
+            isDisabled: false,
             isDisabledDuringCommit: false,
           },
         }
       )
 
       // Add a completed cell edit for batch B AND one incomplete draft row
-      // (missing required column 0).
+      // (explicitly holding null in required column 0 so isIncompleteAddedRow is true).
       act(() => {
         result.current.editingState.current.setCell(
           1,
@@ -2292,11 +2296,29 @@ describe("useWidgetState hook", () => {
           createTextCell("batch_B")
         )
         result.current.editingState.current.addRow(
-          new Map([[1, createTextCell("draft")]])
+          new Map<number, ReturnType<typeof unlockedRequiredCol.getCell>>([
+            [0, unlockedRequiredCol.getCell(null)],
+            [1, unlockedOptionalCol.getCell("draft")],
+          ])
         )
         result.current.updateNumRows()
       })
       expect(result.current.numRows).toBe(3)
+      expect(
+        result.current.editingState.current.getIncompleteAddedRows(
+          unlockedColumns
+        )
+      ).toHaveLength(1)
+
+      // Simulate an app-wide disconnect disable (isDisabled=true, isDisabledDuringCommit=false)
+      // so unlockedColumnsRef must NOT be overwritten with lockedColumns.
+      rerender({
+        element: initialElement,
+        originalNumRows: 2,
+        originalColumns: lockedColumns,
+        isDisabled: true,
+        isDisabledDuringCommit: false,
+      })
 
       // While locked for batch B (all originalColumns have isEditable: false),
       // a late repeat clear for batch A arrives with a new source row count (3).
@@ -2310,6 +2332,7 @@ describe("useWidgetState hook", () => {
         }),
         originalNumRows: 3,
         originalColumns: lockedColumns,
+        isDisabled: true,
         isDisabledDuringCommit: true,
       })
 
