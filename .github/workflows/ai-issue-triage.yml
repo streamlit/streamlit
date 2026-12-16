@@ -131,7 +131,7 @@ jobs:
           3. Read the open_issues.csv file to understand existing issues, their descriptions, the applied labels.
 
           4. Analyze the issue:
-             - Determine the issue type (bug, enhancement, question, etc.)
+             - Determine the issue type (bug, enhancement, docs, question, etc.)
              - Identify the relevant feature area(s)
              - Find up to 3 potentially duplicates or existing issues that are closely related to this issue (${{ env.ISSUE_NUMBER }}).
                Its fine to also suggest 0 issues if no related issues or duplicates are found.
