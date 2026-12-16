@@ -1,68 +1,53 @@
-"""Cached data loader and pure transformations.
+"""Cached data loaders and pure helpers.
 
-Replace ``load_sales`` with your own query (e.g. ``st.connection(...)``).
-Keep cached loaders returning source data before UI filters (after any
-authorization checks) and apply interactive filters in pure functions so they
-stay fast and easy to unit-test.
+Replace ``load_starter_items`` with your own loader (for example,
+``st.connection(...)``). Keep cached loaders returning source data before
+UI filters and apply interactive filters in pure functions so they stay fast
+and easy to unit-test.
 """
 
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
+from typing import TypedDict
+
 import streamlit as st
 
-REGIONS = ["North America", "Europe", "APAC"]
+
+class StarterItem(TypedDict):
+    """Minimal item shown on the starter home page."""
+
+    title: str
+    description: str
 
 
 @st.cache_data(ttl="15m")
-def load_sales() -> pd.DataFrame:
-    """Return 12 months of synthetic regional sales data."""
-    # Use a local Generator instead of np.random.seed to avoid shared global state.
-    rng = np.random.default_rng(7)
-    months = pd.date_range("2026-01-01", periods=12, freq="MS").strftime("%b %Y")
-    rows = []
-    for idx, month in enumerate(months):
-        growth = 1.0 + idx * 0.03
-        for region, base in (
-            ("North America", 120_000),
-            ("Europe", 85_000),
-            ("APAC", 65_000),
-        ):
-            revenue = round(base * growth * rng.uniform(0.92, 1.10))
-            orders = round(revenue / rng.uniform(180, 220))
-            rows.append(
-                {
-                    "month": month,
-                    "region": region,
-                    "revenue": revenue,
-                    "orders": orders,
-                }
-            )
-    return pd.DataFrame(rows)
+def load_starter_items() -> list[StarterItem]:
+    """Return starter items that highlight the project layout."""
+    return [
+        {
+            "title": "Pages",
+            "description": (
+                "Add page scripts in app_pages/ and register them with st.Page."
+            ),
+        },
+        {
+            "title": "Helpers",
+            "description": "Put cached loaders and pure functions in utils/.",
+        },
+        {
+            "title": "Tests",
+            "description": "Run pytest for utils/ unit tests and AppTest UI tests.",
+        },
+    ]
 
 
-def filter_sales(df: pd.DataFrame, regions: list[str]) -> pd.DataFrame:
-    """Filter rows to selected regions; an empty selection means all regions."""
-    if not regions:
-        return df
-    return df[df["region"].isin(regions)]
-
-
-def monthly_revenue_by_region(df: pd.DataFrame) -> pd.DataFrame:
-    """Pivot monthly revenue with one column per region for charting."""
-    # Keep chronological month order; pivot_table sorts string indexes alphabetically.
-    months = list(dict.fromkeys(df["month"]))
-    pivot = (
-        df.pivot_table(
-            index="month",
-            columns="region",
-            values="revenue",
-            aggfunc="sum",
-            fill_value=0,
-        )
-        .reindex(index=months)
-        .reset_index()
-    )
-    pivot.columns.name = None
-    return pivot
+def filter_items(items: list[StarterItem], query: str) -> list[StarterItem]:
+    """Return items whose title or description matches ``query``."""
+    term = query.strip().lower()
+    if not term:
+        return items
+    return [
+        item
+        for item in items
+        if term in item["title"].lower() or term in item["description"].lower()
+    ]

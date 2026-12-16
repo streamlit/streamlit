@@ -240,22 +240,22 @@ def isolated_project_starter(
 
 @pytest.mark.usefixtures("isolated_project_starter")
 def test_project_starter_multipage_flows() -> None:
-    """Global region filters persist across page navigation and combine with table search."""
+    """Home page search filtering and multipage navigation work end to end."""
     at = AppTest.from_file(
         str(_PROJECT_STARTER_DIR / "streamlit_app.py"), default_timeout=60
     ).run()
     _assert_renders_cleanly(at)
+    assert at.title[0].value == "Home"
+    assert len(at.caption) == 3
 
-    at.pills(key="regions").set_value(["Europe"]).run()
-    at.switch_page("app_pages/explorer.py").run()
+    at.text_input(key="home_search").set_value("Pages").run()
     _assert_renders_cleanly(at)
-    assert at.session_state["regions"] == ["Europe"]
-    assert len(at.dataframe) == 1
-    assert len(at.dataframe[0].value) == 12
+    assert len(at.caption) == 1
 
-    at.text_input(key="explorer_search").set_value("Jan").run()
+    at.switch_page("app_pages/about.py").run()
     _assert_renders_cleanly(at)
-    assert len(at.dataframe[0].value) == 1
+    assert at.title[0].value == "About"
+    assert len(at.caption) == 1
 
 
 @pytest.mark.usefixtures("isolated_project_starter")

@@ -574,45 +574,68 @@ def main_skills(global_mode: bool, yes: bool) -> None:
 
 @main.command("init")
 @click.argument("directory", required=False)
-def main_init(directory: str | None = None) -> None:
-    """Initialize a new Streamlit project.
+@click.option(
+    "-t",
+    "--template",
+    type=click.Choice(["simple", "advanced"], case_sensitive=False),
+    default=None,
+    help=(
+        "Project template to generate: 'simple' for a minimal single-file app "
+        "or 'advanced' for a production-ready multipage project."
+    ),
+)
+@click.option(
+    "-y",
+    "--yes",
+    is_flag=True,
+    help="Skip interactive prompts and use defaults.",
+)
+@click.option(
+    "-f",
+    "--force",
+    is_flag=True,
+    help="Overwrite existing files in the target directory.",
+)
+def main_init(
+    directory: str | None = None,
+    template: str | None = None,
+    yes: bool = False,
+    force: bool = False,
+) -> None:
+    r"""Initialize a new Streamlit project.
 
     If DIRECTORY is specified, create it and initialize the project there.
-    Otherwise use the current directory.
-    """
-    from pathlib import Path
+    Otherwise initialize in the current directory if it is empty, or create
+    a new subdirectory if the current directory is not empty. In
+    non-interactive terminals or with --yes, uses defaults and skips
+    launching the app.
 
-    project_dir = Path(directory) if directory else Path.cwd()
+    \b
+    Templates:
+        simple    Single-file app with minimal pyproject.toml (default)
+        advanced  Multipage project with Ruff, ty, pytest, and AGENTS.md
+
+    \b
+    Examples:
+        $ streamlit init
+        $ streamlit init my-app
+        $ streamlit init my-app --template advanced
+        $ streamlit init my-app --template advanced --yes
+    """
+    from streamlit.web.init import init_project
 
     try:
-        project_dir.mkdir(exist_ok=True, parents=True)
-    except OSError as e:
-        raise click.ClickException(f"Failed to create directory: {e}")
+        app_path = init_project(
+            directory=directory,
+            template=template,
+            yes=yes,
+            force=force,
+        )
+    except click.Abort:
+        click.echo("Aborted.")
+        raise click.exceptions.Exit(1) from None
 
-    # Create requirements.txt
-    (project_dir / "requirements.txt").write_text("streamlit\n", encoding="utf-8")
-
-    # Create streamlit_app.py
-    (project_dir / "streamlit_app.py").write_text(
-        """import streamlit as st
-
-st.title("🎈 My new app")
-st.write(
-    "Let's start building! For help and inspiration, head over to [docs.streamlit.io](https://docs.streamlit.io/)."
-)
-""",
-        encoding="utf-8",
-    )
-
-    rel_path_str = str(directory) if directory else "."
-
-    click.secho("✨ Created new Streamlit app in ", nl=False)
-    click.secho(f"{rel_path_str}", fg="blue")
-    click.echo("🚀 Run it with: ", nl=False)
-    click.secho(f"streamlit run {rel_path_str}/streamlit_app.py", fg="blue")
-
-    if click.confirm("❓ Run the app now?", default=True):
-        app_path = project_dir / "streamlit_app.py"
+    if app_path is not None:
         click.echo("\nStarting Streamlit...")
         _main_run(str(app_path))
 
