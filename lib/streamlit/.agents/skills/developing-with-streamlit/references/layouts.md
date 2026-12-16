@@ -279,10 +279,9 @@ users_col.metric(
 )
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 
-# Equal-height cards with buttons pinned to the bottom
+# Equal-height titled cards with buttons pinned to the bottom
 for col, (plan, features) in zip(st.columns(3), plans.items()):
-    with col.container(border=True, height="stretch"):
-        st.subheader(plan)
+    with col.card(plan):
         for feature in features:
             st.markdown(f":material/check: {feature}")
         st.space("stretch")
@@ -296,16 +295,20 @@ for col, (plan, features) in zip(st.columns(3), plans.items()):
 
 ## Bento layouts and fixed-height regions
 
-A bento puts a tall card next to stacked smaller cards. Build it with `st.grid` and a pixel `row_height`: span the tall card with `grid.cell(column_span=2, row_span=2)`, and pass `height="stretch"` to the metrics, cards, charts, and dataframes in the cells. Every cell then has an exact height that stretch elements fill. `st.grid(height=N)` does not size the rows; it only makes the grid scroll.
+A bento puts a tall card next to stacked smaller cards. Build it with `st.grid` and a pixel `row_height`: span the tall card with `grid.cell(column_span=2, row_span=2)`, and pass `height="stretch"` to the metrics, charts, and dataframes in the cells, including those inside cards. Every cell then has an exact height that stretch elements fill. `st.grid(height=N)` does not size the rows; it only makes the grid scroll.
 
 ```python
 # Two 232px rows plus the default gap: exactly 480px
 grid = st.grid(3, row_height=232, border=True)
 with grid.cell(column_span=2, row_span=2):
-    st.markdown("**Revenue**")
-    st.line_chart(revenue, height="stretch", alt="Revenue over time")
-grid.bar_chart(by_region, height="stretch", alt="Revenue by region")
-grid.dataframe(orders, height="stretch", alt="Recent orders")
+    with st.card("Revenue", border=False):  # The grid draws the border
+        st.line_chart(revenue, height="stretch", alt="Revenue over time")
+with grid.cell():
+    with st.card("By region", border=False):
+        st.bar_chart(by_region, height="stretch", alt="Revenue by region")
+with grid.cell():
+    with st.card("Recent orders", border=False):
+        st.dataframe(orders, height="stretch", alt="Recent orders")
 ```
 
 For loading cards, wrap a cell's body in `with st.skeleton(height="stretch")`. The skeleton fills the cell without a measured height, and so does a stretch chart written in the block. A chart inside a fragment can't stretch, so give it a pixel height.

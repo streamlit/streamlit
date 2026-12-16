@@ -7,10 +7,10 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. For a card with a title, use [`st.card`](#titled-cards), which is bordered by default.
+For a card with a title, use [`st.card`](#titled-cards), which is bordered by default. For untitled cards, use `border=True`. It's supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`.
 
 ```python
-# Container card
+# Untitled container card
 with st.container(border=True):
     st.line_chart(sales_data, alt="Sales over time")
 
