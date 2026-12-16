@@ -1,6 +1,6 @@
 ---
 name: developing-with-streamlit
-description: "**[REQUIRED]** Use for ALL Streamlit tasks: creating, editing, debugging, testing, beautifying, modernizing, styling, theming, or optimizing Streamlit applications. Also required for building custom components (inline or packaged), using st.components.v2, or any HTML/JS/CSS component work. Triggers: streamlit, st., dashboard, app.py, beautify, style, CSS, color, background, theme, button, widget styling, custom component, st.components, packaged component, pyproject.toml, asset_dir, CCv2, HTML/JS component, accessibility, a11y, WCAG, alt, captions, contrast, screen reader."
+description: "Build fast, modern data apps and dashboards and handle any Streamlit task with the latest features, current best practices, and starter templates — load before coding to avoid outdated APIs and patterns. Make sure to use this skill for any Streamlit app (st., streamlit_app.py, .streamlit/config.toml) or project using streamlit, OR whenever the user wants a dashboard, data app, KPI/BI view (including modernizing or migrating BI), forecasting/what-if simulator, review/approval workflow with editable tables and writeback, AI chat/agent UI over data, internal data tool, or to turn a script, notebook, SQL query, CSV, or dataset into an interactive web app — even without mentioning Streamlit. Skip if another UI framework is requested or already used. Also covers debugging, testing, beautifying, theming, performance (caching, fragments, slow reruns), session state, accessibility (WCAG/alt text), and custom components."
 license: Apache-2.0
 metadata:
   author: streamlit
@@ -16,7 +16,7 @@ This is a **routing skill** that directs you to specialized references for Strea
 ## When to Use
 
 Invoke this skill when the user's request involves:
-- Creating a new Streamlit app
+- Creating a new Streamlit app, or building a new data app (dashboard, KPI/BI view, modernizing or migrating BI, forecasting/what-if simulator, review/approval workflow with editable tables and writeback, internal data tool, or turning a script, notebook, SQL query, CSV, or dataset into an interactive web app) when no other UI framework is requested or already used
 - Editing or modifying an existing Streamlit app
 - Debugging Streamlit issues (errors, session state bugs, performance problems)
 - Verifying that an app works after a change, or writing tests for it
@@ -30,7 +30,7 @@ Invoke this skill when the user's request involves:
 - Advanced server configuration with `st.App`, ASGI, Starlette, FastAPI integration, custom routes, middleware, or lifespan hooks
 - Any question about Streamlit widgets, layouts, or components
 
-**Trigger phrases:** "streamlit", "st.", "st.App", "dashboard", "app.py", "beautify app", "make it look better", "modernize", "style", "CSS", "color", "background", "theme", "button", "slow rerun", "session state", "performance", "faster", "cache", "chat", "agentic", "chain of thought", "accessibility", "a11y", "WCAG", "alt text", "captions", "contrast", "screen reader", "readable contrast"
+**Trigger phrases:** "streamlit", "st.", "st.App", "streamlit_app.py", "data app", "dashboard", "KPI", "BI", "modernize BI", "migrate BI", "forecasting", "what-if simulator", "approval queue", "editable table", "writeback", "internal tool", "interactive web app", "app.py", "beautify app", "make it look better", "modernize", "theme", "slow rerun", "session state", "performance", "faster", "cache", "chat", "agentic", "chain of thought", "accessibility", "a11y", "WCAG", "alt text", "captions", "contrast", "screen reader", "readable contrast"
 
 ## Best practices quick reference
 

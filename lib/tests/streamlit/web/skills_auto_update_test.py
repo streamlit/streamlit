@@ -480,6 +480,27 @@ def test_shipped_skills_declare_license_and_author(skill_file: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "skill_file",
+    [_SHIPPED_META_SKILL / "SKILL.md", _SHIPPED_SKILL / "SKILL.md"],
+    ids=["meta-skill", "bundled-skill"],
+)
+def test_shipped_skill_descriptions_meet_portable_constraints(
+    skill_file: Path,
+) -> None:
+    """Both shipped skills keep their frontmatter description within the
+    1,024-character Agent Skills limit and free of XML angle brackets.
+    """
+    _, frontmatter, _ = skill_file.read_text(encoding="utf-8").split("---\n", 2)
+    match = re.search(r'^description: "(.*)"$', frontmatter, flags=re.MULTILINE)
+    assert match is not None
+
+    description = match.group(1)
+    assert 1 <= len(description) <= 1024
+    assert "<" not in description
+    assert ">" not in description
+
+
 def test_bundled_skill_declares_its_release_version() -> None:
     """The bundled skill has one major.minor version line, which
     ``scripts/update_version.py`` rewrites, and it does not lag the package.
