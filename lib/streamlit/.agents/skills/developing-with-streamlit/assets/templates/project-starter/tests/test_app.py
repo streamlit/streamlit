@@ -10,38 +10,29 @@ from streamlit.testing.v1 import AppTest
 APP_PATH = Path(__file__).resolve().parent.parent / "streamlit_app.py"
 
 
-def test_overview_page_and_global_filter() -> None:
-    at = AppTest.from_file(APP_PATH, default_timeout=30)
-    at.query_params["regions"] = "Europe"
-    at.run()
+def test_home_page_renders_and_filters() -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
 
     assert not at.exception
-    assert len(at.metric) == 3
-    assert len(at.echarts_chart) == 1
-    assert at.session_state["regions"] == ["Europe"]
-    assert at.caption[0].value.startswith("Europe")
+    assert len(at.title) == 1
+    assert at.title[0].value == "Home"
+    assert len(at.caption) == 3
 
-    reset_btn = next(b for b in at.button if b.label == "Reset filters")
-    reset_btn.click().run()
+    at.text_input(key="home_search").set_value("pytest").run()
     assert not at.exception
-    assert at.session_state["regions"] == []
-    assert "regions" not in at.query_params
-    assert at.caption[0].value.startswith("All regions")
+    assert len(at.caption) == 1
 
-    at.pills(key="regions").set_value(["APAC"]).run()
+    at.text_input(key="home_search").set_value("nonexistent").run()
     assert not at.exception
-    assert at.caption[0].value.startswith("APAC")
+    assert len(at.info) == 1
 
 
-def test_explorer_page_navigation_and_search() -> None:
+def test_about_page_navigation() -> None:
     at = AppTest.from_file(APP_PATH, default_timeout=30).run()
     # switch_page() takes the file path relative to the entrypoint, then needs .run().
-    at.switch_page("app_pages/explorer.py").run()
+    at.switch_page("app_pages/about.py").run()
 
     assert not at.exception
-    assert len(at.dataframe) == 1
-    assert len(at.dataframe[0].value) == 36
-
-    at.text_input(key="explorer_search").set_value("Jan").run()
-    assert not at.exception
-    assert len(at.dataframe[0].value) == 3
+    assert len(at.title) == 1
+    assert at.title[0].value == "About"
+    assert len(at.caption) == 1

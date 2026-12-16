@@ -4,8 +4,6 @@ version = "0.1.0"
 description = "Production-ready Streamlit project starter with uv, Ruff, ty, pytest, and AGENTS.md"
 requires-python = ">=3.11"
 dependencies = [
-    "numpy>=2.0.0",
-    "pandas>=2.2.3",
     "streamlit[performance]",
 ]
 

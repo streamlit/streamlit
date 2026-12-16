@@ -141,9 +141,22 @@ streamlit docs st.column_config.NumberColumn
 ### Project scaffolding
 
 ```bash
-# Create starter files for a new project
+# Interactive project setup (prompts for name, template, and running the app)
 streamlit init
+
+# Create a minimal single-file project in my-app/
+streamlit init my-app --template simple --yes
+
+# Create a production-ready multipage project (uv, Ruff, ty, pytest, AGENTS.md)
+streamlit init my-app --template advanced --yes
+
+# Replace files from a previous scaffold (overwrites existing .gitignore, README.md, etc.; avoid on existing repositories)
+streamlit init my-app --template advanced --yes --force
 ```
+
+- **`simple` (default):** Creates `streamlit_app.py`, minimal `pyproject.toml`, and `.gitignore`.
+- **`advanced`:** Scaffolds the bundled `project-starter/` template with `pyproject.toml` (`streamlit[performance]`, Ruff, `ty`, `pytest`), `.gitignore`, `AGENTS.md`, `.streamlit/config.toml`, `app_pages/`, `utils/`, and `tests/`.
+- **`--yes` (`-y`):** Skip prompts, use defaults for omitted arguments, and do not start the app.
 
 ### Demo app
 

@@ -27,11 +27,15 @@ uv pip install streamlit
 streamlit run streamlit_app.py
 ```
 
+Or run `streamlit init my-app --template simple --yes` to scaffold `streamlit_app.py`, a minimal `pyproject.toml`, and `.gitignore`.
+
 ### Production-ready project (`project-starter`)
 
-For a maintainable repository with reproducible builds, linting, type checking, tests, and coding-agent setup, copy `assets/templates/project-starter/`, rename `AGENTS.template.md` to `AGENTS.md`, and adapt it:
+For a maintainable repository with reproducible builds, linting, type checking, tests, and coding-agent setup, scaffold `assets/templates/project-starter/` with `streamlit init` (or copy the folder and rename `AGENTS.template.md` to `AGENTS.md`):
 
 ```bash
+streamlit init my-app --template advanced --yes
+cd my-app
 uv sync
 uv run streamlit run streamlit_app.py
 ```

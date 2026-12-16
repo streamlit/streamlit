@@ -719,17 +719,18 @@ class CliTest(unittest.TestCase):
             orig_dir = os.getcwd()
             os.chdir(tmpdir)
             try:
-                result = self.runner.invoke(cli, ["init"], input="n\n")
+                result = self.runner.invoke(cli, ["init", "--yes"])
 
                 # Check command output
                 assert result.exit_code == 0
 
                 # Check created files
-                assert Path(tmpdir, "requirements.txt").exists()
+                assert Path(tmpdir, "pyproject.toml").exists()
+                assert Path(tmpdir, ".gitignore").exists()
                 assert Path(tmpdir, "streamlit_app.py").exists()
 
                 # Check file contents
-                assert "streamlit" in Path(tmpdir, "requirements.txt").read_text(
+                assert "streamlit" in Path(tmpdir, "pyproject.toml").read_text(
                     encoding="utf-8"
                 )
                 assert "import streamlit as st" in Path(
@@ -744,14 +745,15 @@ class CliTest(unittest.TestCase):
             orig_dir = os.getcwd()
             os.chdir(tmpdir)
             try:
-                result = self.runner.invoke(cli, ["init", "new-project"], input="n\n")
+                result = self.runner.invoke(cli, ["init", "new-project", "--yes"])
 
                 # Check command output
                 assert result.exit_code == 0
 
                 # Check created files
                 project_dir = Path(tmpdir) / "new-project"
-                assert (project_dir / "requirements.txt").exists()
+                assert (project_dir / "pyproject.toml").exists()
+                assert (project_dir / ".gitignore").exists()
                 assert (project_dir / "streamlit_app.py").exists()
             finally:
                 os.chdir(orig_dir)
@@ -913,15 +915,29 @@ def test_format_command_docs_omits_blank_docstring() -> None:
     assert "\n\n" not in formatted
 
 
-def test_init_command_runs_app_when_user_confirms(tmp_path: Path) -> None:
-    """``streamlit init`` invokes ``_main_run`` when the user confirms 'Run the app now?'."""
+def test_init_command_runs_app_when_user_confirms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``streamlit init`` changes into the project directory before invoking ``_main_run``."""
+    monkeypatch.chdir(tmp_path)
+    target_dir = tmp_path / "nested-app"
+    observed_cwd: list[Path] = []
+
+    def _record_cwd(filename: str) -> None:
+        observed_cwd.append(Path.cwd())
+
     runner = CliRunner()
-    with patch("streamlit.web.cli._main_run") as mock_main_run:
-        result = runner.invoke(cli.main, ["init", str(tmp_path)], input="y\n")
+    with (
+        patch("streamlit.web.init._is_interactive", return_value=True),
+        patch("streamlit.web.cli._main_run", side_effect=_record_cwd) as mock_main_run,
+    ):
+        result = runner.invoke(
+            cli.main, ["init", "nested-app", "--template", "simple"], input="y\n"
+        )
 
     assert result.exit_code == 0
-    mock_main_run.assert_called_once()
-    assert "streamlit_app.py" in mock_main_run.call_args.args[0]
+    mock_main_run.assert_called_once_with("streamlit_app.py")
+    assert observed_cwd == [target_dir.resolve()]
 
 
 def test_init_command_raises_click_exception_on_oserror(tmp_path: Path) -> None:
