@@ -271,9 +271,10 @@ so `streamlit/streamlit` doesn't need a `streamlit/docs` token; a `repository_di
   timeout.
 - Tile images come from a designer's Figma template; agents don't generate them. A PR that
   adds a command uses a shared placeholder image when the real one isn't ready.
-  `release-tag-and-pr-creation.yml` warns on placeholder uses before tagging so real artwork
-  can be cherry-picked onto the release branch in time, and the §4 release PR lists any that
-  remain.
+  `release-tag-and-pr-creation.yml` fails on placeholder uses before tagging unless an
+  override input is set (skipping when `scripts/check_docs_content.py` isn't on the branch
+  yet), so the release manager can cherry-pick real artwork in time or intentionally tag with
+  placeholders, and the §4 release PR lists any that remain.
 - Example apps for new docstring, concept, and tutorial embeds still go to
   `streamlit/docs:python/api-examples-source/` and its sibling folders (`concept-source/`,
   `tutorial-source/`), as they do today.
@@ -296,10 +297,10 @@ broken pages surface before release.
 - every `<Autofunction>` target resolves to an exported Python object (mapping short Python
   roots like `AppTest.` to their objects, skipping known non-Python roots such as TypeScript
   types, and allowing removed commands on an explicit allowlist whose pages stay for older
-  versions). This check runs in `make check` and CI when `docs/` or `lib/streamlit/` changes
-  (or inside `python-tests.yml`, where `streamlit` is already installed) and is skipped in
-  `enforce-pre-commit.yml`'s bare Python environment and when invoked from `streamlit/docs`
-  (§4 step 4).
+  versions). This check runs in `make check` and in the dedicated docs-validator CI job
+  (which installs `streamlit` and runs when `docs/` or `lib/streamlit/` changes, not inside
+  `python-tests.yml` which docs-only PRs skip), and is skipped in `enforce-pre-commit.yml`'s
+  bare Python environment and when invoked from `streamlit/docs` (§4 step 4).
 
 It also reports placeholder tile images. The validator PR fixes or allowlists whatever the
 validator flags in today's content.
