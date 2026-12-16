@@ -36,12 +36,12 @@ reconstructs what changed from the release notes.
 
 | Part | Facts | Location in `streamlit/docs` |
 |---|---|---|
-| Pages | 409 Markdown files, 3.2 MB. Pages aren't versioned: one page per command serves every version, and only docstrings vary. | `content/` |
+| Pages | 431 Markdown pages (plus `menu.md`), 2.5 MB. Pages aren't versioned: one page per command serves every version, and only docstrings vary. | `content/` |
 | Navigation | Lists every page. A page without an entry fails the build. | `content/menu.md` |
-| Loaders | The `articleDirectory` constant, the homepage import, the llms.txt generators, and the offline docs builder | `lib/node/api.js:7`, `pages/index.js:29`, `python/generate_llms_txt.py:93`, `python/generate_llms_full_txt.py:337`, `scripts/build-offline-docs.js:14` |
-| MDX components | About 25 custom tags, led by `RefCard` (416 uses), `Image` (395), `Autofunction` (308), `GitHubIssuesHint` (139), `TileContainer` (79), and `Cloud` (76) | `components/` |
-| Images | 378 files, 65 MB. Content references 362 of them by `/images/...` URL. Seven files exceed 500 KB and add up to 32 MB; two GIFs alone are 25 MB. | `public/images/` |
-| Redirects | 1,173 Netlify rules, added whenever a page moves | `public/_redirects` |
+| Loaders | The `articleDirectory` constant, the llms.txt generators, and the offline docs builder | `lib/node/api.js:7`, `python/generate_llms_txt.py:162`, `python/generate_llms_full_txt.py:281`, `scripts/build-offline-docs.js:14` |
+| MDX components | About 25 custom tags, led by `RefCard` (430 uses), `Image` (323), `Autofunction` (310), `GitHubIssuesHint` (139), `Cloud` (81), and `TileContainer` (80) | `components/` |
+| Images | 272 files, 22 MB (cleaned up in streamlit/docs#1663). Content references all 272 by `/images/...` URL. No GIFs remain, and every file is under 500 KB (max 416 KB). | `public/images/` |
+| Redirects | 382 Netlify rules (consolidated in streamlit/docs#1663), added whenever a page moves | `public/_redirects` |
 | Docstrings | The API reference for every released version, generated from PyPI by `python/generate.py` | `python/streamlit.json` (47 MB) |
 | Example apps | About 250 app sources deployed to Community Cloud as `doc-*.streamlit.app`. Pages embed them with `<Cloud>`, and 63 files in `lib/streamlit/` link 219 of them from docstrings. | `python/api-examples-source/` and siblings |
 
@@ -56,18 +56,18 @@ the content (a PR can count more than once):
 
 | Section | PRs |
 |---|---|
-| `develop/quick-references` (release notes, cheat sheet) | 31 |
+| `develop/quick-reference` (release notes, cheat sheet) | 31 |
 | `develop/concepts` | 30 |
 | `develop/api-reference` | 28 |
 | `get-started` | 13 |
 | `develop/tutorials` | 12 |
 | `deploy` | 10 |
-| `kb` | 5 |
+| `knowledge-base` | 5 |
 
-Only 4 PRs changed `deploy/` or `kb/` without also touching `develop/`, so content that
-changes independently of library releases is rare. 23 merged PRs came from forks. About 15
-of them changed content and came from outside the team, mostly typo and link fixes plus a
-few third-party tutorials. Streamlit shipped a minor release about every two
+Only 4 PRs changed `deploy/` or `knowledge-base/` without also touching `develop/`, so
+content that changes independently of library releases is rare. 23 merged PRs came from
+forks. About 15 of them changed content and came from outside the team, mostly typo and link
+fixes plus a few third-party tutorials. Streamlit shipped a minor release about every two
 weeks, from 1.62.0 on 2026-08-19 to 1.67.0 on 2026-11-05.
 
 ## Goals
@@ -91,9 +91,8 @@ docs/
 ├── AGENTS.md      # rules for writing docs pages (§5)
 ├── _redirects     # from streamlit/docs:public/_redirects
 ├── content/       # from streamlit/docs:content/
-│   ├── index.md
 │   ├── menu.md
-│   └── deploy/ develop/ get-started/ kb/
+│   └── deploy/ develop/ get-started/ knowledge-base/
 └── images/        # from streamlit/docs:public/images/
 ```
 
@@ -102,11 +101,9 @@ docs/
   the same PR.
 - The import is one commit without history (alternative F), and its message names the source
   `streamlit/docs` SHA.
-- The two GIFs over 10 MB are re-encoded as animated WebP, which the `<Image>` component
-  shows like any other image; their two references are updated and `docs/_redirects` maps
-  the old `.gif` paths to the new `.webp` paths so external embeds keep working. A trial
-  encode brings `docs/images/` from 65 MB to about 53 MB. That stays in plain git, like the
-  E2E snapshots.
+- `docs/images/` is 22 MB across 272 files (no GIFs, max 416 KB, and self-contained for
+  `content/` after streamlit/docs#1663) and stays in plain git as-is, like the E2E
+  snapshots.
 
 ### 2. How `streamlit/docs` reads it
 
@@ -126,17 +123,16 @@ public/images     -> ../streamlit/docs/images
 public/_redirects -> ../streamlit/docs/_redirects
 ```
 
-The symlinks keep the five loaders and every `/images/...` URL unchanged. During the
+The symlinks keep the four loaders and every `/images/...` URL unchanged. During the
 cutover prototype, verify that:
 
-- webpack resolves the `../content/index.md` import in `pages/index.js` through the symlink
 - the export copies the symlinked files into `out/`
 - the shallow submodule checkout fetches a pinned tag that isn't the tip of `develop`, and a
   pinned cherry-pick commit on a release branch, both locally and on Netlify
 
-If webpack or the export can't read `content/` through the symlink, the loaders point at
-`streamlit/docs/content` directly, one constant or import each. If the shallow fetch fails,
-the docs repo switches to alternative B.
+If the export can't read `content/` through the symlink, the four loaders point at
+`streamlit/docs/content` directly, one path constant each. If the shallow fetch fails, the
+docs repo switches to alternative B.
 
 Other changes in the docs repo:
 
@@ -202,7 +198,7 @@ before the tag:
   them from the library release notes.
 - `generating-changelog` takes the release-branch tip, the new version, and the release date
   instead of the new tag, and writes the notes into `<year>.md` and `_index.md` in
-  `docs/content/develop/quick-references/release-notes/` instead of `work-tmp/`.
+  `docs/content/develop/quick-reference/release-notes/` instead of `work-tmp/`.
 - The release manager commits the notes to the release branch before tagging (either pushed
   directly like conflict-resolved cherry-picks or cherry-picked from a docs-only PR to
   `develop`). `wiki/release-process.md` (including its second-approver checklist) and the
@@ -287,8 +283,7 @@ broken pages surface before release.
 **Content validator.** `scripts/check_docs_content.py` is stdlib-only and runs in
 `make check`, in pre-commit, and in CI when `docs/` changes. It checks that:
 
-- every routable page (excluding `index.md` and `menu.md`) has a `title` and a `slug`, and
-  slugs are unique
+- every routable page (excluding `menu.md`) has a `title` and a `slug`, and slugs are unique
 - every routable page has a `menu.md` entry, and every internal menu URL has a page
 - every `/images/...` reference exists in `docs/images/`
 - every internal link points to a slug or to a redirect source in `docs/_redirects`
@@ -320,13 +315,13 @@ still fail the PR that introduces them.
 - `make python-lint` runs `ruff format --check` on the whole repo, and ruff formats Python
   code blocks inside Markdown. `docs/` goes into `extend-exclude`, so imported samples keep
   their formatting.
-- `check-added-large-files` rejects files over 500 KB, which would block seven of today's
-  images. It gets a higher limit for `docs/images/`.
-- `scripts/check_license_headers.py` ignores `docs/`. Otherwise it rejects `_redirects`,
-  the WebP files, and the two non-image files in `docs/images/`.
-- The whitespace and end-of-file hooks run on `docs/` as well. They change two of today's
-  files, and no page uses trailing spaces for line breaks, which `trailing-whitespace`
-  would strip.
+- `check-added-large-files` keeps its default 500 KB limit for `docs/images/`, since every
+  imported image is under 500 KB (max 416 KB).
+- `scripts/check_license_headers.py` ignores `docs/`. Otherwise it rejects `docs/_redirects`
+  and `.webp` files in `docs/images/`.
+- The whitespace and end-of-file hooks run on `docs/` as well. All imported files already
+  pass them cleanly, and no page uses trailing spaces for line breaks, which
+  `trailing-whitespace` would strip.
 - Automatic Markdown formatting (`prettier` via `lint-staged` in `streamlit/docs`) is
   intentionally dropped unless an `oxfmt` hook for `docs/**/*.md` formats without noisy
   diffs across the imported pages.
@@ -346,8 +341,7 @@ still fail the PR that introduces them.
    `streamlit/docs`.
 2. Land the import in `streamlit/streamlit` in two PRs:
    - First, import `content/`, `public/images/`, and `public/_redirects` into `docs/` along
-     with the non-workflow repo settings CI needs: `pyproject.toml` ruff `extend-exclude`,
-     `.pre-commit-config.yaml` large-file limit for `docs/images/`, and
+     with the non-workflow repo settings CI needs: `pyproject.toml` ruff `extend-exclude` and
      `scripts/check_license_headers.py` ignoring `docs/`. Cherry-pick that intact commit
      onto the release branch of the release that just shipped. Keeping `.github/workflows/`
      out of this commit lets `cherry-pick-to-release-branch.yml` push it with `GITHUB_TOKEN`,
@@ -388,11 +382,11 @@ together. It doesn't meet the first goal.
 ### B. Pin file and sparse checkout instead of a submodule
 
 `streamlit/docs` stores the pinned ref in a one-line file, and a build script fetches only
-`docs/` with `git clone --filter=blob:none --sparse`. This downloads about 70 MB instead of
-159 MB, and it can build the site for any branch, which would allow rendered previews of
-`streamlit/streamlit` PRs. The cost is a custom script in place of a standard git
-mechanism. The pin rules and release flow are the same, so this is the fallback if the
-submodule checkout slows builds, or if per-PR previews become a goal.
+`docs/` with `git clone --filter=blob:none --sparse`. This downloads about 25 MB instead of
+the full repo (159 MB plus `docs/`), and it can build the site for any branch, which would
+allow rendered previews of `streamlit/streamlit` PRs. The cost is a custom script in place of
+a standard git mechanism. The pin rules and release flow are the same, so this is the fallback
+if the submodule checkout slows builds, or if per-PR previews become a goal.
 
 ### C. Copy the folder into `streamlit/docs` on each release
 
