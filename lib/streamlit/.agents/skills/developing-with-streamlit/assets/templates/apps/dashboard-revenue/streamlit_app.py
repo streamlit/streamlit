@@ -260,7 +260,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
         bind="query-params",
         label_visibility="collapsed",
     )
-    with st.popover("Filters", icon=":material/tune:"):
+    with st.popover("Filters", icon=":material/tune:", size="medium"):
         for name, options in (("Regions", data.REGIONS), ("Plans", data.PLANS)):
             st.pills(
                 name,
