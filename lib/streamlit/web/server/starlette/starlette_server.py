@@ -199,22 +199,6 @@ def _get_websocket_settings() -> tuple[int, int]:
     return DEFAULT_WEBSOCKET_PING_INTERVAL, DEFAULT_WEBSOCKET_PING_TIMEOUT
 
 
-def _get_websocket_protocol() -> str:
-    """Get the WebSocket protocol to use based on uvicorn version.
-
-    Returns "websockets-sansio" for uvicorn >= 0.44.0, otherwise "auto".
-    "websockets-sansio" is the newer implementation that provides a cleaner
-    separation between I/O and protocol logic. "auto" chooses the legacy
-    websockets implementation. Full ping interval/timeout support was added
-    in uvicorn 0.44.0.
-    """
-    import uvicorn
-
-    if is_version_less_than(uvicorn.__version__, "0.44.0"):
-        return "auto"
-    return "websockets-sansio"
-
-
 def _websockets_uses_latin1_header_decode(websockets_version: str) -> bool:
     """Return True for websockets versions that decode headers as ISO-8859-1.
 
@@ -265,7 +249,11 @@ def _get_uvicorn_config_kwargs() -> dict[str, Any]:
     return {
         "ssl_certfile": cert_file,
         "ssl_keyfile": key_file,
-        "ws": _get_websocket_protocol(),
+        # Match uvicorn.run(app)'s default WebSocket protocol selection (#18389):
+        # - uvicorn < 0.50.0: uses WebSocketProtocol, avoiding websockets-sansio's
+        #   unsplit Sec-WebSocket-Protocol bug.
+        # - uvicorn >= 0.50.0: selects WebSocketsSansIOProtocol automatically.
+        "ws": "auto",
         "ws_ping_interval": ws_ping_interval,
         "ws_ping_timeout": ws_ping_timeout,
         "ws_max_size": ws_max_size,
