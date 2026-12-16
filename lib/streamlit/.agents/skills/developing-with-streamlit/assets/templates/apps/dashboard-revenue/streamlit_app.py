@@ -291,6 +291,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
             file_name="accounts.csv",
             mime="text/csv",
             icon=":material/download:",
+            size="medium",
             on_click="ignore",
         )
 

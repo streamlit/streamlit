@@ -132,7 +132,9 @@ def card_menu(
 
 def sql_popover(card: str) -> None:
     """Add a popover that shows the query behind a section."""
-    with st.popover("SQL", icon=":material/data_object:", type="tertiary"):
+    with st.popover(
+        "SQL", icon=":material/data_object:", type="tertiary", size="medium"
+    ):
         st.caption(f"Query behind **{DEFINITIONS[card].title}**")
         st.code(DEFINITIONS[card].sql, language="sql", width=520)
 
