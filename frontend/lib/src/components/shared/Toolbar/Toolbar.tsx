@@ -49,8 +49,7 @@ import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
 
 /**
  * Whether element toolbars sit beside their element instead of floating above
- * it. `Card` sets this for bodies that do not have a fixed height, so the bar
- * cannot cover the card header.
+ * it. `Card` sets this for card bodies so the bar cannot cover the header.
  */
 export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"

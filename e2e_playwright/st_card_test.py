@@ -17,8 +17,16 @@ import re
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
-from e2e_playwright.shared.app_utils import expect_help_tooltip, get_element_by_key
-from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.app_utils import (
+    expect_help_tooltip,
+    expect_markdown,
+    get_element_by_key,
+    get_segment_button,
+)
+from e2e_playwright.shared.dataframe_utils import (
+    click_on_cell,
+    expect_canvas_to_be_visible,
+)
 from e2e_playwright.shared.toolbar_utils import (
     FLOATING_OVERLAY_PORTAL_ID,
     get_element_toolbar,
@@ -104,6 +112,99 @@ def test_header_variants_in_main_and_sidebar(app: Page):
     expect(caption).to_have_css("font-size", "14px")
     assert abs(_css_px(label, "lineHeight") - 20) < 0.1
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
+
+
+def test_header_extras_sizes_and_keyboard_order(app: Page):
+    card = _card(app, "extras_sizes")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # xsmall is 1.5rem (24px) and large is 2.5rem (40px) at the default root
+    # size. An explicit size wins, and buttons in the body keep the standard size.
+    expect(extras.get_by_role("button", name="Refresh")).to_have_css(
+        "min-height", "24px"
+    )
+    expect(extras.get_by_role("button", name="Large")).to_have_css("min-height", "40px")
+    expect(card.get_by_role("button", name="Body size button")).to_have_css(
+        "min-height", "40px"
+    )
+
+    # Help icon, then the header extras, then the body.
+    card.get_by_test_id("stTooltipHoverTarget").get_by_role("button").focus()
+    for name in ("Refresh", "Large", "Body size button"):
+        app.keyboard.press("Tab")
+        expect(card.get_by_role("button", name=name)).to_be_focused()
+
+
+def test_header_extras_dashboard_controls(app: Page):
+    mrr = _card(app, "extras_mrr")
+    mrr_extras = mrr.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(mrr, "View: $")
+    get_segment_button(mrr_extras, "%").click()
+    expect_markdown(mrr, "View: %")
+    expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
+
+    # Slot sits on the right of a wide-enough card, level with the label. The
+    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # controls themselves to the label and header rather than the wrapper box.
+    label = _box(mrr.get_by_test_id("stCardLabel"))
+    control = _box(get_segment_button(mrr_extras, "$"))
+    more = _box(mrr_extras.get_by_role("button", name="More"))
+    header = _box(mrr.get_by_test_id("stCardHeader"))
+    assert abs(control["y"] - label["y"]) < 4
+    assert control["x"] > label["x"]
+    assert abs((more["x"] + more["width"]) - (header["x"] + header["width"])) < 6
+
+    funnel = _card(app, "extras_funnel")
+    funnel_extras = funnel.get_by_test_id("stCardHeaderExtras")
+    expect_markdown(funnel, "Channel: All")
+    funnel_extras.locator("button[data-variant='pills']").filter(
+        has_text="Sales"
+    ).click()
+    expect_markdown(funnel, "Channel: Sales")
+
+    # Opening the popover keeps its body widgets at the standard size.
+    funnel_extras.get_by_role("button", name="Filters").click()
+    popover = app.get_by_test_id("stPopoverBody")
+    expect(popover).to_be_visible()
+    expect(popover.get_by_role("button", name="Apply")).to_have_css(
+        "min-height", "40px"
+    )
+
+
+def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
+    card = _card(app, "extras_narrow")
+    extras = card.get_by_test_id("stCardHeaderExtras")
+    expect(extras).to_be_visible()
+
+    # The label is not clipped, and the extras stay inside the card without
+    # widening the page.
+    expect(card.get_by_test_id("stCardLabel")).not_to_have_attribute(
+        "title", re.compile(r".*")
+    )
+    card_box = _box(card)
+    extras_box = _box(extras)
+    assert (
+        extras_box["x"] + extras_box["width"] <= card_box["x"] + card_box["width"] + 1
+    )
+    assert app.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+
+    # Wide controls stay on one row (scrolling inside the slot if needed),
+    # not stacked into multiple rows under the title. Start-side controls must
+    # stay reachable: end-justified overflow would clip them with no scroll.
+    first = _box(extras.get_by_role("button", name="Export report"))
+    second = _box(extras.get_by_role("button", name="Open filters"))
+    third = _box(extras.get_by_role("button", name="More options"))
+    assert abs(first["y"] - second["y"]) < 2
+    assert abs(second["y"] - third["y"]) < 2
+    assert second["x"] > first["x"]
+    assert first["x"] >= card_box["x"] - 1
+
+    # The slot wraps under the title instead of sitting beside a squeezed label.
+    label = _box(card.get_by_test_id("stCardLabel"))
+    assert extras_box["y"] >= label["y"] + label["height"] - 2
 
 
 def test_surfaces_and_nested_background(app: Page):
@@ -253,11 +354,40 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     )
     assert focused_in_beside_portal is False
 
-    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
-    # the same top padding as `st.container(height=...)`.
+    # Fixed-height cards also use beside bars; the scroll body reserves no
+    # overlay space (header/body spacing comes from the card gap alone).
     fixed = _card(app, "fixed_height")
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
-    assert padding_top > 0
+    # Only the focus-ring inset, so a focus ring on the first widget isn't clipped.
+    assert 0 < padding_top < 8
+
+    fixed_chart_card = _card(app, "fixed_height_chart")
+    fixed_chart = fixed_chart_card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(fixed_chart)).to_be_visible()
+    expect(fixed_chart_card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    fixed_chart.hover()
+    fixed_toolbar = get_element_toolbar(app, fixed_chart_card)
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("position", "fixed")
+    fixed_chart_box = _box(fixed_chart)
+    fixed_toolbar_box = _box(fixed_toolbar)
+    fixed_header_box = _box(fixed_chart_card.get_by_test_id("stCardHeader"))
+    # Allow a few px of shift from Floating UI padding against the scroll body.
+    assert abs(fixed_toolbar_box["y"] - fixed_chart_box["y"]) < 8
+    assert fixed_toolbar_box["x"] >= fixed_chart_box["x"] + fixed_chart_box["width"] - 2
+    assert (
+        fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
+    )
+
+    # Hovering the bar holds it open while the body scrolls the chart out of
+    # view; the clipped bar must then hide.
+    fixed_toolbar.hover()
+    fixed_chart_card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(fixed_chart).not_to_be_in_viewport()
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("visibility", "hidden")
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
@@ -301,6 +431,57 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
     toolbar = get_element_toolbar(app, card)
     expect(toolbar.get_by_role("button", name="Fullscreen")).to_be_visible()
     expect(toolbar).to_have_css("position", "fixed")
+
+
+def test_fixed_height_card_hides_toolbar_of_focused_dataframe_scrolled_out(
+    app: Page,
+):
+    """A selected cell locks the dataframe's bar open and keeps focus in the
+    grid. The bar must still hide once the card body scrolls the table out of view.
+    """
+    card = _card(app, "fixed_height_df")
+    dataframe = card.get_by_test_id("stDataFrame")
+    expect_canvas_to_be_visible(dataframe)
+    click_on_cell(dataframe, 1, 1)
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("visibility", "visible")
+
+    card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(dataframe).not_to_be_in_viewport()
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("visibility", "hidden")
+
+
+def test_fixed_height_card_toolbar_in_fullscreen(app: Page):
+    """In fullscreen, a fixed-height card's bar sits at the frame's top-end, not
+    inside the card's scroll body.
+    """
+    card = _card(app, "fixed_height_chart")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+    chart.hover()
+    get_element_toolbar(app, card).get_by_role("button", name="Fullscreen").click()
+
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    frame_toolbar = get_element_toolbar(app, frame)
+    close = frame_toolbar.get_by_role("button", name="Close fullscreen")
+    expect(close).to_be_visible()
+    # Wait for the horizontal top-end layout before measuring the bar.
+    expect(frame_toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "row"
+    )
+    frame_box = _box(frame)
+    toolbar_box = _box(frame_toolbar)
+    assert toolbar_box["y"] < frame_box["y"] + 80
+    assert toolbar_box["x"] + toolbar_box["width"] > (
+        frame_box["x"] + frame_box["width"] - 80
+    )
+    close.click()
+    expect(frame).not_to_have_css("position", "fixed")
 
 
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):

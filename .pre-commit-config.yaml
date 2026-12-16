@@ -21,7 +21,7 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # We fix ruff to a version to be in sync with pyproject.toml:
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       # Run the linter.
       - id: ruff-check
@@ -31,7 +31,7 @@ repos:
       - id: ruff-format
         types_or: [python, pyi]
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.13
+    rev: 0.13.15
     hooks:
       - id: uv-lock
         files: ^(pyproject\.toml|lib/pyproject\.toml|uv\.lock)$
@@ -142,6 +142,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/
           |^lib/tests/streamlit/elements/test_html\.js
           |^lib/tests/streamlit/elements/test_html\.css
           |^e2e_playwright/static/
@@ -174,6 +175,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/
       - id: insert-license
         name: Add license for all Python files
         files: \.py$|\.pyi$
@@ -188,6 +190,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/
       - id: insert-license
         name: Add license for all HTML files
         files: \.html$
@@ -202,6 +205,7 @@ repos:
           /vendor/
           |^vendor/
           |^frontend/component-lib/declarations/apache-arrow
+          |^lib/streamlit/\.agents/
   - repo: https://gitlab.com/bmares/check-json5
     rev: v1.0.1
     hooks:

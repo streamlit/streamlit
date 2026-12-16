@@ -265,7 +265,56 @@ def test_skill_found_outside_the_project_suggests_python_flag(
     captured = capsys.readouterr()
     assert os.path.samefile(captured.out.strip(), skill)
     assert "not in a project environment" in captured.err
+    assert "set it up with Streamlit first" in captured.err
     assert "--python" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("python", "expected_second_step", "forbidden"),
+    [
+        pytest.param(
+            "3.12",
+            "Only if the user asked for it or agrees, upgrade Streamlit",
+            "cannot be upgraded in place",
+            id="supported-python",
+        ),
+        pytest.param(
+            "3.9",
+            "cannot be upgraded in place",
+            "recreate the project's environment",
+            id="old-python",
+        ),
+    ],
+)
+def test_old_streamlit_outside_project_advises_project_env_first(
+    discover: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    python: str,
+    expected_second_step: str,
+    forbidden: str,
+) -> None:
+    """An old global Streamlit suggests creating a project env rather than modifying it."""
+    env_root = _env_without_interpreter(tmp_path / "global")
+    package_dir = _plant_streamlit(env_root, skill=False, version="1.50.0").parents[3]
+    candidate = discover._Candidate(
+        "python3 on PATH", ["python3"], outside_project=True
+    )
+    result = discover._Result(
+        "found", package_dir=package_dir, version="1.50.0", python=python
+    )
+
+    assert discover._report_found(package_dir, [(candidate, result)], tmp_path) == 2
+    stderr = capsys.readouterr().err
+    project_env_step = (
+        "This Streamlit is outside the project, so do not modify it on your own."
+    )
+    assert project_env_step in stderr
+    assert "Python 3.11 or newer" in stderr
+    assert "before writing app code" in stderr
+    assert expected_second_step in stderr
+    assert forbidden not in stderr
+    assert stderr.index(project_env_step) < stderr.index(expected_second_step)
 
 
 def test_broken_interpreter_with_old_streamlit_is_not_given_pip_advice(
@@ -436,14 +485,14 @@ def test_candidates_are_ordered_from_project_to_path(
     candidates = list(discover._candidates(app, deadline=float("inf")))
 
     this_python = discover._python_candidate("", Path(sys.executable))
-    assert [(c.label, c.env_root) for c in candidates] == [
-        ("$UV_PROJECT_ENVIRONMENT", repo / "uv-env"),
-        (".venv", app / ".venv"),
-        ("venv", app / "venv"),
-        (".venv", repo / ".venv"),
-        ("$VIRTUAL_ENV", tmp_path / "virtual-env"),
-        ("$CONDA_PREFIX", tmp_path / "conda"),
-        ("Python running this script", this_python.env_root),
+    assert [(c.label, c.env_root, c.outside_project) for c in candidates] == [
+        ("$UV_PROJECT_ENVIRONMENT", repo / "uv-env", False),
+        (".venv", app / ".venv", False),
+        ("venv", app / "venv", False),
+        (".venv", repo / ".venv", False),
+        ("$VIRTUAL_ENV", tmp_path / "virtual-env", True),
+        ("$CONDA_PREFIX", tmp_path / "conda", True),
+        ("Python running this script", this_python.env_root, True),
     ]
 
 
@@ -481,7 +530,7 @@ def test_path_launchers_keep_their_arguments(
     _isolate_lookups(monkeypatch, tmp_path / "home")
     monkeypatch.setattr(discover.shutil, "which", lambda name: str(tmp_path / name))
 
-    candidates = list(discover._active_and_path_interpreters())[1:]
+    candidates = list(discover._active_and_path_interpreters(tmp_path))[1:]
 
     launchers = [["py", "-3"], ["python"], ["python3"]]
     expected = launchers if _IS_WINDOWS else [["python3"], ["python"]]
@@ -677,7 +726,7 @@ def test_not_installed_report_explains_every_way_forward(
             discover._Result("failed", "has no Python executable (deleted or broken)"),
         ),
         (
-            discover._Candidate("python3 on PATH", ["python3"]),
+            discover._Candidate("--python", ["python3"]),
             discover._Result(
                 "missing", "ran, but Streamlit is not installed", python=python
             ),
@@ -687,7 +736,173 @@ def test_not_installed_report_explains_every_way_forward(
     assert discover._report_not_found(attempts, tmp_path) == 1
     stderr = capsys.readouterr().err
     assert advice in stderr
+    assert "Only if the user" in stderr
     assert "Some environments could not be checked (.venv)" in stderr
+
+
+@pytest.mark.parametrize(
+    ("python", "manifest", "has_env_root", "expected", "forbidden"),
+    [
+        pytest.param(
+            "3.12",
+            None,
+            False,
+            "create a project environment with Python 3.11 or newer",
+            "-m pip install",
+            id="system-python-no-lockfile",
+        ),
+        pytest.param(
+            "3.9",
+            None,
+            True,
+            "uv pip install --python .venv streamlit",
+            "uses Python 3.9",
+            id="old-agent-venv-no-lockfile",
+        ),
+        pytest.param(
+            "3.9",
+            "uv.lock",
+            True,
+            "uv add streamlit",
+            "uses Python 3.9",
+            id="old-agent-venv-with-uv-lock",
+        ),
+    ],
+)
+def test_not_installed_outside_project_recommends_project_install(
+    discover: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    python: str,
+    manifest: str | None,
+    has_env_root: bool,
+    expected: str,
+    forbidden: str,
+) -> None:
+    """Outside-project interpreters advise setting up a project env, not installing globally."""
+    if manifest is not None:
+        (tmp_path / manifest).write_text("", encoding="utf-8")
+    env_root = tmp_path / "agent-venv" if has_env_root else None
+    candidate = discover._Candidate(
+        "python3 on PATH",
+        ["python3"],
+        env_root=env_root,
+        outside_project=True,
+    )
+    attempts = [
+        (
+            candidate,
+            discover._Result(
+                "missing", "ran, but Streamlit is not installed", python=python
+            ),
+        ),
+    ]
+
+    assert discover._report_not_found(attempts, tmp_path) == 1
+    stderr = capsys.readouterr().err
+    assert expected in stderr
+    assert "before writing app code" in stderr
+    assert forbidden not in stderr
+
+
+def test_activated_env_discovery_classifies_inside_vs_outside_project(
+    discover: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Unrelated active envs advise creating a project env; in-project ones keep consent."""
+    project = tmp_path / "project"
+    project.mkdir()
+    outside_env = tmp_path / "agent-venv"
+    inside_env = project / "custom-venv"
+    _make_venv(outside_env)
+    _make_venv(inside_env)
+    _isolate_lookups(monkeypatch, tmp_path / "home")
+    monkeypatch.setattr(discover.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        discover,
+        "_probe",
+        lambda *_args: discover._Result(
+            "missing", "ran, but Streamlit is not installed", python="3.12"
+        ),
+    )
+
+    monkeypatch.setenv("VIRTUAL_ENV", str(outside_env))
+    assert discover.main(["--project-dir", str(project)]) == 1
+    outside_err = capsys.readouterr().err
+    assert "create a project environment with Python 3.11 or newer" in outside_err
+    assert 'uv init --bare --python ">=3.11" && uv add streamlit' in outside_err
+    assert (
+        'uv venv --python ">=3.11" && uv pip install --python .venv streamlit'
+        in outside_err
+    )
+    assert "requirements.txt" in outside_err
+    assert "only if the user agrees" in outside_err
+    assert "-m pip install" not in outside_err
+
+    monkeypatch.setenv("VIRTUAL_ENV", str(inside_env))
+    assert discover.main(["--project-dir", str(project)]) == 1
+    inside_err = capsys.readouterr().err
+    assert "Only if the user asked for it or agrees, install Streamlit" in inside_err
+    assert "-m pip install streamlit" in inside_err
+
+
+@pytest.mark.parametrize(
+    ("manifest", "content", "expected_cmd", "expected_phrase", "forbidden"),
+    [
+        pytest.param(
+            "poetry.lock",
+            '[[package]]\nname = "streamlit"\n',
+            "poetry install",
+            "sync the lockfile",
+            "adds Streamlit",
+            id="poetry-lockfile-sync",
+        ),
+        pytest.param(
+            "Pipfile",
+            "",
+            "pipenv install streamlit",
+            "Only if this task adds Streamlit to the project or the user agrees",
+            "sync the lockfile",
+            id="pipenv-manifest-add",
+        ),
+    ],
+)
+def test_active_env_with_lockfile_warns_to_deactivate_and_distinguishes_sync_vs_add(
+    discover: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    manifest: str,
+    content: str,
+    expected_cmd: str,
+    expected_phrase: str,
+    forbidden: str,
+) -> None:
+    """Unrelated active envs with a project manifest warn to deactivate and split sync/add."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / manifest).write_text(content, encoding="utf-8")
+    outside_env = tmp_path / "agent-venv"
+    _make_venv(outside_env)
+    _isolate_lookups(monkeypatch, tmp_path / "home")
+    monkeypatch.setenv("VIRTUAL_ENV", str(outside_env))
+    monkeypatch.setattr(discover.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        discover,
+        "_probe",
+        lambda *_args: discover._Result(
+            "missing", "ran, but Streamlit is not installed", python="3.12"
+        ),
+    )
+
+    assert discover.main(["--project-dir", str(project)]) == 1
+    stderr = capsys.readouterr().err
+    assert expected_cmd in stderr
+    assert expected_phrase in stderr
+    assert "deactivate or unset the unrelated active environment" in stderr
+    assert forbidden not in stderr
 
 
 def test_unexpected_error_is_explained(

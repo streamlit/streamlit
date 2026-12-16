@@ -654,6 +654,9 @@ cli-smoke-tests:
 # (b) they live under a dot-prefixed directory (`.agents/`), which confuses
 #     mypy's package-root resolution and prevents `import streamlit` from
 #     resolving — `MYPYPATH=lib` points at the real streamlit package.
+# `project-starter/` is skipped here because its pages import its own root
+# `utils` package (`from utils import data`), which per-file `MYPYPATH=lib`
+# cannot resolve; root `ty check` still checks its `streamlit.*` calls.
 # `make python-types` applies the same per-template treatment to the full set.
 .PHONY: check
 # Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
@@ -737,7 +740,7 @@ check:
 		if [ $$PY_EXIT -eq 0 ] && [ "$$FAST_CHECK" != "true" ]; then \
 			echo "=== Python: type check (mypy) ===" && \
 			PY_MYPY_NON_TEMPLATE=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep -v '^lib/streamlit/\.agents/' | tr '\n' ' '); \
-			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | tr '\n' ' '); \
+			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | grep -v '/assets/templates/project-starter/' | tr '\n' ' '); \
 			if [ -n "$$(echo "$$PY_MYPY_NON_TEMPLATE" | tr -d ' ')" ]; then \
 				uv run mypy $$PY_MYPY_NON_TEMPLATE && \
 				echo "" || PY_EXIT=1; \

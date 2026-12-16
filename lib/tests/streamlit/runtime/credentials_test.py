@@ -21,6 +21,7 @@ import re
 import textwrap
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, call, mock_open, patch
 
 import pytest
@@ -29,12 +30,18 @@ from testfixtures import tempdir
 
 from streamlit import file_util
 from streamlit.runtime.credentials import (
+    _TELEMETRY_HEADLESS_TEXT,
     Credentials,
     _Activation,
     _parse_metrics_destinations,
     _verify_email,
+    check_credentials,
     email_prompt,
 )
+from tests.testutil import patch_config_options
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 PROMPT = "click.prompt"
 MOCK_PATH = "/mock/home/folder/.streamlit/credentials.toml"
@@ -522,3 +529,146 @@ class CredentialsModulesTest(unittest.TestCase):
     @patch.dict(os.environ, {"WT_SESSION": ""}, clear=False)
     def test_show_emojis_windows(self):
         assert "👋" not in email_prompt()
+
+
+@pytest.fixture
+def credentials_file(tmp_path: Path) -> Iterator[Path]:
+    """Point the credentials file at a path in ``tmp_path`` and reset the
+    ``Credentials`` singleton around the test.
+    """
+    path = tmp_path / ".streamlit" / "credentials.toml"
+    Credentials._singleton = None
+    with patch(
+        "streamlit.runtime.credentials.file_util.get_streamlit_file_path",
+        return_value=str(path),
+    ):
+        yield path
+    Credentials._singleton = None
+
+
+def test_credentials_repr_shows_set_fields(credentials_file: Path) -> None:
+    """The repr names the class and the credentials file, omitting unset fields."""
+    assert repr(Credentials.get_current()) == (
+        f"Credentials(_conf_file={str(credentials_file)!r})"
+    )
+
+
+def test_send_email_skips_posting_without_https_destinations(
+    credentials_file: Path,
+) -> None:
+    """A metrics config without HTTPS destinations sends no email anywhere."""
+    with requests_mock.mock() as m:
+        m.get(
+            "https://data.streamlit.io/metrics.json",
+            status_code=200,
+            json={"url": "http://insecure.example.com"},
+        )
+        creds = Credentials.get_current()
+        creds.activation = _verify_email("email@example.com")
+        creds.save()
+
+        assert [req.method for req in m.request_history] == ["GET"]
+    assert credentials_file.is_file()
+
+
+def test_load_without_general_section_raises(credentials_file: Path) -> None:
+    """A credentials file without a ``[general]`` section is an error."""
+    credentials_file.parent.mkdir(parents=True)
+    credentials_file.write_text(
+        '[other]\nemail = "user@domain.com"\n', encoding="utf-8"
+    )
+    creds = Credentials.get_current()
+
+    with pytest.raises(RuntimeError, match="Unable to load credentials"):
+        creds.load()
+
+    assert creds.activation is None
+
+
+@pytest.mark.parametrize(
+    ("file_content", "expect_reset"),
+    [
+        pytest.param(None, False, id="missing-file"),
+        pytest.param('[other]\nemail = ""\n', True, id="no-general-section"),
+    ],
+)
+def test_load_with_auto_resolve_activates_without_instructions(
+    credentials_file: Path, file_content: str | None, expect_reset: bool
+) -> None:
+    """With ``auto_resolve``, a missing file activates directly, and an unreadable
+    one is reset first; neither shows the getting-started instructions nor raises.
+    """
+    if file_content is not None:
+        credentials_file.parent.mkdir(parents=True)
+        credentials_file.write_text(file_content, encoding="utf-8")
+    creds = Credentials.get_current()
+
+    with (
+        patch.object(Credentials, "reset") as reset,
+        patch.object(creds, "activate") as activate,
+    ):
+        creds.load(auto_resolve=True)
+
+    activate.assert_called_once_with(show_instructions=False)
+    assert reset.called is expect_reset
+
+
+@pytest.mark.parametrize(
+    ("file_exists", "headless", "show_email_prompt", "expect_check"),
+    [
+        pytest.param(True, True, False, True, id="file-exists-headless"),
+        pytest.param(False, True, True, False, id="no-file-headless"),
+        pytest.param(False, False, False, False, id="no-file-no-email-prompt"),
+        pytest.param(False, False, True, True, id="no-file-email-prompt"),
+    ],
+)
+def test_check_credentials_checks_activation_only_when_needed(
+    credentials_file: Path,
+    file_exists: bool,
+    headless: bool,
+    show_email_prompt: bool,
+    expect_check: bool,
+) -> None:
+    """Activation is checked when a credentials file exists or the email prompt
+    can be shown, and skipped otherwise.
+    """
+    if file_exists:
+        credentials_file.parent.mkdir(parents=True)
+        credentials_file.write_text('[general]\nemail = ""\n', encoding="utf-8")
+
+    with (
+        patch_config_options(
+            {"server.headless": headless, "server.showEmailPrompt": show_email_prompt}
+        ),
+        patch.object(Credentials, "_check_activated") as check_activated,
+        patch("streamlit.runtime.credentials.cli_util.print_to_cli"),
+    ):
+        check_credentials()
+
+    assert check_activated.called is expect_check
+
+
+@pytest.mark.parametrize("gather_usage_stats_set", [True, False])
+@pytest.mark.usefixtures("credentials_file")
+def test_check_credentials_headless_telemetry_notice(
+    gather_usage_stats_set: bool,
+) -> None:
+    """A headless start without credentials prints the usage stats notice
+    unless ``browser.gatherUsageStats`` was set explicitly.
+    """
+    with (
+        patch_config_options({"server.headless": True}),
+        patch(
+            "streamlit.runtime.credentials.config.is_manually_set",
+            side_effect=lambda key: (
+                key == "browser.gatherUsageStats" and gather_usage_stats_set
+            ),
+        ),
+        patch("streamlit.runtime.credentials.cli_util.print_to_cli") as print_to_cli,
+    ):
+        check_credentials()
+
+    if gather_usage_stats_set:
+        print_to_cli.assert_not_called()
+    else:
+        print_to_cli.assert_called_once_with(_TELEMETRY_HEADLESS_TEXT)

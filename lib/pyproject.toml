@@ -104,9 +104,10 @@ dependencies = [
   "websockets>=12.0.0,<18",
   # Required for cookie signing:
   "itsdangerous>=2.1.2,<3",
-  # Don't require watchdog on MacOS, since it'll fail without xcode tools.
-  # Without watchdog, we fallback to a polling file watcher to check for app changes.
-  "watchdog>=2.1.5,<8; platform_system != 'Darwin'",
+  # watchdog compiles a C extension on macOS, so installing without a matching
+  # wheel needs Xcode Command Line Tools. Check for macOS wheels before adding a
+  # new Python version. 2.2.0 is the first release with Python 3.11 macOS wheels.
+  "watchdog>=2.2.0,<8",
 ]
 
 [project.optional-dependencies]
@@ -176,6 +177,8 @@ streamlit = [
     ".agents/skills/developing-with-streamlit/**/*.md",
     ".agents/skills/developing-with-streamlit/assets/templates/**/*.py",
     ".agents/skills/developing-with-streamlit/assets/templates/**/*.toml",
+    ".agents/skills/developing-with-streamlit/assets/templates/**/.gitignore",
+    ".agents/skills/developing-with-streamlit/assets/templates/**/.streamlit/config.toml",
     "hello/**/*.py",
 ]
 

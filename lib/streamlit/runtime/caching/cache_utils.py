@@ -1147,7 +1147,7 @@ class CachedFunc(Generic[P, R]):
                     return self._handle_cache_hit(cached_result)
 
                 # Owners capture their invalidation token atomically with the claim.
-                if invalidation_token is None:
+                if invalidation_token is None:  # pragma: no cover - defensive
                     raise RuntimeError(
                         "Async computation owner has no invalidation token"
                     )
