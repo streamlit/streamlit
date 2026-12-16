@@ -16,7 +16,7 @@
 import re
 from datetime import date, datetime, timedelta
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import (
     ImageCompareFunction,
@@ -41,7 +41,7 @@ from e2e_playwright.shared.app_utils import (
     type_date,
 )
 
-NUM_DATE_INPUTS = 37
+NUM_DATE_INPUTS = 42
 
 
 def test_date_input_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -1561,3 +1561,175 @@ def test_unavailable_range_endpoint_not_selectable(app: Page):
         app,
         "Value weekdays only range: (datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
     )
+
+
+def _open_calendar_via_segment(date_input: Locator) -> None:
+    date_input.get_by_test_id("stDateInputField").get_by_role(
+        "spinbutton"
+    ).first.click()
+    expect(date_input.page.get_by_test_id("stDateInputCalendar")).to_be_visible()
+
+
+def test_custom_quick_select_single_commits_and_keeps_calendar_open(app: Page):
+    """A custom single-date preset commits the value and closes only the list."""
+    date_input = get_element_by_key(app, "custom_quick_select_single")
+    _open_calendar_via_segment(date_input)
+
+    quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
+    expect(quick_select).to_have_text("Select...")
+    quick_select.click()
+    expect(app.get_by_role("option")).to_have_text(
+        ["Yesterday", "Next Friday", "Next Saturday", "Last year"]
+    )
+    app.get_by_role("option", name="Next Friday").click()
+    wait_for_app_run(app)
+
+    expect_markdown(app, "Value custom quick select single: 2024-03-15")
+    expect(app.get_by_role("option")).to_have_count(0)
+    expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+    expect(
+        app.get_by_role("button", name="Quick select a date", exact=True)
+    ).to_have_text("Next Friday")
+
+
+def test_custom_quick_select_single_disables_unselectable_presets(app: Page):
+    """Presets on an unavailable day or outside min/max are disabled, not hidden."""
+    date_input = get_element_by_key(app, "custom_quick_select_single")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date", exact=True).click()
+
+    for name in ("Next Saturday", "Last year"):
+        option = app.get_by_role("option", name=name)
+        expect(option).to_have_attribute("aria-disabled", "true")
+        option.click(force=True)
+        # A committed preset would close the list, so the option staying
+        # visible shows the click was ignored.
+        expect(option).to_be_visible()
+    expect_markdown(app, "Value custom quick select single: 2024-03-13")
+    expect(app.get_by_role("option", name="Yesterday")).not_to_have_attribute(
+        "aria-disabled", "true"
+    )
+
+
+def test_custom_quick_select_range_commits_and_keeps_calendar_open(app: Page):
+    """A custom range preset commits both dates and leaves the calendar open."""
+    date_input = get_element_by_key(app, "custom_quick_select_range")
+    _open_calendar_via_segment(date_input)
+
+    app.get_by_role("button", name="Quick select a date range").click()
+    # Custom presets replace Streamlit's built-in ones.
+    expect(app.get_by_role("option")).to_have_text(
+        ["Next week", "Friday to Monday", "Through Saturday", "Reversed"]
+    )
+    app.get_by_role("option", name="Next week").click()
+    wait_for_app_run(app)
+
+    expect_markdown(
+        app,
+        "Value custom quick select range: "
+        "(datetime.date(2024, 3, 11), datetime.date(2024, 3, 15))",
+    )
+    expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+
+
+def test_custom_quick_select_range_disables_unselectable_endpoints(app: Page):
+    """Unavailable endpoints and inverted ranges are disabled; interior gaps are not."""
+    date_input = get_element_by_key(app, "custom_quick_select_range")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date range").click()
+
+    for name in ("Through Saturday", "Reversed"):
+        expect(app.get_by_role("option", name=name)).to_have_attribute(
+            "aria-disabled", "true"
+        )
+    # Friday to Monday spans a disabled weekend but both endpoints are available.
+    friday_to_monday = app.get_by_role("option", name="Friday to Monday")
+    expect(friday_to_monday).not_to_have_attribute("aria-disabled", "true")
+    friday_to_monday.click()
+    wait_for_app_run(app)
+    expect_markdown(
+        app,
+        "Value custom quick select range: "
+        "(datetime.date(2024, 3, 8), datetime.date(2024, 3, 11))",
+    )
+
+
+def test_quick_select_options_false_hides_range_quick_select(app: Page):
+    """quick_select_options=False hides the control the default rule would show."""
+    date_input = get_element_by_key(app, "hidden_quick_select_range")
+    _open_calendar_via_segment(date_input)
+    expect(app.get_by_role("button", name="Quick select a date range")).to_have_count(0)
+
+
+def test_custom_quick_select_in_form_commits_on_submit(app: Page):
+    """Inside a form, choosing a preset is buffered until the form is submitted."""
+    date_input = get_element_by_key(app, "custom_quick_select_form")
+    _open_calendar_via_segment(date_input)
+    app.get_by_role("button", name="Quick select a date", exact=True).click()
+    app.get_by_role("option", name="Pick March 12").click()
+
+    expect(date_input.get_by_test_id("stDateInputField")).to_contain_text("2024/03/12")
+    expect_markdown(app, "Value custom quick select form: None")
+
+    app.get_by_role("button", name="Submit quick select form").click()
+    wait_for_app_run(app)
+    expect_markdown(app, "Value custom quick select form: 2024-03-12")
+
+
+def test_long_quick_select_label_stays_within_a_narrow_viewport(app: Page):
+    """A long preset label is truncated in the trigger and wraps in the list."""
+    app.set_viewport_size({"width": 390, "height": 800})
+    date_input = get_element_by_key(app, "long_label_quick_select")
+    _open_calendar_via_segment(date_input)
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    quick_select = app.get_by_role("button", name="Quick select a date", exact=True)
+    calendar_box = calendar.bounding_box()
+    assert calendar_box is not None
+
+    quick_select.click()
+    long_option = app.get_by_role("option", name="Supercalifragilistic")
+    expect(long_option).to_be_visible()
+    # The list is capped to the viewport, so the page doesn't gain a horizontal
+    # scrollbar and the popover stays open instead of being dismissed.
+    list_box = app.get_by_role("listbox", name="Quick select a date")
+    box = list_box.bounding_box()
+    assert box is not None
+    assert box["x"] >= 0
+    assert box["x"] + box["width"] <= 390
+    assert app.evaluate("document.documentElement.scrollWidth") <= 390
+
+    long_option.click()
+    wait_for_app_run(app)
+    expect(list_box).not_to_be_visible()
+    expect(calendar).to_be_visible()
+    # The selected label is truncated, so the calendar keeps its width.
+    expect(quick_select).to_contain_text("Supercalifragilistic")
+    new_calendar_box = calendar.bounding_box()
+    assert new_calendar_box is not None
+    assert new_calendar_box["width"] == calendar_box["width"]
+    expect(quick_select.locator("span")).to_have_attribute(
+        "title", "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces"
+    )
+
+
+def test_custom_quick_select_tab_closes_list_and_focuses_trigger(app: Page):
+    """Tab inside the open preset list closes it and moves focus to the trigger."""
+    for key, trigger_name in (
+        ("custom_quick_select_single", "Quick select a date"),
+        ("custom_quick_select_range", "Quick select a date range"),
+    ):
+        date_input = get_element_by_key(app, key)
+        _open_calendar_via_segment(date_input)
+        trigger = app.get_by_role("button", name=trigger_name, exact=True)
+        trigger.click()
+        listbox = app.get_by_role("listbox", name=trigger_name)
+        expect(listbox).to_be_focused()
+
+        app.keyboard.press("Tab")
+
+        expect(listbox).not_to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+        expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
+        app.keyboard.press("Escape")
+        expect(app.get_by_test_id("stDateInputCalendar")).not_to_be_visible()
