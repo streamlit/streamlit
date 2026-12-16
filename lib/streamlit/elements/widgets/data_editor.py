@@ -493,11 +493,28 @@ def _apply_cell_edits(
                     df.index = df.index.delete(row_pos).insert(row_pos, new_idx_value)
                 else:
                     col_pos = df.columns.get_loc(col_name)
-                    df.iat[row_pos, col_pos] = _parse_value(  # type: ignore
+                    parsed_value = _parse_value(
                         value,
                         dataframe_schema[col_name],
                         strict=strict,
                     )
+                    if strict and parsed_value is None:
+                        import numpy as np
+                        import pandas as pd
+
+                        col_dtype = df[col_name].dtype
+                        if col_dtype in {np.dtype("int64"), np.dtype("uint64")}:
+                            # Promote to pandas nullable Int64/UInt64 before
+                            # assigning NA so untouched integers > 2**53 are
+                            # not silently rounded through float64.
+                            nullable_dtype: pd.Int64Dtype | pd.UInt64Dtype = (
+                                pd.Int64Dtype()
+                                if col_dtype == np.int64
+                                else pd.UInt64Dtype()
+                            )
+                            df[col_name] = df[col_name].astype(nullable_dtype)
+                            parsed_value = pd.NA
+                    df.iat[row_pos, col_pos] = parsed_value  # type: ignore
             except (TypeError, ValueError, OverflowError) as ex:
                 if strict:
                     raise StreamlitAPIException(
@@ -564,13 +581,28 @@ def _assign_row_values(
     import warnings
 
     import numpy as np
+    import pandas as pd
 
     row_mapping: dict[Any, Any] = {}
     uint64_max = int(np.iinfo(np.uint64).max)
     for col_name, raw_val in zip(df.columns, row_values, strict=True):
         val = raw_val
+        col_dtype = df[col_name].dtype
         if (
-            df[col_name].dtype == np.uint64
+            strict
+            and raw_val is None
+            and not df.empty
+            and col_dtype in {np.dtype("int64"), np.dtype("uint64")}
+        ):
+            # Promote to pandas nullable Int64/UInt64 before appending NA so
+            # untouched integers > 2**53 are not silently rounded via float64.
+            nullable_dtype: pd.Int64Dtype | pd.UInt64Dtype = (
+                pd.Int64Dtype() if col_dtype == np.int64 else pd.UInt64Dtype()
+            )
+            df[col_name] = df[col_name].astype(nullable_dtype)
+            val = pd.NA
+        elif (
+            col_dtype == np.uint64
             and isinstance(raw_val, int)
             and not isinstance(raw_val, bool)
         ):
@@ -1532,8 +1564,20 @@ def _validate_edits_against_config(
                 error_id="data-editor-commit-edits-disallowed-edit",
             )
 
-    def _is_read_only_config(col_cfg: Mapping[str, Any]) -> bool:
+    can_add_rows = num_rows in {"dynamic", "add"}
+
+    def _is_read_only_config(
+        col_cfg: Mapping[str, Any], col_kind: ColumnDataKind | None
+    ) -> bool:
         if col_cfg.get("disabled") is True:
+            return True
+        # Hidden columns are not editable in the UI, except required columns
+        # when row additions are enabled (useColumnLoader un-hides those).
+        if col_cfg.get("hidden") is True and not (
+            can_add_rows and col_cfg.get("required") is True
+        ):
+            return True
+        if col_kind == ColumnDataKind.BYTES:
             return True
         type_cfg = col_cfg.get("type_config")
         if isinstance(type_cfg, Mapping):
@@ -1547,12 +1591,14 @@ def _validate_edits_against_config(
     resolved_configs = _resolve_column_config(data_df, column_config_mapping)
     disabled_column_defaults: dict[str, Any] = {}
     index_cfg = resolved_configs[INDEX_IDENTIFIER]
-    if isinstance(data_df.index, pd.RangeIndex) or _is_read_only_config(index_cfg):
+    if isinstance(data_df.index, pd.RangeIndex) or _is_read_only_config(
+        index_cfg, dataframe_schema.get(INDEX_IDENTIFIER)
+    ):
         disabled_column_defaults[INDEX_IDENTIFIER] = index_cfg.get("default")
 
     for col_name in data_df.columns:
         col_cfg = resolved_configs[col_name]
-        if _is_read_only_config(col_cfg):
+        if _is_read_only_config(col_cfg, dataframe_schema.get(col_name)):
             disabled_column_defaults[col_name] = col_cfg.get("default")
 
     if not disabled_column_defaults:
@@ -2141,8 +2187,8 @@ class DataEditorMixin:
                 applies only with ``num_rows="fixed"`` and only while the data's
                 structure stays the same; edits reset when the columns, column
                 types, row count, or index labels change. With ``commit_edits``,
-                changes to row count, index labels, or inferred column types
-                alone do not reset a keyed editor. Changes to column names or
+                changes to row count, index labels, or column types alone do
+                not reset a keyed editor. Changes to column names or
                 order, index structure, disabled columns, or ``num_rows`` can
                 still reset it. Pending edits refer to row positions, so keep
                 the source row order unchanged while edits are pending. Omit
@@ -2243,7 +2289,7 @@ class DataEditorMixin:
               replacing its rows can make an edit point to a different record.
             - If the callback raises an exception or returns an incompatible
               result, Streamlit preserves pending edits, displays the normal
-              exception UI, and returns the last committed baseline from
+              exception UI, and returns ``data`` unchanged from
               ``st.data_editor``. Calling ``st.stop()`` or ``st.rerun()``
               leaves edits pending; return the updated table after saving.
               Streamlit does not retry the callback on unrelated reruns; the
@@ -2260,10 +2306,11 @@ class DataEditorMixin:
         Returns
         -------
         pandas.DataFrame, pandas.Series, pyarrow.Table, numpy.ndarray, list, set, tuple, or dict.
-            The edited data, or the committed baseline when ``commit_edits`` is
-            set. If the callback fails or returns incompatible data, the editor
-            returns the prior baseline. The result uses the original input type
-            when supported; otherwise it is a ``pandas.DataFrame``.
+            The edited data. With ``commit_edits``, this is the DataFrame your
+            callback returned, or ``data`` unchanged when no edit was committed
+            in this rerun (including when the callback failed). The result uses
+            the original input type when supported; otherwise it is a
+            ``pandas.DataFrame``.
 
         Examples
         --------
@@ -2467,7 +2514,7 @@ class DataEditorMixin:
         # overriding an explicit empty object Index on pandas 2.x+.
         if (
             commit_edits is not None
-            and int(pd.__version__.split(".")[0]) < 2
+            and dataframe_util.is_pandas_version_less_than("2.0.0")
             and _has_implicit_empty_default_index(data_df)
         ):
             data_df.index = pd.RangeIndex(0, 0)
@@ -2796,77 +2843,152 @@ class DataEditorMixin:
                 layout_config=layout_config,
                 agent_props=_build_agent_props(self.dg),
             )
-            # Atomically claim the incoming change after the initial enqueue's
-            # yield point so:
-            # - a fastReruns StopException hitting _enqueue leaves the batch
-            #   eligible for the replacement run,
-            # - two concurrent fastReruns runners can never both invoke
-            #   commit_edits for the same batch, and
-            # - a failure inside commit_edits will never auto-retry.
-            claimed = (
-                ctx.session_state.claim_widget_change(proto.id)
+            # Reject submissions built on top of an earlier committed batch
+            # whose clear delta never reached the browser (for example, when
+            # fastReruns unlocked the editor before a slow delete finished).
+            unacked_clear_token = (
+                ctx.session_state.get_pending_widget_reset_token(proto.id)
                 if ctx is not None
-                else True
+                else None
             )
-            if claimed:
-                try:
-                    effective_schema = _resolve_empty_temporal_schema(
-                        dataframe_schema, column_config_mapping, baseline_df
+            if (
+                ctx is not None
+                and unacked_clear_token is not None
+                and unacked_clear_token != submission_id
+            ):
+                if ctx.session_state.claim_widget_change(proto.id):
+                    ctx.session_state.release_widget_change_claim(proto.id)
+                ctx.session_state.reset_widget_value(
+                    proto.id,
+                    _empty_data_editor_state(),
+                    expected_value=expected_edits,
+                    expected_wire_bytes=batch_wire_bytes,
+                    reset_token=submission_id,
+                )
+                proto.clear_editing_state = True
+                if submission_id:
+                    proto.cleared_submission_id = submission_id
+                editor_dg._enqueue(
+                    "dataframe",
+                    proto,
+                    layout_config=layout_config,
+                    has_one_shot_effect=True,
+                    agent_props=_build_agent_props(editor_dg),
+                )
+                ctx.session_state.record_emitted_widget_reset(proto.id, submission_id)
+                handle_user_script_exception(
+                    StreamlitAPIException(
+                        "st.data_editor: An earlier edit batch finished saving "
+                        "before the table refreshed, so pending edits were cleared "
+                        "to prevent replaying stale changes. Please re-apply your "
+                        "latest edit.",
+                        error_id="data-editor-commit-edits-stale-batch",
+                    ),
+                    ctx.on_script_error,
+                )
+            else:
+                # Atomically claim the incoming change after the initial enqueue's
+                # yield point so:
+                # - a fastReruns StopException hitting _enqueue leaves the batch
+                #   eligible for the replacement run,
+                # - two concurrent fastReruns runners can never both invoke
+                #   commit_edits for the same batch, and
+                # - a failure inside commit_edits will never auto-retry.
+                claimed = (
+                    ctx.session_state.claim_widget_change(proto.id)
+                    if ctx is not None
+                    else True
+                )
+                if claimed:
+                    try:
+                        try:
+                            effective_schema = _resolve_empty_temporal_schema(
+                                dataframe_schema, column_config_mapping, baseline_df
+                            )
+                            _validate_edits_against_config(
+                                edits,
+                                num_rows=num_rows,
+                                data_df=baseline_df,
+                                column_config_mapping=column_config_mapping,
+                                dataframe_schema=effective_schema,
+                            )
+                            edited_df = _apply_dataframe_edits(
+                                _deepcopy_mutable_cells(baseline_df),
+                                edits,
+                                effective_schema,
+                                delete_by_position=True,
+                                strict=True,
+                            )
+                            committed = commit_edits(
+                                _deepcopy_mutable_cells(baseline_df), edited_df, edits
+                            )
+                            validated_df, committed_arrow_bytes = (
+                                _validate_committed_dataframe(
+                                    committed,
+                                    source_df=baseline_df,
+                                    source_arrow_schema=arrow_table.schema,
+                                    source_dataframe_schema=dataframe_schema,
+                                    column_config_mapping=column_config_mapping,
+                                )
+                            )
+                            converted_result = (
+                                dataframe_util.convert_pandas_df_to_data_format(
+                                    validated_df, data_format
+                                )
+                            )
+                            has_converted_result = True
+                        except Exception as ex:
+                            # Keep pending edits, show the error, and return data unchanged.
+                            handle_user_script_exception(
+                                ex, ctx.on_script_error if ctx is not None else None
+                            )
+                        else:
+                            reset_succeeded = (
+                                ctx.session_state.reset_widget_value(
+                                    proto.id,
+                                    _empty_data_editor_state(),
+                                    expected_value=expected_edits,
+                                    expected_wire_bytes=batch_wire_bytes,
+                                    reset_token=submission_id,
+                                )
+                                if ctx is not None
+                                else True
+                            )
+                            if reset_succeeded:
+                                proto.arrow_data.data = committed_arrow_bytes
+                                proto.clear_editing_state = True
+                                if submission_id:
+                                    proto.cleared_submission_id = submission_id
+                                result_df = validated_df
+                                # Overwrite the editor rendered above with the committed data
+                                # and tell the browser to drop its pending edits.
+                                editor_dg._enqueue(
+                                    "dataframe",
+                                    proto,
+                                    layout_config=layout_config,
+                                    has_one_shot_effect=True,
+                                    agent_props=_build_agent_props(editor_dg),
+                                )
+                                if ctx is not None:
+                                    ctx.session_state.record_emitted_widget_reset(
+                                        proto.id, submission_id
+                                    )
+                            else:
+                                has_converted_result = False
+                    finally:
+                        if ctx is not None:
+                            ctx.session_state.release_widget_change_claim(proto.id)
+                elif ctx is not None:
+                    # Another concurrent runner already claimed this batch. If it
+                    # already finished and armed a pending reset, emit the clear on
+                    # this replacement run so the browser drops the committed edits.
+                    pending_clear_token = (
+                        ctx.session_state.get_pending_widget_reset_token(proto.id)
                     )
-                    _validate_edits_against_config(
-                        edits,
-                        num_rows=num_rows,
-                        data_df=baseline_df,
-                        column_config_mapping=column_config_mapping,
-                        dataframe_schema=effective_schema,
-                    )
-                    edited_df = _apply_dataframe_edits(
-                        _deepcopy_mutable_cells(baseline_df),
-                        edits,
-                        effective_schema,
-                        delete_by_position=True,
-                        strict=True,
-                    )
-                    committed = commit_edits(
-                        _deepcopy_mutable_cells(baseline_df), edited_df, edits
-                    )
-                    validated_df, committed_arrow_bytes = _validate_committed_dataframe(
-                        committed,
-                        source_df=baseline_df,
-                        source_arrow_schema=arrow_table.schema,
-                        source_dataframe_schema=dataframe_schema,
-                        column_config_mapping=column_config_mapping,
-                    )
-                    converted_result = dataframe_util.convert_pandas_df_to_data_format(
-                        validated_df, data_format
-                    )
-                    has_converted_result = True
-                except Exception as ex:
-                    # Keep pending edits, show the error, and return the last
-                    # committed baseline.
-                    handle_user_script_exception(
-                        ex, ctx.on_script_error if ctx is not None else None
-                    )
-                else:
-                    reset_succeeded = (
-                        ctx.session_state.reset_widget_value(
-                            proto.id,
-                            _empty_data_editor_state(),
-                            expected_value=expected_edits,
-                            expected_wire_bytes=batch_wire_bytes,
-                            reset_token=submission_id,
-                        )
-                        if ctx is not None
-                        else True
-                    )
-                    if reset_succeeded:
-                        proto.arrow_data.data = committed_arrow_bytes
+                    if pending_clear_token is not None:
                         proto.clear_editing_state = True
-                        if submission_id:
-                            proto.cleared_submission_id = submission_id
-                        result_df = validated_df
-                        # Overwrite the editor rendered above with the committed data
-                        # and tell the browser to drop its pending edits.
+                        if pending_clear_token:
+                            proto.cleared_submission_id = pending_clear_token
                         editor_dg._enqueue(
                             "dataframe",
                             proto,
@@ -2874,33 +2996,19 @@ class DataEditorMixin:
                             has_one_shot_effect=True,
                             agent_props=_build_agent_props(editor_dg),
                         )
-                        if ctx is not None:
-                            ctx.session_state.record_emitted_widget_reset(
-                                proto.id, submission_id
-                            )
-                    else:
-                        has_converted_result = False
-            elif ctx is not None:
-                # Another concurrent runner already claimed this batch. If it
-                # already finished and armed a pending reset, emit the clear on
-                # this replacement run so the browser drops the committed edits.
-                pending_clear_token = ctx.session_state.get_pending_widget_reset_token(
-                    proto.id
-                )
-                if pending_clear_token is not None:
-                    proto.clear_editing_state = True
-                    if pending_clear_token:
-                        proto.cleared_submission_id = pending_clear_token
-                    editor_dg._enqueue(
-                        "dataframe",
-                        proto,
-                        layout_config=layout_config,
-                        has_one_shot_effect=True,
-                        agent_props=_build_agent_props(editor_dg),
-                    )
-                    ctx.session_state.record_emitted_widget_reset(
-                        proto.id, pending_clear_token
-                    )
+                        ctx.session_state.record_emitted_widget_reset(
+                            proto.id, pending_clear_token
+                        )
+                    elif ctx.session_state.is_widget_change_in_flight(proto.id):
+                        handle_user_script_exception(
+                            StreamlitAPIException(
+                                "st.data_editor: A previous save is still in "
+                                "progress for this table. Wait for it to finish "
+                                "before submitting more edits.",
+                                error_id="data-editor-commit-edits-save-in-progress",
+                            ),
+                            ctx.on_script_error,
+                        )
         else:
             if commit_edits is None:
                 result_df = _apply_dataframe_edits(baseline_df, edits, dataframe_schema)

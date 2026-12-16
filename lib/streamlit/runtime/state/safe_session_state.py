@@ -48,7 +48,7 @@ class SafeSessionState:
     _lock: threading.RLock
     _yield_callback: Callable[[], None]
     _emitted_reset_tokens: dict[str, str]
-    _run_epoch: int | None
+    _run_epoch: int
 
     def __init__(self, state: SessionState, yield_callback: Callable[[], None]) -> None:
         # Fields must be set using the object's setattr method to avoid
@@ -59,7 +59,8 @@ class SafeSessionState:
         object.__setattr__(self, "_lock", state._lock)
         object.__setattr__(self, "_yield_callback", yield_callback)
         object.__setattr__(self, "_emitted_reset_tokens", {})
-        object.__setattr__(self, "_run_epoch", None)
+        with state._lock:
+            object.__setattr__(self, "_run_epoch", state._run_epoch)
 
     def register_widget(
         self, metadata: WidgetMetadata[T], user_key: str | None
@@ -77,21 +78,20 @@ class SafeSessionState:
         is_history_navigation: bool = False,
     ) -> None:
         self._yield_callback()
-        with self._lock:
-            self._emitted_reset_tokens.clear()
-            # Bypass SafeSessionState.__setattr__ (which writes to session state).
-            object.__setattr__(  # noqa: PLC2801
-                self, "_run_epoch", self._state.advance_run_epoch()
-            )
-        # SessionState.on_script_will_rerun acquires the shared lock around its
-        # state updates and releases it while invoking user callbacks so a
-        # blocking callback never stalls a fastReruns replacement runner.
-        self._state.on_script_will_rerun(
+        self._emitted_reset_tokens.clear()
+        # SessionState.on_script_will_rerun advances _run_epoch, ingests widget
+        # states, records tracked changes, and collects Path-1 callbacks in one
+        # critical section, then releases the lock while invoking user callbacks
+        # so a blocking callback never stalls a fastReruns replacement runner.
+        run_epoch = self._state.on_script_will_rerun(
             fresh_widget_states,
             replay_trigger_states=replay_trigger_states,
             replay_trigger_values=replay_trigger_values,
             is_history_navigation=is_history_navigation,
+            advance_epoch=True,
         )
+        # Bypass SafeSessionState.__setattr__ (which writes to session state).
+        object.__setattr__(self, "_run_epoch", run_epoch)  # noqa: PLC2801
 
     def on_script_finished(
         self,
@@ -148,6 +148,16 @@ class SafeSessionState:
         self._yield_callback()
         with self._lock:
             return self._state.claim_widget_change(widget_id)
+
+    def release_widget_change_claim(self, widget_id: str) -> None:
+        """Release the in-flight claim for ``widget_id`` after its callback exits."""
+        with self._lock:
+            self._state.release_widget_change_claim(widget_id)
+
+    def is_widget_change_in_flight(self, widget_id: str) -> bool:
+        """Return whether another runner is currently executing a claimed change for ``widget_id``."""
+        with self._lock:
+            return self._state.is_widget_change_in_flight(widget_id)
 
     def record_emitted_widget_reset(self, widget_id: str, reset_token: str) -> None:
         """Record that this runner enqueued a clear delta for ``reset_token``

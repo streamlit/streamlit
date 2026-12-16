@@ -4388,3 +4388,125 @@ def test_append_edge_cases_float_bool_uint64_named_index_and_typed_null() -> Non
     )
     assert list(edited_int.index) == [10, 20, 21, 22]
     assert edited_int["val"].tolist() == ["a", "b", "explicit", "generated"]
+
+
+def test_commit_edits_int64_clear_precision_bytes_hidden_and_unacked_batch() -> None:
+    """Cover int64 > 2**53 clear precision, BYTES/hidden enforcement, and stale unacked batch rejection."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            if mode == "int64_clear":
+                out = edited_df.copy()
+                out["id"] = out["id"].fillna(0).astype("int64")
+                return out
+            return edited_df
+
+        if mode == "int64_clear":
+            df = pd.DataFrame({"id": pd.Series([2**53 + 1, 5], dtype="int64")})
+            st.session_state.res = st.data_editor(
+                df, key="i64_clear_ed", commit_edits=commit
+            )
+        elif mode == "bytes_col":
+            df = pd.DataFrame({"raw": [b"abc"], "name": ["x"]})
+            st.session_state.res = st.data_editor(
+                df, key="bytes_ed", commit_edits=commit
+            )
+        elif mode == "hidden_col":
+            df = pd.DataFrame({"secret": [10], "name": ["x"]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="hidden_ed",
+                column_config={"secret": None},
+                commit_edits=commit,
+            )
+        elif mode == "unacked_delete":
+            df = pd.DataFrame({"name": ["row_a", "row_b"]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="unacked_ed",
+                num_rows="dynamic",
+                commit_edits=commit,
+            )
+
+    # 1) Clearing an int64 cell preserves untouched 2**53 + 1 without float64 rounding.
+    at_i64 = AppTest.from_function(script)
+    at_i64.session_state["mode"] = "int64_clear"
+    at_i64.run()
+    at_i64.session_state["i64_clear_ed"] = {
+        "edited_rows": {1: {"id": None}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_i64.run()
+    assert not at_i64.exception
+    assert at_i64.session_state.calls == 1
+    assert int(at_i64.session_state.res["id"].iloc[0]) == 2**53 + 1
+    assert int(at_i64.session_state.res["id"].iloc[1]) == 0
+
+    # 2) Forged edit to inferred read-only BYTES column is rejected before commit_edits.
+    at_bytes = AppTest.from_function(script)
+    at_bytes.session_state["mode"] = "bytes_col"
+    at_bytes.run()
+    at_bytes.session_state["bytes_ed"] = {
+        "edited_rows": {0: {"raw": "forged"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_bytes.run()
+    assert len(at_bytes.exception) == 1
+    assert at_bytes.session_state.calls == 0
+
+    # 3) Forged edit to hidden column (column_config={"secret": None}) is rejected.
+    at_hidden = AppTest.from_function(script)
+    at_hidden.session_state["mode"] = "hidden_col"
+    at_hidden.run()
+    at_hidden.session_state["hidden_ed"] = {
+        "edited_rows": {0: {"secret": 999}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_hidden.run()
+    assert len(at_hidden.exception) == 1
+    assert at_hidden.session_state.calls == 0
+
+    # 4) A newer submission arriving while an earlier commit's clear delta was
+    #    never delivered (unacknowledged reset token "1") must NOT replay the
+    #    stale positional delete into commit_edits; it clears and reports error.
+    at_unacked = AppTest.from_function(script)
+    at_unacked.session_state["mode"] = "unacked_delete"
+    at_unacked.run()
+    widget_id = at_unacked.dataframe[0].proto.id
+    # Simulate a stopped fastReruns commit that recorded reset_token="1" without
+    # delivering its clear delta to the browser.
+    at_unacked.session_state._state._state._pending_reset_tokens = {widget_id: "1"}
+    ws2 = WidgetStatesProto()
+    w2 = ws2.widgets.add()
+    w2.id = widget_id
+    w2.string_value = json.dumps(
+        {
+            "edited_rows": {"1": {"name": "edited"}},
+            "added_rows": [],
+            "deleted_rows": [0],
+            "_submission_id": 2,
+        }
+    )
+    at_unacked._run(widget_state=ws2)
+    assert at_unacked.session_state.calls == 0
+    assert len(at_unacked.exception) == 1
+    assert "earlier edit batch finished saving" in at_unacked.exception[0].message
+    assert at_unacked.dataframe[0].proto.clear_editing_state is True
+    assert at_unacked.dataframe[0].proto.cleared_submission_id == "2"

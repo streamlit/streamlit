@@ -6827,9 +6827,11 @@ def test_shared_lock_exclusive_claim_and_emitted_reset_retirement() -> None:
     assert safe_a.claim_widget_change(metadata.id) is True
     assert safe_b.claim_widget_change(metadata.id) is False
 
-    # Replacement runner B renders the widget without emitting clear_editing_state,
-    # then runner A finishes commit_edits and records reset_token="1", then
-    # runner B finishes. Runner B must NOT retire token "1" because it did not emit it.
+    # Replacement runner B starts (advancing _run_epoch), renders the widget
+    # without emitting clear_editing_state, then runner A finishes commit_edits
+    # and records reset_token="1", then runner B finishes. Runner B must NOT
+    # retire token "1" because it did not emit it.
+    safe_b.on_script_will_rerun(None)
     safe_a.reset_widget_value(
         metadata.id, "default", expected_value="edit_1", reset_token="1"
     )
@@ -6837,6 +6839,7 @@ def test_shared_lock_exclusive_claim_and_emitted_reset_retirement() -> None:
     assert state.get_pending_widget_reset_token(metadata.id) == "1"
 
     # Subsequent runner emits token "1" and finishes -> token is retired.
+    safe_b.on_script_will_rerun(None)
     safe_b.record_emitted_widget_reset(metadata.id, "1")
     safe_b.on_script_finished(frozenset({metadata.id}), remove_stale_widgets=True)
     assert state.get_pending_widget_reset_token(metadata.id) is None
@@ -6914,4 +6917,76 @@ def test_blocking_callback_does_not_stall_replacement_and_obsolete_finish_preser
     res_new = safe_new.register_widget(tracked_meta, "tracked_ed")
     assert res_new.incoming_value_changed is True
     assert safe_new.claim_widget_change(tracked_meta.id) is True
+    assert safe_new.is_widget_change_in_flight(tracked_meta.id) is True
+    safe_new.release_widget_change_claim(tracked_meta.id)
+    assert safe_new.is_widget_change_in_flight(tracked_meta.id) is False
     safe_new.on_script_finished(frozenset({cb_meta.id, tracked_meta.id}))
+
+
+def test_superseded_finish_preserves_triggers_and_path1_deletes_path2_callback() -> (
+    None
+):
+    """Superseded runner finish is a no-op on triggers/tokens; Path-1 deletion suppresses Path-2 callback."""
+    from streamlit.runtime.state.safe_session_state import SafeSessionState
+
+    state = SessionState()
+    safe_initial = SafeSessionState(state, lambda: None)
+    safe_next = SafeSessionState(state, lambda: None)
+
+    trigger_meta: WidgetMetadata[bool] = WidgetMetadata(
+        id="$$ID-abc-trig_btn",
+        deserializer=lambda x: bool(x),
+        serializer=lambda x: x,
+        value_type="trigger_value",
+    )
+    safe_initial.register_widget(trigger_meta, "trig_btn")
+
+    # Replacement runner starts with an active trigger and advances _run_epoch.
+    ws_trig = WidgetStatesProto()
+    wt = ws_trig.widgets.add()
+    wt.id = trigger_meta.id
+    wt.trigger_value = True
+    safe_next.on_script_will_rerun(ws_trig)
+    state._pending_reset_tokens = {trigger_meta.id: "tok-1"}
+    safe_initial.record_emitted_widget_reset(trigger_meta.id, "tok-1")
+
+    # Superseded initial runner finishes late: must NOT reset the replacement's
+    # active trigger or retire _pending_reset_tokens.
+    safe_initial.on_script_finished(frozenset({trigger_meta.id}))
+    assert state[trigger_meta.id] is True
+    assert state.get_pending_widget_reset_token(trigger_meta.id) == "tok-1"
+    safe_next.on_script_finished(frozenset({trigger_meta.id}))
+
+    # Path-1 single callback deleting a Path-2 JSON widget's key suppresses Path-2.
+    path2_called: list[str] = []
+
+    def delete_path2() -> None:
+        del state["json_comp"]
+
+    p1_meta: WidgetMetadata[bool] = WidgetMetadata(
+        id="$$ID-abc-submit_btn",
+        deserializer=lambda x: bool(x),
+        serializer=lambda x: x,
+        value_type="trigger_value",
+        callback=delete_path2,
+    )
+    p2_meta: WidgetMetadata[dict[str, Any]] = WidgetMetadata(
+        id="$$ID-abc-json_comp",
+        deserializer=lambda x: x if isinstance(x, dict) else {"a": 0},
+        serializer=lambda x: json.dumps(x),
+        value_type="json_value",
+        callbacks={"a": lambda: path2_called.append("a")},
+    )
+    state.register_widget(p1_meta, "submit_btn")
+    state.register_widget(p2_meta, "json_comp")
+    state.on_script_finished(frozenset({p1_meta.id, p2_meta.id}))
+
+    ws_both = WidgetStatesProto()
+    w_p1 = ws_both.widgets.add()
+    w_p1.id = p1_meta.id
+    w_p1.trigger_value = True
+    w_p2 = ws_both.widgets.add()
+    w_p2.id = p2_meta.id
+    w_p2.json_value = json.dumps({"a": 1})
+    state.on_script_will_rerun(ws_both)
+    assert path2_called == []

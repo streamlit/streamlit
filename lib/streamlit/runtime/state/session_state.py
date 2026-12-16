@@ -674,8 +674,9 @@ class SessionState:
         default_factory=PersistedWidgetTracker
     )
 
-    # Preserve fresh browser state through callback dispatch so a targeted rerun can
-    # replay consumed triggers whenever it preempts this body. Cleared after callbacks.
+    # Fallback snapshot for direct _call_callbacks unit tests; on_script_will_rerun
+    # passes its own local interaction_widget_states parameter so concurrent
+    # fastReruns callbacks never clear each other's snapshot.
     _current_interaction_widget_states: WidgetStatesProto | None = field(
         default=None, repr=False
     )
@@ -729,6 +730,8 @@ class SessionState:
     _consumed_wire_states: dict[str, tuple[bytes, str]] | None = None
     # widget ID -> reset token awaiting a completed render
     _pending_reset_tokens: dict[str, str] | None = None
+    # Widget IDs currently executing a claimed commit callback.
+    _in_flight_claimed_widget_ids: set[str] | None = None
 
     def __repr__(self) -> str:
         return util.repr_(self)
@@ -770,6 +773,7 @@ class SessionState:
         self._carried_wire_states = None
         self._consumed_wire_states = None
         self._pending_reset_tokens = None
+        self._in_flight_claimed_widget_ids = None
         self._new_widget_state.clear()
         self._key_id_mapper.clear()
         self._query_param_bound_widget_ids.clear()
@@ -860,6 +864,11 @@ class SessionState:
         """Atomically claim ``widget_id``'s incoming change so only one runner
         processes a batch and failed attempts are not retried on subsequent reruns.
         """
+        if (
+            self._in_flight_claimed_widget_ids is not None
+            and widget_id in self._in_flight_claimed_widget_ids
+        ):
+            return False
         claimed = False
         if widget_id in self._unattempted_changed_widget_ids:
             self._unattempted_changed_widget_ids.discard(widget_id)
@@ -874,7 +883,26 @@ class SessionState:
             if not self._unattempted_changed_user_keys:
                 self._unattempted_changed_user_keys = None
             claimed = True
+        if claimed:
+            if self._in_flight_claimed_widget_ids is None:
+                self._in_flight_claimed_widget_ids = {widget_id}
+            else:
+                self._in_flight_claimed_widget_ids.add(widget_id)
         return claimed
+
+    def release_widget_change_claim(self, widget_id: str) -> None:
+        """Release the in-flight claim for ``widget_id`` after its callback exits."""
+        if self._in_flight_claimed_widget_ids is not None:
+            self._in_flight_claimed_widget_ids.discard(widget_id)
+            if not self._in_flight_claimed_widget_ids:
+                self._in_flight_claimed_widget_ids = None
+
+    def is_widget_change_in_flight(self, widget_id: str) -> bool:
+        """Return whether another runner is currently executing a claimed change for ``widget_id``."""
+        return (
+            self._in_flight_claimed_widget_ids is not None
+            and widget_id in self._in_flight_claimed_widget_ids
+        )
 
     def reset_widget_value(
         self,
@@ -1058,6 +1086,8 @@ class SessionState:
             self._unattempted_changed_user_keys.discard(key)
         if widget_id is not None:
             self._unattempted_changed_widget_ids.discard(widget_id)
+            if self._in_flight_claimed_widget_ids is not None:
+                self._in_flight_claimed_widget_ids.discard(widget_id)
             if self._carried_wire_states is not None:
                 self._carried_wire_states.pop(widget_id, None)
             if self._consumed_wire_states is not None:
@@ -1133,11 +1163,6 @@ class SessionState:
         if not consumed:
             self._consumed_wire_states = None
 
-    def advance_run_epoch(self) -> int:
-        """Increment and return the run epoch for a starting ScriptRunner."""
-        self._run_epoch += 1
-        return self._run_epoch
-
     def on_script_will_rerun(
         self,
         fresh_widget_states: WidgetStatesProto | None,
@@ -1145,7 +1170,8 @@ class SessionState:
         replay_trigger_states: WidgetStatesProto | None = None,
         replay_trigger_values: Mapping[str, Any] | None = None,
         is_history_navigation: bool = False,
-    ) -> None:
+        advance_epoch: bool = False,
+    ) -> int:
         """Prepare widget state before a script rerun.
 
         Dispatch callbacks for fresh browser input, then overlay replay triggers whose
@@ -1167,9 +1193,16 @@ class SessionState:
             Whether this rerun was triggered by browser back/forward. When true,
             stale widget states for query-bound widgets are ignored so the URL
             can restore their values.
+        advance_epoch : bool
+            When True, atomically increment ``_run_epoch`` in the same lock
+            acquisition as state ingestion and return the new epoch.
         """
         filtered_fresh_states = fresh_widget_states
+        path1_callbacks: list[Callable[[], None]] = []
         with self._lock:
+            if advance_epoch:
+                self._run_epoch += 1
+            run_epoch = self._run_epoch
             self._reset_triggers()
             # Any ID still in _unattempted_changed_widget_ids has not reached
             # claim_widget_change yet (for example because fastReruns stopped the
@@ -1219,17 +1252,19 @@ class SessionState:
                         filtered_fresh_states
                     )
                 self._apply_fresh_widget_states(filtered_fresh_states)
-                self._current_interaction_widget_states = filtered_fresh_states
+                # Record tracked-change eligibility and collect Path-1 callbacks
+                # in the same critical section as _apply_fresh_widget_states so
+                # a concurrent fastReruns replacement cannot compact away an
+                # unrecorded change before callback discovery runs.
+                path1_callbacks = self._collect_single_callbacks()
 
         if filtered_fresh_states is not None:
-            try:
-                self._call_callbacks(
-                    incoming_replay_trigger_states=replay_trigger_states,
-                    incoming_replay_trigger_values=replay_trigger_values,
-                )
-            finally:
-                with self._lock:
-                    self._current_interaction_widget_states = None
+            self._call_callbacks(
+                incoming_replay_trigger_states=replay_trigger_states,
+                incoming_replay_trigger_values=replay_trigger_values,
+                interaction_widget_states=filtered_fresh_states,
+                precollected_single_callbacks=path1_callbacks,
+            )
             with self._lock:
                 # Only callbacks have written to _new_session_state since _compact_state
                 # emptied it above, so every key it holds now came from a callback.
@@ -1241,16 +1276,10 @@ class SessionState:
                     replay_trigger_values,
                     filtered_fresh_states,
                 )
+        return run_epoch
 
-    def _call_callbacks(
-        self,
-        *,
-        incoming_replay_trigger_states: WidgetStatesProto | None = None,
-        incoming_replay_trigger_values: Mapping[str, Any] | None = None,
-    ) -> None:
-        """Run changed-widget callbacks, collect rerun votes, and submit reruns atomically."""
-        votes = _CallbackRerunVotes()
-
+    def _collect_single_callbacks(self) -> list[Callable[[], None]]:
+        """Record tracked changes and collect Path-1 single callbacks under ``self._lock``."""
         # Skip callbacks for disabled widgets: a reported change can only come
         # from a stale UI or a forged message. Callbacks run before widgets
         # re-register, so the metadata read here is from the previous run. That
@@ -1261,42 +1290,53 @@ class SessionState:
         # st.popover) each id has a fixed `disabled` and is thus stable by
         # construction. Either way, a disabled widget's forged change is
         # suppressed.
+        single_callbacks: list[Callable[[], None]] = []
+        for wid in self._new_widget_state:
+            if not self._widget_changed(wid):
+                continue
+            metadata = self._new_widget_state.widget_metadata.get(wid)
+            if metadata is None or metadata.disabled:
+                continue
+            if metadata.track_incoming_changes:
+                self._unattempted_changed_widget_ids.add(wid)
+            if metadata.callback is not None:
+                single_callbacks.append(
+                    self._make_widget_callback_runner(
+                        metadata.callback,
+                        metadata,
+                        metadata.callback_args or (),
+                        metadata.callback_kwargs or {},
+                    )
+                )
+        return single_callbacks
 
-        # Collect callbacks under the shared lock, then invoke user code
-        # outside the lock so a blocking callback never stalls a fastReruns
-        # replacement ScriptRunner.
-        pending_callbacks: list[Callable[[], None]] = []
+    def _call_callbacks(
+        self,
+        *,
+        incoming_replay_trigger_states: WidgetStatesProto | None = None,
+        incoming_replay_trigger_values: Mapping[str, Any] | None = None,
+        interaction_widget_states: WidgetStatesProto | None = None,
+        precollected_single_callbacks: list[Callable[[], None]] | None = None,
+    ) -> None:
+        """Run changed-widget callbacks, collect rerun votes, and submit reruns atomically."""
+        votes = _CallbackRerunVotes()
 
+        # Path 1: single callbacks (collected under lock, invoked outside lock
+        # so a blocking callback never stalls a fastReruns replacement runner).
+        if precollected_single_callbacks is None:
+            with self._lock:
+                single_callbacks = self._collect_single_callbacks()
+        else:
+            single_callbacks = precollected_single_callbacks
+
+        for run_cb in single_callbacks:
+            self._run_callback_and_record_rerun(votes, run_cb)
+
+        # Path 2: multiple callbacks — discover AFTER Path 1 completes so a
+        # Path-1 callback (such as a form submit on_click deleting a Components
+        # v2 key) still suppresses Path-2 callbacks on discarded input.
+        path2_callbacks: list[Callable[[], None]] = []
         with self._lock:
-            for wid in self._new_widget_state:
-                if not self._widget_changed(wid):
-                    continue
-                metadata = self._new_widget_state.widget_metadata.get(wid)
-                if metadata is None or metadata.disabled:
-                    continue
-                if metadata.track_incoming_changes:
-                    self._unattempted_changed_widget_ids.add(wid)
-                if metadata.callback is not None:
-                    cb = metadata.callback
-                    cb_args = metadata.callback_args or ()
-                    cb_kwargs = metadata.callback_kwargs or {}
-                    cb_fragment_id = metadata.fragment_id
-
-                    def _make_single_run(
-                        fn: WidgetCallback = cb,
-                        f_args: WidgetArgs = cb_args,
-                        f_kwargs: dict[str, Any] = cb_kwargs,
-                        frag_id: str | None = cb_fragment_id,
-                    ) -> None:
-                        with ThreadState.scoped(
-                            run_location=RunLocation.CALLBACK,
-                            fragment_id=frag_id,
-                        ):
-                            fn(*f_args, **f_kwargs)
-
-                    pending_callbacks.append(_make_single_run)
-
-            # Path 2: multiple callbacks (collected under lock, invoked below).
             widget_ids_to_process = list(self._new_widget_state.states.keys())
             for wid in widget_ids_to_process:
                 metadata = self._new_widget_state.widget_metadata.get(wid)
@@ -1308,16 +1348,16 @@ class SessionState:
 
                 # 1) Trigger dispatch: bool + JSON trigger aggregator
                 self._collect_trigger_callbacks(
-                    pending_callbacks, wid, metadata, args, kwargs
+                    path2_callbacks, wid, metadata, args, kwargs
                 )
 
                 # 2) JSON value change dispatch
                 if metadata.value_type == "json_value":
                     self._collect_json_change_callbacks(
-                        pending_callbacks, wid, metadata, args, kwargs
+                        path2_callbacks, wid, metadata, args, kwargs
                     )
 
-        for run_cb in pending_callbacks:
+        for run_cb in path2_callbacks:
             self._run_callback_and_record_rerun(votes, run_cb)
 
         with self._lock:
@@ -1325,6 +1365,7 @@ class SessionState:
                 votes,
                 incoming_replay_trigger_states=incoming_replay_trigger_states,
                 incoming_replay_trigger_values=incoming_replay_trigger_values,
+                interaction_widget_states=interaction_widget_states,
             )
 
     def _finalize_callback_reruns(
@@ -1333,6 +1374,7 @@ class SessionState:
         *,
         incoming_replay_trigger_states: WidgetStatesProto | None = None,
         incoming_replay_trigger_values: Mapping[str, Any] | None = None,
+        interaction_widget_states: WidgetStatesProto | None = None,
     ) -> None:
         """Queue collected callback reruns atomically under ``self._lock``."""
 
@@ -1385,10 +1427,13 @@ class SessionState:
             # Attach replay only to the first batch item; _request_rerun_locked unions
             # it while folding the batch.
             if votes.requested_targeted:
+                active_interaction_states = (
+                    interaction_widget_states
+                    if interaction_widget_states is not None
+                    else self._current_interaction_widget_states
+                )
                 current_replay_trigger_states = (
-                    self._filter_active_trigger_widget_states(
-                        self._current_interaction_widget_states
-                    )
+                    self._filter_active_trigger_widget_states(active_interaction_states)
                 )
                 current_replay_trigger_values = self._capture_replay_trigger_values(
                     current_replay_trigger_states
@@ -1677,40 +1722,41 @@ class SessionState:
             still resets triggers either way, so a fired callback's event is
             never delivered twice.
         """
+        if run_epoch is not None and run_epoch != self._run_epoch:
+            # A replacement runner has already started; skip trigger resets,
+            # reset-token retirement, change cleanup, and stale pruning so this
+            # obsolete finish never mutates the replacement run's state.
+            return
+
         self._reset_triggers()
-        is_superseded_runner = run_epoch is not None and run_epoch != self._run_epoch
         if remove_stale_widgets:
             ctx = get_script_run_ctx()
             fragment_ids_this_run = (
                 ctx.fragment_ids_this_run if ctx is not None else None
             )
-            if not is_superseded_runner:
-                if fragment_ids_this_run:
-                    # Scope cleanup to the completed fragment(s) so an unrelated
-                    # fragment finishing first does not discard unattempted edits
-                    # belonging to another fragment.
-                    remaining_changed: set[str] = set()
-                    for wid in self._unattempted_changed_widget_ids:
-                        if wid in widget_ids_this_run:
-                            continue
-                        meta = self._new_widget_state.widget_metadata.get(wid)
-                        if (
-                            meta is not None
-                            and meta.fragment_id in fragment_ids_this_run
-                        ):
-                            continue
-                        remaining_changed.add(wid)
-                    self._unattempted_changed_widget_ids = remaining_changed
-                    if remaining_changed:
-                        self._snapshot_carried_wire_states(remaining_changed)
-                    else:
-                        self._carried_wire_states = None
-                    self._unattempted_changed_user_keys = None
+            if fragment_ids_this_run:
+                # Scope cleanup to the completed fragment(s) so an unrelated
+                # fragment finishing first does not discard unattempted edits
+                # belonging to another fragment.
+                remaining_changed: set[str] = set()
+                for wid in self._unattempted_changed_widget_ids:
+                    if wid in widget_ids_this_run:
+                        continue
+                    meta = self._new_widget_state.widget_metadata.get(wid)
+                    if meta is not None and meta.fragment_id in fragment_ids_this_run:
+                        continue
+                    remaining_changed.add(wid)
+                self._unattempted_changed_widget_ids = remaining_changed
+                if remaining_changed:
+                    self._snapshot_carried_wire_states(remaining_changed)
                 else:
-                    self._unattempted_changed_widget_ids.clear()
-                    self._unattempted_changed_user_keys = None
                     self._carried_wire_states = None
-                self._incoming_fresh_widget_states = None
+                self._unattempted_changed_user_keys = None
+            else:
+                self._unattempted_changed_widget_ids.clear()
+                self._unattempted_changed_user_keys = None
+                self._carried_wire_states = None
+            self._incoming_fresh_widget_states = None
             if self._pending_reset_tokens is not None:
                 if emitted_reset_tokens is not None:
                     for wid, emitted_token in emitted_reset_tokens.items():
@@ -1721,9 +1767,10 @@ class SessionState:
                         self._pending_reset_tokens.pop(wid, None)
                 if not self._pending_reset_tokens:
                     self._pending_reset_tokens = None
-            if not is_superseded_runner:
-                self._remove_stale_widgets(widget_ids_this_run)
-        elif not is_superseded_runner:
+            self._remove_stale_widgets(widget_ids_this_run)
+        elif (
+            self._unattempted_changed_widget_ids or self._unattempted_changed_user_keys
+        ):
             # A rerun stopped this run before every widget registered. Tracked
             # widgets claim their own changes via claim_widget_change once
             # processing begins, so any tracked ID still present here was
