@@ -20,10 +20,18 @@ from streamlit.deprecation_util import deprecate_func_name
 
 # `html` and `iframe` are part of Custom Components, so they appear in this
 # `streamlit.components.v1` namespace. They are deprecated in favor of st.iframe.
+_IFRAME_SCROLLING_NOTE = (
+    "`st.iframe` always allows scrolling, so drop the `scrolling` argument."
+)
+
 html = deprecate_func_name(
     streamlit._main._html,
     "components.v1.html",
     "2026-06-01",
+    extra_message=(
+        f"{_IFRAME_SCROLLING_NOTE} To render HTML directly in the app instead, "
+        "use `st.html`, which sizes to its content and has no `height`."
+    ),
     name_override="iframe",
     include_st_prefix=True,
     show_in_browser=False,
@@ -34,6 +42,7 @@ iframe = deprecate_func_name(
     streamlit._main._iframe,
     "components.v1.iframe",
     "2026-06-01",
+    extra_message=_IFRAME_SCROLLING_NOTE,
     name_override="iframe",
     include_st_prefix=True,
     show_in_browser=False,

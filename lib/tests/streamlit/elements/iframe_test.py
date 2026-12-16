@@ -265,6 +265,18 @@ class StIframeTest(DeltaGeneratorTestCase):
         element = self.get_delta_from_queue().new_element
         assert not element.iframe.HasField("alt")
 
+    def test_components_v1_deprecation_explains_scrolling(self) -> None:
+        """Both legacy commands' warnings say how to migrate `scrolling`."""
+        with patch(
+            "streamlit.deprecation_util.show_deprecation_warning"
+        ) as mock_warning:
+            st.components.v1.html("<h1>Test</h1>", scrolling=True)
+            st.components.v1.iframe("https://example.com", scrolling=True)
+
+        messages = [call.args[0] for call in mock_warning.call_args_list]
+        assert len(messages) == 2
+        assert all("drop the `scrolling` argument" in m for m in messages)
+
     def test_iframe_with_data_url(self):
         """Test st.iframe with a data: URL."""
         st.iframe("data:text/html,<h1>Hello</h1>", height=100)

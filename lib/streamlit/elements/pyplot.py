@@ -26,7 +26,10 @@ from streamlit.deprecation_util import (
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.image_utils import marshall_images
 from streamlit.elements.lib.layout_utils import create_layout_config
-from streamlit.errors import StreamlitMissingRequiredParameterError
+from streamlit.errors import (
+    StreamlitInvalidParameterTypeError,
+    StreamlitMissingRequiredParameterError,
+)
 from streamlit.proto.Image_pb2 import ImageList as ImageListProto
 from streamlit.runtime.metrics_util import gather_metrics
 
@@ -63,6 +66,11 @@ fig.savefig(buf, format="png", transparent=True, dpi=300)
 st.image(buf)
 ```
 """
+
+_NOT_A_FIGURE_DETAIL: Final = (
+    "For a Matplotlib Axes, such as the one `DataFrame.plot()` returns, pass "
+    "`ax.figure`. For a Plotly figure, use `st.plotly_chart`."
+)
 
 _FIG_REQUIRED: Final[str] = """
 Passing `None` is not supported because Matplotlib's global figure object
@@ -210,6 +218,14 @@ class PyplotMixin:
             raise StreamlitMissingRequiredParameterError(
                 "fig",
                 detail=_FIG_REQUIRED.strip(),
+            )
+
+        if not callable(getattr(fig, "savefig", None)):
+            raise StreamlitInvalidParameterTypeError(
+                "fig",
+                type(fig).__name__,
+                ["matplotlib.figure.Figure"],
+                detail=_NOT_A_FIGURE_DETAIL,
             )
 
         if use_container_width is not None:
