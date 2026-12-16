@@ -35,6 +35,8 @@ _DEFAULT_PROJECT_NAME: Final = "my-app"
 _DEFAULT_APP_TITLE: Final = "My app"
 _TEMPLATE_NAMES: Final[tuple[_TemplateName, ...]] = ("simple", "advanced")
 _IGNORED_EMPTY_DIR_ENTRIES: Final[frozenset[str]] = frozenset({".git", ".DS_Store"})
+# lib/MANIFEST.in prunes these from built wheels; this filter protects editable
+# installs from copying local caches, lockfiles, or secrets from project-starter/.
 _SKIPPED_TEMPLATE_ENTRIES: Final[frozenset[str]] = frozenset(
     {
         "__pycache__",
@@ -83,22 +85,27 @@ def _get_project_starter_dir() -> Path:
 def _normalize_package_name(raw_name: str) -> str:
     """Normalize a project name to a lowercase PEP 508 kebab-case slug."""
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", raw_name).strip("-").lower()
-    return slug or _DEFAULT_PROJECT_NAME
+    if not slug:
+        return _DEFAULT_PROJECT_NAME
+    # Avoid a self-dependency in pyproject.toml, which depends on "streamlit".
+    if slug == "streamlit":
+        return "streamlit-app"
+    return slug
 
 
 def _format_app_title(raw_name: str) -> str:
     """Convert a project or directory name into a display title.
 
-    Preserves user-entered titles with explicit spaces or casing (such as
-    ``"Sales Dashboard"`` or ``"MyApp"``) and converts hyphenated or
-    underscored slugs to sentence case.
+    Preserves user-entered titles with explicit casing (such as
+    ``"Sales Dashboard"`` or ``"MyApp"``) and converts lowercase or
+    hyphenated/underscored slugs to sentence case.
     """
     stripped = raw_name.strip()
     if (
         stripped
         and "-" not in stripped
         and "_" not in stripped
-        and (" " in stripped or any(ch.isupper() for ch in stripped))
+        and any(ch.isupper() for ch in stripped)
     ):
         return stripped
 
@@ -110,7 +117,7 @@ def _format_app_title(raw_name: str) -> str:
 
 
 def _is_dir_effectively_empty(path: Path) -> bool:
-    """Return True if ``path`` does not exist or contains only VCS/OS metadata."""
+    """Return True if ``path`` does not exist or contains only ``.git`` or ``.DS_Store``; return False on OSError."""
     if not path.exists():
         return True
     try:
@@ -129,12 +136,13 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
       the project name (prompted interactively, or ``my-app`` by default).
     """
     if directory is not None:
-        project_dir = Path(directory)
+        normalized_dir = directory.strip() or "."
+        project_dir = Path(normalized_dir)
         # Resolve "." or relative paths so we get the real directory name.
         raw_name = project_dir.resolve().name
         return _ProjectTarget(
             project_dir=project_dir,
-            display_dir=directory,
+            display_dir=normalized_dir,
             package_name=_normalize_package_name(raw_name),
             app_title=_format_app_title(raw_name),
         )
@@ -204,7 +212,9 @@ def _resolve_template(template: str | None, *, interactive: bool) -> _TemplateNa
 
 def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
     """Build files for the ``simple`` single-file project template."""
-    # json.dumps produces a double-quoted literal valid in both TOML and Python.
+    # json.dumps produces double-quoted literals; ensure_ascii=False preserves
+    # non-BMP characters (such as emoji) instead of emitting UTF-16 surrogate
+    # escapes that Python string literals do not recombine.
     pyproject = (
         "[project]\n"
         f"name = {json.dumps(package_name)}\n"
@@ -232,10 +242,11 @@ def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
         "Thumbs.db\n"
     )
 
+    quoted_title = json.dumps(app_title, ensure_ascii=False)
     app_py = (
         "import streamlit as st\n\n"
-        f"st.set_page_config(page_title={json.dumps(app_title)})\n\n"
-        f'st.title({json.dumps(app_title)}, icon=":material/rocket_launch:")\n'
+        f"st.set_page_config(page_title={quoted_title})\n\n"
+        f'st.title({quoted_title}, icon=":material/rocket_launch:")\n'
         "st.markdown(\n"
         '    "Let\'s start building! For help and inspiration, head over to "\n'
         '    "[docs.streamlit.io](https://docs.streamlit.io/)."\n'
@@ -303,6 +314,17 @@ def _build_advanced_files(package_name: str, app_title: str) -> dict[Path, str]:
     return files
 
 
+def _quote_shell_arg(arg: str) -> str:
+    """Quote a shell argument for the current platform."""
+    if sys.platform == "win32":
+        # cmd.exe treats single quotes literally, so double-quote only when needed.
+        if not arg or any(ch.isspace() or ch in '&|<>^"%' for ch in arg):
+            escaped = arg.replace('"', '\\"')
+            return f'"{escaped}"'
+        return arg
+    return shlex.quote(arg)
+
+
 def _print_next_steps(
     display_dir: str,
     template: _TemplateName,
@@ -314,37 +336,88 @@ def _print_next_steps(
     click.secho("✨ Created new Streamlit app in ", nl=False)
     click.secho(display_dir, fg="blue")
 
-    quoted_dir = shlex.quote(display_dir)
-    if has_uv or template == "advanced":
-        steps: list[str] = []
-        if display_dir != ".":
-            steps.append(f"cd {quoted_dir}")
-        if has_uv and template == "advanced":
-            steps.append("uv sync")
-        run_cmd = (
-            "uv run streamlit run streamlit_app.py"
-            if has_uv
-            else "streamlit run streamlit_app.py"
-        )
-        steps.append(run_cmd)
-        click.echo("🚀 Run it with:")
-        for step in steps:
-            click.secho(f"   {step}", fg="blue")
-    else:
-        run_target = (
-            "streamlit_app.py"
-            if display_dir == "."
-            else shlex.quote(str(Path(display_dir) / "streamlit_app.py"))
-        )
-        click.echo("🚀 Run it with: ", nl=False)
-        click.secho(f"streamlit run {run_target}", fg="blue")
+    steps: list[str] = []
+    if display_dir != ".":
+        steps.append(f"cd {_quote_shell_arg(display_dir)}")
+    if has_uv and template == "advanced":
+        steps.append("uv sync")
+    steps.append(
+        "uv run streamlit run streamlit_app.py"
+        if has_uv
+        else "streamlit run streamlit_app.py"
+    )
+    click.echo("🚀 Run it with:")
+    for step in steps:
+        click.secho(f"   {step}", fg="blue")
 
     if template == "advanced":
         skills_cmd = (
             "uv run streamlit skills --yes" if has_uv else "streamlit skills --yes"
         )
-        click.echo("🤖 Optional (for AI coding agents): ", nl=False)
+        skills_label = (
+            "🤖 Optional (for AI coding agents): "
+            if display_dir == "."
+            else f"🤖 Optional (run inside {display_dir} for AI coding agents): "
+        )
+        click.echo(skills_label, nl=False)
         click.secho(skills_cmd, fg="blue")
+
+
+def _validate_target_paths(
+    target: _ProjectTarget,
+    planned_files: dict[Path, str],
+    *,
+    force: bool,
+) -> None:
+    """Verify parent directories stay inside ``project_dir`` and check file conflicts."""
+    resolved_root = target.project_dir.resolve()
+
+    parent_rels = sorted(
+        {
+            parent
+            for rel_path in planned_files
+            for parent in rel_path.parents
+            if parent != Path(".")
+        },
+        key=lambda p: (len(p.parts), p.as_posix()),
+    )
+    for parent_rel in parent_rels:
+        parent_path = target.project_dir / parent_rel
+        if parent_path.is_symlink():
+            try:
+                resolved_parent = parent_path.resolve()
+            except (OSError, RuntimeError) as e:
+                raise click.ClickException(
+                    f"Refusing to write through unsafe symlinked directory "
+                    f"in {target.display_dir}: {parent_rel.as_posix()}."
+                ) from e
+            if not resolved_parent.is_relative_to(resolved_root):
+                raise click.ClickException(
+                    f"Refusing to write through symlinked directory outside "
+                    f"{target.display_dir}: {parent_rel.as_posix()}."
+                )
+        if (
+            parent_path.exists() or parent_path.is_symlink()
+        ) and not parent_path.is_dir():
+            raise click.ClickException(
+                f"Cannot create directory {parent_rel.as_posix()} in "
+                f"{target.display_dir}: a non-directory already exists at that path."
+            )
+
+    # Check is_symlink() too so broken symlinks count as conflicts instead of
+    # letting write_text() create targets outside project_dir.
+    conflicts = sorted(
+        rel_path.as_posix()
+        for rel_path in planned_files
+        if (target.project_dir / rel_path).exists()
+        or (target.project_dir / rel_path).is_symlink()
+    )
+    if conflicts and not force:
+        conflict_list = ", ".join(conflicts)
+        raise click.ClickException(
+            f"Refusing to overwrite existing files in {target.display_dir}: "
+            f"{conflict_list}. Pass --force to overwrite."
+        )
 
 
 def _is_interactive() -> bool:
@@ -393,20 +466,7 @@ def init_project(
         else _build_simple_files(target.package_name, target.app_title)
     )
 
-    # Check is_symlink() as well as exists() so broken symlinks are treated as
-    # conflicts instead of letting write_text() create targets outside project_dir.
-    conflicts = sorted(
-        rel_path.as_posix()
-        for rel_path in planned_files
-        if (target.project_dir / rel_path).exists()
-        or (target.project_dir / rel_path).is_symlink()
-    )
-    if conflicts and not force:
-        conflict_list = ", ".join(conflicts)
-        raise click.ClickException(
-            f"Refusing to overwrite existing files in {target.display_dir}: "
-            f"{conflict_list}. Pass --force to overwrite."
-        )
+    _validate_target_paths(target, planned_files, force=force)
 
     try:
         target.project_dir.mkdir(exist_ok=True, parents=True)

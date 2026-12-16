@@ -61,6 +61,8 @@ def isolated_utils_module() -> Iterator[None]:
         ("My Sales App", "my-sales-app"),
         ("sales_tracker_2026", "sales-tracker-2026"),
         ("  --Hello!! World--  ", "hello-world"),
+        ("streamlit", "streamlit-app"),
+        ("Streamlit", "streamlit-app"),
         ("!!!", "my-app"),
         ("", "my-app"),
     ],
@@ -69,6 +71,8 @@ def isolated_utils_module() -> Iterator[None]:
         "spaced_title",
         "snake_case",
         "punctuation_and_padding",
+        "streamlit_self_dep_avoided",
+        "streamlit_uppercase_self_dep_avoided",
         "symbols_only_fallback",
         "empty_fallback",
     ],
@@ -83,6 +87,7 @@ def test_normalize_package_name(raw_name: str, expected: str) -> None:
     [
         ("my-sales-app", "My sales app"),
         ("sales_tracker", "Sales tracker"),
+        ("my app", "My app"),
         ("Sales Dashboard", "Sales Dashboard"),
         ("MyApp", "MyApp"),
         ("dashboard", "Dashboard"),
@@ -92,6 +97,7 @@ def test_normalize_package_name(raw_name: str, expected: str) -> None:
     ids=[
         "kebab_case",
         "snake_case",
+        "lowercase_spaced_sentence_cased",
         "spaced_title_preserved",
         "camel_case_preserved",
         "single_lowercase_word",
@@ -130,6 +136,66 @@ def test_init_simple_template_creates_valid_runnable_project(
     at = AppTest.from_file(project_dir / "streamlit_app.py", default_timeout=30).run()
     assert not at.exception
     assert at.title[0].value == "Sales tracker"
+
+
+def test_init_simple_template_with_emoji_title_runs_in_apptest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-BMP emoji titles generate valid UTF-8 Python literals that run cleanly."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(
+        cli.main, ["init", "🚀 Rocket App", "--template", "simple", "--yes"]
+    )
+
+    assert result.exit_code == 0
+    project_dir = tmp_path / "🚀 Rocket App"
+    app_source = (project_dir / "streamlit_app.py").read_text(encoding="utf-8")
+    assert "\\ud83d" not in app_source
+    assert "🚀 Rocket App" in app_source
+
+    at = AppTest.from_file(project_dir / "streamlit_app.py", default_timeout=30).run()
+    assert not at.exception
+    assert at.title[0].value == "🚀 Rocket App"
+
+
+def test_init_streamlit_directory_avoids_self_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory named 'streamlit' keeps its folder/title but avoids self-dependency."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(cli.main, ["init", "streamlit", "--yes"])
+
+    assert result.exit_code == 0
+    project_dir = tmp_path / "streamlit"
+    assert project_dir.is_dir()
+    pyproject = tomllib.loads(
+        (project_dir / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert pyproject["project"]["name"] == "streamlit-app"
+    assert '"Streamlit"' in (project_dir / "streamlit_app.py").read_text(
+        encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("raw_dir", ["", "   "], ids=["empty", "whitespace"])
+def test_init_empty_directory_arg_normalizes_to_dot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_dir: str
+) -> None:
+    """Empty or whitespace-only DIRECTORY arguments normalize to '.' cleanly."""
+    project_dir = tmp_path / "blank-arg-app"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    runner = CliRunner()
+    result = runner.invoke(cli.main, ["init", raw_dir, "--yes"])
+
+    assert result.exit_code == 0
+    assert (project_dir / "streamlit_app.py").is_file()
+    assert "cd " not in result.output
 
 
 @pytest.mark.usefixtures("isolated_utils_module")
@@ -320,8 +386,69 @@ def test_init_blocks_dangling_symlink_and_unlinks_with_force(
     assert not outside_target.exists()
 
 
+def test_init_rejects_symlinked_parent_directory_escaping_project(
+    tmp_path: Path,
+) -> None:
+    """Symlinked parent directories resolving outside project_dir are rejected even with --force."""
+    project_dir = tmp_path / "sym-parent-app"
+    project_dir.mkdir()
+    outside_pages = tmp_path / "outside_pages"
+    outside_pages.mkdir()
+    outside_config = tmp_path / "outside_config"
+    outside_config.mkdir()
+    shared_config = outside_config / "config.toml"
+    shared_config.write_text("# shared config\n", encoding="utf-8")
+
+    try:
+        (project_dir / "app_pages").symlink_to(outside_pages, target_is_directory=True)
+        (project_dir / ".streamlit").symlink_to(
+            outside_config, target_is_directory=True
+        )
+    except OSError:  # pragma: no cover - Windows without symlink privilege
+        pytest.skip("Symlinks not supported in this environment")
+
+    runner = CliRunner()
+    blocked = runner.invoke(
+        cli.main, ["init", str(project_dir), "--template", "advanced", "--yes"]
+    )
+    assert blocked.exit_code != 0
+    assert "symlinked directory outside" in blocked.output
+    assert list(outside_pages.iterdir()) == []
+    assert not (project_dir / "pyproject.toml").exists()
+
+    forced = runner.invoke(
+        cli.main,
+        ["init", str(project_dir), "--template", "advanced", "--yes", "--force"],
+    )
+    assert forced.exit_code != 0
+    assert "symlinked directory outside" in forced.output
+    assert shared_config.read_text(encoding="utf-8") == "# shared config\n"
+    assert list(outside_pages.iterdir()) == []
+    assert not (project_dir / "pyproject.toml").exists()
+
+
+def test_init_rejects_file_blocking_required_parent_directory(
+    tmp_path: Path,
+) -> None:
+    """A regular file where a required subdirectory must go aborts before writing any files."""
+    project_dir = tmp_path / "blocked-parent-app"
+    project_dir.mkdir()
+    (project_dir / "app_pages").write_text("not a directory\n", encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.main,
+        ["init", str(project_dir), "--template", "advanced", "--yes", "--force"],
+    )
+
+    assert result.exit_code != 0
+    assert "Cannot create directory app_pages" in result.output
+    assert not (project_dir / "pyproject.toml").exists()
+    assert not (project_dir / "streamlit_app.py").exists()
+
+
 def test_init_advanced_skips_local_dev_and_secret_artifacts(tmp_path: Path) -> None:
-    """Editable-install caches, lockfiles, and secret files are excluded on copy."""
+    """Advanced template excludes editable-install caches, lockfiles, and secret files."""
     fake_starter = tmp_path / "starter"
     (fake_starter / ".streamlit").mkdir(parents=True)
     (fake_starter / "__pycache__").mkdir()
@@ -378,9 +505,21 @@ def test_init_abort_exits_cleanly(
                 "cd uv-app",
                 "uv sync",
                 "uv run streamlit run streamlit_app.py",
+                "run inside uv-app for AI coding agents",
                 "uv run streamlit skills --yes",
             ),
             (),
+        ),
+        (
+            None,
+            "advanced",
+            ".",
+            (
+                "streamlit run streamlit_app.py",
+                "Optional (for AI coding agents):",
+                "streamlit skills --yes",
+            ),
+            ("cd ", "uv sync", "run inside"),
         ),
         (
             None,
@@ -389,15 +528,29 @@ def test_init_abort_exits_cleanly(
             (
                 "cd pip-app",
                 "streamlit run streamlit_app.py",
+                "run inside pip-app for AI coding agents",
                 "streamlit skills --yes",
             ),
             ("uv sync",),
         ),
         (
+            "/usr/local/bin/uv",
+            "simple",
+            "uv-simple",
+            (
+                "cd uv-simple",
+                "uv run streamlit run streamlit_app.py",
+            ),
+            ("uv sync", "streamlit skills"),
+        ),
+        (
             None,
             "simple",
             "my app/",
-            ("streamlit run 'my app/streamlit_app.py'",),
+            (
+                "cd 'my app/'",
+                "streamlit run streamlit_app.py",
+            ),
             ("uv sync", "//", "streamlit skills"),
         ),
         (
@@ -410,7 +563,9 @@ def test_init_abort_exits_cleanly(
     ],
     ids=[
         "advanced_with_uv",
+        "advanced_without_uv_dot",
         "advanced_without_uv",
+        "simple_with_uv",
         "simple_without_uv_spaces_and_slash",
         "simple_without_uv_dot",
     ],
@@ -426,6 +581,7 @@ def test_init_next_steps_adapt_to_uv_availability(
 ) -> None:
     """Printed next steps adapt to uv availability, template, and directory path."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
     runner = CliRunner()
 
     with patch("shutil.which", return_value=uv_path):
@@ -438,6 +594,33 @@ def test_init_next_steps_adapt_to_uv_availability(
         assert snippet in result.output
     for snippet in unexpected_snippets:
         assert snippet not in result.output
+
+
+@pytest.mark.parametrize(
+    ("display_dir", "expected_cd"),
+    [
+        ("my-app", "cd my-app"),
+        (r"apps\my-app", r"cd apps\my-app"),
+        ("my app", 'cd "my app"'),
+        (r"apps\my app", r'cd "apps\my app"'),
+    ],
+    ids=["plain", "backslash_path", "spaces", "backslash_and_spaces"],
+)
+def test_init_next_steps_windows_quoting(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    display_dir: str,
+    expected_cd: str,
+) -> None:
+    """Windows next steps avoid POSIX single quotes and double-quote paths with spaces."""
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    st_init._print_next_steps(display_dir, "simple", has_uv=False)
+    output = capsys.readouterr().out
+
+    assert expected_cd in output
+    assert "'" not in output
+    assert "streamlit run streamlit_app.py" in output
 
 
 def test_init_raises_on_unknown_template(tmp_path: Path) -> None:

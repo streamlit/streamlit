@@ -221,7 +221,7 @@ Keep features, widget keys, query parameters, page URLs, and data logic intact, 
 **IMPORTANT - Use templates:**
 
 When scaffolding a **new production-ready Streamlit project** (`uv`, `ruff`, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), run `streamlit init <dir> --template advanced --yes` (or copy `assets/templates/project-starter/` and rename `AGENTS.template.md` to `AGENTS.md`):
-- Skip it for quick prototypes (`streamlit init <dir> --template simple --yes` or a standalone `streamlit_app.py`) or when adding an app to an existing repository; follow that repository's tooling instead
+- For quick prototypes, use `streamlit init <dir> --template simple --yes` or a standalone `streamlit_app.py`. When adding an app to an existing repository, follow that repository's tooling instead
 - Works for both multipage (`st.navigation` + `app_pages/`) and single-page apps — for a single-page app, drop `app_pages/`, put page code directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`
 - Combine with any domain UI template from `assets/templates/apps/` and theme from `assets/templates/themes/configs/` as needed
 - See `assets/templates/README.md` for how the template folders fit together

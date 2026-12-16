@@ -581,14 +581,14 @@ def main_skills(global_mode: bool, yes: bool) -> None:
     default=None,
     help=(
         "Project template to generate: 'simple' for a minimal single-file app "
-        "or 'advanced' for a production-ready multipage project."
+        "or 'advanced' for a multipage project with linting, type checking, and tests."
     ),
 )
 @click.option(
     "-y",
     "--yes",
     is_flag=True,
-    help="Skip interactive prompts and use defaults.",
+    help="Skip interactive prompts and do not launch the app.",
 )
 @click.option(
     "-f",
@@ -606,8 +606,8 @@ def main_init(
 
     If DIRECTORY is specified, create it and initialize the project there.
     Otherwise initialize in the current directory if it is empty, or create
-    a new subdirectory if the current directory is not empty. In
-    non-interactive terminals or with --yes, uses defaults and skips
+    a new subdirectory if the current directory is not empty. With --yes or
+    in non-interactive terminals, skips prompts and uses defaults without
     launching the app.
 
     \b

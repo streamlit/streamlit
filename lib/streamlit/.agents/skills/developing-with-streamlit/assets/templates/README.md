@@ -16,7 +16,7 @@ Ready-to-use templates bundled with the `developing-with-streamlit` skill. Combi
 project-starter/
 ├── pyproject.toml          # Dependencies, Ruff, ty, and pytest configuration
 ├── .gitignore              # Secrets, .env, skill symlinks, caches
-├── AGENTS.template.md      # Coding-agent instructions (renamed to AGENTS.md on init/copy)
+├── AGENTS.template.md      # Coding-agent instructions (streamlit init creates AGENTS.md; rename if copying manually)
 ├── README.md               # Quickstart, checks, and deployment notes
 ├── .streamlit/
 │   └── config.toml         # App & theme configuration
