@@ -21,10 +21,10 @@ agents and AI review already work, and the site publishes them when the release 
 A feature lands in `streamlit/streamlit` with its docstring. Everything else is written in
 `streamlit/docs` around release day: the API reference page, its tile, the menu entry,
 concept pages, tutorials, and release notes. Every minor release in the last year has a PR
-like streamlit/docs#1606 ("Update docs for Streamlit 1.67.0 release"). It's written from
-the changelog by whoever runs the release, not by the feature's author. Pages that the
-release PR misses drift until someone sweeps them: streamlit/docs#1589 fixed outdated
-content in 99 files for 1.66.0.
+like streamlit/docs#1606 ("Update docs for Streamlit 1.67.0 release"). The release manager
+writes these pages from the changelog after the feature PRs merge, not the feature's author.
+Pages that the release PR misses drift until someone sweeps them: streamlit/docs#1589 fixed
+outdated content in 99 files for 1.66.0.
 
 Automation in `streamlit/streamlit` (`implementing-feature`, `ai-pr-review`, and
 `ai-update-docs.yml`) can update docstrings, internal docs, and the bundled
@@ -126,8 +126,8 @@ public/images     -> ../streamlit/docs/images
 public/_redirects -> ../streamlit/docs/_redirects
 ```
 
-The symlinks keep the five loaders and every `/images/...` URL unchanged. The first
-implementation step confirms that:
+The symlinks keep the five loaders and every `/images/...` URL unchanged. During the
+cutover prototype, verify that:
 
 - webpack resolves the `../content/index.md` import in `pages/index.js` through the symlink
 - the export copies the symlinked files into `out/`
@@ -153,7 +153,7 @@ Other changes in the docs repo:
   `develop`.
 - The README's contributing section points content changes to `streamlit/streamlit`, and its
   Windows setup notes that symlinks require `core.symlinks=true` (Developer Mode) or WSL,
-  verified alongside the step-one symlink check.
+  verified during the cutover prototype.
 
 ### 3. What the pin points at
 
@@ -169,11 +169,11 @@ Commits on `develop` reach the site only through a release, so pages for unrelea
 features never go live early.
 
 Urgent fixes are rare: wrong security guidance, broken Community Cloud instructions, or a
-wrong install command. They merge to `develop` first in a PR that only touches `docs/`,
-`cherry-pick-to-release-branch.yml` puts them on the branch of the latest release, and the
-release manager dispatches the §4 workflow with that commit. Docs for a dated Community
-Cloud or Streamlit in Snowflake launch take the same path. Everything else, typo fixes
-included, waits for the next release, about two weeks at most.
+wrong install command. They merge to `develop` first in a PR that only touches `docs/`. The
+release manager then runs `cherry-pick-to-release-branch.yml` to put them on the branch of
+the latest release, and dispatches the §4 workflow with that commit. Docs for a dated
+Community Cloud or Streamlit in Snowflake launch take the same path. Everything else, typo
+fixes included, waits for the next release, about two weeks at most.
 
 A new check in `release-tag-and-pr-creation.yml` keeps a release from dropping those
 cherry-picks. Without it, both branch-creation workflows lose them:
@@ -184,10 +184,12 @@ cherry-picks. Without it, both branch-creation workflows lose them:
 - `release-branch-creation.yml` branches from a cutoff nightly, so a minor release lacks a
   fix that merged to `develop` after the cutoff.
 
-Before tagging any release, the check fails when a commit that changed `docs/` on any
-`release/X.Y.*` branch after the `X.Y.0` tag, where `X.Y` is the latest minor release, has
-no equivalent on the new release branch. The release manager then cherry-picks the missing
-commit and runs the workflow again. The check compares changes (`git log --cherry-pick`),
+Before any release is tagged, the check collects every commit that changed `docs/` on a
+`release/X.Y.*` branch after the `X.Y.0` tag, where `X.Y` is the newest minor version
+already released, and fails if any has no equivalent on the new release branch. The release
+manager then cherry-picks the missing commit and runs the workflow again. The workflow's
+branch-existence check switches from `git fetch --depth=1` to `git ls-remote` so the
+comparison sees full branch history. The check compares changes (`git log --cherry-pick`),
 not SHAs, because cherry-picks get new SHAs. A workflow input lists commits to skip, for a
 cherry-pick whose conflict resolution changed its patch. Each entry must be a full
 40-character SHA, validated and passed through `env:` like the workflow's existing inputs.
@@ -195,7 +197,9 @@ cherry-pick whose conflict resolution changed its patch. Each entry must be a fu
 Release notes for a minor release have to be in the pinned commit, so they're written
 before the tag:
 
-- `scripts/changelog_fetch_prs.py` accepts a branch ref in addition to a tag.
+- `scripts/changelog_fetch_prs.py` accepts a branch ref in addition to a tag. Docs-only PRs
+  use `change:docs` with `impact:internal` so `scripts/changelog_categorize_prs.py` excludes
+  them from the library release notes.
 - `generating-changelog` takes the release-branch tip, the new version, and the release date
   instead of the new tag, and writes the notes into `<year>.md` and `_index.md` in
   `docs/content/develop/quick-references/release-notes/` instead of `work-tmp/`.
@@ -204,33 +208,39 @@ before the tag:
   tag.
 - The release merge PR brings the notes back to `develop`.
 - A second new check in `release-tag-and-pr-creation.yml` fails when a minor release has no
-  release-notes section for its version.
+  release-notes section for its version or for the previous minor release (catching an
+  unmerged release merge PR).
 
 ### 4. Release PR in `streamlit/docs`
 
 A workflow in `streamlit/docs` replaces most of the manual release PR. It runs hourly. When
 PyPI has a final release newer than the pinned version, it opens a release PR, or updates
-the one that's already open. Nightly tags and releases that are still publishing don't
-trigger it, because neither is a final release on PyPI yet. The workflow then:
+the one that's already open. When updating an already open release PR, the scheduled run
+keeps an existing post-tag commit for the same release version instead of resetting it back
+to the tag. Nightly tags and releases that are still publishing don't trigger it, because
+neither is a final release on PyPI yet. The workflow then:
 
 1. Moves the submodule to the release tag (§3).
-2. For minor releases (`X.Y.0`), generates docstrings for the new version with
-   `python/generate.py`, as `make docstrings` does today. Patch releases (`X.Y.Z`) skip
-   steps 2 and 3 and only advance the submodule pin, matching `python/build.py` (`micro == 0`)
-   and keeping the public version selector minor-only.
-3. For minor releases (`X.Y.0`), compares the `<Cloud>` embeds in the previous and new
+2. Whenever the target commit's minor version (`X.Y.0`) is not yet in
+   `python/streamlit.json`, generates `X.Y.0` docstrings with `python/generate.py` (as
+   `make docstrings` does today, without adding `X.Y.Z` patch keys so the version selector
+   stays minor-only). If `X.Y.0` is already present, skips steps 2 and 3.
+3. When step 2 generated docstrings, compares the `<Cloud>` embeds in the previous and new
    docstrings, and lists the example apps to deploy. Step 5 of the docs repo's
    `updating-docs-for-release` skill does this by hand today.
-4. Puts `git diff --stat` of `docs/` between the two pins in the PR body, plus the
-   placeholder tile images that the validator (§6) reports for the new pin.
+4. Puts `git diff --stat` of `docs/` between the two pins in the PR body, lists any new
+   `<Cloud>` embeds added in `docs/content/` between the two pins (covering concept and
+   tutorial pages), and lists placeholder tile images reported by
+   `scripts/check_docs_content.py` (skipped when that script isn't in the pinned commit, as
+   on the initial migration pin).
 
 For an urgent fix, the release manager dispatches the workflow with the commit to pin. It
-then moves the submodule to that commit and skips steps 2 and 3 only when the target
-commit's minor version is already present in `python/streamlit.json`, so an urgent dispatch
-before a new minor release's docs PR merges doesn't leave that minor release without
-docstrings. The workflow reads the pinned version from `lib/pyproject.toml` in the pinned
-commit. On a release branch, that's the released version, so PyPI has nothing newer and
-later scheduled runs leave the urgent-fix pin in place until the next release.
+moves the submodule to that commit and follows the same steps 2–4 (skipping steps 2 and 3
+only when the target commit's minor version is already in `python/streamlit.json`, so an
+urgent dispatch before a new minor release's docs PR merges doesn't leave that minor release
+without docstrings). The workflow reads the pinned version from `lib/pyproject.toml` in the
+pinned commit. On a release branch, that's the released version, so PyPI has nothing newer
+and later scheduled runs leave the urgent-fix pin in place until the next release.
 
 Merging the PR publishes the docs. The "What's new" tiles in `pages/index.js` stay in the
 docs repo, and the release manager updates them in this PR. The workflow polls on a schedule
@@ -253,27 +263,33 @@ so `streamlit/streamlit` doesn't need a `streamlit/docs` token; a `repository_di
   covers `docs/content` as well as internal docs, scoped to pages related to recently merged
   PRs (or in a separate job) so it stays within its 30-minute timeout.
 - Tile images come from a designer's Figma template; agents don't generate them. A PR that
-  adds a command uses a shared placeholder image when the real one isn't ready, and the
-  validator (§6) lists placeholder uses so the release PR catches them.
-- Example apps for new docstring examples still go to
-  `streamlit/docs:python/api-examples-source/`, as they do today.
+  adds a command uses a shared placeholder image when the real one isn't ready.
+  `release-tag-and-pr-creation.yml` warns on placeholder uses before tagging so real artwork
+  can be cherry-picked onto the release branch in time, and the §4 release PR lists any that
+  remain.
+- Example apps for new docstring, concept, and tutorial embeds still go to
+  `streamlit/docs:python/api-examples-source/` and its sibling folders (`concept-source/`,
+  `tutorial-source/`), as they do today.
 
 ### 6. Checks in `streamlit/streamlit`
 
 `streamlit/docs` publishes the site. Validate proposed pages in `streamlit/streamlit` so
 broken pages surface before release.
 
-**Content validator.** `scripts/check_docs_content.py` runs in `make check`, in pre-commit,
-and in CI when `docs/` changes. It checks that:
+**Content validator.** `scripts/check_docs_content.py` is stdlib-only and runs in
+`make check`, in pre-commit, and in CI when `docs/` changes. It checks that:
 
 - every routable page (excluding `index.md` and `menu.md`) has a `title` and a `slug`, and
   slugs are unique
 - every routable page has a `menu.md` entry, and every internal menu URL has a page
 - every `/images/...` reference exists in `docs/images/`
 - every internal link points to a slug or to a redirect source in `docs/_redirects`
-- every MDX tag is a known component, and every `<Autofunction function="streamlit.…">`
-  names something that `streamlit` exports, apart from an allowlist of removed commands
-  whose pages stay for older versions
+- every custom MDX tag names a registered site component (standard HTML tags are allowed)
+- every `<Autofunction function="streamlit.…">` names something that `streamlit` exports,
+  apart from an allowlist of removed commands whose pages stay for older versions. This
+  check runs in `make check` and CI (where `streamlit` is installed) and is skipped in
+  `enforce-pre-commit.yml`'s bare Python environment and when invoked from `streamlit/docs`
+  (§4 step 4).
 
 It also reports placeholder tile images. The validator PR fixes or allowlists whatever the
 validator flags in today's content.
@@ -304,29 +320,34 @@ still fail the PR that introduces them.
   intentionally dropped unless an `oxfmt` hook for `docs/**/*.md` formats without noisy
   diffs across the imported pages.
 - `CODEOWNERS` assigns `docs/` to an owner (open question 2).
-- PRs that only touch `docs/` skip the Python, frontend, and E2E suites. The skip happens
+- PRs that only touch `docs/` skip the Python, frontend, and E2E suites on `pull_request`
+  events only (never `push` or `workflow_call`, so `release.yml` always runs the full suite
+  even when a minor release tag's tip commit only adds release notes). The skip happens
   inside the jobs rather than through `paths-ignore`, because required checks that never
   report block the merge.
 
 ### 7. Migration
 
-1. Right after a minor release, freeze content PRs in `streamlit/docs`.
+1. Right after a minor release ships and its existing docs PR (release notes and
+   `python/streamlit.json` entry) merges in `streamlit/docs`, freeze content PRs in
+   `streamlit/docs`.
 2. Land the import in `streamlit/streamlit` in two PRs:
-   - First, import `content/`, `public/images/`, and `public/_redirects` into `docs/`
-     together with the non-workflow repo settings that PR and release CI need (`pyproject.toml`
-     ruff `extend-exclude`, `.pre-commit-config.yaml` large-file limit for `docs/images/`, and
-     `scripts/check_license_headers.py` ignoring `docs/`), and cherry-pick that intact commit
+   - First, import `content/`, `public/images/`, and `public/_redirects` into `docs/` along
+     with the non-workflow repo settings CI needs: `pyproject.toml` ruff `extend-exclude`,
+     `.pre-commit-config.yaml` large-file limit for `docs/images/`, and
+     `scripts/check_license_headers.py` ignoring `docs/`. Cherry-pick that intact commit
      onto the release branch of the release that just shipped. Keeping `.github/workflows/`
      out of this commit lets `cherry-pick-to-release-branch.yml` push it with `GITHUB_TOKEN`,
      keeps `release.yml`'s lint job green, and preserves the patch-id for the §3 check that
      carries the import into the next patch release.
    - Second, land the validator, CI workflow changes, and `CODEOWNERS` on `develop` only.
-3. In `streamlit/docs`, add the submodule pinned to that commit, replace the folders with
-   symlinks, update `.github/workflows/postbuild-scripts.yml` to initialize the submodule,
-   and add the release workflow. Verify a representative redirect, versioned API page,
-   image, and export in a Netlify deploy preview before merging the cutover PR. Update the
-   README and trim the `updating-docs-for-release` skill to the steps in §4. The site-build
-   job (§6) lands in `streamlit/streamlit` after this step, because it needs the symlinks.
+3. In `streamlit/docs`, pin the submodule to the import cherry-pick on the shipped release
+   branch, replace the folders with symlinks, update
+   `.github/workflows/postbuild-scripts.yml` to initialize the submodule, and add the release
+   workflow. Verify a representative redirect, versioned API page, image, and export in a
+   Netlify deploy preview before merging the cutover PR. Update the README and trim the
+   `updating-docs-for-release` skill to the steps in §4. The site-build job (§6) lands in
+   `streamlit/streamlit` after this step, because it needs the symlinks.
 4. Port open `streamlit/docs` PRs that touch content to `streamlit/streamlit`, and close
    them with a pointer.
 5. Lift the freeze.
