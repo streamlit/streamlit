@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
+import threading
 import unittest
 from copy import deepcopy
 from dataclasses import dataclass
@@ -69,6 +71,7 @@ from streamlit.runtime.state.common import (
     PersistStateOption,
     WidgetMetadata,
 )
+from streamlit.runtime.state.safe_session_state import SafeSessionState
 from streamlit.runtime.state.session_state import (
     KeyIdMapper,
     Serialized,
@@ -6651,7 +6654,6 @@ def test_reset_widget_value_compare_and_clear_and_stop_vs_rerun() -> None:
         StopException,
     )
     from streamlit.runtime.scriptrunner_utils.script_requests import RerunData
-    from streamlit.runtime.state.safe_session_state import SafeSessionState
 
     state = SessionState()
     metadata: WidgetMetadata[str] = WidgetMetadata(
@@ -6792,7 +6794,6 @@ def test_carried_wire_bytes_and_unrelated_fragment_preserve_edit() -> None:
 
 def test_shared_lock_exclusive_claim_and_emitted_reset_retirement() -> None:
     """Concurrent SafeSessionState wrappers share one lock, claim exclusively, and retire only emitted tokens."""
-    from streamlit.runtime.state.safe_session_state import SafeSessionState
 
     state = SessionState()
     safe_a = SafeSessionState(state, lambda: None)
@@ -6849,9 +6850,6 @@ def test_blocking_callback_does_not_stall_replacement_and_obsolete_finish_preser
     None
 ):
     """User callbacks run outside the shared lock, and an obsolete runner's finish never clears newer changes."""
-    import threading
-
-    from streamlit.runtime.state.safe_session_state import SafeSessionState
 
     state = SessionState()
     safe_old = SafeSessionState(state, lambda: None)
@@ -6884,7 +6882,6 @@ def test_blocking_callback_does_not_stall_replacement_and_obsolete_finish_preser
     safe_old.on_script_finished(frozenset({cb_meta.id, tracked_meta.id}))
 
     # Thread 1 triggers the blocking callback on safe_old.
-    import contextvars
 
     ws_cb = WidgetStatesProto()
     w_cb = ws_cb.widgets.add()
@@ -6927,7 +6924,6 @@ def test_superseded_finish_preserves_triggers_and_path1_deletes_path2_callback()
     None
 ):
     """Superseded runner finish is a no-op on triggers/tokens; Path-1 deletion suppresses Path-2 callback."""
-    from streamlit.runtime.state.safe_session_state import SafeSessionState
 
     state = SessionState()
     safe_initial = SafeSessionState(state, lambda: None)
@@ -6990,3 +6986,193 @@ def test_superseded_finish_preserves_triggers_and_path1_deletes_path2_callback()
     w_p2.json_value = json.dumps({"a": 1})
     state.on_script_will_rerun(ws_both)
     assert path2_called == []
+
+
+def test_callback_exception_updates_run_epoch_and_init_does_not_block_on_lock() -> None:
+    """Raising in a callback still updates SafeSessionState._run_epoch; __init__ never blocks on state._lock."""
+    state = SessionState()
+    safe = SafeSessionState(state, lambda: None)
+
+    def failing_cb() -> None:
+        raise RuntimeError("boom")
+
+    meta: WidgetMetadata[bool] = WidgetMetadata(
+        id="$$ID-abc-fail_btn",
+        deserializer=lambda x: bool(x),
+        serializer=lambda x: x,
+        value_type="trigger_value",
+        callback=failing_cb,
+    )
+    safe.register_widget(meta, "fail_btn")
+    safe.on_script_finished(frozenset({meta.id}))
+
+    ws = WidgetStatesProto()
+    w = ws.widgets.add()
+    w.id = meta.id
+    w.trigger_value = True
+
+    with pytest.raises(RuntimeError, match="boom"):
+        safe.on_script_will_rerun(ws)
+
+    assert safe._run_epoch == state._run_epoch
+    # Because _run_epoch matches, cleanup for this failed run executes normally.
+    safe.on_script_finished(frozenset({meta.id}))
+    assert state[meta.id] is False
+
+    # Holding state._lock on a worker thread must NOT block SafeSessionState.__init__.
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_lock() -> None:
+        with state._lock:
+            lock_held.set()
+            release_lock.wait(timeout=5)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    assert lock_held.wait(timeout=2)
+    try:
+        other = SafeSessionState(state, lambda: None)
+        assert other._run_epoch == state._run_epoch
+    finally:
+        release_lock.set()
+        holder.join(timeout=2)
+
+
+def test_superseded_runner_skips_path2_and_path2_deletion_suppresses_sibling() -> None:
+    """Superseded runner after slow Path-1 skips Path-2/post-callback mutations; Path-2 widget A deleting B skips B."""
+    state = SessionState()
+    safe_old = SafeSessionState(state, lambda: None)
+    safe_new = SafeSessionState(state, lambda: None)
+
+    cb_entered = threading.Event()
+    release_cb = threading.Event()
+    path2_calls: list[str] = []
+
+    def slow_path1() -> None:
+        cb_entered.set()
+        release_cb.wait(timeout=5)
+
+    p1_meta: WidgetMetadata[bool] = WidgetMetadata(
+        id="$$ID-abc-slow_p1",
+        deserializer=lambda x: bool(x),
+        serializer=lambda x: x,
+        value_type="trigger_value",
+        callback=slow_path1,
+    )
+    p2_meta: WidgetMetadata[dict[str, Any]] = WidgetMetadata(
+        id="$$ID-abc-p2_comp",
+        deserializer=lambda x: x if isinstance(x, dict) else {"v": 0},
+        serializer=lambda x: json.dumps(x),
+        value_type="json_value",
+        callbacks={"v": lambda: path2_calls.append("p2_fired")},
+    )
+    safe_old.register_widget(p1_meta, "slow_p1")
+    safe_old.register_widget(p2_meta, "p2_comp")
+    safe_old.on_script_finished(frozenset({p1_meta.id, p2_meta.id}))
+
+    ws_old = WidgetStatesProto()
+    w1 = ws_old.widgets.add()
+    w1.id = p1_meta.id
+    w1.trigger_value = True
+
+    thread_ctx = contextvars.copy_context()
+    t = threading.Thread(
+        target=thread_ctx.run, args=(safe_old.on_script_will_rerun, ws_old)
+    )
+    t.start()
+    assert cb_entered.wait(timeout=2)
+
+    # Replacement runner starts with a Path-2 JSON update.
+    ws_new = WidgetStatesProto()
+    w2 = ws_new.widgets.add()
+    w2.id = p2_meta.id
+    w2.json_value = json.dumps({"v": 1})
+    safe_new.on_script_will_rerun(ws_new)
+    assert path2_calls == ["p2_fired"]
+
+    # Release superseded runner: it must NOT run Path-2 again against safe_new's state.
+    release_cb.set()
+    t.join(timeout=2)
+    assert not t.is_alive()
+    assert path2_calls == ["p2_fired"]
+
+    # Path-2 widget A deleting Path-2 widget B's key suppresses B's callback.
+    sibling_calls: list[str] = []
+
+    def comp_a_cb() -> None:
+        sibling_calls.append("a")
+        del state["comp_b"]
+
+    comp_a: WidgetMetadata[dict[str, Any]] = WidgetMetadata(
+        id="$$ID-abc-comp_a",
+        deserializer=lambda x: x if isinstance(x, dict) else {"x": 0},
+        serializer=lambda x: json.dumps(x),
+        value_type="json_value",
+        callbacks={"x": comp_a_cb},
+    )
+    comp_b: WidgetMetadata[dict[str, Any]] = WidgetMetadata(
+        id="$$ID-abc-comp_b",
+        deserializer=lambda x: x if isinstance(x, dict) else {"y": 0},
+        serializer=lambda x: json.dumps(x),
+        value_type="json_value",
+        callbacks={"y": lambda: sibling_calls.append("b")},
+    )
+    state.register_widget(comp_a, "comp_a")
+    state.register_widget(comp_b, "comp_b")
+    state.on_script_finished(frozenset({comp_a.id, comp_b.id}))
+
+    ws_ab = WidgetStatesProto()
+    wa = ws_ab.widgets.add()
+    wa.id = comp_a.id
+    wa.json_value = json.dumps({"x": 1})
+    wb = ws_ab.widgets.add()
+    wb.id = comp_b.id
+    wb.json_value = json.dumps({"y": 1})
+    state.on_script_will_rerun(ws_ab)
+    assert sibling_calls == ["a"]
+
+
+def test_reset_widget_value_mismatch_still_records_reset_token_and_consumed_bytes() -> (
+    None
+):
+    """When a newer batch replaces expected_value mid-commit, reset_widget_value still arms reset_token."""
+    state = SessionState()
+    meta: WidgetMetadata[str] = WidgetMetadata(
+        id="$$ID-abc-mismatch_ed",
+        deserializer=lambda x: x if x is not None else "empty",
+        serializer=lambda x: x,
+        value_type="string_value",
+        track_incoming_changes=True,
+    )
+    state.register_widget(meta, "mismatch_ed")
+    state.on_script_finished(frozenset({meta.id}))
+
+    ws_a = WidgetStatesProto()
+    wa = ws_a.widgets.add()
+    wa.id = meta.id
+    wa.string_value = "batch_a"
+    wire_a = wa.SerializeToString()
+    state.on_script_will_rerun(ws_a)
+
+    # Newer batch B arrives while A is still in flight.
+    ws_b = WidgetStatesProto()
+    wb = ws_b.widgets.add()
+    wb.id = meta.id
+    wb.string_value = "batch_b"
+    state.on_script_will_rerun(ws_b)
+
+    # A completes and compare-and-clears against expected_value="batch_a".
+    applied = state.reset_widget_value(
+        meta.id,
+        "empty",
+        expected_value="batch_a",
+        expected_wire_bytes=wire_a,
+        reset_token="1",
+    )
+    assert applied is False
+    # Batch B's value is preserved, while A's clear token is still armed!
+    assert state[meta.id] == "batch_b"
+    assert state.get_pending_widget_reset_token(meta.id) == "1"
+    state.acknowledge_widget_reset_token(meta.id, "1")
+    assert state.get_pending_widget_reset_token(meta.id) is None

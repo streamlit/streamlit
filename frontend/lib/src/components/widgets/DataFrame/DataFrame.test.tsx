@@ -102,6 +102,8 @@ describe("DataFrame widget", () => {
     ({
       getStringValue: vi.fn(),
       setStringValue: vi.fn(),
+      getElementState: vi.fn(),
+      setElementState: vi.fn(),
     }) as unknown as WidgetStateManager
 
   const emptyGridSelection = (): GridSelection => ({

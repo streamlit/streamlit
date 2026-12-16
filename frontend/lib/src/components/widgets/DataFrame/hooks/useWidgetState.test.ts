@@ -29,9 +29,13 @@ import useWidgetState from "./useWidgetState"
 const createMockWidgetMgr = (): {
   getStringValue: ReturnType<typeof vi.fn>
   setStringValue: ReturnType<typeof vi.fn>
+  getElementState: ReturnType<typeof vi.fn>
+  setElementState: ReturnType<typeof vi.fn>
 } => ({
   getStringValue: vi.fn(),
   setStringValue: vi.fn(),
+  getElementState: vi.fn(),
+  setElementState: vi.fn(),
 })
 
 const createMockColumn = (
@@ -2345,6 +2349,77 @@ describe("useWidgetState hook", () => {
         unlockedOptionalCol.getCell("draft")
       )
       expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+    })
+
+    it("echoes _last_cleared_submission_id on the next commit_edits submission after applying a tokenized clear", async () => {
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg: vi.fn(),
+        formsDataChanged: vi.fn(),
+      })
+      const editableColumns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "ack-token-editor",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        disableOnEdit: true,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr,
+            originalNumRows: 2,
+            originalColumns: editableColumns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      // Submit batch 1 (disableOnEdit syncs via microtask).
+      await act(async () => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("first")
+        )
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      const firstPayload = JSON.parse(
+        widgetMgr.getStringValue({ id: "ack-token-editor", formId: "" }) ??
+          "{}"
+      ) as Record<string, unknown>
+      const firstSubmissionId = String(firstPayload._submission_id)
+      expect(firstSubmissionId).not.toBe("undefined")
+      expect(firstPayload._last_cleared_submission_id).toBeUndefined()
+
+      // Backend sends matching clearEditingState delta with clearedSubmissionId.
+      rerender({
+        element: DataframeProto.create({
+          id: "ack-token-editor",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          disableOnEdit: true,
+          clearEditingState: true,
+          clearedSubmissionId: firstSubmissionId,
+        }),
+      })
+
+      // Submit batch 2 -> must echo _last_cleared_submission_id matching batch 1.
+      await act(async () => {
+        result.current.editingState.current.setCell(
+          0,
+          1,
+          createTextCell("second")
+        )
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      const secondPayload = JSON.parse(
+        widgetMgr.getStringValue({ id: "ack-token-editor", formId: "" }) ??
+          "{}"
+      ) as Record<string, unknown>
+      expect(secondPayload._last_cleared_submission_id).toBe(firstSubmissionId)
     })
   })
 })

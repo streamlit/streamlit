@@ -20,6 +20,11 @@ import { ScriptRunState } from "~lib/ScriptRunState"
 
 export const INITIAL_SCRIPT_RUN_ID = "<null>"
 
+export interface ScriptRunFinishedInfo {
+  sequence: number
+  scriptRunId: string
+}
+
 export interface ScriptRunContextProps {
   /**
    * The app's current ScriptRunState. This is used in combination with
@@ -95,6 +100,23 @@ export interface ScriptRunContextProps {
    * Consumed by: DataFrame (via useSubmittedRunScope)
    */
   scriptRunFinishedEarly?: boolean
+
+  /**
+   * Latest attributed finish per scope (`""` for full-script runs, or a
+   * fragment ID). Allows widgets that unmount while a run is in flight and
+   * remount after an unrelated fragment finishes to observe their own run's
+   * completion.
+   *
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
+
+  /**
+   * Latest terminal (non-`FINISHED_EARLY_FOR_RERUN`) finish per scope.
+   *
+   * Consumed by: DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunTerminalFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
 
   /**
    * Stops the currently running script. Used by widgets that provide a stop

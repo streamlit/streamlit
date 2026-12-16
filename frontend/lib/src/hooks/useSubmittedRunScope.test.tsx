@@ -286,4 +286,61 @@ describe("useSubmittedRunScope", () => {
     rerender()
     expect(result.current.isRunPending).toBe(false)
   })
+
+  it("unlocks after unmount when its own run finishes and an unrelated fragment finishes before remount", () => {
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg: vi.fn(),
+      formsDataChanged: vi.fn(),
+    })
+    const { wrapper, updateContext } = createContextWrapper()
+
+    const first = renderHook(
+      () =>
+        useSubmittedRunScope({
+          widgetMgr,
+          id: "w-popover",
+          keepLockedOnEarlyRerun: true,
+        }),
+      { wrapper }
+    )
+
+    act(() => {
+      first.result.current.markRunSubmitted()
+    })
+    expect(first.result.current.isRunPending).toBe(true)
+
+    // Widget unmounts (e.g. popover closes) while its full-script save runs.
+    first.unmount()
+
+    // While unmounted:
+    // 1) Its full-script save finishes terminally at sequence 2 (run-2).
+    // 2) An unrelated run_every fragment finishes at sequence 3 (run-3),
+    //    replacing the single latest scalar scriptRunFinished* fields.
+    const terminalByScope = new Map([
+      ["", { sequence: 2, scriptRunId: "run-2" }],
+      ["frag-timer", { sequence: 3, scriptRunId: "run-3" }],
+    ])
+    updateContext({
+      scriptRunId: "run-3",
+      scriptRunFinishedId: "run-3",
+      scriptRunFinishedSequence: 3,
+      scriptRunFinishedFragmentIds: ["frag-timer"],
+      scriptRunFinishedEarly: false,
+      scriptRunFinishedByScope: terminalByScope,
+      scriptRunTerminalFinishedByScope: terminalByScope,
+    })
+
+    // Widget remounts and observes the full-script completion in
+    // scriptRunTerminalFinishedByScope -> unlocks immediately.
+    const second = renderHook(
+      () =>
+        useSubmittedRunScope({
+          widgetMgr,
+          id: "w-popover",
+          keepLockedOnEarlyRerun: true,
+        }),
+      { wrapper }
+    )
+    expect(second.result.current.isRunPending).toBe(false)
+  })
 })

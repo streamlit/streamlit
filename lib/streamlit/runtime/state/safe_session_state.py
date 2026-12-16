@@ -21,7 +21,7 @@ from streamlit.runtime.scriptrunner_utils.exceptions import (
     RerunException,
     StopException,
 )
-from streamlit.runtime.state.session_state import _UNSET
+from streamlit.runtime.state.session_state import _RUN_EPOCH_LOCAL, _UNSET
 
 if TYPE_CHECKING:
     import threading
@@ -59,8 +59,10 @@ class SafeSessionState:
         object.__setattr__(self, "_lock", state._lock)
         object.__setattr__(self, "_yield_callback", yield_callback)
         object.__setattr__(self, "_emitted_reset_tokens", {})
-        with state._lock:
-            object.__setattr__(self, "_run_epoch", state._run_epoch)
+        # Snapshot the current epoch without acquiring state._lock because
+        # __init__ runs on the server event loop in AppSession._create_scriptrunner;
+        # reruns update _run_epoch atomically under state._lock in on_script_will_rerun.
+        object.__setattr__(self, "_run_epoch", state._run_epoch)
 
     def register_widget(
         self, metadata: WidgetMetadata[T], user_key: str | None
@@ -79,19 +81,28 @@ class SafeSessionState:
     ) -> None:
         self._yield_callback()
         self._emitted_reset_tokens.clear()
-        # SessionState.on_script_will_rerun advances _run_epoch, ingests widget
-        # states, records tracked changes, and collects Path-1 callbacks in one
-        # critical section, then releases the lock while invoking user callbacks
-        # so a blocking callback never stalls a fastReruns replacement runner.
-        run_epoch = self._state.on_script_will_rerun(
-            fresh_widget_states,
-            replay_trigger_states=replay_trigger_states,
-            replay_trigger_values=replay_trigger_values,
-            is_history_navigation=is_history_navigation,
-            advance_epoch=True,
-        )
-        # Bypass SafeSessionState.__setattr__ (which writes to session state).
-        object.__setattr__(self, "_run_epoch", run_epoch)  # noqa: PLC2801
+
+        def _record_run_epoch(epoch: int) -> None:
+            # Bypass SafeSessionState.__setattr__ (which writes to session state).
+            object.__setattr__(self, "_run_epoch", epoch)  # noqa: PLC2801
+
+        prev_receiver = getattr(_RUN_EPOCH_LOCAL, "receiver", None)
+        _RUN_EPOCH_LOCAL.receiver = _record_run_epoch
+        try:
+            # SessionState.on_script_will_rerun advances _run_epoch, ingests
+            # widget states, records tracked changes, and collects Path-1
+            # callbacks in one critical section (recording _run_epoch before any
+            # callback can raise or stop), then releases the lock while invoking
+            # user callbacks so a blocking callback never stalls a fastReruns
+            # replacement runner.
+            self._state.on_script_will_rerun(
+                fresh_widget_states,
+                replay_trigger_states=replay_trigger_states,
+                replay_trigger_values=replay_trigger_values,
+                is_history_navigation=is_history_navigation,
+            )
+        finally:
+            _RUN_EPOCH_LOCAL.receiver = prev_receiver
 
     def on_script_finished(
         self,
@@ -207,6 +218,13 @@ class SafeSessionState:
         """
         with self._lock:
             return self._state.get_pending_widget_reset_token(widget_id)
+
+    def acknowledge_widget_reset_token(self, widget_id: str, reset_token: str) -> None:
+        """Retire a pending reset token once a browser submission proves it
+        already applied that clear delta.
+        """
+        with self._lock:
+            self._state.acknowledge_widget_reset_token(widget_id, reset_token)
 
     def set_pre_run_value(self, user_key: str, value: Any) -> None:
         """Set a session_state value outside an active script run (for AppTest)."""

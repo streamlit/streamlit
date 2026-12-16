@@ -47,7 +47,10 @@ export {
   INITIAL_SCRIPT_RUN_ID,
   ScriptRunContext,
 } from "./components/core/ScriptRunContext"
-export type { ScriptRunContextProps } from "./components/core/ScriptRunContext"
+export type {
+  ScriptRunContextProps,
+  ScriptRunFinishedInfo,
+} from "./components/core/ScriptRunContext"
 export { SidebarConfigContext } from "./components/core/SidebarConfigContext"
 export type { SidebarConfigContextProps } from "./components/core/SidebarConfigContext"
 export { SkillsInstallContext } from "./components/core/SkillsInstallContext"

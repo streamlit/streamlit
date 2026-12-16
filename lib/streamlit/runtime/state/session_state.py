@@ -624,6 +624,11 @@ class _CallbackRerunVotes:
 
 
 _UNSET: Final = object()
+# Per-thread callback hook used by SafeSessionState.on_script_will_rerun to
+# capture the incremented _run_epoch under SessionState._lock before user
+# callbacks execute, without changing SessionState.on_script_will_rerun's
+# public signature.
+_RUN_EPOCH_LOCAL = threading.local()
 
 
 @dataclass(slots=True)
@@ -931,6 +936,25 @@ class SessionState:
             except Exception:
                 matches = False
             if not matches:
+                # Still record the completed batch's reset token and wire bytes
+                # so subsequent submissions built before the browser applied
+                # this clear cannot replay positional mutations against shifted
+                # rows.
+                if reset_token:
+                    if self._pending_reset_tokens is None:
+                        self._pending_reset_tokens = {widget_id: reset_token}
+                    else:
+                        self._pending_reset_tokens[widget_id] = reset_token
+                if expected_wire_bytes is not None:
+                    if self._consumed_wire_states is None:
+                        self._consumed_wire_states = {
+                            widget_id: (expected_wire_bytes, reset_token)
+                        }
+                    else:
+                        self._consumed_wire_states[widget_id] = (
+                            expected_wire_bytes,
+                            reset_token,
+                        )
                 return False
 
         self._new_widget_state.set_from_value(widget_id, value)
@@ -970,6 +994,18 @@ class SessionState:
         if self._pending_reset_tokens is None:
             return None
         return self._pending_reset_tokens.get(widget_id)
+
+    def acknowledge_widget_reset_token(self, widget_id: str, reset_token: str) -> None:
+        """Retire a pending reset token once a browser submission echoes that
+        it already applied that clear delta.
+        """
+        if (
+            self._pending_reset_tokens is not None
+            and self._pending_reset_tokens.get(widget_id) == reset_token
+        ):
+            self._pending_reset_tokens.pop(widget_id, None)
+            if not self._pending_reset_tokens:
+                self._pending_reset_tokens = None
 
     def set_pre_run_value(self, user_key: str, value: Any) -> None:
         """Stage a pre-run ``session_state`` write (used by ``AppTest``) so
@@ -1170,8 +1206,7 @@ class SessionState:
         replay_trigger_states: WidgetStatesProto | None = None,
         replay_trigger_values: Mapping[str, Any] | None = None,
         is_history_navigation: bool = False,
-        advance_epoch: bool = False,
-    ) -> int:
+    ) -> None:
         """Prepare widget state before a script rerun.
 
         Dispatch callbacks for fresh browser input, then overlay replay triggers whose
@@ -1193,16 +1228,15 @@ class SessionState:
             Whether this rerun was triggered by browser back/forward. When true,
             stale widget states for query-bound widgets are ignored so the URL
             can restore their values.
-        advance_epoch : bool
-            When True, atomically increment ``_run_epoch`` in the same lock
-            acquisition as state ingestion and return the new epoch.
         """
         filtered_fresh_states = fresh_widget_states
         path1_callbacks: list[Callable[[], None]] = []
         with self._lock:
-            if advance_epoch:
-                self._run_epoch += 1
+            self._run_epoch += 1
             run_epoch = self._run_epoch
+            epoch_receiver = getattr(_RUN_EPOCH_LOCAL, "receiver", None)
+            if epoch_receiver is not None:
+                epoch_receiver(run_epoch)
             self._reset_triggers()
             # Any ID still in _unattempted_changed_widget_ids has not reached
             # claim_widget_change yet (for example because fastReruns stopped the
@@ -1264,19 +1298,23 @@ class SessionState:
                 incoming_replay_trigger_values=replay_trigger_values,
                 interaction_widget_states=filtered_fresh_states,
                 precollected_single_callbacks=path1_callbacks,
+                run_epoch=run_epoch,
             )
             with self._lock:
+                if self._run_epoch != run_epoch:
+                    return
                 # Only callbacks have written to _new_session_state since _compact_state
                 # emptied it above, so every key it holds now came from a callback.
                 self._keys_set_by_callbacks = frozenset(self._new_session_state)
         if replay_trigger_states is not None:
             with self._lock:
+                if self._run_epoch != run_epoch:
+                    return
                 self._overlay_replay_trigger_states(
                     replay_trigger_states,
                     replay_trigger_values,
                     filtered_fresh_states,
                 )
-        return run_epoch
 
     def _collect_single_callbacks(self) -> list[Callable[[], None]]:
         """Record tracked changes and collect Path-1 single callbacks under ``self._lock``."""
@@ -1317,6 +1355,7 @@ class SessionState:
         incoming_replay_trigger_values: Mapping[str, Any] | None = None,
         interaction_widget_states: WidgetStatesProto | None = None,
         precollected_single_callbacks: list[Callable[[], None]] | None = None,
+        run_epoch: int | None = None,
     ) -> None:
         """Run changed-widget callbacks, collect rerun votes, and submit reruns atomically."""
         votes = _CallbackRerunVotes()
@@ -1332,13 +1371,22 @@ class SessionState:
         for run_cb in single_callbacks:
             self._run_callback_and_record_rerun(votes, run_cb)
 
-        # Path 2: multiple callbacks — discover AFTER Path 1 completes so a
-        # Path-1 callback (such as a form submit on_click deleting a Components
-        # v2 key) still suppresses Path-2 callbacks on discarded input.
-        path2_callbacks: list[Callable[[], None]] = []
+        # Path 2: multiple callbacks — discover per widget AFTER Path 1
+        # completes so an earlier callback deleting another widget's key still
+        # suppresses that widget's callbacks, while checking run_epoch so a
+        # superseded runner never runs callbacks against a replacement's state.
         with self._lock:
+            if run_epoch is not None and self._run_epoch != run_epoch:
+                return
             widget_ids_to_process = list(self._new_widget_state.states.keys())
-            for wid in widget_ids_to_process:
+
+        for wid in widget_ids_to_process:
+            widget_callbacks: list[Callable[[], None]] = []
+            with self._lock:
+                if run_epoch is not None and self._run_epoch != run_epoch:
+                    return
+                if wid not in self._new_widget_state.states:
+                    continue
                 metadata = self._new_widget_state.widget_metadata.get(wid)
                 if metadata is None or metadata.callbacks is None or metadata.disabled:
                     continue
@@ -1348,19 +1396,21 @@ class SessionState:
 
                 # 1) Trigger dispatch: bool + JSON trigger aggregator
                 self._collect_trigger_callbacks(
-                    path2_callbacks, wid, metadata, args, kwargs
+                    widget_callbacks, wid, metadata, args, kwargs
                 )
 
                 # 2) JSON value change dispatch
                 if metadata.value_type == "json_value":
                     self._collect_json_change_callbacks(
-                        path2_callbacks, wid, metadata, args, kwargs
+                        widget_callbacks, wid, metadata, args, kwargs
                     )
 
-        for run_cb in path2_callbacks:
-            self._run_callback_and_record_rerun(votes, run_cb)
+            for run_cb in widget_callbacks:
+                self._run_callback_and_record_rerun(votes, run_cb)
 
         with self._lock:
+            if run_epoch is not None and self._run_epoch != run_epoch:
+                return
             self._finalize_callback_reruns(
                 votes,
                 incoming_replay_trigger_states=incoming_replay_trigger_states,

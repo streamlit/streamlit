@@ -36,6 +36,7 @@ import {
   type NavigationContextProps,
   ScriptRunContext,
   type ScriptRunContextProps,
+  type ScriptRunFinishedInfo,
   type ScriptRunState,
   SidebarConfigContext,
   type SidebarConfigContextProps,
@@ -103,6 +104,8 @@ type ScriptRunContextValues = {
   scriptRunFinishedId: string
   scriptRunFinishedFragmentIds: Array<string>
   scriptRunFinishedEarly?: boolean
+  scriptRunFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
+  scriptRunTerminalFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
 }
 
 type FormsContextValues = {
@@ -177,6 +180,8 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
   scriptRunFinishedId,
   scriptRunFinishedFragmentIds,
   scriptRunFinishedEarly = false,
+  scriptRunFinishedByScope,
+  scriptRunTerminalFinishedByScope,
   // FormsContext
   formsData,
   // BackendOperationContext
@@ -281,6 +286,8 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
       scriptRunFinishedEarly,
+      scriptRunFinishedByScope,
+      scriptRunTerminalFinishedByScope,
     }),
     [
       stopScript,
@@ -291,6 +298,8 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
       scriptRunFinishedId,
       scriptRunFinishedFragmentIds,
       scriptRunFinishedEarly,
+      scriptRunFinishedByScope,
+      scriptRunTerminalFinishedByScope,
     ]
   )
 

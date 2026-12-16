@@ -212,9 +212,11 @@ class DataEditorSerde:
             else json.loads(ui_value)
         )
 
-        # Strip the frontend's transport-only _submission_id token before exposing edits.
-        # SessionState uses it to tell a stale replay apart from a new, identical edit.
+        # Strip the frontend's transport-only submission tokens before exposing
+        # edits. SessionState and data_editor use them to distinguish stale
+        # replays and unacknowledged clears from fresh user edits.
         data_editor_state.pop("_submission_id", None)
+        data_editor_state.pop("_last_cleared_submission_id", None)
         data_editor_state.setdefault("edited_rows", {})
         data_editor_state.setdefault("added_rows", [])
         data_editor_state.setdefault("deleted_rows", [])
@@ -396,6 +398,17 @@ def _parse_value(
             )
 
         if column_data_kind == ColumnDataKind.INTEGER:
+            if strict:
+                if isinstance(value, bool):
+                    raise ValueError(  # noqa: TRY301
+                        f"Boolean value {value!r} is not a valid integer."
+                    )
+                if isinstance(value, float) and (
+                    not math.isfinite(value) or not value.is_integer()
+                ):
+                    raise ValueError(  # noqa: TRY301
+                        f"Non-integral float value {value!r} is not a valid integer."
+                    )
             return int(value)
 
         if column_data_kind == ColumnDataKind.FLOAT:
@@ -602,12 +615,12 @@ def _assign_row_values(
             df[col_name] = df[col_name].astype(nullable_dtype)
             val = pd.NA
         elif (
-            col_dtype == np.uint64
+            col_dtype in {np.dtype("uint64"), pd.UInt64Dtype()}
             and isinstance(raw_val, int)
             and not isinstance(raw_val, bool)
         ):
             # Cast in-range Python ints to np.uint64 so pandas does not promote
-            # existing uint64 values > 2**53 through float64 during concat.
+            # existing uint64/UInt64 values > 2**53 through float64 during concat.
             if 0 <= raw_val <= uint64_max:
                 val = np.uint64(raw_val)
             elif strict:
@@ -830,8 +843,10 @@ def _apply_row_additions(
         df.index.dtype
     ):
         # Get highest integer value and increment it by 1 to get unique index value.
+        # Convert to Python int first so uint64 indices >= 2**53 do not promote
+        # to float64 on NumPy 1.x when adding 1.
         index_type = "integer"
-        index_stop = 0 if df.index.empty else df.index.max() + 1
+        index_stop = 0 if df.index.empty else int(df.index.max()) + 1
         index_step = 1
 
     for added_row in added_rows:
@@ -1372,27 +1387,31 @@ def _deepcopy_mutable_cells(df: pd.DataFrame) -> pd.DataFrame:
     return copied
 
 
-def _extract_submission_id(wire_bytes: bytes | None) -> str:
-    """Extract the client-side ``_submission_id`` token from serialized
-    ``WidgetStateProto`` bytes, or return ``""`` if absent.
+def _extract_submission_metadata(wire_bytes: bytes | None) -> tuple[str, str]:
+    """Extract the client-side ``_submission_id`` and
+    ``_last_cleared_submission_id`` tokens from serialized ``WidgetStateProto``
+    bytes, returning ``("", "")`` when absent.
     """
     if not wire_bytes:
-        return ""
+        return "", ""
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
 
     state = WidgetStateProto()
     state.ParseFromString(wire_bytes)
     if state.WhichOneof("value") != "string_value" or not state.string_value:
-        return ""
+        return "", ""
     try:
         parsed = json.loads(state.string_value)
     except (TypeError, ValueError):
-        return ""
-    if isinstance(parsed, dict) and "_submission_id" in parsed:
-        sub_id = parsed["_submission_id"]
-        if sub_id is not None:
-            return str(sub_id)
-    return ""
+        return "", ""
+    if not isinstance(parsed, dict):
+        return "", ""
+    sub_id = parsed.get("_submission_id")
+    last_cleared_id = parsed.get("_last_cleared_submission_id")
+    return (
+        str(sub_id) if sub_id is not None else "",
+        str(last_cleared_id) if last_cleared_id is not None else "",
+    )
 
 
 def _truncate_to_milliseconds(value: Any) -> Any:
@@ -1404,14 +1423,31 @@ def _truncate_to_milliseconds(value: Any) -> Any:
     return value
 
 
+def _truncate_number_for_step(value: float, step: float) -> Decimal | None:
+    """Truncate ``value`` toward zero to the decimal precision of ``step``,
+    matching frontend ``NumberColumn``'s ``truncateDecimals(val, countDecimals(step))``.
+    """
+    from decimal import ROUND_DOWN
+
+    if not math.isfinite(value) or not math.isfinite(step):
+        return None
+    step_dec = Decimal(str(step)).normalize()
+    exponent = step_dec.as_tuple().exponent
+    decimals = -exponent if isinstance(exponent, int) and exponent < 0 else 0
+    quant = Decimal(1) if decimals == 0 else Decimal(1).scaleb(-decimals)
+    return Decimal(str(value)).quantize(quant, rounding=ROUND_DOWN)
+
+
 def _values_match_for_column(
     value: Any,
     default_val: Any,
     col_kind: ColumnDataKind | None,
+    col_cfg: Mapping[str, Any] | None = None,
 ) -> bool:
     """Compare a submitted cell value against a configured column default,
     normalizing equivalent formatted representations (such as ISO datetimes
-    truncated to millisecond precision by the browser).
+    truncated to millisecond precision or numbers truncated to ``step``
+    precision by the browser).
     """
     if value == default_val:
         return True
@@ -1423,7 +1459,24 @@ def _values_match_for_column(
         if col_kind in {ColumnDataKind.DATETIME, ColumnDataKind.TIME}:
             parsed_value = _truncate_to_milliseconds(parsed_value)
             parsed_default = _truncate_to_milliseconds(parsed_default)
-        return bool(parsed_value == parsed_default)
+        if bool(parsed_value == parsed_default):
+            return True
+        if (
+            col_cfg is not None
+            and isinstance(parsed_value, (int, float))
+            and not isinstance(parsed_value, bool)
+            and isinstance(parsed_default, (int, float))
+            and not isinstance(parsed_default, bool)
+        ):
+            type_cfg = col_cfg.get("type_config")
+            step = type_cfg.get("step") if isinstance(type_cfg, Mapping) else None
+            if isinstance(step, (int, float)) and not isinstance(step, bool):
+                truncated_default = _truncate_number_for_step(
+                    float(parsed_default), float(step)
+                )
+                if truncated_default is not None:
+                    return Decimal(str(parsed_value)) == truncated_default
+        return False
     except Exception:
         return False
 
@@ -1441,6 +1494,25 @@ _TEMPORAL_CONFIG_TO_KIND: Final[dict[str, ColumnDataKind]] = {
     "time": ColumnDataKind.TIME,
     "datetime": ColumnDataKind.DATETIME,
 }
+
+# ColumnDataKind values that map to editable column types on the frontend when
+# no explicit editable type_config is configured. All other kinds (such as
+# BYTES, DICT, PERIOD, INTERVAL, COMPLEX, UNKNOWN) render as read-only.
+_EDITABLE_COLUMN_DATA_KINDS: Final[frozenset[ColumnDataKind]] = frozenset(
+    {
+        ColumnDataKind.STRING,
+        ColumnDataKind.EMPTY,
+        ColumnDataKind.INTEGER,
+        ColumnDataKind.FLOAT,
+        ColumnDataKind.DECIMAL,
+        ColumnDataKind.BOOLEAN,
+        ColumnDataKind.DATE,
+        ColumnDataKind.TIME,
+        ColumnDataKind.DATETIME,
+        ColumnDataKind.TIMEDELTA,
+        ColumnDataKind.LIST,
+    }
+)
 
 
 def _resolve_column_config(
@@ -1564,42 +1636,33 @@ def _validate_edits_against_config(
                 error_id="data-editor-commit-edits-disallowed-edit",
             )
 
-    can_add_rows = num_rows in {"dynamic", "add"}
-
     def _is_read_only_config(
         col_cfg: Mapping[str, Any], col_kind: ColumnDataKind | None
     ) -> bool:
         if col_cfg.get("disabled") is True:
             return True
-        # Hidden columns are not editable in the UI, except required columns
-        # when row additions are enabled (useColumnLoader un-hides those).
-        if col_cfg.get("hidden") is True and not (
-            can_add_rows and col_cfg.get("required") is True
-        ):
-            return True
-        if col_kind == ColumnDataKind.BYTES:
-            return True
         type_cfg = col_cfg.get("type_config")
         if isinstance(type_cfg, Mapping):
             col_type = type_cfg.get("type")
-            if isinstance(col_type, str) and not is_editable_column_type(
-                cast("Any", col_type)
-            ):
-                return True
-        return False
+            if isinstance(col_type, str):
+                return not is_editable_column_type(cast("Any", col_type))
+        return col_kind is not None and col_kind not in _EDITABLE_COLUMN_DATA_KINDS
 
     resolved_configs = _resolve_column_config(data_df, column_config_mapping)
-    disabled_column_defaults: dict[str, Any] = {}
+    disabled_column_defaults: dict[str, tuple[Any, dict[str, Any]]] = {}
     index_cfg = resolved_configs[INDEX_IDENTIFIER]
     if isinstance(data_df.index, pd.RangeIndex) or _is_read_only_config(
         index_cfg, dataframe_schema.get(INDEX_IDENTIFIER)
     ):
-        disabled_column_defaults[INDEX_IDENTIFIER] = index_cfg.get("default")
+        disabled_column_defaults[INDEX_IDENTIFIER] = (
+            index_cfg.get("default"),
+            index_cfg,
+        )
 
     for col_name in data_df.columns:
         col_cfg = resolved_configs[col_name]
         if _is_read_only_config(col_cfg, dataframe_schema.get(col_name)):
-            disabled_column_defaults[col_name] = col_cfg.get("default")
+            disabled_column_defaults[col_name] = (col_cfg.get("default"), col_cfg)
 
     if not disabled_column_defaults:
         return
@@ -1615,9 +1678,9 @@ def _validate_edits_against_config(
     for added_row in edits.added_rows:
         for col_name, value in added_row.items():
             if col_name in disabled_column_defaults and value is not None:
-                default_val = disabled_column_defaults[col_name]
+                default_val, col_cfg = disabled_column_defaults[col_name]
                 if default_val is None or not _values_match_for_column(
-                    value, default_val, dataframe_schema.get(col_name)
+                    value, default_val, dataframe_schema.get(col_name), col_cfg
                 ):
                     raise StreamlitAPIException(
                         "st.data_editor: Setting values for disabled column "
@@ -2831,7 +2894,9 @@ class DataEditorMixin:
                 if ctx is not None
                 else None
             )
-            submission_id = _extract_submission_id(batch_wire_bytes)
+            submission_id, last_cleared_submission_id = _extract_submission_metadata(
+                batch_wire_bytes
+            )
             expected_edits = copy.deepcopy(edits)
 
             # Render the editor before calling commit_edits so it keeps its
@@ -2846,6 +2911,9 @@ class DataEditorMixin:
             # Reject submissions built on top of an earlier committed batch
             # whose clear delta never reached the browser (for example, when
             # fastReruns unlocked the editor before a slow delete finished).
+            # If the browser echoes the pending clear token in
+            # _last_cleared_submission_id, it has already applied that clear
+            # (e.g. before a premature st.stop() or unrelated fragment run).
             unacked_clear_token = (
                 ctx.session_state.get_pending_widget_reset_token(proto.id)
                 if ctx is not None
@@ -2853,9 +2921,20 @@ class DataEditorMixin:
             )
             if (
                 ctx is not None
-                and unacked_clear_token is not None
+                and unacked_clear_token
+                and last_cleared_submission_id == unacked_clear_token
+            ):
+                ctx.session_state.acknowledge_widget_reset_token(
+                    proto.id, unacked_clear_token
+                )
+                unacked_clear_token = None
+
+            if (
+                ctx is not None
+                and unacked_clear_token
                 and unacked_clear_token != submission_id
             ):
+                effective_reset_token = submission_id or unacked_clear_token
                 if ctx.session_state.claim_widget_change(proto.id):
                     ctx.session_state.release_widget_change_claim(proto.id)
                 ctx.session_state.reset_widget_value(
@@ -2863,11 +2942,11 @@ class DataEditorMixin:
                     _empty_data_editor_state(),
                     expected_value=expected_edits,
                     expected_wire_bytes=batch_wire_bytes,
-                    reset_token=submission_id,
+                    reset_token=effective_reset_token,
                 )
                 proto.clear_editing_state = True
-                if submission_id:
-                    proto.cleared_submission_id = submission_id
+                if effective_reset_token:
+                    proto.cleared_submission_id = effective_reset_token
                 editor_dg._enqueue(
                     "dataframe",
                     proto,
@@ -2875,7 +2954,9 @@ class DataEditorMixin:
                     has_one_shot_effect=True,
                     agent_props=_build_agent_props(editor_dg),
                 )
-                ctx.session_state.record_emitted_widget_reset(proto.id, submission_id)
+                ctx.session_state.record_emitted_widget_reset(
+                    proto.id, effective_reset_token
+                )
                 handle_user_script_exception(
                     StreamlitAPIException(
                         "st.data_editor: An earlier edit batch finished saving "

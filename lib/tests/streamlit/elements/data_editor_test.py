@@ -4470,7 +4470,8 @@ def test_commit_edits_int64_clear_precision_bytes_hidden_and_unacked_batch() -> 
     assert len(at_bytes.exception) == 1
     assert at_bytes.session_state.calls == 0
 
-    # 3) Forged edit to hidden column (column_config={"secret": None}) is rejected.
+    # 3) Editing an initially hidden column (column_config={"secret": None}) is
+    #    allowed because users can reveal hidden columns via the toolbar menu.
     at_hidden = AppTest.from_function(script)
     at_hidden.session_state["mode"] = "hidden_col"
     at_hidden.run()
@@ -4480,8 +4481,9 @@ def test_commit_edits_int64_clear_precision_bytes_hidden_and_unacked_batch() -> 
         "deleted_rows": [],
     }
     at_hidden.run()
-    assert len(at_hidden.exception) == 1
-    assert at_hidden.session_state.calls == 0
+    assert not at_hidden.exception
+    assert at_hidden.session_state.calls == 1
+    assert int(at_hidden.session_state.res["secret"].iloc[0]) == 999
 
     # 4) A newer submission arriving while an earlier commit's clear delta was
     #    never delivered (unacknowledged reset token "1") must NOT replay the
@@ -4510,3 +4512,145 @@ def test_commit_edits_int64_clear_precision_bytes_hidden_and_unacked_batch() -> 
     assert "earlier edit batch finished saving" in at_unacked.exception[0].message
     assert at_unacked.dataframe[0].proto.clear_editing_state is True
     assert at_unacked.dataframe[0].proto.cleared_submission_id == "2"
+
+    # 5) When the browser echoes _last_cleared_submission_id matching the still-
+    #    armed pending reset token (e.g. after a premature st.stop() or unrelated
+    #    run_every fragment), the legitimate new edit succeeds and retires the token.
+    at_acked = AppTest.from_function(script)
+    at_acked.session_state["mode"] = "unacked_delete"
+    at_acked.run()
+    acked_wid = at_acked.dataframe[0].proto.id
+    at_acked.session_state._state._state._pending_reset_tokens = {acked_wid: "1"}
+    ws_acked = WidgetStatesProto()
+    w_acked = ws_acked.widgets.add()
+    w_acked.id = acked_wid
+    w_acked.string_value = json.dumps(
+        {
+            "edited_rows": {"0": {"name": "fresh_edit"}},
+            "added_rows": [],
+            "deleted_rows": [],
+            "_submission_id": 2,
+            "_last_cleared_submission_id": "1",
+        }
+    )
+    at_acked._run(widget_state=ws_acked)
+    assert not at_acked.exception
+    assert at_acked.session_state.calls == 1
+    assert at_acked.session_state.res["name"].iloc[0] == "fresh_edit"
+
+
+def test_commit_edits_nullable_uint64_dict_column_step_default_and_non_integral_int() -> (
+    None
+):
+    """Cover UInt64 append precision, DICT allowlist, step default, and non-integral ints."""
+
+    def script() -> None:
+        import pandas as pd
+
+        import streamlit as st
+
+        if "calls" not in st.session_state:
+            st.session_state.calls = 0
+
+        mode = st.session_state["mode"]
+
+        def commit(
+            _source_df: pd.DataFrame,
+            edited_df: pd.DataFrame,
+            _edits: object,
+        ) -> pd.DataFrame:
+            st.session_state.calls += 1
+            st.session_state.committed_df = edited_df.copy()
+            return edited_df
+
+        if mode == "nullable_uint64":
+            df = pd.DataFrame({"big": pd.Series([2**53 + 123], dtype="UInt64")})
+            st.session_state.res = st.data_editor(
+                df, key="nu64_ed", num_rows="add", commit_edits=commit
+            )
+        elif mode == "dict_col":
+            df = pd.DataFrame({"meta": [{"k": "v"}], "name": ["x"]})
+            st.session_state.res = st.data_editor(
+                df, key="dict_ed", commit_edits=commit
+            )
+        elif mode == "step_default":
+            df = pd.DataFrame({"name": ["a"], "price": [1.0]})
+            st.session_state.res = st.data_editor(
+                df,
+                key="step_ed",
+                num_rows="add",
+                column_config={
+                    "price": st.column_config.NumberColumn(
+                        disabled=True, default=1.234567, step=0.01
+                    )
+                },
+                commit_edits=commit,
+            )
+        elif mode == "int_non_integral":
+            df = pd.DataFrame({"count": pd.Series([1], dtype="int64")})
+            st.session_state.res = st.data_editor(df, key="int_ed", commit_edits=commit)
+
+    # 1) Nullable UInt64 preserves exact value > 2**53 when appending Python int 0.
+    at_u64 = AppTest.from_function(script)
+    at_u64.session_state["mode"] = "nullable_uint64"
+    at_u64.run()
+    at_u64.session_state["nu64_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"big": 0}],
+        "deleted_rows": [],
+    }
+    at_u64.run()
+    assert not at_u64.exception
+    assert at_u64.session_state.calls == 1
+    assert int(at_u64.session_state.committed_df["big"].iloc[0]) == 2**53 + 123
+    assert int(at_u64.session_state.committed_df["big"].iloc[1]) == 0
+
+    # 2) Forged edit to inferred read-only DICT column is rejected before commit_edits.
+    at_dict = AppTest.from_function(script)
+    at_dict.session_state["mode"] = "dict_col"
+    at_dict.run()
+    at_dict.session_state["dict_ed"] = {
+        "edited_rows": {0: {"meta": "forged"}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_dict.run()
+    assert len(at_dict.exception) == 1
+    assert at_dict.session_state.calls == 0
+
+    # 3) Disabled NumberColumn with default=1.234567 and step=0.01 accepts browser-
+    #    truncated 1.23 on added rows, while rejecting mismatched values like 9.99.
+    at_step = AppTest.from_function(script)
+    at_step.session_state["mode"] = "step_default"
+    at_step.run()
+    at_step.session_state["step_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "b", "price": 1.23}],
+        "deleted_rows": [],
+    }
+    at_step.run()
+    assert not at_step.exception
+    assert at_step.session_state.calls == 1
+
+    at_step.session_state["step_ed"] = {
+        "edited_rows": {},
+        "added_rows": [{"name": "c", "price": 9.99}],
+        "deleted_rows": [],
+    }
+    at_step.run()
+    assert len(at_step.exception) == 1
+    assert at_step.session_state.calls == 1
+
+    # 4) Non-integral float on an integer column is rejected in commit_edits mode
+    #    instead of silently truncating 1.5 -> 1.
+    at_int = AppTest.from_function(script)
+    at_int.session_state["mode"] = "int_non_integral"
+    at_int.run()
+    at_int.session_state["int_ed"] = {
+        "edited_rows": {0: {"count": 1.5}},
+        "added_rows": [],
+        "deleted_rows": [],
+    }
+    at_int.run()
+    assert len(at_int.exception) == 1
+    assert at_int.session_state.calls == 0

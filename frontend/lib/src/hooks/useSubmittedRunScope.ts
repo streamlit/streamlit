@@ -18,7 +18,10 @@ import { useCallback, useContext, useEffect, useState } from "react"
 
 import { isNullOrEmptyString } from "@streamlit/utils"
 
-import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
+import {
+  ScriptRunContext,
+  type ScriptRunFinishedInfo,
+} from "~lib/components/core/ScriptRunContext"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 const SUBMITTED_RUN_SCOPE_KEY = "submittedRunScope"
@@ -77,11 +80,13 @@ export function useSubmittedRunScope({
   keepLockedOnEarlyRerun = false,
 }: UseSubmittedRunScopeParams): UseSubmittedRunScopeReturn {
   const {
+    scriptRunFinishedByScope,
     scriptRunFinishedEarly = false,
     scriptRunFinishedFragmentIds,
     scriptRunFinishedId,
     scriptRunFinishedSequence,
     scriptRunId,
+    scriptRunTerminalFinishedByScope,
   } = useContext(ScriptRunContext)
 
   const canPersist = widgetMgr !== undefined && !isNullOrEmptyString(id)
@@ -116,8 +121,33 @@ export function useSubmittedRunScope({
   // - early-rerun finishes when keepLockedOnEarlyRerun is enabled.
   // Accept a later full-script finish or one covering the widget's fragment.
   useEffect(() => {
+    if (submittedRunScope === undefined) {
+      return
+    }
+
+    const byScope = keepLockedOnEarlyRerun
+      ? scriptRunTerminalFinishedByScope
+      : scriptRunFinishedByScope
+    if (byScope !== undefined) {
+      const matchesScope = (
+        info: ScriptRunFinishedInfo | undefined
+      ): boolean =>
+        info !== undefined &&
+        info.sequence > submittedRunScope.scriptRunFinishedSequence &&
+        info.scriptRunId !== submittedRunScope.scriptRunIdAtSubmit
+
+      const fullScriptFinish = byScope.get("")
+      const fragmentFinish =
+        submittedRunScope.fragmentId !== null
+          ? byScope.get(submittedRunScope.fragmentId)
+          : undefined
+      if (matchesScope(fullScriptFinish) || matchesScope(fragmentFinish)) {
+        setSubmittedRunScope(undefined)
+      }
+      return
+    }
+
     if (
-      submittedRunScope === undefined ||
       scriptRunFinishedSequence <=
         submittedRunScope.scriptRunFinishedSequence ||
       scriptRunFinishedId === submittedRunScope.scriptRunIdAtSubmit ||
@@ -136,10 +166,12 @@ export function useSubmittedRunScope({
     }
   }, [
     keepLockedOnEarlyRerun,
+    scriptRunFinishedByScope,
     scriptRunFinishedEarly,
     scriptRunFinishedFragmentIds,
     scriptRunFinishedId,
     scriptRunFinishedSequence,
+    scriptRunTerminalFinishedByScope,
     submittedRunScope,
     setSubmittedRunScope,
   ])

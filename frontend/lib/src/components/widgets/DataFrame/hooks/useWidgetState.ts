@@ -42,6 +42,7 @@ import EditingState, { getColumnName } from "./EditingState"
 export const DEBOUNCE_TIME_MS = 150
 
 const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
+const LAST_CLEARED_SUBMISSION_ID_KEY = "lastClearedSubmissionId"
 
 /**
  * Monotonic client-side token attached to `commit_edits` submissions so the
@@ -92,18 +93,20 @@ function doesClearMatchCurrentBatch(
   )
 }
 
-function stripSubmissionId(
+function stripTransportMetadata(
   widgetStateJson: string | undefined
 ): string | undefined {
   if (
     isNullOrEmptyString(widgetStateJson) ||
-    !widgetStateJson.includes('"_submission_id"')
+    (!widgetStateJson.includes('"_submission_id"') &&
+      !widgetStateJson.includes('"_last_cleared_submission_id"'))
   ) {
     return widgetStateJson
   }
   try {
     const parsed = JSON.parse(widgetStateJson) as Record<string, unknown>
     delete parsed._submission_id
+    delete parsed._last_cleared_submission_id
     return JSON.stringify(parsed)
   } catch {
     return widgetStateJson
@@ -364,6 +367,14 @@ function useWidgetState({
    * StrictMode double-renders still run the effect once per clear delta.
    */
   const processedClearEffectRef = useRef<DataframeProto | null>(null)
+  const lastClearedSubmissionIdRef = useRef<string | undefined>(
+    widgetMgr && !isNullOrEmptyString(element.id)
+      ? widgetMgr.getElementState<string>(
+          element.id,
+          LAST_CLEARED_SUBMISSION_ID_KEY
+        )
+      : undefined
+  )
   const [prevOriginalNumRows, setPrevOriginalNumRows] =
     useState(originalNumRows)
 
@@ -393,6 +404,9 @@ function useWidgetState({
       ? unlockedColumnsRef.current
       : originalColumns
     if (doesClearMatchCurrentBatch(element, widgetMgr)) {
+      if (!isNullOrEmptyString(element.clearedSubmissionId)) {
+        lastClearedSubmissionIdRef.current = element.clearedSubmissionId
+      }
       const incompleteDraftRows =
         editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
       const nextEditingState = new EditingState(originalNumRows)
@@ -506,19 +520,30 @@ function useWidgetState({
       formId: element.formId,
     })
 
-    // Compare canonical editing state (without any internal _submission_id)
+    // Compare canonical editing state (without internal transport tokens)
     // and treat an unset widget value as empty.
     const currentWidgetState =
-      stripSubmissionId(rawWidgetState) ?? EMPTY_EDITING_STATE_JSON
+      stripTransportMetadata(rawWidgetState) ?? EMPTY_EDITING_STATE_JSON
 
     // Only update if there is actually a difference between editing and widget state
     if (currentEditingState !== currentWidgetState) {
+      const lastClearedSubmissionId =
+        lastClearedSubmissionIdRef.current ??
+        (!isNullOrEmptyString(element.id)
+          ? widgetMgr.getElementState<string>(
+              element.id,
+              LAST_CLEARED_SUBMISSION_ID_KEY
+            )
+          : undefined)
       const valueToStore =
         element.disableOnEdit &&
         currentEditingState !== EMPTY_EDITING_STATE_JSON
           ? JSON.stringify({
               ...(JSON.parse(currentEditingState) as Record<string, unknown>),
               _submission_id: ++nextEditSubmissionId,
+              ...(!isNullOrEmptyString(lastClearedSubmissionId)
+                ? { _last_cleared_submission_id: lastClearedSubmissionId }
+                : {}),
             })
           : currentEditingState
       widgetMgr.setStringValue(element.id, valueToStore, {
@@ -572,6 +597,17 @@ function useWidgetState({
     cancelSyncEditState()
 
     if (widgetMgr) {
+      if (
+        !isNullOrEmptyString(element.id) &&
+        !isNullOrEmptyString(element.clearedSubmissionId)
+      ) {
+        lastClearedSubmissionIdRef.current = element.clearedSubmissionId
+        widgetMgr.setElementState(
+          element.id,
+          LAST_CLEARED_SUBMISSION_ID_KEY,
+          element.clearedSubmissionId
+        )
+      }
       widgetMgr.setStringValue(element.id, EMPTY_EDITING_STATE_JSON, {
         formId: element.formId,
         fragmentId,
