@@ -23,6 +23,7 @@ import { CustomThemeConfig } from "@streamlit/protobuf"
 import { baseTheme, darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import type { ThemeConfig } from "~lib/theme/types"
 import {
+  applyRadiiOverrides,
   AUTO_THEME_NAME,
   bgColorToBaseString,
   computeSpacingStyle,
@@ -47,7 +48,9 @@ import {
   mapCachedThemeSelectionToAvailableTheme,
   parseFont,
   removeCachedTheme,
+  resolveChromeColors,
   setCachedThemeSelection,
+  shouldDeriveChrome,
   sortThemeInputKeys,
   stockSidebarChrome,
   stockSidebarSurfaces,
@@ -3841,6 +3844,154 @@ describe("createEmotionTheme", () => {
 
     expect(theme.genericFonts.bodyFont).toBe(theme.fonts.monospace)
     expect(theme.genericFonts.headingFont).toBe(theme.fonts.monospace)
+  })
+})
+
+describe("shouldDeriveChrome", () => {
+  const base = lightTheme.emotion.colors
+
+  it("is false when nothing is configured", () => {
+    expect(shouldDeriveChrome({}, base)).toBe(false)
+  })
+
+  it("is false when the configured colors equal the base colors", () => {
+    expect(
+      shouldDeriveChrome(
+        {
+          bgColor: base.bgColor,
+          secondaryBg: base.secondaryBg,
+          primary: base.primary,
+        },
+        base
+      )
+    ).toBe(false)
+  })
+
+  it.each([
+    ["bgColor", "#112233"],
+    ["secondaryBg", "#112233"],
+    ["primary", "#112233"],
+  ])("is true when %s differs from the base", (key, color) => {
+    expect(shouldDeriveChrome({ [key]: color }, base)).toBe(true)
+  })
+})
+
+describe("resolveChromeColors", () => {
+  const colors = {
+    ...lightTheme.emotion.colors,
+    fadedText10: "#111111",
+    fadedText05: "#050505",
+    bgMix: "#eeeeee",
+  }
+
+  it("keeps the current chrome when nothing is derived or configured", () => {
+    expect(resolveChromeColors(colors, {}, false)).toEqual({
+      borderColor: colors.borderColor,
+      borderColorLight: colors.borderColorLight,
+      dataframeBorderColor: colors.dataframeBorderColor,
+      codeBackgroundColor: colors.codeBackgroundColor,
+      dataframeHeaderBackgroundColor: colors.dataframeHeaderBackgroundColor,
+      dataframeHeaderTextColor: colors.dataframeHeaderTextColor,
+    })
+  })
+
+  it("derives unset borders and fills from the faded text and mix colors", () => {
+    const chrome = resolveChromeColors(colors, {}, true)
+
+    expect(chrome.borderColor).toBe("#111111")
+    expect(chrome.borderColorLight).toBe("#050505")
+    expect(chrome.dataframeBorderColor).toBe("#050505")
+    expect(chrome.codeBackgroundColor).toBe("#eeeeee")
+    expect(chrome.dataframeHeaderBackgroundColor).toBe("#eeeeee")
+    expect(chrome.dataframeHeaderTextColor).toBe(
+      colors.dataframeHeaderTextColor
+    )
+  })
+
+  it("keeps configured values when deriving", () => {
+    const chrome = resolveChromeColors(
+      colors,
+      {
+        borderColor: "#aa0000",
+        codeBackgroundColor: "#00aa00",
+        dataframeHeaderBackgroundColor: "#0000aa",
+        dataframeHeaderTextColor: "#aaaa00",
+      },
+      true
+    )
+
+    expect(chrome.borderColor).toBe("#aa0000")
+    expect(chrome.borderColorLight).toBe(transparentize("#aa0000", 0.55))
+    expect(chrome.dataframeBorderColor).toBe(chrome.borderColorLight)
+    expect(chrome.codeBackgroundColor).toBe("#00aa00")
+    expect(chrome.dataframeHeaderBackgroundColor).toBe("#0000aa")
+    expect(chrome.dataframeHeaderTextColor).toBe("#aaaa00")
+  })
+
+  it("lets a configured dataframe border win over the border color", () => {
+    const chrome = resolveChromeColors(
+      colors,
+      { borderColor: "#aa0000", dataframeBorderColor: "#00aa00" },
+      false
+    )
+
+    expect(chrome.borderColor).toBe("#aa0000")
+    expect(chrome.dataframeBorderColor).toBe("#00aa00")
+  })
+
+  it("derives an unset dataframe border but keeps a configured border", () => {
+    const chrome = resolveChromeColors(
+      colors,
+      { borderColor: "#aa0000" },
+      true
+    )
+
+    expect(chrome.borderColor).toBe("#aa0000")
+    expect(chrome.dataframeBorderColor).toBe(chrome.borderColorLight)
+  })
+
+  it("does not mutate its inputs", () => {
+    const snapshot = { ...colors }
+    resolveChromeColors(colors, { borderColor: "#aa0000" }, true)
+    expect(colors).toEqual(snapshot)
+  })
+})
+
+describe("applyRadiiOverrides", () => {
+  const radii = lightTheme.emotion.radii
+
+  it("returns an equal copy when nothing is set", () => {
+    const result = applyRadiiOverrides(radii, undefined, undefined)
+
+    expect(result).toEqual(radii)
+    expect(result).not.toBe(radii)
+  })
+
+  it("scales the other radii from the base radius and sets the button", () => {
+    expect(applyRadiiOverrides(radii, "8px", undefined)).toMatchObject({
+      default: "8px",
+      button: "8px",
+      sm: "4px",
+      md2: "6px",
+      xl: "12px",
+      xxl: "16px",
+    })
+  })
+
+  it("lets the button radius override the base radius fallback", () => {
+    const result = applyRadiiOverrides(radii, "8px", "2px")
+
+    expect(result.default).toBe("8px")
+    expect(result.button).toBe("2px")
+  })
+
+  it("keeps the current radii and warns for an invalid value", () => {
+    const warn = vi.spyOn(LOG, "warn").mockImplementation(() => {})
+
+    expect(applyRadiiOverrides(radii, "nope", "nope")).toEqual(radii)
+    expect(warn).toHaveBeenCalledTimes(2)
+
+    warn.mockRestore()
   })
 })
 
