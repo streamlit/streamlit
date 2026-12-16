@@ -3974,8 +3974,11 @@ describe("applyRadiiOverrides", () => {
     expect(result).not.toBe(radii)
   })
 
-  it("scales the other radii from the base radius and sets the button radius", () => {
-    expect(applyRadiiOverrides(radii, "8px", undefined)).toMatchObject({
+  it("scales relative radii from the base radius and sets the button radius", () => {
+    const frozenRadii = Object.freeze({ ...radii })
+
+    expect(applyRadiiOverrides(frozenRadii, "8px", undefined)).toMatchObject({
+      full: radii.full,
       default: "8px",
       button: "8px",
       sm: "4px",

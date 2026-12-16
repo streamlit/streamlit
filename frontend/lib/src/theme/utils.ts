@@ -829,7 +829,10 @@ type ChromeColorKey =
   | "dataframeHeaderBackgroundColor"
   | "dataframeHeaderTextColor"
 
-/** Border and fill colors that follow a theme's surfaces rather than its text. */
+/**
+ * Border, code-block, and dataframe-header colors that custom themes re-derive
+ * when their surfaces or primary color change.
+ */
 type ChromeColors = Pick<EmotionTheme["colors"], ChromeColorKey>
 
 /**
@@ -837,9 +840,10 @@ type ChromeColors = Pick<EmotionTheme["colors"], ChromeColorKey>
  * palette, so callers should derive unset border and fill chrome from the new
  * colors instead of keeping the base values.
  *
- * Compare values, not presence: createTheme fills every theme input with the
- * base primary/background colors, so presence alone is always true.
- * textColor alone does not trigger derivation.
+ * Compares values rather than presence because createTheme fills every theme
+ * input with the base primary and background colors. textColor alone does not
+ * trigger derivation. Callers pass validated colors and omit blank or invalid
+ * values, which would otherwise count as a difference.
  */
 export const shouldDeriveChrome = (
   configured: {
@@ -857,15 +861,17 @@ export const shouldDeriveChrome = (
     !colorsMatchAsHex(configured.primary, base.primary))
 
 /**
- * Resolves border and fill chrome. A configured value always wins. When
- * `deriveUnset` is true, unset values come from the faded text and background
- * mix colors of `colors`, otherwise they keep the current value in `colors`.
+ * Resolves border, code, and dataframe-header colors. A configured value
+ * always wins. For unset values:
+ * - `deriveUnset` true: borders come from `fadedText10`/`fadedText05`, and
+ *   code and header fills come from `bgMix`.
+ * - `deriveUnset` false: values keep their current value in `colors`.
+ * - A configured `borderColor` also sets `borderColorLight` and an unset
+ *   `dataframeBorderColor`, regardless of `deriveUnset`.
+ * - An unset `dataframeHeaderTextColor` always keeps its current value.
  *
- * Exceptions: a configured `borderColor` also sets `borderColorLight` and an
- * unset `dataframeBorderColor`, even when `deriveUnset` is false, and an unset
- * `dataframeHeaderTextColor` always keeps its current value. Callers pass
- * validated colors with `fadedText10`, `fadedText05`, and `bgMix` already
- * computed from the effective palette.
+ * Callers pass validated colors with `fadedText10`, `fadedText05`, and `bgMix`
+ * already computed from the effective palette.
  */
 export const resolveChromeColors = (
   colors: ChromeColors &
@@ -929,8 +935,8 @@ export const resolveChromeColors = (
 /**
  * Applies `baseRadius` and `buttonRadius` to a copy of `radii`. `baseRadius`
  * sets `default`, scales `sm`, `md2`, `xl`, and `xxl`, and is the fallback for
- * `button`. Fixed tokens such as `full` keep their current values, and an
- * invalid value is ignored with a warning.
+ * `button`. Fixed tokens such as `full` keep their current values. Invalid
+ * values keep the current radii and log a warning.
  */
 export const applyRadiiOverrides = (
   radii: EmotionTheme["radii"],
@@ -946,12 +952,9 @@ export const applyRadiiOverrides = (
       const radiusWithCssUnit = addCssUnit(radiusValue, cssUnit)
       result.default = radiusWithCssUnit
 
-      // Set the fallback button radius if baseRadius is set
       result.button = radiusWithCssUnit
 
-      // Adapt all the other radii sizes based on the base radii:
-      // We make sure that the value is rounded to 2 decimal places to avoid
-      // floating point precision issues.
+      // Round to 2 decimal places to avoid floating-point precision issues.
       result.sm = addCssUnit(roundToTwoDecimals(radiusValue * 0.5), cssUnit)
       result.md2 = addCssUnit(roundToTwoDecimals(radiusValue * 0.75), cssUnit)
       result.xl = addCssUnit(roundToTwoDecimals(radiusValue * 1.5), cssUnit)
@@ -967,7 +970,6 @@ export const applyRadiiOverrides = (
     const [radiusValue, cssUnit] = parseRadius(buttonRadius)
 
     if (notNullOrUndefined(radiusValue) && !Number.isNaN(radiusValue)) {
-      // If valid buttonRadius set, override baseRadius fallback
       result.button = addCssUnit(radiusValue, cssUnit)
     } else {
       LOG.warn(
@@ -1087,8 +1089,9 @@ export const createEmotionTheme = (
     showSidebarBorder:
       showSidebarBorder ?? baseThemeConfig.emotion.showSidebarBorder,
     linkUnderline: linkUnderline ?? baseThemeConfig.emotion.linkUnderline,
-    // Copy over the default values for the other configurable theme properties
+    // applyRadiiOverrides copies radii below
     radii: baseThemeConfig.emotion.radii,
+    // Copy over the default values for the other configurable theme properties
     fontSizes: { ...baseThemeConfig.emotion.fontSizes },
     fontWeights: { ...baseThemeConfig.emotion.fontWeights },
     // Page content padding: parsed below. Undefined keeps the built-in spacing.
