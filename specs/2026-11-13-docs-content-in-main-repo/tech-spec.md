@@ -203,9 +203,10 @@ before the tag:
 - `generating-changelog` takes the release-branch tip, the new version, and the release date
   instead of the new tag, and writes the notes into `<year>.md` and `_index.md` in
   `docs/content/develop/quick-references/release-notes/` instead of `work-tmp/`.
-- The release manager commits the notes to the release branch before tagging.
-  `wiki/release-process.md` and the `releasing-streamlit` skill move that step ahead of the
-  tag.
+- The release manager commits the notes to the release branch before tagging (either pushed
+  directly like conflict-resolved cherry-picks or cherry-picked from a docs-only PR to
+  `develop`). `wiki/release-process.md` (including its second-approver checklist) and the
+  `releasing-streamlit` skill move that step ahead of the tag.
 - The release merge PR brings the notes back to `develop`.
 - A second new check in `release-tag-and-pr-creation.yml` fails when a minor release has no
   release-notes section for its version or for the previous minor release (catching an
@@ -215,16 +216,20 @@ before the tag:
 
 A workflow in `streamlit/docs` replaces most of the manual release PR. It runs hourly. When
 PyPI has a final release newer than the pinned version, it opens a release PR, or updates
-the one that's already open. When updating an already open release PR, the scheduled run
-keeps an existing post-tag commit for the same release version instead of resetting it back
-to the tag. Nightly tags and releases that are still publishing don't trigger it, because
-neither is a final release on PyPI yet. The workflow then:
+the one that's already open. When updating an already open release PR, the scheduled run is a
+no-op if the target pin hasn't changed, keeps an existing post-tag commit for the same
+release version instead of resetting it back to the tag, and preserves manual commits on the
+PR branch (such as "What's new" tile edits in `pages/index.js`) when advancing the target
+pin. Nightly tags and releases that are still publishing don't trigger it, because neither is
+a final release on PyPI yet. The workflow then:
 
 1. Moves the submodule to the release tag (§3).
 2. Whenever the target commit's minor version (`X.Y.0`) is not yet in
    `python/streamlit.json`, generates `X.Y.0` docstrings with `python/generate.py` (as
    `make docstrings` does today, without adding `X.Y.Z` patch keys so the version selector
-   stays minor-only). If `X.Y.0` is already present, skips steps 2 and 3.
+   stays minor-only). The workflow fails closed on `pip install` or `python/generate.py`
+   errors so the pin doesn't advance without docstrings and the next hourly run retries. If
+   `X.Y.0` is already present, skips steps 2 and 3.
 3. When step 2 generated docstrings, compares the `<Cloud>` embeds in the previous and new
    docstrings, and lists the example apps to deploy. Step 5 of the docs repo's
    `updating-docs-for-release` skill does this by hand today.
@@ -259,9 +264,11 @@ so `streamlit/streamlit` doesn't need a `streamlit/docs` token; a `repository_di
   `docs/content` in the same PR. A new command adds a page, tile, and menu entry. A new
   parameter or behavior change updates the concept pages and tutorials that describe it.
 - `implementing-feature`, `implementing-bug-fix`, and `finalizing-pr` include the docs
-  step. `ai-pr-review` flags missing or outdated docs. The weekly `ai-update-docs.yml` run
-  covers `docs/content` as well as internal docs, scoped to pages related to recently merged
-  PRs (or in a separate job) so it stays within its 30-minute timeout.
+  step. `ai-pr-review` flags missing or outdated docs, with `docs/AGENTS.md` added to the
+  directory checklist in `scripts/assets/code-review-instructions.md`. The weekly
+  `ai-update-docs.yml` run covers `docs/content` as well as internal docs, scoped to pages
+  related to recently merged PRs (or in a separate job) so it stays within its 30-minute
+  timeout.
 - Tile images come from a designer's Figma template; agents don't generate them. A PR that
   adds a command uses a shared placeholder image when the real one isn't ready.
   `release-tag-and-pr-creation.yml` warns on placeholder uses before tagging so real artwork
@@ -284,10 +291,13 @@ broken pages surface before release.
 - every routable page has a `menu.md` entry, and every internal menu URL has a page
 - every `/images/...` reference exists in `docs/images/`
 - every internal link points to a slug or to a redirect source in `docs/_redirects`
-- every custom MDX tag names a registered site component (standard HTML tags are allowed)
-- every `<Autofunction function="streamlit.…">` names something that `streamlit` exports,
-  apart from an allowlist of removed commands whose pages stay for older versions. This
-  check runs in `make check` and CI (where `streamlit` is installed) and is skipped in
+- every custom MDX tag names a registered site component (standard HTML tags are allowed,
+  except `<script>` outside code fences)
+- every `<Autofunction>` target resolves to an exported Python object (mapping short Python
+  roots like `AppTest.` to their objects, skipping known non-Python roots such as TypeScript
+  types, and allowing removed commands on an explicit allowlist whose pages stay for older
+  versions). This check runs in `make check` and CI when `docs/` or `lib/streamlit/` changes
+  (or inside `python-tests.yml`, where `streamlit` is already installed) and is skipped in
   `enforce-pre-commit.yml`'s bare Python environment and when invoked from `streamlit/docs`
   (§4 step 4).
 
@@ -324,7 +334,9 @@ still fail the PR that introduces them.
   events only (never `push` or `workflow_call`, so `release.yml` always runs the full suite
   even when a minor release tag's tip commit only adds release notes). The skip happens
   inside the jobs rather than through `paths-ignore`, because required checks that never
-  report block the merge.
+  report block the merge, and downstream coverage/upload jobs (`py-coverage-report`,
+  `upload-coverage-python`, `js-coverage-comment`, `upload-coverage-typescript`) are guarded
+  so they don't fail on missing artifacts.
 
 ### 7. Migration
 
