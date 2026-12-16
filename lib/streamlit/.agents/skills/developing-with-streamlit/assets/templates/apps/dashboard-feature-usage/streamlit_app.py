@@ -5,7 +5,7 @@ Demonstrates:
   with ``bind="query-params"``
 - Multiselect for endpoint filtering
 - Starter kits / presets for quick selection
-- Bordered container cards with bold labels
+- ``st.card`` panels for filters and results, with a caption for the comparison
 - ``st.echarts_chart`` time series with normalization and a zoom slider
 - Metric cards with numeric values formatted by ``format=`` and 28-day deltas
 - Rolling average options
@@ -311,8 +311,9 @@ st.subheader(f"{category} endpoints")
 filter_col, chart_col = st.columns([1, 2])
 
 with filter_col:
-    with st.container(border=True):
-        st.markdown("**Metric**")
+    # Stacked cards in the shorter column keep their content height instead of
+    # stretching to the chart column's height.
+    with st.card("Metric", height="content"):
         rolling_label = st.segmented_control(
             "Time aggregation",
             list(ROLLING_OPTIONS),
@@ -326,8 +327,7 @@ with filter_col:
             help="Normalize to show percentage share of total requests",
         )
 
-    with st.container(border=True):
-        st.markdown("**Starter kits**")
+    with st.card("Starter kits", height="content"):
         starter_kit = st.pills(
             "Quick select",
             options=list(STARTER_KITS),
@@ -344,8 +344,7 @@ with filter_col:
 
     # The multiselect has no key, so a new default from a starter kit resets
     # its selection.
-    with st.container(border=True):
-        st.markdown("**Endpoints**")
+    with st.card("Endpoints", height="content"):
         selected_endpoints = st.multiselect(
             "Select endpoints",
             options=available_endpoints,
@@ -364,15 +363,13 @@ if not selected_endpoints:
 # so the page has its final layout before any data loads. Each card's
 # fragment replaces its skeleton when its data arrives.
 with chart_col:
-    with st.container(border=True):
-        # The comparison is named once here: a delta_description on each
-        # metric makes four cards too wide for one row in this column.
-        st.markdown("**Latest numbers** :gray[vs. 28 days ago]")
+    # The comparison is named once in the caption: a delta_description on each
+    # metric makes four cards too wide for one row in this column.
+    with st.card("Latest numbers", caption="vs. 28 days ago"):
         with st.skeleton(height=METRIC_HEIGHT):
             latest_numbers(selected_endpoints, rolling_label, normalize)
 
-    with st.container(border=True):
-        st.markdown("**Time series**")
+    with st.card("Time series"):
         with st.skeleton(height=CHART_HEIGHT):
             time_series(selected_endpoints, rolling_label, normalize)
 

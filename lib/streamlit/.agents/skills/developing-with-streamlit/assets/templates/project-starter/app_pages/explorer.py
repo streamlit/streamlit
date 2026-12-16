@@ -22,35 +22,29 @@ def _search_sales(df: pd.DataFrame, query: str) -> pd.DataFrame:
 # streamlit_app.py renders the shared page title and `regions` filter.
 sales = data.filter_sales(data.load_sales(), st.session_state.get("regions", []))
 
-with st.container(border=True):
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.markdown("**Monthly sales records**")
-        with st.container(
-            horizontal=True, horizontal_alignment="right", width="content"
-        ):
-            # Keep page widget keys distinct from widgets in the shared
-            # entrypoint; both render in the same run.
-            query = st.text_input(
-                "Filter records",
-                placeholder="Search month or region...",
-                type="search",
-                live=True,
-                icon=":material/search:",
-                label_visibility="collapsed",
-                key="explorer_search",
-                width=220,
-            )
-            filtered = _search_sales(sales, query)
-            # Passing a callable generates CSV lazily on click; on_click="ignore"
-            # prevents an unnecessary app rerun when downloading.
-            st.download_button(
-                "Export CSV",
-                lambda: filtered.to_csv(index=False).encode("utf-8"),
-                file_name="sales.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                on_click="ignore",
-            )
+with st.card("Monthly sales records", icon=":material/table:") as card:
+    # Keep page widget keys distinct from widgets in the shared
+    # entrypoint; both render in the same run.
+    query = st.text_input(
+        "Filter records",
+        placeholder="Search month or region...",
+        type="search",
+        live=True,
+        icon=":material/search:",
+        label_visibility="collapsed",
+        key="explorer_search",
+    )
+    filtered = _search_sales(sales, query)
+    # Passing a callable generates CSV lazily on click; on_click="ignore"
+    # prevents an unnecessary app rerun when downloading.
+    card.header_extras.download_button(
+        "Export CSV",
+        lambda: filtered.to_csv(index=False).encode("utf-8"),
+        file_name="sales.csv",
+        mime="text/csv",
+        icon=":material/download:",
+        on_click="ignore",
+    )
 
     st.dataframe(
         filtered,

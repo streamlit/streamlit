@@ -33,6 +33,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 ```
 
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
+- Stretch cards stacked in a column that is shorter than its neighbor split the height difference between them. Pass `height="content"` to keep them at their content height, such as a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
