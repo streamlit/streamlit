@@ -96,6 +96,7 @@ class ThemeVariantConfig(TypedDict, total=False):
     border_color: str
     dataframe_border_color: str
     dataframe_header_background_color: str
+    dataframe_header_text_color: str
     show_widget_border: bool
     base_radius: str
     button_radius: str
@@ -363,11 +364,11 @@ It is never snapped to the green text color that a `config.toml` custom theme ge
 | `primary_color` | Accent: primary buttons, sliders, selected states, progress bar. | Border and fill chrome is re-derived, as in `config.toml`. Set the chrome keys to keep specific values. |
 | `background_color` | The container's background and the page color for everything inside. | Border and fill chrome is re-derived from the new surfaces. A flip between light and dark takes the matching values, including inline code text, for tokens the scope does not set (see below). |
 | `secondary_background_color` | Widget and block fills. | The same chrome re-derivation as `background_color`. |
-| `text_color` | Body, heading, and inline code text. | Muted text (captions, placeholders, disabled) and the dataframe header text. Alone, it does not recolor borders or fills. Inline code text follows it (see above). |
+| `text_color` | Body, heading, and inline code text. | Muted text (captions, placeholders, disabled) and the dataframe header text, unless `dataframe_header_text_color` is set. Alone, it does not recolor borders or fills. Inline code text follows it (see above). |
 | `link_color`, `link_underline` | Links. | Nothing else. |
 | `code_text_color`, `code_background_color` | Inline code and code blocks. | Nothing else. |
 | `border_color` | Borders, tab and expander borders, widget borders. | The lighter border variant and an unset `dataframe_border_color`. |
-| `dataframe_border_color`, `dataframe_header_background_color` | Dataframe chrome. | Nothing else. |
+| `dataframe_border_color`, `dataframe_header_background_color`, `dataframe_header_text_color` | Dataframe chrome. | Nothing else. |
 | `show_widget_border` | Whether widgets draw a border. | Nothing else. |
 | `base_radius`, `button_radius` | Corner radii. `base_radius` also scales the other radii and sets the button radius unless `button_radius` is set. A radius is `"none"`, `"small"`, `"medium"`, `"large"`, `"full"`, or a number with a `px` or `rem` unit (`"8px"`, `"0.5rem"`). Unlike `config.toml`, a bare number raises, and so does anything else. | Nothing else. |
 | `chart_categorical_colors`, `chart_sequential_colors`, `chart_diverging_colors` | Chart series and scales. | Nothing else. |
@@ -405,9 +406,8 @@ Every other `config.toml` theme option is not supported in a scope. Passing one 
 | Not supported | Keys | Why |
 |---|---|---|
 | Fonts | `font`, `heading_font`, `code_font`, `font_faces` | Fonts load into the document head for the whole page, so a scope can't own them. Remote font sources also need a security review. |
-| Typography sizes and weights | `base_font_size`, `base_font_weight`, `code_font_size`, `code_font_weight`, `heading_font_sizes`, `heading_font_weights`, `metric_value_font_size`, `metric_value_font_weight` | `base_font_size` sets the page's root size, which every `rem` depends on. The rest wait for a typography audit. |
+| Typography sizes and weights | `base_font_size`, `base_font_weight`, `code_font_size`, `code_font_weight`, `heading_font_sizes`, `heading_font_weights`, `metric_value_font_size`, `metric_value_font_weight` | `base_font_size` sets the page's root size, which every `rem` depends on. The rest are a planned follow-up after a typography audit. |
 | Semantic status palette | `red_color`, `orange_color`, `yellow_color`, `blue_color`, `green_color`, `violet_color`, `gray_color`, and the `*_background_color` and `*_text_color` variant of each | They feed markdown colors, badges, and dataframes. A scope's colored text and fills switch to the matching light or dark set when its background flips, but can't be set one by one. |
-| Dataframe header text | `dataframe_header_text_color` | Derived from `text_color`. |
 | Sidebar settings | `sidebar`, `show_sidebar_border` | The sidebar itself is not a scope. |
 | Page layout | `padding_top`, `padding_bottom` | They size the page, not a region. |
 | Nesting | `light` or `dark` inside `light` or `dark`, and `base` inside either | One level of variants only. |
@@ -533,7 +533,7 @@ Nothing in this spec depends on those answers.
 - Every `config.toml` theme option listed as not supported in
   [What a scope can and cannot change](#what-a-scope-can-and-cannot-change): fonts,
   typography sizes and weights, the semantic status palette, the sidebar section, and page
-  padding.
+  padding. Typography sizes and weights, except `base_font_size`, are a planned follow-up.
 - Scoped styling of global effects (`st.toast`, `st.balloons`, `st.snow`) and `@st.dialog`
   content.
 - New semantic widget variants such as `type="danger"`.

@@ -693,6 +693,8 @@ The spike is a scratch branch and is not meant to be merged.
   except `secondary`, `primary` on a light and dark flip, and `codeTextColor` (a scope does not
   snap it to green; it follows `code_text_color`, the resolved body text on a `text_color` or
   flip, else the parent).
+- `dataframe_header_text_color` wins when set. Otherwise the header text tracks the scope's
+  `text_color`.
 - A scope that sets `background_color` paints background and text, and one that sets only
   `text_color` paints text, including from only the active `light` or `dark` section. A
   primary-only scope does not paint. An explicit `base` always paints both.
