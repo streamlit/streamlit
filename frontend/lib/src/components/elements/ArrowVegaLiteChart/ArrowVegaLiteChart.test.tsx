@@ -61,10 +61,12 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { UNICODE } from "~lib/mocks/arrow/types/unicode"
 import { mockWindowLocation, render, renderWithContexts } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import ArrowVegaLiteChart, {
@@ -966,5 +968,67 @@ describe("hasNestedComposition", () => {
     // Should still return false if no valid nested compositions
     const specOnlyPrimitives = { vconcat: [null, "string", 123] }
     expect(hasNestedComposition(specOnlyPrimitives)).toBe(false)
+  })
+})
+
+describe("ArrowVegaLiteChart tooltip theme", () => {
+  // Every chart styles the one shared `#vg-tooltip-element` with its own theme.
+  // The rule that comes last in the stylesheet is the one that applies.
+  const toCssColor = (color: string): string => {
+    const element = document.createElement("div")
+    element.style.color = color
+    return element.style.color
+  }
+
+  const getAppliedTooltipColor = (): string => {
+    const colors: string[] = []
+    for (const sheet of Array.from(document.styleSheets)) {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (
+          rule instanceof CSSStyleRule &&
+          rule.selectorText === "#vg-tooltip-element"
+        ) {
+          colors.push(rule.style.color)
+        }
+      }
+    }
+    return toCssColor(colors.at(-1) ?? "")
+  }
+
+  const renderThemedCharts = (): HTMLElement[] => {
+    render(
+      <>
+        <ThemeProvider theme={lightTheme.emotion}>
+          <ArrowVegaLiteChart {...getProps({ id: "light" })} />
+        </ThemeProvider>
+        <ThemeProvider theme={darkTheme.emotion}>
+          <ArrowVegaLiteChart {...getProps({ id: "dark" })} />
+        </ThemeProvider>
+      </>
+    )
+    return screen.getAllByTestId("stVegaLiteChart")
+  }
+
+  it("styles the tooltip from the chart that mounted last", () => {
+    renderThemedCharts()
+
+    expect(getAppliedTooltipColor()).toBe(
+      toCssColor(darkTheme.emotion.colors.bodyText)
+    )
+  })
+
+  it("styles the tooltip from the chart under the pointer", async () => {
+    const user = userEvent.setup()
+    const [lightChart, darkChart] = renderThemedCharts()
+
+    await user.hover(lightChart)
+    expect(getAppliedTooltipColor()).toBe(
+      toCssColor(lightTheme.emotion.colors.bodyText)
+    )
+
+    await user.hover(darkChart)
+    expect(getAppliedTooltipColor()).toBe(
+      toCssColor(darkTheme.emotion.colors.bodyText)
+    )
   })
 })

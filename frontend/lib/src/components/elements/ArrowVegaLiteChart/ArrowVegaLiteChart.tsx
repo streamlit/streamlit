@@ -20,6 +20,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -209,6 +210,13 @@ export interface Props {
 }
 
 /** Iterates over datasets and converts data to Quiver. */
+/**
+ * Id of the chart whose tooltip rule is the last one in the stylesheet. Every
+ * chart styles the same `#vg-tooltip-element` with its own theme, so when
+ * charts have different themes the last rule wins for all of them.
+ */
+let tooltipRuleOwner: string | null = null
+
 function wrapDatasets(
   datasets: ArrowNamedDataSet.$Properties[]
 ): WrappedNamedDataset[] {
@@ -248,6 +256,20 @@ const ArrowVegaLiteChart: FC<Props> = ({
     [elementHash, elementProto]
   )
   const [showData, setShowData] = useState(false)
+  // Remounting the tooltip's `<Global>` moves its rule to the end of the
+  // stylesheet, so the chart under the pointer styles the shared tooltip.
+  const chartId = useId()
+  const [tooltipRuleKey, setTooltipRuleKey] = useState(0)
+  useEffect(() => {
+    // Charts mount in document order, so the last one mounted holds the last rule.
+    tooltipRuleOwner = chartId
+  }, [chartId])
+  const claimTooltipRule = useCallback(() => {
+    if (tooltipRuleOwner !== chartId) {
+      tooltipRuleOwner = chartId
+      setTooltipRuleKey(key => key + 1)
+    }
+  }, [chartId])
   const [enableShowData, setEnableShowData] = useState(false)
 
   const {
@@ -696,8 +718,9 @@ const ArrowVegaLiteChart: FC<Props> = ({
           />
         )}
       </Toolbar>
-      <Global styles={StyledVegaLiteChartTooltips} />
+      <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
       <StyledVegaLiteChartContainer
+        onPointerEnter={claimTooltipRule}
         data-testid="stVegaLiteChart"
         className={
           hasIntrinsicPrintWidth
