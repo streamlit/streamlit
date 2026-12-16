@@ -15054,27 +15054,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-functions@npm:^6.2.0":
-  version: 6.2.0
-  resolution: "vega-functions@npm:6.2.0"
-  dependencies:
-    d3-array: "npm:^3.2.4"
-    d3-color: "npm:^3.1.0"
-    d3-ease: "npm:^3.0.1"
-    d3-geo: "npm:^3.1.1"
-    vega-dataflow: "npm:^6.1.3"
-    vega-expression: "npm:^6.2.2"
-    vega-scale: "npm:^8.1.3"
-    vega-scenegraph: "npm:^5.3.0"
-    vega-selections: "npm:^6.1.5"
-    vega-statistics: "npm:^2.0.0"
-    vega-time: "npm:^3.3.0"
-    vega-util: "npm:^2.1.3"
-  checksum: 10c0/20c40460d3be0f6a7ceb57b7baf37f7755e0833207373f09948a3482030b57ecb9260a72a6544fc960f2d1c47a9f60033f143942fea4f5825f0e9416a12324bf
-  languageName: node
-  linkType: hard
-
-"vega-functions@npm:~6.2.2":
+"vega-functions@npm:^6.2.0, vega-functions@npm:~6.2.2":
   version: 6.2.2
   resolution: "vega-functions@npm:6.2.2"
   dependencies:
