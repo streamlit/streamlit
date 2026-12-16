@@ -210,9 +210,10 @@ export interface Props {
 }
 
 /**
- * Id of the Vega-Lite chart whose tooltip rule was inserted most recently.
- * Every chart styles the shared `#vg-tooltip-element` with its own theme, so
- * the newest rule sets the tooltip theme for all of them.
+ * Id of the Vega-Lite chart that most recently inserted its
+ * `#vg-tooltip-element` rule, which sets the theme of the tooltip that all
+ * charts share. `st.metric` sparklines and the dataframe statistics chart
+ * insert the same rule without updating this owner.
  */
 let tooltipRuleOwner: string | null = null
 
@@ -256,13 +257,15 @@ const ArrowVegaLiteChart: FC<Props> = ({
     [elementHash, elementProto]
   )
   const [showData, setShowData] = useState(false)
+  const [enableShowData, setEnableShowData] = useState(false)
+
   // Style the shared tooltip from the hovered chart by remounting its
   // `<Global>` rule, which moves the rule to the end of the stylesheet.
   const chartId = useId()
   const [tooltipRuleKey, setTooltipRuleKey] = useState(0)
   useEffect(() => {
-    // The chart's `<Global>` is (re)mounted whenever it mounts or leaves the
-    // "show data" view, so its rule is then the newest in the stylesheet.
+    // This chart's `<Global>` remounts when the chart mounts or returns from
+    // the "Show data" view, placing its rule last in the stylesheet.
     if (!showData) {
       tooltipRuleOwner = chartId
     }
@@ -273,7 +276,6 @@ const ArrowVegaLiteChart: FC<Props> = ({
       setTooltipRuleKey(key => key + 1)
     }
   }, [chartId])
-  const [enableShowData, setEnableShowData] = useState(false)
 
   const {
     expanded: isFullScreen,
