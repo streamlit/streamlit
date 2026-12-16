@@ -260,6 +260,7 @@ jobs:
           The AI QA testing job failed to complete. Please check the [workflow run](${SERVER_URL}/$REPOSITORY/actions/runs/${RUN_ID}) for details.
 
           You can retry by adding the 'ai-qa-test' label again or manually triggering the workflow." --repo "$REPOSITORY"
+          gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
 
       - name: Apply label based on verdict
         if: needs.check-secrets.outputs.has_key == 'true' && steps.download.outcome == 'success'
@@ -269,7 +270,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           if [ ! -f "qa-artifacts/verdict.txt" ]; then
-            echo "Warning: verdict.txt not found, skipping label"
+            echo "Warning: verdict.txt not found, removing 'qa-approved' if present"
+            gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
             exit 0
           fi
 
@@ -288,7 +290,8 @@ jobs:
               echo "QA PASS does not remove 'do-not-merge'; re-add 'ai-review' or remove the label manually"
               ;;
             *)
-              echo "Verdict is $VERDICT - no label changes"
+              echo "Verdict is $VERDICT - removing 'qa-approved' if present"
+              gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
               ;;
           esac
 

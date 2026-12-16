@@ -44,14 +44,13 @@
       agreed during implementation as an incremental update to that spec.
     - A smaller user-facing feature or enhancement does not require a full product spec, but
       must be covered by either a merged product spec or explicit approval of the specific
-      change in the PR description naming who approved it (for example, a GitHub handle or a
-      link to the approval discussion). If neither is present, call this out as a merge-blocking
-      Product Alignment issue: the user-facing change needs a merged product spec or explicit
-      product approval documented in the PR description.
+      change in the PR description naming who approved it (as described above). If neither is
+      present, call this out as a merge-blocking Product Alignment issue: the user-facing change
+      needs a merged product spec or explicit product approval documented in the PR description.
     - Bug fixes, DevOps work, refactors, chores, and docs do not require a spec or
       PR-description product approval.
-  - Separately assess user-facing behavior outside the scope of any approval (including bug
-    fixes) for product/API alignment, and request changes for material issues.
+  - Assess user-facing behavior that no spec or approval covers, including bug fixes, for
+    product/API alignment, and request changes for material issues.
   - Inspect analogous Streamlit APIs, configs, and behaviors. Check that the proposed surface
     uses established names, defaults, interaction patterns, return types, and error behavior.
     For public APIs, follow the "Docstrings for Public API" best practices in
@@ -136,7 +135,8 @@ and assess whether the implementation matches them. If this is a brand-new user-
 or significant public API change without a product spec already merged into the base branch,
 request that the spec be merged before this implementation PR. If this is a smaller user-facing
 feature or enhancement covered by neither a merged product spec nor explicit approval in the PR
-description, block the PR and request explicit product approval (or a merged spec). For
+description, request changes and ask for a merged spec or explicit product approval in the PR
+description. For
 user-facing aspects not covered by an approved spec or PR-description approval (such as bug
 fixes or uncovered details), assess the user value and complexity tradeoff, consistency with
 analogous Streamlit surfaces, and alignment with the principles in `specs/AGENTS.md`; clearly
