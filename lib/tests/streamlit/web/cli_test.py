@@ -915,20 +915,29 @@ def test_format_command_docs_omits_blank_docstring() -> None:
     assert "\n\n" not in formatted
 
 
-def test_init_command_runs_app_when_user_confirms(tmp_path: Path) -> None:
-    """``streamlit init`` invokes ``_main_run`` when the user confirms 'Run the app now?'."""
+def test_init_command_runs_app_when_user_confirms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``streamlit init`` changes into the project directory before invoking ``_main_run``."""
+    monkeypatch.chdir(tmp_path)
+    target_dir = tmp_path / "nested-app"
+    observed_cwd: list[Path] = []
+
+    def _record_cwd(filename: str) -> None:
+        observed_cwd.append(Path.cwd())
+
     runner = CliRunner()
     with (
         patch("streamlit.web.init._is_interactive", return_value=True),
-        patch("streamlit.web.cli._main_run") as mock_main_run,
+        patch("streamlit.web.cli._main_run", side_effect=_record_cwd) as mock_main_run,
     ):
         result = runner.invoke(
-            cli.main, ["init", str(tmp_path), "--template", "simple"], input="y\n"
+            cli.main, ["init", "nested-app", "--template", "simple"], input="y\n"
         )
 
     assert result.exit_code == 0
-    mock_main_run.assert_called_once()
-    assert "streamlit_app.py" in mock_main_run.call_args.args[0]
+    mock_main_run.assert_called_once_with("streamlit_app.py")
+    assert observed_cwd == [target_dir.resolve()]
 
 
 def test_init_command_raises_click_exception_on_oserror(tmp_path: Path) -> None:

@@ -198,11 +198,51 @@ def test_init_empty_directory_arg_normalizes_to_dot(
     assert "cd " not in result.output
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows strips trailing spaces from directory names",
+)
+def test_init_preserves_nonblank_directory_with_trailing_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit non-blank directory paths preserve leading/trailing spaces verbatim."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(cli.main, ["init", "my app ", "--yes"])
+
+    assert result.exit_code == 0
+    assert (tmp_path / "my app " / "streamlit_app.py").is_file()
+    assert not (tmp_path / "my app").exists()
+
+
+def test_init_yes_skips_prompts_and_launch_even_in_tty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passing --yes skips prompts and app launch even when stdin is a TTY."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    with (
+        patch("streamlit.web.init._is_interactive", return_value=True),
+        patch("click.prompt") as mock_prompt,
+        patch("click.confirm") as mock_confirm,
+        patch("streamlit.web.cli._main_run") as mock_main_run,
+    ):
+        result = runner.invoke(cli.main, ["init", "--yes"])
+
+    assert result.exit_code == 0
+    mock_prompt.assert_not_called()
+    mock_confirm.assert_not_called()
+    mock_main_run.assert_not_called()
+    assert (tmp_path / "streamlit_app.py").is_file()
+
+
 @pytest.mark.usefixtures("isolated_utils_module")
 def test_init_advanced_template_scaffolds_project_starter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Advanced template copies project-starter, renames AGENTS.md, and sets names."""
+    """Advanced template copies project-starter, renames AGENTS.template.md to AGENTS.md, and sets names."""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
@@ -389,7 +429,7 @@ def test_init_blocks_dangling_symlink_and_unlinks_with_force(
 def test_init_rejects_symlinked_parent_directory_escaping_project(
     tmp_path: Path,
 ) -> None:
-    """Symlinked parent directories resolving outside project_dir are rejected even with --force."""
+    """Reject linked parent directories resolving outside project_dir, including non-symlink junctions."""
     project_dir = tmp_path / "sym-parent-app"
     project_dir.mkdir()
     outside_pages = tmp_path / "outside_pages"
@@ -412,25 +452,57 @@ def test_init_rejects_symlinked_parent_directory_escaping_project(
         cli.main, ["init", str(project_dir), "--template", "advanced", "--yes"]
     )
     assert blocked.exit_code != 0
-    assert "symlinked directory outside" in blocked.output
+    assert "linked directory outside" in blocked.output
     assert list(outside_pages.iterdir()) == []
     assert not (project_dir / "pyproject.toml").exists()
 
-    forced = runner.invoke(
-        cli.main,
-        ["init", str(project_dir), "--template", "advanced", "--yes", "--force"],
-    )
+    # Simulate Windows NTFS directory junctions where Path.is_symlink() is False.
+    with patch.object(Path, "is_symlink", return_value=False):
+        forced = runner.invoke(
+            cli.main,
+            ["init", str(project_dir), "--template", "advanced", "--yes", "--force"],
+        )
     assert forced.exit_code != 0
-    assert "symlinked directory outside" in forced.output
+    assert "linked directory outside" in forced.output
     assert shared_config.read_text(encoding="utf-8") == "# shared config\n"
     assert list(outside_pages.iterdir()) == []
     assert not (project_dir / "pyproject.toml").exists()
 
 
+def test_init_rejects_symlinked_auto_selected_child_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject an auto-selected child directory when it links outside the current directory."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "existing.txt").write_text("keep\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_app = outside / "streamlit_app.py"
+    outside_app.write_text("# keep outside\n", encoding="utf-8")
+
+    try:
+        (workspace / "my-app").symlink_to(outside, target_is_directory=True)
+    except OSError:  # pragma: no cover - Windows without symlink privilege
+        pytest.skip("Symlinks not supported in this environment")
+
+    monkeypatch.chdir(workspace)
+    runner = CliRunner()
+
+    blocked = runner.invoke(cli.main, ["init", "--yes"])
+    assert blocked.exit_code != 0
+    assert "linked directory outside" in blocked.output
+
+    forced = runner.invoke(cli.main, ["init", "--yes", "--force"])
+    assert forced.exit_code != 0
+    assert "linked directory outside" in forced.output
+    assert outside_app.read_text(encoding="utf-8") == "# keep outside\n"
+
+
 def test_init_rejects_file_blocking_required_parent_directory(
     tmp_path: Path,
 ) -> None:
-    """A regular file where a required subdirectory must go aborts before writing any files."""
+    """Abort before writing any files when a regular file occupies a required subdirectory."""
     project_dir = tmp_path / "blocked-parent-app"
     project_dir.mkdir()
     (project_dir / "app_pages").write_text("not a directory\n", encoding="utf-8")

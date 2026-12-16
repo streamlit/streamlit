@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -35,8 +36,8 @@ _DEFAULT_PROJECT_NAME: Final = "my-app"
 _DEFAULT_APP_TITLE: Final = "My app"
 _TEMPLATE_NAMES: Final[tuple[_TemplateName, ...]] = ("simple", "advanced")
 _IGNORED_EMPTY_DIR_ENTRIES: Final[frozenset[str]] = frozenset({".git", ".DS_Store"})
-# lib/MANIFEST.in prunes these from built wheels; this filter protects editable
-# installs from copying local caches, lockfiles, or secrets from project-starter/.
+# Skip caches, lockfiles, and secrets that an editable checkout of
+# project-starter/ can contain. lib/MANIFEST.in already keeps them out of wheels.
 _SKIPPED_TEMPLATE_ENTRIES: Final[frozenset[str]] = frozenset(
     {
         "__pycache__",
@@ -96,9 +97,9 @@ def _normalize_package_name(raw_name: str) -> str:
 def _format_app_title(raw_name: str) -> str:
     """Convert a project or directory name into a display title.
 
-    Preserves user-entered titles with explicit casing (such as
-    ``"Sales Dashboard"`` or ``"MyApp"``) and converts lowercase or
-    hyphenated/underscored slugs to sentence case.
+    Preserves explicit casing for titles without hyphens or underscores (such
+    as ``"Sales Dashboard"`` or ``"MyApp"``); otherwise normalizes separators
+    to spaces and capitalizes the first character.
     """
     stripped = raw_name.strip()
     if (
@@ -117,7 +118,11 @@ def _format_app_title(raw_name: str) -> str:
 
 
 def _is_dir_effectively_empty(path: Path) -> bool:
-    """Return True if ``path`` does not exist or contains only ``.git`` or ``.DS_Store``; return False on OSError."""
+    """Return True if ``path`` is missing or contains only ``.git`` or ``.DS_Store``.
+
+    Unreadable directories count as non-empty so ``init`` creates a subdirectory
+    instead of writing in place.
+    """
     if not path.exists():
         return True
     try:
@@ -136,7 +141,7 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
       the project name (prompted interactively, or ``my-app`` by default).
     """
     if directory is not None:
-        normalized_dir = directory.strip() or "."
+        normalized_dir = directory if directory.strip() else "."
         project_dir = Path(normalized_dir)
         # Resolve "." or relative paths so we get the real directory name.
         raw_name = project_dir.resolve().name
@@ -162,7 +167,21 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
     app_title = _format_app_title(raw_name)
     if cwd_empty:
         return _ProjectTarget(cwd, ".", package_name, app_title)
-    return _ProjectTarget(cwd / package_name, package_name, package_name, app_title)
+
+    child_dir = cwd / package_name
+    if os.path.lexists(child_dir):
+        try:
+            resolved_child = child_dir.resolve()
+        except (OSError, RuntimeError) as e:
+            raise click.ClickException(
+                f"Refusing to initialize through unsafe linked directory: {package_name}."
+            ) from e
+        if not resolved_child.is_relative_to(cwd.resolve()):
+            raise click.ClickException(
+                f"Refusing to initialize through linked directory outside the "
+                f"current directory: {package_name}."
+            )
+    return _ProjectTarget(child_dir, package_name, package_name, app_title)
 
 
 def _prompt_template() -> _TemplateName:
@@ -212,9 +231,6 @@ def _resolve_template(template: str | None, *, interactive: bool) -> _TemplateNa
 
 def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
     """Build files for the ``simple`` single-file project template."""
-    # json.dumps produces double-quoted literals; ensure_ascii=False preserves
-    # non-BMP characters (such as emoji) instead of emitting UTF-16 surrogate
-    # escapes that Python string literals do not recombine.
     pyproject = (
         "[project]\n"
         f"name = {json.dumps(package_name)}\n"
@@ -242,6 +258,8 @@ def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
         "Thumbs.db\n"
     )
 
+    # ensure_ascii=False preserves non-BMP characters (such as emoji) instead of
+    # emitting UTF-16 surrogate escapes that Python string literals do not recombine.
     quoted_title = json.dumps(app_title, ensure_ascii=False)
     app_py = (
         "import streamlit as st\n\n"
@@ -261,7 +279,7 @@ def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
 
 
 def _should_skip_template_path(rel_path: Path) -> bool:
-    """Return True if a file under ``project-starter/`` is a local dev/cache artifact."""
+    """Return True if a file under ``project-starter/`` is a local cache, lockfile, or secret."""
     if not _SKIPPED_TEMPLATE_ENTRIES.isdisjoint(rel_path.parts):
         return True
     if rel_path.suffix in _SKIPPED_TEMPLATE_SUFFIXES:
@@ -278,34 +296,40 @@ def _build_advanced_files(package_name: str, app_title: str) -> dict[Path, str]:
         )
 
     files: dict[Path, str] = {}
-    for source_path in sorted(starter_dir.rglob("*")):
-        if not source_path.is_file():
-            continue
-        rel_path = source_path.relative_to(starter_dir)
-        if _should_skip_template_path(rel_path):
-            continue
+    for root, dirnames, filenames in os.walk(starter_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIPPED_TEMPLATE_ENTRIES)
+        root_path = Path(root)
+        for filename in sorted(filenames):
+            source_path = root_path / filename
+            if not source_path.is_file():
+                continue
+            rel_path = source_path.relative_to(starter_dir)
+            if _should_skip_template_path(rel_path):
+                continue
 
-        # Rename AGENTS.template.md to AGENTS.md; the wheel stores the template
-        # suffix so coding agents do not auto-load it from site-packages.
-        target_rel = (
-            Path("AGENTS.md") if rel_path == Path("AGENTS.template.md") else rel_path
-        )
-        content = source_path.read_text(encoding="utf-8")
-
-        if target_rel == Path("pyproject.toml"):
-            content = content.replace(
-                _STARTER_PACKAGE_NAME_LINE,
-                f"name = {json.dumps(package_name)}",
-                1,
+            # Rename AGENTS.template.md to AGENTS.md; the wheel stores the template
+            # suffix so coding agents do not auto-load it from site-packages.
+            target_rel = (
+                Path("AGENTS.md")
+                if rel_path == Path("AGENTS.template.md")
+                else rel_path
             )
-        elif target_rel == Path("README.md"):
-            content = content.replace(
-                _STARTER_README_HEADING,
-                f"# {app_title}",
-                1,
-            )
+            content = source_path.read_text(encoding="utf-8")
 
-        files[target_rel] = content
+            if target_rel == Path("pyproject.toml"):
+                content = content.replace(
+                    _STARTER_PACKAGE_NAME_LINE,
+                    f"name = {json.dumps(package_name)}",
+                    1,
+                )
+            elif target_rel == Path("README.md"):
+                content = content.replace(
+                    _STARTER_README_HEADING,
+                    f"# {app_title}",
+                    1,
+                )
+
+            files[target_rel] = content
 
     if not files:  # pragma: no cover - defensive
         raise click.ClickException(
@@ -369,7 +393,7 @@ def _validate_target_paths(
     *,
     force: bool,
 ) -> None:
-    """Verify parent directories stay inside ``project_dir`` and check file conflicts."""
+    """Raise before any write if a parent directory is unsafe or a planned file conflicts."""
     resolved_root = target.project_dir.resolve()
 
     parent_rels = sorted(
@@ -383,26 +407,26 @@ def _validate_target_paths(
     )
     for parent_rel in parent_rels:
         parent_path = target.project_dir / parent_rel
-        if parent_path.is_symlink():
+        # Resolve any existing entry (including Windows directory junctions,
+        # which do not satisfy Path.is_symlink()) to catch escapes outside project_dir.
+        if os.path.lexists(parent_path):
             try:
                 resolved_parent = parent_path.resolve()
             except (OSError, RuntimeError) as e:
                 raise click.ClickException(
-                    f"Refusing to write through unsafe symlinked directory "
+                    f"Refusing to write through unsafe linked directory "
                     f"in {target.display_dir}: {parent_rel.as_posix()}."
                 ) from e
             if not resolved_parent.is_relative_to(resolved_root):
                 raise click.ClickException(
-                    f"Refusing to write through symlinked directory outside "
+                    f"Refusing to write through linked directory outside "
                     f"{target.display_dir}: {parent_rel.as_posix()}."
                 )
-        if (
-            parent_path.exists() or parent_path.is_symlink()
-        ) and not parent_path.is_dir():
-            raise click.ClickException(
-                f"Cannot create directory {parent_rel.as_posix()} in "
-                f"{target.display_dir}: a non-directory already exists at that path."
-            )
+            if not parent_path.is_dir():
+                raise click.ClickException(
+                    f"Cannot create directory {parent_rel.as_posix()} in "
+                    f"{target.display_dir}: a non-directory already exists at that path."
+                )
 
     # Check is_symlink() too so broken symlinks count as conflicts instead of
     # letting write_text() create targets outside project_dir.
@@ -444,7 +468,7 @@ def init_project(
         Template preset: ``"simple"`` or ``"advanced"``. When ``None``, prompts
         interactively in a TTY and defaults to ``"simple"`` otherwise.
     yes
-        When ``True``, skip all interactive prompts (including running the app).
+        When ``True``, skip all prompts, use defaults, and do not launch the app.
         Non-interactive terminals behave the same way.
     force
         When ``True``, allow overwriting existing files in the target directory.
@@ -477,6 +501,7 @@ def init_project(
         for rel_path, content in planned_files.items():
             dest_path = target.project_dir / rel_path
             dest_path.parent.mkdir(exist_ok=True, parents=True)
+            # Unlink symlinks so --force replaces the link rather than writing through it.
             if dest_path.is_symlink():
                 dest_path.unlink()
             dest_path.write_text(content, encoding="utf-8")

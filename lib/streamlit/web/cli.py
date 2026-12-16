@@ -594,7 +594,7 @@ def main_skills(global_mode: bool, yes: bool) -> None:
     "-f",
     "--force",
     is_flag=True,
-    help="Overwrite existing files in the target directory.",
+    help="Overwrite files in the target directory that the template would replace.",
 )
 def main_init(
     directory: str | None = None,
@@ -605,10 +605,10 @@ def main_init(
     r"""Initialize a new Streamlit project.
 
     If DIRECTORY is specified, create it and initialize the project there.
-    Otherwise initialize in the current directory if it is empty, or create
-    a new subdirectory if the current directory is not empty. With --yes or
-    in non-interactive terminals, skips prompts and uses defaults without
-    launching the app.
+    Otherwise, initialize in the current directory when it is empty, or in a
+    new subdirectory named after the project (my-app by default) when it is
+    not. Pass --yes (or run in a non-interactive terminal) to use defaults for
+    omitted arguments without prompting or launching the app.
 
     \b
     Templates:
@@ -637,7 +637,8 @@ def main_init(
 
     if app_path is not None:
         click.echo("\nStarting Streamlit...")
-        _main_run(str(app_path))
+        os.chdir(app_path.parent)
+        _main_run(app_path.name)
 
 
 if __name__ == "__main__":
