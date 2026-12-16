@@ -1225,6 +1225,8 @@ def _app_function(label: str) -> None:
 @pytest.mark.parametrize(
     ("func", "kwargs", "expected"),
     [
+        (st.button, {"label": "a", "height": 1}, "TypeError:height"),
+        (st.columns, {}, "TypeError:missing:spec"),
         (_labeled_command, {"label": "a", "height": 1}, "TypeError:height"),
         (_labeled_command, {}, "TypeError:missing:label"),
         (_app_function, {"label": "a", "height": 1}, "TypeError"),
@@ -1232,6 +1234,8 @@ def _app_function(label: str) -> None:
         (_callback_command, {"callback": _app_function}, "TypeError"),
     ],
     ids=[
+        "st-command-unexpected-kwarg",
+        "st-command-missing-argument",
         "command-unexpected-kwarg",
         "command-missing-argument",
         "app-function-unexpected-kwarg",
@@ -1248,19 +1252,18 @@ def test_format_uncaught_exception_suffixes_only_command_argument_errors(
     assert metrics_util.format_uncaught_exception(exc_info.value) == expected
 
 
+def test_format_uncaught_exception_ignores_command_style_message_alone() -> None:
+    """A message naming a command is not enough: an app can define ``button()``.
+
+    The suffix needs the exception to have been raised by a command call.
+    """
+    exc = TypeError("button() got an unexpected keyword argument 'height'")
+    assert metrics_util.format_uncaught_exception(exc) == "TypeError"
+
+
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
-        (
-            TypeError(
-                "button() got an unexpected keyword argument 'use_container_width'"
-            ),
-            "TypeError",
-        ),
-        (
-            TypeError("button() missing 1 required positional argument: 'label'"),
-            "TypeError",
-        ),
         (
             TypeError("button() takes 2 positional arguments but 3 were given"),
             "TypeError",
@@ -1448,8 +1451,6 @@ def test_format_uncaught_exception_suffixes_only_command_argument_errors(
         (TypeError("other"), "TypeError"),
     ],
     ids=[
-        "unexpected-kwarg-without-command-frame",
-        "missing-positional-without-command-frame",
         "unsupported-too-many-positional",
         "unsupported-proto-type",
         "unsupported-byteslike",
