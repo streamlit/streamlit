@@ -44,14 +44,15 @@ def query_params_page() -> None:
     # "number" value.
     st.button("Switch to History", on_click=st.switch_page, args=(history,))
 
+    # Links to this page. A click updates the URL query params without leaving the page.
+    st.page_link(bound_page, label="Show A", query_params={"view": "a"})
+    st.page_link(bound_page, label="Show B", query_params={"view": "b"})
+    st.page_link(bound_page, label="Clear params")
+
 
 # Bound in the main script, so the param is shared by all pages.
 st.sidebar.radio("Region", options=["All", "EU"], key="region", bind="query-params")
 
 history = st.Page(history_page, title="History", default=True)
-st.navigation(
-    [
-        history,
-        st.Page(query_params_page, title="Query Params", url_path="query-params"),
-    ]
-).run()
+bound_page = st.Page(query_params_page, title="Query Params", url_path="query-params")
+st.navigation([history, bound_page]).run()
