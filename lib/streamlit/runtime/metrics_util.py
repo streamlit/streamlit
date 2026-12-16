@@ -272,8 +272,9 @@ _UNEXPECTED_KWARG_RE: Final = re.compile(
 _MISSING_ARG_RE: Final = re.compile(
     r"missing \d+ required (?:positional |keyword-only )?arguments?: '(\w+)'"
 )
-# The ``co_qualname`` of the wrapper that ``gather_metrics`` puts around each
-# command.
+# The ``co_qualname`` of the ``wrapped_func`` that ``gather_metrics`` puts
+# around each command. Renaming that wrapper drops the ``TypeError:<param>``
+# labels.
 _COMMAND_WRAPPER_QUALNAME: Final = "gather_metrics.<locals>.wrapped_func"
 _NO_MODULE_RE: Final = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _CANNOT_IMPORT_FROM_RE: Final = re.compile(r"cannot import name '[^']+' from '([^']+)'")
@@ -603,12 +604,12 @@ def _is_streamlit_import_module(module: str) -> bool:
 
 
 def _is_command_argument_error(exc: TypeError) -> bool:
-    """Return whether a ``TypeError`` rejected the arguments of a tracked command.
+    """Return whether Python raised ``exc`` binding a tracked command's arguments.
 
-    Python raises a failed argument binding in the caller's frame. When the
-    innermost frame is the ``gather_metrics`` wrapper, the rejected arguments
-    were passed to a Streamlit command, not to an app or third-party function
-    whose parameter names must stay out of telemetry.
+    Python raises argument-binding failures in the caller's frame. When the
+    innermost frame is the ``gather_metrics`` wrapper, the call targeted a
+    Streamlit command, not an app or third-party function whose parameter
+    names must stay out of telemetry.
     """
     tb = exc.__traceback__
     if tb is None:
@@ -619,7 +620,7 @@ def _is_command_argument_error(exc: TypeError) -> bool:
 
 
 def _import_error_module(exc: ImportError) -> str | None:
-    """Return the module an ``ImportError`` failed to import, if it is known."""
+    """Return the module name that failed to import, or ``None`` if unknown."""
     module = getattr(exc, "name", None)
     if isinstance(module, str) and module:
         return module
@@ -654,7 +655,7 @@ def format_uncaught_exception(exc: BaseException) -> str:
     - allowlisted ``ImportError`` / ``ModuleNotFoundError``
       → ``"<Type>:<module>"``. The module comes from the exception's ``name``,
       its message (including pandas optional-dependency and NumPy C-API
-      errors), or the ``ImportError`` it was raised from.
+      errors), or the ``name`` of the ``ImportError`` it was raised from.
     - missing top-level ``streamlit`` attributes → ``"AttributeError:<attribute>"``
     - ``LocalizableStreamlitException`` with a ``parameter`` kwarg
       → ``"<Type>:<parameter>"``

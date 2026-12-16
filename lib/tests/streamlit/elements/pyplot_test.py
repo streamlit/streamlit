@@ -117,7 +117,7 @@ class PyplotTest(DeltaGeneratorTestCase):
             st.pyplot(ax)  # type: ignore[arg-type]
 
         assert "Provided type: Axes." in str(exc_info.value)
-        assert "pass `ax.figure`" in str(exc_info.value)
+        assert "pass `ax.get_figure()`" in str(exc_info.value)
         assert self.get_all_deltas_from_queue() == []
 
     @parameterized.expand([(True, "use_stretch"), (False, "use_content")])

@@ -50,7 +50,7 @@ Add a logo to the sidebar/header:
 st.logo("logo.png")
 ```
 
-`st.logo` has no `width`. Use `size=` to set its maximum height: `"small"`, `"medium"` (default), `"large"`, or pixels.
+`st.logo` has no `width`. Use `size=` to set its maximum height: `"small"`, `"medium"` (default), `"large"`, or an integer in pixels.
 
 ## Icons over emojis
 

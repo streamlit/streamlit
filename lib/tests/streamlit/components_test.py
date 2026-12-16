@@ -416,8 +416,11 @@ class InvokeComponentTest(DeltaGeneratorTestCase):
         )
         assert str(proto.special_args) == "[]"
 
-    def test_json_args_work_without_pyarrow(self) -> None:
-        """A component without dataframe args does not need pyarrow."""
+    def test_scalar_args_work_without_pyarrow(self) -> None:
+        """A component with only scalar args does not import pyarrow.
+
+        Lists and dicts still go through the dataframe check, which imports it.
+        """
         with patch.dict(sys.modules, {"pyarrow": None}):
             self.test_component(foo="bar")
         proto = self.get_delta_from_queue().new_element.component_instance

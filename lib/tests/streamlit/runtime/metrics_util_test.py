@@ -1246,7 +1246,7 @@ def _app_function(label: str) -> None:
 def test_format_uncaught_exception_suffixes_only_command_argument_errors(
     func: Callable[..., object], kwargs: dict[str, Any], expected: str
 ) -> None:
-    """Argument names are appended only when a Streamlit command rejects them."""
+    """Append argument names only when a Streamlit command rejects them."""
     with pytest.raises(TypeError) as exc_info:
         func(**kwargs)
     assert metrics_util.format_uncaught_exception(exc_info.value) == expected

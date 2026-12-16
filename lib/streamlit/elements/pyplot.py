@@ -69,7 +69,7 @@ st.image(buf)
 
 _NOT_A_FIGURE_DETAIL: Final = (
     "For a Matplotlib Axes, such as the one `DataFrame.plot()` returns, pass "
-    "`ax.figure`. For a Plotly figure, use `st.plotly_chart`."
+    "`ax.get_figure()`. For a Plotly figure, use `st.plotly_chart`."
 )
 
 _FIG_REQUIRED: Final[str] = """
@@ -220,6 +220,8 @@ class PyplotMixin:
                 detail=_FIG_REQUIRED.strip(),
             )
 
+        # Duck-typed so that Seaborn grids work and matplotlib is not imported
+        # before validation.
         if not callable(getattr(fig, "savefig", None)):
             raise StreamlitInvalidParameterTypeError(
                 "fig",
