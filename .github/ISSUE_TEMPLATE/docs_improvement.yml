@@ -14,7 +14,7 @@ body:
       label: Checklist
       description: Please confirm and check all the following options.
       options:
-        - label: I have searched the [existing issues](https://github.com/streamlit/streamlit/issues) for similar documentation issues.
+        - label: I have searched the [existing documentation issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue+label%3Atype%3Adocs) for similar issues.
           required: true
         - label: I added a descriptive title and summary to this issue.
           required: true
@@ -42,7 +42,7 @@ body:
     attributes:
       label: Suggested Changes
       description: |
-        Describe what you think the documentation should say, or what is currently incorrect, outdated, or missing.
+        Describe what the documentation should say instead.
         Don't worry if you don't have exact wording in mind; any details help!
     validations:
       required: false

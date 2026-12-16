@@ -44,7 +44,7 @@ that includes:
 
 Detailed feature requests help us understand community needs and prioritize our roadmap.
 
-### Improve the documentation
+### Suggest a documentation improvement
 
 [Search existing documentation issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue+label%3Atype%3Adocs)
 first. If the issue or improvement has not already been reported,
@@ -53,8 +53,8 @@ that includes:
 
 1. A clear, descriptive title and summary of what is incorrect, outdated, or missing.
 2. A link to the relevant documentation page on [docs.streamlit.io](https://docs.streamlit.io), when applicable.
-3. The Streamlit feature, command, or topic involved.
-4. What you think the documentation should say or cover.
+3. The Streamlit feature, command, or topic involved, when applicable.
+4. What you think the documentation should say or cover, if you have a suggestion in mind.
 
 ### Help improve existing issues and specs
 
