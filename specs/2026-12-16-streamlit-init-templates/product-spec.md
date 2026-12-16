@@ -31,7 +31,7 @@ coding agents:
   and coding agents must copy 12 files manually and remember to rename `AGENTS.template.md`
   to `AGENTS.md`.
 - **Heavy sample domain code in `project-starter/`:** `project-starter/` currently ships a
-  synthetic regional-sales BI dashboard (~300 lines across 6 files) with `pandas` and
+  synthetic regional-sales BI dashboard (~350 lines across 6 files) with `pandas` and
   `numpy` dependencies. Developers building non-sales apps—and agents pairing the scaffold
   with domain templates in `assets/templates/apps/`—have to strip out the sample dashboard
   before starting.
@@ -128,7 +128,7 @@ declares `dependencies = ["streamlit[performance]"]`.
 ### Interactive Flow
 
 ```text
-$ streamlit init
+$ streamlit init        # run from a non-empty folder, such as ~/projects
 Project name [my-app]: Sales Portal
 
 Choose a project template:
@@ -159,9 +159,9 @@ Input handling follows the same Click conventions as `streamlit skills`:
     explicitly empty or whitespace-only `DIRECTORY` (such as `""` or `"   "`) with an error
     pointing callers to `.` if they meant the current directory (`$4`, `$23`, `$48`).
   - When `DIRECTORY` is omitted in an effectively empty current working directory (cwd)
-    containing at most `.git`, `.venv`, `.DS_Store`, `.vscode`, and `.idea`, scaffold in
-    place and use the cwd basename as the default project name (both for the interactive
-    prompt and under `--yes`/non-TTY).
+    containing at most `.git`, `.venv`, `venv`, `.DS_Store`, `Thumbs.db`,
+    `.python-version`, `.vscode`, and `.idea`, scaffold in place and use the cwd basename as
+    the default project name (both for the interactive prompt and under `--yes`/non-TTY).
   - When `DIRECTORY` is omitted in a non-empty cwd, default the project name to `"my-app"`
     and target `./<slug>`. If `./<slug>` already exists (as a directory, file, or symlink),
     fail even when `--force` is passed, instructing the user to pass `DIRECTORY` explicitly
@@ -187,18 +187,19 @@ Input handling follows the same Click conventions as `streamlit skills`:
     `--force` to overwrite or choosing a different target directory. All template files use
     this uniform rule (no silent skip of `.gitignore` or `README.md`, so secret-ignore rules
     are never omitted unexpectedly).
-  - Reject symlinked or junctioned parent directories that resolve outside the target root,
-    and reject non-directory collisions at planned parent paths or directory collisions at
-    planned file paths.
-  - Write files with exclusive creation when `--force` is not set; with `--force`, replace
-    any existing destination symlink rather than writing through it outside the project
-    directory.
+  - Never write outside the target directory, with or without `--force`: reject symlinked or
+    junctioned parent directories that resolve outside the target root, reject non-directory
+    collisions at planned parent paths or directory collisions at planned file paths, and
+    under `--force` replace any existing destination symlink rather than writing through it.
 - **Editable-install filtering:** When copying `project-starter/` from a local source
   checkout, copy only regular files (skipping source symlinks). Exclude `.venv`,
   `.ruff_cache`, `.pytest_cache`, `.mypy_cache`, `uv.lock`, `secrets.toml`, `.env`,
   `.env.*`, `*.py[cod]`, and `.DS_Store` (matching `lib/MANIFEST.in`), while keeping
   `.env.example` (matching `project-starter/.gitignore`). Also exclude `.git`,
-  `__pycache__`, `.coverage`, and `htmlcov` as additional local-checkout artifacts.
+  `__pycache__`, `.coverage`, and `htmlcov` as additional local-checkout artifacts. Match
+  exclusion names (including secret files and the `.env.example` exception)
+  case-insensitively so mixed-case files such as `.streamlit/Secrets.toml` are never copied
+  on macOS or Windows.
 - **Next steps & immediate launch:**
   - Print runnable next steps with platform-appropriate shell quoting: `cd <dir>` (when not
     `.`), `uv sync` for `advanced` when `uv` is on `PATH`, and
@@ -218,14 +219,21 @@ Input handling follows the same Click conventions as `streamlit skills`:
 - **Cost (`$52 Pay Only for What You Use`):** Load `streamlit init` lazily on invocation so
   `streamlit run` and other CLI commands pay zero import-time or runtime overhead.
 - **Compatibility (`$42 Behavioral Compatibility Is API Compatibility`):**
-  - Intentional breaking changes to call out in release notes and CLI docs (along with
-    `pip`-install guidance for non-`uv` users of `advanced` and Community Cloud deployment
-    notes for `simple` users without `uv`):
+  - Because `streamlit init` is a one-shot scaffolding command rather than a runtime library
+    API, these changes ship without a deprecation period (deliberate deviation from
+    `$25 Graceful Evolution`). Release notes and CLI docs will call out all five breaking
+    changes, Community Cloud deployment notes for `simple` users without `uv.lock`, and
+    `pip` setup for non-`uv` users of `advanced` (`pip install "streamlit[performance]"`
+    followed by `pip install --group dev` on `pip` 25.1+, rather than `pip install .`,
+    because `pyproject.toml` omits `[build-system]` and `[tool.uv] package = false` applies
+    only to `uv`):
     1. Replaces `requirements.txt` with `pyproject.toml` and `.gitignore`.
     2. Omitting `DIRECTORY` in a non-empty cwd creates a subdirectory (`my-app/` by default)
        instead of writing into `.` (`streamlit init .` restores in-place placement).
-    3. Existing files now fail instead of being overwritten silently (`--force` restores
-       overwrite behavior).
+    3. Existing files now fail instead of being overwritten silently (`--force` replaces
+       conflicting template files wholesale—including `pyproject.toml` and `.gitignore`,
+       which the old command did not touch—so pass a fresh target directory if those files
+       must be kept).
     4. Non-TTY stdin no longer reads `"Run the app now?"` from piped input (for example,
        `echo y | streamlit init` no longer launches Streamlit).
     5. Launching immediately from `"Run the app now?"` uses the new project directory as the
@@ -269,12 +277,13 @@ Input handling follows the same Click conventions as `streamlit skills`:
     - Community Cloud compatibility (`$36`): Community Cloud treats a standalone
       `pyproject.toml` as Poetry input (rather than PEP 621 `uv` input) and requires a
       committed `uv.lock` for `uv`-based deployments—or an explicit `requirements.txt`.
-      Default `simple` users without `uv` on `PATH` only see `streamlit run streamlit_app.py`
-      and end up with a standalone `pyproject.toml`, so deploying to Community Cloud
-      requires either running `uv lock` / `uv sync` and committing `uv.lock` or adding a
+      Default `simple` users without `uv` on `PATH`—and even users with `uv` who accept
+      `"Run the app now? [Y/n]:"` (`Y`) rather than running `uv run`/`uv lock`—end up with a
+      standalone `pyproject.toml` and no `uv.lock`, so deploying to Community Cloud requires
+      either running `uv lock` / `uv sync` and committing `uv.lock` or adding a
       `requirements.txt`. CLI docs and release notes will call this out explicitly rather
       than adding platform-specific deploy hints to the default CLI output (unless
-      maintainers prefer a short no-`uv` hint or Option 2).
+      maintainers prefer a short deploy hint or Option 2).
     - Streamlit in Snowflake (SiS) container runtime (`$36`): accepts `pyproject.toml` as a
       manifest format (`uv.lock` recommended for reproducibility), but has no default
       public package-index access, so dependencies such as `advanced`'s
@@ -289,11 +298,11 @@ Input handling follows the same Click conventions as `streamlit skills`:
 
 - **Option 1: Scaffold in place when cwd is empty; create `./<slug>` (`my-app/` by default) when non-empty** ✅ PREFERRED
   - Pros: Matches `mkdir foo && cd foo && streamlit init`, including after creating a local
-    `.venv` or opening the folder in an editor (ignoring `.git`, `.venv`, `.DS_Store`,
-    `.vscode`, and `.idea`). Prevents `streamlit init` in a workspace root such as
-    `~/projects` from scattering files there. To initialize inside an existing non-empty
-    repo (such as a freshly cloned repo with `README.md` or `LICENSE`), pass
-    `streamlit init .` explicitly.
+    `.venv`/`venv`, pinning Python, or opening the folder in an editor (ignoring `.git`,
+    `.venv`, `venv`, `.DS_Store`, `Thumbs.db`, `.python-version`, `.vscode`, and `.idea`).
+    Prevents `streamlit init` in a workspace root such as `~/projects` from scattering files
+    there. To initialize inside an existing non-empty repo (such as a freshly cloned repo
+    with `README.md` or `LICENSE`), pass `streamlit init .` explicitly.
   - Cons:
     - In an empty cwd, changing the prompted project name updates `pyproject.toml` and the
       app title in place rather than creating a subfolder.
@@ -333,8 +342,8 @@ Input handling follows the same Click conventions as `streamlit skills`:
 
 | Item | ✅ or comment |
 |---|---|
-| Works on SiS, Cloud, etc? | ✅ Local CLI scaffolding command only. Generated `pyproject.toml` works directly with local `uv`. SiS container runtime accepts `pyproject.toml` as a manifest, though it has no default public package-index access so dependencies such as `advanced`'s `streamlit[performance]` require a configured package source ([SiS dependency guidance](https://docs.snowflake.com/en/developer-guide/streamlit/app-development/dependency-management)). Community Cloud treats bare `pyproject.toml` as Poetry input and requires `uv sync`/`uv lock` + committed `uv.lock` for `uv` deployments (or an explicit `requirements.txt`) |
-| No breaking API changes | ⚠️ Intentional CLI behavior changes documented under Behavioral Contract (`requirements.txt` → `pyproject.toml`, overwrite refusal without `--force`, non-empty cwd nesting, non-TTY default handling, immediate-launch working directory) |
+| Works on SiS, Cloud, etc? | ⚠️ Local CLI command only. The generated `pyproject.toml` works with local `uv`, but Community Cloud needs a committed `uv.lock` or a `requirements.txt`, and SiS needs a configured package source; see Alternative 2 |
+| No breaking API changes | ⚠️ Five intentional CLI behavior changes; see Compatibility under Behavioral Contract |
 | No new dependencies | ✅ Uses existing Click dependency and Python stdlib |
 | Metrics collected | None — local CLI scaffolding only; no new CLI telemetry proposed |
 | Any security/legal impact? | Low — local filesystem writes only; rejects blank `DIRECTORY`, guards against symlink/junction escapes, and skips local secret files on editable installs |
