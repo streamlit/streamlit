@@ -284,7 +284,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
         bind="query-params",
         label_visibility="collapsed",
     )
-    with st.popover("Filters", icon=":material/tune:"):
+    with st.popover("Filters", icon=":material/tune:", size="medium"):
         regions = st.pills(
             "Regions",
             REGIONS,
@@ -295,6 +295,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 ```
 
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
+- A standard popover or button is 2.5rem tall and a segmented control or pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 
