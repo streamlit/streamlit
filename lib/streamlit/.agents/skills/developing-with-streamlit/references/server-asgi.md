@@ -84,11 +84,8 @@ if __name__ == "__main__":
     app.run()
 ```
 
-Use `app.run(config={...})` for programmatic config overrides that would otherwise be
-passed as `streamlit run` flags. These overrides take precedence over `STREAMLIT_*`
-environment variables, which take precedence over `config.toml`. `app.run(config=...)`
-rejects unknown and sensitive keys; set sensitive options such as `server.cookieSecret`
-in `config.toml` or a `STREAMLIT_*` environment variable instead:
+Like `streamlit run`, `App.run()` and an `st.App` served by an ASGI server read `.streamlit/config.toml` and `STREAMLIT_*` environment variables, and environment variables override `config.toml`.
+Use `app.run(config={...})` for programmatic overrides that would otherwise be passed as `streamlit run` flags. These values win over both `config.toml` and environment variables. `app.run(config=...)` rejects unknown and sensitive keys; set sensitive options such as `server.cookieSecret` in `config.toml` or a `STREAMLIT_*` environment variable instead:
 
 ```python
 if __name__ == "__main__":
