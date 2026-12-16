@@ -3036,15 +3036,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@playwright/cli@npm:^0.1.25":
-  version: 0.1.25
-  resolution: "@playwright/cli@npm:0.1.25"
+"@playwright/cli@npm:^0.1.26":
+  version: 0.1.26
+  resolution: "@playwright/cli@npm:0.1.26"
   dependencies:
-    playwright: "npm:1.66.0-alpha-2026-11-18"
-    playwright-core: "npm:1.66.0-alpha-2026-11-18"
+    playwright: "npm:1.66.0-alpha-2026-12-10"
+    playwright-core: "npm:1.66.0-alpha-2026-12-10"
   bin:
     playwright-cli: playwright-cli.js
-  checksum: 10c0/f5c60c6671d990d35fc6475268e8afd2ecb54418484df0038b4b98e647045580641afd6fb1a745034a75fc61406ae9bded17057992081a026505a169c873a98e
+  checksum: 10c0/579985415189a1169cd5110ef0e2235b9c30cd15b4779d95ddf599333ef583e108d51a3865edc9dc9ddfebad36207e9ca065a9a4edbed94ac9efddb5b276a159
   languageName: node
   linkType: hard
 
@@ -12134,23 +12134,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"playwright-core@npm:1.66.0-alpha-2026-11-18":
-  version: 1.66.0-alpha-2026-11-18
-  resolution: "playwright-core@npm:1.66.0-alpha-2026-11-18"
+"playwright-core@npm:1.66.0-alpha-2026-12-10":
+  version: 1.66.0-alpha-2026-12-10
+  resolution: "playwright-core@npm:1.66.0-alpha-2026-12-10"
   bin:
     playwright-core: cli.js
-  checksum: 10c0/7ef5c77c159dd548c5109b7ee330a51067b64240558da0e4634a411918a5bd7409571ee6ffdf32a252b452a4d4b76f1d9c5ce82cb91bb37763a30befe3dbe304
+  checksum: 10c0/8c8ff767d4c124aad4250f6cad369d8d11ed3cea57f340afea3a08ef91a73b3680b9cb2657aaf0c2b97ea0ac06c8bc0429e48efa8690260003ac8d64935fc522
   languageName: node
   linkType: hard
 
-"playwright@npm:1.66.0-alpha-2026-11-18":
-  version: 1.66.0-alpha-2026-11-18
-  resolution: "playwright@npm:1.66.0-alpha-2026-11-18"
+"playwright@npm:1.66.0-alpha-2026-12-10":
+  version: 1.66.0-alpha-2026-12-10
+  resolution: "playwright@npm:1.66.0-alpha-2026-12-10"
   dependencies:
-    playwright-core: "npm:1.66.0-alpha-2026-11-18"
+    playwright-core: "npm:1.66.0-alpha-2026-12-10"
   bin:
     playwright: cli.js
-  checksum: 10c0/76299c8a129b6033762124d09c673dcc1ef03df84b95e42b10f08c518b8cc17675266861e75428a39ae4879c83bb7f2b0ec5cf32b1abd2c73cb06172871fb555
+  checksum: 10c0/d2cdcab949de8136529548284f2781ba382a148554f01d35700083956e3a5dc1fd16ec6a153018d1994eeb66df6c642ab628e20eb62add32bbffcb513a9bbf48
   languageName: node
   linkType: hard
 
@@ -13828,7 +13828,7 @@ __metadata:
     "@eslint-react/eslint-plugin": "npm:^5.30.8"
     "@eslint/compat": "npm:^2.1.1"
     "@eslint/js": "npm:^10.0.1"
-    "@playwright/cli": "npm:^0.1.25"
+    "@playwright/cli": "npm:^0.1.26"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.3.3"
