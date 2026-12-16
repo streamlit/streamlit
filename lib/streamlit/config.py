@@ -1060,8 +1060,15 @@ def _server_address() -> str | None:
     connections.
 
     Use this if you want to bind the server to a specific address.
-    If set, the server will only be accessible from this address, and not from
-    any aliases (like localhost).
+    If set to a specific IP address, the server will only be accessible from
+    that address, and not from any aliases (like localhost).
+
+    When left unset (the default), Streamlit listens on all interfaces by
+    binding to the IPv6 dual-stack wildcard ("::"), serving both IPv6 and
+    IPv4 clients and falling back to "0.0.0.0" when dual-stack binding is
+    unavailable. Setting "0.0.0.0" explicitly binds IPv4 interfaces only, so
+    IPv6 clients (including browsers that resolve localhost to ::1) can't
+    connect.
 
     Default: (unset)
     """

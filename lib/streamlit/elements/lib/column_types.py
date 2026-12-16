@@ -335,6 +335,9 @@ class ColumnConfig(TypedDict, total=False):
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     default : str, bool, int, float, or None
         Specifies the default value in this column when a new row is added by
         the user. This defaults to ``None``.
@@ -461,6 +464,9 @@ def Column(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), the alignment depends on the column type (e.g., numbers
@@ -585,6 +591,9 @@ def NumberColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -780,6 +789,9 @@ def TextColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), text is left-aligned.
@@ -919,6 +931,9 @@ def LinkColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -1092,6 +1107,9 @@ def CheckboxColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), checkboxes are center-aligned.
@@ -1217,6 +1235,9 @@ def SelectboxColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     default : str, int, float, bool, or None
         Specifies the default value in this column when a new row is added by
@@ -1345,11 +1366,14 @@ def BarChartColumn(
         the Markdown directives described in the ``body`` parameter of
         ``st.markdown``.
 
-    pinned: bool or None
+    pinned : bool or None
         Whether the column is pinned. A pinned column will stay visible on the
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
@@ -1474,6 +1498,9 @@ def LineChartColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
         ``None`` (default), every cell will use the minimum of its data.
@@ -1595,6 +1622,9 @@ def AreaChartColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
@@ -1733,6 +1763,9 @@ def ImageColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), images are center-aligned.
@@ -1840,6 +1873,9 @@ def AudioColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -1961,6 +1997,9 @@ def VideoColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), video icons are center-aligned.
@@ -2066,6 +2105,9 @@ def ListColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     disabled : bool or None
         Whether editing should be disabled for this column. If this is ``None``
@@ -2206,6 +2248,9 @@ def MultiselectColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     default : Iterable of str or None
         Specifies the default value in this column when a new row is added by the user.
@@ -2451,6 +2496,9 @@ def DatetimeColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), datetimes are left-aligned.
@@ -2629,6 +2677,9 @@ def TimeColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), times are left-aligned.
@@ -2794,6 +2845,9 @@ def DateColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -2974,6 +3028,9 @@ def ProgressColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     min_value : int, float, or None
         The minimum value of the progress bar. If this is ``None`` (default),
         the minimum will be 0.
@@ -3102,6 +3159,9 @@ def JsonColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), JSON content is left-aligned.
@@ -3220,6 +3280,9 @@ def MarkdownColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -3364,6 +3427,9 @@ def ButtonColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of the button within the cell. If this is
