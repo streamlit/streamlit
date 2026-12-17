@@ -197,6 +197,30 @@ with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
     card.header_extras.button("Large", size="large", key="extras_large")
     st.button("Body size button", key="extras_body_size_button")
 
+# Fixed-height cards with beside bars (below the snapshotted sections).
+with st.card(
+    "Fixed height chart",
+    height=220,
+    key="fixed_height_chart",
+    caption="Beside toolbar in scroll body",
+):
+    st.line_chart(df, x="month", y="revenue", height=120)
+    for i in range(8):
+        st.write(f"Chart row {i}")
+
+with st.card(
+    "Fixed height dataframe",
+    height=220,
+    key="fixed_height_df",
+    caption="Selected cell keeps focus in the table",
+):
+    st.dataframe(
+        pd.DataFrame(np.arange(60).reshape(20, 3), columns=["a", "b", "c"]),
+        height=120,
+    )
+    for i in range(8):
+        st.write(f"Table row {i}")
+
 with st.sidebar:
     with st.container(key="sidebar_surfaces"):
         for name, border, background in SURFACES:

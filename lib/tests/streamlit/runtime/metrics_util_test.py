@@ -1200,19 +1200,70 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
     assert ctx.shared.tracked_commands == ()
 
 
+def _import_error_raised_from(cause: ImportError) -> ImportError:
+    """Return a nameless ``ImportError`` explicitly raised from ``cause``."""
+    exc = ImportError("pyplot() command requires matplotlib")
+    exc.__cause__ = cause
+    return exc
+
+
+@metrics_util.gather_metrics("labeled_command")
+def _labeled_command(label: str, *, width: int = 0) -> None:
+    """Stand in for a tracked Streamlit command."""
+
+
+@metrics_util.gather_metrics("callback_command")
+def _callback_command(callback: Callable[..., object]) -> None:
+    """Stand in for a tracked command that calls app code."""
+    callback(height=1)
+
+
+def _app_function(label: str) -> None:
+    """Stand in for an app or third-party function."""
+
+
+@pytest.mark.parametrize(
+    ("func", "kwargs", "expected"),
+    [
+        (st.button, {"label": "a", "height": 1}, "TypeError:height"),
+        (st.columns, {}, "TypeError:missing:spec"),
+        (_labeled_command, {"label": "a", "height": 1}, "TypeError:height"),
+        (_labeled_command, {}, "TypeError:missing:label"),
+        (_app_function, {"label": "a", "height": 1}, "TypeError"),
+        (_app_function, {}, "TypeError"),
+        (_callback_command, {"callback": _app_function}, "TypeError"),
+    ],
+    ids=[
+        "st-command-unexpected-kwarg",
+        "st-command-missing-argument",
+        "command-unexpected-kwarg",
+        "command-missing-argument",
+        "app-function-unexpected-kwarg",
+        "app-function-missing-argument",
+        "app-function-called-inside-command",
+    ],
+)
+def test_format_uncaught_exception_suffixes_only_command_argument_errors(
+    func: Callable[..., object], kwargs: dict[str, Any], expected: str
+) -> None:
+    """Append argument names only when a Streamlit command rejects them."""
+    with pytest.raises(TypeError) as exc_info:
+        func(**kwargs)
+    assert metrics_util.format_uncaught_exception(exc_info.value) == expected
+
+
+def test_format_uncaught_exception_ignores_command_style_message_alone() -> None:
+    """A message naming a command is not enough: an app can define ``button()``.
+
+    The suffix needs the exception to have been raised by a command call.
+    """
+    exc = TypeError("button() got an unexpected keyword argument 'height'")
+    assert metrics_util.format_uncaught_exception(exc) == "TypeError"
+
+
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
-        (
-            TypeError(
-                "button() got an unexpected keyword argument 'use_container_width'"
-            ),
-            "TypeError:use_container_width",
-        ),
-        (
-            TypeError("button() missing 1 required positional argument: 'label'"),
-            "TypeError:missing:label",
-        ),
         (
             TypeError("button() takes 2 positional arguments but 3 were given"),
             "TypeError",
@@ -1340,6 +1391,41 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
             "ImportError",
         ),
         (
+            ImportError(
+                "Missing optional dependency 'matplotlib'. "
+                "Styler.background_gradient requires matplotlib. "
+                "Use pip or conda to install matplotlib."
+            ),
+            "ImportError:matplotlib",
+        ),
+        (
+            ImportError("background_gradient requires matplotlib."),
+            "ImportError:matplotlib",
+        ),
+        (
+            ImportError(
+                "Missing optional dependency 'tabulate'. "
+                "Use pip or conda to install tabulate."
+            ),
+            "ImportError",
+        ),
+        (
+            ImportError("numpy.core.multiarray failed to import"),
+            "ImportError:numpy.core.multiarray",
+        ),
+        (
+            _import_error_raised_from(
+                ModuleNotFoundError("No module named 'matplotlib'", name="matplotlib")
+            ),
+            "ImportError:matplotlib",
+        ),
+        (
+            _import_error_raised_from(
+                ModuleNotFoundError("No module named 'custom_pkg'", name="custom_pkg")
+            ),
+            "ImportError",
+        ),
+        (
             AttributeError(
                 "module 'streamlit' has no attribute 'foo'", name="foo", obj=st
             ),
@@ -1365,8 +1451,6 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
         (TypeError("other"), "TypeError"),
     ],
     ids=[
-        "unexpected-kwarg",
-        "missing-positional",
         "unsupported-too-many-positional",
         "unsupported-proto-type",
         "unsupported-byteslike",
@@ -1391,6 +1475,12 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
         "modulenotfound-streamlit-module",
         "import-error-feature-dependency",
         "import-error-private-module",
+        "import-error-pandas-optional-dependency",
+        "import-error-pandas-styler-matplotlib",
+        "import-error-pandas-optional-private-module",
+        "import-error-numpy-c-api",
+        "import-error-raised-from-streamlit-module",
+        "import-error-raised-from-private-module",
         "streamlit-attribute-structured",
         "streamlit-attribute-message-fallback",
         "non-streamlit-attribute",

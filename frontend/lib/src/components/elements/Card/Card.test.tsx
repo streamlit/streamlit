@@ -25,6 +25,7 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
+import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
@@ -342,16 +343,62 @@ describe("Card", () => {
       expect(screen.getByTestId("probe")).toHaveTextContent("true")
     })
 
-    it("keeps the floating toolbar for a fixed-height card", () => {
+    it("enables beside toolbars for a fixed-height card", () => {
       render(
         <Card
           {...getProps({}, { hasFixedHeight: true, body: <BesideProbe /> })}
         />
       )
 
-      expect(screen.getByTestId("probe")).toHaveTextContent("false")
-      expect(screen.getByTestId("stCardScrollBody")).toHaveStyle({
-        paddingTop: expect.stringMatching(/calc/),
+      expect(screen.getByTestId("probe")).toHaveTextContent("true")
+      // Beside bars need no reserved gutter; the card gap separates header and body.
+      const scrollBody = screen.getByTestId("stCardScrollBody")
+      expect(getComputedStyle(scrollBody).paddingTop).not.toMatch(/calc/)
+      expect(getComputedStyle(scrollBody).marginTop).not.toMatch(/calc/)
+    })
+
+    describe("clipping boundary", () => {
+      const BoundaryProbe = (): React.ReactElement => {
+        const boundary = useContext(ToolbarBesideBoundaryContext)
+        return (
+          <div data-testid="probe">
+            {boundary instanceof HTMLElement
+              ? boundary.getAttribute("data-testid")
+              : "none"}
+          </div>
+        )
+      }
+
+      it("is the scroll body for a fixed-height card", () => {
+        render(
+          <Card
+            {...getProps(
+              {},
+              { hasFixedHeight: true, body: <BoundaryProbe /> }
+            )}
+          />
+        )
+
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          "stCardScrollBody"
+        )
+      })
+
+      it("does not set a clipping boundary for a card without an integer height", () => {
+        render(<Card {...getProps({}, { body: <BoundaryProbe /> })} />)
+
+        expect(screen.getByTestId("probe")).toHaveTextContent("none")
+      })
+
+      it("keeps an outer card's boundary for a nested card without an integer height", () => {
+        const nested = <Card {...getProps({}, { body: <BoundaryProbe /> })} />
+        render(
+          <Card {...getProps({}, { hasFixedHeight: true, body: nested })} />
+        )
+
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          "stCardScrollBody"
+        )
       })
     })
   })

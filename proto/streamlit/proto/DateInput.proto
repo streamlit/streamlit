@@ -60,5 +60,28 @@ message DateInput {
   // ISO-8601 weekday numbers (Monday=1 … Sunday=7) used by availability_mode.
   // In ALLOW mode these weekdays are selectable; in BLOCK mode they are not.
   repeated int32 filter_weekdays = 19;
-  // Next: 20
+
+  // Controls the quick-select row below the calendar.
+  // DEFAULT: the frontend keeps its built-in behavior (range inputs only, with
+  //   built-in presets).
+  // HIDDEN: no quick-select row.
+  // CUSTOM: show quick_select_options, in order.
+  enum QuickSelectMode {
+    DEFAULT = 0;
+    HIDDEN = 1;
+    CUSTOM = 2;
+  }
+  QuickSelectMode quick_select_mode = 20;
+
+  // A custom quick-select preset.
+  message QuickSelectOption {
+    string label = 1;
+    // ISO YYYY-MM-DD dates: one for a single-date input, two (start, end) for
+    // a range input.
+    repeated string dates = 2;
+  }
+  // Only used in CUSTOM mode. Presets are not adjusted to min/max or the
+  // availability filter; the frontend disables presets that cannot be chosen.
+  repeated QuickSelectOption quick_select_options = 21;
+  // Next: 22
 }

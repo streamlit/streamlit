@@ -297,9 +297,8 @@ configuration change on a later rerun, the state is recomputed.
   interaction.
 - Inside a form, selection is buffered and submitted with the form just like a calendar
   selection; it does not cause an early rerun.
-- Single-date preset selection closes the calendar like selecting a day. Range preset
-  selection retains the current range quick-select behavior, including keeping the
-  calendar open.
+- Preset selection commits the value and closes only the quick-select list. The calendar
+  stays open in both single-date and range mode, so the two behave the same.
 - A disabled preset cannot be chosen. The commit path still validates every committed
   value, so quick select cannot bypass bounds or availability.
 - If the current value exactly matches a preset, the trigger shows its label (the first
@@ -326,13 +325,17 @@ keyboard selection, Escape behavior, selected-state announcement, sidebar positi
 and theming remain unchanged. Single-date mode adds the same row below its calendar only
 when a custom mapping is supplied. The range control keeps the visible label
 `Date range` and the accessible name `Quick select a date range`. The single-date control
-uses `Date` and `Quick select a date` so the chrome is not range-worded. Design should
+uses `Date` and `Quick select a date` so the controls do not use range-specific wording. Design should
 confirm the visible `Date` label, since it sits next to the field's own label.
 
 Disabled presets use React Aria's disabled item state, so keyboard navigation skips them
 and assistive technology receives them as disabled. Labels render as plain text in the
 initial release. This departs from `$24` (Markdown everywhere): the label is also the
 trigger text and part of the accessible name, so Markdown rendering is future work.
+
+A long preset label is truncated with an ellipsis in the trigger, after the row label and a
+gap, so it never widens the calendar. The trigger exposes the full label as a tooltip, and
+the dropdown lists the full text.
 
 Long option lists scroll within the existing dropdown height. The listbox popover stays on
 the shared floating-overlay host, so it keeps working inside dialogs. The feature does not

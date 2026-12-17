@@ -88,8 +88,8 @@ Prefer native Streamlit elements over recreating UI with custom HTML. This inclu
 
 Do not use the deprecated `st.components.v1.html` or `st.components.v1.iframe` commands.
 
-- Use `st.iframe` for URLs or HTML that should render inside an iframe. It is the iframe-based replacement for either legacy command. Pass `alt=` to set the iframe `title`. The default is a shared `"st.iframe"` name on every embed.
-- Use `st.html` for static HTML or CSS that should render directly in the app instead of inside an iframe. JavaScript is ignored by default; only enable it with `unsafe_allow_javascript=True` when necessary, and never enable it for untrusted content.
+- Use `st.iframe` for URLs or HTML that should render inside an iframe. It is the iframe-based replacement for either legacy command: `width` and `height` carry over, but it always allows scrolling, so drop `scrolling=`. Pass `alt=` to set the iframe `title`. The default is a shared `"st.iframe"` name on every embed.
+- Use `st.html` for static HTML or CSS that should render directly in the app instead of inside an iframe. It sizes to its content, so it has no `height`, and it needs no `unsafe_allow_html` flag. JavaScript is ignored by default; only enable it with `unsafe_allow_javascript=True` when necessary, and never enable it for untrusted content.
 
 ## Custom components
 
@@ -152,10 +152,14 @@ revenue_col.metric("Revenue", "$1.2M", "+8%", border=True, height="stretch")
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 ```
 
-Use bordered containers for visual grouping.
+Use bordered containers for visual grouping and `st.card` for a titled panel.
 
 ```python
 with st.container(border=True):
+    st.metric("Revenue", "$1.2M", delta="8%")
+    st.caption("Last 30 days")
+
+with st.card("Revenue"):
     st.metric("Revenue", "$1.2M", delta="8%")
     st.caption("Last 30 days")
 ```

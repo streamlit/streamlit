@@ -1,6 +1,6 @@
 ---
 name: developing-with-streamlit
-description: "**[REQUIRED]** Use for ALL Streamlit tasks: creating, editing, debugging, testing, beautifying, modernizing, styling, theming, or optimizing Streamlit applications. Also required for building custom components (inline or packaged), using st.components.v2, or any HTML/JS/CSS component work. Triggers: streamlit, st., dashboard, app.py, beautify, style, CSS, color, background, theme, button, widget styling, custom component, st.components, packaged component, pyproject.toml, asset_dir, CCv2, HTML/JS component, accessibility, a11y, WCAG, alt, captions, contrast, screen reader."
+description: "Use this skill before working on Streamlit apps (st., streamlit_app.py, .streamlit/config.toml) or Streamlit custom components — creating, editing, debugging, styling, theming, testing, performance (caching, fragments, slow reruns), session state, accessibility, or deploying. Also use it for new interactive dashboards and data apps even when the user does not mention Streamlit: KPI/BI reports (or BI modernization/migration), forecasting/what-if simulators, approval workflows with editable tables and writeback, AI chat over data, internal data tools, or turning scripts, notebooks, SQL queries, or CSVs into interactive web apps. Skip standalone data analysis, edits to existing non-Streamlit apps (unless migrating to Streamlit), and requests targeting another UI framework or BI tool. Read before coding for version-matched docs, latest features, and starter templates instead of outdated patterns."
 license: Apache-2.0
 metadata:
   author: streamlit
@@ -17,6 +17,7 @@ This is a **routing skill** that directs you to specialized references for Strea
 
 Invoke this skill when the user's request involves:
 - Creating a new Streamlit app
+- Building a new interactive dashboard or data app — KPI/BI reports (including BI modernization/migration), forecasting and what-if simulators, review/approval workflows with editable tables and writeback, internal data tools, or an interactive web app from scripts, notebooks, SQL queries, or CSVs — unless the request targets another UI framework or BI tool
 - Editing or modifying an existing Streamlit app
 - Debugging Streamlit issues (errors, session state bugs, performance problems)
 - Verifying that an app works after a change, or writing tests for it
@@ -29,8 +30,6 @@ Invoke this skill when the user's request involves:
 - Accessibility, WCAG, captions, contrast, or accessible naming (`alt=`, labels, screen readers)
 - Advanced server configuration with `st.App`, ASGI, Starlette, FastAPI integration, custom routes, middleware, or lifespan hooks
 - Any question about Streamlit widgets, layouts, or components
-
-**Trigger phrases:** "streamlit", "st.", "st.App", "dashboard", "app.py", "beautify app", "make it look better", "modernize", "style", "CSS", "color", "background", "theme", "button", "slow rerun", "session state", "performance", "faster", "cache", "chat", "agentic", "chain of thought", "accessibility", "a11y", "WCAG", "alt text", "captions", "contrast", "screen reader", "readable contrast"
 
 ## Best practices quick reference
 
@@ -54,7 +53,7 @@ Apply these defaults unless the user's app or request clearly needs a different 
 - Do not use empty labels on input widgets; use `label_visibility="collapsed"` or `label_visibility="hidden"` when a visible label is not desired. Icon-only buttons and `st.chat_input` follow the Accessibility rules above.
 - When an alert (`st.info`, `st.success`, `st.warning`, or `st.error`) needs a headline, pass keyword-only `title=` instead of bolding the first line of the body or adding a heading above it.
 - For command-specific `alt=` patterns, see `references/media-display.md`, `references/charts.md`, and `references/data-display.md`.
-- Use `st.container(border=True)` for simple visual grouping. Prefer `st.container(horizontal=True)` over `st.columns` for responsive row layouts; use `st.columns` for fixed grids, precise width ratios, or side-by-side cards that must share a width.
+- Use `st.container(border=True)` for simple visual grouping and `st.card` for titled panels such as dashboard cards. Prefer `st.container(horizontal=True)` over `st.columns` for responsive row layouts; use `st.columns` for fixed grids, precise width ratios, or side-by-side cards that must share a width.
 - Align elements placed side by side: use `vertical_alignment="bottom"` for rows that mix labeled inputs with buttons, checkboxes, or toggles, and give sibling cards consistent content (for example, all metrics with or all without `delta`) or `height="stretch"`. See "Aligning elements side by side" in `references/layouts.md`.
 - Prefer `st.navigation` and `st.Page` with an `app_pages/` folder over the legacy `pages/` directory, `st.page_link`, or other multipage-app v1 patterns.
 - Do not put expensive work unguarded inside `st.tabs`, `st.expander`, or `st.popover`. By default, the app script still enters hidden, collapsed, or closed bodies on every rerun. Set `on_change="rerun"` so `.open` reports each container's current state, then run that body only when `.open` is `True`. Alternatively, use `st.segmented_control` or `st.toggle` with an `if`.
@@ -74,7 +73,7 @@ Apply these defaults unless the user's app or request clearly needs a different 
 - Initialize `st.session_state` in one clear place, avoid module-level mutable state for per-user data, and set widget `key` values when widgets repeat, parameters change dynamically, or code needs programmatic access.
 - Element keys must be unique across a run, which in a multipage app spans the entrypoint and the current page. In loops, derive keys from a stable item ID (for example, `key=f"done_{item.id}"`); duplicates raise `StreamlitDuplicateElementKey`.
 - Keep page files as direct scripts; do not wrap page bodies in functions. Move shared business logic into modules.
-- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one.
+- Type-check edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one; when the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`.
 - Before reporting a change as done, check it in the running app with the agent API and watch the server's console output for warnings (see [Step 4](#step-4-verify-the-change-in-the-running-app)).
 
 ## Proactively Look Up API Details
@@ -164,7 +163,7 @@ Use this routing table to select reference(s). **Always read the reference file*
 | **Making an app look polished** — brand colors, light/dark, page padding, icons (Material Symbols), spacing, visual hierarchy, and small design touches that elevate quality | read `references/theme.md`, then `references/design.md` |
 | **Choosing the right selection widget** — when to use `st.selectbox` vs `st.radio` vs `st.pills` vs `st.segmented_control` vs `st.multiselect` vs `st.feedback` (ratings), including modern replacements for deprecated patterns, and how to filter high-cardinality values (thousands+) without sending them all to the browser | read `references/selection-widgets.md` |
 | **Custom themes, colors, padding, or styling requests** — configuring `.streamlit/config.toml` (including light/dark, sidebar, and `paddingTop`/`paddingBottom`), reading the active theme at runtime via `st.context.theme`, and the CSS pattern to use only when the user explicitly asks for CSS | read `references/theme.md` (shape + cheat sheet first) |
-| **Page structure and layout** — `st.columns`, `st.grid`, `st.tabs`, `st.sidebar`, `st.container`, `st.expander`, responsive layout patterns, when to use each container type, aligning side-by-side elements (widget heights, `vertical_alignment`, equal-height cards and charts), bento layouts and fixed-height regions, and fragments with discontiguous layout (triggering from outside, rendering into outside containers) | read `references/layouts.md` |
+| **Page structure and layout** — `st.columns`, `st.grid`, `st.tabs`, `st.sidebar`, `st.container`, `st.card`, `st.expander`, responsive layout patterns, when to use each container type, aligning side-by-side elements (widget heights, `vertical_alignment`, equal-height cards and charts), bento layouts and fixed-height regions, and fragments with discontiguous layout (triggering from outside, rendering into outside containers) | read `references/layouts.md` |
 | **Displaying or editing tabular data** — `st.dataframe` column configuration, `st.data_editor` for editable tables, `st.table` for small static tables and key-value/description lists, row/column/cell selection, metric sparklines, accessible `alt=` names, and best practices for large datasets | read `references/data-display.md` and `references/accessibility.md` |
 | **Charts, maps, and data visualization** — choosing between `st.echarts_chart` (the default, including an existing ECharts option or `pyecharts` chart), the built-in charts, `st.altair_chart`, `st.plotly_chart`, `st.pyplot`, `st.map`/`st.pydeck_chart`, and diagrams; keeping charts consistent on a page; chart selections (`on_select`); accessible `alt=` names; and large chart data | read `references/charts.md` and `references/accessibility.md` |
 | **Multi-page app architecture** — `st.navigation`, `st.Page`, page routing, shared state across pages, and structuring apps with multiple views | read `references/multipage-apps.md` |
@@ -179,7 +178,7 @@ Use this routing table to select reference(s). **Always read the reference file*
 | **Building or packaging a custom component, triggering events back to Python from JS/HTML, custom HTML/JS with event handling (CCv2), OR any UI element that doesn't exist as a native Streamlit widget** (e.g., drag-and-drop, custom interactive visualization, canvas drawing) | read `references/custom-components-v2.md` — **Prefer a native command when one covers the need. Never use `st.components.v1` for new components; always use `st.components.v2.component()`.** (`st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`.) |
 | **Using or replacing a third-party community component** — prefer the native command when it covers the need (`streamlit-autorefresh`, `streamlit-aggrid`, `streamlit-folium`, `streamlit-option-menu`, cookie managers, `streamlit-searchbox`, `streamlit-echarts`, `streamlit-keyup`); keep `streamlit-bokeh` for an existing Bokeh figure; otherwise `streamlit-extras`, `streamlit-pivot-table`, and other packages Streamlit does not replace | read `references/third-party-components.md` |
 | **Structuring app code** — when to split into modules vs keep in one file, helper functions, and clean project organization patterns | read `references/code-organization.md` |
-| **Environment and dependency setup** — Python environment management, installing packages, installing and running a type checker (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
+| **Environment and dependency setup** — Python environment management, installing packages, scaffolding a production-ready project (`assets/templates/project-starter/`), configuring linting/formatting (`ruff`) and type checking (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
 | **Streamlit CLI and configuration** — `streamlit run`, `streamlit config`, looking up docstrings (`streamlit docs <command>`), `.streamlit/config.toml` (script-level and project-level), port settings, and server options | read `references/cli.md` |
 | **Advanced server configuration** — `st.App`, ASGI entry points, custom HTTP routes, middleware, lifespan hooks, programmatic secrets, exception handlers, and FastAPI/Starlette mounting | read `references/server-asgi.md` |
 | **Requiring users to sign in** — `st.login`/`st.logout`/`st.user` with OIDC, gating on `st.user.is_logged_in`, and `[auth]` secrets configuration (not a hand-rolled password gate) | read `references/authentication.md` |
@@ -211,7 +210,7 @@ For **modernizing an existing app** (only when the user explicitly asks), if the
 1. **Best practices:** apply the [quick reference](#best-practices-quick-reference) and [best-practices.md](references/best-practices.md). Drop deprecated APIs, replace third-party components and custom HTML where a native command covers the same behavior ([third-party-components.md](references/third-party-components.md)), and fix copy and accessibility (sentence casing, Material Symbols, no empty labels).
 2. **Performance:** caching (e.g., `refresh_mode="background"` on caches with a `ttl`), `st.skeleton`, fragments (e.g., `parallel=True`), and forms ([performance.md](references/performance.md)).
 3. **Newer features where they fit:** for example `st.navigation` ([multipage-apps.md](references/multipage-apps.md)), `st.segmented_control`/`st.pills` ([selection-widgets.md](references/selection-widgets.md)), `st.menu_button` and side-drawer dialogs (`@st.dialog(position=...)`, [layouts.md](references/layouts.md)), `ButtonColumn` and `MultiselectColumn` ([data-display.md](references/data-display.md)), `bind="query-params"` for values that are safe to share ([session-state.md](references/session-state.md)), and streaming and compact thinking or step expanders in chat apps ([chat-ui.md](references/chat-ui.md)). See [api-reference.md](references/api-reference.md) for others.
-4. **Layouts:** bordered containers, horizontal containers and `st.grid`, aligned rows, and secondary details in popovers or dialogs ([layouts.md](references/layouts.md), [design.md](references/design.md)).
+4. **Layouts:** `st.card` for titled panels, bordered containers for untitled groups, horizontal containers and `st.grid`, aligned rows, and secondary details in popovers or dialogs ([layouts.md](references/layouts.md), [design.md](references/design.md)).
 5. **Charts:** move to `st.echarts_chart` where feasible, one engine per page ([charts.md](references/charts.md#choose-a-chart-command)).
 6. **Theme:** keep an existing brand theme or `theme.base`; otherwise add one that fits the app's domain, starting from `assets/templates/themes/configs/` ([theme.md](references/theme.md)). For dashboards, aim for the `dashboard-revenue` template and the `bi-dashboard` theme ([dashboards.md](references/dashboards.md)).
 7. **Code organization:** split a large single-file app into modules where [code-organization.md](references/code-organization.md) calls for it.
@@ -219,6 +218,13 @@ For **modernizing an existing app** (only when the user explicitly asks), if the
 Keep features, widget keys, query parameters, page URLs, and data logic intact, and verify every page with the agent API ([Step 4](#step-4-verify-the-change-in-the-running-app)).
 
 **IMPORTANT - Use templates:**
+
+When scaffolding a **new production-ready Streamlit project** (`uv`, `ruff`, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), start from `assets/templates/project-starter/`:
+- Skip it for quick prototypes or when adding an app to an existing repository; follow that repository's tooling instead
+- Rename `AGENTS.template.md` to `AGENTS.md` at the new repository root when copying the template
+- Works for both multipage (`st.navigation` + `app_pages/`) and single-page apps — for a single-page app, drop `app_pages/`, put page code directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`
+- Combine with any domain UI template from `assets/templates/apps/` and theme from `assets/templates/themes/configs/` as needed
+- See `assets/templates/README.md` for how the template folders fit together
 
 When creating a **new dashboard or data app**, prefer starting from a template in `assets/templates/apps/`:
 - If a template closely matches the request, copy it and adapt:
@@ -260,7 +266,7 @@ For **performance optimization**, read:
 1. Apply the patterns and recommendations from the loaded reference(s), including what authors must add from `references/accessibility.md` when that file was loaded
 2. Make edits to the source file(s) identified in Step 1
 3. Preserve existing functionality while adding improvements
-4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
+4. Type check the edited Python files with `ty` (recommended) or `mypy`, using the project's configured checker if it has one. Streamlit's public API is typed and tested with both, so wrong API use is reported before the app runs. When the project configures `ruff` (in `pyproject.toml`, `ruff.toml`, or `.ruff.toml`), also run `ruff check` and `ruff format --check`. Install and run notes are in `references/environment-setup.md`; an example is in `references/best-practices.md`.
 
 ### Step 4: Verify the Change in the Running App
 
