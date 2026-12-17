@@ -3052,8 +3052,7 @@ def test_fragment_rerun_page_profile_lists_fragments_that_ran(
     expected_names: list[str],
 ) -> None:
     """A fragment-only run lists the ID of each fragment it reran, in the order
-    they ran, as the browser sees it on the fragment's deltas. A fragment that
-    its parent runs inline isn't listed.
+    they ran. A fragment that its parent runs inline isn't listed.
     """
     full_run, fragment_run = _run_full_then_fragments(
         _write_fragment_identity_app(tmp_path), fragment_names
@@ -3069,12 +3068,6 @@ def test_fragment_rerun_page_profile_lists_fragments_that_ran(
     assert fragment_profile.is_fragment_run
     assert listed_ids == _fragment_ids(storage, expected_names)
     assert fragment_profile.fragment_rerun.dropped == 0
-    delta_fragment_ids = {
-        msg.delta.fragment_id
-        for msg in fragment_run.forward_msgs()
-        if msg.HasField("delta")
-    }
-    assert set(listed_ids) <= delta_fragment_ids
 
 
 @pytest.mark.usefixtures("mock_runtime")

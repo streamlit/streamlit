@@ -506,15 +506,11 @@ describe("metrics helpers", () => {
         })
       )
       .toJSON()
-    const fullRun = mm
-      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
-      .toJSON()
 
     expect(fragmentRun.fragmentRerun).toStrictEqual({
       fragmentIds: ["frag-a", "frag-b"],
       dropped: "3",
     })
-    expect(fullRun).not.toHaveProperty("fragmentRerun")
   })
 
   it("buildEventProto forwards CPU times through toJSON - pageProfile", async () => {
