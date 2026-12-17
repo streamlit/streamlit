@@ -732,6 +732,8 @@ def _fragment(
                 # fragment ids and overwrite each other's deltas (see #12514).
                 ctx.cursors = deepcopy(cursors_snapshot)
                 context_dg_stack.set(deepcopy(dg_stack_snapshot))
+                if ctx.gather_usage_stats:
+                    ctx.shared.fragment_rerun_ids.append(fragment_id)
 
             if ctx.fragment_ids_this_run:
                 # Wrapper bookkeeping runs for every fragment executing during a
@@ -1161,7 +1163,9 @@ def _run_parallel_fragment(
     with contextlib.ExitStack() as stack:
         if ctx.gather_usage_stats:
             try:
-                stack.enter_context(ctx.shared.parallel_fragments.recording_run())
+                stack.enter_context(
+                    ctx.shared.parallel_fragments.recording_run(fragment_id)
+                )
             except Exception as ex:
                 # Telemetry must never stop the fragment from running.
                 _LOGGER.debug("Failed to record a parallel fragment run", exc_info=ex)

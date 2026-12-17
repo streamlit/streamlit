@@ -22,8 +22,9 @@ The proto field comments are the source of truth for each field's meaning. The f
 | Commands | `commands` | Tracked `st.*` commands in call order: name, arguments (keyword, type name, position, and `len:<n>` or `val:<bool>` metadata) and time. See [Command tracking](#command-tracking). |
 | Run timing | `exec_time`, `prep_time` | Microseconds. See [Run timing](#run-timing). |
 | Run type | `is_fragment_run` | Whether the run was fragment-only. |
+| | `fragment_rerun` | In a fragment-only run, the fragment ID of each fragment that ran. Unset for full runs. See [Fragment reruns](#fragment-reruns). |
 | Cache | `cache_usage` | For `st.cache_data` and `st.cache_resource` separately: hits, misses, stale hits, compute, wait, and overhead time, and the longest miss's compute time. Also the run's total cache time across both. See [Cache totals](#cache-totals). |
-| Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's start, wall-clock, CPU, command, cache, and query times, including that run's longest query, and how long the script thread waited. Also the main script's longest cache miss and query. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
+| Parallel fragments | `parallel_fragment_usage` | Each `parallel=True` fragment run's fragment ID and its start, wall-clock, CPU, command, cache, and query times, including that run's longest query, and how long the script thread waited. Also the main script's longest cache miss and query. Unset when none ran. See [Parallel fragments](#parallel-fragments). |
 | CPU time | `script_cpu_time`, `command_cpu_time`, `parallel_fragment_cpu_time`, `process_cpu_time` | Microseconds of CPU time of the script thread, listed commands, parallel fragment runs and the whole process. `optional`, so 0 is still sent. See [CPU time](#cpu-time). |
 | Queries | `query_usage` | The run's query count across the Snowflake connector, SQLAlchemy, and Snowpark; their time, including time inside listed commands and cached functions; and the longest timed query. Unset when no query was recorded. See [Query totals](#query-totals). |
 | | `snowflake_queries` | The run's first 50 Snowflake query IDs, each with where it ran and its hashed app source locations. Present in the `PageProfile` sent to each browser, and forwarded only to a host that receives metrics by `postMessage`. See [Snowflake queries](#snowflake-queries). |
@@ -111,10 +112,17 @@ The overlap is measured only within one thread. Times from different threads are
 
 Each thread records into its own `ThreadRunStats` (`lib/streamlit/runtime/scriptrunner_utils/run_stats.py`) without a lock, which keeps a cache hit's added cost to one or two microseconds. The record holds the thread's listed command time, its `ThreadCacheStats` and its `QueryTotals`, and new per-thread values belong there too. A thread takes `RunStats`'s lock only once per run, to register, and a parallel fragment once per fragment run. `create_page_profile_message` combines the threads' totals. A thread the script doesn't join can still be adding to its totals while they're read, so its calls can be partly included.
 
+## Fragment reruns
+
+`fragment_rerun` lists, in run order, the IDs of the fragments a fragment-only run reran: the same IDs as `Delta.fragment_id` and the parallel fragment entries. `_make_fragment_identity` (`fragment.py`) hashes the function's module and qualified name with its delta path, so each call site has its own ID, which stays the same across sessions until the function is renamed or an element is added or removed before its call.
+
+`wrapped_fragment` appends the ID to `SharedRunState.fragment_rerun_ids` only when the script runner runs the fragment as a queued rerun. A fragment that its parent runs inline isn't listed, and neither is a queued fragment that's skipped because it no longer exists or its ancestor already ran. The first `_MAX_FRAGMENT_RERUN_IDS` (25) are listed, and `dropped` counts the rest.
+
 ## Parallel fragments
 
 Fragments with `parallel=True` run on worker threads alongside the main script, and only in full runs. When the run gathers usage stats, `_run_parallel_fragment` (`fragment.py`) records each one with `ParallelFragmentUsageStats.recording_run` (`lib/streamlit/runtime/scriptrunner_utils/parallel_fragment_stats.py`). For each fragment run, `parallel_fragment_usage` reports:
 
+- Its fragment ID, as in [Fragment reruns](#fragment-reruns). The combined `overflow` entry has none.
 - When it started, measured from the start of the script run, and its wall-clock time. A run still going when the page profile is built counts up to then.
 - Its listed-command time, its cache time, and its query time, including the parts inside recorded cached calls and listed commands. `RunStats.recording_into` gives the worker thread the fragment run's own `ThreadRunStats` while the fragment runs, because one worker thread can run several fragments one after another. Threads the fragment attaches get their own records, so only the worker counts toward the fragment.
 - `longest_query_time`: the time of its longest timed query, measured the same way as `query_time`.
@@ -213,7 +221,7 @@ Choose the channel first. The page profile is for understanding how apps behave 
 
 Rules for new page profile fields:
 
-- **Anonymous.** Record counts, durations, values from a small fixed set, and identifiers that carry no content, such as a random ID or a Snowflake query ID. Snowflake assigns a UUID to each query. That ID is not a name, a path, or the SQL, and it identifies the query only for someone allowed to read that account's query history. A hash of a whole file's bytes is the same kind of identifier: it is not a hash of a short name, so it matches a file only for someone who already has the file. Never record names, keys, labels, paths, argument values or query text, and never hashes of those, because hashes of common names can be reversed. Older fields predate this rule: `pageScriptHash` and the component and `external:` names in `commands`. Keep them as they are, and don't copy them for new fields.
+- **Anonymous.** Record counts, durations, values from a small fixed set, and identifiers that carry no content, such as a random ID or a Snowflake query ID. Snowflake assigns a UUID to each query. That ID is not a name, a path, or the SQL, and it identifies the query only for someone allowed to read that account's query history. Hashes of names and code are also fine, such as a fragment ID, `pageScriptHash` or a hash of a whole file's bytes. Prefer an ID Streamlit already uses. Never record names, keys, labels, paths, argument values or query text, and never hashes of argument values, query text or other data the app's users enter or see, because it can be personal data. The component and `external:` names in `commands` predate this rule. Keep them as they are, and don't copy them for new fields.
 - **Fixed size per run.** Prefer per-run totals. If a list is needed, cap it and document what happens past the cap.
 - **Only what varies between real apps.** Record values that depend on the app, its data, its hosting, the network, the device or how people use it. Costs that are fixed for a given input, such as how long one element type takes to draw, belong in the performance suite (`.github/workflows/performance.yml`).
 - **Measure where the value is already known.** Don't add a serialization pass or a lock to the hot path to get a number. Keep overhead negligible next to the work being measured, for example a cache hit's argument hashing.
