@@ -58,6 +58,9 @@ const PDFJS_VERSION = (
  */
 export const PDFJS_ASSETS_DIR = `static/pdfjs-${PDFJS_VERSION}`
 
+/** Output folder of the worker, next to the data folders this plugin copies. */
+const PDFJS_WORKER_DIR = `${PDFJS_ASSETS_DIR}/build`
+
 /** The worker that `frontend/lib` imports with `?url`. */
 const PDFJS_WORKER_SOURCE =
   /(?:^|[\\/])pdfjs-dist[\\/]build[\\/]pdf\.worker\.min\.mjs$/
@@ -71,17 +74,16 @@ const PDFJS_DATA_DIRS = ["cmaps", "standard_fonts"] as const
 
 /**
  * Returns the `assetFileNames` pattern for the pdf.js worker, or undefined
- * for any other asset. The worker lands in `<PDFJS_ASSETS_DIR>/build/`, next
- * to the data folders this plugin copies, and gets a `.js` extension: hosts
- * that don't map `.mjs` to a JavaScript MIME type would otherwise refuse to
- * run it. The worker's module type comes from pdf.js's `new Worker(...)`
- * call, not from the extension.
+ * for any other asset. The worker lands in `PDFJS_WORKER_DIR` and gets a
+ * `.js` extension: hosts that don't map `.mjs` to a JavaScript MIME type
+ * would otherwise refuse to run it. The worker's module type comes from
+ * pdf.js's `new Worker(...)` call, not from the extension.
  */
 export const getPdfjsWorkerFileName = (
   originalFileNames: readonly string[]
 ): string | undefined =>
   originalFileNames.some(name => PDFJS_WORKER_SOURCE.test(name))
-    ? `${PDFJS_ASSETS_DIR}/build/[name].[hash].js`
+    ? `${PDFJS_WORKER_DIR}/[name].[hash].js`
     : undefined
 
 /**
@@ -98,13 +100,13 @@ export const pdfjsAssets = (): Plugin => ({
   apply: "build",
 
   generateBundle(_options, bundle) {
-    const workerDir = `${PDFJS_ASSETS_DIR}/build/`
     const hasWorker = Object.keys(bundle).some(
-      fileName => fileName.startsWith(workerDir) && fileName.endsWith(".js")
+      fileName =>
+        fileName.startsWith(`${PDFJS_WORKER_DIR}/`) && fileName.endsWith(".js")
     )
     if (!hasWorker) {
       this.error(
-        `The pdf.js worker was not emitted under ${workerDir}. st.pdf ` +
+        `The pdf.js worker was not emitted under ${PDFJS_WORKER_DIR}/. st.pdf ` +
           "derives its CMap and standard font URLs from the worker URL, so " +
           "check the getPdfjsWorkerFileName branch in assetFileNames."
       )

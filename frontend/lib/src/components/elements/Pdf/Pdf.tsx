@@ -53,7 +53,8 @@ interface ZoomState {
 /** The PDF viewer behind `st.pdf`. */
 function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
   const url = resolvePdfUrl(element.url, endpoints)
-  // pdf.js fetches the document like `<audio crossOrigin>` would load it.
+  // pdf.js sends credentials exactly when an `<audio>` element for this URL
+  // would get `crossOrigin="use-credentials"`.
   const withCredentials = useCrossOriginAttribute(url) === "use-credentials"
   const trimmedAlt = element.alt?.trim()
   const accessibleName = isNullOrEmptyString(trimmedAlt)

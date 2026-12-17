@@ -84,8 +84,8 @@ const ZOOM_CONTROLS_INACTIVITY_TIMEOUT_MS = 5000
 const VIRTUAL_OVERSCAN = 3
 
 /**
- * Page size, in PDF points at zoom 1, assumed until a page reports its own
- * (US Letter).
+ * Page size at zoom 1, in CSS pixels, assumed until a page reports its own.
+ * Roughly US Letter (612 x 792).
  */
 const DEFAULT_PAGE_WIDTH = 612
 const DEFAULT_PAGE_HEIGHT = 800
@@ -263,17 +263,16 @@ function PdfDocumentView({
   }
 
   const handleScroll = (): void => {
-    // Zooming resizes the pages, which can scroll the document while the
-    // pointer is still on the zoom buttons. Only other scrolls hide them.
+    // Scrolling hides the controls unless the pointer is on them: zooming
+    // resizes the pages, which can scroll the document under the buttons.
     if (!isPointerOnZoomControlsRef.current) {
       hideZoomControls()
     }
   }
 
-  // react-pdf's default handler passes a cancelled prompt on to pdf.js, which
-  // asks again right away, so cancelling would reopen the prompt endlessly.
-  // A cancel shows an error instead; unmounting the Document then stops the
-  // load.
+  // A cancelled prompt shows an error, and the error state unmounts the
+  // Document, which stops the load. react-pdf's default handler passes the
+  // cancel on to pdf.js, which asks again right away, endlessly.
   const handlePassword = useCallback(
     (callback: (password: string | null) => void, reason: number): void => {
       const password = window.prompt(
@@ -427,6 +426,8 @@ function PdfDocumentView({
                         // measured element to its item.
                         data-index={pageIndex}
                         ref={virtualizer.measureElement}
+                        // Inline, because an Emotion prop would generate a
+                        // CSS class for every distinct position and width.
                         style={{
                           left: `${leftOffset}px`,
                           width: `${pageWidth}px`,

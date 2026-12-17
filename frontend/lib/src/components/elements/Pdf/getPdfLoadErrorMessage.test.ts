@@ -77,6 +77,5 @@ describe("getPdfLoadErrorMessage", () => {
       title: "Unable to load PDF",
       help: "Error details: Something odd happened",
     })
-    expect(result.title).not.toBe("Network error loading PDF")
   })
 })

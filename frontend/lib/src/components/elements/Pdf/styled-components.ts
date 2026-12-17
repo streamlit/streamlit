@@ -115,8 +115,8 @@ interface StyledPdfZoomControlsProps {
 
 /**
  * The zoom button stack in the top-right corner. It shows while the pointer
- * is over the viewer and whenever one of its buttons has keyboard focus, so keyboard
- * users can reach it. Hidden, it ignores the pointer.
+ * is over the viewer and while one of its buttons has keyboard focus, so
+ * keyboard users can reach it. Hidden, it ignores the pointer.
  */
 export const StyledPdfZoomControls = styled.div<StyledPdfZoomControlsProps>(
   ({ theme, isVisible }) => ({
