@@ -126,7 +126,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 else None
             ),
             # Bound to the log, which holds no reference back to this wrapper.
-            on_removed=(
+            on_automatic_removal=(
                 self._removal_log.record_automatic_removal
                 if self._removal_log is not None
                 else None
@@ -325,7 +325,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 self._global_storage_id, entries
             )
 
-    def classify_removed_key(
+    def classify_miss(
         self,
         key: str,
         *,
@@ -341,7 +341,6 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 now=cache_utils.TTLCACHE_TIMER(),
                 fresh_ttl=fresh_ttl,
                 stored_expiry=self._mem_cache.expiration(key),
-                stored_alive=key in self._mem_cache,
             )
 
     def _evict_from_mem_cache(

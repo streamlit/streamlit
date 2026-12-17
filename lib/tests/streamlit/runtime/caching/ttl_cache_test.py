@@ -694,7 +694,9 @@ def test_on_evict_ignores_explicit_removals() -> None:
     assert len(cache) == 0
 
 
-def test_on_removed_reports_ttl_and_capacity_but_not_explicit_deletes() -> None:
+def test_on_automatic_removal_reports_ttl_and_capacity_but_not_explicit_deletes() -> (
+    None
+):
     """Automatic removals report the key, reason, and expiry. Explicit ones do not."""
     clock = _FakeClock()
     removed: list[tuple[str, str, float]] = []
@@ -702,7 +704,9 @@ def test_on_removed_reports_ttl_and_capacity_but_not_explicit_deletes() -> None:
         maxsize=2,
         ttl=10,
         timer=clock,
-        on_removed=lambda key, reason, expiry: removed.append((key, reason, expiry)),
+        on_automatic_removal=lambda key, reason, expiry: removed.append(
+            (key, reason, expiry)
+        ),
     )
     cache["a"] = b"a"
     assert cache.expiration("a") == 10
@@ -716,7 +720,7 @@ def test_on_removed_reports_ttl_and_capacity_but_not_explicit_deletes() -> None:
     assert removed == [("a", "ttl", 10.0), ("b", "max_entries", 21.0)]
 
 
-def test_on_removed_reports_max_size_evictions() -> None:
+def test_on_automatic_removal_reports_max_size_evictions() -> None:
     """Entries dropped for max_total_size are reported as max_size."""
     removed: list[tuple[str, str]] = []
     cache: TTLCache[str, bytes] = TTLCache(
@@ -725,7 +729,7 @@ def test_on_removed_reports_max_size_evictions() -> None:
         timer=_FakeClock(),
         max_total_size=4,
         getsizeof=len,
-        on_removed=lambda key, reason, _expiry: removed.append((key, reason)),
+        on_automatic_removal=lambda key, reason, _expiry: removed.append((key, reason)),
     )
     cache["a"] = b"aa"
     cache["b"] = b"bb"

@@ -400,7 +400,7 @@ describe("metrics helpers", () => {
               expiredMisses: 1,
               evictedMisses: 1,
               evictedMissComputeTime: 500,
-              expiredComputeTimeByStaleness: [700, 0, 0, 0, 0],
+              expiredMissComputeTimeByStaleness: [700, 0, 0, 0, 0],
             },
             time: 1540,
           },
@@ -429,7 +429,7 @@ describe("metrics helpers", () => {
         expiredMisses: "1",
         evictedMisses: "1",
         evictedMissComputeTime: "500",
-        expiredComputeTimeByStaleness: ["700", "0", "0", "0", "0"],
+        expiredMissComputeTimeByStaleness: ["700", "0", "0", "0", "0"],
       },
       time: "1540",
     })

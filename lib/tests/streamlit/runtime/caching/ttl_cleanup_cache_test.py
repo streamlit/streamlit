@@ -161,9 +161,11 @@ class TestTTLCleanupCache:
         assert released_items == [11, 13]
         assert list(test_cache.keys()) == [0, 2, 4]
 
-    def test_safe_del_releases_an_expired_entry_and_ignores_a_missing_key(self):
+    def test_safe_del_releases_an_expired_entry_and_ignores_a_missing_key(
+        self,
+    ) -> None:
         """safe_del() removes and releases an entry that expired but wasn't reaped."""
-        released_items = []
+        released_items: list[int] = []
         # ttl=0 means the entry is expired the moment it is written.
         test_cache = TTLCleanupCache(
             maxsize=500, ttl=0, timer=fake_timer, on_release=released_items.append

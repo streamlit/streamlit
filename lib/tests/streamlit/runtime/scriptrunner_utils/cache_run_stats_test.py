@@ -219,7 +219,7 @@ def test_totals_add_every_count_and_time() -> None:
             misses=1,
             stale_hits=1,
             expired_misses=1,
-            expired_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0],
+            expired_miss_compute_time_by_staleness=[0.25, 0.25, 0.0, 0.0, 0.0],
             longest_compute_time=1.25,
         ),
         cache_resource=CacheTotals(
@@ -243,7 +243,7 @@ def test_totals_add_every_count_and_time() -> None:
         misses=2,
         stale_hits=2,
         expired_misses=2,
-        expired_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0],
+        expired_miss_compute_time_by_staleness=[0.5, 0.5, 0.0, 0.0, 0.0],
         longest_compute_time=1.25,
     )
     assert totals.cache_resource == CacheTotals(
@@ -287,7 +287,7 @@ def test_expired_compute_time_goes_in_its_staleness_bucket(
 
     expected = [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     expected[bucket] = 0.5
-    assert totals.expired_compute_time_by_staleness == expected
+    assert totals.expired_miss_compute_time_by_staleness == expected
 
 
 def test_time_counts_overlapping_async_time_once() -> None:

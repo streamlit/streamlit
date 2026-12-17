@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 # Inclusive upper bounds, in freshness ttls past expiry, of the buckets in
-# CacheTypeUsage.expired_compute_time_by_staleness. A miss later than the last
+# CacheTypeUsage.expired_miss_compute_time_by_staleness. A miss later than the last
 # bound counts as new (see RECORD_LIFETIME_TTLS in cache_miss_reason.py).
 # Changing the bounds changes what stored telemetry means.
 EXPIRED_STALENESS_BUCKETS: Final[tuple[float, ...]] = (1.0, 2.0, 4.0, 8.0, 16.0)
@@ -67,7 +67,7 @@ class CacheTotals:
     evicted_miss_compute_time: float = 0.0
     # Compute time of expired misses, in seconds, in the buckets of
     # EXPIRED_STALENESS_BUCKETS. Also a subset of compute_time.
-    expired_compute_time_by_staleness: list[float] = field(
+    expired_miss_compute_time_by_staleness: list[float] = field(
         default_factory=lambda: [0.0] * len(EXPIRED_STALENESS_BUCKETS)
     )
     # Compute time of the longest single miss. add() keeps the max across
@@ -79,7 +79,7 @@ class CacheTotals:
     ) -> None:
         """Add an expired miss's compute time to its staleness bucket."""
         bucket = _expired_staleness_bucket(staleness_ttls)
-        self.expired_compute_time_by_staleness[bucket] += seconds
+        self.expired_miss_compute_time_by_staleness[bucket] += seconds
 
     def add(self, other: CacheTotals) -> None:
         self.calls += other.calls
@@ -92,8 +92,8 @@ class CacheTotals:
         self.expired_misses += other.expired_misses
         self.evicted_misses += other.evicted_misses
         self.evicted_miss_compute_time += other.evicted_miss_compute_time
-        for bucket, seconds in enumerate(other.expired_compute_time_by_staleness):
-            self.expired_compute_time_by_staleness[bucket] += seconds
+        for bucket, seconds in enumerate(other.expired_miss_compute_time_by_staleness):
+            self.expired_miss_compute_time_by_staleness[bucket] += seconds
         self.longest_compute_time = max(
             self.longest_compute_time, other.longest_compute_time
         )

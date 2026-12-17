@@ -1502,7 +1502,7 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     assert usage.cache_data.expired_misses == 1
     assert usage.cache_data.evicted_misses == 2
     assert usage.cache_data.evicted_miss_compute_time == 500_000
-    assert list(usage.cache_data.expired_compute_time_by_staleness) == [
+    assert list(usage.cache_data.expired_miss_compute_time_by_staleness) == [
         0,
         1_000_000,
         0,
@@ -1532,7 +1532,7 @@ def test_create_page_profile_message_sends_no_staleness_without_expired_misses()
 
     usage = msg.page_profile.cache_usage.cache_resource
     assert usage.misses == 1
-    assert list(usage.expired_compute_time_by_staleness) == []
+    assert list(usage.expired_miss_compute_time_by_staleness) == []
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:

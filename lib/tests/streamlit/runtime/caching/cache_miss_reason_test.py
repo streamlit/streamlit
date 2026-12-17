@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import threading
 import time
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -51,6 +52,15 @@ from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
 )
 from tests.testutil import create_mock_script_run_ctx, patch_config_options
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
+    from streamlit.runtime.scriptrunner_utils.cache_run_stats import CacheTotals
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        ScriptRunContext,
+    )
+
 CACHE_DECORATORS: list[tuple[str, Any]] = [
     ("cache_data", st.cache_data),
     ("cache_resource", st.cache_resource),
@@ -69,14 +79,14 @@ class _Clock:
 
 
 @pytest.fixture(autouse=True)
-def _gather_usage_stats():
+def _gather_usage_stats() -> Iterator[None]:
     """Turn usage stats on, which the test config turns off, so caches keep records."""
     with patch_config_options({"browser.gatherUsageStats": True}):
         yield
 
 
 @pytest.fixture
-def ctx(monkeypatch: pytest.MonkeyPatch):
+def ctx(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptRunContext]:
     """Attach a script run that gathers cache stats, and empty the caches."""
     run_ctx = create_mock_script_run_ctx()
     run_ctx.gather_usage_stats = True
@@ -94,7 +104,7 @@ def ctx(monkeypatch: pytest.MonkeyPatch):
     st.cache_resource.clear()
 
 
-def _totals(run_ctx, cache_name: str):
+def _totals(run_ctx: ScriptRunContext, cache_name: str) -> CacheTotals:
     totals = run_ctx.shared.stats.current_thread_stats().cache
     return totals.cache_data if cache_name == "cache_data" else totals.cache_resource
 
@@ -112,12 +122,11 @@ def _log(
     return RemovedKeyLog(storage_ttl, RemovalRecords() if records is None else records)
 
 
-def _classify(log: RemovedKeyLog, key: str, **kwargs: Any):
+def _classify(log: RemovedKeyLog, key: str, **kwargs: Any) -> CacheMissClassification:
     params = {
         "now": 0.0,
         "fresh_ttl": 10.0,
         "stored_expiry": None,
-        "stored_alive": False,
     }
     params.update(kwargs)
     return log.classify(key, **params)
@@ -264,10 +273,10 @@ def test_removal_log_measures_staleness_in_freshness_ttls() -> None:
     ],
 )
 def test_ttl_expiry_is_classified_before_cleanup(
-    ctx,
+    ctx: ScriptRunContext,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
-    decorator,
+    decorator: Any,
     now: int,
     bucket: int,
 ) -> None:
@@ -290,7 +299,7 @@ def test_ttl_expiry_is_classified_before_cleanup(
     assert totals.misses == 2
     assert totals.expired_misses == 1
     assert totals.evicted_misses == 0
-    assert totals.expired_compute_time_by_staleness == pytest.approx(
+    assert totals.expired_miss_compute_time_by_staleness == pytest.approx(
         _expired_time_in(bucket)
     )
 
@@ -298,7 +307,7 @@ def test_ttl_expiry_is_classified_before_cleanup(
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 @pytest.mark.parametrize("reap_before_miss", [False, True])
 def test_expiry_past_the_record_lifetime_is_new(
-    ctx, name: str, decorator, reap_before_miss: bool
+    ctx: ScriptRunContext, name: str, decorator: Any, reap_before_miss: bool
 ) -> None:
     """A miss more than 16 ttls after expiry is new, whether or not it was reaped."""
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
@@ -322,7 +331,10 @@ def test_expiry_past_the_record_lifetime_is_new(
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_reaped_expiry_is_classified_on_a_later_miss(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """Once cleanup removes an entry, a later miss still sees that it expired."""
     clock = _Clock()
@@ -344,13 +356,39 @@ def test_reaped_expiry_is_classified_on_a_later_miss(
     assert totals.misses == 3
     assert totals.expired_misses == 1
     # 1.5 ttls past expiry.
-    assert totals.expired_compute_time_by_staleness == pytest.approx(
+    assert totals.expired_miss_compute_time_by_staleness == pytest.approx(
         _expired_time_in(1)
     )
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
-def test_max_entries_eviction_is_an_evicted_miss(ctx, name: str, decorator) -> None:
+def test_async_expiry_is_an_expired_miss(
+    ctx: ScriptRunContext, name: str, decorator: Any
+) -> None:
+    """Async cached functions classify their misses too."""
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+        timer.return_value = 0
+
+        @decorator(ttl=10, show_spinner=False)
+        async def load(x: int) -> int:
+            return x
+
+        async def main() -> None:
+            await load(1)
+            timer.return_value = 15
+            await load(1)
+
+        asyncio.run(main())
+
+    totals = _totals(ctx, name)
+    assert totals.misses == 2
+    assert totals.expired_misses == 1
+
+
+@pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
+def test_max_entries_eviction_is_an_evicted_miss(
+    ctx: ScriptRunContext, name: str, decorator: Any
+) -> None:
     """A key pushed out by max_entries misses as evicted."""
 
     @decorator(max_entries=1, show_spinner=False)
@@ -366,7 +404,7 @@ def test_max_entries_eviction_is_an_evicted_miss(ctx, name: str, decorator) -> N
     assert (totals.evicted_misses, totals.expired_misses) == (1, 0)
 
 
-def test_max_size_eviction_is_an_evicted_miss(ctx) -> None:
+def test_max_size_eviction_is_an_evicted_miss(ctx: ScriptRunContext) -> None:
     """A cache_data entry dropped for max_size misses as evicted."""
 
     @st.cache_data(max_size=1, show_spinner=False)
@@ -383,7 +421,7 @@ def test_max_size_eviction_is_an_evicted_miss(ctx) -> None:
     assert totals.expired_misses == 0
 
 
-def test_global_budget_eviction_is_an_evicted_miss(ctx) -> None:
+def test_global_budget_eviction_is_an_evicted_miss(ctx: ScriptRunContext) -> None:
     """A live entry dropped by the process-wide byte budget misses as evicted."""
     budget = GlobalCacheBudget(max_bytes=1)
     with patch(
@@ -407,7 +445,7 @@ def test_global_budget_eviction_is_an_evicted_miss(ctx) -> None:
 
 
 def test_expired_global_budget_victim_is_an_expired_miss(
-    ctx, monkeypatch: pytest.MonkeyPatch
+    ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An already-expired entry removed by the global budget misses as expired."""
     clock = _Clock()
@@ -441,12 +479,12 @@ def test_expired_global_budget_victim_is_an_expired_miss(
     assert totals.expired_misses == 1
     assert totals.evicted_misses == 0
     assert totals.misses == 3
-    assert totals.expired_compute_time_by_staleness == pytest.approx(
+    assert totals.expired_miss_compute_time_by_staleness == pytest.approx(
         _expired_time_in(0)
     )
 
 
-def test_validate_failure_is_an_evicted_miss(ctx) -> None:
+def test_validate_failure_is_an_evicted_miss(ctx: ScriptRunContext) -> None:
     """A cache_resource value rejected by validate misses as evicted."""
     accept = True
 
@@ -465,7 +503,7 @@ def test_validate_failure_is_an_evicted_miss(ctx) -> None:
 
 
 def test_raising_release_during_clear_still_classifies_the_next_miss_as_new(
-    ctx,
+    ctx: ScriptRunContext,
 ) -> None:
     """Clear forgets removal records when on_release raises while reaping."""
 
@@ -493,7 +531,9 @@ def test_raising_release_during_clear_still_classifies_the_next_miss_as_new(
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
-def test_clear_makes_the_next_miss_new(ctx, name: str, decorator) -> None:
+def test_clear_makes_the_next_miss_new(
+    ctx: ScriptRunContext, name: str, decorator: Any
+) -> None:
     """A miss is new after clearing the cache, a removed key, or an expired key."""
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
         timer.return_value = 0
@@ -523,7 +563,9 @@ def test_clear_makes_the_next_miss_new(ctx, name: str, decorator) -> None:
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
-def test_rewrite_drops_the_removal_record(ctx, name: str, decorator) -> None:
+def test_rewrite_drops_the_removal_record(
+    ctx: ScriptRunContext, name: str, decorator: Any
+) -> None:
     """Writing a key again forgets its eviction, so its next miss can be an expiry."""
     with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
         timer.return_value = 0
@@ -546,7 +588,10 @@ def test_rewrite_drops_the_removal_record(ctx, name: str, decorator) -> None:
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_records_past_the_cap_classify_as_new(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """The oldest removal is dropped, and a miss for that key is new."""
     monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 1)
@@ -568,7 +613,7 @@ def test_records_past_the_cap_classify_as_new(
 
 
 def test_both_cache_types_share_the_process_cap(
-    ctx, monkeypatch: pytest.MonkeyPatch
+    ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A cache_resource eviction pushes out a cache_data function's record."""
     monkeypatch.setattr(cache_miss_reason, "REMOVAL_RECORD_CAP", 1)
@@ -596,7 +641,10 @@ def test_both_cache_types_share_the_process_cap(
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_hits_do_not_touch_removal_records(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """A hit does not read or write the removal log."""
     touched: list[str] = []
@@ -637,7 +685,7 @@ def test_hits_do_not_touch_removal_records(
     "streamlit.runtime.caching.cache_background_refresh.get_background_refresh_manager"
 )
 def test_background_stale_hit_is_not_a_miss(
-    refresh_manager: MagicMock, ctx, name: str, decorator
+    refresh_manager: MagicMock, ctx: ScriptRunContext, name: str, decorator: Any
 ) -> None:
     """Serving a stale value does not classify a miss."""
     refresh_manager.return_value.submit.return_value = False
@@ -675,10 +723,10 @@ def test_background_stale_hit_is_not_a_miss(
     ],
 )
 def test_background_hard_expiry_uses_the_freshness_ttl(
-    ctx,
+    ctx: ScriptRunContext,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
-    decorator,
+    decorator: Any,
     now: int,
     bucket: int,
 ) -> None:
@@ -711,13 +759,13 @@ def test_background_hard_expiry_uses_the_freshness_ttl(
     totals = _totals(ctx, name)
     assert totals.expired_misses == 1
     assert totals.stale_hits == 0
-    assert totals.expired_compute_time_by_staleness == pytest.approx(
+    assert totals.expired_miss_compute_time_by_staleness == pytest.approx(
         _expired_time_in(bucket)
     )
 
 
-def test_page_profile_reports_expired_compute_time_by_staleness(
-    ctx, monkeypatch: pytest.MonkeyPatch
+def test_page_profile_reports_expired_miss_compute_time_by_staleness(
+    ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Expired-miss compute time reaches the page profile, in microseconds."""
     clock = _Clock()
@@ -739,7 +787,7 @@ def test_page_profile_reports_expired_compute_time_by_staleness(
     totals = _totals(ctx, "cache_data")
     assert totals.misses == 2
     assert totals.expired_misses == 1
-    assert totals.expired_compute_time_by_staleness == pytest.approx(
+    assert totals.expired_miss_compute_time_by_staleness == pytest.approx(
         _expired_time_in(0, 2.5)
     )
     assert totals.compute_time == pytest.approx(4.0)
@@ -747,7 +795,7 @@ def test_page_profile_reports_expired_compute_time_by_staleness(
     message = create_page_profile_message([], 0, 0)
     usage = message.page_profile.cache_usage.cache_data
     assert usage.expired_misses == 1
-    assert list(usage.expired_compute_time_by_staleness) == [2_500_000, 0, 0, 0, 0]
+    assert list(usage.expired_miss_compute_time_by_staleness) == [2_500_000, 0, 0, 0, 0]
     assert usage.compute_time == 4_000_000
 
 
@@ -766,12 +814,15 @@ def test_disk_persistence_does_not_record_memory_removals() -> None:
     storage.set("a", b"a")
     storage.set("b", b"b")
 
-    assert storage.classify_removed_key("a", fresh_ttl=10).reason == "new"
+    assert storage.classify_miss("a", fresh_ttl=10).reason == "new"
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_usage_stats_off_keeps_no_removal_records(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """With browser.gatherUsageStats off, caches neither store nor look up records."""
     ctx.gather_usage_stats = False
@@ -818,7 +869,10 @@ def test_usage_stats_are_read_once_the_runtime_exists(
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_unrecorded_misses_are_not_classified(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """A miss that the page profile doesn't record skips classification."""
     ctx.gather_usage_stats = False
@@ -842,7 +896,10 @@ def test_unrecorded_misses_are_not_classified(
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_failed_classification_counts_a_new_miss(
-    ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
+    ctx: ScriptRunContext,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    decorator: Any,
 ) -> None:
     """An error while classifying a miss doesn't reach the caller, and the miss is new."""
 
@@ -865,7 +922,7 @@ def test_failed_classification_counts_a_new_miss(
 
 
 def test_failed_record_still_releases_the_expired_resource(
-    ctx, monkeypatch: pytest.MonkeyPatch
+    ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An error while recording a removal doesn't stop the cleanup pass."""
 

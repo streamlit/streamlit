@@ -1145,7 +1145,7 @@ def test_removal_callback_does_not_pin_resource_cache() -> None:
         display_name="pin",
         on_release=lambda _value: None,
     )
-    assert cache._mem_cache._on_removed is not None
+    assert cache._mem_cache._on_automatic_removal is not None
     cache_ref = weakref.ref(cache)
 
     del cache
