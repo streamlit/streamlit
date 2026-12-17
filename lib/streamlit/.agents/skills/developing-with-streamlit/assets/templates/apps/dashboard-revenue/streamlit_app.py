@@ -121,7 +121,7 @@ def mrr_growth_card(filters: data.Filters) -> None:
     """MRR by plan, with a $/% view and a menu that toggles a forecast.
 
     Its controls live in the fragment so that using them reruns only this
-    card, which is why the card draws its own frame and skeleton.
+    card, which is why the fragment draws its own ``st.card`` and skeleton.
     """
     with st.card(
         f"MRR by plan {VERIFIED}",

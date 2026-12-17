@@ -31,9 +31,9 @@ These templates demonstrate common dashboard patterns with synthetic data. Their
 
 | Template | Description | Key Features |
 |----------|-------------|--------------|
-| **dashboard-revenue** | Revenue BI dashboard with certified metrics | Filter toolbar bound to the URL (`bind="query-params"`), certified KPI metrics, `st.card` panels with certified labels and ⋮ `st.menu_button` menus in `header_extras` that open a "What's measured" drawer and a forecast toggle, section SQL popover, ECharts milestone annotations and forecast range, donut-to-table drill-down with a `ButtonColumn` account drawer, layout-first loading with parallel fragments, `bi-dashboard` theme |
+| **dashboard-revenue** | Revenue BI dashboard with certified metrics | Filter toolbar bound to the URL (`bind="query-params"`), certified KPI metrics, `st.card` panels with certified labels and ⋮ `st.menu_button` menus in `header_extras` that open the "What's measured" drawer or toggle the forecast, section SQL popover, ECharts milestone annotations and forecast range, donut-to-table drill-down with a `ButtonColumn` account drawer, layout-first loading with parallel fragments, `bi-dashboard` theme |
 | **dashboard-metrics** | Core metrics dashboard with KPIs | `st.metric` KPI row with sparklines and skeletons drawn by the main script, `@st.fragment(parallel=True)` `st.card` panels with `st.skeleton`, `st.echarts_chart` line/area/bar/point charts with `dataZoom`, a category breakdown (pivot to one series per category, line/stacked bar toggle, share view), chart/table toggle and `st.popover` filters in each card's `header_extras`, reset callback, TIME_RANGES (1M/6M/1Y/QTD/YTD/All) |
-| **dashboard-feature-usage** | API endpoint usage analytics | Category `st.segmented_control` bound to the URL, starter kits, `st.card` panels loaded as `@st.fragment(parallel=True)` inside `st.skeleton`, `st.metric` with `format=`, `st.echarts_chart` lines from a pivoted dataframe with a normalization toggle, rolling averages, conditional "Raw data" expander (`on_change="rerun"`) in its own fragment |
+| **dashboard-feature-usage** | API endpoint usage analytics | Category `st.segmented_control` bound to the URL, starter kits, main-script `st.card` headers whose bodies load in `@st.fragment(parallel=True)` inside `st.skeleton`, `st.metric` with `format=`, `st.echarts_chart` lines from a pivoted dataframe with a normalization toggle, rolling averages, conditional "Raw data" expander (`on_change="rerun"`) in its own fragment |
 | **dashboard-companies** | Company leaderboard with drill-down | Filter toolbar bound to the URL, leaderboard with sparkline and colored badge columns that loads inside `st.skeleton` at its final height, `ButtonColumn` that opens a company drawer (`@st.dialog(position="right")`) with `st.echarts_chart` usage charts, custom cache spinner |
 | **dashboard-background-report** | Responsive page with a slow background report | Slow query in `@st.fragment(parallel=True)`, URL-bound region filter in the main script that stays responsive, `@st.cache_data(refresh_mode="background")`, layout-first loading with `st.skeleton` drawn by the main script, the report's `show_spinner` text on its skeleton, `st.echarts_chart` throughput line, formatted report columns |
 
@@ -190,10 +190,10 @@ with st.card("Revenue"):  # Drawn by the main script
 The skeleton around the call covers only full-app runs. If the fragment's own
 reruns, such as a `run_every` refresh or a widget interaction inside it, can be
 slow, add a second `with st.skeleton()` inside the fragment around the slow part.
-It needs no height when it's the fragment body's first element. A card with its
-own controls must draw them inside the fragment, so it draws its `st.card` and
-the controls in `header_extras` there, and gives the inner skeleton the chart's
-height, as the `dashboard-metrics` chart cards do. On a cached rerun the chart
+It needs no height when it's the fragment body's first element. To let a card's
+controls rerun only its own fragment by default, the fragment creates the
+`st.card`, puts the controls in `header_extras`, and gives the inner skeleton the
+chart's height, as the `dashboard-metrics` chart cards do. On a cached rerun the chart
 updates in place without a skeleton; on a cache miss, the skeleton covers the
 old chart at its size after half a second.
 

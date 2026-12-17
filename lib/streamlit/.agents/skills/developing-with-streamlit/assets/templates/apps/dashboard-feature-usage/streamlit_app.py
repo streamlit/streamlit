@@ -5,7 +5,8 @@ Demonstrates:
   with ``bind="query-params"``
 - Multiselect for endpoint filtering
 - Starter kits / presets for quick selection
-- ``st.card`` panels for filters and results, with a caption for the comparison
+- ``st.card`` panels for filters and results, with a caption that names the
+  metrics' comparison period
 - ``st.echarts_chart`` time series with normalization and a zoom slider
 - Metric cards with numeric values formatted by ``format=`` and 28-day deltas
 - Rolling average options
@@ -363,7 +364,7 @@ if not selected_endpoints:
 # so the page has its final layout before any data loads. Each card's
 # fragment replaces its skeleton when its data arrives.
 with chart_col:
-    # The comparison is named once in the caption: a delta_description on each
+    # Name the comparison once in the caption: a delta_description on each
     # metric makes four cards too wide for one row in this column.
     with st.card("Latest numbers", caption="vs. 28 days ago"):
         with st.skeleton(height=METRIC_HEIGHT):

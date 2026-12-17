@@ -33,7 +33,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 ```
 
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
-- Stretch cards stacked in a column that is shorter than its neighbor split the height difference between them. Pass `height="content"` to keep them at their content height, such as a column of filter cards next to a chart.
+- Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
@@ -295,7 +295,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 ```
 
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
-- A standard popover or button is 2.5rem tall and a segmented control or pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the row shares one height.
+- Standard buttons and popovers are 2.5rem tall; segmented controls and pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the whole row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 

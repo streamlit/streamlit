@@ -303,12 +303,10 @@ grid = st.grid(3, row_height=232, border=True)
 with grid.cell(column_span=2, row_span=2):
     with st.card("Revenue", border=False):  # The grid draws the border
         st.line_chart(revenue, height="stretch", alt="Revenue over time")
-with grid.cell():
-    with st.card("By region", border=False):
-        st.bar_chart(by_region, height="stretch", alt="Revenue by region")
-with grid.cell():
-    with st.card("Recent orders", border=False):
-        st.dataframe(orders, height="stretch", alt="Recent orders")
+with grid.card("By region", border=False):
+    st.bar_chart(by_region, height="stretch", alt="Revenue by region")
+with grid.card("Recent orders", border=False):
+    st.dataframe(orders, height="stretch", alt="Recent orders")
 ```
 
 For loading cards, wrap a cell's body in `with st.skeleton(height="stretch")`. The skeleton fills the cell without a measured height, and so does a stretch chart written in the block. A chart inside a fragment can't stretch, so give it a pixel height.
@@ -475,3 +473,4 @@ st.container(height=300)
 - [Chat UI reference](chat-ui.md)
 - [st.bottom](https://docs.streamlit.io/develop/api-reference/layout/st.bottom)
 - [st.space](https://docs.streamlit.io/develop/api-reference/layout/st.space)
+- [st.card](https://docs.streamlit.io/develop/api-reference/layout/st.card)
