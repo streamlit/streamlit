@@ -123,6 +123,9 @@ avoid same-file `app = st.App(__file__)`: file-based scripts execute in a fake
   `st.write(...)` explicitly.
 - Module globals and closure cells are shared across reruns and sessions; store
   per-session state in `st.session_state`.
+- The module is imported before the runtime starts, so each module-scope
+  `@st.cache_data` logs a harmless `No runtime found` warning at startup; calls from
+  the callable still use the real cache.
 
 ## Script paths
 
