@@ -32,6 +32,7 @@ from streamlit.errors import (
 )
 from streamlit.runtime.caching import (
     cache_background_refresh,
+    cache_prefetch,
     cache_resource_api,
     cached_message_replay,
     clear_session_resource_cache,
@@ -723,6 +724,7 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
     def tearDown(self) -> None:
         st.cache_resource.clear()
         cache_background_refresh.reset()
+        cache_prefetch.reset()
 
     @staticmethod
     def _sync_submit(task):

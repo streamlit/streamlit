@@ -16,17 +16,22 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from streamlit.runtime import Runtime
+from streamlit.runtime.caching import cache_prefetch
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import RunDescriptor, ScriptRunnerEvent
 from streamlit.runtime.state.common import TESTING_KEY
 from streamlit.testing.v1 import AppTest, AppTestError, local_script_runner
 from streamlit.testing.v1.local_script_runner import LocalScriptRunner
 from streamlit.util import calc_hash
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def test_smoke():
@@ -1749,3 +1754,59 @@ def test_session_state_dict_api_matches_filtered_state() -> None:
         _ = at.session_state.missing
     assert "count" not in at.session_state
     assert "extra" not in at.session_state
+
+
+@pytest.fixture
+def reset_prefetches() -> Iterator[None]:
+    yield
+    cache_prefetch.reset()
+
+
+@pytest.mark.usefixtures("reset_prefetches")
+def test_run_waits_for_prefetches(tmp_path: Path) -> None:
+    """A value the script prefetched is in the cache when run() returns."""
+
+    def script(marker: str) -> None:
+        import threading
+        import time
+        from pathlib import Path
+
+        import streamlit as st
+
+        @st.cache_data(show_spinner=False)
+        def load() -> str:
+            time.sleep(0.3)
+            Path(marker).write_text("done", encoding="utf-8")
+            return threading.current_thread().name
+
+        if st.button("Show"):
+            st.text(load())
+        else:
+            load.prefetch()
+
+    marker = tmp_path / "prefetched"
+    at = AppTest.from_function(script, args=(str(marker),)).run()
+    assert marker.read_text(encoding="utf-8") == "done"
+
+    at.button[0].click().run()
+    assert at.text[0].value.startswith("CachePrefetch")
+
+
+@pytest.mark.usefixtures("reset_prefetches")
+def test_run_raises_when_prefetch_outlasts_timeout() -> None:
+    """A prefetch that doesn't finish within the run's timeout fails the run."""
+
+    def script() -> None:
+        import time
+
+        import streamlit as st
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            time.sleep(1.5)
+            return 1
+
+        load.prefetch()
+
+    with pytest.raises(RuntimeError, match="waiting for its prefetches"):
+        AppTest.from_function(script).run(timeout=0.5)

@@ -37,6 +37,7 @@ from streamlit.runtime.caching import (
     cache_background_refresh,
     cache_data,
     cache_data_api,
+    cache_prefetch,
     cache_resource,
     cache_resource_api,
     cache_utils,
@@ -1649,6 +1650,7 @@ class CommonCacheBackgroundRefreshTest(DeltaGeneratorTestCase):
         # Shut down the shared executor and clear the degradation latch so tests are
         # isolated from one another.
         cache_background_refresh.reset()
+        cache_prefetch.reset()
         super().tearDown()
 
     @staticmethod

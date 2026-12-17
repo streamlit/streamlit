@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Per-function lookup, compute-duration, wait-duration, eviction, and
-background-refresh metrics for cached functions.
+"""Per-function lookup, compute-duration, wait-duration, eviction,
+background-refresh, and prefetch metrics for cached functions.
 
 Each call to a cached function is one lookup: a hit if it returned a stored
 value, including one computed by another caller it waited for, or a miss if it
@@ -46,13 +46,15 @@ CACHE_COMPUTE_DURATION_FAMILY: Final = "cache_compute_duration_seconds"
 CACHE_WAIT_DURATION_FAMILY: Final = "cache_wait_duration_seconds"
 CACHE_EVICTIONS_FAMILY: Final = "cache_evictions"
 CACHE_BACKGROUND_REFRESHES_FAMILY: Final = "cache_background_refreshes"
+CACHE_PREFETCHES_FAMILY: Final = "cache_prefetches"
+CACHE_PREFETCH_READS_FAMILY: Final = "cache_prefetch_reads"
 
 EvictionReason: TypeAlias = Literal[
     "ttl", "max_entries", "max_size", "global_budget", "validate"
 ]
-# What ran the cached function: a caller's cache miss, or a background refresh of
-# a stale entry.
-ComputeTrigger: TypeAlias = Literal["miss", "refresh"]
+# What ran the cached function: a caller's cache miss, a background refresh of a
+# stale entry, or a prefetch.
+ComputeTrigger: TypeAlias = Literal["miss", "refresh", "prefetch"]
 # "skipped" means the refresh could not be scheduled: every refresh worker was
 # busy, background refresh is disabled, or the runtime cannot start threads.
 BackgroundRefreshResult: TypeAlias = Literal["success", "error", "skipped"]
@@ -61,6 +63,21 @@ _BACKGROUND_REFRESH_RESULTS: Final[tuple[BackgroundRefreshResult, ...]] = (
     "success",
     "error",
     "skipped",
+)
+# What a prefetch() request did: computed and stored the entry, found it fresh,
+# found another caller computing it, skipped it during a failure cooldown, was
+# dropped from the queue before it ran, or failed.
+PrefetchResult: TypeAlias = Literal[
+    "computed", "fresh", "in_progress", "cooldown", "dropped", "error"
+]
+
+_PREFETCH_RESULTS: Final[tuple[PrefetchResult, ...]] = (
+    "computed",
+    "fresh",
+    "in_progress",
+    "cooldown",
+    "dropped",
+    "error",
 )
 
 # Bucket upper bounds in seconds, excluding +Inf. Cached functions range from
@@ -143,6 +160,7 @@ class FunctionCacheMetrics:
         self._durations: dict[ComputeTrigger, _DurationHistogram] = {
             "miss": _DurationHistogram(),
             "refresh": _DurationHistogram(),
+            "prefetch": _DurationHistogram(),
         }
         self._wait_durations = _DurationHistogram()
         self._evictions: dict[EvictionReason, int] = dict.fromkeys(
@@ -154,6 +172,12 @@ class FunctionCacheMetrics:
         self._refreshes: dict[BackgroundRefreshResult, int] = dict.fromkeys(
             _BACKGROUND_REFRESH_RESULTS, 0
         )
+        # Prefetch series are only emitted for functions that have been prefetched.
+        self._prefetched = False
+        self._prefetches: dict[PrefetchResult, int] = dict.fromkeys(
+            _PREFETCH_RESULTS, 0
+        )
+        self._prefetch_reads = 0
 
     def enable_background_refresh(self) -> None:
         """Emit refresh series for this function, starting at zero."""
@@ -176,6 +200,8 @@ class FunctionCacheMetrics:
             self._durations[trigger].observe(bucket_index, seconds)
             if trigger == "refresh":
                 self._background_refresh = True
+            elif trigger == "prefetch":
+                self._prefetched = True
 
     def record_wait_duration(self, seconds: float) -> None:
         """Record one call's total time blocked on another caller's computation."""
@@ -192,6 +218,17 @@ class FunctionCacheMetrics:
             self._refreshes[result] += 1
             self._background_refresh = True
 
+    def record_prefetch(self, result: PrefetchResult) -> None:
+        with self._lock:
+            self._prefetches[result] += 1
+            self._prefetched = True
+
+    def record_prefetch_read(self) -> None:
+        """Record a call that read an entry a prefetch stored."""
+        with self._lock:
+            self._prefetch_reads += 1
+            self._prefetched = True
+
     def get_stats(self, family_names: Sequence[str] | None) -> dict[str, list[Stat]]:
         """Return this function's stats for the requested families."""
 
@@ -203,15 +240,20 @@ class FunctionCacheMetrics:
         want_waits = requested(CACHE_WAIT_DURATION_FAMILY)
         want_evictions = requested(CACHE_EVICTIONS_FAMILY)
         want_refreshes = requested(CACHE_BACKGROUND_REFRESHES_FAMILY)
+        want_prefetches = requested(CACHE_PREFETCHES_FAMILY)
+        want_prefetch_reads = requested(CACHE_PREFETCH_READS_FAMILY)
 
         with self._lock:
             hits = self._hits
             misses = self._misses
             background_refresh = self._background_refresh
+            prefetched = self._prefetched
             durations: dict[ComputeTrigger, tuple[list[int], float, int]] = {}
             if want_durations:
                 triggers: tuple[ComputeTrigger, ...] = (
-                    ("miss", "refresh") if background_refresh else ("miss",)
+                    "miss",
+                    *(("refresh",) if background_refresh else ()),
+                    *(("prefetch",) if prefetched else ()),
                 )
                 durations = {
                     trigger: self._durations[trigger].snapshot() for trigger in triggers
@@ -220,6 +262,10 @@ class FunctionCacheMetrics:
             evictions = dict(self._evictions) if want_evictions else {}
             want_refreshes = want_refreshes and background_refresh
             refreshes = dict(self._refreshes) if want_refreshes else {}
+            want_prefetches = want_prefetches and prefetched
+            prefetches = dict(self._prefetches) if want_prefetches else {}
+            want_prefetch_reads = want_prefetch_reads and prefetched
+            prefetch_reads = self._prefetch_reads
 
         result: dict[str, list[Stat]] = {}
         if want_lookups:
@@ -244,8 +290,8 @@ class FunctionCacheMetrics:
                     snapshot,
                     labels={**self.labels, "trigger": trigger},
                     help_text=(
-                        "Time spent running a cached function, on a cache miss "
-                        "or a background refresh."
+                        "Time spent running a cached function, on a cache miss, "
+                        "a background refresh, or a prefetch."
                     ),
                 )
                 for trigger, snapshot in durations.items()
@@ -287,6 +333,31 @@ class FunctionCacheMetrics:
                     ),
                 )
                 for refresh_result in _BACKGROUND_REFRESH_RESULTS
+            ]
+        if want_prefetches:
+            result[CACHE_PREFETCHES_FAMILY] = [
+                CounterStat(
+                    family_name=CACHE_PREFETCHES_FAMILY,
+                    value=prefetches[prefetch_result],
+                    labels={**self.labels, "result": prefetch_result},
+                    help=(
+                        "Total prefetch() requests by result. dropped means the "
+                        "request left the queue before it ran."
+                    ),
+                )
+                for prefetch_result in _PREFETCH_RESULTS
+            ]
+        if want_prefetch_reads:
+            result[CACHE_PREFETCH_READS_FAMILY] = [
+                CounterStat(
+                    family_name=CACHE_PREFETCH_READS_FAMILY,
+                    value=prefetch_reads,
+                    labels=self.labels,
+                    help=(
+                        "Total calls that read an entry a prefetch stored, counted "
+                        "once per stored entry."
+                    ),
+                )
             ]
         return result
 
@@ -334,6 +405,8 @@ class CacheMetrics(StatsProvider):
             CACHE_WAIT_DURATION_FAMILY,
             CACHE_EVICTIONS_FAMILY,
             CACHE_BACKGROUND_REFRESHES_FAMILY,
+            CACHE_PREFETCHES_FAMILY,
+            CACHE_PREFETCH_READS_FAMILY,
         )
 
     def get_function_metrics(

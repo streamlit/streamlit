@@ -170,6 +170,35 @@ class UnevaluatedDataFrameError(StreamlitAPIException):
     """Used to display a message about uncollected dataframe being used."""
 
 
+class PrefetchDisplayError(CacheError):
+    """Raised when a prefetched function produces display output.
+
+    A foreground cache replays an entry's display output on every hit, so an entry
+    computed by a prefetch, which can't draw, would render nothing.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The function used a Streamlit display command or widget, which a "
+            "prefetch can't run, so its result was discarded. Move display commands "
+            "out of the cached function."
+        )
+
+
+class PrefetchArgumentsChangedError(CacheError):
+    """Raised when a prefetch's arguments were mutated after ``prefetch()`` returned.
+
+    Computing with the mutated arguments would store a result under the key of the
+    original arguments.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The arguments passed to prefetch() changed before the prefetch ran, so "
+            "it was skipped. Don't mutate arguments after passing them to prefetch()."
+        )
+
+
 class CachedStFunctionInBackgroundModeWarning(StreamlitAPIWarning):
     """Warning shown when a background-mode cached function issues display commands.
 

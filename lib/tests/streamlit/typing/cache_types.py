@@ -63,6 +63,12 @@ if TYPE_CHECKING:
     assert_type(cached_data_fn_with_decorator_args.clear(arg2="2"), None)
     assert_type(cached_data_fn_with_decorator_args.clear(arg1=1, arg2="2"), None)
 
+    assert_type(cached_data_fn.prefetch(1, "2"), None)
+    assert_type(cached_data_fn.prefetch(1, arg2="2"), None)
+    assert_type(cached_data_fn.prefetch(arg1=1, arg2="2"), None)
+    assert_type(cached_data_fn_background.prefetch(1, "2"), None)
+    cached_data_fn.prefetch(1, 2)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+
     @st.cache_data
     async def cached_async_data_fn(arg1: int, arg2: str) -> bool:
         return True
@@ -101,6 +107,8 @@ if TYPE_CHECKING:
     assert_type(cached_resource_fn_with_decorator_args.clear(arg1=1), None)
     assert_type(cached_resource_fn_with_decorator_args.clear(arg2="2"), None)
     assert_type(cached_resource_fn_with_decorator_args.clear(arg1=1, arg2="2"), None)
+
+    cached_resource_fn.prefetch(1, "2")  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
     @st.cache_resource
     async def cached_async_resource_fn(arg1: int, arg2: str) -> bool:

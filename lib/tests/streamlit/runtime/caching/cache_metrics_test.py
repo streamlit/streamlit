@@ -31,6 +31,7 @@ from streamlit.runtime import Runtime
 from streamlit.runtime.caching import (
     cache_background_refresh,
     cache_metrics,
+    cache_prefetch,
     cache_utils,
 )
 from streamlit.runtime.caching.cache_metrics import (
@@ -38,6 +39,8 @@ from streamlit.runtime.caching.cache_metrics import (
     CACHE_COMPUTE_DURATION_FAMILY,
     CACHE_EVICTIONS_FAMILY,
     CACHE_LOOKUPS_FAMILY,
+    CACHE_PREFETCH_READS_FAMILY,
+    CACHE_PREFETCHES_FAMILY,
     CACHE_WAIT_DURATION_FAMILY,
     COMPUTE_DURATION_BUCKETS,
     CacheMetrics,
@@ -55,7 +58,7 @@ from streamlit.runtime.caching.storage.dummy_cache_storage import (
 from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
     InMemoryCacheStorageWrapper,
 )
-from streamlit.runtime.scriptrunner import add_script_run_ctx
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 from streamlit.runtime.stats import CounterStat, HistogramStat
 from tests.testutil import create_mock_script_run_ctx
 
@@ -80,6 +83,7 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[CacheMetrics]:
     st.cache_data.clear()
     st.cache_resource.clear()
     yield fresh_registry
+    cache_prefetch.reset()
     st.cache_data.clear()
     st.cache_resource.clear()
 
@@ -159,6 +163,36 @@ def _refreshes(registry: CacheMetrics, func: Any) -> dict[str, int]:
         if stat.labels["cache"] == _cache_label(func):
             result[stat.labels["result"]] = stat.value
     return result
+
+
+def _prefetches(registry: CacheMetrics, func: Any) -> dict[str, int]:
+    stats = registry.get_stats([CACHE_PREFETCHES_FAMILY]).get(
+        CACHE_PREFETCHES_FAMILY, []
+    )
+    result: dict[str, int] = {}
+    for stat in stats:
+        assert isinstance(stat, CounterStat)
+        assert stat.labels is not None
+        if stat.labels["cache"] == _cache_label(func):
+            result[stat.labels["result"]] = stat.value
+    return result
+
+
+def _prefetch_reads(registry: CacheMetrics, func: Any) -> int | None:
+    stats = registry.get_stats([CACHE_PREFETCH_READS_FAMILY]).get(
+        CACHE_PREFETCH_READS_FAMILY, []
+    )
+    for stat in stats:
+        assert isinstance(stat, CounterStat)
+        if stat.labels == func._metrics.labels:
+            return stat.value
+    return None
+
+
+def _wait_for_prefetches() -> None:
+    ctx = get_script_run_ctx()
+    assert ctx is not None
+    assert cache_prefetch.get_prefetch_manager().wait_for_session(ctx.session_id, 5)
 
 
 def _run_refreshes_inline() -> Any:
@@ -546,6 +580,81 @@ def test_refresh_series_emitted_only_for_background_functions(
     }
 
 
+def test_prefetch_records_compute_duration_and_one_read_per_entry(
+    registry: CacheMetrics,
+) -> None:
+    """A prefetch records its compute time under trigger="prefetch", and the
+    first call that reads the stored entry counts one prefetch read.
+    """
+    sleep_seconds = 0.03
+
+    @st.cache_data(show_spinner=False)
+    def load() -> int:
+        time.sleep(sleep_seconds)
+        return 1
+
+    load.prefetch()
+    _wait_for_prefetches()
+    load()
+    load()
+
+    assert _prefetches(registry, load) == {
+        "computed": 1,
+        "fresh": 0,
+        "in_progress": 0,
+        "cooldown": 0,
+        "dropped": 0,
+        "error": 0,
+    }
+    prefetch_histogram = _histogram(registry, load, "prefetch")
+    assert prefetch_histogram.observation_count == 1
+    assert prefetch_histogram.observation_sum >= sleep_seconds
+    assert _histogram(registry, load, "miss").observation_count == 0
+    assert _lookups(registry, load) == {"hit": 2, "miss": 0}
+    assert _prefetch_reads(registry, load) == 1
+
+
+def test_prefetch_of_fresh_entry_counts_fresh_without_computing(
+    registry: CacheMetrics,
+) -> None:
+    @st.cache_data
+    def load() -> int:
+        return 1
+
+    load()
+    load.prefetch()
+
+    assert _prefetches(registry, load)["fresh"] == 1
+    assert _histogram(registry, load, "prefetch").observation_count == 0
+    assert _prefetch_reads(registry, load) == 0
+
+
+def test_failed_prefetch_counts_error(registry: CacheMetrics) -> None:
+    @st.cache_data(show_spinner=False)
+    def load() -> int:
+        raise RuntimeError("prefetch failed")
+
+    load.prefetch()
+    _wait_for_prefetches()
+
+    assert _prefetches(registry, load)["error"] == 1
+    assert _histogram(registry, load, "prefetch").observation_count == 1
+
+
+def test_prefetch_series_emitted_only_for_prefetched_functions(
+    registry: CacheMetrics,
+) -> None:
+    @st.cache_data
+    def load() -> int:
+        return 1
+
+    load()
+
+    assert _histogram_triggers(registry, load) == {"miss"}
+    assert _prefetches(registry, load) == {}
+    assert _prefetch_reads(registry, load) is None
+
+
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_compute_duration_recorded_on_miss_only(
     registry: CacheMetrics, name: str, decorator: Callable
@@ -905,6 +1014,8 @@ def test_get_stats_filters_families(registry: CacheMetrics) -> None:
         return 1
 
     load()
+    load.prefetch()
+    _wait_for_prefetches()
 
     assert set(registry.get_stats()) == {
         CACHE_LOOKUPS_FAMILY,
@@ -912,6 +1023,8 @@ def test_get_stats_filters_families(registry: CacheMetrics) -> None:
         CACHE_WAIT_DURATION_FAMILY,
         CACHE_EVICTIONS_FAMILY,
         CACHE_BACKGROUND_REFRESHES_FAMILY,
+        CACHE_PREFETCHES_FAMILY,
+        CACHE_PREFETCH_READS_FAMILY,
     }
     for family in registry.stats_families:
         assert set(registry.get_stats([family])) == {family}

@@ -35,6 +35,7 @@ from streamlit.runtime.caching import (
     cache_background_refresh,
     cache_call_timer,
     cache_metrics,
+    cache_prefetch,
 )
 from streamlit.runtime.caching.cache_metrics import (
     CACHE_COMPUTE_DURATION_FAMILY,
@@ -107,6 +108,7 @@ def ctx(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptRunContext]:
     st.cache_data.clear()
     st.cache_resource.clear()
     cache_background_refresh.reset()
+    cache_prefetch.reset()
 
 
 @pytest.fixture

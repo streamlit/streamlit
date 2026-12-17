@@ -46,6 +46,7 @@ from streamlit.runtime.backend_operation_handler import (
     DismissSkillsNudgeHandler,
     InstallSkillsHandler,
 )
+from streamlit.runtime.caching import cache_prefetch
 from streamlit.runtime.dataframe_chunk_handler import DataframeChunkHandler
 from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
 from streamlit.runtime.fragment import FragmentStorage, MemoryFragmentStorage
@@ -530,6 +531,10 @@ class AppSession:
             # Disconnect all file watchers if we haven't already, although we will have
             # generally already done so by the time we get here.
             self.disconnect_file_watchers()
+
+            # Don't run queued prefetches for a viewer who has left. Requests that
+            # other sessions share stay queued.
+            cache_prefetch.get_prefetch_manager().drop_session(self.id)
 
             # Clear any session caches. This ensures shutdown hooks are called.
             self.clear_session_caches()

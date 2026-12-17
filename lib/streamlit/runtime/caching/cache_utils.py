@@ -55,12 +55,15 @@ from streamlit.runtime.caching import (
     cache_background_refresh,
     cache_call_timer,
     cache_metrics,
+    cache_prefetch,
 )
 from streamlit.runtime.caching.cache_errors import (
     CachedFunctionReturnedAwaitableError,
     CachedStFunctionInBackgroundModeWarning,
     CacheError,
     CacheKeyNotFoundError,
+    PrefetchArgumentsChangedError,
+    PrefetchDisplayError,
     UnevaluatedDataFrameError,
     UnhashableParamError,
     UnhashableTypeError,
@@ -78,6 +81,7 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     SessionIdentity,
     background_identity,
     get_run_yield_check,
+    get_script_run_ctx,
     get_session_identity,
     in_cached_function,
     is_in_skeleton_slot,
@@ -87,6 +91,9 @@ if TYPE_CHECKING:
     from types import FunctionType
 
     from streamlit.runtime.caching.cache_type import CacheType
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        ScriptRunContext,
+    )
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -125,6 +132,10 @@ _FAILURE_COOLDOWN_SECONDS: Final = 60.0
 # How often a cache miss waiting on another thread checks whether its run
 # should stop or rerun.
 _COMPUTE_LOCK_POLL_SECONDS: Final = 0.1
+
+# How many unread prefetched keys each cache tracks for the prefetch read metric.
+# Older keys are forgotten, so a read of one isn't counted.
+_MAX_TRACKED_PREFETCHES: Final = 1000
 
 
 @contextlib.contextmanager
@@ -405,6 +416,10 @@ class Cache(Generic[R]):
         # trigger time was already replaced, so a caller holding it must not refresh
         # again.
         self._refresh_written: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # Keys written by a prefetch that no call has read yet, oldest first. Read
+        # without the lock on every hit, so caches that are never prefetched pay
+        # only an emptiness check.
+        self._prefetched: OrderedDict[str, None] = OrderedDict()
 
     @property
     def is_active(self) -> bool:
@@ -612,6 +627,28 @@ class Cache(Generic[R]):
             # or after triggered_at and must stay eligible for a later refresh.
             return record is not None and stored_at < record[0]
 
+    def has_entry(self, value_key: str) -> bool:
+        """Whether an unexpired entry is stored, without reading its value."""
+        raise NotImplementedError
+
+    def record_prefetched(self, value_key: str) -> None:
+        """Record that a prefetch wrote ``value_key``, so a later read is counted."""
+        with self._invalidation_lock:
+            self._prefetched.pop(value_key, None)
+            self._prefetched[value_key] = None
+            while len(self._prefetched) > _MAX_TRACKED_PREFETCHES:
+                self._prefetched.popitem(last=False)
+
+    def consume_prefetched(self, value_key: str) -> bool:
+        """Whether ``value_key`` was prefetched and not read since. Forgets the key."""
+        if not self._prefetched:
+            return False
+        with self._invalidation_lock:
+            if value_key not in self._prefetched:
+                return False
+            del self._prefetched[value_key]
+            return True
+
     def compute_value_lock(self, value_key: str) -> threading.Lock:
         """Return the lock that should be held while computing a new cached value.
         In a popular app with a cache that hasn't been pre-warmed, many sessions may try
@@ -674,11 +711,13 @@ class Cache(Generic[R]):
                     self._refresh_cooldowns.clear()
                     self._key_generations.clear()
                     self._refresh_written.clear()
+                    self._prefetched.clear()
                 else:
                     # A per-key clear invalidates only earlier writes for this key.
                     self._key_generations[key] = self._key_generations.get(key, 0) + 1
                     self._refresh_cooldowns.pop(key, None)
                     self._refresh_written.pop(key, None)
+                    self._prefetched.pop(key, None)
         self._clear(key=key)
 
     @abstractmethod
@@ -879,6 +918,7 @@ class CachedFunc(Generic[P, R]):
         else:
             # A stale value served during a background refresh is still a hit.
             call_timer.record_hit(is_stale=read.is_stale)
+            self._record_prefetch_read(cache, value_key)
             if read.is_stale:
                 # Background mode, stale grace window: return the stale value now and
                 # kick off a single deduplicated background refresh (no spinner).
@@ -908,6 +948,10 @@ class CachedFunc(Generic[P, R]):
             return self._handle_cache_miss(
                 cache, value_key, func_args, func_kwargs, call_timer
             )
+
+    def _record_prefetch_read(self, cache: Cache[R], value_key: str) -> None:
+        if cache.consume_prefetched(value_key):
+            self._metrics.record_prefetch_read()
 
     def _handle_cache_hit(self, result: CachedResult[R]) -> R:
         """Handle a cache hit: replay the result's cached messages, and return its
@@ -963,6 +1007,7 @@ class CachedFunc(Generic[P, R]):
                 cached_result = cache.read_result(value_key)
                 # Another thread computed the value before us. Early exit!
                 call_timer.record_hit()
+                self._record_prefetch_read(cache, value_key)
                 return self._handle_cache_hit(cached_result)
             except CacheKeyNotFoundError:
                 # No cache hit -> we will call the cached function
@@ -1305,6 +1350,158 @@ class CachedFunc(Generic[P, R]):
             self._metrics.record_background_refresh("error")
             _LOGGER.warning(
                 "Background cache refresh failed for %s: %s",
+                getattr(self._info.func, "__qualname__", "?"),
+                ex,
+            )
+        finally:
+            lock.release()
+
+    def _prefetch(
+        self, func_args: tuple[Any, ...], func_kwargs: dict[str, Any]
+    ) -> None:
+        """Queue a background computation of an entry unless it is already fresh.
+
+        Validates the call and hashes the arguments on the calling thread, so
+        mistakes raise at the call site. Everything else happens on a prefetch
+        worker and never raises.
+        """
+        ctx = self._validate_prefetch_call()
+        manager = cache_prefetch.get_prefetch_manager()
+        if not manager.is_enabled:
+            return
+
+        cache = self._info.get_function_cache(self._function_key)
+        value_key = _make_value_key(
+            cache_type=self._info.cache_type,
+            func=self._info.func,
+            func_args=func_args,
+            func_kwargs=func_kwargs,
+            hash_funcs=self._info.hash_funcs,
+        )
+
+        # A present entry in a foreground cache is fresh, since expired entries read
+        # as missing. A background cache can hold a stale entry, and telling it apart
+        # means unpickling it, so the worker checks those.
+        if self._info.refresh_mode == "foreground" and cache.has_entry(value_key):
+            self._metrics.record_prefetch("fresh")
+            return
+        # Viewer calls ignore this cooldown, which background refresh shares.
+        if cache.in_refresh_cooldown(value_key):
+            self._metrics.record_prefetch("cooldown")
+            return
+
+        manager.request(
+            # Session-scoped requests from different sessions fill different caches,
+            # so the key includes the cache to keep them apart.
+            key=(cache, value_key),
+            identity=SessionIdentity.from_ctx(ctx),
+            task=lambda identity: self._run_prefetch(
+                cache, value_key, func_args, func_kwargs, identity
+            ),
+            on_drop=lambda: self._metrics.record_prefetch("dropped"),
+        )
+
+    def _validate_prefetch_call(self) -> ScriptRunContext:
+        """Raise for a prefetch() call that would fail the same way on every run."""
+        func_name = getattr(self._info.func, "__qualname__", "?")
+        if self._info.is_async:
+            raise StreamlitAPIException(
+                f"`{func_name}.prefetch()` isn't supported because `{func_name}` is "
+                "an `async def` function. Call the function directly instead.",
+                error_id="cache-prefetch-async-function",
+            )
+        if in_cached_function.get():
+            raise StreamlitAPIException(
+                f"`{func_name}.prefetch()` can't be called inside another cached "
+                "function, because a cache hit on that function would skip the "
+                "prefetch. Call `prefetch()` from your app script instead.",
+                error_id="cache-prefetch-in-cached-function",
+            )
+        ctx = get_script_run_ctx(suppress_warning=True)
+        if ctx is None:
+            raise StreamlitAPIException(
+                f"`{func_name}.prefetch()` can only be called while a script runs, "
+                "because a prefetch runs on behalf of a session. To fill the cache "
+                f"outside a script run, call `{func_name}()` directly.",
+                error_id="cache-prefetch-outside-script-run",
+            )
+        return ctx
+
+    def _run_prefetch(
+        self,
+        cache: Cache[R],
+        value_key: str,
+        func_args: tuple[Any, ...],
+        func_kwargs: dict[str, Any],
+        identity: SessionIdentity,
+    ) -> None:
+        """Compute an entry on a prefetch worker and store it unless it is fresh.
+
+        Never raises: failures log a warning and start the per-key cooldown.
+        """
+        # Taken here rather than at request time, so a viewer who reaches the entry
+        # while the request is still queued computes it instead of waiting.
+        lock = cache.compute_value_lock(value_key)
+        if not lock.acquire(blocking=False):
+            self._metrics.record_prefetch("in_progress")
+            return
+        try:
+            # A viewer may have filled the entry while the request was queued, or a
+            # background entry may still be fresh.
+            try:
+                if not cache.read_result_and_freshness(value_key).is_stale:
+                    self._metrics.record_prefetch("fresh")
+                    return
+            except CacheKeyNotFoundError:
+                pass
+            # Arguments the script mutated after prefetch() would be computed with
+            # the new value and stored under the old key.
+            current_key = _make_value_key(
+                cache_type=self._info.cache_type,
+                func=self._info.func,
+                func_args=func_args,
+                func_kwargs=func_kwargs,
+                hash_funcs=self._info.hash_funcs,
+            )
+            if current_key != value_key:
+                raise PrefetchArgumentsChangedError()  # noqa: TRY301
+
+            token = cache.capture_invalidation_token(value_key)
+            triggered_at = TTLCACHE_TIMER()
+            replay_ctx = self._info.cached_message_replay_ctx
+            compute_start = time.perf_counter()
+            try:
+                with (
+                    background_identity(identity),
+                    replay_ctx.calling_cached_function(self._info.func),
+                ):
+                    value = self._info.func(*func_args, **func_kwargs)
+            finally:
+                self._metrics.record_compute_duration(
+                    time.perf_counter() - compute_start, trigger="prefetch"
+                )
+            if replay_ctx._most_recent_messages:
+                raise PrefetchDisplayError()  # noqa: TRY301
+            _reject_awaitable_return_value(
+                self._info.cache_type, self._info.func, value
+            )
+
+            if cache.write_result_if_current(
+                value_key, value, [], invalidation_token=token
+            ):
+                cache.clear_refresh_cooldown(value_key)
+                cache.record_prefetched(value_key)
+                if self._info.refresh_mode == "background":
+                    # Lets a viewer that read the stale entry just before this write
+                    # skip triggering a duplicate refresh.
+                    cache.record_refresh_written(value_key, triggered_at)
+            self._metrics.record_prefetch("computed")
+        except Exception as ex:
+            cache.mark_refresh_failed(value_key)
+            self._metrics.record_prefetch("error")
+            # Argument values stay out of the log.
+            _LOGGER.warning(
+                "Prefetch failed for %s: %s",
                 getattr(self._info.func, "__qualname__", "?"),
                 ex,
             )

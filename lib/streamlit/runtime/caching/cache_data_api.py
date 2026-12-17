@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import functools
 import pickle  # noqa: S403
 import threading
 from typing import (
@@ -39,13 +40,13 @@ from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
+    BoundCachedFunc,
     Cache,
     CachedFunc,
     CachedFuncInfo,
     CacheScope,
     RefreshMode,
     get_session_id_or_throw,
-    make_cached_func_wrapper,
     validate_refresh_mode,
 )
 from streamlit.runtime.caching.cached_message_replay import (
@@ -165,6 +166,140 @@ class CachedDataFuncInfo(CachedFuncInfo[P, R]):
             max_size_bytes=self.max_size_bytes,
             ttl=self.ttl,
         )
+
+
+class CachedDataFunc(CachedFunc[P, R]):
+    """A function decorated with ``st.cache_data``."""
+
+    def __repr__(self) -> str:
+        return f"<CachedDataFunc: {self._info.func}>"
+
+    def __get__(self, instance: Any, owner: Any | None = None) -> Any:
+        """Bind to an instance, so decorated methods support ``prefetch`` too."""
+        if instance is None:
+            return self
+        bound_func = BoundCachedDataFunc(self, instance)
+        return functools.update_wrapper(bound_func, self)
+
+    @gather_metrics("cache_data.prefetch")
+    def prefetch(self, *args: P.args, **kwargs: P.kwargs) -> None:
+        """Start computing a cache entry in the background.
+
+        ``prefetch`` takes the same arguments as the cached function and returns
+        ``None`` immediately. If the entry for these arguments is missing or past
+        its ``ttl``, Streamlit computes it on a background thread, so it's ready
+        when a later call needs it. Call ``prefetch`` with the arguments of the
+        page, tab, or detail view the viewer is likely to open next.
+
+        A prefetch never blocks the script, shows no UI, and never shows errors to
+        the viewer:
+
+        - If the entry is fresh, or another caller is already computing it, the
+          prefetch does nothing.
+        - If the function raises, nothing is stored and Streamlit logs a
+          warning. A later call computes the entry as usual and shows any error
+          then. Further prefetches of that entry are skipped for a short
+          cooldown.
+        - A call that reaches the entry while a prefetch computes it waits for
+          the prefetch and returns its value. A ``refresh_mode="background"``
+          cache returns its stale value at once instead.
+
+        Prefetched entries are normal cache entries: they follow the cache's
+        ``ttl``, ``max_entries``, ``max_size``, ``persist``, and ``scope``. With
+        ``scope="global"``, one viewer's prefetch fills the entry for every
+        viewer.
+
+        A prefetch runs with the identity of the session that requested it, so
+        the function can use ``st.user``, ``st.context``, ``st.secrets``,
+        ``st.connection`` (including caller's-rights connections), and other
+        cached functions. It can't use display commands, widgets,
+        ``st.session_state``, ``st.query_params``, ``st.rerun``,
+        ``st.switch_page``, or ``st.navigation``. Pass the values the function
+        needs as arguments instead.
+
+        Prefetches run on a process-wide pool sized by the
+        ``runner.cachePrefetchMaxWorkers`` configuration option. When every
+        worker is busy, prefetches wait in a queue. A full queue drops its
+        oldest request, and a session's queued requests are dropped when the
+        session ends. Set the option to ``0`` to turn prefetching off.
+
+        ``prefetch`` raises an exception if it's called on an ``async def``
+        function, inside another cached function, or outside a script run.
+
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments of the cached function.
+
+        **kwargs : Any
+            Keyword arguments of the cached function.
+
+        Examples
+        --------
+        Prefetch the data of the page most viewers open next. If the viewer opens
+        the Usage page after the prefetch finishes, the chart appears at once. If
+        they open it sooner, the skeleton shows until the prefetch finishes:
+
+        .. code-block:: python
+            :filename: data.py
+
+            import time
+
+            import streamlit as st
+
+
+            @st.cache_data(ttl="12h", show_spinner="Loading usage...")
+            def load_usage(account: str) -> list[int]:
+                time.sleep(5)  # A slow query.
+                return [len(account), 2 * len(account), 3 * len(account)]
+
+        .. code-block:: python
+            :filename: home.py
+
+            import streamlit as st
+
+            from data import load_usage
+
+            account = st.selectbox("Account", ["Acme", "Globex"], key="account")
+            load_usage.prefetch(account)  # Most viewers open the Usage page next.
+
+        .. code-block:: python
+            :filename: usage.py
+
+            import streamlit as st
+
+            from data import load_usage
+
+            with st.skeleton(height=420):
+                st.line_chart(load_usage(st.session_state.account), height=420)
+
+        Prefetch the next record in a review queue while the viewer reviews the
+        current one:
+
+        >>> if index + 1 < len(ticket_ids):
+        ...     st.button("Next ticket", on_click=next_ticket)
+        ...     load_ticket.prefetch(ticket_ids[index + 1])
+
+        """
+        self._prefetch(args, kwargs)
+
+
+class BoundCachedDataFunc(BoundCachedFunc[P, R]):
+    """A ``CachedDataFunc`` bound to an instance, for decorated methods."""
+
+    _cached_func: CachedDataFunc[P, R]
+
+    def prefetch(self, *args: Any, **kwargs: Any) -> None:
+        self._cached_func.prefetch(self._instance, *args, **kwargs)
+
+
+def _make_cached_data_func_wrapper(
+    info: CachedDataFuncInfo[P, R],
+) -> CachedDataFunc[P, R]:
+    cached_func = CachedDataFunc(info)
+    return cast(
+        "CachedDataFunc[P, R]", functools.update_wrapper(cached_func, info.func)
+    )
 
 
 class DataCaches(StatsProvider):
@@ -485,7 +620,7 @@ class CacheDataAPI:
 
     # Bare decorator usage
     @overload
-    def __call__(self, func: Callable[P, R]) -> CachedFunc[P, R]: ...
+    def __call__(self, func: Callable[P, R]) -> CachedDataFunc[P, R]: ...
 
     # Decorator with arguments
     @overload
@@ -501,7 +636,7 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
-    ) -> Callable[[Callable[P, R]], CachedFunc[P, R]]: ...
+    ) -> Callable[[Callable[P, R]], CachedDataFunc[P, R]]: ...
 
     def __call__(
         self,
@@ -516,7 +651,7 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
-    ) -> CachedFunc[P, R] | Callable[[Callable[P, R]], CachedFunc[P, R]]:
+    ) -> CachedDataFunc[P, R] | Callable[[Callable[P, R]], CachedDataFunc[P, R]]:
         return self._decorator(
             func,  # ty: ignore[invalid-argument-type]
             ttl=ttl,
@@ -543,7 +678,7 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
-    ) -> CachedFunc[P, R] | Callable[[Callable[P, R]], CachedFunc[P, R]]:
+    ) -> CachedDataFunc[P, R] | Callable[[Callable[P, R]], CachedDataFunc[P, R]]:
         """Decorator to cache functions that return data (e.g. dataframe transforms, database queries, ML inference).
 
         Cached objects can be global or session-scoped. Global cached data is
@@ -850,8 +985,8 @@ class CacheDataAPI:
                 ),
             )
 
-        def wrapper(f: Callable[P, R]) -> CachedFunc[P, R]:
-            return make_cached_func_wrapper(
+        def wrapper(f: Callable[P, R]) -> CachedDataFunc[P, R]:
+            return _make_cached_data_func_wrapper(
                 CachedDataFuncInfo(
                     func=f,
                     persist=persist_string,
@@ -869,7 +1004,7 @@ class CacheDataAPI:
         if func is None:
             return wrapper
 
-        return make_cached_func_wrapper(
+        return _make_cached_data_func_wrapper(
             CachedDataFuncInfo(
                 func=func,
                 persist=persist_string,
@@ -957,6 +1092,12 @@ class DataCache(Cache[R]):
             return entry
         except pickle.UnpicklingError as exc:
             raise CacheError(f"Failed to unpickle {value_key}") from exc
+
+    def has_entry(self, value_key: str) -> bool:
+        try:
+            return self.storage.has(value_key)
+        except CacheStorageError:
+            return False
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.
