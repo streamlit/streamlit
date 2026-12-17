@@ -27,7 +27,7 @@ from e2e_playwright.shared.app_utils import (
     get_expander,
 )
 
-LINK_BUTTON_ELEMENTS = 25
+LINK_BUTTON_ELEMENTS = 24
 
 
 def _click_link_and_wait_for_rerun(app: Page, link: Locator) -> None:

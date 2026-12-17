@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-DOWNLOAD_BUTTON_ELEMENTS = 24
+DOWNLOAD_BUTTON_ELEMENTS = 23
 
 
 def check_download_button_source_error_count(messages: list[str], expected_count: int):

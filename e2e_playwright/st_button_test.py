@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-TOTAL_BUTTONS = 51
+TOTAL_BUTTONS = 50
 
 WRAP_LABEL = "Regenerate the complete quarterly report now"
 
