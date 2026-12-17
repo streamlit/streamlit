@@ -174,7 +174,7 @@ class LayoutsMixin:
             border is shown if the container is set to a fixed height and not
             shown otherwise.
 
-            For a bordered panel with a title, use ``st.card`` instead.
+            For a titled panel, use ``st.card`` instead.
 
         key : str or None
             An optional string to give this element a stable identity. If
@@ -775,7 +775,8 @@ class LayoutsMixin:
             Whether to show a border around the column containers. If this is
             ``False`` (default), no border is shown. If this is ``True``, a
             border is shown around each column. For a titled panel in a
-            column, use ``st.card`` inside the column instead.
+            column, use ``st.card`` inside it, and pass ``border=False`` to
+            the card if the columns have borders.
 
         divider : bool
             Whether to show a vertical line between adjacent columns. If this
@@ -1158,10 +1159,10 @@ class LayoutsMixin:
                 border when it has one. For example, use
                 ``st.metric(..., border=True)`` instead of a bordered grid so
                 the metric's sparkline chart can extend to the edges of the
-                border. For a titled panel in a cell, use ``st.card``, with
-                ``border=False`` if the grid has cell borders.
-                Never combine cell borders with elements that have
-                their own border, because this creates double borders.
+                border. Never combine cell borders with elements that have
+                their own border, because this creates double borders. For a
+                titled panel in a cell, use ``st.card``, and pass
+                ``border=False`` to it if the grid has cell borders.
 
         row_height : "content" or int
             The height of each row. This can be one of the following:

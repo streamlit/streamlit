@@ -192,10 +192,12 @@ class CardTest(DeltaGeneratorTestCase):
         ctx.gather_usage_stats = True
 
         card = st.card("Revenue", caption="Last 12 months", border=False)
+        assert ctx.shared.command_count_for("card.header_extras") == 0
+
         card.header_extras.button("Refresh")
 
         commands = {cmd.name: cmd for cmd in ctx.shared.tracked_commands}
-        assert {"card", "card.header_extras"} <= commands.keys()
+        assert {"card", "card.header_extras", "button"} <= commands.keys()
         assert list(commands["card.header_extras"].args) == []
         args = {arg.k: arg for arg in commands["card"].args}
         assert args.keys() == {"label", "caption", "border"}
