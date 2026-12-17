@@ -2133,7 +2133,7 @@ def test_run_parallel_fragment_handles_rerun_exception() -> None:
         patch("streamlit.delta_generator_singletons.context_dg_stack"),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("test_id", raising_fragment, [], "[0, 0]")
+        _run_parallel_fragment("test_id", raising_fragment, [])
 
     mock_coordinator.request_rerun.assert_called_once_with(rerun_exc)
 
@@ -2152,7 +2152,7 @@ def test_run_parallel_fragment_handles_stop_exception() -> None:
         patch("streamlit.delta_generator_singletons.context_dg_stack"),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("test_id", raising_fragment, [], "[0, 0]")
+        _run_parallel_fragment("test_id", raising_fragment, [])
 
     mock_coordinator.request_stop.assert_called_once()
 
@@ -2171,7 +2171,7 @@ def test_run_parallel_fragment_handles_fragment_handled_exception() -> None:
         patch("streamlit.delta_generator_singletons.context_dg_stack"),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("test_id", raising_fragment, [], "[0, 0]")
+        _run_parallel_fragment("test_id", raising_fragment, [])
 
     mock_coordinator.request_rerun.assert_not_called()
     mock_coordinator.request_stop.assert_not_called()
@@ -2198,12 +2198,13 @@ def test_run_parallel_fragment_records_its_own_run(gather_usage_stats: bool) -> 
         mock_ctx.shared.stats.recording_into(parent_stats),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("test_id", fragment, [], "[0, 0]")
+        _run_parallel_fragment("test_id", fragment, [])
         assert mock_ctx.shared.stats.current_thread_stats() is parent_stats
 
     recorded = mock_ctx.shared.parallel_fragments.runs
     if gather_usage_stats:
         assert len(recorded) == 1
+        assert recorded[0].fragment_id == "test_id"
         assert stats_seen == [recorded[0].stats]
         assert recorded[0].end is not None
     else:
@@ -2231,7 +2232,7 @@ def test_run_parallel_fragment_runs_when_recording_fails() -> None:
         ),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("test_id", fragment, [], "[0, 0]")
+        _run_parallel_fragment("test_id", fragment, [])
 
     assert ran == [True]
     mock_ctx.parallel_coordinator.request_rerun.assert_not_called()
@@ -2268,7 +2269,7 @@ def test_nested_parallel_fragment_dispatches_from_worker() -> None:
         patch("streamlit.delta_generator_singletons.context_dg_stack"),
     ):
         ThreadState.initialize()
-        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [], "[0, 0]")
+        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [])
 
     # The inner parallel fragment dispatches to the coordinator
     assert mock_coordinator.submit.call_count == 1
@@ -2295,9 +2296,7 @@ def test_dispatch_restores_calling_thread_dg_stack(
     def wrapped_fragment() -> None:
         pass
 
-    _dispatch_parallel_fragment(
-        ctx, "test_fragment_id", wrapped_fragment, delta_path="[0, 0]"
-    )
+    _dispatch_parallel_fragment(ctx, "test_fragment_id", wrapped_fragment)
 
     assert len(context_dg_stack.get()) == original_len
 
@@ -2324,15 +2323,12 @@ def test_worker_dg_stack_points_at_pre_allocated_container(
     def wrapped_fragment() -> None:
         pass
 
-    _dispatch_parallel_fragment(
-        ctx, "test_fragment_id", wrapped_fragment, delta_path="[0, 0]"
-    )
+    _dispatch_parallel_fragment(ctx, "test_fragment_id", wrapped_fragment)
 
     call_args = mock_coordinator.submit.call_args[0]
     assert call_args[1] is ctx
     dg_stack_snapshot = call_args[4]
     assert len(dg_stack_snapshot) == original_len + 1
-    assert call_args[5] == "[0, 0]"
 
 
 @patch("streamlit.runtime.fragment.get_script_run_ctx")
@@ -2412,7 +2408,7 @@ def test_sequential_fragment_inside_parallel_worker_creates_own_container() -> N
         mock_container.return_value.__exit__ = MagicMock(return_value=False)
 
         ThreadState.initialize()
-        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [], "[0, 0]")
+        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [])
 
         # Inner sequential fragment creates its own container
         assert mock_container.call_count == 1
@@ -2542,7 +2538,7 @@ def test_rerun_exception_propagates_from_nested_fragment_inside_worker() -> None
         mock_container.return_value.__exit__ = MagicMock(return_value=False)
 
         ThreadState.initialize()
-        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [], "[0, 0]")
+        _run_parallel_fragment("outer_id", outer_wrapped_fragment, [])
 
     # RerunException propagates from inner fragment to _run_parallel_fragment
     # which catches it and calls coordinator.request_rerun()
@@ -2603,7 +2599,7 @@ class ParallelFragmentAPIRestrictionsTest(unittest.TestCase):
             patch("streamlit.delta_generator_singletons.context_dg_stack"),
         ):
             ThreadState.initialize()
-            _run_parallel_fragment("test_id", capturing_fragment, [], "[0, 0]")
+            _run_parallel_fragment("test_id", capturing_fragment, [])
 
         assert captured_is_parallel_worker is True
 
@@ -2637,7 +2633,7 @@ class ParallelFragmentAPIRestrictionsTest(unittest.TestCase):
             ):
 
                 def run_worker() -> None:
-                    _run_parallel_fragment("test_id", capturing_fragment, [], "[0, 0]")
+                    _run_parallel_fragment("test_id", capturing_fragment, [])
 
                 worker_ctx.run(run_worker)
 

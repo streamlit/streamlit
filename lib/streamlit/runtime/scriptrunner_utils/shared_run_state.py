@@ -58,10 +58,9 @@ class SharedRunState:
         # run that receives its callback.
         self.stats = RunStats()
         self.parallel_fragments = ParallelFragmentUsageStats(self.stats)
-        # Delta paths of the fragments a fragment-only run ran, in run order.
-        # Only the script thread appends, because fragment-only runs are
-        # sequential.
-        self.fragment_rerun_delta_paths: list[str] = []
+        # IDs of the fragments a fragment-only run ran, in run order. Only the
+        # script thread appends, because fragment-only runs are sequential.
+        self.fragment_rerun_ids: list[str] = []
 
     def reset(self) -> None:
         """Re-initialize all shared mutable state for a new script run.
@@ -83,7 +82,7 @@ class SharedRunState:
 
         self.stats = RunStats()
         self.parallel_fragments = ParallelFragmentUsageStats(self.stats)
-        self.fragment_rerun_delta_paths = []
+        self.fragment_rerun_ids = []
 
     @property
     def tracked_commands(self) -> tuple[Command, ...]:

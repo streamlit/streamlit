@@ -94,14 +94,12 @@ message PageProfile {
 }
 
 // The fragments that ran in one fragment-only run, each identified by its
-// position in the page's element tree, such as "0,3", or "0,3,0,1" for a
-// fragment nested in it. The first number is the root container: 0 for the
-// main area, 1 for the sidebar, 2 for dialogs and 3 for the bottom. A fragment
-// that its parent runs inline isn't listed.
+// fragment ID, the same ID as Delta.fragment_id. A fragment that its parent
+// runs inline isn't listed.
 message FragmentRerun {
-  // The fragments in the order they ran, for at most
-  // _MAX_FRAGMENT_RERUN_DELTA_PATHS (in metrics_util.py) fragments.
-  repeated string delta_paths = 1;
+  // The fragments in the order they ran, for at most _MAX_FRAGMENT_RERUN_IDS
+  // (in metrics_util.py) fragments.
+  repeated string fragment_ids = 1;
   // Fragments that ran after the list was full.
   int64 dropped = 2;
 }
@@ -294,9 +292,9 @@ message ParallelFragmentRun {
   // Time of the longest single timed query in this run, measured the same way
   // as query_time, so it's never more than query_time.
   int64 longest_query_time = 13;
-  // The fragment's position in the page's element tree, as in
-  // FragmentRerun.delta_paths. Empty in ParallelFragmentUsage.overflow.
-  string delta_path = 14;
+  // The fragment's ID, as in FragmentRerun.fragment_ids. Empty in
+  // ParallelFragmentUsage.overflow.
+  string fragment_id = 14;
 }
 
 // Agent API activity in one server process. Cumulative since this process

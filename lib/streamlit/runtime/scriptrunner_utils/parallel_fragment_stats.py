@@ -46,12 +46,10 @@ class ParallelFragmentRunStats:
     they count toward the main script, like other threads a user starts.
     """
 
-    __slots__ = ("cpu_time", "delta_path", "end", "start", "stats")
+    __slots__ = ("cpu_time", "end", "fragment_id", "start", "stats")
 
-    def __init__(self, start: float, delta_path: str) -> None:
-        # The fragment's delta path, as returned by
-        # DeltaGenerator._get_delta_path_str.
-        self.delta_path = delta_path
+    def __init__(self, start: float, fragment_id: str) -> None:
+        self.fragment_id = fragment_id
         # perf_counter times; end is None until the fragment finishes.
         self.start = start
         self.end: float | None = None
@@ -76,12 +74,9 @@ class ParallelFragmentUsageStats:
 
     @contextlib.contextmanager
     def recording_run(
-        self, delta_path: str
+        self, fragment_id: str
     ) -> Generator[ParallelFragmentRunStats, None, None]:
         """Record a parallel fragment's run on the calling worker thread.
-
-        ``delta_path`` is the fragment's delta path, as returned by
-        ``DeltaGenerator._get_delta_path_str``.
 
         While the fragment runs, the worker records into the fragment run's own
         stats. Those stats still count toward the script run's top-level totals.
@@ -91,7 +86,7 @@ class ParallelFragmentUsageStats:
         with self._lock:
             # Read the start time under the lock, so runs are listed in start
             # order.
-            run = ParallelFragmentRunStats(time.perf_counter(), delta_path)
+            run = ParallelFragmentRunStats(time.perf_counter(), fragment_id)
             self._runs.append(run)
         cpu_start = read_thread_cpu_time()
         try:

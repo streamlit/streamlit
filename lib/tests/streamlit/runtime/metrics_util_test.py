@@ -931,7 +931,7 @@ def test_listed_command_time_goes_to_the_threads_stats(
         patch.object(metrics_util, "_MAX_TRACKED_PER_COMMAND", 1),
         patch("timeit.default_timer", side_effect=lambda: next(timer_calls)),
     ):
-        with tracking_ctx.shared.parallel_fragments.recording_run("[0, 1]") as run:
+        with tracking_ctx.shared.parallel_fragments.recording_run("fragment_id") as run:
             cmd()
             # Past the per-command limit, so not listed.
             cmd()
@@ -1675,21 +1675,21 @@ def test_create_page_profile_message_reports_snowflake_queries() -> None:
     assert msg.page_profile.snowflake_queries == expected
 
 
-def test_create_page_profile_message_lists_fragment_rerun_delta_paths() -> None:
-    """``fragment_rerun`` lists the delta paths in run order, without brackets
-    or spaces, and counts the ones past the limit as dropped.
+def test_create_page_profile_message_lists_fragment_rerun_ids() -> None:
+    """``fragment_rerun`` lists the fragment IDs in run order and counts the
+    ones past the limit as dropped.
     """
     ctx = create_mock_script_run_ctx()
-    ctx.shared.fragment_rerun_delta_paths.extend(["[0, 3]", "[1, 0, 12]", "[2, 0]"])
+    ctx.shared.fragment_rerun_ids.extend(["frag-b", "frag-a", "frag-c"])
 
     with (
         patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx),
-        patch.object(metrics_util, "_MAX_FRAGMENT_RERUN_DELTA_PATHS", 2),
+        patch.object(metrics_util, "_MAX_FRAGMENT_RERUN_IDS", 2),
     ):
         msg = metrics_util.create_page_profile_message([], 0, 0)
 
     assert msg.page_profile.fragment_rerun == FragmentRerun(
-        delta_paths=["0,3", "1,0,12"], dropped=1
+        fragment_ids=["frag-b", "frag-a"], dropped=1
     )
 
 
@@ -1718,13 +1718,13 @@ def _record_parallel_fragment_run(
     wait_time: float = 0.0,
     async_overlap_time: float = 0.0,
     query_time: float = 0.0,
-    delta_path: str = "[0, 1]",
+    fragment_id: str = "frag-a",
 ) -> ParallelFragmentRunStats:
     """Record a finished parallel fragment run with one cached call of each type,
     and two queries taking ``query_time`` between them: three quarters of it in
     cache, and a quarter in commands.
     """
-    with ctx.shared.parallel_fragments.recording_run(delta_path) as run:
+    with ctx.shared.parallel_fragments.recording_run(fragment_id) as run:
         thread_stats = ctx.shared.stats.current_thread_stats()
         thread_stats.command_time = command_time
         stats = thread_stats.cache
@@ -1754,7 +1754,7 @@ def test_create_page_profile_message_reports_parallel_fragments() -> None:
         async_overlap_time=0.125,
         query_time=1.0,
     )
-    second = _record_parallel_fragment_run(ctx, wait_time=0.5, delta_path="[1, 0, 12]")
+    second = _record_parallel_fragment_run(ctx, wait_time=0.5, fragment_id="frag-b")
     ctx.shared.parallel_fragments.add_wait_time(0.75)
 
     with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
@@ -1765,7 +1765,7 @@ def test_create_page_profile_message_reports_parallel_fragments() -> None:
     assert usage.wait_time == 750_000
     assert not usage.HasField("overflow")
     first_entry, second_entry = usage.runs
-    assert (first_entry.delta_path, second_entry.delta_path) == ("0,1", "1,0,12")
+    assert (first_entry.fragment_id, second_entry.fragment_id) == ("frag-a", "frag-b")
     assert first_entry.start_time == metrics_util.to_microseconds(
         first.start - run_start
     )
@@ -1823,7 +1823,7 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
     assert usage.overflow.query_time_in_cache == 1_125_000
     assert usage.overflow.query_time_in_commands == 375_000
     assert usage.overflow.start_time == 0
-    assert usage.overflow.delta_path == ""
+    assert usage.overflow.fragment_id == ""
     assert usage.cache_usage.cache_data.compute_time == 1_750_000
 
 
@@ -1860,7 +1860,7 @@ def test_page_profile_reports_main_script_longest_times_separately() -> None:
     thread.start()
     thread.join(5)
 
-    with ctx.shared.parallel_fragments.recording_run("[0, 1]"):
+    with ctx.shared.parallel_fragments.recording_run("fragment_id"):
         fragment_cache = ctx.shared.stats.current_thread_stats().cache
         fragment_cache.cache_data.calls = 1
         fragment_cache.cache_data.misses = 1
@@ -1948,7 +1948,7 @@ def test_create_page_profile_message_reports_unfinished_parallel_fragment() -> N
     ctx = create_mock_script_run_ctx()
     run_start = time.perf_counter()
     with (
-        ctx.shared.parallel_fragments.recording_run("[0, 1]") as run,
+        ctx.shared.parallel_fragments.recording_run("fragment_id") as run,
         patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx),
     ):
         msg = metrics_util.create_page_profile_message([], 0, 0, run_start=run_start)
@@ -2043,7 +2043,7 @@ def test_create_page_profile_message_reports_cpu_times() -> None:
     _record_attached_thread_command_cpu_time(ctx, 4.0)
     _record_attached_thread_command_cpu_time(ctx, None)
     with patch.object(run_stats, "_thread_cpu_clock", _fake_cpu_clock()):
-        with ctx.shared.parallel_fragments.recording_run("[0, 1]"):
+        with ctx.shared.parallel_fragments.recording_run("fragment_id"):
             ctx.shared.stats.current_thread_stats().command_cpu_time = 0.5
         _record_parallel_fragment_run(ctx)
 

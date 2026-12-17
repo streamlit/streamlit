@@ -448,7 +448,7 @@ describe("metrics helpers", () => {
                 execTime: 900,
                 cacheTime: 600,
                 longestQueryTime: 250,
-                deltaPath: "0,2",
+                fragmentId: "frag-a",
               },
             ],
             overflow: { queryTime: 200, longestQueryTime: 80 },
@@ -476,7 +476,7 @@ describe("metrics helpers", () => {
           execTime: "900",
           cacheTime: "600",
           longestQueryTime: "250",
-          deltaPath: "0,2",
+          fragmentId: "frag-a",
         },
       ],
       overflow: { queryTime: "200", longestQueryTime: "80" },
@@ -502,7 +502,7 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           isFragmentRun: true,
-          fragmentRerun: { deltaPaths: ["0,1", "1,0,2"], dropped: 3 },
+          fragmentRerun: { fragmentIds: ["frag-a", "frag-b"], dropped: 3 },
         })
       )
       .toJSON()
@@ -511,7 +511,7 @@ describe("metrics helpers", () => {
       .toJSON()
 
     expect(fragmentRun.fragmentRerun).toStrictEqual({
-      deltaPaths: ["0,1", "1,0,2"],
+      fragmentIds: ["frag-a", "frag-b"],
       dropped: "3",
     })
     expect(fullRun).not.toHaveProperty("fragmentRerun")

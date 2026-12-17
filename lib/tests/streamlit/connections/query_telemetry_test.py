@@ -304,7 +304,7 @@ def test_longest_query_is_the_max_across_threads_and_fragments(
     thread.start()
     thread.join(5)
 
-    with ctx.shared.parallel_fragments.recording_run("[0, 1]") as run:
+    with ctx.shared.parallel_fragments.recording_run("fragment_id") as run:
         _timed_query(clock, 1.5)
 
     assert run.stats.query.time == pytest.approx(1.5)
@@ -537,7 +537,7 @@ def test_parallel_fragment_queries_go_to_the_fragment_run(
         return "rows"
 
     _timed_query(clock)
-    with ctx.shared.parallel_fragments.recording_run("[0, 1]") as run:
+    with ctx.shared.parallel_fragments.recording_run("fragment_id") as run:
         load()
         _timed_query(clock)
 

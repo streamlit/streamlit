@@ -65,7 +65,7 @@ _MAX_TRACKED_PER_COMMAND: Final = 25
 _MAX_PARALLEL_FRAGMENT_RUNS: Final = 25
 # Maximum fragments listed in a fragment-only run's page profile, for coalesced
 # reruns of many fragments, such as one per item in a loop with run_every.
-_MAX_FRAGMENT_RERUN_DELTA_PATHS: Final = 25
+_MAX_FRAGMENT_RERUN_IDS: Final = 25
 
 # A mapping to convert from the actual name to preferred/shorter representations
 _OBJECT_NAME_MAPPING: Final = {
@@ -981,22 +981,14 @@ def _fill_snowflake_queries(page_profile: PageProfile, ctx: ScriptRunContext) ->
     snowflake_queries.dropped = dropped
 
 
-def _format_delta_path(delta_path: str) -> str:
-    """Turn a delta path like ``"[0, 3, 1]"`` into ``"0,3,1"``."""
-    return delta_path.strip("[]").replace(" ", "")
-
-
 def _fill_fragment_rerun(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
-    """Copy the delta paths of the fragments that this run reran onto the profile."""
-    delta_paths = ctx.shared.fragment_rerun_delta_paths
-    if not delta_paths:
+    """Copy the IDs of the fragments that this run reran onto the profile."""
+    fragment_ids = ctx.shared.fragment_rerun_ids
+    if not fragment_ids:
         return
     fragment_rerun = page_profile.fragment_rerun
-    fragment_rerun.delta_paths.extend(
-        _format_delta_path(delta_path)
-        for delta_path in delta_paths[:_MAX_FRAGMENT_RERUN_DELTA_PATHS]
-    )
-    fragment_rerun.dropped = max(0, len(delta_paths) - _MAX_FRAGMENT_RERUN_DELTA_PATHS)
+    fragment_rerun.fragment_ids.extend(fragment_ids[:_MAX_FRAGMENT_RERUN_IDS])
+    fragment_rerun.dropped = max(0, len(fragment_ids) - _MAX_FRAGMENT_RERUN_IDS)
 
 
 def _set_parallel_fragment_run_times(
@@ -1049,7 +1041,7 @@ def _fill_parallel_fragment_usage(
         if index < _MAX_PARALLEL_FRAGMENT_RUNS:
             entry = usage.runs.add(
                 start_time=to_microseconds(run.start - run_start),
-                delta_path=_format_delta_path(run.delta_path),
+                fragment_id=run.fragment_id,
             )
             _set_parallel_fragment_run_times(
                 entry, exec_time, command_time, run.cpu_time, run_cache, run_queries

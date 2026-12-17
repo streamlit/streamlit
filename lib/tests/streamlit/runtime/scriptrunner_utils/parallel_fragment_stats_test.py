@@ -34,7 +34,7 @@ def test_recording_run_records_its_span_and_stats() -> None:
     run_stats = RunStats()
     stats = ParallelFragmentUsageStats(run_stats)
 
-    with stats.recording_run("[0, 1]") as run:
+    with stats.recording_run("fragment_id") as run:
         assert run.end is None
         thread_stats = run_stats.current_thread_stats()
         thread_stats.command_time = 0.5
@@ -51,7 +51,7 @@ def test_recording_run_ends_the_run_when_the_fragment_raises() -> None:
     """A fragment run records its end time even when its body raises."""
     stats = ParallelFragmentUsageStats(RunStats())
 
-    with pytest.raises(RuntimeError), stats.recording_run("[0, 1]"):
+    with pytest.raises(RuntimeError), stats.recording_run("fragment_id"):
         raise RuntimeError
 
     (run,) = stats.runs
@@ -66,9 +66,9 @@ def test_runs_on_one_worker_thread_keep_their_stats_apart() -> None:
     stats = ParallelFragmentUsageStats(run_stats)
     worker_stats = run_stats.current_thread_stats()
 
-    with stats.recording_run("[0, 1]") as first:
+    with stats.recording_run("fragment_id") as first:
         run_stats.current_thread_stats().command_time = 1.0
-    with stats.recording_run("[0, 1]") as second:
+    with stats.recording_run("fragment_id") as second:
         run_stats.current_thread_stats().command_time = 2.0
 
     assert (first.stats.command_time, second.stats.command_time) == (1.0, 2.0)
@@ -85,7 +85,7 @@ def test_threads_the_fragment_attaches_record_into_their_own_stats() -> None:
     stats = ParallelFragmentUsageStats(run_stats)
     attached_stats: list[ThreadRunStats] = []
 
-    with stats.recording_run("[0, 1]") as run:
+    with stats.recording_run("fragment_id") as run:
         attached = threading.Thread(
             target=lambda: attached_stats.append(run_stats.current_thread_stats())
         )
@@ -116,7 +116,7 @@ def test_recording_run_records_the_workers_cpu_time() -> None:
             MagicMock(side_effect=itertools.count(step=0.25)),
         ),
         pytest.raises(RuntimeError),
-        stats.recording_run("[0, 1]") as run,
+        stats.recording_run("fragment_id") as run,
     ):
         assert run.cpu_time is None
         raise RuntimeError
@@ -144,7 +144,7 @@ def test_recording_run_cpu_clock_failure_doesnt_reach_the_fragment(
             run_stats_module, "_thread_cpu_clock", MagicMock(side_effect=clock_readings)
         ),
         pytest.raises(ValueError, match="fragment"),
-        stats.recording_run("[0, 1]"),
+        stats.recording_run("fragment_id"),
     ):
         raise ValueError("fragment")
 
