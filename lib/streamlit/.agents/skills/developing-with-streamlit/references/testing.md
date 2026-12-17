@@ -155,7 +155,7 @@ at = AppTest.from_function(script, args=("Ada",)).run()
 assert at.markdown[0].value == "Ada"
 ```
 
-`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Test it through a small wrapper script next to `app.py` that calls the entrypoint, so relative `st.Page` paths still resolve next to the app:
+`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Test it through a small wrapper script next to `app.py` that calls the entrypoint, so relative `st.Page` paths still resolve next to the app. Also import `app` at the top of the test file so it loads outside a script run, as it does under a server; otherwise a module-level `st.Page` passes the test but fails in production:
 
 ```python
 # app_test_entry.py, next to app.py
@@ -165,6 +165,8 @@ main()
 
 
 # test_app.py
+import app  # noqa: F401
+
 at = AppTest.from_file("app_test_entry.py").run()
 ```
 
