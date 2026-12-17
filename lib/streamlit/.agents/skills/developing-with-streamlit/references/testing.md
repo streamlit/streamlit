@@ -155,10 +155,17 @@ at = AppTest.from_function(script, args=("Ada",)).run()
 assert at.markdown[0].value == "Ada"
 ```
 
-`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Import the entrypoint and call it instead. The app's directory must be on the test's `sys.path` (for example, through pytest's `pythonpath` option):
+`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Test it through a small wrapper script next to `app.py` that calls the entrypoint, so relative `st.Page` paths still resolve next to the app:
 
 ```python
-at = AppTest.from_string("from app import main\n\nmain()").run()
+# app_test_entry.py, next to app.py
+from app import main
+
+main()
+
+
+# test_app.py
+at = AppTest.from_file("app_test_entry.py").run()
 ```
 
 ### Multipage apps
