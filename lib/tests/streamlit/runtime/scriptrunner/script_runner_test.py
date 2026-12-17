@@ -77,6 +77,7 @@ from tests import testutil
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from streamlit.proto.Delta_pb2 import Delta
     from streamlit.proto.Element_pb2 import Element
@@ -2152,6 +2153,7 @@ class ScriptRunnerTest(unittest.TestCase):
         assert usage.run_count == 2
         assert not usage.HasField("overflow")
         slow, fast = sorted(usage.runs, key=lambda run: -run.cache_time)
+        assert (slow.delta_path, fast.delta_path) == ("0,0", "0,1")
 
         # The slow fragment computes the cached value for 0.1s, then sleeps 0.1s.
         assert slow.cache_time >= 100_000
@@ -2564,11 +2566,14 @@ class TestScriptRunner(ScriptRunner):
         script_name: str,
         initial_rerun_data: RerunData | None = None,
         event_loop: asyncio.AbstractEventLoop | None = None,
+        fragment_storage: MemoryFragmentStorage | None = None,
     ):
         """Initialize the ScriptRunner for the given script_name.
 
         ``initial_rerun_data`` defaults to a full-app rerun; supply data with a
-        ``fragment_id_queue`` to begin with a fragment run.
+        ``fragment_id_queue`` to begin with a fragment run. Pass the
+        ``fragment_storage`` of an earlier runner to rerun the fragments its run
+        registered.
 
         A supplied ``event_loop`` remains caller-owned. Otherwise, this helper
         creates a loop and closes it when the script thread exits.
@@ -2596,7 +2601,7 @@ class TestScriptRunner(ScriptRunner):
             if initial_rerun_data is not None
             else RerunData(),
             user_info={"email": "test@example.com"},
-            fragment_storage=MemoryFragmentStorage(),
+            fragment_storage=fragment_storage or MemoryFragmentStorage(),
             pages_manager=PagesManager(main_script_path, script_cache),
             event_loop=event_loop,
         )
@@ -2922,3 +2927,194 @@ def test_page_profile_failure_does_not_affect_the_script_run() -> None:
     assert "Failed to create page profile" in [
         logged.args[0] for logged in mock_logger.debug.call_args_list
     ]
+
+
+# Fragments at known delta paths: "outer" at [0, 1] with "inner" nested at
+# [0, 1, 1], "row" called in a loop at [0, 2] and [0, 3], and "side" at [1, 0]
+# in the sidebar. OUTER_BODY_END is replaced to edit the end of outer's body.
+_FRAGMENT_IDENTITY_APP = """
+import streamlit as st
+
+st.text("intro")
+
+
+@st.fragment(key="inner")
+def inner():
+    st.text("inner")
+
+
+@st.fragment(key="outer")
+def outer():
+    st.text("outer")
+    inner()
+    OUTER_BODY_END
+
+
+@st.fragment(key="row")
+def row(i):
+    st.text(f"row {i}")
+
+
+@st.fragment
+def side():
+    st.text("side")
+
+
+outer()
+for i in range(2):
+    row(i)
+with st.sidebar:
+    side()
+"""
+
+
+def _write_fragment_identity_app(
+    tmp_path: Path, name: str = "app.py", outer_body_end: str = "pass"
+) -> str:
+    script_path = tmp_path / name
+    script_path.write_text(
+        _FRAGMENT_IDENTITY_APP.replace("OUTER_BODY_END", outer_body_end)
+    )
+    return str(script_path)
+
+
+def _page_profile(runner: TestScriptRunner) -> PageProfile:
+    assert runner.script_thread_exceptions == []
+    (page_profile,) = (
+        msg.page_profile
+        for msg in runner.forward_msgs()
+        if msg.HasField("page_profile")
+    )
+    return page_profile
+
+
+def _run_full_then_fragments(
+    script_path: str, fragment_keys: list[str], *, include_side: bool = False
+) -> tuple[TestScriptRunner, TestScriptRunner]:
+    """Run the app in a new session, then rerun the fragments registered under
+    ``fragment_keys`` (and the unkeyed ``side`` fragment if ``include_side``),
+    in that order. Returns the runners of the full run and the fragment run.
+    """
+    full_run = TestScriptRunner(script_path)
+    full_run.request_rerun(RerunData())
+    full_run.start()
+    full_run.join()
+
+    storage = full_run._fragment_storage
+    assert isinstance(storage, MemoryFragmentStorage)
+    fragment_ids = storage.resolve_target(fragment_keys) if fragment_keys else []
+    if include_side:
+        (side_id,) = (
+            fragment_id
+            for fragment_id in storage._fragments
+            if storage._target_key_by_id.get(fragment_id) is None
+        )
+        fragment_ids.append(side_id)
+
+    fragment_run = TestScriptRunner(
+        script_path,
+        RerunData(fragment_id_queue=fragment_ids),
+        fragment_storage=storage,
+    )
+    fragment_run.start()
+    fragment_run.join()
+    return full_run, fragment_run
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@testutil.patch_config_options({"browser.gatherUsageStats": True})
+@pytest.mark.parametrize(
+    ("fragment_keys", "include_side", "expected_delta_paths"),
+    [
+        pytest.param(["outer"], False, ["0,1"], id="one_fragment_runs_nested_inline"),
+        pytest.param(["inner"], False, ["0,1,1"], id="nested_fragment_alone"),
+        pytest.param(["outer"], True, ["0,1", "1,0"], id="coalesced_in_queue_order"),
+        pytest.param(
+            ["inner", "outer"], False, ["0,1"], id="coalesced_parent_runs_child"
+        ),
+        pytest.param(["row"], False, ["0,2", "0,3"], id="key_reaches_loop_call_sites"),
+    ],
+)
+def test_fragment_rerun_page_profile_lists_fragments_that_ran(
+    tmp_path: Path,
+    fragment_keys: list[str],
+    include_side: bool,
+    expected_delta_paths: list[str],
+) -> None:
+    """A fragment-only run lists the delta path of each fragment it reran, in
+    the order they ran. A fragment that its parent runs inline isn't listed.
+    """
+    full_run, fragment_run = _run_full_then_fragments(
+        _write_fragment_identity_app(tmp_path),
+        fragment_keys,
+        include_side=include_side,
+    )
+    full_profile = _page_profile(full_run)
+    fragment_profile = _page_profile(fragment_run)
+
+    assert not full_profile.is_fragment_run
+    assert not full_profile.HasField("fragment_rerun")
+    assert fragment_profile.is_fragment_run
+    assert list(fragment_profile.fragment_rerun.delta_paths) == expected_delta_paths
+    assert fragment_profile.fragment_rerun.dropped == 0
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@testutil.patch_config_options({"browser.gatherUsageStats": True})
+def test_fragment_rerun_delta_paths_match_across_sessions_and_body_edits(
+    tmp_path: Path,
+) -> None:
+    """The same fragments get the same delta paths in another session, and
+    after an edit inside a fragment's body.
+    """
+    script_path = _write_fragment_identity_app(tmp_path)
+    edited_script_path = _write_fragment_identity_app(
+        tmp_path, "edited_app.py", outer_body_end='st.text("added")'
+    )
+
+    profiles = [
+        _page_profile(_run_full_then_fragments(path, ["outer", "row"])[1])
+        for path in (script_path, script_path, edited_script_path)
+    ]
+
+    assert [list(profile.fragment_rerun.delta_paths) for profile in profiles] == [
+        ["0,1", "0,2", "0,3"]
+    ] * 3
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@testutil.patch_config_options({"browser.gatherUsageStats": True})
+def test_fragment_rerun_page_profile_is_unset_when_no_fragment_ran(
+    tmp_path: Path,
+) -> None:
+    """A fragment-only run whose fragment no longer exists lists nothing."""
+    script_path = _write_fragment_identity_app(tmp_path)
+    runner = TestScriptRunner(
+        script_path, RerunData(fragment_id_queue=["no-longer-registered"])
+    )
+    runner.start()
+    runner.join()
+
+    page_profile = _page_profile(runner)
+    assert page_profile.is_fragment_run
+    assert not page_profile.HasField("fragment_rerun")
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@testutil.patch_config_options({"browser.gatherUsageStats": False})
+def test_fragment_rerun_records_nothing_without_usage_stats(tmp_path: Path) -> None:
+    """With usage stats off, a fragment rerun records no delta paths."""
+    script_path = _write_fragment_identity_app(
+        tmp_path,
+        outer_body_end=(
+            "from streamlit.runtime.scriptrunner import get_script_run_ctx\n"
+            "    st.session_state.recorded = list(\n"
+            "        get_script_run_ctx().shared.fragment_rerun_delta_paths\n"
+            "    )"
+        ),
+    )
+
+    _, fragment_run = _run_full_then_fragments(script_path, ["outer"])
+
+    assert fragment_run.script_thread_exceptions == []
+    assert fragment_run._session_state["recorded"] == []

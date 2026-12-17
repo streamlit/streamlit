@@ -109,8 +109,11 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
+  // 65-67 are held for planned page-load milestone fields.
+  // Same as PageProfile.fragment_rerun.
+  FragmentRerun fragment_rerun = 68;
 
-  // Next ID: 65
+  // Next ID: 69
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession

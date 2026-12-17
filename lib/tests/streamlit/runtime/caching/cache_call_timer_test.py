@@ -191,7 +191,7 @@ def test_longest_compute_time_is_the_max_across_threads(
     thread.start()
     thread.join(5)
 
-    with ctx.shared.parallel_fragments.recording_run() as run:
+    with ctx.shared.parallel_fragments.recording_run("[0, 1]") as run:
 
         @st.cache_data(show_spinner=False)
         def fragment_load() -> int:

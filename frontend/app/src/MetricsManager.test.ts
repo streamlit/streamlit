@@ -448,6 +448,7 @@ describe("metrics helpers", () => {
                 execTime: 900,
                 cacheTime: 600,
                 longestQueryTime: 250,
+                deltaPath: "0,2",
               },
             ],
             overflow: { queryTime: 200, longestQueryTime: 80 },
@@ -475,6 +476,7 @@ describe("metrics helpers", () => {
           execTime: "900",
           cacheTime: "600",
           longestQueryTime: "250",
+          deltaPath: "0,2",
         },
       ],
       overflow: { queryTime: "200", longestQueryTime: "80" },
@@ -489,6 +491,30 @@ describe("metrics helpers", () => {
       mainLongestQueryTime: "120",
     })
     expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
+  })
+
+  it("buildEventProto forwards fragmentRerun through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const fragmentRun = mm
+      .buildEventProto(
+        "pageProfile",
+        decodedPageProfile({
+          isFragmentRun: true,
+          fragmentRerun: { deltaPaths: ["0,1", "1,0,2"], dropped: 3 },
+        })
+      )
+      .toJSON()
+    const fullRun = mm
+      .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
+      .toJSON()
+
+    expect(fragmentRun.fragmentRerun).toStrictEqual({
+      deltaPaths: ["0,1", "1,0,2"],
+      dropped: "3",
+    })
+    expect(fullRun).not.toHaveProperty("fragmentRerun")
   })
 
   it("buildEventProto forwards CPU times through toJSON - pageProfile", async () => {

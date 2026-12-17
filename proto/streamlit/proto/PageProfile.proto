@@ -88,6 +88,22 @@ message PageProfile {
   // Snowflake queries during this script run. Unset when no Snowflake query
   // ID was recorded.
   SnowflakeQueries snowflake_queries = 27;
+  // The fragments that ran in a fragment-only run. Unset for full runs and
+  // when no fragment ran.
+  FragmentRerun fragment_rerun = 28;
+}
+
+// The fragments that ran in one fragment-only run, each identified by its
+// position in the page's element tree, such as "0,3", or "0,3,0,1" for a
+// fragment nested in it. The first number is the root container: 0 for the
+// main area, 1 for the sidebar, 2 for dialogs and 3 for the bottom. A fragment
+// that its parent runs inline isn't listed.
+message FragmentRerun {
+  // The fragments in the order they ran, for at most
+  // _MAX_FRAGMENT_RERUN_DELTA_PATHS (in metrics_util.py) fragments.
+  repeated string delta_paths = 1;
+  // Fragments that ran after the list was full.
+  int64 dropped = 2;
 }
 
 // Snowflake queries from one script run, in the order they finished.
@@ -278,6 +294,9 @@ message ParallelFragmentRun {
   // Time of the longest single timed query in this run, measured the same way
   // as query_time, so it's never more than query_time.
   int64 longest_query_time = 13;
+  // The fragment's position in the page's element tree, as in
+  // FragmentRerun.delta_paths. Empty in ParallelFragmentUsage.overflow.
+  string delta_path = 14;
 }
 
 // Agent API activity in one server process. Cumulative since this process

@@ -37,7 +37,7 @@ def test_reset_clears_all_fields() -> None:
     run_stats = shared.stats
     run_stats.current_thread_stats().command_time = 1.0
     parallel_fragments = shared.parallel_fragments
-    with parallel_fragments.recording_run():
+    with parallel_fragments.recording_run("[0, 1]"):
         pass
 
     shared.reset()
@@ -47,7 +47,7 @@ def test_reset_clears_all_fields() -> None:
     assert shared.parallel_fragments is not parallel_fragments
     assert shared.parallel_fragments.runs == ()
     # The new fragment stats record into the new run's stats.
-    with shared.parallel_fragments.recording_run() as run:
+    with shared.parallel_fragments.recording_run("[0, 1]") as run:
         pass
     assert shared.stats.all_thread_stats() == (run.stats,)
     assert len(run_stats.all_thread_stats()) == 2

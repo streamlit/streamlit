@@ -683,9 +683,10 @@ def _fragment(
 
         cursors_snapshot = deepcopy(ctx.cursors)
         dg_stack_snapshot = deepcopy(context_dg_stack.get())
+        delta_path = dg_stack_snapshot[-1]._get_delta_path_str()
         identity = _make_fragment_identity(
             non_optional_func,
-            delta_path=dg_stack_snapshot[-1]._get_delta_path_str(),
+            delta_path=delta_path,
             additional_hash_info=additional_hash_info,
         )
         fragment_id = identity.fragment_id
@@ -732,6 +733,8 @@ def _fragment(
                 # fragment ids and overwrite each other's deltas (see #12514).
                 ctx.cursors = deepcopy(cursors_snapshot)
                 context_dg_stack.set(deepcopy(dg_stack_snapshot))
+                if ctx.gather_usage_stats:
+                    ctx.shared.fragment_rerun_delta_paths.append(delta_path)
 
             if ctx.fragment_ids_this_run:
                 # Wrapper bookkeeping runs for every fragment executing during a
@@ -831,7 +834,9 @@ def _fragment(
             ctx.enqueue(msg)
 
         if parallel and not ctx.fragment_ids_this_run:
-            _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
+            _dispatch_parallel_fragment(
+                ctx, fragment_id, wrapped_fragment, delta_path=delta_path
+            )
             return None
         return wrapped_fragment()
 
@@ -1092,12 +1097,15 @@ def _dispatch_parallel_fragment(
     ctx: ScriptRunContext,
     fragment_id: str,
     wrapped_fragment: Callable[[], Any],
+    *,
+    delta_path: str,
 ) -> None:
     """Dispatch a parallel fragment to the coordinator's thread pool.
 
     Pre-allocates the fragment's container on the main thread (so the frontend
     sees the container delta immediately), then submits the fragment body to
-    run on a worker thread.
+    run on a worker thread. ``delta_path`` is where the fragment was called,
+    which its page profile entry reports.
 
     The coordinator's submit() handles context propagation: the caller passes
     ctx explicitly and submit() captures copy_context() at submit time, and the
@@ -1123,6 +1131,7 @@ def _dispatch_parallel_fragment(
         fragment_id,
         wrapped_fragment,
         dg_stack_with_container,
+        delta_path,
     )
 
 
@@ -1130,6 +1139,7 @@ def _run_parallel_fragment(
     fragment_id: str,
     wrapped_fragment: Callable[[], Any],
     dg_stack_snapshot: tuple[DeltaGenerator, ...],
+    delta_path: str,
 ) -> None:
     """Worker entry point for parallel fragment execution.
 
@@ -1161,7 +1171,9 @@ def _run_parallel_fragment(
     with contextlib.ExitStack() as stack:
         if ctx.gather_usage_stats:
             try:
-                stack.enter_context(ctx.shared.parallel_fragments.recording_run())
+                stack.enter_context(
+                    ctx.shared.parallel_fragments.recording_run(delta_path)
+                )
             except Exception as ex:
                 # Telemetry must never stop the fragment from running.
                 _LOGGER.debug("Failed to record a parallel fragment run", exc_info=ex)
