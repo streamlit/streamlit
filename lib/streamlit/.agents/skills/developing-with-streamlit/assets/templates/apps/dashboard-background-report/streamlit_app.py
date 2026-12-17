@@ -235,18 +235,16 @@ region = st.segmented_control(
 with st.skeleton(height=KPI_HEIGHT):
     kpis_card(region)
 
-with st.container(border=True):
-    st.subheader("Throughput (last 30 days)")
+with st.card("Throughput", icon=":material/speed:", caption="Last 30 days"):
     with st.skeleton(height=CHART_HEIGHT):
         throughput_card(region)
 
 # Slow, region-independent report: loads in the background while the page stays usable.
-with st.container(border=True):
-    st.subheader("Pipeline freshness report")
-    st.caption(
-        f"Heavy, account-wide work (~{REPORT_SECONDS}s). It loads in the "
-        "background, so the filter and the cards above stay responsive while it "
-        "fills in."
-    )
+with st.card(
+    "Pipeline freshness report",
+    icon=":material/schedule:",
+    caption=f"Heavy, account-wide work (~{REPORT_SECONDS}s) that loads in the background",
+    help="The filter and the cards above stay responsive while the report fills in.",
+):
     with st.skeleton(height=REPORT_HEIGHT):
         freshness_report()

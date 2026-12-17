@@ -3105,6 +3105,197 @@ describe("App", () => {
       expect(setQueryParamCalls).toHaveLength(1)
       expect(setQueryParamCalls[0][0].queryParams).toBe("")
     })
+
+    describe("same-page st.page_link navigation", () => {
+      let pushStateSpy: MockInstance
+
+      beforeEach(() => {
+        pushStateSpy = vi.spyOn(window.history, "pushState")
+      })
+
+      afterEach(() => {
+        pushStateSpy.mockRestore()
+      })
+
+      const getSendMessageMock = (): Mock =>
+        getMockConnectionManager().sendMessage as Mock
+
+      const getSendMessageToHostMock = (): Mock =>
+        getStoredValue<HostCommunicationManager>(HostCommunicationManager)
+          .sendMessageToHost as Mock
+
+      const getLastRerun = (): { queryString: string } =>
+        getSendMessageMock().mock.calls.at(-1)?.[0].rerunScript
+
+      const getSetQueryParamMessages = (): string[] =>
+        getSendMessageToHostMock()
+          .mock.calls.filter(call => call[0]?.type === "SET_QUERY_PARAM")
+          .map(call => call[0].queryParams)
+
+      /**
+       * Renders the app at `url` on its main page, which shows a page link
+       * to itself that carries `linkQueryString`, and returns the link. An
+       * empty `linkQueryString` is an `st.page_link` without `query_params`.
+       */
+      const renderSamePageLink = async (
+        url: string,
+        linkQueryString: string
+      ): Promise<HTMLElement> => {
+        window.history.pushState({}, "", url)
+        renderApp(getProps())
+
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: true,
+        })
+        sendNewSession({
+          ...NEW_SESSION_JSON,
+          appPages: [],
+          pageScriptHash: "toppage_hash",
+        })
+        sendForwardMessage("navigation", {
+          appPages: [
+            {
+              pageScriptHash: "toppage_hash",
+              pageName: "streamlit app",
+              urlPathname: "streamlit_app",
+              isDefault: true,
+            },
+          ],
+          pageScriptHash: "toppage_hash",
+          sections: [],
+          position: Navigation.Position.SIDEBAR,
+        })
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: {
+              type: "pageLink",
+              pageLink: {
+                page: "streamlit_app",
+                label: "Same page link",
+                pageScriptHash: "toppage_hash",
+                external: false,
+                queryString: linkQueryString,
+              },
+            },
+          },
+          { deltaPath: [0, 0], activeScriptHash: "toppage_hash" }
+        )
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+        )
+
+        const link = await screen.findByRole("link", {
+          name: "Same page link",
+        })
+        pushStateSpy.mockClear()
+        getSendMessageToHostMock().mockClear()
+        getSendMessageMock().mockClear()
+        return link
+      }
+
+      it("pushes the link's query params to the URL, state, and host", async () => {
+        const link = await renderSamePageLink("/?foo=bar", "page=a")
+        const user = userEvent.setup()
+
+        await user.click(link)
+
+        expect(getLastRerun().queryString).toBe("page=a")
+        expect(pushStateSpy).toHaveBeenCalledTimes(1)
+        expect(pushStateSpy).toHaveBeenCalledWith({}, "", "/?page=a")
+        expect(getSetQueryParamMessages()).toEqual(["?page=a"])
+
+        // Later widget reruns send the link's params, not the stale ones.
+        getSendMessageMock().mockClear()
+        getStoredValue<WidgetStateManager>(
+          WidgetStateManager
+        ).sendUpdateWidgetsMessage(undefined)
+        expect(getLastRerun().queryString).toBe("page=a")
+      })
+
+      it("clears unbound query params when the link has none", async () => {
+        const link = await renderSamePageLink("/?foo=bar", "")
+        const user = userEvent.setup()
+
+        await user.click(link)
+
+        expect(getLastRerun().queryString).toBe("")
+        expect(pushStateSpy).toHaveBeenCalledTimes(1)
+        expect(pushStateSpy).toHaveBeenCalledWith({}, "", "/")
+        expect(getSetQueryParamMessages()).toEqual([""])
+      })
+
+      it("keeps embed params in the URL and the rerun", async () => {
+        const link = await renderSamePageLink(
+          "/?embed=true&embed_options=show_toolbar&foo=bar",
+          "page=a"
+        )
+        const user = userEvent.setup()
+
+        await user.click(link)
+
+        const expectedQueryString =
+          "embed=true&embed_options=show_toolbar&page=a"
+        expect(getLastRerun().queryString).toBe(expectedQueryString)
+        expect(pushStateSpy).toHaveBeenCalledWith(
+          {},
+          "",
+          `/?${expectedQueryString}`
+        )
+      })
+
+      it("does not add a history entry when the query string is unchanged", async () => {
+        const link = await renderSamePageLink("/?page=a", "page=a")
+        const user = userEvent.setup()
+
+        await user.click(link)
+
+        expect(getLastRerun().queryString).toBe("page=a")
+        expect(pushStateSpy).not.toHaveBeenCalled()
+        // The host is still told, so embedding apps stay in sync.
+        expect(getSetQueryParamMessages()).toEqual(["?page=a"])
+      })
+
+      it("keeps query params when a sidebar link to the current page is clicked", async () => {
+        await renderSamePageLink("/?foo=bar", "page=a")
+        sendForwardMessage("navigation", {
+          appPages: [
+            {
+              pageScriptHash: "toppage_hash",
+              pageName: "streamlit app",
+              urlPathname: "streamlit_app",
+              isDefault: true,
+            },
+            {
+              pageScriptHash: "other_hash",
+              pageName: "other page",
+              urlPathname: "other_page",
+              isDefault: false,
+            },
+          ],
+          pageScriptHash: "toppage_hash",
+          sections: [],
+          position: Navigation.Position.SIDEBAR,
+        })
+        const user = userEvent.setup()
+
+        await user.click(
+          await screen.findByRole("link", { name: "streamlit app" })
+        )
+
+        // A sidebar click passes no query string, so the current params stay.
+        expect(getLastRerun().queryString).toBe("foo=bar")
+        expect(pushStateSpy).not.toHaveBeenCalled()
+        expect(getSetQueryParamMessages()).toEqual([])
+      })
+    })
   })
 
   describe("App.onPageChange optimistic updates", () => {

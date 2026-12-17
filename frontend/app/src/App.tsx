@@ -384,7 +384,7 @@ export class App extends PureComponent<Props, State> {
    * History-navigation PageInfo should use replaceState, not pushState, so the
    * restored back/forward entry is not duplicated. Only relevant when the
    * backend changes the query string during a history rerun; an unchanged
-   * query string never reaches the history API (see handlePageInfoChanged).
+   * query string never reaches the history API (see applyQueryStringToUrl).
    *
    * Attribution is best-effort (PageInfo has no run id):
    * - {@link rerunEpoch}: increments on every rerun request the frontend sends.
@@ -1377,32 +1377,37 @@ export class App extends PureComponent<Props, State> {
   }
 
   handlePageInfoChanged = (pageInfo: PageInfo): void => {
-    const { queryString } = pageInfo
+    this.applyQueryStringToUrl(pageInfo.queryString)
+  }
+
+  /**
+   * Writes the query string to the address bar, local state, and the host.
+   *
+   * Skips the history API when the query string is unchanged, and uses
+   * replaceState instead of pushState during a history-navigation rerun.
+   */
+  applyQueryStringToUrl = (queryString: string): void => {
     const targetUrl =
       document.location.pathname + (queryString ? `?${queryString}` : "")
     const currentSearch = normalizeQueryString(document.location.search)
 
-    // `pushState` always adds a history entry, even when the resulting URL is
-    // identical, so reruns that re-assign the same query params would otherwise
-    // fill the back stack with no-op entries. React state and the host message
-    // below are still updated so embeds stay in sync.
+    // `pushState` always adds a history entry, even when the URL does not
+    // change, so a rerun that sets the same query params would fill the back
+    // stack. The frontend still updates React state and notifies the host so
+    // embedded apps stay in sync.
     if (queryString !== currentSearch) {
       if (this.historyNavigationEpoch !== null) {
-        // PageInfo can arrive in multiple messages during one history rerun.
-        // replaceState keeps the address bar and host query params aligned
-        // without polluting the back stack.
+        // Replace the current history entry while a Back/Forward rerun is still
+        // running, so repeated PageInfo messages do not add back-stack entries.
+        // A same-page `st.page_link` clicked in that window replaces the restored
+        // entry instead of pushing a new one.
         window.history.replaceState({}, "", targetUrl)
       } else {
         window.history.pushState({}, "", targetUrl)
       }
     }
 
-    this.setState({ queryParams: queryString })
-
-    this.hostCommunicationMgr.sendMessageToHost({
-      type: "SET_QUERY_PARAM",
-      queryParams: queryString ? `?${queryString}` : "",
-    })
+    this.syncQueryParams(queryString)
   }
 
   onPageNotFound = (pageName?: string): void => {
@@ -2635,36 +2640,37 @@ export class App extends PureComponent<Props, State> {
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
-    const contextInfo = {
-      timezone: getTimezone(),
-      timezoneOffset: getTimezoneOffset(),
-      locale: getLocaleLanguage(),
-      url: getUrl(),
-      isEmbedded: isEmbed(),
-      colorScheme: this.getThemeColorScheme(),
-    }
-
     const implicitPageScriptHash =
       pendingPageScriptHash ?? currentPageScriptHash
 
     if (pageScriptHash) {
       // The user specified exactly which page to run. We can simply use this
       // value in the BackMsg we send to the server.
+      const isPageChange = pageScriptHash !== currentPageScriptHash
+      // `st.page_link` always passes a query string ("" when `query_params` is
+      // omitted), so a link to the current page replaces params not bound to a
+      // widget, like a page change does. Back/Forward also passes one, but with
+      // preserveQueryParams, so the URL it restored is left alone. The sidebar,
+      // top nav, and logo omit the query string and keep the current params.
+      const isSamePageLinkNavigation =
+        !isPageChange && queryStringOverride !== undefined
       if (
-        pageScriptHash !== currentPageScriptHash &&
+        (isPageChange || isSamePageLinkNavigation) &&
         preserveQueryParams !== true
       ) {
-        // When switching pages, preserve only embed params and widget-bound params.
-        // All other params (like ?foo=bar) should be cleared.
+        // Keep embed and widget-bound params, drop the rest, then append the
+        // caller's query string (if any).
         const filteredParams = this.widgetMgr.filterParamsForPageChange(
           preserveEmbedQueryParams()
         )
         queryString = getQueryString(queryStringOverride, filteredParams)
-        this.setState({ queryParams: queryString })
-        this.hostCommunicationMgr.sendMessageToHost({
-          type: "SET_QUERY_PARAM",
-          queryParams: queryString ? `?${queryString}` : "",
-        })
+        if (isPageChange) {
+          // maybeUpdatePageUrl pushes the URL once the new page's name arrives.
+          this.syncQueryParams(queryString)
+        } else {
+          // maybeUpdatePageUrl skips same-page runs, so update the URL here.
+          this.applyQueryStringToUrl(queryString)
+        }
       }
     } else if (implicitPageScriptHash) {
       // When the caller omits pageScriptHash (e.g. a widget interaction or the
@@ -2700,6 +2706,17 @@ export class App extends PureComponent<Props, State> {
         pathname
       )
       pageScriptHash = ""
+    }
+
+    // Built after the page-hash branch so same-page `st.page_link` clicks
+    // report the updated URL in `st.context.url` on this rerun.
+    const contextInfo = {
+      timezone: getTimezone(),
+      timezoneOffset: getTimezoneOffset(),
+      locale: getLocaleLanguage(),
+      url: getUrl(),
+      isEmbedded: isEmbed(),
+      colorScheme: this.getThemeColorScheme(),
     }
 
     const cachedMessageHashes =
