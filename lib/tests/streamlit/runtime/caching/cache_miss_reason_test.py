@@ -79,8 +79,13 @@ class _Clock:
 
 
 @pytest.fixture(autouse=True)
-def _gather_usage_stats() -> Iterator[None]:
-    """Turn usage stats on, which the test config turns off, so caches keep records."""
+def _gather_usage_stats(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Start a runtime with usage stats on, which the test config turns off, so
+    caches keep records.
+    """
+    mock_runtime = MagicMock(spec=Runtime)
+    mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+    monkeypatch.setattr(Runtime, "_instance", mock_runtime)
     with patch_config_options({"browser.gatherUsageStats": True}):
         yield
 
@@ -93,9 +98,6 @@ def ctx(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptRunContext]:
     monkeypatch.setattr(
         threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, run_ctx, raising=False
     )
-    mock_runtime = MagicMock(spec=Runtime)
-    mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
-    monkeypatch.setattr(Runtime, "_instance", mock_runtime)
     monkeypatch.setattr(cache_metrics, "_cache_metrics", cache_metrics.CacheMetrics())
     st.cache_data.clear()
     st.cache_resource.clear()
@@ -850,21 +852,23 @@ def test_usage_stats_off_keeps_no_removal_records(
 def test_usage_stats_are_read_once_the_runtime_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A cache used before the server loads its config doesn't parse it early."""
+    """A cache used before the server loads its config keeps nothing and doesn't
+    parse the config early.
+    """
     monkeypatch.setattr(Runtime, "_instance", None)
     records = RemovalRecords()
     log = _log(records=records)
     with patch.object(cache_miss_reason.config, "get_option") as get_option:
         log.record("a", "evicted", 1.0)
         get_option.assert_not_called()
-        assert (log._id, "a") in records._records
+        assert (log._id, "a") not in records._records
 
         monkeypatch.setattr(Runtime, "_instance", MagicMock(spec=Runtime))
-        get_option.return_value = False
+        get_option.return_value = True
         log.record("b", "evicted", 2.0)
-        assert log.enabled is False
+        assert log.enabled is True
         get_option.assert_called_once_with("browser.gatherUsageStats")
-        assert (log._id, "b") not in records._records
+        assert (log._id, "b") in records._records
 
 
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)

@@ -189,13 +189,13 @@ class RemovedKeyLog:
         """Whether ``browser.gatherUsageStats`` is on, read once the runtime exists.
 
         Caches can be created before the server loads its config, and reading
-        an option then would parse the wrong config, so until the runtime
-        exists the log keeps records.
+        an option then would parse the wrong config. Without a runtime no
+        script run classifies a miss, so until it exists the log keeps nothing.
         """
         enabled = self._enabled
         if enabled is None:
             if not runtime.exists():
-                return True
+                return False
             enabled = self._enabled = bool(
                 config.get_option("browser.gatherUsageStats")
             )

@@ -47,8 +47,11 @@ _T = TypeVar("_T")
 # "max_entries" and "max_size" for capacity evictions on write.
 TTLCacheEvictionReason: TypeAlias = Literal["ttl", "max_entries", "max_size"]
 OnEvict: TypeAlias = Callable[[TTLCacheEvictionReason, int], None]
+# Called for each entry the cache removes on its own (ttl or capacity), with the
 # key, reason, and the entry's expiry timestamp. Not called for explicit
-# removals (del, pop, popitem, clear, or replacing a key on write).
+# removals (del, pop, popitem, clear, or replacing a key on write). Runs before
+# TTLCleanupCache releases the removed values, so it must not raise: an error
+# would skip those releases.
 OnAutomaticRemoval: TypeAlias = Callable[[K, TTLCacheEvictionReason, float], None]
 
 # Sentinel used to detect whether a default was passed to pop().
