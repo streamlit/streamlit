@@ -1536,6 +1536,42 @@ def test_create_page_profile_message_sets_uncaught_exception() -> None:
     assert msg.page_profile.uncaught_exception == exc_text
 
 
+def test_attributions_to_check_has_no_duplicates() -> None:
+    """Every attribution name is listed once."""
+    duplicates = [
+        name
+        for name, count in Counter(metrics_util._ATTRIBUTIONS_TO_CHECK).items()
+        if count > 1
+    ]
+    assert duplicates == []
+
+
+def test_create_page_profile_message_reports_imported_attributions() -> None:
+    """Attributions are the listed names present in ``sys.modules``, including
+    dotted submodule names, and nothing else.
+    """
+    with patch.dict(sys.modules):
+        sys.modules.pop("pyathena", None)
+        sys.modules["trino"] = MagicMock()
+        sys.modules["google.cloud.bigquery"] = MagicMock()
+        sys.modules["not_a_listed_package"] = MagicMock()
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    attributions = set(msg.page_profile.attributions)
+    assert {"trino", "google.cloud.bigquery"} <= attributions
+    assert "pyathena" not in attributions
+    assert "not_a_listed_package" not in attributions
+    assert attributions <= set(metrics_util._ATTRIBUTIONS_TO_CHECK)
+
+
+def test_create_page_profile_message_reports_psycopg_attribution() -> None:
+    """Psycopg 3, which is imported as ``psycopg``, is attributed."""
+    with patch.dict(sys.modules, {"psycopg": MagicMock()}):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert "psycopg" in msg.page_profile.attributions
+
+
 def test_create_page_profile_message_reports_agent_api_usage() -> None:
     """``agent_api_usage`` carries the process's agent API counts, and is unset
     while nothing has been counted.
