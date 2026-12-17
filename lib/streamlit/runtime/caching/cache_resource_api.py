@@ -806,11 +806,7 @@ class ResourceCache(Cache[R]):
             on_evict=self._metrics.record_evictions,
             # Bound to the log, which holds no reference back to this cache, so
             # the TTL cache doesn't keep the resources alive until cyclic GC.
-            on_removed=(
-                self._removal_log.record_automatic_removal
-                if self._removal_log.enabled
-                else None
-            ),
+            on_removed=self._removal_log.record_automatic_removal,
         )
         self._mem_cache_lock = threading.Lock()
         self.validate = validate

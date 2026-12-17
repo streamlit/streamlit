@@ -128,7 +128,7 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             # Bound to the log, which holds no reference back to this wrapper.
             on_removed=(
                 self._removal_log.record_automatic_removal
-                if self._removal_log is not None and self._removal_log.enabled
+                if self._removal_log is not None
                 else None
             ),
         )

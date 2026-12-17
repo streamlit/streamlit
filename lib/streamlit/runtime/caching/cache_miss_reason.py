@@ -54,7 +54,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
-from streamlit import config
+from streamlit import config, runtime
 from streamlit.logger import get_logger
 from streamlit.runtime.scriptrunner_utils.cache_run_stats import (
     EXPIRED_STALENESS_BUCKETS,
@@ -180,9 +180,8 @@ class RemovedKeyLog:
     The log's own state is not thread-safe. Callers hold the cache lock they
     already take for the mutation or the miss lookup.
 
-    A log created while ``browser.gatherUsageStats`` is off is disabled: it
-    keeps no records and classifies every miss as new. Caches skip installing
-    their removal callback for a disabled log.
+    With ``browser.gatherUsageStats`` off the log is disabled: it keeps no
+    records and classifies every miss as new.
     """
 
     def __init__(
@@ -191,13 +190,30 @@ class RemovedKeyLog:
         """``storage_ttl`` is the ttl the cache stores entries for: the hard
         ttl in background mode, and None or inf without a ttl.
         """
-        self.enabled: Final[bool] = bool(config.get_option("browser.gatherUsageStats"))
+        self._enabled: bool | None = None
         self._storage_ttl = storage_ttl
         self._records = _PROCESS_RECORDS if records is None else records
         self._id = next(_log_ids)
         # Bumped by clear(), so this log's older records stop matching without
         # scanning the shared records. They age out under the cap.
         self._generation = 0
+
+    @property
+    def enabled(self) -> bool:
+        """Whether ``browser.gatherUsageStats`` is on, read once the runtime exists.
+
+        Caches can be created before the server loads its config, and reading
+        an option then would parse the wrong config, so until the runtime
+        exists the log keeps records.
+        """
+        enabled = self._enabled
+        if enabled is None:
+            if not runtime.exists():
+                return True
+            enabled = self._enabled = bool(
+                config.get_option("browser.gatherUsageStats")
+            )
+        return enabled
 
     def record_automatic_removal(
         self, key: str, reason: TTLCacheEvictionReason, storage_expiry: float

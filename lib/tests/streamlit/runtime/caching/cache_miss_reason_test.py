@@ -796,6 +796,26 @@ def test_usage_stats_off_keeps_no_removal_records(
     assert record_calls == []
 
 
+def test_usage_stats_are_read_once_the_runtime_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cache used before the server loads its config doesn't parse it early."""
+    monkeypatch.setattr(Runtime, "_instance", None)
+    records = RemovalRecords()
+    log = _log(records=records)
+    with patch.object(cache_miss_reason.config, "get_option") as get_option:
+        log.record("a", "evicted", 1.0)
+        get_option.assert_not_called()
+        assert (log._id, "a") in records._records
+
+        monkeypatch.setattr(Runtime, "_instance", MagicMock(spec=Runtime))
+        get_option.return_value = False
+        log.record("b", "evicted", 2.0)
+        assert log.enabled is False
+        get_option.assert_called_once_with("browser.gatherUsageStats")
+        assert (log._id, "b") not in records._records
+
+
 @pytest.mark.parametrize(("name", "decorator"), CACHE_DECORATORS)
 def test_unrecorded_misses_are_not_classified(
     ctx, monkeypatch: pytest.MonkeyPatch, name: str, decorator
