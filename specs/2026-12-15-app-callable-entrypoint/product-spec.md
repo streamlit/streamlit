@@ -15,9 +15,7 @@ combined with `App.run()`, single-file Python-executable Streamlit apps (`python
 
 > [!NOTE]
 > This is a follow-up to [`st.App`](../2025-12-23-st-app/product-spec.md) and
-> [`App.run()`](../2026-06-14-app-run-method/product-spec.md), and captures the product
-> decisions that arose during the earlier implementation attempt in
-> [PR #16333](https://github.com/streamlit/streamlit/pull/16333). See the companion
+> [`App.run()`](../2026-06-14-app-run-method/product-spec.md). See the companion
 > [tech spec](./tech-spec.md) for internal architecture and implementation details.
 
 ## Problem
@@ -249,9 +247,9 @@ We adopt **Option 1**.
 
 ### Reload and File-Watching Options Considered
 
-PR #16333 left source file watching on (Streamlit still watched the callable's source file and
-evicted local modules from `sys.modules` on save), while reruns kept invoking the original
-retained callable object. That produced two bugs:
+An earlier prototype left source file watching on (Streamlit still watched the callable's
+source file and evicted local modules from `sys.modules` on save), while reruns kept invoking
+the original retained callable object. That produced two bugs:
 
 1. Saving the file triggered a "Source file changed" rerun that silently executed the old
    callable — presenting a no-op as a reload ($43).
