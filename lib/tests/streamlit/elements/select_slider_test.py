@@ -27,6 +27,7 @@ import streamlit as st
 from streamlit.elements.widgets.select_slider import SelectSliderSerde
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDefaultNotInOptionsError,
     StreamlitInvalidWidthError,
     StreamlitMissingRequiredParameterError,
     StreamlitValueError,
@@ -88,10 +89,15 @@ class SliderTest(DeltaGeneratorTestCase):
             str(item) for item in metadata.expected_sequence
         }
 
-    @parameterized.expand([("red", [1, 2, 3]), (("red", "green"), ["red", 2, 3])])
-    def test_invalid_values(self, value, options):
-        """Test that it raises an error on invalid value"""
-        with pytest.raises(ValueError, match=re.compile(r"is not in iterable")):
+    @parameterized.expand(
+        [("red", [1, 2, 3], "red"), (("red", "green"), ["red", 2, 3], "green")]
+    )
+    def test_invalid_values(self, value, options, missing_value):
+        """Test that it names the value that is not among the options."""
+        with pytest.raises(
+            StreamlitDefaultNotInOptionsError,
+            match=re.escape(f"'{missing_value}' is not part of the options"),
+        ):
             st.select_slider("the label", value=value, options=options)
 
     def test_invalid_options(self):
@@ -184,7 +190,9 @@ class SliderTest(DeltaGeneratorTestCase):
 
     def test_numpy_array_with_invalid_value(self):
         """Test that it raises an error on invalid value"""
-        with pytest.raises(ValueError, match="10 is not in iterable"):
+        with pytest.raises(
+            StreamlitDefaultNotInOptionsError, match="'10' is not part of the options"
+        ):
             st.select_slider(
                 "the label", value=10, options=np.array([1, 2, 3, 4, 5, 6])
             )
@@ -214,7 +222,9 @@ class SliderTest(DeltaGeneratorTestCase):
 
     def test_pandas_series_with_invalid_value(self):
         """Test that it raises an error on invalid value"""
-        with pytest.raises(ValueError, match="10 is not in iterable"):
+        with pytest.raises(
+            StreamlitDefaultNotInOptionsError, match="'10' is not part of the options"
+        ):
             st.select_slider(
                 "the label", value=10, options=pd.Series([1, 2, 3, 4, 5, 6])
             )

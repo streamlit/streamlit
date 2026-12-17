@@ -38,6 +38,16 @@ import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { StyledDialogIcon, StyledDialogTitle } from "./styled-components"
 
+const USER_DIALOG_SELECTOR = '[data-st-user-dialog="true"]'
+
+/**
+ * Returns true while an app-authored `st.dialog` is open. Built-in dialogs
+ * such as About and Settings render `Modal` directly and do not count.
+ */
+export function hasOpenUserDialog(): boolean {
+  return document.querySelector(USER_DIALOG_SELECTOR) !== null
+}
+
 /**
  * Maps the dialog width to the modal size.
  * @param dialogWidth - The dialog width from the proto.
@@ -218,7 +228,8 @@ const Dialog: React.FC<React.PropsWithChildren<Props>> = ({
       position={mapDialogPositionToModalPosition(position)}
     >
       <ModalHeader>
-        <StyledDialogTitle>
+        {/* Marks an open st.dialog for hasOpenUserDialog(); the title renders only while open. */}
+        <StyledDialogTitle data-st-user-dialog="true">
           {icon && (
             <StyledDialogIcon data-testid="stDialogIcon">
               <DynamicIcon iconValue={icon} size="lg" />

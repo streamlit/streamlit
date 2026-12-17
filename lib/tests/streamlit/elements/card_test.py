@@ -33,6 +33,7 @@ from streamlit.errors import (
     StreamlitMissingRequiredParameterError,
 )
 from streamlit.proto.Block_pb2 import Block as BlockProto
+from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
 
@@ -182,6 +183,25 @@ class CardTest(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitAPIException) as exc_info:
             _ = card.header_extras
         assert exc_info.value.error_id == "card-header-extras-unavailable"
+
+    def test_usage_metrics_track_card_and_header_extras(self) -> None:
+        """Usage metrics record the card, its arguments, and use of its header slot."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.reset()
+        ctx.gather_usage_stats = True
+
+        card = st.card("Revenue", caption="Last 12 months", border=False)
+        assert ctx.shared.command_count_for("card.header_extras") == 0
+
+        card.header_extras.button("Refresh")
+
+        commands = {cmd.name: cmd for cmd in ctx.shared.tracked_commands}
+        assert {"card", "card.header_extras", "button"} <= commands.keys()
+        assert list(commands["card.header_extras"].args) == []
+        args = {arg.k: arg for arg in commands["card"].args}
+        assert args.keys() == {"label", "caption", "border"}
+        assert args["border"].m == "val:False"
 
     def test_key_sets_block_id(self) -> None:
         """``key`` gives the block an id for the CSS class."""

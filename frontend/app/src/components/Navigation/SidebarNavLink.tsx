@@ -47,7 +47,7 @@ import {
  * way to most clicks, so this waits longer than the 500ms help delay of
  * buttons and page links.
  */
-export const NAV_HELP_TOOLTIP_HOVER_DELAY_MS = 1000
+export const NAV_HELP_TOOLTIP_HOVER_DELAY_MS = 1500
 
 /**
  * Lays out the tooltip trigger as a column, like the link container, so the

@@ -23,7 +23,7 @@ import { Block as BlockProto } from "@streamlit/protobuf"
 import { render } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
-import Dialog, { type Props as DialogProps } from "./Dialog"
+import Dialog, { type Props as DialogProps, hasOpenUserDialog } from "./Dialog"
 
 const getProps = (
   elementProps: Partial<BlockProto.Dialog> = {},
@@ -514,6 +514,50 @@ describe("Dialog container", () => {
 
       expect(wasDefaultPrevented).toBe(false)
       expect(stopImmediateSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("hasOpenUserDialog", () => {
+    it("returns false when no dialog is mounted and true while open", async () => {
+      expect(hasOpenUserDialog()).toBe(false)
+
+      const user = userEvent.setup()
+      const props = getProps({ title: "" })
+      const { unmount } = render(
+        <Dialog {...props}>
+          <div>dialog body</div>
+        </Dialog>
+      )
+
+      expect(hasOpenUserDialog()).toBe(true)
+
+      await user.click(screen.getByLabelText("Close"))
+      expect(hasOpenUserDialog()).toBe(false)
+
+      unmount()
+      expect(hasOpenUserDialog()).toBe(false)
+    })
+
+    it("tracks non-dismissible dialogs and returns false when closed or unmounted", () => {
+      const closedProps = getProps({ isOpen: false, dismissible: false })
+      const { unmount: unmountClosed } = render(
+        <Dialog {...closedProps}>
+          <div>closed</div>
+        </Dialog>
+      )
+      expect(hasOpenUserDialog()).toBe(false)
+      unmountClosed()
+
+      const openProps = getProps({ isOpen: true, dismissible: false })
+      const { unmount: unmountOpen } = render(
+        <Dialog {...openProps}>
+          <div>non-dismissible</div>
+        </Dialog>
+      )
+      expect(hasOpenUserDialog()).toBe(true)
+
+      unmountOpen()
+      expect(hasOpenUserDialog()).toBe(false)
     })
   })
 })

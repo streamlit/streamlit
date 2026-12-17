@@ -966,10 +966,10 @@ class ArrowMixin:
               and uses the capped preview for unevaluated data objects.
 
             .. note::
-                When rows are loaded lazily, search, CSV download, selections
-                (``on_select``), and ``pandas.Styler`` styling are not
-                supported. Server-side sorting is supported. To use these
-                features, set ``lazy=False``.
+                When rows are loaded lazily, search, CSV download, column
+                statistics, selections (``on_select``), and ``pandas.Styler``
+                styling are not supported. Server-side sorting is supported.
+                To use these features, set ``lazy=False``.
 
         alt : str or None
             A short, plain-text accessible name for the dataframe. If this is

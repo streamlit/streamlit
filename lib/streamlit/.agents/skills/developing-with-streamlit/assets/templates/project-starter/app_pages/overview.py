@@ -43,8 +43,7 @@ with st.grid(3):
         icon=":material/receipt_long:",
     )
 
-with st.container(border=True):
-    st.markdown("**Monthly revenue by region**")
+with st.card("Monthly revenue by region", icon=":material/stacked_line_chart:"):
     wide = data.monthly_revenue_by_region(sales)
     active_regions = [region for region in data.REGIONS if region in wide.columns]
     # Pass DataFrames via dataset.source (sent as Arrow, enables "Show data")

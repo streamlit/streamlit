@@ -595,7 +595,7 @@ class CacheDataAPI:
             The function to cache. Streamlit hashes the function's source code.
 
         ttl : float, timedelta, str, or None
-            The maximum time to keep an entry in the cache. Can be one of:
+            The maximum age of a returned entry from the cache. Can be one of:
 
             - ``None`` if cache entries should never expire (default).
             - A number specifying the time in seconds.
@@ -605,6 +605,12 @@ class CacheDataAPI:
             - A ``timedelta`` object from `Python's built-in datetime library
               <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
               e.g. ``timedelta(days=1)``.
+
+            Streamlit evicts expired entries lazily on subsequent writes to this
+            function's cache rather than on a timer. To limit cache growth, pair
+            ``ttl`` with ``max_entries`` to cap entry count, or with ``max_size``
+            or the ``server.maxCacheDataSize`` configuration option to budget
+            serialized cache size.
 
             Note that ``ttl`` will be ignored if ``persist="disk"`` or ``persist=True``.
 

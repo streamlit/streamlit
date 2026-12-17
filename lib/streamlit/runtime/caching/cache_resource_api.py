@@ -490,6 +490,11 @@ class CacheResourceAPI:
               <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
               e.g. ``timedelta(days=1)``.
 
+            Streamlit evicts expired entries lazily on subsequent writes to this
+            function's cache rather than on a timer, and runs ``on_release`` when
+            entries are evicted. To cap the number of cached resources, pair
+            ``ttl`` with ``max_entries``.
+
             Changes to this value will trigger a new cache to be created.
 
         max_entries : int or None
@@ -543,9 +548,10 @@ class CacheResourceAPI:
             per-session resources. This can also be used with ``max_entries``
             or ``ttl`` settings.
 
-            TTL expiration only happens when expired resources are accessed.
-            Therefore, don't rely on TTL expiration to guarantee timely cleanup.
-            Also, expiration can happen on any script run. Ensure that
+            Expired entries are evicted lazily on subsequent writes to this
+            function's cache (or when the cache is cleared), so don't rely on
+            ``ttl`` to guarantee timely cleanup. Also, expiration can happen on
+            any script run (or on a background refresh thread). Ensure that
             ``on_release`` functions are thread-safe and don't rely on session
             state.
 

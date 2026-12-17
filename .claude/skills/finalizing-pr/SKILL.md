@@ -112,17 +112,20 @@ Do not start another iteration after an `APPROVED` verdict, even if `fixing-pr` 
 
 ### 12. Final AI review
 
-After the review loop, apply `ai-final-review` once. When the PR has both `change:feature` and `impact:users`, also apply `ai-qa-test` so AI QA runs on that user-facing feature.
+When the PR has both `change:feature` and `impact:users` (and `qa-approved` is not already set), apply `ai-qa-test` first and wait for `ai-qa-testing.yml` to finish so `qa-approved` is applied before `ai-final-review` checks auto-approval eligibility. If AI QA does not pass, address the QA findings before applying `ai-final-review` (or stop and report them if human input is needed):
 
-Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
+```bash
+# Only when the PR has both change:feature and impact:users (and qa-approved is not already set):
+gh pr edit --add-label "ai-qa-test"
+```
+
+After the review loop (and AI QA, when applicable), apply `ai-final-review` once. Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
 
 ```bash
 gh pr edit --add-label "ai-final-review"
-# Only when the PR has both change:feature and impact:users:
-gh pr edit --add-label "ai-qa-test"
 
 gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml --status queued
 gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml --status in_progress
 ```
 
-Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI and address comments. Tell `/fixing-pr` to skip `ai-qa-testing.yml` when polling CI; that workflow posts its report as a PR comment for a maintainer to review and adds `do-not-merge` on `FAIL`. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
+Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI and address comments. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
