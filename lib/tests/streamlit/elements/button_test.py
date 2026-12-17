@@ -604,7 +604,6 @@ class ButtonTest(DeltaGeneratorTestCase):
             for name, command in get_button_command_matrix()
             if name != "page_link"
             for size, proto_value in [
-                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
                 ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
                 ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
                 ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
@@ -634,7 +633,7 @@ class ButtonTest(DeltaGeneratorTestCase):
             command(size="huge")
         message = str(exc_info.value)
         assert "size" in message
-        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+        for option in ("'small'", "'medium'", "'large'"):
             assert option in message
 
     @parameterized.expand(
@@ -1064,8 +1063,8 @@ def test_size_is_available_on_apptest_elements() -> None:
     def script() -> None:
         import streamlit as st
 
-        st.button("Button", size="xsmall")
-        st.download_button("Download", "data", size="small")
+        st.button("Button", size="small")
+        st.download_button("Download", "data", size="medium")
         st.link_button("Link", "https://example.com", size="large")
         with st.form("form"):
             st.form_submit_button("Submit", size="medium")
@@ -1075,7 +1074,7 @@ def test_size_is_available_on_apptest_elements() -> None:
     assert not at.exception
     sizes = ButtonLikeSizeProto
     # st.form_submit_button renders as a button element, after st.button.
-    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
-    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM
     assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
     assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM

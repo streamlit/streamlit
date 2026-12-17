@@ -71,12 +71,11 @@ ExpandableType: TypeAlias = Literal["default", "compact", "step"]
 
 # Public `size` values for button-like commands. The frontend maps each value to
 # a height and padding.
-ButtonLikeSize: TypeAlias = Literal["xsmall", "small", "medium", "large"]
+ButtonLikeSize: TypeAlias = Literal["small", "medium", "large"]
 
 _BUTTON_LIKE_SIZE_TO_PROTO: Final[
     dict[ButtonLikeSize, ButtonLikeSizeProto.ValueType]
 ] = {
-    "xsmall": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL,
     "small": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL,
     "medium": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM,
     "large": ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE,
@@ -315,15 +314,15 @@ def get_button_like_size_proto(
     Raises
     ------
     StreamlitValueError
-        If ``size`` is not ``None``, ``"xsmall"``, ``"small"``, ``"medium"``,
-        or ``"large"``.
+        If ``size`` is not ``None``, ``"small"``, ``"medium"``, or
+        ``"large"``.
     """
     if size is None:
         return ButtonLikeSizeProto.BUTTON_LIKE_SIZE_UNSPECIFIED
     if not isinstance(size, str) or size not in _BUTTON_LIKE_SIZE_TO_PROTO:
         raise StreamlitValueError(
             "size",
-            ["'xsmall'", "'small'", "'medium'", "'large'"],
+            ["'small'", "'medium'", "'large'"],
             detail=f"Got {size!r}.",
         )
     return _BUTTON_LIKE_SIZE_TO_PROTO[size]

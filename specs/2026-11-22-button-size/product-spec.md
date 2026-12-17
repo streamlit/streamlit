@@ -10,7 +10,7 @@ created: 2026-11-22
 Add a keyword-only `size` preset to `st.button`, `st.download_button`,
 `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button`. Buttons can then
 be compact in dense layouts such as toolbars, dashboards, and card headers. The values are
-`"xsmall"`, `"small"`, `"medium"`, and `"large"`. They set the button's minimum height and
+`"small"`, `"medium"`, and `"large"`. They set the button's minimum height and
 padding, and `"large"` is today's height. When `size` is omitted, buttons look exactly as they
 do today. `st.pills` and `st.segmented_control` take the same values and render as `"medium"`
 when `size` is omitted. `st.page_link` follows later (see
@@ -53,7 +53,7 @@ row actions, and BI-style dashboards. The issue reporter avoids `st.button` beca
 ### API
 
 ```python
-st.button(label, *, size: Literal["xsmall", "small", "medium", "large"] | None = None, ...)
+st.button(label, *, size: Literal["small", "medium", "large"] | None = None, ...)
 st.download_button(label, data, *, size=..., ...)
 st.form_submit_button(label, *, size=..., ...)
 st.link_button(label, url, *, size=..., ...)
@@ -70,12 +70,13 @@ An explicit value, including `"large"`, always wins ($3).
 
 | `size`      | Minimum height | Horizontal padding | Vertical padding | Line height |
 | ----------- | -------------- | ------------------ | ---------------- | ----------- |
-| `"xsmall"`  | 1.5rem         | narrower           | none             | tighter     |
-| `"small"`   | 1.75rem        | narrower           | none             | tighter     |
+| `"small"`   | 1.5rem         | narrower           | none             | tighter     |
 | `"medium"`  | 2rem           | same as default    | smaller          | default     |
 | `"large"`   | 2.5rem         | default            | default          | default     |
 
-Padding columns are relative to the `"large"` default. The tighter line height is what keeps
+Each height already exists in Streamlit: `"small"` is the height of a checkbox or toggle,
+`"medium"` the default height of pills and segmented controls, and `"large"` the height of
+text inputs and buttons. Padding columns are relative to the `"large"` default. The tighter line height is what keeps
 a single-line label inside 1.5rem: the default line height of 1.6 on a 1rem font is already
 taller than 24px.
 
@@ -109,16 +110,16 @@ with st.form("search"):
 - **Minimum height, not fixed height.** The values are minimum heights. A label that wraps
   onto several lines makes the button taller. Whether a label wraps follows the existing
   `wrap` parameter, which `size` doesn't change. A label that doesn't wrap is truncated
-  with an ellipsis and the button keeps the height of its size. At `"xsmall"` and
-  `"small"`, wrapped lines use the tighter line height.
+  with an ellipsis and the button keeps the height of its size. At `"small"`,
+  wrapped lines use the tighter line height.
 - **Font size is unchanged.** Only height and padding change, so text stays legible at every
   size and matches surrounding text.
 - **Button types.** `"primary"`, `"secondary"`, and `"tertiary"` all take the height.
   Tertiary buttons keep their zero padding, so only the minimum height changes for them.
 - **Icons and shortcuts.** Icons keep their default 1rem size, which fits inside the
   1.5rem minimum height, so only the padding around them changes. The `shortcut` hint keeps
-  its small font and tight line height, so it also fits at every size. At `"xsmall"` and
-  `"small"` there is no vertical padding, so the icon and label define the content height.
+  its small font and tight line height, so it also fits at every size. At `"small"` there is
+  no vertical padding, so the icon and label define the content height.
 - **Mixed rows.** Toolbars often mix sized buttons with controls that stay at 2.5rem, such
   as a collapsed-label `st.selectbox`. Use `vertical_alignment="center"` on the horizontal
   container so they line up, as in the examples above.
@@ -174,8 +175,8 @@ breaking change.
 
 ### Accessibility floor
 
-At the default 16px root font size, `"xsmall"` is 24 CSS px tall, which meets WCAG 2.2
-SC 2.5.8 (Target Size, Minimum) for height. For width, `"xsmall"` primary and secondary
+At the default 16px root font size, `"small"` is 24 CSS px tall, which meets WCAG 2.2
+SC 2.5.8 (Target Size, Minimum) for height. For width, `"small"` primary and secondary
 buttons have 0.5rem of horizontal padding on each side (the default is 0.75rem), so an
 icon-only button is at least 32px wide (16px of padding plus the 1rem icon). The padding
 tokens can be tuned, but not below what keeps primary and secondary buttons at or above
@@ -186,9 +187,9 @@ Exceptions and limits:
 - Tertiary buttons keep their zero padding, so an icon-only tertiary button can be narrower
   than 24px, as it already can today. The card compact-density follow-up owns the 24 by 24
   hit area for tertiary header actions.
-- A smaller `theme.baseFontSize` puts `"xsmall"` below 24px.
-- `"xsmall"` is the smallest size in the scale, and the scale will not go smaller.
-- The docstring should recommend `"xsmall"` and `"small"` for dense desktop toolbars,
+- A smaller `theme.baseFontSize` puts `"small"` below 24px.
+- `"small"` is the smallest size in the scale, and the scale will not go smaller.
+- The docstring should recommend `"small"` for dense desktop toolbars,
   because touch targets should be larger.
 
 ### Scope across the button family
@@ -204,7 +205,7 @@ Toolbars and card headers mix buttons with popover and menu triggers, pills, and
 controls, so all eight share one parameter, one set of values, and one set of heights.
 
 `st.pills` and `st.segmented_control` are 2rem tall by default, which is `"medium"`. They use
-the same four values and heights as buttons, so `"large"` makes them as tall as a standard
+the same three values and heights as buttons, so `"large"` makes them as tall as a standard
 button. Omitting `size` renders them as `"medium"`, unlike buttons, where it renders as
 `"large"`. The contract is the same: an omitted `size` is distinct from an explicit one.
 Unlike a button, an option has a fixed height and truncates a label that is too wide, so
@@ -241,10 +242,12 @@ common in UI libraries, for example MUI's `small`, `medium`, and `large`. `size`
 name that fits, and the docstring lists the button heights explicitly so the values are never
 read as spacing.
 
-**Number of values.** The issue proposed three (`compact`, `default`, `large`). The scale
-has four, as confirmed with design. Buttons are used heavily in dashboards and other dense
-parts of app layouts, and later in containers such as a card, so several compact steps cover
-a broader range of use cases than a single "compact" value. All four values ship at launch.
+**Number of values.** The scale has three values, as confirmed with design, matching the three
+the issue proposed (`compact`, `default`, `large`). Each value reuses a height that an existing
+element already has, so a sized button lines up with the checkboxes, pills, or inputs beside it,
+and the steps are evenly 8px apart. An intermediate 1.75rem step was considered and dropped
+because no element has that height. A finer step can be added later without changing existing
+values.
 
 **No size above the default.** `"large"` is today's height and the largest step. Larger buttons
 are not a use case for dashboards or dense layouts, and design chose not to add a step above
@@ -277,11 +280,11 @@ A larger step such as `"xlarge"` could be added later without changing existing 
 - Cons: Promises a fixed height that wrapping labels break, and an integer would invite
   heights below the accessibility floor. See [Why `size`](#why-size-and-why-these-names).
 
-### Option E: Fewer values (for example `"compact"` and `"large"`)
+### Option E: Four values, adding `"xsmall"` at 1.5rem and `"small"` at 1.75rem
 
-- Pros: Smaller surface, easier to teach.
-- Cons: Gives up the extra compact steps that dashboards and future card layouts need.
-  Rejected for now, because design chose the wider scale.
+- Pros: One more compact step for dense dashboards.
+- Cons: 1.75rem would be a new height that no other element uses, so it wouldn't line up
+  with anything beside it, and the steps would no longer be evenly spaced.
 
 ## Out of scope (future work)
 

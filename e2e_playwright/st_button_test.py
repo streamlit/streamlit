@@ -451,7 +451,7 @@ def test_button_size_presets_match_snapshot(
 ):
     """Capture all four presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "button_sizes")
-    expect(size_row.get_by_test_id("stButton")).to_have_count(4)
+    expect(size_row.get_by_test_id("stButton")).to_have_count(3)
     assert_snapshot(size_row, name="st_button-sizes")
 
 

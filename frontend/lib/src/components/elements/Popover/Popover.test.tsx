@@ -107,8 +107,7 @@ describe("Popover container", () => {
     })
 
     it.each([
-      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
-      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.5rem"],
       ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
       ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
     ])("applies the %s height from the proto", (_name, size, minHeight) => {
@@ -132,7 +131,7 @@ describe("Popover container", () => {
       )
 
       render(
-        <DefaultButtonSizeContext.Provider value="xsmall">
+        <DefaultButtonSizeContext.Provider value="small">
           <Popover {...getProps()}>
             <SizeProbe />
           </Popover>

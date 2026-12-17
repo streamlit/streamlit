@@ -186,7 +186,7 @@ with st.container(horizontal=True, wrap=False):
     st.button("Delete")
 ```
 
-For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
+For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button` accept `size` (`"small"`, `"medium"`, or `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"small"` is for dense desktop toolbars.
 
 `st.pills` and `st.segmented_control` accept the same `size` values. Their standard height is 2rem, which is `"medium"`, so pass `size="large"` to match a standard-height button next to them, or pass `size="medium"` to the button to match them.
 

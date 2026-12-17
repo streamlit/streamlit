@@ -41,7 +41,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 
 ## Card headers and menus
 
-Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 with st.card(

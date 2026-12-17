@@ -107,7 +107,6 @@ class MenuButtonTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
             ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
             ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
             ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
@@ -127,7 +126,7 @@ class MenuButtonTest(DeltaGeneratorTestCase):
 
         message = str(exc_info.value)
         assert "size" in message
-        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+        for option in ("'small'", "'medium'", "'large'"):
             assert option in message
 
     def test_invalid_size_does_not_register_element_id(self):
@@ -443,9 +442,9 @@ def test_size_is_available_on_apptest_element() -> None:
     def script() -> None:
         import streamlit as st
 
-        st.menu_button("Actions", ["Option A"], size="xsmall")
+        st.menu_button("Actions", ["Option A"], size="small")
 
     at = AppTest.from_function(script).run()
 
     assert not at.exception
-    assert at.menu_button[0].proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL
+    assert at.menu_button[0].proto.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL

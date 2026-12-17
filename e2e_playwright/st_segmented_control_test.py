@@ -788,14 +788,14 @@ def test_segmented_control_size_presets_match_snapshot(
 ):
     """Capture all four presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "segmented_control_sizes")
-    expect(size_row.get_by_test_id("stButtonGroup")).to_have_count(4)
+    expect(size_row.get_by_test_id("stButtonGroup")).to_have_count(3)
     assert_snapshot(size_row, name="st_segmented_control-sizes")
 
 
 def test_segmented_control_size_layout(app: Page):
     """Options keep their preset height, stay aligned and truncate long labels."""
     # Expected option heights in px at the default 16px root font size.
-    expected_heights = {"xsmall": 24, "small": 28, "medium": 32, "large": 40}
+    expected_heights = {"small": 24, "medium": 32, "large": 40}
     for size, expected_height in expected_heights.items():
         option = (
             get_button_group(app, f"segmented_control_size_{size}")

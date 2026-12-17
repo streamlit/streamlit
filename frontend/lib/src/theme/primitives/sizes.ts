@@ -46,9 +46,8 @@ export const sizes = {
   smallElementHeight: "1.5rem",
   // min height used for most input widgets
   minElementHeight,
-  // Minimum heights for public button sizes; "large" reuses minElementHeight.
-  buttonHeightXSmall: "1.5rem",
-  buttonHeightSmall: "1.75rem",
+  // Height of the public "medium" button size (also pills and segmented
+  // control). "small" reuses smallElementHeight and "large" minElementHeight.
   buttonHeightMedium: "2rem",
   // Height for hover/focus highlights inside input widgets (e.g., dropdown items)
   // Calculated as: minElementHeight - 2 * spacing.xs (vertical padding)
