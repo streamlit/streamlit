@@ -81,7 +81,8 @@ _OBJECT_NAME_MAPPING: Final = {
     "streamlit.connections.sql_connection.SQLConnection": "SQLConnection",
 }
 
-# A list of dependencies to check for attribution
+# Import names (``sys.modules`` keys, not PyPI distribution names) reported as
+# attributions when the app's process has imported them. Dotted submodules work.
 _ATTRIBUTIONS_TO_CHECK: Final = [
     # DB Clients:
     "pymysql",

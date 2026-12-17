@@ -1546,16 +1546,19 @@ def test_attributions_to_check_has_no_duplicates() -> None:
     assert duplicates == []
 
 
-def test_create_page_profile_message_reports_imported_attributions() -> None:
-    """Attributions are the listed names present in ``sys.modules``, including
-    dotted submodule names, and nothing else.
+def test_create_page_profile_message_reports_imported_attributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report names from ``_ATTRIBUTIONS_TO_CHECK`` present in ``sys.modules``,
+    including dotted submodule names, and exclude everything else.
     """
-    with patch.dict(sys.modules):
-        sys.modules.pop("pyathena", None)
-        sys.modules["trino"] = MagicMock()
-        sys.modules["google.cloud.bigquery"] = MagicMock()
-        sys.modules["not_a_listed_package"] = MagicMock()
-        msg = metrics_util.create_page_profile_message([], 0, 0)
+    # Make sure a listed module is absent even if it is installed and imported.
+    monkeypatch.delitem(sys.modules, "pyathena", raising=False)
+    monkeypatch.setitem(sys.modules, "trino", MagicMock())
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", MagicMock())
+    monkeypatch.setitem(sys.modules, "not_a_listed_package", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
 
     attributions = set(msg.page_profile.attributions)
     assert {"trino", "google.cloud.bigquery"} <= attributions
@@ -1564,12 +1567,17 @@ def test_create_page_profile_message_reports_imported_attributions() -> None:
     assert attributions <= set(metrics_util._ATTRIBUTIONS_TO_CHECK)
 
 
-def test_create_page_profile_message_reports_psycopg_attribution() -> None:
-    """Psycopg 3, which is imported as ``psycopg``, is attributed."""
-    with patch.dict(sys.modules, {"psycopg": MagicMock()}):
-        msg = metrics_util.create_page_profile_message([], 0, 0)
+def test_create_page_profile_message_attributes_psycopg_by_import_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attribute Psycopg 3 under its actual import name, ``psycopg``."""
+    monkeypatch.setitem(sys.modules, "psycopg", MagicMock())
+    monkeypatch.setitem(sys.modules, "psycopg3", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
 
     assert "psycopg" in msg.page_profile.attributions
+    assert "psycopg3" not in msg.page_profile.attributions
 
 
 def test_create_page_profile_message_reports_agent_api_usage() -> None:
