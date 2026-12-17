@@ -32,8 +32,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
@@ -85,26 +83,27 @@ class _Removal:
 class RemovalRecords:
     """Removal records of many function caches, oldest first, under one cap.
 
-    Thread-safe. Its lock is held only inside each method and nothing is
-    called while holding it, so callers may already hold their cache's lock.
+    Not locked, so caches never wait on each other for telemetry. Each step is
+    one dict operation, which is atomic. A concurrent change between steps can
+    drop a record early, let the cap briefly overshoot, or raise ``KeyError``
+    or ``RuntimeError``, which callers catch: it only costs accuracy.
     """
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
         # Keyed by (log id, cache key): cache keys hash only the arguments, so
-        # two functions can share one. A repeat record moves to the end.
-        self._records: OrderedDict[tuple[int, str], _Removal] = OrderedDict()
+        # two functions can share one. Dicts keep insertion order, and a
+        # repeat record is reinserted, so the oldest record comes first.
+        self._records: dict[tuple[int, str], _Removal] = {}
 
     def add(self, record_key: tuple[int, str], removal: _Removal) -> None:
-        with self._lock:
-            self._records.pop(record_key, None)
-            self._records[record_key] = removal
-            while len(self._records) > REMOVAL_RECORD_CAP:
-                self._records.popitem(last=False)
+        records = self._records
+        records.pop(record_key, None)
+        records[record_key] = removal
+        while len(records) > REMOVAL_RECORD_CAP:
+            records.pop(next(iter(records)), None)
 
     def pop(self, record_key: tuple[int, str]) -> None:
-        with self._lock:
-            self._records.pop(record_key, None)
+        self._records.pop(record_key, None)
 
     def get(self, record_key: tuple[int, str], now: float) -> _Removal | None:
         """Return the record, after dropping expired records from the oldest end.
@@ -113,16 +112,16 @@ class RemovalRecords:
         expired record can wait behind a longer-lived one from another
         function, or for a later lookup past ``MAX_DROPS_PER_LOOKUP``.
         """
-        with self._lock:
-            records = self._records
-            for _ in range(MAX_DROPS_PER_LOOKUP):
-                if not records:
-                    break
-                oldest_key = next(iter(records))
-                if not (records[oldest_key].drop_after < now):
-                    break
-                del records[oldest_key]
-            return records.get(record_key)
+        records = self._records
+        for _ in range(MAX_DROPS_PER_LOOKUP):
+            if not records:
+                break
+            oldest_key = next(iter(records))
+            oldest = records.get(oldest_key)
+            if oldest is not None and not (oldest.drop_after < now):
+                break
+            records.pop(oldest_key, None)
+        return records.get(record_key)
 
 
 _PROCESS_RECORDS = RemovalRecords()
