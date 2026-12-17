@@ -52,7 +52,6 @@ For production projects, prefer `streamlit[performance]` to install optional ser
 - `streamlit[performance]` — faster HTTP parsing and event-loop support
 - `streamlit[auth]` — OIDC authentication (`st.login`)
 - `streamlit[charts]` — optional charting libraries (`st.pyplot`, `st.graphviz_chart`, `st.plotly_chart`)
-- `streamlit[pdf]` — PDF display (`st.pdf`)
 - `streamlit[snowflake]` — Snowflake connections (`st.connection("snowflake")`)
 - `streamlit[sql]` — SQL database connections (`st.connection("sql")`)
 

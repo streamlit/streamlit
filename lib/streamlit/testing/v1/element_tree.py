@@ -106,6 +106,7 @@ if TYPE_CHECKING:
     from streamlit.proto.NumberInput_pb2 import NumberInput as NumberInputProto
     from streamlit.proto.PageLink_pb2 import PageLink as PageLinkProto
     from streamlit.proto.Pagination_pb2 import Pagination as PaginationProto
+    from streamlit.proto.Pdf_pb2 import Pdf as PdfProto
     from streamlit.proto.Progress_pb2 import Progress as ProgressProto
     from streamlit.proto.Radio_pb2 import Radio as RadioProto
     from streamlit.proto.Selectbox_pb2 import Selectbox as SelectboxProto
@@ -1587,6 +1588,38 @@ class PageLink(Element):
             f"{method}() is not supported for page_link. "
             "Switch pages with AppTest.switch_page(page_path)."
         )
+
+
+@dataclass(repr=False)
+class Pdf(Element):
+    """A representation of ``st.pdf``.
+
+    ``.url`` and ``.value`` are the URL the viewer loads: an http(s) URL as
+    passed, or the media URL Streamlit registered for a file, bytes, or a
+    file-like object.
+    """
+
+    proto: PdfProto = field(repr=False)
+
+    def __init__(self, proto: PdfProto, root: ElementTree) -> None:
+        super().__init__(proto, root)
+        self.type = "pdf"
+        self.key = user_key_from_element_id(proto.id) if proto.id else None
+
+    @property
+    def url(self) -> str:
+        """The URL the viewer loads the document from."""
+        return self.proto.url
+
+    @property
+    def value(self) -> str:
+        """The URL the viewer loads the document from."""
+        return self.url
+
+    @property
+    def alt(self) -> str | None:
+        """The viewer's ``alt`` text, or ``None`` when unset."""
+        return self.proto.alt if self.proto.HasField("alt") else None
 
 
 @dataclass(repr=False)
@@ -3748,6 +3781,10 @@ class Block:
         return WidgetList(self.get("pagination"))  # type: ignore
 
     @property
+    def pdf(self) -> ElementList[Pdf]:
+        return ElementList(self.get("pdf"))  # type: ignore
+
+    @property
     def progress(self) -> ElementList[Progress]:
         return ElementList(self.get("progress"))  # type: ignore
 
@@ -4630,6 +4667,8 @@ def parse_tree_from_messages(messages: list[ForwardMsg]) -> ElementTree:
                 new_node = PageLink(elt.page_link, root=root)
             elif ty == "pagination":
                 new_node = Pagination(elt.pagination, root=root)
+            elif ty == "pdf":
+                new_node = Pdf(elt.pdf, root=root)
             elif ty == "progress":
                 new_node = Progress(elt.progress, root=root)
             elif ty == "radio":

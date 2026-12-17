@@ -46,7 +46,7 @@ Use **Library blocks** only when an author cannot meet the criterion with any pu
 
 - **1.1.1 / 1.3.1 Dataframe non-text cells and canvas relationships are incomplete.** The Glide Data Grid library that renders `st.dataframe` paints a limited `grid` / `columnheader` / `gridcell` accessibility tree. Image / chart / progress cells are canvas-painted, and opening an image cell uses `ImageCellEditor` (`<img>` with no author `alt`). Nearby page text cannot associate a name with that cell.
 - **2.1.1 Dataframe ⋮ column menu is mouse-only.** `st.dataframe` / `st.data_editor`. [#13332](https://github.com/streamlit/streamlit/issues/13332). Cell navigation is keyboard-operable; header sort and the column menu are not until the menu can be opened from the keyboard.
-- **2.1.1 PDF scrollport and in-document links are not keyboard-operable.** `st.pdf` (`streamlit-pdf`). Zoom buttons exist, but the overflow scroll host has no `tabIndex`. The package also sets `renderAnnotationLayer={false}`, so links inside the PDF cannot be reached.
+- **2.1.1 PDF scrollport and in-document links are not keyboard-operable.** `st.pdf` (native viewer in `frontend/lib/src/components/elements/Pdf/`). Zoom buttons exist, but the overflow scroll host has no `tabIndex`. The viewer also sets `renderAnnotationLayer={false}`, so links inside the PDF cannot be reached.
 
 ### Level AA
 
@@ -227,12 +227,12 @@ Scored: 2.1.1, 2.4.3, 4.1.2 (plus 1.1.1 for `st.pdf` viewer vs page content).
 
 ### st.pdf
 
-[#17118](https://github.com/streamlit/streamlit/pull/17118) + `streamlit-pdf` 2.1.0. Non-blank `alt` → viewer `aria-label` + `role="region"`. Names the **viewer**, not PDF page content.
+[#17118](https://github.com/streamlit/streamlit/pull/17118). Native viewer (`pdf.py` / `frontend/lib/src/components/elements/Pdf/`). Non-blank `alt` → viewer `aria-label` + `role="region"`. Names the **viewer**, not PDF page content.
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | PDF page content is not exposed (`streamlit-pdf` 2.1.0 sets `renderTextLayer={false}` and `renderAnnotationLayer={false}`). Authors can place a text alternative on the page, the same way as `st.audio` 1.2.1. |
-| 2.1.1 Keyboard | A | Library blocks | Zoom buttons exist in the package, but the overflow scroll host is not focusable (`tabIndex` missing) — keyboard users cannot operate the scrollport. The package also sets `renderAnnotationLayer={false}`, so in-document links are not keyboard-operable. Fix lives in `streamlit-pdf`. |
+| 1.1.1 Non-text Content | A | Author must | PDF page content is not exposed (the viewer sets `renderTextLayer={false}` and `renderAnnotationLayer={false}`). Authors can place a text alternative on the page, the same way as `st.audio` 1.2.1. |
+| 2.1.1 Keyboard | A | Library blocks | Zoom buttons exist, but the overflow scroll host is not focusable (`tabIndex` missing) — keyboard users cannot operate the scrollport. The viewer also sets `renderAnnotationLayer={false}`, so in-document links are not keyboard-operable. Fix lives in the `Pdf` element. |
 | 2.4.3 Focus Order | A | Library meets | Viewer sits in DOM order; there is no `tab_index` API (unlike iframe). Page-canvas focus is **Not this surface**. |
 | 4.1.2 Name, Role, Value | A | Author must | Name from `alt` on the viewer root. |
 

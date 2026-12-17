@@ -20,11 +20,12 @@ if [ ! -f "$1" ]; then
     exit 1
 fi
 
-# Infer the name of the software from our path param:
+# Use the optional second param as the name of the software. Otherwise, infer
+# it from our path param:
 # - Get the filename at the path
 # - Replace underscores and dashes with spaces
 # - Remove `.LICENSE` and anything after it from the filename
-SOFTWARE_NAME=$(basename "$1" | sed 's/[_-]/ /g' | sed 's/.LICENSE.*//')
+SOFTWARE_NAME=${2:-$(basename "$1" | sed 's/[_-]/ /g' | sed 's/.LICENSE.*//')}
 
 echo '-----' >> NOTICES
 echo '' >> NOTICES

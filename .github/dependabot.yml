@@ -66,6 +66,16 @@ updates:
         # @luma.gl/core directly, so a lone luma.gl major bump ships two copies.
         # Lift this together with the deck.gl 10 upgrade.
         versions: [">=10.0.0"]
+      - dependency-name: "react-pdf"
+        # react-pdf 11 requires React 19 (see the react entry above).
+        versions: [">=11.0.0"]
+      - dependency-name: "pdfjs-dist"
+        # react-pdf pins pdfjs-dist exactly, and pdf.js refuses a worker whose
+        # version differs from its API. frontend/lib/package.json pins the same
+        # version, which keeps a single copy, so a lone pdfjs-dist bump always
+        # breaks st.pdf. Move it by hand with a react-pdf update that changes
+        # react-pdf's pin (check `yarn why pdfjs-dist`);
+        # frontend/app/vite-plugins/pdfjsAssets.test.ts fails while they differ.
 
     groups:
       deck-gl:
@@ -124,6 +134,12 @@ updates:
         patterns:
           - "oxlint"
           - "oxfmt"
+      # Keep react-pdf out of the catch-all group: a release that moves its
+      # pdfjs-dist pin needs the matching manual pdfjs-dist bump (see the
+      # pdfjs-dist ignore entry above).
+      react-pdf:
+        patterns:
+          - "react-pdf"
       # Catch unmatched frontend minor/patch updates after the more specific groups.
       frontend-minor-patch:
         patterns:

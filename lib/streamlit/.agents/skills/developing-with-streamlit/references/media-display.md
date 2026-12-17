@@ -49,17 +49,11 @@ Accepts a path, URL, bytes, or a NumPy sample array (with `sample_rate`). Suppor
 
 ## PDFs: st.pdf
 
-**`st.pdf` needs an extra dependency.** It is not available in a bare Streamlit install:
-
-```shell
-pip install streamlit[pdf]
-```
-
 ```python
 st.pdf("report.pdf", height=600, alt="Q3 2026 financial report")
 ```
 
-Renders a PDF inline from a path, URL, bytes, or file-like object (`height` defaults to 500). Prefer it over an `st.components` HTML `<iframe>`/`<embed>` hack for showing a PDF — but add the extra to the app's dependencies, or the app fails at runtime.
+Renders a PDF inline from a path, URL, bytes, or file-like object (`height` defaults to 500). Prefer it over an `st.components` HTML `<iframe>`/`<embed>` hack for showing a PDF.
 
 ## Logo: st.logo
 

@@ -12,310 +12,373 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""PDF element unit test."""
+"""st.pdf unit tests."""
+
+from __future__ import annotations
 
 import io
 import json
+import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from typing import TYPE_CHECKING, Any
+from unittest.mock import ANY, patch
 
 import pytest
 from parameterized import parameterized
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
+from streamlit.elements.lib import agent_spec
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDuplicateElementKey,
+    StreamlitInvalidHeightError,
     StreamlitInvalidParameterTypeError,
     StreamlitMissingRequiredParameterError,
 )
+from streamlit.proto.Common_pb2 import FileURLs as FileURLsProto
+from streamlit.runtime import Runtime, caching
+from streamlit.runtime.memory_media_file_storage import _calculate_file_id
+from streamlit.runtime.state.common import user_key_from_element_id
+from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
+from streamlit.web.server.server import MEDIA_ENDPOINT
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
-class PdfComponentAvailabilityTest(DeltaGeneratorTestCase):
-    """Test the PDF component availability check."""
+    from streamlit.proto.Pdf_pb2 import Pdf as PdfProto
 
-    def test_pdf_component_not_available(self):
-        """Test when PDF component is not available."""
-        # Import the module so we can access the function through it
-        from streamlit.elements import pdf as pdf_module
+_PDF_BYTES = (
+    b"%PDF-1.4\n1 0 obj\n<<\n/Type /Catalog\n>>\nendobj\nxref\n0 1\n0000000000 65535"
+    b"f \ntrailer\n<<\n/Size 1\n/Root 1 0 R\n>>\nstartxref\n9\n%%EOF"
+)
+_URL = "https://example.com/fake-document.pdf"
 
-        with patch.object(pdf_module, "_get_pdf_component", return_value=None):
-            assert pdf_module._get_pdf_component() is None
 
-    def test_pdf_component_import_error(self):
-        """Test when PDF component import fails - checking behavior."""
-        # Simply test that st.pdf raises the appropriate error when component is not available
-        with patch("streamlit.elements.pdf._get_pdf_component", return_value=None):
-            with pytest.raises(StreamlitAPIException) as exc_info:
-                st.pdf(b"dummy pdf data")
+def _bytesio_mid_buffer() -> io.BytesIO:
+    buffer = io.BytesIO(_PDF_BYTES)
+    buffer.read(4)
+    return buffer
 
-            assert "streamlit[pdf]" in str(exc_info.value)
-            assert "pip install" in str(exc_info.value)
 
-    def test_pdf_raises_when_component_not_available(self):
-        """Test that st.pdf raises an appropriate error when component is not available."""
-        with patch("streamlit.elements.pdf._get_pdf_component", return_value=None):
-            with pytest.raises(StreamlitAPIException) as exc_info:
-                st.pdf("https://example.com/fake.pdf")
-
-            assert "streamlit[pdf]" in str(exc_info.value)
-            assert "pip install streamlit[pdf]" in str(exc_info.value)
+def _uploaded_file_mid_buffer() -> UploadedFile:
+    uploaded = UploadedFile(
+        UploadedFileRec("file1", "doc.pdf", "application/pdf", _PDF_BYTES),
+        FileURLsProto(file_id="file1", upload_url="u1", delete_url="d1"),
+    )
+    uploaded.read(4)
+    return uploaded
 
 
 class PdfTest(DeltaGeneratorTestCase):
-    """Test ability to marshall PDF protos."""
+    """st.pdf marshalling."""
 
-    # Dummy PDF bytes for testing (not a real PDF, but sufficient for testing)
-    DUMMY_PDF_BYTES = (
-        b"%PDF-1.4\n1 0 obj\n<<\n/Type /Catalog\n>>\nendobj\nxref\n0 1\n0000000000 65535"
-        b"f \ntrailer\n<<\n/Size 1\n/Root 1 0 R\n>>\nstartxref\n9\n%%EOF"
+    def _pdf_proto(self) -> PdfProto:
+        return self.get_delta_from_queue().new_element.pdf
+
+    def _write_pdf_file(self) -> Path:
+        tmp_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pdf_path = tmp_dir / "doc.pdf"
+        pdf_path.write_bytes(_PDF_BYTES)
+        return pdf_path
+
+    def _assert_registered_media(self, url: str, expected_bytes: bytes) -> None:
+        file_id = _calculate_file_id(expected_bytes, "application/pdf")
+        media_file = self.media_file_storage.get_file(file_id)
+        assert media_file.mimetype == "application/pdf"
+        assert media_file.content == expected_bytes
+        assert url == self.media_file_storage.get_url(file_id)
+        assert url.startswith(MEDIA_ENDPOINT)
+        assert url.endswith(".pdf")
+
+    @parameterized.expand(
+        [
+            ("https", _URL, _URL),
+            ("http", "http://example.com/doc.pdf", "http://example.com/doc.pdf"),
+            ("surrounding_whitespace", f"  {_URL}\n", _URL),
+        ]
     )
+    def test_http_urls_pass_through(self, _: str, data: str, expected: str) -> None:
+        """http(s) URLs reach the frontend unchanged, without a media file."""
+        st.pdf(data)
 
-    def test_pdf_url(self):
-        """Test PDF with URL."""
-        # Use a fake URL to avoid dependency on external resources
-        url = "https://example.com/fake-document.pdf"
-        st.pdf(url)
+        assert self._pdf_proto().url == expected
+        assert self.media_file_storage._files_by_id == {}
 
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
+    @parameterized.expand(
+        [
+            ("ftp", "ftp://example.com/doc.pdf"),
+            ("data_uri", "data:application/pdf;base64,JVBERi0xLjQ="),
+            ("relative_static_url", "./app/static/doc.pdf"),
+        ]
+    )
+    def test_other_strings_are_read_as_files(self, _: str, data: str) -> None:
+        """A string that is not an http(s) URL is a file path."""
+        with pytest.raises(StreamlitAPIException) as exc:
+            st.pdf(data)
 
-        # Parse the JSON args to check the parameters
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"] == url
-        assert json_args["height"] == "500"  # Height is converted to string
+        assert exc.value.error_id == "pdf-unable-to-read-file"
+        assert str(exc.value).startswith(f"Unable to read file '{data}': ")
 
-    def test_pdf_with_height(self):
-        """Test PDF with custom height."""
-        url = "https://example.com/fake-document.pdf"
-        st.pdf(url, height=600)
+    @parameterized.expand(
+        [
+            ("bytes", lambda: _PDF_BYTES, _PDF_BYTES),
+            ("bytesio_reads_whole_buffer", _bytesio_mid_buffer, _PDF_BYTES),
+            ("uploaded_file_reads_whole_buffer", _uploaded_file_mid_buffer, _PDF_BYTES),
+        ]
+    )
+    def test_in_memory_data_is_registered_as_media(
+        self, _: str, make_data: Callable[[], Any], expected_bytes: bytes
+    ) -> None:
+        """Bytes and file-like objects are served from the media endpoint."""
+        st.pdf(make_data())
 
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
+        self._assert_registered_media(self._pdf_proto().url, expected_bytes)
 
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"] == url
-        assert json_args["height"] == "600"  # Height is converted to string
+    @parameterized.expand(
+        [
+            ("path", Path),
+            ("str", str),
+            ("str_with_whitespace", lambda path: f"  {path}  "),
+        ]
+    )
+    def test_local_files_are_registered_as_media(
+        self, _: str, to_data: Callable[[Path], Any]
+    ) -> None:
+        """A local file is read and served from the media endpoint."""
+        st.pdf(to_data(self._write_pdf_file()))
 
-    def test_pdf_with_height_stretch(self):
-        """Test PDF with stretch height."""
-        url = "https://example.com/fake-document.pdf"
-        st.pdf(url, height="stretch")
+        self._assert_registered_media(self._pdf_proto().url, _PDF_BYTES)
 
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
+    def test_open_file_reads_from_current_position(self) -> None:
+        """A file opened with open() is read from where it was left."""
+        with self._write_pdf_file().open("rb") as file:
+            file.read(4)
+            st.pdf(file)
 
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"] == url
-        assert (
-            json_args["height"] == "stretch"
-        )  # stretch is passed as "stretch" to component
+        self._assert_registered_media(self._pdf_proto().url, _PDF_BYTES[4:])
 
-    def test_pdf_with_bytes_data(self):
-        """Test PDF with raw bytes data."""
-        st.pdf(self.DUMMY_PDF_BYTES)
-
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
-
-        # Check that bytes are uploaded to media storage and passed as URL
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"].startswith("/media/")  # Media URL
-        assert json_args["height"] == "500"
-
-    def test_pdf_with_bytesio_data(self):
-        """Test PDF with BytesIO data."""
-        pdf_bytesio = io.BytesIO(self.DUMMY_PDF_BYTES)
-        st.pdf(pdf_bytesio)
-
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
-
-        # Check that bytes are uploaded to media storage and passed as URL
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"].startswith("/media/")  # Media URL
-        assert json_args["height"] == "500"
-
-    def test_pdf_with_file_like_object(self):
-        """Test PDF with file-like object (simulating UploadedFile)."""
-
-        # Create a mock file-like object
-        class MockUploadedFile:
-            def __init__(self, data):
-                self._data = data
-
-            def read(self):
-                return self._data
-
-        mock_file = MockUploadedFile(self.DUMMY_PDF_BYTES)
-        st.pdf(mock_file)
-
-        element = self.get_delta_from_queue().new_element
-        assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
-
-        # Check that bytes are uploaded to media storage and passed as URL
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["file"].startswith("/media/")  # Media URL
-        assert json_args["height"] == "500"
-
-    def test_pdf_with_path_object(self):
-        """Test PDF with Path object."""
-        # Create a temporary file to test with
-        import os
-        import tempfile
-
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_file:
-            tmp_file.write(self.DUMMY_PDF_BYTES)
-            tmp_file_path = tmp_file.name
-
-        try:
-            path_obj = Path(tmp_file_path)
-            st.pdf(path_obj)
-
-            element = self.get_delta_from_queue().new_element
-            assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
-
-            json_args = json.loads(element.bidi_component.json)
-            # For file paths, the content is uploaded to media storage
-            assert json_args["file"].startswith("/media/")  # Media URL
-            assert json_args["height"] == "500"
-        finally:
-            # Clean up the temporary file
-            os.unlink(tmp_file_path)
-
-    def test_pdf_with_local_file_path_string(self):
-        """Test PDF with local file path as string."""
-        # Create a temporary file to test with
-        import os
-        import tempfile
-
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_file:
-            tmp_file.write(self.DUMMY_PDF_BYTES)
-            tmp_file_path = tmp_file.name
-
-        try:
-            st.pdf(tmp_file_path)
-
-            element = self.get_delta_from_queue().new_element
-            assert element.bidi_component.component_name == "streamlit-pdf.pdf_viewer"
-
-            json_args = json.loads(element.bidi_component.json)
-            # For file paths, the content is uploaded to media storage
-            assert json_args["file"].startswith("/media/")  # Media URL
-            assert json_args["height"] == "500"
-        finally:
-            # Clean up the temporary file
-            os.unlink(tmp_file_path)
-
-    def test_pdf_with_invalid_file_path(self):
-        """Test PDF with invalid file path."""
-        invalid_path = "/nonexistent/path/to/file.pdf"
-
-        with pytest.raises(
-            StreamlitAPIException, match=f"Unable to read file '{invalid_path}'"
+    @parameterized.expand(
+        [
+            ("missing", FileNotFoundError(2, "No such file or directory")),
+            ("permission", PermissionError(13, "Permission denied")),
+        ]
+    )
+    def test_unreadable_file_raises(self, _: str, error: OSError) -> None:
+        """Missing and unreadable files raise a StreamlitAPIException."""
+        with (
+            patch("streamlit.elements.pdf.open", side_effect=error, create=True),
+            pytest.raises(StreamlitAPIException) as exc,
         ):
-            st.pdf(invalid_path)
+            st.pdf("doc.pdf")
 
-    def test_pdf_with_none_data(self):
-        """Test PDF with None data."""
+        assert exc.value.error_id == "pdf-unable-to-read-file"
+        assert str(exc.value) == f"Unable to read file 'doc.pdf': {error}"
+        assert exc.value.__cause__ is error
+
+    def test_other_os_errors_propagate(self) -> None:
+        """Only missing and unreadable files are converted."""
+        error = IsADirectoryError(21, "Is a directory")
+        with (
+            patch("streamlit.elements.pdf.open", side_effect=error, create=True),
+            pytest.raises(IsADirectoryError),
+        ):
+            st.pdf("some_dir")
+
+    def test_none_data_raises(self) -> None:
+        """``data`` is required, and is checked before ``height``."""
         with pytest.raises(
             StreamlitMissingRequiredParameterError,
             match=r"`data` parameter is required",
         ):
-            st.pdf(None)
+            st.pdf(None, height="content")
 
-    def test_pdf_with_unsupported_data_type(self):
-        """Test PDF with unsupported data type."""
-        unsupported_data = {"not": "supported"}
-
+    @parameterized.expand([("int", 123), ("dict", {"not": "supported"})])
+    def test_unsupported_data_type_raises(self, _: str, data: object) -> None:
+        """Unsupported ``data`` types raise a type error."""
         with pytest.raises(
-            StreamlitInvalidParameterTypeError,
-            match=r"Invalid `data` type",
+            StreamlitInvalidParameterTypeError, match=r"Invalid `data` type"
         ):
-            st.pdf(unsupported_data)
+            st.pdf(data)
+
+        assert self.get_all_deltas_from_queue() == []
 
     @parameterized.expand(
         [
-            "invalid",
-            "content",  # content is not allowed for PDF
-            -100,
-            0,
-            100.5,
+            ("default", {}, "pixel_height", 500),
+            ("pixels", {"height": 600}, "pixel_height", 600),
+            ("stretch", {"height": "stretch"}, "use_stretch", True),
         ]
     )
-    def test_pdf_with_invalid_height(self, height):
-        """Test PDF with invalid height values."""
-        url = "https://example.com/fake-document.pdf"
-        with pytest.raises(StreamlitAPIException) as e:
-            st.pdf(url, height=height)
-        assert "Invalid height" in str(e.value)
-
-    def test_pdf_height_as_integer_gets_stringified(self):
-        """Test that integer height values are converted to strings for the component."""
-        url = "https://example.com/fake-document.pdf"
-        st.pdf(url, height=450)
+    def test_height(
+        self, _: str, kwargs: dict[str, Any], field: str, expected: object
+    ) -> None:
+        """Height goes to the layout config; width always stretches."""
+        st.pdf(_URL, **kwargs)
 
         element = self.get_delta_from_queue().new_element
-        json_args = json.loads(element.bidi_component.json)
-        # Component should receive height as string
-        assert json_args["height"] == "450"
-        assert isinstance(json_args["height"], str)
+        assert element.height_config.WhichOneof("height_spec") == field
+        assert getattr(element.height_config, field) == expected
+        assert element.width_config.use_stretch is True
 
-    def test_pdf_alt_is_forwarded_when_nonempty(self) -> None:
-        """Non-empty alt is passed through to streamlit-pdf as a kwarg."""
-        url = "https://example.com/fake-document.pdf"
-        with patch("streamlit.elements.pdf._get_pdf_component") as mock_get:
-            mock_component = mock_get.return_value
-            mock_component.return_value = None
-            st.pdf(url, alt="Q3 2026 financial report")
+    @parameterized.expand(
+        [
+            ("invalid_string", "invalid"),
+            ("content", "content"),
+            ("negative", -100),
+            ("zero", 0),
+            ("float", 100.5),
+        ]
+    )
+    def test_invalid_height_raises(self, _: str, height: Any) -> None:
+        """Invalid heights raise before the data is read."""
+        with pytest.raises(StreamlitInvalidHeightError, match="Invalid height"):
+            st.pdf("/nonexistent/doc.pdf", height=height)
 
-        mock_component.assert_called_once()
-        kwargs = mock_component.call_args.kwargs
-        assert kwargs["alt"] == "Q3 2026 financial report"
-        assert kwargs["file"] == url
+    @parameterized.expand(
+        [
+            ("plain", "Q3 2026 financial report", "Q3 2026 financial report"),
+            ("stripped", "  Q3 report  ", "Q3 report"),
+            (
+                "adversarial_plain_text",
+                'Report of "A < B" & totals <script>alert(1)</script>',
+                'Report of "A < B" & totals <script>alert(1)</script>',
+            ),
+        ]
+    )
+    def test_alt(self, _: str, alt: str, expected: str) -> None:
+        """A non-blank ``alt`` is stripped and sent as plain text."""
+        st.pdf(_URL, alt=alt)
 
-    def test_pdf_alt_omitted_from_component_when_blank(self) -> None:
-        """Blank / omitted alt is not forwarded (older streamlit-pdf compat)."""
-        url = "https://example.com/fake-document.pdf"
-        with patch("streamlit.elements.pdf._get_pdf_component") as mock_get:
-            mock_component = mock_get.return_value
-            mock_component.return_value = None
+        assert self._pdf_proto().alt == expected
 
-            st.pdf(url)
-            assert "alt" not in mock_component.call_args.kwargs
+    @parameterized.expand([("omitted", None), ("empty", ""), ("whitespace", "   ")])
+    def test_blank_alt_is_unset(self, _: str, alt: str | None) -> None:
+        """Blank or omitted ``alt`` leaves the field unset."""
+        st.pdf(_URL, alt=alt)
 
-            st.pdf(url, alt=None)
-            assert "alt" not in mock_component.call_args.kwargs
+        assert not self._pdf_proto().HasField("alt")
 
-            st.pdf(url, alt="")
-            assert "alt" not in mock_component.call_args.kwargs
+    @parameterized.expand([("str", "my_key", "my_key"), ("int", 5, "5")])
+    def test_key_sets_element_id(self, _: str, key: Any, expected_key: str) -> None:
+        """A key gives the element an ID that carries the key."""
+        st.pdf(_URL, key=key)
 
-            st.pdf(url, alt="  ")
-            assert "alt" not in mock_component.call_args.kwargs
+        assert user_key_from_element_id(self._pdf_proto().id) == expected_key
 
-    def test_pdf_alt_strips_whitespace(self) -> None:
-        """Leading and trailing whitespace is stripped before forwarding alt."""
-        url = "https://example.com/fake-document.pdf"
-        with patch("streamlit.elements.pdf._get_pdf_component") as mock_get:
-            mock_component = mock_get.return_value
-            mock_component.return_value = None
-            st.pdf(url, alt="  Q3 report  ")
+    def test_keyed_id_ignores_other_parameters(self) -> None:
+        """A keyed viewer keeps its ID when the document or options change."""
+        with patch("streamlit.elements.lib.utils._register_element_id"):
+            st.pdf(_URL, key="doc")
+            first_id = self._pdf_proto().id
+            st.pdf(_PDF_BYTES, key="doc", height=300, alt="Report")
 
-        assert mock_component.call_args.kwargs["alt"] == "Q3 report"
+        assert self._pdf_proto().id == first_id
 
-    def test_pdf_alt_appears_in_component_json(self) -> None:
-        """Non-empty alt appears on the bidi component JSON (streamlit-pdf>=2.1.0)."""
-        url = "https://example.com/fake-document.pdf"
-        st.pdf(url, alt="Q3 2026 financial report")
+    def test_unkeyed_pdfs_have_no_id(self) -> None:
+        """Two identical unkeyed viewers are positional and do not clash."""
+        st.pdf(_PDF_BYTES)
+        st.pdf(_PDF_BYTES)
 
-        element = self.get_delta_from_queue().new_element
-        json_args = json.loads(element.bidi_component.json)
-        assert json_args["alt"] == "Q3 2026 financial report"
+        deltas = self.get_all_deltas_from_queue()
+        assert [delta.new_element.pdf.id for delta in deltas] == ["", ""]
 
-    def test_pdf_alt_preserves_adversarial_plain_text(self) -> None:
-        """Quotes and angle brackets stay literal in the component JSON."""
-        adversarial = 'Report of "A < B" & totals <script>alert(1)</script>'
-        st.pdf("https://example.com/fake-document.pdf", alt=adversarial)
+    @parameterized.expand(
+        [
+            ("pdf", lambda: st.pdf(_URL, key="shared")),
+            ("text_input", lambda: st.text_input("Label", key="shared")),
+        ]
+    )
+    def test_duplicate_key_raises(self, _: str, first: Callable[[], Any]) -> None:
+        """A key already used by another element or widget raises."""
+        first()
 
-        element = self.get_delta_from_queue().new_element
-        assert json.loads(element.bidi_component.json)["alt"] == adversarial
+        with pytest.raises(StreamlitDuplicateElementKey):
+            st.pdf(_PDF_BYTES, key="shared")
+
+    def test_media_coordinates_follow_the_container(self) -> None:
+        """PDFs in different containers register media at their own coordinates."""
+        left, right = st.columns(2)
+        media_file_mgr = Runtime.instance().media_file_mgr
+        with patch.object(media_file_mgr, "add", wraps=media_file_mgr.add) as add:
+            left.pdf(_PDF_BYTES)
+            right.pdf(_PDF_BYTES + b"\n")
+
+        left_coordinates, right_coordinates = (
+            call.args[2] for call in add.call_args_list
+        )
+        assert left_coordinates != right_coordinates
+
+    def test_returns_delta_generator(self) -> None:
+        """st.pdf returns the DeltaGenerator of the new element."""
+        assert isinstance(st.pdf(_URL), DeltaGenerator)
+
+    def test_bare_execution_sends_empty_url(self) -> None:
+        """Without a runtime there is no media file manager to register with."""
+        with patch("streamlit.runtime.exists", return_value=False):
+            st.pdf(_PDF_BYTES)
+
+        assert self._pdf_proto().url == ""
+        assert self.media_file_storage._files_by_id == {}
+
+    def test_cached_pdf_replays_its_media(self) -> None:
+        """Inside st.cache_data, the media file is saved for replay."""
+
+        @st.cache_data(show_spinner=False)
+        def show_pdf() -> None:
+            st.pdf(_PDF_BYTES)
+
+        with patch.object(
+            caching, "save_media_data", wraps=caching.save_media_data
+        ) as save_media_data:
+            show_pdf()
+            first_url = self._pdf_proto().url
+            save_media_data.assert_called_once_with(_PDF_BYTES, "application/pdf", ANY)
+            show_pdf()
+
+        assert self._pdf_proto().url == first_url
+        assert not any(
+            delta.new_element.HasField("exception")
+            for delta in self.get_all_deltas_from_queue()
+        )
+
+
+class PdfAgentDescriptionTest(DeltaGeneratorTestCase):
+    """st.pdf's agent API description."""
+
+    def _description(self, produce: Callable[[], object]) -> dict[str, Any]:
+        agent_spec.register_agent_session(self.script_run_ctx.session_id)
+        try:
+            produce()
+        finally:
+            agent_spec.forget_agent_session(self.script_run_ctx.session_id)
+        return json.loads(self.get_message_from_queue().metadata.agent_props)
+
+    def test_keyed_url_with_alt(self) -> None:
+        """A keyed URL viewer reports its key, URL, and alt."""
+        description = self._description(
+            lambda: st.pdf(_URL, key="report", alt="Q3 report", height=300)
+        )
+
+        assert description == {
+            "type": "pdf",
+            "key": self.get_delta_from_queue().new_element.pdf.id,
+            "props": {"url": _URL, "alt": "Q3 report"},
+        }
+
+    def test_unkeyed_bytes(self) -> None:
+        """Bytes report the media URL, and no key, alt, or support."""
+        description = self._description(lambda: st.pdf(_PDF_BYTES))
+
+        assert description == {
+            "type": "pdf",
+            "props": {"url": self.get_delta_from_queue().new_element.pdf.url},
+        }
+        assert description["props"]["url"].startswith(MEDIA_ENDPOINT)
+
+    def test_not_recorded_for_browser_sessions(self) -> None:
+        """Browser sessions carry no description."""
+        st.pdf(_URL)
+
+        assert not self.get_message_from_queue().metadata.agent_props
