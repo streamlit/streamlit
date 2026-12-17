@@ -33,6 +33,7 @@ def test_reset_clears_all_fields() -> None:
     shared.widget_user_keys_this_run.check_and_add("key")
     shared.form_ids_this_run.check_and_add("form")
     shared.new_fragment_ids.check_and_add("fragment")
+    shared.fragment_rerun_ids.append("fragment")
     shared.track_command(_make_command("markdown"), max_per_command=5, max_total=10)
     run_stats = shared.stats
     run_stats.current_thread_stats().command_time = 1.0
@@ -55,6 +56,7 @@ def test_reset_clears_all_fields() -> None:
     assert "key" not in shared.widget_user_keys_this_run
     assert "form" not in shared.form_ids_this_run
     assert "fragment" not in shared.new_fragment_ids
+    assert shared.fragment_rerun_ids == []
     assert shared.tracked_commands == ()
     assert shared.tracked_commands_count == 0
     assert shared.command_count_for("markdown") == 0
