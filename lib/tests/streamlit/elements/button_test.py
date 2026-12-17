@@ -628,13 +628,16 @@ class ButtonTest(DeltaGeneratorTestCase):
     def test_button_invalid_size_error_lists_all_options(
         self, name: str, command: Callable[..., Any]
     ):
-        """An unknown size raises a StreamlitValueError that lists every option."""
-        with pytest.raises(StreamlitValueError) as exc_info:
-            command(size="huge")
-        message = str(exc_info.value)
-        assert "size" in message
-        for option in ("'small'", "'medium'", "'large'"):
-            assert option in message
+        """An unknown size, including the removed "xsmall", raises a
+        StreamlitValueError that lists every option."""
+        for invalid_size in ("huge", "xsmall"):
+            with pytest.raises(StreamlitValueError) as exc_info:
+                command(size=invalid_size)
+            message = str(exc_info.value)
+            assert "size" in message
+            for option in ("'small'", "'medium'", "'large'"):
+                assert option in message
+            assert "'xsmall'" not in message.split("Got", maxsplit=1)[0]
 
     @parameterized.expand(
         [

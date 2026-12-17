@@ -741,7 +741,7 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
 def test_popover_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """Capture all four presets together so relative-height regressions are visible."""
+    """Capture all size presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "popover_sizes")
     expect(size_row.get_by_test_id("stPopover")).to_have_count(3)
     assert_snapshot(size_row, name="st_popover-sizes")

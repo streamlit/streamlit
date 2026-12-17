@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     assert_type(popover("Test", wrap=False), PopoverContainer)
     assert_type(popover("Test", wrap=None), PopoverContainer)
 
-    # size parameter accepts the four public sizes or None
+    # size parameter accepts the public sizes or None
     assert_type(popover("Test", size=None), PopoverContainer)
     assert_type(popover("Test", size="small"), PopoverContainer)
     assert_type(popover("Test", size="medium"), PopoverContainer)

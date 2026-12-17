@@ -76,9 +76,9 @@ An explicit value, including `"large"`, always wins ($3).
 
 Each height already exists in Streamlit: `"small"` is the height of a checkbox or toggle,
 `"medium"` the default height of pills and segmented controls, and `"large"` the height of
-text inputs and buttons. Padding columns are relative to the `"large"` default. The tighter line height is what keeps
-a single-line label inside 1.5rem: the default line height of 1.6 on a 1rem font is already
-taller than 24px.
+text inputs and buttons. Padding columns are relative to the `"large"` default. The tighter
+line height is what keeps a single-line label inside 1.5rem: the default line height of 1.6
+on a 1rem font is already taller than 24px.
 
 Design confirmed these minimum heights. Exact padding stays a theme token and can change
 without an API change.
@@ -167,11 +167,9 @@ with st.form("search"):
 ### Container defaults
 
 Because `None` means "not set", a container can supply a default for the buttons inside it
-without overriding an author's explicit choice. The `st.card` spec lists a compact density
-(about 2rem, which is `"medium"`) for header buttons as a follow-up. That change would apply to
-buttons whose `size` is `None` and leave explicit values, including `"large"`, alone. This
-spec adds no container default. It only keeps the contract that makes one possible without a
-breaking change.
+without overriding an author's explicit choice. `st.card` uses this for `header_extras`:
+button-like widgets there render as `"small"` (1.5rem) when `size` is `None`, and an explicit
+value, including `"large"`, always wins. Buttons in the card body keep the standard height.
 
 ### Accessibility floor
 
@@ -246,8 +244,7 @@ read as spacing.
 the issue proposed (`compact`, `default`, `large`). Each value reuses a height that an existing
 element already has, so a sized button lines up with the checkboxes, pills, or inputs beside it,
 and the steps are evenly 8px apart. An intermediate 1.75rem step was considered and dropped
-because no element has that height. A finer step can be added later without changing existing
-values.
+because no element has that height. The scale is meant to stay at three values.
 
 **No size above the default.** `"large"` is today's height and the largest step. Larger buttons
 are not a use case for dashboards or dense layouts, and design chose not to add a step above
