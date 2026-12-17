@@ -100,6 +100,7 @@ def test_shared_values_populate_values() -> None:
         {
             "primary_color": "#ff4b4b",
             "background_color": "rgb(1, 2, 3)",
+            "dataframe_header_text_color": "#222",
             "show_widget_border": False,
             "base_radius": "8px",
             "chart_categorical_colors": ["#111", "#222"],
@@ -108,6 +109,7 @@ def test_shared_values_populate_values() -> None:
 
     assert override.values.primary_color == "#ff4b4b"
     assert override.values.background_color == "rgb(1, 2, 3)"
+    assert override.values.dataframe_header_text_color == "#222"
     assert override.values.show_widget_border is False
     assert override.values.HasField("show_widget_border")
     assert override.values.base_radius == "8px"

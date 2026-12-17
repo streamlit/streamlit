@@ -65,6 +65,7 @@ class ThemeVariantConfig(TypedDict, total=False):
     border_color: str
     dataframe_border_color: str
     dataframe_header_background_color: str
+    dataframe_header_text_color: str
     show_widget_border: bool
     base_radius: str
     button_radius: str
@@ -96,6 +97,7 @@ _COLOR_KEYS: Final[frozenset[str]] = frozenset(
         "border_color",
         "dataframe_border_color",
         "dataframe_header_background_color",
+        "dataframe_header_text_color",
     }
 )
 _BOOL_KEYS: Final[frozenset[str]] = frozenset({"link_underline", "show_widget_border"})

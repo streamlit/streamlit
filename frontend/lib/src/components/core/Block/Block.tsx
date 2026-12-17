@@ -22,7 +22,11 @@ import {
   useMemo,
 } from "react"
 
-import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
+import {
+  Block as BlockProto,
+  streamlit,
+  type ThemeOverride,
+} from "@streamlit/protobuf"
 
 import { BlockNode } from "~lib/AppNode"
 import {
@@ -42,6 +46,7 @@ import {
   type MinFlexElementWidth,
   shouldWidthStretch,
 } from "~lib/components/core/Layout/utils"
+import { ScopedThemeProvider } from "~lib/components/core/ScopedThemeProvider"
 import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
 import Card from "~lib/components/elements/Card/Card"
 import ChatMessage from "~lib/components/elements/ChatMessage/ChatMessage"
@@ -53,6 +58,10 @@ import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBr
 import Form from "~lib/components/widgets/Form/Form"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
+import {
+  getThemeOverrideSurfaceFlags,
+  type ThemeOverrideSurfaceFlags,
+} from "~lib/theme/patchThemeFromOverride"
 import { sizes } from "~lib/theme/primitives/sizes"
 import { notNullOrUndefined } from "~lib/util/utils"
 
@@ -269,6 +278,8 @@ interface FlexBoxContainerProps extends BaseBlockProps {
   node: BlockNode
   /** The block's skeleton state, from `BlockNodeRenderer`. */
   skeletonSlot?: SkeletonSlot
+  /** Paint the scoped theme's background and text colors. */
+  scopedSurface?: ThemeOverrideSurfaceFlags
 }
 
 /**
@@ -352,6 +363,8 @@ export const FlexBoxContainer = (
     align: props.node.deltaBlock.flexContainer?.align,
     justify: props.node.deltaBlock.flexContainer?.justify,
     $fillJustify: fillGridCell ? parentContext?.fillJustify : undefined,
+    $applyBackgroundColor: props.scopedSurface?.applyBackgroundColor,
+    $applyTextColor: props.scopedSurface?.applyTextColor,
   }
 
   const userKey = getKeyFromId(props.node.deltaBlock.id)
@@ -420,6 +433,31 @@ export const FlexBoxContainer = (
         </SkeletonSlotContents>
       </StyledFlexContainerBlock>
     </FlexContextProvider>
+  )
+}
+
+/**
+ * Wraps a flex container in the provider for its `theme` override. An empty
+ * override passes the parent theme through the same provider, so a container
+ * that gains or loses a theme keeps its contents mounted.
+ */
+function ScopedFlexBoxContainer({
+  themeOverride,
+  ...props
+}: FlexBoxContainerProps & {
+  themeOverride: ThemeOverride.$Properties
+}): ReactElement {
+  const parentTheme = useEmotionTheme()
+  return (
+    <ScopedThemeProvider override={themeOverride}>
+      <FlexBoxContainer
+        {...props}
+        scopedSurface={getThemeOverrideSurfaceFlags(
+          themeOverride,
+          parentTheme
+        )}
+      />
+    </ScopedThemeProvider>
   )
 }
 
@@ -551,7 +589,14 @@ export const BlockNodeRenderer = (
   )
 
   if (checkFlexContainerBackwardsCompatibile(node.deltaBlock)) {
-    containerElement = (
+    const themeOverride = node.deltaBlock.theme
+    containerElement = notNullOrUndefined(themeOverride) ? (
+      <ScopedFlexBoxContainer
+        {...childProps}
+        themeOverride={themeOverride}
+        skeletonSlot={skeletonSlot}
+      />
+    ) : (
       <FlexBoxContainer {...childProps} skeletonSlot={skeletonSlot} />
     )
   }
