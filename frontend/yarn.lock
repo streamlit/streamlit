@@ -2395,9 +2395,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@microlink/react-json-view@npm:^1.31.56":
-  version: 1.31.56
-  resolution: "@microlink/react-json-view@npm:1.31.56"
+"@microlink/react-json-view@npm:^1.31.58":
+  version: 1.31.58
+  resolution: "@microlink/react-json-view@npm:1.31.58"
   dependencies:
     react-base16-styling: "npm:~0.10.0"
     react-lifecycles-compat: "npm:~3.0.4"
@@ -2405,7 +2405,7 @@ __metadata:
   peerDependencies:
     react: ">= 15"
     react-dom: ">= 15"
-  checksum: 10c0/d01622a071a17feb36adb6b630a9b9367a1545433cb6390b6c0c4d549a96d4401ce63dc7793de03eb837fcb7a7b53e89211a9ae75ce8d8c2f73d1d968dc344ff
+  checksum: 10c0/a9a73c33170d8e7cefdba3b35d8516df2c9f444418c40652070683f3f177d5c6198ac51738c3720c94587ec451a52a9738810ad3b88ac1cee8f3ae4b4d141e93
   languageName: node
   linkType: hard
 
@@ -3468,7 +3468,7 @@ __metadata:
     "@luma.gl/core": "npm:^9.4.3"
     "@luma.gl/engine": "npm:^9.4.3"
     "@luma.gl/shadertools": "npm:^9.4.2"
-    "@microlink/react-json-view": "npm:^1.31.56"
+    "@microlink/react-json-view": "npm:^1.31.58"
     "@sindresorhus/slugify": "npm:^4.0.1"
     "@streamlit/component-v2-lib": "workspace:^"
     "@streamlit/connection": "workspace:^"
