@@ -195,16 +195,14 @@ df = full_df[full_df["date"].dt.year.isin(selected_years)].assign(
 
 ratio_cols = st.columns([3, 1])
 
-with ratio_cols[0].container(border=True, height="stretch"):
-    st.subheader("Temperature", icon=":material/thermostat:")
+with ratio_cols[0].card("Temperature", icon=":material/thermostat:"):
     st.echarts_chart(
         temperature_option(df),
         height=CHART_HEIGHT,
         alt="Daily high and low temperatures by year",
     )
 
-with ratio_cols[1].container(border=True, height="stretch"):
-    st.subheader("Weather distribution")
+with ratio_cols[1].card("Weather distribution", icon=":material/donut_large:"):
     weather_days = (
         df["weather"]
         .value_counts()
@@ -233,8 +231,7 @@ with ratio_cols[1].container(border=True, height="stretch"):
 
 cols = st.columns(2)
 
-with cols[0].container(border=True, height="stretch"):
-    st.subheader("Wind", icon=":material/air:")
+with cols[0].card("Wind", icon=":material/air:"):
     wind = df.pivot_table(
         index="day", columns="year", values="wind", observed=True
     ).reset_index()
@@ -244,8 +241,7 @@ with cols[0].container(border=True, height="stretch"):
         alt="Daily wind speed by day of year",
     )
 
-with cols[1].container(border=True, height="stretch"):
-    st.subheader("Precipitation", icon=":material/water_drop:")
+with cols[1].card("Precipitation", icon=":material/water_drop:"):
     precipitation = df.pivot_table(
         index="month",
         columns="year",
@@ -261,8 +257,7 @@ with cols[1].container(border=True, height="stretch"):
 
 cols = st.columns(2)
 
-with cols[0].container(border=True, height="stretch"):
-    st.subheader("Monthly weather breakdown", icon=":material/calendar_month:")
+with cols[0].card("Monthly weather breakdown", icon=":material/calendar_month:"):
     # Share (0-1) of each month's days per weather type, in the donut's
     # weather order so each type has the same color in both charts.
     weather_mix = pd.crosstab(df["month"], df["weather"], normalize="index")
@@ -289,9 +284,7 @@ with cols[0].container(border=True, height="stretch"):
         alt="Monthly mix of weather types",
     )
 
-with cols[1].container(border=True, height="stretch"):
-    st.subheader("Raw data", icon=":material/table:")
-
+with cols[1].card("Raw data", icon=":material/table:"):
     st.dataframe(
         df.drop(columns=["year", "month", "day"]),
         height=CHART_HEIGHT,

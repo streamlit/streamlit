@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
+import numpy as np
 import pytest
 from parameterized import param, parameterized
 
@@ -27,6 +30,8 @@ from streamlit.commands.page_config import (
 )
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitBadTimeStringError,
+    StreamlitInvalidParameterTypeError,
     StreamlitInvalidURLError,
     StreamlitValueError,
 )
@@ -183,6 +188,107 @@ class PageConfigTest(DeltaGeneratorTestCase):
         st.set_page_config(menu_items={})
         c = self.get_message_from_queue().page_config_changed.menu_items
         assert c.about_section_md == ""
+
+    def test_set_page_config_run_every_omitted(self) -> None:
+        """Omitting ``run_every`` leaves the protobuf field unset."""
+        st.set_page_config(page_title="Hello")
+        c = self.get_message_from_queue().page_config_changed
+        assert not c.HasField("run_every")
+
+    def test_set_page_config_run_every_none(self) -> None:
+        """Explicit ``run_every=None`` encodes ``0.0`` to disable auto-rerun."""
+        st.set_page_config(run_every=None)
+        c = self.get_message_from_queue().page_config_changed
+        assert c.HasField("run_every")
+        assert c.run_every == 0.0
+
+    @parameterized.expand(
+        [
+            param("min_int", 1, 1.0),
+            param("min_float", 1.0, 1.0),
+            param("int_seconds", 5, 5.0),
+            param("float_seconds", 2.5, 2.5),
+            param("min_str", "1s", 1.0),
+            param("str_seconds", "5s", 5.0),
+            param("str_minutes", "1m", 60.0),
+            param("str_compound", "1h23s", 3623.0),
+            param("min_timedelta", timedelta(seconds=1), 1.0),
+            param("timedelta", timedelta(minutes=2, seconds=30), 150.0),
+            param("numpy_int", np.int64(5), 5.0),
+        ]
+    )
+    def test_set_page_config_run_every_valid(
+        self, _name: str, value: Any, expected: float
+    ) -> None:
+        """Valid ``run_every`` values resolve to float seconds on the proto."""
+        st.set_page_config(run_every=value)
+        c = self.get_message_from_queue().page_config_changed
+        assert c.HasField("run_every")
+        assert c.run_every == expected
+
+    @parameterized.expand(
+        [
+            param("zero_int", 0),
+            param("zero_float", 0.0),
+            param("negative_int", -5),
+            param("sub_second_float", 0.5),
+            param("just_under_one", 0.999),
+            param("zero_str", "0s"),
+            param("negative_str", "-1s"),
+            param("sub_second_str", "500ms"),
+            param("zero_timedelta", timedelta(0)),
+            param("sub_second_timedelta", timedelta(milliseconds=999)),
+            param("negative_timedelta", timedelta(seconds=-10)),
+            param("nan", float("nan")),
+            param("pos_inf", float("inf")),
+            param("neg_inf", float("-inf")),
+        ]
+    )
+    def test_set_page_config_run_every_below_min_or_non_finite(
+        self, _name: str, invalid_value: int | float | timedelta | str
+    ) -> None:
+        """Values below 1 second or non-finite raise ``StreamlitValueError``."""
+        with pytest.raises(
+            StreamlitValueError,
+            match=r"at least 1 second.*run_every=None",
+        ):
+            st.set_page_config(run_every=invalid_value)
+
+    @parameterized.expand(
+        [
+            param("empty", ""),
+            param("garbage", "abc"),
+            param("nat", "NaT"),
+            param("unknown_unit", "5lightyears"),
+        ]
+    )
+    def test_set_page_config_run_every_bad_time_string(
+        self, _name: str, invalid_string: str
+    ) -> None:
+        """Unparseable time strings raise ``StreamlitBadTimeStringError``."""
+        with pytest.raises(StreamlitBadTimeStringError):
+            st.set_page_config(run_every=invalid_string)
+
+    @parameterized.expand(
+        [
+            param("bool_true", True),
+            param("bool_false", False),
+            param("numpy_timedelta64", np.timedelta64(5000, "ms")),
+            param("list", [5]),
+            param("dict", {"seconds": 5}),
+        ]
+    )
+    def test_set_page_config_run_every_invalid_type(
+        self, _name: str, invalid_value: object
+    ) -> None:
+        """Unsupported types (including ``bool``) raise ``StreamlitInvalidParameterTypeError``."""
+        with pytest.raises(StreamlitInvalidParameterTypeError, match="run_every"):
+            st.set_page_config(run_every=invalid_value)  # type: ignore[arg-type]
+
+    def test_set_page_config_run_every_is_keyword_only(self) -> None:
+        """``run_every`` cannot be passed as a 6th positional argument."""
+        with pytest.raises(TypeError):
+            st.set_page_config(None, None, None, None, None, 5)  # type: ignore[call-arg]
 
     @parameterized.expand(
         [

@@ -7,10 +7,10 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`. For a card with a title, use [`st.card`](#titled-cards), which is bordered by default.
+For a card with a title, use [`st.card`](#titled-cards), which is bordered by default. For untitled cards, use `border=True`. It's supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`.
 
 ```python
-# Container card
+# Untitled container card
 with st.container(border=True):
     st.line_chart(sales_data, alt="Sales over time")
 
@@ -33,6 +33,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 ```
 
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
+- Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
@@ -283,7 +284,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
         bind="query-params",
         label_visibility="collapsed",
     )
-    with st.popover("Filters", icon=":material/tune:"):
+    with st.popover("Filters", icon=":material/tune:", size="medium"):
         regions = st.pills(
             "Regions",
             REGIONS,
@@ -294,6 +295,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 ```
 
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
+- Standard buttons and popovers are 2.5rem tall; segmented controls and pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the whole row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 
@@ -313,10 +315,10 @@ Ready-to-use dashboard templates are available in `assets/templates/apps/`:
 
 | Template | Features |
 |----------|----------|
-| `dashboard-revenue` | Revenue BI dashboard: filter toolbar bound to the URL, certified KPIs, card headers with ⋮ menus and definition drawers, SQL popover, ECharts annotations and forecast, donut-to-table drill-down with a record drawer, parallel fragments with skeletons |
-| `dashboard-metrics` | Bordered `st.metric` KPI row with sparklines and skeletons drawn by the main script, `@st.fragment(parallel=True)` cards with `st.skeleton`, chart/table toggle, ECharts time series with zoom sliders, a category breakdown that morphs between lines and stacked bars, date filtering, reset callback |
+| `dashboard-revenue` | Revenue BI dashboard: filter toolbar bound to the URL, certified KPIs, `st.card` panels with ⋮ menus in `header_extras` and definition drawers, SQL popover, ECharts annotations and forecast, donut-to-table drill-down with a record drawer, parallel fragments with skeletons |
+| `dashboard-metrics` | Bordered `st.metric` KPI row with sparklines and skeletons drawn by the main script, `@st.fragment(parallel=True)` `st.card` panels with `st.skeleton`, a chart/table toggle and filters popover in `header_extras`, ECharts time series with zoom sliders, a category breakdown that morphs between lines and stacked bars, date filtering, reset callback |
 | `dashboard-companies` | Company leaderboard with a filter toolbar bound to the URL, sparkline and badge columns, a `ButtonColumn` that opens a company drawer, custom cache spinner |
-| `dashboard-feature-usage` | API endpoint usage analytics with a category control bound to the URL, starter kits, bordered cards, ECharts time series with a normalization toggle, conditional "Raw data" expander |
+| `dashboard-feature-usage` | API endpoint usage analytics with a category control bound to the URL, starter kits, `st.card` panels, ECharts time series with a normalization toggle, conditional "Raw data" expander |
 | `dashboard-seattle-weather` | Exploratory weather data visualization: an `st.grid` of metrics from a spec loop, year pills bound to the URL, ECharts range bars, donut, lines, and stacked bars |
 | `dashboard-stock-peers` | Stock peer comparison on the bundled Vega stocks dataset, with ECharts time series and URL-bound ticker and horizon filters |
 | `dashboard-background-report` | Slow query in a `@st.fragment(parallel=True)` with a URL-bound region filter in the main script, so the page stays responsive while the report loads; layout-first loading with skeletons drawn by the main script and the report's spinner text on its skeleton |
@@ -331,6 +333,7 @@ Each template uses synthetic data that can be replaced with real queries. See `a
 - `data-display.md` — Dataframes, column configuration, metric sparklines
 - `performance.md` — Caching and fragments for heavy dashboards
 - [st.container](https://docs.streamlit.io/develop/api-reference/layout/st.container)
+- [st.card](https://docs.streamlit.io/develop/api-reference/layout/st.card)
 - [st.metric](https://docs.streamlit.io/develop/api-reference/data/st.metric)
 - [st.columns](https://docs.streamlit.io/develop/api-reference/layout/st.columns)
 - [st.grid](https://docs.streamlit.io/develop/api-reference/layout/st.grid)
