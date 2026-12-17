@@ -79,6 +79,7 @@
     "d3-selection": "^3.0.1",
     "dompurify": "^3.5.0",
     "echarts": "^6.1.0",
+    "file-selector": "^5.0.2",
     "hoist-non-react-statics": "^3.3.2",
     "hotkeys-js": "^4.1.4",
     "immer": "^11.2.14",

@@ -3501,6 +3501,7 @@ __metadata:
     d3-selection: "npm:^3.0.1"
     dompurify: "npm:^3.5.0"
     echarts: "npm:^6.1.0"
+    file-selector: "npm:^5.0.2"
     hoist-non-react-statics: "npm:^3.3.2"
     hotkeys-js: "npm:^4.1.4"
     immer: "npm:^11.2.14"
