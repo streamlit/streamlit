@@ -200,11 +200,11 @@ export const StyledCardHeaderExtras = styled.div({
   minWidth: 0,
   maxWidth: "100%",
   // A badge is an inline-block with `vertical-align: middle`, which sits about
-  // 1px below the center of its text line. Centering it in a flex paragraph
-  // aligns it with the other controls in the slot.
-  "& p:has(> .stMarkdownBadge:only-child)": {
-    display: "flex",
-    alignItems: "center",
+  // 1px below the center of its text line. Aligning it to the top of the text
+  // centers it in the slot and leaves the surrounding text flow unchanged.
+  // The extra `p` selector outranks the Markdown badge style.
+  "& p span.stMarkdownBadge": {
+    verticalAlign: "text-top",
   },
 })
 

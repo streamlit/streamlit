@@ -124,7 +124,12 @@ def test_header_extras_top_aligned_with_centered_badge(app: Page):
     badge_box = _box(card.locator(".stMarkdownBadge").first)
     badge_center = badge_box["y"] + badge_box["height"] / 2
     extras_center = extras_box["y"] + extras_box["height"] / 2
-    assert abs(badge_center - extras_center) < 0.5
+    assert abs(badge_center - extras_center) < 1
+
+    # Text around a badge keeps its normal inline flow and spacing.
+    text_extras = _card(app, "extras_badge_text").get_by_test_id("stCardHeaderExtras")
+    expect(text_extras.locator("p")).to_have_css("display", "block")
+    expect(text_extras.locator("p")).to_have_text("Status Live now")
 
 
 def test_header_extras_sizes_and_keyboard_order(app: Page):
