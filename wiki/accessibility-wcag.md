@@ -4,7 +4,7 @@ Last updated: 2026-12-17. Re-audit a command when its accessible name, keyboard 
 
 This page is the **command** inventory (`st.*`). For default theme tokens and library shell chrome (including shared app-frame surfaces), see the [theme & shell chrome inventory](accessibility-theme.md).
 
-Streamlit targets **WCAG 2.2 Level A and AA**. This page shows, command by command, how Streamlit helps authors meet those criteria in their apps: what the library already handles, and which hooks (such as `alt` and `subtitles`) let authors cover their own content. Accessibility standards such as US Section 508 and EN 301 549 apply to the finished app, including that content, so this page is not a conformance claim for Streamlit itself. Streamlit's goal is to make accessible apps the easy default.
+Streamlit targets **WCAG 2.2 Level A and AA**. This page shows, command by command, how Streamlit helps authors meet those criteria in their apps: what the library already handles, and which hooks (such as `alt` and `subtitles`) let authors cover their own content. Under standards such as US Section 508 and EN 301 549, conformance is assessed on the finished app, including that content, and Streamlit's goal is to make accessible apps the easy default.
 
 ## Highlights
 

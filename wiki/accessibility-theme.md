@@ -4,7 +4,7 @@ Last updated: 2026-12-17. Re-audit when default theme tokens, focus-ring derivat
 
 This page is the **theme & shell chrome** inventory. For per-command `st.*` tables, see the [command inventory](accessibility-wcag.md).
 
-This inventory shows how Streamlit’s default light and dark themes support selected WCAG 2.2 A/AA criteria for contrast and control size, and how library-owned app-shell surfaces (header, sidebar, page navigation, main menu, overlays, toasts, and toolbars) support keyboard, focus, name/role, and status-message criteria. *Shell chrome* means library-rendered UI around and inside elements (app header, sidebar toggle, element toolbars, focus rings, help icons), as opposed to content the author supplies. Accessibility reviews assess the finished app, so this page is not a conformance claim for Streamlit itself. These defaults are the starting point every Streamlit app inherits; the scorecards below show where they already meet each criterion and where they fall short.
+This inventory shows how Streamlit’s default light and dark themes support selected WCAG 2.2 A/AA criteria for contrast and control size, and how library-owned app-shell surfaces (header, sidebar, page navigation, main menu, overlays, toasts, and toolbars) support keyboard, focus, name/role, and status-message criteria. *Shell chrome* means library-rendered UI around and inside elements (app header, sidebar toggle, element toolbars, focus rings, help icons), as opposed to content the author supplies. Conformance is assessed on the finished app, and these defaults are the starting point every Streamlit app inherits; the scorecards below show where they already meet each criterion and where they fall short.
 
 ## Highlights
 
