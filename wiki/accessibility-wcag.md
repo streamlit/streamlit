@@ -1,29 +1,36 @@
 # Streamlit WCAG command inventory
 
-Last updated: 2026-11-11. Re-audit a command when its accessible name, keyboard behavior, or role changes.
+Last updated: 2026-12-17. Re-audit a command when its accessible name, keyboard behavior, or role changes.
 
 This page is the **command** inventory (`st.*`). For default theme tokens and library shell chrome (including shared app-frame surfaces), see the [theme & shell chrome inventory](accessibility-theme.md).
 
-How Streamlit enables or blocks authors from meeting **WCAG 2.2 Level A and AA** in their apps. Conformance applies to the **app**, not the library — this page is not a claim that Streamlit itself is conformant.
+Streamlit targets **WCAG 2.2 Level A and AA**. This page shows, command by command, how Streamlit helps authors meet those criteria in their apps: what the library already handles, and which hooks (such as `alt` and `subtitles`) let authors cover their own content. Accessibility reviews such as US Section 508 and EN 301 549 assess the finished app, including that content, so Streamlit's goal is to make accessible apps the easy default.
 
-Accessibility audits (US Section 508, EN 301 549, and similar) evaluate the app an author ships, not Streamlit itself. Use this inventory to see, per command, whether public Streamlit **blocks** a criterion, **meets** it already, leaves it to the **author**, or treats it as **not this surface**.
+## Highlights
 
-**Current documented coverage:** media, charts, maps, data, embeds, and images audited during the `alt` rollout, plus the shared chrome those commands use (accessible names for 4.1.2 and element-toolbar target size for 2.5.8). Other widgets are out of scope until audited. Theme floors (1.4.3, 1.4.11, 2.5.8) and shell **2.4.1** are on the [theme inventory](accessibility-theme.md). Library-owned frame regions (header, sidebar, page nav, main menu, dialogs/popovers, toasts, toolbars) are scored under [Shared shell surfaces](accessibility-theme.md#shared-shell-surfaces). Page-level criteria such as 1.4.4 / 1.4.10 / 1.4.12 / 2.4.2 / 2.4.11 / 3.1.1 remain unscored.
+- **Built on accessible components.** Streamlit's interactive widgets are built on [React Aria](https://react-spectrum.adobe.com/react-aria/), Adobe's accessibility-first component library, which Adobe tests across browsers, devices, and screen readers. Text and number inputs, selectboxes and multiselects, date and time pickers, sliders, checkboxes and toggles, radio groups, pills and segmented controls, tabs, menu buttons, tooltips, and dialogs get their keyboard interaction, focus management, and ARIA semantics from it.
+- **Most audited commands have no library-side gaps.** For 18 of the 21 commands audited so far, authors can meet every criterion scored for the command with public Streamlit today. The remaining command-level work is concentrated in the canvas-based `st.dataframe` / `st.data_editor` grid and the `st.pdf` viewer; see [Open improvements](#open-improvements).
+- **Every audited media and data display can be named.** Charts, maps, diagrams, images, audio, video, tables, dataframes, iframes, and PDFs accept a keyword-only `alt` parameter that sets their accessible name. Element toolbar actions reuse it, so a chart's Fullscreen button is announced with that chart's name ([#17211](https://github.com/streamlit/streamlit/pull/17211)).
+- **An accessible app frame by default.** Every app gets a skip link, main and page-navigation landmarks ([#17418](https://github.com/streamlit/streamlit/pull/17418)), and named icon-only controls ([#17170](https://github.com/streamlit/streamlit/pull/17170)). Default light and dark themes meet AA contrast for body text, muted text, links, and primary-button labels ([#17766](https://github.com/streamlit/streamlit/pull/17766)). Details are on the [theme & shell chrome inventory](accessibility-theme.md).
+- **Accessible apps from coding agents.** The bundled `developing-with-streamlit` agent skill teaches coding agents to add alt text, widget labels, and page titles by default ([#17974](https://github.com/streamlit/streamlit/pull/17974)).
+- **Tracked in the open.** These scores, including the remaining improvements, are public and updated as fixes ship in regular releases.
 
 ## What we are scoring
 
+**Coverage so far:** media, charts, maps, data, embeds, and images (audited during the `alt` rollout), plus the shared chrome those commands use (accessible names for 4.1.2 and element-toolbar target size for 2.5.8). Input widgets are next; they are not scored on this page yet. Theme floors (1.4.3, 1.4.11, 2.5.8) and shell **2.4.1** are on the [theme inventory](accessibility-theme.md). Library-owned frame regions (header, sidebar, page nav, main menu, dialogs/popovers, toasts, toolbars) are scored under [Shared shell surfaces](accessibility-theme.md#shared-shell-surfaces). Page-level criteria such as 1.4.4 / 1.4.10 / 1.4.12 / 2.4.2 / 2.4.11 / 3.1.1 are not scored yet.
+
 Score **WCAG 2.2 Level A and AA**. Section 508 still points at WCAG 2.0 A+AA, and EN 301 549 at 2.1 A+AA. Conforming to 2.2 AA also covers those earlier A+AA sets: 2.2 removed 4.1.1 Parsing and treats it as always met. Do not score AAA.
 
-These tables are not a full WCAG audit. Each command lists only the criteria in its kind's fixed set (below); other A/AA criteria were not evaluated. Where the bucket is **Author must**, conformance still depends on author content such as a useful `alt`, captions, a transcript, or non-color encodings.
+These tables are not a full WCAG audit. Each command lists only the criteria in its kind's fixed set (below); other A/AA criteria were not evaluated. Where the bucket is **Author provides**, conformance still depends on author content such as a useful `alt`, captions, a transcript, or non-color encodings.
 
 In each command table, rows are ordered **Level A** (by success-criterion number), then **Level AA** (by success-criterion number).
 
 | Bucket | Meaning |
 | ------ | ------- |
-| **Library blocks** | An author cannot meet the criterion with public Streamlit, no matter what they write (including other commands on the same page). Candidate for a later product spec. |
-| **Author must** | The author can meet the criterion with public Streamlit (a command hook such as `alt` / `subtitles`, or other page content they control). The app still fails if they omit or write a bad alternative. |
-| **Library meets** | Streamlit already provides the mechanism; the author does not need a new API for this criterion on this surface. |
-| **Not this surface** | Streamlit does not own the fix or the failure for that control — an upstream library (Plotly, Mapbox, YouTube) or a third-party package owns it. Author-controlled content (chart encodings, image pixels, iframe document) falls under **Author must** instead. Do not open a Streamlit product spec for this row. |
+| **Library meets** | Streamlit already provides what this criterion needs on this surface; the author does not need a new API. |
+| **Author provides** | Streamlit provides the hook (a command parameter such as `alt` / `subtitles`, or other page content the author controls), and the author supplies the content. The app still fails if the author omits it or writes a poor alternative. |
+| **Library gap** | Authors cannot meet the criterion with public Streamlit yet, whatever they write (including other commands on the same page). Listed under [Open improvements](#open-improvements) as a candidate for a product spec. |
+| **Not this surface** | Streamlit does not own the fix or the failure for that control — an upstream library (Plotly, Mapbox, YouTube) or a third-party package owns it. Author-controlled content (chart encodings, image pixels, iframe document) falls under **Author provides** instead. Do not open a Streamlit product spec for this row. |
 
 ### Criteria scored per kind
 
@@ -36,32 +43,9 @@ In each command table, rows are ordered **Level A** (by success-criterion number
 
 Skip a criterion when the command cannot fail it (for example, audio-only has no captions row; static images have no 1.2.x rows). Toolbar naming (4.1.2) for element toolbars is covered under [Shared chrome](#shared-chrome).
 
-## Known library gaps
-
-Recurring gaps that need a Streamlit (or package) change. Sorted Level A then Level AA, and by success-criterion number within each level. Each item is a candidate product-spec section.
-
-Use **Library blocks** only when an author cannot meet the criterion with any public Streamlit composition. Missing convenience parameters (for example, no `transcript=` on `st.audio`) are **Author must** if the author can still place an equivalent elsewhere on the page.
-
-### Level A
-
-- **1.1.1 / 1.3.1 Dataframe non-text cells and canvas relationships are incomplete.** The Glide Data Grid library that renders `st.dataframe` paints a limited `grid` / `columnheader` / `gridcell` accessibility tree. Image / chart / progress cells are canvas-painted, and opening an image cell uses `ImageCellEditor` (`<img>` with no author `alt`). Nearby page text cannot associate a name with that cell.
-- **2.1.1 Dataframe ⋮ column menu is mouse-only.** `st.dataframe` / `st.data_editor`. [#13332](https://github.com/streamlit/streamlit/issues/13332). Cell navigation is keyboard-operable; header sort and the column menu are not until the menu can be opened from the keyboard.
-- **2.1.1 PDF scrollport and in-document links are not keyboard-operable.** `st.pdf` (`streamlit-pdf`). Zoom buttons exist, but the overflow scroll host has no `tabIndex`. The package also sets `renderAnnotationLayer={false}`, so links inside the PDF cannot be reached.
-
-### Level AA
-
-- **2.5.7 Dataframe column resize / reorder, fill handle, and height handle are drag-only.** The column menu offers single-pointer Autosize and Pin. Arbitrary resize/reorder, fill-down, and the container height drag (`Resizable`) have no non-dragging single-pointer equivalent. Fill-down has Ctrl/Cmd+D (`downFill`) for keyboard under 2.1.1; that does not clear 2.5.7.
-- **4.1.3 Dataframe status messages.** No `aria-live` for sort, search, edit, or lazy-load feedback.
-
-### Author convenience (not Library blocks)
-
-- **`st.audio` has no `transcript` parameter.** Authors can still meet 1.2.1 by placing a transcript next to the player (`st.markdown` / `st.write`). A dedicated parameter would be a usability improvement, not a conformance unblock.
-- **`st.video` hardcodes `<track kind="captions">`.** Authors can meet 1.2.5 with a video whose soundtrack already includes description. A `descriptions` track path would be convenience; browser support for `kind="descriptions"` is weak. YouTube audio description is the embed platform — **Not this surface**.
-- **Plotly modebar Fullscreen names are not chart-specific.** The modebar button already has `name`/`title` (`"Fullscreen"` / `"Close fullscreen"`), which supplies a name and state for 4.1.2. WCAG does not require globally unique control names. Threading `alt` into the modebar label would improve distinguishability when multiple charts appear on one page — a usability follow-up, not a proven 4.1.2 library block.
-
 ## Shared chrome
 
-**Streamlit element toolbar** ([#17211](https://github.com/streamlit/streamlit/pull/17211)): Fullscreen, Download, and related actions compose an accessible name from non-blank element `alt`, or from a single-image caption (plain text). Without that context the label stays generic (e.g. `"Fullscreen"`). Hit targets are at least `max(1.5rem, 24px)` for WCAG 2.5.8. Distinctive names still require the author to supply `alt` or caption — **Author must**. Unlocked toolbars that stay at `opacity: 0` while a child action has keyboard focus are a shell **2.4.7** gap — see [Element toolbar](accessibility-theme.md#element-toolbar) / [Dataframe toolbar](accessibility-theme.md#dataframe-toolbar) ([#17337](https://github.com/streamlit/streamlit/issues/17337)).
+**Streamlit element toolbar** ([#17211](https://github.com/streamlit/streamlit/pull/17211)): Fullscreen, Download, and related actions compose an accessible name from non-blank element `alt`, or from a single-image caption (plain text). Without that context the label stays generic (e.g. `"Fullscreen"`). Hit targets are at least `max(1.5rem, 24px)` for WCAG 2.5.8. Distinctive names still require the author to supply `alt` or caption — **Author provides**. Unlocked toolbars that stay at `opacity: 0` while a child action has keyboard focus are a shell **2.4.7** gap — see [Element toolbar](accessibility-theme.md#element-toolbar) / [Dataframe toolbar](accessibility-theme.md#dataframe-toolbar) ([#17337](https://github.com/streamlit/streamlit/issues/17337)).
 
 **App shell frame** (header, sidebar chrome, page navigation, main menu, dialogs/popovers/menus, toast/skills nudge, shared non-text chrome): scored on the theme inventory under [Shared shell surfaces](accessibility-theme.md#shared-shell-surfaces). Use that section to assess keyboard operation, focus order and visibility, accessible names and roles, and status announcements for library-owned frame regions — not this command page.
 
@@ -75,10 +59,10 @@ Scored: 1.1.1, 1.2.1–1.2.3, 1.2.5, 1.4.2, 4.1.2 (see [criteria scored per kind
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` is the hook. Empty means no name. |
-| 1.2.1 Audio-only (Prerecorded) | A | Author must | No `transcript` parameter, but the author can place a transcript next to the player. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` is the hook. Empty means no name. |
+| 1.2.1 Audio-only (Prerecorded) | A | Author provides | No `transcript` parameter, but the author can place a transcript next to the player. |
 | 1.4.2 Audio Control | A | Library meets | Native `controls` exposes pause/stop/volume for keyboard and pointer (`Audio.tsx`). Autoplay uses the same player. |
-| 4.1.2 Name, Role, Value | A | Author must | Name comes from `alt`. Role is the native player. |
+| 4.1.2 Name, Role, Value | A | Author provides | Name comes from `alt`. Role is the native player. |
 
 ### st.video
 
@@ -86,17 +70,17 @@ Scored: 1.1.1, 1.2.1–1.2.3, 1.2.5, 1.4.2, 4.1.2 (see [criteria scored per kind
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | Same as audio. |
-| 1.2.1 Audio-only and Video-only (Prerecorded) | A | Author must | For video-only files, the author can supply a text alternative on the page. |
-| 1.2.2 Captions (Prerecorded) | A | Author must (native) | Native: `subtitles` → `kind="captions"` (`Video.tsx`). Author must supply tracks. YouTube: captions are the embed platform / upload — **Not this surface**; Streamlit does not apply `subtitles` to YouTube. |
-| 1.2.3 Audio Description or Media Alternative (Prerecorded) | A | Author must | Synchronized video: author can provide a text alternative on the page. |
+| 1.1.1 Non-text Content | A | Author provides | Same as audio. |
+| 1.2.1 Audio-only and Video-only (Prerecorded) | A | Author provides | For video-only files, the author can supply a text alternative on the page. |
+| 1.2.2 Captions (Prerecorded) | A | Author provides (native) | Native: `subtitles` → `kind="captions"` (`Video.tsx`). Authors supply the tracks. YouTube: captions are the embed platform / upload — **Not this surface**; Streamlit does not apply `subtitles` to YouTube. |
+| 1.2.3 Audio Description or Media Alternative (Prerecorded) | A | Author provides | Synchronized video: author can provide a text alternative on the page. |
 | 1.4.2 Audio Control | A | Library meets (native) | Native `controls` satisfy pause/stop. YouTube player chrome is **Not this surface** (embed). |
-| 4.1.2 Name, Role, Value | A | Author must | YouTube without `alt` is named with a URL, which is a name but a poor one. That is author content. |
-| 1.2.5 Audio Description (Prerecorded) | AA | Author must (native) | Native: author can ship a video whose soundtrack already includes description. A separate `kind="descriptions"` track is not available (`Video.tsx` hardcodes captions); browser support for that track kind is weak. YouTube: **Not this surface**. |
+| 4.1.2 Name, Role, Value | A | Author provides | YouTube without `alt` is named with a URL, which is a name but a poor one. That is author content. |
+| 1.2.5 Audio Description (Prerecorded) | AA | Author provides (native) | Native: author can ship a video whose soundtrack already includes description. A separate `kind="descriptions"` track is not available (`Video.tsx` hardcodes captions); browser support for that track kind is weak. YouTube: **Not this surface**. |
 
 ## Charts, maps, and diagrams
 
-Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Shared chrome](#shared-chrome). Plotly modebar Fullscreen naming is an [author convenience](#author-convenience-not-library-blocks) follow-up, not a proven 4.1.2 block.
+Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Shared chrome](#shared-chrome). Plotly modebar Fullscreen naming is an [author convenience](#author-convenience-not-library-gaps) follow-up, not a 4.1.2 library gap.
 
 ### st.altair_chart / st.vega_lite_chart
 
@@ -104,11 +88,11 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` enables a name. Dense charts may still need a longer text alternative. |
-| 1.4.1 Use of Color | A | Author must | Author owns Vega-Lite encodings; Streamlit only themes ranges. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` enables a name. Dense charts may still need a longer text alternative. |
+| 1.4.1 Use of Color | A | Author provides | Author owns Vega-Lite encodings; Streamlit only themes ranges. |
 | 2.1.1 Keyboard | A | Not this surface | Vega-embed actions disabled; Streamlit Toolbar replaces them. Interval/point selection is Vega’s surface when used. |
-| 4.1.2 Name, Role, Value | A | Author must | Applies when `on_select` makes the chart interactive (widget role). Static chart name is under 1.1.1. Toolbar via Shared chrome. |
-| 1.4.11 Non-text Contrast | AA | Author must | Plot marks needed to understand the chart are author encodings (subject to 1.4.11 exceptions). |
+| 4.1.2 Name, Role, Value | A | Author provides | Applies when `on_select` makes the chart interactive (widget role). Static chart name is under 1.1.1. Toolbar via Shared chrome. |
+| 1.4.11 Non-text Contrast | AA | Author provides | Plot marks needed to understand the chart are author encodings (subject to 1.4.11 exceptions). |
 
 ### st.line_chart / st.bar_chart / st.area_chart / st.scatter_chart
 
@@ -116,10 +100,10 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` is the chart-level name hook. |
-| 1.4.1 Use of Color | A | Author must | Defaults encode series with color + legend/tooltip (`built_in_chart_utils.py`). Authors can rebuild with `st.altair_chart` non-color encodings. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` is the chart-level name hook. |
+| 1.4.1 Use of Color | A | Author provides | Defaults encode series with color + legend/tooltip (`built_in_chart_utils.py`). Authors can rebuild with `st.altair_chart` non-color encodings. |
 | 2.1.1 Keyboard | A | Not this surface | Same Vega-embed / Toolbar split as Altair path (no selection widget API on these commands). |
-| 1.4.11 Non-text Contrast | AA | Author must | Plot marks needed to understand the chart are author encodings (subject to 1.4.11 exceptions). |
+| 1.4.11 Non-text Contrast | AA | Author provides | Plot marks needed to understand the chart are author encodings (subject to 1.4.11 exceptions). |
 
 ### st.echarts_chart
 
@@ -127,10 +111,10 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` overrides the generated / author description. A vague `alt` can be a regression vs the generated label. |
-| 1.4.1 Use of Color | A | Author must | Author owns option encodings. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` overrides the generated / author description. A vague `alt` can be a regression vs the generated label. |
+| 1.4.1 Use of Color | A | Author provides | Author owns option encodings. |
 | 2.1.1 Keyboard | A | Not this surface | Canvas / ECharts chrome; Streamlit Toolbar is separate. |
-| 1.4.11 Non-text Contrast | AA | Author must | Plot marks needed to understand the chart are author encodings. Toolbox chrome contrast is ECharts (+ optional Streamlit theme) — **Not this surface**. |
+| 1.4.11 Non-text Contrast | AA | Author provides | Plot marks needed to understand the chart are author encodings. Toolbox chrome contrast is ECharts (+ optional Streamlit theme) — **Not this surface**. |
 
 ### st.plotly_chart
 
@@ -138,11 +122,11 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` is the chart-level name hook. Dense charts may still need a longer text alternative. |
-| 1.4.1 Use of Color | A | Author must | Author owns figure encodings. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` is the chart-level name hook. Dense charts may still need a longer text alternative. |
+| 1.4.1 Use of Color | A | Author provides | Author owns figure encodings. |
 | 2.1.1 Keyboard | A | Not this surface | Modebar and selection (`dragmode`) are Plotly’s surface. Streamlit wires `on_select` but does not add keyboard selection paths. |
-| 4.1.2 Name, Role, Value | A | Author must | Name from `alt`; role is `figure` when named. Modebar Fullscreen already has `name`/`title`; chart-specific labeling is [author convenience](#author-convenience-not-library-blocks). Plotly does not render Streamlit `Toolbar`. |
-| 1.4.11 Non-text Contrast | AA | Author must | Plot marks needed to understand the chart are author encodings. Modebar chrome is Plotly — **Not this surface**. |
+| 4.1.2 Name, Role, Value | A | Author provides | Name from `alt`; role is `figure` when named. Modebar Fullscreen already has `name`/`title`; chart-specific labeling is [author convenience](#author-convenience-not-library-gaps). Plotly does not render Streamlit `Toolbar`. |
+| 1.4.11 Non-text Contrast | AA | Author provides | Plot marks needed to understand the chart are author encodings. Modebar chrome is Plotly — **Not this surface**. |
 
 ### st.graphviz_chart
 
@@ -150,11 +134,11 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` is the chart-level name hook. |
-| 1.4.1 Use of Color | A | Author must | Author owns DOT / styling. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` is the chart-level name hook. |
+| 1.4.1 Use of Color | A | Author provides | Author owns DOT / styling. |
 | 2.1.1 Keyboard | A | Not this surface | SVG link focus is GraphViz/browser; Streamlit keeps links in the tree. |
-| 4.1.2 Name, Role, Value | A | Author must | Name from `alt`; role is `figure` when named. Toolbar via Shared chrome. |
-| 1.4.11 Non-text Contrast | AA | Author must | Graph marks needed to understand the diagram are author DOT / styling (subject to 1.4.11 exceptions). |
+| 4.1.2 Name, Role, Value | A | Author provides | Name from `alt`; role is `figure` when named. Toolbar via Shared chrome. |
+| 1.4.11 Non-text Contrast | AA | Author provides | Graph marks needed to understand the diagram are author DOT / styling (subject to 1.4.11 exceptions). |
 
 ### st.map / st.pydeck_chart
 
@@ -162,11 +146,11 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` is the map-level name hook. Canvas content still has no data text alternative (dense maps may need author-provided data elsewhere). |
-| 1.4.1 Use of Color | A | Author must | Point/layer color is author data or pydeck layers. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` is the map-level name hook. Canvas content still has no data text alternative (dense maps may need author-provided data elsewhere). |
+| 1.4.1 Use of Color | A | Author provides | Point/layer color is author data or pydeck layers. |
 | 2.1.1 Keyboard | A | Not this surface | Pan/zoom are deck.gl / Mapbox. Streamlit mounts themed zoom buttons; no keyboard-pan shim. |
-| 4.1.2 Name, Role, Value | A | Author must | Name from `alt`; role is `figure` when named. Toolbar via Shared chrome. |
-| 1.4.11 Non-text Contrast | AA | Author must | Point/layer marks needed to understand the map are author data. Mapbox `NavigationControl` is restyled with theme tokens but remains upstream chrome — assess that control separately. |
+| 4.1.2 Name, Role, Value | A | Author provides | Name from `alt`; role is `figure` when named. Toolbar via Shared chrome. |
+| 1.4.11 Non-text Contrast | AA | Author provides | Point/layer marks needed to understand the map are author data. Mapbox `NavigationControl` is restyled with theme tokens but remains upstream chrome — assess that control separately. |
 
 ### st.mermaid_chart
 
@@ -174,10 +158,10 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2. Streamlit Toolbar naming: see [Share
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` (or author `accTitle`/`accDescr`) names the diagram image. |
-| 1.4.1 Use of Color | A | Author must | Author owns diagram styling. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` (or author `accTitle`/`accDescr`) names the diagram image. |
+| 1.4.1 Use of Color | A | Author provides | Author owns diagram styling. |
 | 2.1.1 Keyboard | A | Library meets | The diagram is a static `<img>` with no keyboard interaction; toolbar actions (Fullscreen, Download, Copy) are covered under Shared chrome. |
-| 1.4.11 Non-text Contrast | AA | Author must | Diagram pixels needed to understand the content are author styling (subject to 1.4.11 exceptions). |
+| 1.4.11 Non-text Contrast | AA | Author provides | Diagram pixels needed to understand the content are author styling (subject to 1.4.11 exceptions). |
 
 ## Data
 
@@ -189,7 +173,7 @@ Scored: 1.1.1 (dataframe non-text cells), 1.3.1, 2.1.1, 2.1.2, 2.4.7, 2.5.7, 3.3
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.3.1 Info and Relationships | A | Author must | Native `<th scope="col">` / `scope="row"` for typical DataFrames (`Table.tsx`). Author owns header content. Known limits: MultiIndex headers are not fully expressed in table semantics. Styler captions render as a sibling `<div>`, not `<caption>` — a library HTML limit. |
+| 1.3.1 Info and Relationships | A | Author provides | Native `<th scope="col">` / `scope="row"` for typical DataFrames (`Table.tsx`). Author owns header content. Known limits: MultiIndex headers are not fully expressed in table semantics. Styler captions render as a sibling `<div>`, not `<caption>` — a library HTML limit. |
 | 2.1.1 Keyboard | A | Library meets | Scrollable tables get `tabIndex={0}` + `role="region"`; otherwise static text with no library-owned controls. |
 | 2.1.2 No Keyboard Trap | A | Library meets | No interactive trap on a static/scrollable table. |
 | 2.4.7 Focus Visible | AA | Library meets | Focusable scroll region uses normal focus styling; no known library gap for this command. |
@@ -200,15 +184,15 @@ Scored: 1.1.1 (dataframe non-text cells), 1.3.1, 2.1.1, 2.1.2, 2.4.7, 2.5.7, 3.3
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Library blocks | Text cells are text. Non-text cells (e.g. `ImageColumn`) are canvas-painted (`GridCellKind.Image`); opening a cell uses `ImageCellEditor`, an `<img>` with no `alt`. Nearby markdown cannot associate a name with that cell, unlike `st.audio` / `st.pdf` page-level alternatives. Same canvas limit as 1.3.1. |
-| 1.3.1 Info and Relationships | A | Library blocks | The Glide Data Grid library that renders `st.dataframe` paints a limited accessibility tree; non-text cells and deeper relationships remain incomplete. Authors cannot fix the canvas tree. |
-| 2.1.1 Keyboard | A | Library blocks | Cell navigation is keyboard-operable. Header sort runs from header click and from Sort in the column menu; the menu opens only from pointer (`onHeaderMenuClick`), so sort, pin, and the rest of the menu stay pointer-only ([#13332](https://github.com/streamlit/streamlit/issues/13332)). |
+| 1.1.1 Non-text Content | A | Library gap | Text cells are text. Non-text cells (e.g. `ImageColumn`) are canvas-painted (`GridCellKind.Image`); opening a cell uses `ImageCellEditor`, an `<img>` with no `alt`. Nearby markdown cannot associate a name with that cell, unlike `st.audio` / `st.pdf` page-level alternatives. Same canvas limit as 1.3.1. |
+| 1.3.1 Info and Relationships | A | Library gap | The Glide Data Grid library that renders `st.dataframe` paints a limited accessibility tree; non-text cells and deeper relationships remain incomplete. Authors cannot fix the canvas tree. |
+| 2.1.1 Keyboard | A | Library gap | Cell navigation is keyboard-operable. Header sort runs from header click and from Sort in the column menu; the menu opens only from pointer (`onHeaderMenuClick`), so sort, pin, and the rest of the menu stay pointer-only ([#13332](https://github.com/streamlit/streamlit/issues/13332)). |
 | 2.1.2 No Keyboard Trap | A | Library meets | Streamlit leaves Glide's focus trap off, so Tab can leave the grid. Overlay focus has no end-to-end coverage. |
-| 3.3.2 Labels or Instructions | A | Author must | For `st.data_editor`, `alt` is the grid-level name hook when one is needed beyond visible headers. |
-| 4.1.2 Name, Role, Value | A | Author must | Grid-level name from `alt`; Glide keeps `role="grid"` on the canvas. Toolbar via Shared chrome. |
-| 2.4.7 Focus Visible | AA | Library blocks | Grid focus ring is drawn (Glide `drawFocusRing`); unlocked toolbar actions stay at `opacity: 0` under keyboard focus — see [Dataframe toolbar](accessibility-theme.md#dataframe-toolbar) ([#17337](https://github.com/streamlit/streamlit/issues/17337)). Menus use `:focus-visible` + theme focus ring. |
-| 2.5.7 Dragging Movements | AA | Library blocks | Arbitrary column resize/reorder stay drag-only. The column menu offers single-pointer Autosize and Pin. Fill-down has Ctrl/Cmd+D (`downFill`) for keyboard under 2.1.1; a non-dragging pointer alternative is still required for 2.5.7. The container height handle (`Resizable`, on unless the grid is in a horizontal layout or content-width outside the root) is also drag-only. |
-| 4.1.3 Status Messages | AA | Library blocks | No `aria-live` for sort/search/edit/lazy-load feedback. |
+| 3.3.2 Labels or Instructions | A | Author provides | For `st.data_editor`, `alt` is the grid-level name hook when one is needed beyond visible headers. |
+| 4.1.2 Name, Role, Value | A | Author provides | Grid-level name from `alt`; Glide keeps `role="grid"` on the canvas. Toolbar via Shared chrome. |
+| 2.4.7 Focus Visible | AA | Library gap | Grid focus ring is drawn (Glide `drawFocusRing`); unlocked toolbar actions stay at `opacity: 0` under keyboard focus — see [Dataframe toolbar](accessibility-theme.md#dataframe-toolbar) ([#17337](https://github.com/streamlit/streamlit/issues/17337)). Menus use `:focus-visible` + theme focus ring. |
+| 2.5.7 Dragging Movements | AA | Library gap | Arbitrary column resize/reorder stay drag-only. The column menu offers single-pointer Autosize and Pin. Fill-down has Ctrl/Cmd+D (`downFill`) for keyboard under 2.1.1; a non-dragging pointer alternative is still required for 2.5.7. The container height handle (`Resizable`, on unless the grid is in a horizontal layout or content-width outside the root) is also drag-only. |
+| 4.1.3 Status Messages | AA | Library gap | No `aria-live` for sort/search/edit/lazy-load feedback. |
 
 ## Embeds
 
@@ -220,10 +204,10 @@ Scored: 2.1.1, 2.4.3, 4.1.2 (plus 1.1.1 for `st.pdf` viewer vs page content).
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 2.1.1 Keyboard | A | Author must | Streamlit adds no frame chrome. For `srcdoc` / authored HTML, keyboard operation inside the document is the author's. Third-party page chrome is **Not this surface**. |
-| 2.4.3 Focus Order | A | Author must | Optional `tab_index` controls whether/when the frame is in the tab order (`iframe.py` / `IFrame.tsx`). Default keeps document order. Inner focus order: **Author must** for authored documents; third-party pages **Not this surface**. |
-| 4.1.2 Name, Role, Value | A | Author must | The frame can be named. Fallback `"st.iframe"` fails an audit only when the author omits `alt`. |
-| Inner document | — | Author must | `srcdoc` and authored pages are author content. Third-party / cross-origin document internals are **Not this surface** for a Streamlit product-spec fix, but still count toward the hosting app's accessibility. |
+| 2.1.1 Keyboard | A | Author provides | Streamlit adds no frame chrome. For `srcdoc` / authored HTML, keyboard operation inside the document is the author's. Third-party page chrome is **Not this surface**. |
+| 2.4.3 Focus Order | A | Author provides | Optional `tab_index` controls whether/when the frame is in the tab order (`iframe.py` / `IFrame.tsx`). Default keeps document order. Inner focus order: **Author provides** for authored documents; third-party pages **Not this surface**. |
+| 4.1.2 Name, Role, Value | A | Author provides | The frame can be named. Fallback `"st.iframe"` fails an audit only when the author omits `alt`. |
+| Inner document | — | Author provides | `srcdoc` and authored pages are author content. Third-party / cross-origin document internals are **Not this surface** for a Streamlit product-spec fix, but still count toward the hosting app's accessibility. |
 
 ### st.pdf
 
@@ -231,10 +215,10 @@ Scored: 2.1.1, 2.4.3, 4.1.2 (plus 1.1.1 for `st.pdf` viewer vs page content).
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | PDF page content is not exposed (`streamlit-pdf` 2.1.0 sets `renderTextLayer={false}` and `renderAnnotationLayer={false}`). Authors can place a text alternative on the page, the same way as `st.audio` 1.2.1. |
-| 2.1.1 Keyboard | A | Library blocks | Zoom buttons exist in the package, but the overflow scroll host is not focusable (`tabIndex` missing) — keyboard users cannot operate the scrollport. The package also sets `renderAnnotationLayer={false}`, so in-document links are not keyboard-operable. Fix lives in `streamlit-pdf`. |
+| 1.1.1 Non-text Content | A | Author provides | PDF page content is not exposed (`streamlit-pdf` 2.1.0 sets `renderTextLayer={false}` and `renderAnnotationLayer={false}`). Authors can place a text alternative on the page, the same way as `st.audio` 1.2.1. |
+| 2.1.1 Keyboard | A | Library gap | Zoom buttons exist in the package, but the overflow scroll host is not focusable (`tabIndex` missing) — keyboard users cannot operate the scrollport. The package also sets `renderAnnotationLayer={false}`, so in-document links are not keyboard-operable. Fix lives in `streamlit-pdf`. |
 | 2.4.3 Focus Order | A | Library meets | Viewer sits in DOM order; there is no `tab_index` API (unlike iframe). Page-canvas focus is **Not this surface**. |
-| 4.1.2 Name, Role, Value | A | Author must | Name from `alt` on the viewer root. |
+| 4.1.2 Name, Role, Value | A | Author provides | Name from `alt` on the viewer root. |
 
 ## Images
 
@@ -246,8 +230,33 @@ Scored: 1.1.1, 1.4.1, 1.4.11, 2.1.1, 4.1.2 (interactive / linked only).
 
 | Criterion | Level | Bucket | Note |
 | --------- | ----- | ------ | ---- |
-| 1.1.1 Non-text Content | A | Author must | `alt` / decorative `""` is the hook. Omitted `alt` leaves a detectable missing attribute. Static images fall under 1.1.1, not 4.1.2. |
-| 1.4.1 Use of Color | A | Author must | Meaning-via-color is author pixels / matplotlib output. |
+| 1.1.1 Non-text Content | A | Author provides | `alt` / decorative `""` is the hook. Omitted `alt` leaves a detectable missing attribute. Static images fall under 1.1.1, not 4.1.2. |
+| 1.4.1 Use of Color | A | Author provides | Meaning-via-color is author pixels / matplotlib output. |
 | 2.1.1 Keyboard | A | Library meets | Static images have no keyboard-only functionality. Linked images use a native `<a>` (keyboard-operable). Toolbar actions are under Shared chrome. |
-| 4.1.2 Name, Role, Value | A | Author must | Applies when interactive: `st.image(link=...)` names the anchor (caption / alt / URL). Static images: not applicable (covered by 1.1.1). |
-| 1.4.11 Non-text Contrast | AA | Author must | Graphic contrast of content needed to understand the image is author pixels / matplotlib output (subject to 1.4.11 exceptions). |
+| 4.1.2 Name, Role, Value | A | Author provides | Applies when interactive: `st.image(link=...)` names the anchor (caption / alt / URL). Static images: not applicable (covered by 1.1.1). |
+| 1.4.11 Non-text Contrast | AA | Author provides | Graphic contrast of content needed to understand the image is author pixels / matplotlib output (subject to 1.4.11 exceptions). |
+
+## Open improvements
+
+Remaining work that needs a Streamlit (or package) change. Sorted Level A then Level AA, and by success-criterion number within each level. Each item is a candidate product-spec section.
+
+Use **Library gap** only when an author cannot meet the criterion with any public Streamlit composition. Missing convenience parameters (for example, no `transcript=` on `st.audio`) are **Author provides** if the author can still place an equivalent elsewhere on the page.
+
+### Level A
+
+- **1.1.1 / 1.3.1 Dataframe non-text cells and canvas relationships are incomplete.** The Glide Data Grid library that renders `st.dataframe` paints a limited `grid` / `columnheader` / `gridcell` accessibility tree. Image / chart / progress cells are canvas-painted, and opening an image cell uses `ImageCellEditor` (`<img>` with no author `alt`). Nearby page text cannot associate a name with that cell.
+- **2.1.1 Dataframe ⋮ column menu is mouse-only.** `st.dataframe` / `st.data_editor`. [#13332](https://github.com/streamlit/streamlit/issues/13332). Cell navigation is keyboard-operable; header sort and the column menu are not until the menu can be opened from the keyboard.
+- **2.1.1 PDF scrollport and in-document links are not keyboard-operable.** `st.pdf` (`streamlit-pdf`). Zoom buttons exist, but the overflow scroll host has no `tabIndex`. The package also sets `renderAnnotationLayer={false}`, so links inside the PDF cannot be reached.
+
+### Level AA
+
+- **2.5.7 Dataframe column resize / reorder, fill handle, and height handle are drag-only.** The column menu offers single-pointer Autosize and Pin. Arbitrary resize/reorder, fill-down, and the container height drag (`Resizable`) have no non-dragging single-pointer equivalent. Fill-down has Ctrl/Cmd+D (`downFill`) for keyboard under 2.1.1; that does not clear 2.5.7.
+- **4.1.3 Dataframe status messages.** No `aria-live` for sort, search, edit, or lazy-load feedback.
+
+### Author convenience (not library gaps)
+
+These items would make accessible apps easier to build, but authors can already meet the criterion without them.
+
+- **`st.audio` has no `transcript` parameter.** Authors can still meet 1.2.1 by placing a transcript next to the player (`st.markdown` / `st.write`). A dedicated parameter would be a usability improvement, not a conformance unblock.
+- **`st.video` hardcodes `<track kind="captions">`.** Authors can meet 1.2.5 with a video whose soundtrack already includes description. A `descriptions` track path would be convenience; browser support for `kind="descriptions"` is weak. YouTube audio description is the embed platform — **Not this surface**.
+- **Plotly modebar Fullscreen names are not chart-specific.** The modebar button already has `name`/`title` (`"Fullscreen"` / `"Close fullscreen"`), which supplies a name and state for 4.1.2. WCAG does not require globally unique control names. Threading `alt` into the modebar label would improve distinguishability when multiple charts appear on one page — a usability follow-up, not a 4.1.2 library gap.
