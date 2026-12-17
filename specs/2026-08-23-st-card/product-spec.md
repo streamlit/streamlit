@@ -196,21 +196,24 @@ default minimum column width of `st.grid`.
 - **Label:** one line, ending in an ellipsis. The icon and help icon stay visible. The
   label is the card's accessible name. It is 16px with font-weight 700 (the `extrabold`
   theme token) and a line height of 1, as in the Figma design. It is not a heading, so it has no anchor and is not part of the
-  page's heading outline.
+  page's heading outline. The help glyph is drawn at 0.9rem inside a 1rem trigger, smaller
+  than the help icon of widget labels and `st.metric`, as in the Figma design.
 - **Caption:** up to two lines, then an ellipsis. It looks like `st.caption`: 14px at
-  the secondary text opacity, with a 1.2 line height, and `0.25rem` (4px at the default root size) below the label row.
+  the secondary text opacity, with a 1.2 line height, spaced `0.25rem` (4px at the default
+  root size) below the label row.
 - **`header_extras`:** a horizontal, right-aligned, content-width slot for buttons, menus,
   popovers, segmented controls, pills, toggles, `st.badge`, and short inline text. It
-  stays on the right, top-aligned with the label. A badge is centered with the other
-  controls in the slot. Card filters go in an `st.popover`.
+  stays on the right, top-aligned with the label. A badge is centered vertically
+  within the slot. Card filters go in an `st.popover`.
   Widgets use `label_visibility="collapsed"`. Other elements are allowed, but taller or
   full-width elements can push the header out of alignment.
   If the slot and the title don't fit on one row, the whole slot wraps to its own row
   below the title, still right-aligned, as a horizontal row (controls stay side by side,
   not a vertical stack in a squeezed right column). An empty `card.header_extras` takes
   no width and adds no row.
-- **Height:** the header height follows its content, as in the Figma design, so a
-  label-only header is as tall as its label. Button-like widgets in `header_extras`
+- **Height:** the header height follows its content, as in the Figma design. The label
+  row reserves the 1.25rem icon height, so titles align across cards with or without an
+  icon. Button-like widgets in `header_extras`
   (`st.button`, `st.download_button`, `st.link_button`, `st.form_submit_button`,
   `st.menu_button`, `st.popover`, `st.segmented_control`, and `st.pills`)
   default to `size="xsmall"` (1.5rem) instead of the standard height, so adding a control

@@ -99,8 +99,8 @@ export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.twoXS,
-  // The title icon is taller than the 16px title. Reserving its height keeps
-  // the label at the same place whether or not the card has an icon.
+  // Reserve the icon's height so the 16px label sits at the same offset with or
+  // without an icon.
   minHeight: theme.iconSizes.lg,
   // Shrinks with the card down to a minimum width.
   flex: "0 1 auto",
@@ -140,9 +140,10 @@ export const StyledCardTextWrapper = styled.span({
 })
 
 /**
- * Help trigger beside the title. The shared TooltipIcon glyph defaults to
- * `iconSizes.base`; draw it at `md` so it sits quietly beside the title. The
- * trigger is as tall as the title line, so it never makes the label row taller.
+ * Help trigger beside the title. The shared TooltipIcon draws its glyph at
+ * `iconSizes.base`; here the glyph is `iconSizes.md` while the button keeps the
+ * `iconSizes.base` hit target. These overrides depend on TooltipIcon's button
+ * and `svg.icon` markup.
  */
 export const StyledCardHelp = styled.span(({ theme }) => ({
   display: "inline-flex",
@@ -199,11 +200,11 @@ export const StyledCardHeaderExtras = styled.div({
   marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
-  // A badge is an inline-block with `vertical-align: middle`, which sits about
-  // 1px below the center of its text line. Aligning it to the top of the text
-  // centers it in the slot and leaves the surrounding text flow unchanged.
-  // The extra `p` selector outranks the Markdown badge style.
-  "& p span.stMarkdownBadge": {
+  // Center a lone `st.badge` vertically in the slot without changing the text
+  // flow around it (`vertical-align: middle` on Markdown badges sits ~1px low).
+  // The `p` ancestor outranks `StyledStreamlitMarkdown`'s `span.stMarkdownBadge`
+  // rule, and `.stMarkdown` keeps badges in button or widget labels unchanged.
+  "& .stMarkdown p span.stMarkdownBadge": {
     verticalAlign: "text-top",
   },
 })

@@ -115,7 +115,9 @@ def test_header_variants_in_main_and_sidebar(app: Page):
 
 
 def test_header_extras_top_aligned_with_centered_badge(app: Page):
-    """The slot sits at the top of the header, and a badge centers in the slot."""
+    """The slot sits at the top of the header, a badge centers in the slot, and
+    text around a badge stays in normal flow.
+    """
     card = _card(app, "extras_badge")
     header_box = _box(card.get_by_test_id("stCardHeader"))
     extras_box = _box(card.get_by_test_id("stCardHeaderExtras"))
