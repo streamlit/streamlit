@@ -233,10 +233,10 @@ if __name__ == "__main__":
 - Pros: `@st.App` is compact for zero-option apps; `from_callable` avoids overloading
   `script_path`.
 - Cons: `from_callable` adds a second construction spelling ($18, $46). `@st.App` does not
-  scale when passing `routes=`, `middleware=`, `lifespan=`, or `secrets=`, replaces the
-  function binding with an `App` object (breaking direct testing via
-  `AppTest.from_function(main)`), and is not detected by `streamlit run` AST discovery without
-  new parser rules.
+  scale when passing `routes=`, `middleware=`, `lifespan=`, or `secrets=`, rebinds `main` to
+  an `App` object (so code can no longer import and call `main` directly, including the
+  AppTest wrapper described under [Compatibility](#data-exposure-cost-and-compatibility)), and
+  is not detected by `streamlit run` AST discovery without new parser rules.
 
 **Option 4: Support `st.App(__file__)` via a re-entry guard in `App.run()`**
 
@@ -303,7 +303,7 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
     (`error_id="app-generator-callable-not-supported"`).
   - Callable that requires arguments → `StreamlitAPIException`
     (`error_id="app-callable-requires-arguments"`). Callables whose signature Python can't
-    inspect (e.g., some C builtins) pass this check.
+    inspect skip this check; they still need a `.py` source file (next bullet).
   - Callable without a filesystem-backed `.py` source file (e.g., defined in a REPL,
     `python -c`, or `exec()`) → `StreamlitAPIException`
     (`error_id="app-callable-missing-source-file"`). Starting strict here follows $4; relaxing
@@ -347,14 +347,18 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   the class's file for callable instances.
 - **What anchors to the callable's source file**: `app.script_path`, `static/` serving
   (`server.enableStaticServing`), relative paths in `st.Page("subpage.py")` /
-  `st.switch_page` / `st.page_link`, and the default app name. Callable runs don't add the
-  callable's directory to `sys.path`, so file-backed `st.Page` scripts use normal Python
-  package imports, such as `from ui import helpers`.
+  `st.switch_page` / `st.page_link`, and the app name Streamlit derives from the file name.
+  Callable runs don't add the callable's directory to `sys.path`, so file-backed `st.Page`
+  scripts use normal Python package imports, such as `from ui import helpers`.
 - **What anchors to the launched file**: Under `streamlit run app.py` and `python app.py`
   (`App.run()`), script-level `.streamlit/config.toml` and `.streamlit/secrets.toml` continue
   to come from the launched file, matching path-based `st.App`. When no launched file is set
   (e.g., `uvicorn app:app`), they come from the callable's source file. For single-file apps,
-  both are the same file.
+  both are the same file. For a console-script launcher such as `mytool ui`, the launched file
+  is the installed launcher (e.g., `.venv/bin/mytool`), not the package module, so a
+  `.streamlit/` folder shipped inside the package isn't found. Package authors pass
+  `App.run(config=...)` and `st.App(..., secrets=...)` instead; home-directory and
+  working-directory `.streamlit/` files still apply.
 
 #### Multipage apps (`st.navigation` and `pages/`)
 
@@ -366,9 +370,9 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   module top level leaves the `Page` uninitialized (and sharing one `Page` instance across
   concurrent sessions would race on its internal callability state). Passing an import-time
   `Page` to `st.navigation`, `st.switch_page`, `st.page_link`, or calling `Page.run()` /
-  reading its `title`, `icon`, `url_path`, or external-URL properties during a run raises
-  `StreamlitAPIException` (`error_id="page-created-outside-script-run"`) telling the author
-  to create `st.Page` inside the entrypoint ($23).
+  reading its `title`, `icon`, `url_path`, `is_external`, or `external_url` property during a
+  run raises `StreamlitAPIException` (`error_id="page-created-outside-script-run"`) telling
+  the author to create `st.Page` inside the entrypoint ($23).
 
 #### Data exposure, cost, and compatibility
 
@@ -376,7 +380,11 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   modes or recording callable names, modules, or file paths.
 - **Cost ($52)**: Zero overhead for path-based apps or traditional `streamlit run` scripts.
 - **Compatibility ($42, $54)**:
-  - Path-based `st.App("main.py")` behavior is completely unchanged.
+  - Path-based `st.App("main.py")` entrypoints work as before. The
+    `page-created-outside-script-run` error applies to any `st.Page` created outside a script
+    run, including in path-based apps, where a few reads on such a page (`url_path` of a
+    `default=True` page, `is_external`, `external_url`) used to return `""`, `False`, or
+    `None`.
   - `streamlit run app.py` AST discovery already detects `app = st.App(main)`.
   - Agent API (`server.enableAgentApi=true`) and `/_stcore/script-health-check` work
     automatically because both run the callable through the same session path as browser
@@ -384,20 +392,23 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   - AppTest covers UI logic only and never starts the ASGI layer.
     `AppTest.from_function(main)` copies the function's source into an isolated module, so it
     works only for self-contained callables (imports inside `main`, no module globals).
-    `AppTest.from_file("app.py")` runs the file as `__main__` and reaches `app.run()`, so
-    import and call the entrypoint instead, e.g.
+    `AppTest.from_file("app.py")` runs the file as `__main__`, reaches `app.run()`, and raises
+    `app-already-running`, so import and call the entrypoint instead, e.g.
     `AppTest.from_string("from app import main; main()")` with the app's directory on
-    `sys.path`. Relative `st.Page` paths in that wrapper resolve from AppTest's temporary
-    directory, not the app's. Check custom routes, middleware, and multipage file layouts
-    against a running app via the agent API or Playwright.
+    `sys.path`. Import the app module at the top of the test file as well: if the wrapper is
+    the first importer, the module loads inside a script run, so a module-level `st.Page`
+    passes the test but fails under an ASGI server. Relative `st.Page` paths in that wrapper
+    resolve from AppTest's temporary directory, not the app's. Check custom routes,
+    middleware, and multipage file layouts against a running app via the agent API or
+    Playwright.
 
 ## Out of Scope (Future Work)
 
 - **Async and generator callable entrypoints** (`async def main()`): Streamlit's `ScriptRunner`
   and `st.*` commands are synchronous; async app bodies are a separate runtime effort.
-- **`@st.App` decorator syntax**: Supporting `@st.App` cleanly requires AST discovery changes
-  in `app_discovery.py` and design for decorator arguments (`@st.App(routes=...)`); can be
-  added later if there is demand.
+- **`@st.App` decorator syntax**: Supporting `@st.App` cleanly requires changes to
+  `streamlit run` app discovery and design for decorator arguments (`@st.App(routes=...)`);
+  can be added later if there is demand.
 - **Built-in dev auto-reload for `App.run()` / `streamlit run` with `st.App`**: Use
   `uvicorn app:app --reload` today; a first-class process-reloading dev mode for `st.App` can
   be proposed separately.
