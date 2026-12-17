@@ -19,6 +19,7 @@ syntax = "proto3";
 import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/GapSize.proto";
 import "streamlit/proto/HeightConfig.proto";
+import "streamlit/proto/NewSession.proto";
 import "streamlit/proto/WidthConfig.proto";
 
 message Block {
@@ -52,6 +53,12 @@ message Block {
   // Shows a skeleton in the block until the first visible element of the
   // current run is drawn inside it. Set by `with st.skeleton()`.
   optional Loading loading = 20;
+
+  // Partial theme for this block and its descendants. Absent or empty means no
+  // override. `st.container` always sets it (empty when unset), so adding or
+  // removing a theme keeps the frontend provider tree stable. Only commands that
+  // take `theme=` set it.
+  ThemeOverride theme = 22;
 
   message Vertical {
     bool border = 1;
@@ -337,5 +344,5 @@ message Block {
     bool column_span_all = 3;
   }
 
-  // Next ID: 22
+  // Next ID: 23
 }

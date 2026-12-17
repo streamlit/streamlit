@@ -47,6 +47,7 @@ from streamlit.elements.lib.layout_utils import (
     validate_wrap,
 )
 from streamlit.elements.lib.policies import check_widget_policies
+from streamlit.elements.lib.theme_utils import ThemeConfig, serialize_theme_override
 from streamlit.elements.lib.utils import Key, compute_and_register_element_id, to_key
 from streamlit.errors import (
     StreamlitIncompatibleParametersError,
@@ -156,6 +157,7 @@ class LayoutsMixin:
         vertical_alignment: VerticalAlignment = "top",
         gap: Gap | None = "small",
         autoscroll: bool | None = None,
+        theme: ThemeConfig | None = None,
     ) -> DeltaGenerator:
         """Insert a multi-element container.
 
@@ -313,6 +315,22 @@ class LayoutsMixin:
 
             .. |st.chat_message| replace:: ``st.chat_message``
             .. _st.chat_message: https://docs.streamlit.io/develop/api-reference/chat/st.chat_message
+
+        theme : dict or None
+            A partial theme for this container and everything inside it. Keys
+            you omit come from the enclosing theme. If this is ``None``
+            (default) or ``{}``, the container uses the enclosing theme.
+
+            Use ``snake_case`` keys from the ``[theme]`` section of
+            ``config.toml``, such as ``primary_color``, ``background_color``,
+            ``secondary_background_color``, and ``text_color``. Set ``base`` to
+            ``"light"`` or ``"dark"`` to start from that page theme instead of
+            the enclosing one. The ``light`` and ``dark`` keys hold values that
+            apply only in that mode.
+
+            Colors are hex strings, or ``rgb()``, ``rgba()``, ``hsl()``, or
+            ``hsla()`` with comma-separated values. Dialogs and toasts are not
+            scoped.
 
         Examples
         --------
@@ -486,11 +504,15 @@ class LayoutsMixin:
         if autoscroll is not None:
             block_proto.autoscroll = autoscroll
 
+        # Always set, so the frontend's provider tree has the same shape with and
+        # without a theme.
+        block_proto.theme.CopyFrom(serialize_theme_override(theme))
+
         return self.dg._block(
             block_proto,
             agent_props=agent_spec.block(
-                # `border` and `horizontal` are surface styling and layout
-                # direction, neither of which a non-visual client can use.
+                # `border`, `horizontal`, and `theme` are surface styling and layout
+                # direction, none of which a non-visual client can use.
                 "container",
                 key=key,
             ),

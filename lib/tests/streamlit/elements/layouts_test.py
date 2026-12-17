@@ -36,6 +36,7 @@ from streamlit.errors import (
 from streamlit.proto.Block_pb2 import Block as BlockProto
 from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.GapSize_pb2 import GapSize
+from streamlit.proto.NewSession_pb2 import CustomThemeConfig
 from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
@@ -946,6 +947,32 @@ class ContainerTest(DeltaGeneratorTestCase):
         """Test that invalid height values raise an error"""
         with pytest.raises(StreamlitAPIException):
             st.container(height=invalid_height)
+
+    def test_container_without_theme_sets_empty_theme_override(self) -> None:
+        """The theme message is always present, so the frontend tree is stable."""
+        st.container()
+        block = self.get_delta_from_queue().add_block
+
+        assert block.HasField("theme")
+        assert block.theme.ByteSize() == 0
+
+    def test_container_empty_theme_matches_no_theme(self) -> None:
+        st.container(theme={})
+        block = self.get_delta_from_queue().add_block
+
+        assert block.HasField("theme")
+        assert block.theme.ByteSize() == 0
+
+    def test_container_theme_is_serialized(self) -> None:
+        st.container(theme={"base": "dark", "primary_color": "#ff4b4b"})
+        block = self.get_delta_from_queue().add_block
+
+        assert block.theme.base == CustomThemeConfig.DARK
+        assert block.theme.values.primary_color == "#ff4b4b"
+
+    def test_container_invalid_theme_raises(self) -> None:
+        with pytest.raises(StreamlitValueError):
+            st.container(theme={"primary_color": "green"})
 
     @parameterized.expand(
         [

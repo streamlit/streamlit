@@ -36,6 +36,7 @@ from streamlit.elements.arrow import DataframeState
 from streamlit.elements.deck_gl_json_chart import PydeckState
 from streamlit.elements.echarts_chart import EChartsState
 from streamlit.elements.lib.column_config_utils import ButtonColumnClickState
+from streamlit.elements.lib.theme_utils import ThemeConfig, ThemeVariantConfig
 from streamlit.elements.plotly_chart import PlotlyState
 from streamlit.elements.vega_charts import VegaLiteState
 from streamlit.elements.widgets.chat import ChatInputValue
@@ -50,6 +51,8 @@ __all__ = [
     "EChartsState",
     "PlotlyState",
     "PydeckState",
+    "ThemeConfig",
+    "ThemeVariantConfig",
     "UploadedFile",
     "VegaLiteState",
 ]
