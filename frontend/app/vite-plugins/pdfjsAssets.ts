@@ -66,11 +66,33 @@ const PDFJS_WORKER_SOURCE_PATTERN =
   /(?:^|[\\/])pdfjs-dist[\\/]build[\\/]pdf\.worker\.min\.mjs$/
 
 /**
- * Data folders pdf.js fetches at runtime, copied next to the worker's
- * `build/` folder: predefined CMaps (`cMapUrl`) for CJK text and the standard
- * fonts (`standardFontDataUrl`) for PDFs that don't embed them.
+ * The standard fonts pdf.js can fetch in the browser, with their license.
+ *
+ * In browsers, pdf.js defaults `useSystemFonts` to true, so
+ * `fetchStandardFontData` (pdf.worker.mjs) only loads Symbol and ZapfDingbats
+ * for a PDF that doesn't embed them, and substitutes local system fonts for
+ * the other standard fonts. The Foxit Serif and Fixed files are only fetched
+ * for XFA forms, which `enableXfa` leaves off. The LiberationSans TTFs are
+ * otherwise only a last-resort `url()` source after the `local()` substitutes
+ * for a non-embedded Helvetica; a client without any Helvetica- or Arial-like
+ * font falls back to the generic sans-serif font.
  */
-const PDFJS_DATA_DIRS = ["cmaps", "standard_fonts"] as const
+const PDFJS_STANDARD_FONT_FILES = new Set([
+  "FoxitSymbol.pfb",
+  "FoxitDingbats.pfb",
+  "LICENSE_FOXIT",
+])
+
+/**
+ * Data folders pdf.js fetches at runtime, copied next to the worker's
+ * `build/` folder: all predefined CMaps (`cMapUrl`), which CJK text in fonts
+ * a PDF doesn't embed needs, and the standard fonts (`standardFontDataUrl`)
+ * that pdf.js can fetch. Each entry returns whether a file is copied.
+ */
+const PDFJS_DATA_DIRS: Record<string, (fileName: string) => boolean> = {
+  cmaps: () => true,
+  standard_fonts: fileName => PDFJS_STANDARD_FONT_FILES.has(fileName),
+}
 
 /**
  * Returns the `assetFileNames` pattern for the pdf.js worker, or undefined
@@ -87,8 +109,8 @@ export const getPdfjsWorkerFileName = (
     : undefined
 
 /**
- * Copies pdf.js's CMaps and standard fonts, with their license files, into
- * `<PDFJS_ASSETS_DIR>/` next to the worker.
+ * Copies pdf.js's CMaps and the standard fonts it can fetch, with their
+ * license files, into `<PDFJS_ASSETS_DIR>/` next to the worker.
  *
  * `st.pdf` derives both data URLs from the worker URL at runtime, so they
  * resolve under any base path or public-path override. The dev server needs
@@ -112,9 +134,9 @@ export const pdfjsAssets = (): Plugin => ({
       )
     }
 
-    for (const dataDir of PDFJS_DATA_DIRS) {
+    for (const [dataDir, isCopied] of Object.entries(PDFJS_DATA_DIRS)) {
       const sourceDir = join(PDFJS_DIST_DIR, dataDir)
-      for (const fileName of readdirSync(sourceDir)) {
+      for (const fileName of readdirSync(sourceDir).filter(isCopied)) {
         this.emitFile({
           type: "asset",
           fileName: `${PDFJS_ASSETS_DIR}/${dataDir}/${fileName}`,

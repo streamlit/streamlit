@@ -647,6 +647,7 @@ _create_option(
           and chart table views.
         - Disables clipboard copy for read-only tables (st.dataframe and
           chart table views), while keeping st.data_editor copy/paste enabled.
+        - Hides the download button of st.pdf and blocks selecting its text.
 
         This only hides the built-in export and copy controls. It does not
         prevent users from otherwise accessing the underlying data (e.g. via

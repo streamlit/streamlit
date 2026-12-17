@@ -106,34 +106,53 @@ describe("pdfjsAssets", () => {
     expect(libDependencies["pdfjs-dist"]).toBe(version)
   })
 
-  it("copies every CMap and standard font file, with its licenses", () => {
+  const getEmittedNames = (
+    emitted: EmittedAsset[],
+    dataDir: string
+  ): string[] =>
+    emitted
+      .map(asset => asset.fileName)
+      .filter(name => name.startsWith(`${PDFJS_ASSETS_DIR}/${dataDir}/`))
+      .toSorted()
+
+  it("copies every CMap file, with its license", () => {
     const emitted = runGenerateBundle([WORKER_FILE_NAME])
 
-    for (const dataDir of ["cmaps", "standard_fonts"]) {
-      const sourceFiles = readdirSync(join(PDFJS_DIST_DIR, dataDir))
-      expect(sourceFiles.length).toBeGreaterThan(0)
+    const sourceFiles = readdirSync(join(PDFJS_DIST_DIR, "cmaps"))
+    expect(sourceFiles.length).toBeGreaterThan(0)
+    expect(getEmittedNames(emitted, "cmaps")).toEqual(
+      sourceFiles.map(file => `${PDFJS_ASSETS_DIR}/cmaps/${file}`).toSorted()
+    )
+    expect(sourceFiles).toContain("LICENSE")
+  })
 
-      const emittedNames = emitted
-        .map(asset => asset.fileName)
-        .filter(name => name.startsWith(`${PDFJS_ASSETS_DIR}/${dataDir}/`))
-      expect(emittedNames.toSorted()).toEqual(
-        sourceFiles
-          .map(file => `${PDFJS_ASSETS_DIR}/${dataDir}/${file}`)
-          .toSorted()
+  it("copies only the standard fonts pdf.js fetches in browsers", () => {
+    const emitted = runGenerateBundle([WORKER_FILE_NAME])
+
+    // Symbol and ZapfDingbats, the only standard fonts pdf.js fetches with
+    // `useSystemFonts`, and their license. A pdf.js upgrade that renames
+    // them fails the existence check.
+    const fontFiles = ["FoxitDingbats.pfb", "FoxitSymbol.pfb", "LICENSE_FOXIT"]
+    for (const file of fontFiles) {
+      expect(existsSync(join(PDFJS_DIST_DIR, "standard_fonts", file))).toBe(
+        true
       )
     }
-
-    const emittedNames = emitted.map(asset => asset.fileName)
-    expect(emittedNames).toContain(`${PDFJS_ASSETS_DIR}/cmaps/LICENSE`)
-    expect(emittedNames).toContain(
-      `${PDFJS_ASSETS_DIR}/standard_fonts/LICENSE_FOXIT`
+    expect(getEmittedNames(emitted, "standard_fonts")).toEqual(
+      fontFiles.map(file => `${PDFJS_ASSETS_DIR}/standard_fonts/${file}`)
     )
-    expect(emittedNames).toContain(
-      `${PDFJS_ASSETS_DIR}/standard_fonts/LICENSE_LIBERATION`
-    )
-    // Only the data folders are copied; the worker is a regular Vite asset.
+    // The package ships more fonts than the build copies.
     expect(
-      emittedNames.filter(name => !/\/(cmaps|standard_fonts)\//.test(name))
+      readdirSync(join(PDFJS_DIST_DIR, "standard_fonts")).length
+    ).toBeGreaterThan(fontFiles.length)
+  })
+
+  it("copies nothing but the data folders", () => {
+    // The worker is a regular Vite asset.
+    expect(
+      runGenerateBundle([WORKER_FILE_NAME])
+        .map(asset => asset.fileName)
+        .filter(name => !/\/(cmaps|standard_fonts)\//.test(name))
     ).toEqual([])
   })
 

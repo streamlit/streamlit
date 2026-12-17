@@ -162,6 +162,51 @@ class PdfTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
+            ("url", _URL, "fake-document.pdf"),
+            ("url_query_ignored", f"{_URL}?download=1#page=2", "fake-document.pdf"),
+            (
+                "url_percent_encoded",
+                "https://example.com/a/Q3%20report.pdf",
+                "Q3 report.pdf",
+            ),
+            ("url_without_path", "https://example.com", ""),
+            ("url_ending_in_slash", "https://example.com/reports/", "reports"),
+            ("bytes", _PDF_BYTES, ""),
+            ("bytesio", io.BytesIO(_PDF_BYTES), ""),
+            ("uploaded_file", _uploaded_file_mid_buffer(), "doc.pdf"),
+        ]
+    )
+    def test_file_name(self, _: str, data: Any, expected: str) -> None:
+        """The download file name comes from URLs and named file-like objects."""
+        st.pdf(data)
+
+        assert self._pdf_proto().file_name == expected
+
+    @parameterized.expand(
+        [
+            ("path", lambda path: path),
+            ("str", str),
+            ("str_with_whitespace", lambda path: f"  {path}\n"),
+            ("open_file", lambda path: path.open("rb")),
+        ]
+    )
+    def test_local_file_name_is_the_base_name(
+        self, _: str, to_data: Callable[[Path], Any]
+    ) -> None:
+        """A local file sends only its base name, never its directory."""
+        pdf_path = self._write_pdf_file()
+        data = to_data(pdf_path)
+        try:
+            st.pdf(data)
+        finally:
+            if hasattr(data, "close"):
+                data.close()
+
+        assert self._pdf_proto().file_name == "doc.pdf"
+        assert str(pdf_path.parent) not in self._pdf_proto().file_name
+
+    @parameterized.expand(
+        [
             ("missing", FileNotFoundError(2, "No such file or directory")),
             ("permission", PermissionError(13, "Permission denied")),
         ]

@@ -15,10 +15,43 @@
  */
 
 import styled from "@emotion/styled"
+import { transparentize } from "color2k"
+
+import {
+  PDF_SEARCH_CURRENT_MATCH_CLASS,
+  PDF_SEARCH_MATCH_CLASS,
+} from "./pdfSearchText"
+
+/**
+ * The scroll box that holds the pages and the loading and error states. It
+ * is focusable, so keyboard users can scroll it with the arrow and page keys.
+ */
+interface StyledPdfScrollAreaProps {
+  /**
+   * Blocks selecting (and so copying) page text, for `client.disableDataExport`.
+   * Search and screen readers still read the text layer.
+   */
+  isTextSelectionDisabled: boolean
+}
+
+export const StyledPdfScrollArea = styled.div<StyledPdfScrollAreaProps>(
+  ({ theme, isTextSelectionDisabled }) => ({
+    position: "relative",
+    height: theme.sizes.full,
+    overflow: "auto",
+    backgroundColor: theme.colors.secondaryBg,
+    borderRadius: theme.radii.default,
+    userSelect: isTextSelectionDisabled ? "none" : undefined,
+    "&:focus-visible": {
+      // The viewer root draws the ring; this box would clip its own.
+      outline: "none",
+    },
+  })
+)
 
 /**
  * The viewer root. It fills the element container, which carries the
- * `height` set in Python.
+ * `height` set in Python, or the fullscreen height.
  */
 export const StyledPdfContainer = styled.div(({ theme }) => ({
   position: "relative",
@@ -26,15 +59,10 @@ export const StyledPdfContainer = styled.div(({ theme }) => ({
   height: theme.sizes.full,
   overflow: "hidden",
   backgroundColor: theme.colors.bgColor,
-}))
-
-/** The scroll box that holds the pages and the loading and error states. */
-export const StyledPdfScrollArea = styled.div(({ theme }) => ({
-  position: "relative",
-  height: theme.sizes.full,
-  overflow: "auto",
-  backgroundColor: theme.colors.secondaryBg,
   borderRadius: theme.radii.default,
+  [`&:has(> ${StyledPdfScrollArea}:focus-visible)`]: {
+    boxShadow: theme.shadows.focusRing,
+  },
 }))
 
 /** Centered column for the loading and error states. */
@@ -63,11 +91,24 @@ export const StyledPdfErrorTitle = styled.div(({ theme }) => ({
 /**
  * Wraps the react-pdf document. The top padding matches the gap below each
  * page, so the first page starts one gap below the top edge.
+ *
+ * It also styles the search highlights, which pdf.js renders as `<mark>`
+ * elements inside the text layers. The text layer's text is transparent over
+ * the canvas, so the highlights are translucent and keep it transparent.
+ * Pages render on white in both themes.
  */
 export const StyledPdfDocument = styled.div(({ theme }) => ({
   position: "relative",
   width: theme.sizes.full,
   paddingTop: theme.spacing.md,
+  [`.${PDF_SEARCH_MATCH_CLASS}`]: {
+    color: theme.colors.transparent,
+    backgroundColor: transparentize(theme.colors.yellowColor, 0.6),
+    borderRadius: theme.radii.sm,
+  },
+  [`.${PDF_SEARCH_CURRENT_MATCH_CLASS}`]: {
+    backgroundColor: transparentize(theme.colors.orangeColor, 0.4),
+  },
 }))
 
 /** The virtualized list; its height is the virtualizer's total size. */
@@ -168,6 +209,84 @@ export const StyledPdfZoomButton = styled.button(({ theme }) => ({
     outline: `${theme.sizes.focusOutlineWidth} solid ${theme.colors.primary}`,
     outlineOffset: `-${theme.sizes.focusOutlineWidth}`,
     zIndex: theme.zIndices.priority,
+  },
+  "&:disabled": {
+    cursor: "not-allowed",
+    color: theme.colors.fadedText40,
+  },
+}))
+
+/**
+ * The find bar. It sits in the top-right corner, left of the zoom stack, and
+ * shrinks its input in narrow viewers.
+ */
+export const StyledPdfSearchBar = styled.div(({ theme }) => ({
+  position: "absolute",
+  top: theme.spacing.sm,
+  right: `calc(${theme.spacing.sm} * 2 + ${theme.iconSizes.twoXL})`,
+  maxWidth: `calc(${theme.sizes.full} - ${theme.spacing.sm} * 3 - ${theme.iconSizes.twoXL})`,
+  zIndex: theme.zIndices.priority,
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.twoXS,
+  padding: theme.spacing.twoXS,
+  backgroundColor: theme.colors.bgColor,
+  borderRadius: theme.radii.default,
+  boxShadow: `0 0 0 ${theme.spacing.threeXS} ${theme.colors.borderColorLight}`,
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+}))
+
+export const StyledPdfSearchInput = styled.input(({ theme }) => ({
+  flex: "1 1 auto",
+  minWidth: 0,
+  width: theme.sizes.minMenuWidth,
+  height: theme.iconSizes.twoXL,
+  margin: theme.spacing.none,
+  padding: `${theme.spacing.none} ${theme.spacing.sm}`,
+  border: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
+  borderRadius: theme.radii.default,
+  backgroundColor: theme.colors.secondaryBg,
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+  "&::placeholder": {
+    color: theme.colors.fadedText60,
+  },
+  // Like Streamlit's text inputs, focus shows as a primary-color border.
+  "&:focus": {
+    outline: "none",
+    borderColor: theme.colors.primary,
+  },
+}))
+
+/** The "n of m" match count, announced to screen readers when it changes. */
+export const StyledPdfSearchStatus = styled.span(({ theme }) => ({
+  flexShrink: 0,
+  padding: `${theme.spacing.none} ${theme.spacing.twoXS}`,
+  color: theme.colors.fadedText60,
+  whiteSpace: "nowrap",
+}))
+
+export const StyledPdfSearchButton = styled.button(({ theme }) => ({
+  display: "flex",
+  flexShrink: 0,
+  alignItems: "center",
+  justifyContent: "center",
+  width: theme.iconSizes.twoXL,
+  height: theme.iconSizes.twoXL,
+  margin: theme.spacing.none,
+  padding: theme.spacing.none,
+  border: "none",
+  borderRadius: theme.radii.default,
+  backgroundColor: theme.colors.transparent,
+  color: theme.colors.bodyText,
+  cursor: "pointer",
+  "&:hover:enabled": {
+    backgroundColor: theme.colors.borderColorLight,
+  },
+  "&:focus-visible": {
+    outline: `${theme.sizes.focusOutlineWidth} solid ${theme.colors.primary}`,
+    outlineOffset: `-${theme.sizes.focusOutlineWidth}`,
   },
   "&:disabled": {
     cursor: "not-allowed",

@@ -14,8 +14,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Final, TypeAlias, cast
+from urllib.parse import unquote, urlparse
 
 from streamlit import runtime, url_util
 from streamlit.elements.lib import agent_spec
@@ -56,6 +57,9 @@ class PdfMixin:
         alt: str | None = None,
     ) -> DeltaGenerator:
         """Display a PDF viewer.
+
+        The viewer has a toolbar to search the document, download it, and view
+        it in fullscreen.
 
         Parameters
         ----------
@@ -125,6 +129,7 @@ class PdfMixin:
 
         pdf_proto = PdfProto()
         pdf_proto.url = _marshall_pdf_url(data, self.dg._get_write_delta_path_str())
+        pdf_proto.file_name = _get_pdf_file_name(data)
         if normalized_alt is not None:
             pdf_proto.alt = normalized_alt
         # Only keyed viewers get an ID: it adds the ``st-key-<key>`` CSS class,
@@ -202,3 +207,23 @@ def _marshall_pdf_url(data: PdfData, coordinates: str) -> str:
     )
     caching.save_media_data(pdf_bytes, _PDF_MIMETYPE, coordinates)
     return url
+
+
+def _get_pdf_file_name(data: PdfData) -> str:
+    """Return the file name the viewer's download action suggests for ``data``.
+
+    This is the base name of a file path, of a file-like object's ``name``
+    (``UploadedFile.name``, ``open()`` files), or the decoded last path
+    segment of an http(s) URL. Returns ``""`` when ``data`` has no name, such
+    as bytes or a ``BytesIO``.
+    """
+    if isinstance(data, Path):
+        return data.name
+    if isinstance(data, str):
+        data_str = data.strip()
+        if url_util.is_url(data_str, allowed_schemas=("http", "https")):
+            return unquote(PurePosixPath(urlparse(data_str).path).name)
+        return Path(data_str).name
+    # ``open()`` files opened from a file descriptor have an int ``name``.
+    name = getattr(data, "name", None)
+    return Path(name).name if isinstance(name, str) else ""

@@ -31,5 +31,11 @@ message Pdf {
   // an empty / whitespace-only value was normalized away in Python.
   optional string alt = 3;
 
-  // Next ID: 4
+  // Suggested file name for the toolbar's download action: the base name of
+  // a file path, of a file-like object's `name`, or the last path segment of
+  // an http(s) URL. Empty when the input has no name (bytes, BytesIO); the
+  // frontend then falls back to a generic name.
+  string file_name = 4;
+
+  // Next ID: 5
 }

@@ -29,7 +29,11 @@ export const PDFJS_WORKER_SRC: string = pdfjsWorkerUrl
 export interface PdfjsDataUrls {
   /** Folder of the packed predefined CMaps, needed for CJK text. */
   cMapUrl: string
-  /** Folder of the fonts used when a PDF doesn't embed a standard font. */
+  /**
+   * Folder of the standard fonts pdf.js fetches when a PDF doesn't embed
+   * them. In browsers, that is only Symbol and ZapfDingbats; system fonts
+   * stand in for the others.
+   */
   standardFontDataUrl: string
 }
 

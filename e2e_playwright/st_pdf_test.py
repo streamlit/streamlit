@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import Locator, Page, Response, expect
@@ -28,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     is_child_bounding_box_inside_parent,
     reset_hovering,
 )
+from e2e_playwright.shared.toolbar_utils import get_element_toolbar
 
 if TYPE_CHECKING:
     from playwright.sync_api import ConsoleMessage
@@ -35,6 +37,8 @@ if TYPE_CHECKING:
 # pdf.js can take a while to start its worker and render the first page,
 # especially in parallel CI runs.
 PDF_RENDER_TIMEOUT_MS = 15000
+
+SAMPLE_PDF = Path(__file__).parent / "static" / "sample.pdf"
 
 
 def _get_viewer(app: Page, key: str) -> Locator:
@@ -75,6 +79,17 @@ def _get_height(locator: Locator) -> float:
 def _get_vertical_overflow(locator: Locator) -> int:
     """Return how far the content of `locator` overflows it vertically, in px."""
     return int(locator.evaluate("el => el.scrollHeight - el.clientHeight"))
+
+
+def _get_scroll_top(locator: Locator) -> int:
+    return int(locator.evaluate("el => el.scrollTop"))
+
+
+def _get_shown_toolbar(app: Page, key: str) -> Locator:
+    """Hover the keyed element and return its revealed toolbar."""
+    element = get_element_by_key(app, key)
+    element.hover()
+    return get_element_toolbar(app, element)
 
 
 def test_pdf_renders_document(
@@ -311,3 +326,123 @@ def test_pdf_assets_load(page: Page, app_base_url: str) -> None:
     # pdf.js falls back to a slow main-thread "fake worker" when the worker
     # script fails to load.
     assert not [msg for msg in console_messages if "fake worker" in msg.lower()]
+
+
+def test_pdf_toolbar_download_search_and_fullscreen(app: Page) -> None:
+    """Test the toolbar's download, search, and fullscreen actions."""
+    viewer = _get_viewer(app, "pdf_path")
+    _expect_page_rendered(viewer)
+
+    # Hovering reveals the actions, named after `alt`.
+    toolbar = _get_shown_toolbar(app, "pdf_path")
+    download_button = toolbar.get_by_role(
+        "button", name="Download: Sample PDF document"
+    )
+    search_button = toolbar.get_by_role("button", name="Search: Sample PDF document")
+    expect(download_button).to_be_visible()
+    expect(search_button).to_be_visible()
+    expect(
+        toolbar.get_by_role("button", name="Fullscreen: Sample PDF document")
+    ).to_be_visible()
+
+    # The download is the loaded document, named after the file.
+    with app.expect_download() as download_info:
+        download_button.click()
+    download = download_info.value
+    assert download.suggested_filename == "sample.pdf"
+    assert Path(download.path()).read_bytes() == SAMPLE_PDF.read_bytes()
+
+    # The find bar highlights matches and counts them.
+    search_button.click()
+    search_input = viewer.get_by_role("textbox", name="Search in PDF")
+    expect(search_input).to_be_focused()
+    search_input.press_sequentially("fun")
+    status = viewer.get_by_role("status")
+    expect(status).to_have_text("1 of 3")
+    expect(viewer.locator("mark")).to_have_count(3)
+    current_match = viewer.locator("mark.stPdfSearchMatchCurrent")
+    expect(current_match).to_have_count(1)
+    expect(current_match).to_have_text(re.compile(r"^fun$", re.IGNORECASE))
+    search_input.press("Enter")
+    expect(status).to_have_text("2 of 3")
+    expect(current_match).to_have_count(1)
+
+    # Escape closes the find bar and removes the highlights.
+    search_input.press("Escape")
+    expect(viewer.get_by_test_id("stPdfSearchBar")).not_to_be_attached()
+    expect(viewer.locator("mark")).to_have_count(0)
+
+    # Fullscreen fills the window, and closing it restores the 400px height.
+    _get_shown_toolbar(app, "pdf_path").get_by_role(
+        "button", name="Fullscreen: Sample PDF document"
+    ).click()
+    viewport = app.viewport_size
+    assert viewport is not None
+    wait_until(app, lambda: _get_height(viewer) > viewport["height"] * 0.8)
+    _expect_page_rendered(viewer)
+    app.get_by_role("button", name="Close fullscreen: Sample PDF document").click()
+    wait_until(app, lambda: abs(_get_height(viewer) - 400) <= 1)
+
+
+def test_pdf_text_is_selectable(app: Page) -> None:
+    """Test that the text layer lets users select the page text."""
+    viewer = _get_viewer(app, "pdf_path")
+    _expect_page_rendered(viewer)
+    title = viewer.locator(".textLayer span", has_text="Sample PDF").last
+    expect(title).to_be_visible()
+    # The text is transparent; the canvas below draws it.
+    expect(title).to_have_css("color", "rgba(0, 0, 0, 0)")
+
+    box = title.bounding_box()
+    assert box is not None
+    middle_y = box["y"] + box["height"] / 2
+    app.mouse.move(box["x"] + 1, middle_y)
+    app.mouse.down()
+    app.mouse.move(box["x"] + box["width"] - 1, middle_y, steps=5)
+    app.mouse.up()
+
+    selected_text = str(app.evaluate("() => window.getSelection()?.toString() ?? ''"))
+    assert "Sample" in selected_text
+
+
+def test_pdf_keyboard_and_links(app: Page, browser_name: str) -> None:
+    """Test keyboard scrolling, Ctrl/Cmd+F, and links inside the PDF."""
+    viewer = _get_viewer(app, "pdf_links")
+    viewer.scroll_into_view_if_needed()
+    _expect_page_rendered(viewer)
+    content = viewer.get_by_test_id("stPdfContent")
+    external_link = viewer.locator('a[href="https://example.com/"]')
+
+    # External links open in a new tab; `javascript:` URLs never become links.
+    expect(external_link).to_have_attribute("target", "_blank")
+    expect(external_link).to_have_attribute("rel", "noopener noreferrer nofollow")
+    expect(viewer.locator('a[href^="javascript:"]')).to_have_count(0)
+
+    # The scroll area follows the zoom buttons in the tab order, and the links
+    # follow it. WebKit doesn't move focus to buttons or links with Tab.
+    if browser_name != "webkit":
+        viewer.get_by_role("button", name="Zoom out").focus()
+        app.keyboard.press("Tab")
+        expect(content).to_be_focused()
+        app.keyboard.press("Tab")
+        expect(external_link).to_be_focused()
+
+    # The focused scroll area scrolls with the keyboard.
+    content.focus()
+    app.keyboard.press("PageDown")
+    wait_until(app, lambda: _get_scroll_top(content) > 0)
+
+    # Ctrl/Cmd+F opens the find bar inside the viewer; Escape returns focus.
+    app.keyboard.press("ControlOrMeta+f")
+    search_input = viewer.get_by_role("textbox", name="Search in PDF")
+    expect(search_input).to_be_focused()
+    search_input.press("Escape")
+    expect(content).to_be_focused()
+
+    # The internal link scrolls the viewer to page 3.
+    content.evaluate("el => { el.scrollTop = 0 }")
+    viewer.locator("[data-internal-link] a").click()
+    third_page = viewer.locator('[data-page-number="3"] canvas')
+    expect(third_page).to_be_visible(timeout=PDF_RENDER_TIMEOUT_MS)
+    wait_until(app, lambda: _get_scroll_top(content) > 500)
+    expect(viewer.locator('[data-page-number="1"] canvas')).not_to_be_in_viewport()

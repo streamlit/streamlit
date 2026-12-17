@@ -16,11 +16,18 @@
 
 import type { ReactElement, ReactNode } from "react"
 
-import { act, fireEvent, screen } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent, {
   PointerEventsCheckLevel,
 } from "@testing-library/user-event"
 import { pdfjs } from "react-pdf"
+import type { MockInstance } from "vitest"
 
 import { Pdf as PdfProto } from "@streamlit/protobuf"
 
@@ -29,6 +36,7 @@ import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 import { render, renderWithContexts } from "~lib/test_util"
 
 import Pdf, { type PdfProps } from "./Pdf"
+import { PDF_SEARCH_CURRENT_MATCH_CLASS } from "./pdfSearchText"
 
 vi.mock("@streamlit/utils", async () => {
   const actual = await vi.importActual("@streamlit/utils")
@@ -40,44 +48,96 @@ vi.mock("@streamlit/utils", async () => {
   }
 })
 
+/** The parts of a pdf.js document the viewer uses. */
+interface MockPdfDocument {
+  numPages: number
+  getData: () => Promise<Uint8Array>
+  getPage: (pageNumber: number) => Promise<{
+    getTextContent: () => Promise<{ items: { str: string }[] }>
+  }>
+}
+
 interface MockDocumentProps {
   file: string
   options: Record<string, unknown>
-  onLoadSuccess: (pdf: { numPages: number }) => void
+  onLoadSuccess: (pdf: MockPdfDocument) => void
   onLoadError: (error: Error) => void
   onPassword: (
     callback: (password: string | null) => void,
     reason: number
   ) => void
+  externalLinkTarget?: string
+  externalLinkRel?: string
+  onItemClick?: (args: { pageIndex: number; pageNumber: number }) => void
   children?: ReactNode
 }
+
+type MockTextRenderer = (props: {
+  pageIndex: number
+  pageNumber: number
+  itemIndex: number
+  str: string
+}) => string
 
 interface MockPageProps {
   pageNumber: number
   scale: number
+  renderTextLayer?: boolean
+  renderAnnotationLayer?: boolean
+  renderForms?: boolean
+  customTextRenderer?: MockTextRenderer
   onLoadSuccess: (page: {
     originalWidth: number
     originalHeight: number
   }) => void
+  onRenderTextLayerSuccess?: () => void
   loading: ReactNode
 }
 
 /**
  * Controls the mocked react-pdf: whether documents and pages load on mount,
- * the error a document fails with, and the props each component received.
+ * the error a document fails with, each page's text items, and the props
+ * each component received.
  */
 const mockPdf = vi.hoisted(() => ({
   autoLoadDocument: true,
   autoLoadPages: true,
   numPages: 3,
   loadError: null as Error | null,
+  /** Text items of each page, by page index. */
+  pageTexts: [] as string[][],
+  /** While set, reading page text waits for this promise. */
+  textGate: null as Promise<void> | null,
+  /** Number of `getTextContent()` calls. */
+  textReads: 0,
+  getData: vi.fn(() => Promise.resolve(new Uint8Array([37, 80, 68, 70]))),
   documentMounts: 0,
   documentProps: [] as MockDocumentProps[],
   pageProps: [] as MockPageProps[],
 }))
 
+/** Creates a document whose pages return the text in `mockPdf.pageTexts`. */
+const createMockDocument = vi.hoisted(
+  () =>
+    (numPages: number): MockPdfDocument => ({
+      numPages,
+      getData: mockPdf.getData,
+      getPage: pageNumber =>
+        Promise.resolve({
+          getTextContent: async () => {
+            mockPdf.textReads += 1
+            if (mockPdf.textGate) {
+              await mockPdf.textGate
+            }
+            const texts = mockPdf.pageTexts[pageNumber - 1] ?? []
+            return { items: texts.map(str => ({ str })) }
+          },
+        }),
+    })
+)
+
 vi.mock("react-pdf", async () => {
-  const { useEffect } = await import("react")
+  const { useEffect, useLayoutEffect, useRef } = await import("react")
 
   function Document(props: MockDocumentProps): ReactElement {
     mockPdf.documentProps.push(props)
@@ -89,7 +149,7 @@ vi.mock("react-pdf", async () => {
       if (mockPdf.loadError) {
         onLoadError(mockPdf.loadError)
       } else if (mockPdf.autoLoadDocument) {
-        onLoadSuccess({ numPages: mockPdf.numPages })
+        onLoadSuccess(createMockDocument(mockPdf.numPages))
       }
       // Load once per file, as react-pdf does.
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,7 +159,14 @@ vi.mock("react-pdf", async () => {
 
   function Page(props: MockPageProps): ReactElement {
     mockPdf.pageProps.push(props)
-    const { scale, onLoadSuccess } = props
+    const {
+      pageNumber,
+      scale,
+      onLoadSuccess,
+      customTextRenderer,
+      onRenderTextLayerSuccess,
+    } = props
+    const textLayerRef = useRef<HTMLDivElement>(null)
     useEffect(() => {
       if (mockPdf.autoLoadPages) {
         onLoadSuccess({ originalWidth: 612, originalHeight: 792 })
@@ -107,9 +174,37 @@ vi.mock("react-pdf", async () => {
       // react-pdf reports the page on load and on every scale change.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scale])
+    // Like react-pdf, (re)render the text layer outside React whenever the
+    // renderer or the success callback changes, then report success. The
+    // renderer's output is inserted as HTML, so escaping is its job.
+    useLayoutEffect(() => {
+      const layer = textLayerRef.current
+      if (!layer || !mockPdf.autoLoadPages) {
+        return
+      }
+      const spans = (mockPdf.pageTexts[pageNumber - 1] ?? []).map(
+        (str, itemIndex) => {
+          const span = document.createElement("span")
+          if (customTextRenderer) {
+            span.innerHTML = customTextRenderer({
+              pageIndex: pageNumber - 1,
+              pageNumber,
+              itemIndex,
+              str,
+            })
+          } else {
+            span.textContent = str
+          }
+          return span
+        }
+      )
+      layer.replaceChildren(...spans)
+      onRenderTextLayerSuccess?.()
+    }, [customTextRenderer, onRenderTextLayerSuccess, pageNumber, scale])
     return (
-      <div data-page-number={props.pageNumber} data-scale={props.scale}>
-        {mockPdf.autoLoadPages ? `Page ${props.pageNumber}` : props.loading}
+      <div data-page-number={pageNumber} data-scale={scale}>
+        {mockPdf.autoLoadPages ? `Page ${pageNumber}` : props.loading}
+        <div data-testid="mockTextLayer" ref={textLayerRef} />
       </div>
     )
   }
@@ -138,6 +233,7 @@ const mockVirtualizer = vi.hoisted(() => {
   const instance = {
     measure: vi.fn(),
     measureElement: vi.fn(),
+    scrollToIndex: vi.fn(),
     getTotalSize: (): number => (state.options?.count ?? 0) * 800,
     getVirtualItems: (): {
       key: number
@@ -225,11 +321,16 @@ describe("Pdf", () => {
     mockPdf.autoLoadPages = true
     mockPdf.numPages = 3
     mockPdf.loadError = null
+    mockPdf.pageTexts = []
+    mockPdf.textGate = null
+    mockPdf.textReads = 0
+    mockPdf.getData.mockClear()
     mockPdf.documentMounts = 0
     mockPdf.documentProps = []
     mockPdf.pageProps = []
     mockVirtualizer.state.options = null
     mockVirtualizer.instance.measure.mockClear()
+    mockVirtualizer.instance.scrollToIndex.mockClear()
     mockVirtualizer.defaultMeasureElement.mockClear()
   })
 
@@ -257,7 +358,7 @@ describe("Pdf", () => {
     ).not.toBeInTheDocument()
 
     act(() => {
-      lastDocumentProps().onLoadSuccess({ numPages: 2 })
+      lastDocumentProps().onLoadSuccess(createMockDocument(2))
     })
 
     expect(screen.queryByTestId("stPdfLoading")).not.toBeInTheDocument()
@@ -508,6 +609,8 @@ describe("Pdf", () => {
       const user = userEvent.setup()
       render(<Pdf {...getProps()} />)
 
+      // The zoom buttons follow the element toolbar's actions.
+      screen.getByRole("button", { name: "Fullscreen" }).focus()
       await user.tab()
       const zoomIn = screen.getByRole("button", { name: "Zoom in" })
       expect(zoomIn).toHaveFocus()
@@ -669,7 +772,7 @@ describe("Pdf", () => {
       )
 
       act(() => {
-        lastDocumentProps().onLoadSuccess({ numPages: 1 })
+        lastDocumentProps().onLoadSuccess(createMockDocument(1))
       })
       expect(lastPageProps().scale).toBe(1)
     })
@@ -709,7 +812,7 @@ describe("Pdf", () => {
       expect(screen.getByTestId("stPdfLoading")).toBeVisible()
 
       act(() => {
-        lastDocumentProps().onLoadSuccess({ numPages: 1 })
+        lastDocumentProps().onLoadSuccess(createMockDocument(1))
       })
       expect(lastPageProps().scale).toBe(1.25)
     })
@@ -793,6 +896,548 @@ describe("Pdf", () => {
 
       unmount()
       expect(observer.disconnect).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("toolbar", () => {
+    const getToolbarButtonLabels = (): (string | null)[] =>
+      within(screen.getByTestId("stElementToolbar"))
+        .getAllByRole("button")
+        .map(button => button.getAttribute("aria-label"))
+
+    it("shows download and search once the document loads", () => {
+      mockPdf.autoLoadDocument = false
+      render(<Pdf {...getProps()} />)
+
+      // There is nothing to download or search while the document loads.
+      expect(getToolbarButtonLabels()).toEqual(["Fullscreen"])
+
+      act(() => {
+        lastDocumentProps().onLoadSuccess(createMockDocument(1))
+      })
+      expect(getToolbarButtonLabels()).toEqual([
+        "Download",
+        "Search",
+        "Fullscreen",
+      ])
+    })
+
+    it("names the actions after alt", () => {
+      render(<Pdf {...getProps({ alt: "Q3 report" })} />)
+
+      expect(getToolbarButtonLabels()).toEqual([
+        "Download: Q3 report",
+        "Search: Q3 report",
+        "Fullscreen: Q3 report",
+      ])
+    })
+
+    it("hides download and search after a load error", () => {
+      mockPdf.loadError = new Error("Invalid PDF structure.")
+      render(<Pdf {...getProps()} />)
+
+      expect(getToolbarButtonLabels()).toEqual(["Fullscreen"])
+    })
+
+    it("hides download and blocks text selection when the host disables data export", () => {
+      renderWithContexts(<Pdf {...getProps()} />, {
+        libConfigContext: { disableDataExport: true },
+      })
+
+      expect(getToolbarButtonLabels()).toEqual(["Search", "Fullscreen"])
+      expect(screen.getByTestId("stPdfContent")).toHaveStyle({
+        userSelect: "none",
+      })
+    })
+
+    it("allows text selection by default", () => {
+      render(<Pdf {...getProps()} />)
+
+      expect(screen.getByTestId("stPdfContent")).not.toHaveStyle({
+        userSelect: "none",
+      })
+    })
+
+    it("hides fullscreen when the host disables it", () => {
+      render(<Pdf {...getProps()} disableFullscreenMode />)
+
+      expect(getToolbarButtonLabels()).toEqual(["Download", "Search"])
+    })
+
+    it("fills the window height in fullscreen", async () => {
+      const user = userEvent.setup()
+      render(<Pdf {...getProps()} />)
+      // The toolbar's container wraps the viewer and carries its height.
+      const viewerFrame = screen.getByTestId("stPdf").parentElement
+      expect(viewerFrame).toHaveStyle({ height: "100%" })
+
+      await user.click(screen.getByRole("button", { name: "Fullscreen" }))
+      expect(screen.getByTestId("stFullScreenFrame")).toHaveAttribute(
+        "data-st-expanded",
+        "true"
+      )
+      expect(getComputedStyle(viewerFrame as Element).height).toMatch(
+        /^\d+px$/
+      )
+
+      await user.click(
+        screen.getByRole("button", { name: "Close fullscreen" })
+      )
+      expect(screen.getByTestId("stFullScreenFrame")).not.toHaveAttribute(
+        "data-st-expanded"
+      )
+      expect(viewerFrame).toHaveStyle({ height: "100%" })
+    })
+  })
+
+  describe("download", () => {
+    const createObjectURL = vi.fn(() => "blob:pdf-download")
+    const revokeObjectURL = vi.fn()
+    let clickSpy: MockInstance<() => void>
+
+    beforeEach(() => {
+      createObjectURL.mockClear()
+      revokeObjectURL.mockClear()
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, { createObjectURL, revokeObjectURL })
+      )
+      clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      clickSpy.mockRestore()
+      vi.unstubAllGlobals()
+    })
+
+    const clickDownload = async (): Promise<HTMLAnchorElement> => {
+      const user = setupUser()
+      await user.click(screen.getByRole("button", { name: "Download" }))
+      await waitFor(() => {
+        expect(clickSpy).toHaveBeenCalledTimes(1)
+      })
+      return clickSpy.mock.contexts[0] as HTMLAnchorElement
+    }
+
+    it("saves the loaded bytes under the element's file name", async () => {
+      render(<Pdf {...getProps({ fileName: "report.pdf" })} />)
+
+      const link = await clickDownload()
+      expect(mockPdf.getData).toHaveBeenCalledTimes(1)
+      const blob = createObjectURL.mock.calls[0]?.at(0) as unknown as Blob
+      expect(blob.type).toBe("application/pdf")
+      expect(link).toHaveAttribute("href", "blob:pdf-download")
+      expect(link).toHaveAttribute("download", "report.pdf")
+      expect(link).toHaveAttribute("target", "_self")
+      // The temporary link doesn't stay in the page.
+      expect(link).not.toBeInTheDocument()
+    })
+
+    it("falls back to a generic name for documents without one", async () => {
+      render(<Pdf {...getProps({ fileName: "" })} />)
+
+      expect(await clickDownload()).toHaveAttribute("download", "document.pdf")
+    })
+
+    it("opens the download in a new tab when the host requires it", async () => {
+      renderWithContexts(<Pdf {...getProps({ fileName: "report.pdf" })} />, {
+        libConfigContext: { enforceDownloadInNewTab: true },
+      })
+
+      expect(await clickDownload()).toHaveAttribute("target", "_blank")
+    })
+  })
+
+  describe("text and annotation layers", () => {
+    it("renders selectable text and links, but no form fields", () => {
+      render(<Pdf {...getProps()} />)
+
+      expect(lastPageProps()).toMatchObject({
+        renderTextLayer: true,
+        renderAnnotationLayer: true,
+        renderForms: false,
+      })
+      // Without a search, pdf.js renders the text itself.
+      expect(lastPageProps().customTextRenderer).toBeUndefined()
+    })
+
+    it("opens external links in a new tab without a referrer", () => {
+      render(<Pdf {...getProps()} />)
+
+      expect(lastDocumentProps()).toMatchObject({
+        externalLinkTarget: "_blank",
+        externalLinkRel: "noopener noreferrer nofollow",
+      })
+    })
+
+    it("scrolls internal links to their page", () => {
+      render(<Pdf {...getProps()} />)
+
+      act(() => {
+        lastDocumentProps().onItemClick?.({ pageIndex: 2, pageNumber: 3 })
+      })
+      expect(mockVirtualizer.instance.scrollToIndex).toHaveBeenCalledWith(2, {
+        align: "start",
+      })
+    })
+  })
+
+  describe("keyboard access", () => {
+    it("makes the scroll area focusable once pages show", () => {
+      mockPdf.autoLoadDocument = false
+      render(<Pdf {...getProps()} />)
+      const scrollArea = screen.getByTestId("stPdfContent")
+      expect(scrollArea).not.toHaveAttribute("tabindex")
+
+      act(() => {
+        lastDocumentProps().onLoadSuccess(createMockDocument(1))
+      })
+      expect(scrollArea).toHaveAttribute("tabindex", "0")
+    })
+
+    it("reaches the scroll area with Tab after the zoom buttons", async () => {
+      const user = userEvent.setup()
+      render(<Pdf {...getProps()} />)
+
+      screen.getByRole("button", { name: "Zoom out" }).focus()
+      await user.tab()
+      expect(screen.getByTestId("stPdfContent")).toHaveFocus()
+      // The viewer region is the only named landmark; the scroll area isn't
+      // a second one.
+      expect(screen.getByTestId("stPdfContent")).not.toHaveAttribute("role")
+    })
+
+    it("moves focus to the other zoom button when one gets disabled", async () => {
+      const user = userEvent.setup()
+      render(<Pdf {...getProps()} />)
+      const zoomIn = screen.getByRole("button", { name: "Zoom in" })
+      const zoomOut = screen.getByRole("button", { name: "Zoom out" })
+
+      zoomOut.focus()
+      await user.keyboard("{Enter}")
+      expect(zoomOut).toHaveFocus()
+      await user.keyboard("{Enter}")
+      expect(lastPageProps().scale).toBe(0.5)
+      expect(zoomOut).toBeDisabled()
+      expect(zoomIn).toHaveFocus()
+
+      // From 50% to 300% in steps of 25%.
+      for (let i = 0; i < 10; i++) {
+        await user.keyboard("{Enter}")
+      }
+      expect(lastPageProps().scale).toBe(3)
+      expect(zoomIn).toBeDisabled()
+      expect(zoomOut).toHaveFocus()
+    })
+  })
+
+  describe("search", () => {
+    const getSearchInput = (): HTMLElement =>
+      screen.getByRole("textbox", { name: "Search in PDF" })
+
+    const openSearch = async (
+      user: ReturnType<typeof userEvent.setup>
+    ): Promise<HTMLElement> => {
+      await user.click(screen.getByRole("button", { name: "Search" }))
+      return getSearchInput()
+    }
+
+    const getMarks = (): HTMLElement[] =>
+      Array.from(screen.getByTestId("stPdf").querySelectorAll("mark"))
+
+    const getCurrentMarks = (): HTMLElement[] =>
+      getMarks().filter(mark =>
+        mark.classList.contains(PDF_SEARCH_CURRENT_MATCH_CLASS)
+      )
+
+    const expectStatus = async (text: string): Promise<void> => {
+      await waitFor(() => {
+        expect(screen.getByRole("status")).toHaveTextContent(text)
+      })
+    }
+
+    beforeEach(() => {
+      mockPdf.pageTexts = [["Fun fun fun."], ["Nothing here"], ["More FUN"]]
+    })
+
+    it("opens from the toolbar with the input focused", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
+
+      const input = await openSearch(user)
+      expect(input).toHaveFocus()
+      expect(screen.getByRole("status")).toHaveTextContent("")
+      // The page text is only read once there is a query.
+      expect(mockPdf.textReads).toBe(0)
+    })
+
+    it("highlights case-insensitive matches on every page", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+
+      await user.type(await openSearch(user), "fun")
+      await expectStatus("1 of 4")
+      expect(getMarks().map(mark => mark.textContent)).toEqual([
+        "Fun",
+        "fun",
+        "fun",
+        "FUN",
+      ])
+      expect(getCurrentMarks()).toEqual([getMarks()[0]])
+      // Text around the matches stays in place.
+      expect(screen.getAllByTestId("mockTextLayer")[0]).toHaveTextContent(
+        "Fun fun fun."
+      )
+    })
+
+    it("moves between matches and wraps around", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      await user.type(await openSearch(user), "fun")
+      await expectStatus("1 of 4")
+
+      await user.keyboard("{Enter}")
+      await expectStatus("2 of 4")
+      expect(getCurrentMarks()).toEqual([getMarks()[1]])
+
+      await user.keyboard("{Shift>}{Enter}{/Shift}")
+      await expectStatus("1 of 4")
+      await user.keyboard("{Shift>}{Enter}{/Shift}")
+      await expectStatus("4 of 4")
+      expect(getCurrentMarks()).toEqual([getMarks()[3]])
+      await user.keyboard("{Enter}")
+      await expectStatus("1 of 4")
+
+      await user.click(screen.getByRole("button", { name: "Next match" }))
+      await expectStatus("2 of 4")
+      await user.click(screen.getByRole("button", { name: "Previous match" }))
+      await expectStatus("1 of 4")
+    })
+
+    it("searches right away on Enter instead of after the debounce", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const user = userEvent.setup({
+          advanceTimers: vi.advanceTimersByTime.bind(vi),
+          pointerEventsCheck: PointerEventsCheckLevel.Never,
+        })
+        render(<Pdf {...getProps()} />)
+        await user.type(await openSearch(user), "fun{Enter}")
+        await act(async () => {
+          await Promise.resolve()
+        })
+
+        expect(screen.getByRole("status")).toHaveTextContent("1 of 4")
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("shows when nothing matches", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+
+      await user.type(await openSearch(user), "zzz")
+      await expectStatus("No results")
+      expect(getMarks()).toEqual([])
+      expect(
+        screen.getByRole("button", { name: "Previous match" })
+      ).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled()
+    })
+
+    it("escapes the PDF's text in the highlights", async () => {
+      mockPdf.numPages = 1
+      mockPdf.pageTexts = [
+        ['<img src=x onerror="alert(1)"> img & <b>bold</b>'],
+      ]
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+
+      await user.type(await openSearch(user), "img")
+      await expectStatus("1 of 2")
+      const textLayer = screen.getByTestId("mockTextLayer")
+      expect(textLayer.querySelector("img, b")).toBeNull()
+      expect(textLayer).toHaveTextContent(
+        '<img src=x onerror="alert(1)"> img & <b>bold</b>'
+      )
+      expect(getMarks().map(mark => mark.textContent)).toEqual(["img", "img"])
+    })
+
+    it("scrolls to a match on a page that isn't rendered", async () => {
+      mockPdf.numPages = 5
+      mockPdf.pageTexts = [["a"], ["b"], ["c"], ["d"], ["needle"]]
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+
+      await user.type(await openSearch(user), "needle")
+      await expectStatus("1 of 1")
+      // The mocked virtualizer only renders the first three pages.
+      expect(mockVirtualizer.instance.scrollToIndex).toHaveBeenCalledWith(4, {
+        align: "start",
+      })
+    })
+
+    it("centers the current match in the viewer", async () => {
+      mockPdf.numPages = 1
+      mockPdf.pageTexts = [["fun"]]
+      const rectSpy = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Element) {
+          const isMark = this.tagName === "MARK"
+          return {
+            x: isMark ? 10 : 0,
+            y: isMark ? 700 : 100,
+            left: isMark ? 10 : 0,
+            top: isMark ? 700 : 100,
+            width: isMark ? 40 : 400,
+            height: isMark ? 20 : 300,
+            right: isMark ? 50 : 400,
+            bottom: isMark ? 720 : 400,
+            toJSON: () => ({}),
+          }
+        })
+      try {
+        const user = setupUser()
+        render(<Pdf {...getProps()} />)
+
+        await user.type(await openSearch(user), "fun")
+        await expectStatus("1 of 1")
+        // 700 - 100 - (300 - 20) / 2: the mark's top lands 140px into the
+        // 300px high viewer.
+        expect(screen.getByTestId("stPdfContent").scrollTop).toBe(460)
+        // The mark is horizontally in view, so that doesn't scroll.
+        expect(screen.getByTestId("stPdfContent").scrollLeft).toBe(0)
+        expect(mockVirtualizer.instance.scrollToIndex).not.toHaveBeenCalled()
+      } finally {
+        rectSpy.mockRestore()
+      }
+    })
+
+    it("drops the results of a search that a newer query replaced", async () => {
+      // "alpha" only matches page 5, which isn't rendered, so showing its
+      // results would scroll the virtualizer there.
+      mockPdf.numPages = 5
+      mockPdf.pageTexts = [["beta"], [], [], [], ["alpha"]]
+      let releaseText = (): void => {}
+      mockPdf.textGate = new Promise(resolve => {
+        releaseText = resolve
+      })
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      const input = await openSearch(user)
+
+      await user.type(input, "alpha")
+      await waitFor(() => {
+        expect(mockPdf.textReads).toBe(1)
+      })
+      await user.clear(input)
+      await user.type(input, "beta")
+      await act(async () => {
+        releaseText()
+        await Promise.resolve()
+      })
+
+      await expectStatus("1 of 1")
+      expect(getMarks().map(mark => mark.textContent)).toEqual(["beta"])
+      expect(mockVirtualizer.instance.scrollToIndex).not.toHaveBeenCalledWith(
+        4,
+        expect.anything()
+      )
+    })
+
+    it("closes on Escape, clears the highlights, and restores focus", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      await user.type(await openSearch(user), "fun")
+      await expectStatus("1 of 4")
+      const documentKeyDown = vi.fn()
+      document.addEventListener("keydown", documentKeyDown)
+
+      try {
+        await user.keyboard("{Escape}")
+      } finally {
+        document.removeEventListener("keydown", documentKeyDown)
+      }
+      expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
+      expect(getMarks()).toEqual([])
+      expect(screen.getByRole("button", { name: "Search" })).toHaveFocus()
+      // Escape stays in the find bar, so it doesn't also exit fullscreen.
+      expect(documentKeyDown).not.toHaveBeenCalled()
+
+      // Reopening starts with an empty query.
+      expect(await openSearch(user)).toHaveValue("")
+    })
+
+    it("toggles from the toolbar", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+
+      await openSearch(user)
+      await user.click(screen.getByRole("button", { name: "Search" }))
+      expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
+    })
+
+    describe("Ctrl/Cmd+F", () => {
+      /** The last "f" keydown, read after the handlers ran. */
+      let lastFindKeyDown: KeyboardEvent | undefined
+      const recordFindKeyDown = (event: KeyboardEvent): void => {
+        if (event.key.toLowerCase() === "f") {
+          lastFindKeyDown = event
+        }
+      }
+
+      beforeEach(() => {
+        lastFindKeyDown = undefined
+        window.addEventListener("keydown", recordFindKeyDown, true)
+      })
+
+      afterEach(() => {
+        window.removeEventListener("keydown", recordFindKeyDown, true)
+      })
+
+      it("opens the find bar only while focus is in the viewer", async () => {
+        const user = setupUser()
+        render(<Pdf {...getProps()} />)
+        const scrollArea = screen.getByTestId("stPdfContent")
+
+        // Elsewhere, the browser's own search stays available.
+        await user.keyboard("{Control>}f{/Control}")
+        expect(lastFindKeyDown?.defaultPrevented).toBe(false)
+        expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
+
+        scrollArea.focus()
+        await user.keyboard("{Meta>}f{/Meta}")
+        expect(lastFindKeyDown?.defaultPrevented).toBe(true)
+        const input = getSearchInput()
+        expect(input).toHaveFocus()
+
+        // Pressed again, it selects the query.
+        await user.type(input, "fun")
+        scrollArea.focus()
+        await user.keyboard("{Control>}F{/Control}")
+        expect(input).toHaveFocus()
+        expect(input).toHaveProperty("selectionStart", 0)
+        expect(input).toHaveProperty("selectionEnd", 3)
+
+        // Closing returns focus to where the search was opened from.
+        await user.click(screen.getByRole("button", { name: "Close search" }))
+        expect(scrollArea).toHaveFocus()
+      })
+
+      it("leaves the shortcut to the browser while the document loads", async () => {
+        mockPdf.autoLoadDocument = false
+        const user = setupUser()
+        render(<Pdf {...getProps()} />)
+
+        screen.getByRole("button", { name: "Fullscreen" }).focus()
+        await user.keyboard("{Control>}f{/Control}")
+        expect(lastFindKeyDown?.defaultPrevented).toBe(false)
+        expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
+      })
     })
   })
 })

@@ -53,7 +53,7 @@ Accepts a path, URL, bytes, or a NumPy sample array (with `sample_rate`). Suppor
 st.pdf("report.pdf", height=600, alt="Q3 2026 financial report")
 ```
 
-Renders a PDF inline from a path, URL, bytes, or file-like object (`height` defaults to 500). Prefer it over an `st.components` HTML `<iframe>`/`<embed>` hack for showing a PDF.
+Renders a PDF inline from a path, URL, bytes, or file-like object (`height` defaults to 500). Its toolbar already offers search, download, and fullscreen, and the page text is selectable, so don't add an `st.download_button` just to save the same file. Prefer it over an `st.components` HTML `<iframe>`/`<embed>` hack for showing a PDF.
 
 ## Logo: st.logo
 

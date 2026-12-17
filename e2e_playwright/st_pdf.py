@@ -99,6 +99,52 @@ def _cmap_pdf_bytes() -> bytes:
     return _build_pdf(objects)
 
 
+def _linked_pdf_bytes() -> bytes:
+    """Return a three-page PDF whose first page has three link annotations.
+
+    The links go to https://example.com/, to page 3, and to a ``javascript:``
+    URL, which pdf.js must not turn into a clickable link. Each link covers a
+    darker rectangle, so pdf.js needs no fonts.
+    """
+    link_rects = [(20, 220), (20, 150), (20, 80)]
+    first_page_content = b"0.85 g 0 0 300 300 re f 0.6 g " + b" ".join(
+        b"%d %d 260 40 re f" % rect for rect in link_rects
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] "
+            b"/Contents 4 0 R /Annots [9 0 R 10 0 R 11 0 R] >>"
+        ),
+        b"<< /Length %d >>\nstream\n" % len(first_page_content)
+        + first_page_content
+        + b"\nendstream",
+    ]
+    for page_number in (5, 7):
+        content = b"0.9 g 0 0 300 300 re f"
+        objects.extend(
+            [
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] "
+                b"/Contents %d 0 R >>" % (page_number + 1),
+                b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            ]
+        )
+    targets = [
+        b"/A << /S /URI /URI (https://example.com/) >>",
+        b"/Dest [7 0 R /Fit]",
+        b"/A << /S /URI /URI (javascript:alert(1)) >>",
+    ]
+    for (x, y), target in zip(link_rects, targets, strict=True):
+        objects.append(
+            b"<< /Type /Annot /Subtype /Link /Rect [%d %d %d %d] /Border [0 0 0] "
+            % (x, y, x + 260, y + 40)
+            + target
+            + b" >>"
+        )
+    return _build_pdf(objects)
+
+
 # The snapshot target comes first, so cases added below it don't move it.
 st.pdf(SAMPLE_PDF, height=400, key="pdf_path", alt="Sample PDF document")
 
@@ -118,3 +164,5 @@ with st.expander("Collapsed PDF"):
 st.pdf(_cmap_pdf_bytes(), height=200, key="pdf_cmap")
 
 st.pdf(_multi_page_pdf_bytes(12), height=300, key="pdf_multi_page")
+
+st.pdf(_linked_pdf_bytes(), height=300, key="pdf_links")

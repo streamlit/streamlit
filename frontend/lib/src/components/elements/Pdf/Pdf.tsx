@@ -21,6 +21,7 @@ import { getLogger } from "loglevel"
 import type { Pdf as PdfProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, StreamlitConfig } from "@streamlit/utils"
 
+import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
 import { useCrossOriginAttribute } from "~lib/hooks/useCrossOriginAttribute"
 import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 
@@ -31,6 +32,7 @@ const LOG = getLogger("Pdf")
 export interface PdfProps {
   element: PdfProto
   endpoints: StreamlitEndpoints
+  disableFullscreenMode?: boolean
 }
 
 /**
@@ -51,7 +53,11 @@ interface ZoomState {
 }
 
 /** The PDF viewer behind `st.pdf`. */
-function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
+function Pdf({
+  element,
+  endpoints,
+  disableFullscreenMode,
+}: Readonly<PdfProps>): ReactElement {
   const url = resolvePdfUrl(element.url, endpoints)
   // pdf.js sends credentials exactly when an `<audio>` element for this URL
   // would get `crossOrigin="use-credentials"`.
@@ -102,13 +108,15 @@ function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
       // Loading state, errors, and page sizes belong to one document.
       key={url}
       url={url}
+      fileName={element.fileName}
       zoom={zoom}
       onZoomChange={handleZoomChange}
       withCredentials={withCredentials}
       accessibleName={accessibleName}
+      disableFullscreenMode={disableFullscreenMode}
       onLoadError={handleLoadError}
     />
   )
 }
 
-export default memo(Pdf)
+export default memo(withFullScreenWrapper(Pdf))

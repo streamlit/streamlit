@@ -838,7 +838,11 @@ describe("ElementNodeRenderer Block Component", () => {
         ElementContainerConfig.LARGE_ELEMENT,
       ],
       ["iframe", {}, ElementContainerConfig.LARGE_OVERFLOW_VISIBLE],
-      ["pdf", { url: "/media/doc.pdf" }, ElementContainerConfig.LARGE_ELEMENT],
+      [
+        "pdf",
+        { url: "/media/doc.pdf" },
+        ElementContainerConfig.LARGE_OVERFLOW_VISIBLE,
+      ],
       ["video", {}, ElementContainerConfig.LARGE_ELEMENT],
       ["toast", { body: "Hello" }, ElementContainerConfig.DEFAULT],
       ["audioInput", widgetProto, ElementContainerConfig.LARGE_ELEMENT],

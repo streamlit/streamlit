@@ -15,9 +15,12 @@
  */
 
 import {
+  type KeyboardEvent,
   memo,
+  type MouseEvent,
   type ReactElement,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -25,44 +28,56 @@ import {
   useState,
 } from "react"
 
+import { FileDownload, Search } from "@emotion-icons/material-outlined"
 import { Minus, Plus } from "@emotion-icons/open-iconic"
 import {
   measureElement as measureVirtualItem,
   useVirtualizer,
   type Virtualizer,
 } from "@tanstack/react-virtual"
-import { Document, Page, PasswordResponses, pdfjs } from "react-pdf"
+import { getLogger } from "loglevel"
+import type { PDFDocumentProxy } from "pdfjs-dist"
+import { Document, PasswordResponses, pdfjs } from "react-pdf"
 
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
+import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
+import { StyledToolbarElementContainer } from "~lib/components/shared/Toolbar/styled-components"
+import Toolbar, { ToolbarAction } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
 
+import { downloadPdfData } from "./downloadPdf"
 import {
   getPdfLoadErrorMessage,
   PDF_PASSWORD_CANCELLED_MESSAGE,
   type PdfLoadErrorMessage,
 } from "./getPdfLoadErrorMessage"
 import { getPdfjsDataUrls, PDFJS_WORKER_SRC } from "./pdfjsAssets"
+import PdfPage, { type PdfPageSize } from "./PdfPage"
+import PdfSearchBar from "./PdfSearchBar"
 import {
   StyledPdfContainer,
   StyledPdfDocument,
   StyledPdfErrorIcon,
   StyledPdfErrorTitle,
   StyledPdfMessage,
-  StyledPdfPageFrame,
   StyledPdfPageList,
-  StyledPdfPagePlaceholder,
   StyledPdfScrollArea,
   StyledPdfVirtualPage,
   StyledPdfZoomButton,
   StyledPdfZoomControls,
 } from "./styled-components"
+import { usePdfSearch } from "./usePdfSearch"
 
 // Point pdf.js at the bundled worker. This must run after react-pdf's module,
 // which sets its own default workerSrc when it is first evaluated.
 pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC
+
+const LOG = getLogger("Pdf")
 
 export const DEFAULT_ZOOM = 1
 const MIN_ZOOM = 0.5
@@ -90,6 +105,14 @@ const VIRTUAL_OVERSCAN = 3
 const DEFAULT_PAGE_WIDTH = 612
 const DEFAULT_PAGE_HEIGHT = 800
 
+/**
+ * Links in a PDF open in a new tab. pdf.js only turns URLs with the http,
+ * https, ftp, mailto, and tel protocols into links (`createValidAbsoluteUrl`),
+ * so `javascript:` and `data:` URLs in a PDF never become clickable.
+ */
+const EXTERNAL_LINK_TARGET = "_blank"
+const EXTERNAL_LINK_REL = "noopener noreferrer nofollow"
+
 /** Page size in CSS pixels at zoom 1. */
 interface PageSize {
   width: number
@@ -99,41 +122,64 @@ interface PageSize {
 interface PdfDocumentViewProps {
   /** Resolved URL pdf.js fetches the document from. */
   url: string
+  /** Name the download action saves the document as; may be empty. */
+  fileName: string
   zoom: number
   onZoomChange: (zoom: number) => void
   /** Whether pdf.js sends credentials with the document request. */
   withCredentials: boolean
   /** Accessible name for the viewer region; omitted when unset. */
   accessibleName?: string
+  disableFullscreenMode?: boolean
   onLoadError: (error: Error) => void
 }
 
 /**
- * Renders one PDF document: loading and error states, the zoom controls, and
- * the pages, virtualized so long documents only render the visible ones.
- * Give it a `key` per document, so loading state and page sizes reset when
- * the document changes.
+ * Renders one PDF document: the toolbar, loading and error states, the zoom
+ * controls, the find bar, and the pages, virtualized so long documents only
+ * render the visible ones. Give it a `key` per document, so loading state,
+ * page sizes, and the search reset when the document changes.
  */
 function PdfDocumentView({
   url,
+  fileName,
   zoom,
   onZoomChange,
   withCredentials,
   accessibleName,
+  disableFullscreenMode,
   onLoadError,
 }: Readonly<PdfDocumentViewProps>): ReactElement {
   const theme = useEmotionTheme()
+  // Default to false without a LibConfig, e.g. in tests.
+  const { enforceDownloadInNewTab = false, disableDataExport = false } =
+    useContext(LibConfigContext)
+  const {
+    expanded: isFullScreen,
+    height: fullScreenHeight,
+    expand,
+    collapse,
+  } = useRequiredContext(ElementFullscreenContext)
+
   const [numPages, setNumPages] = useState(0)
+  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<PdfLoadErrorMessage | null>(null)
   const [areZoomControlsVisible, setAreZoomControlsVisible] = useState(false)
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
   /** Sizes of the pages that have loaded, by page index. */
   const [pageSizes, setPageSizes] = useState<ReadonlyMap<number, PageSize>>(
     () => new Map()
   )
   const [scrollAreaWidth, setScrollAreaWidth] = useState(0)
 
+  const rootRef = useRef<HTMLDivElement>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
+  const zoomInButtonRef = useRef<HTMLButtonElement>(null)
+  const zoomOutButtonRef = useRef<HTMLButtonElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  /** Where focus was when the find bar opened, to return it on close. */
+  const focusBeforeSearchRef = useRef<HTMLElement | null>(null)
   /** Whether the pointer is on the zoom controls (only possible while shown). */
   const isPointerOnZoomControlsRef = useRef(false)
 
@@ -202,6 +248,41 @@ function PdfDocumentView({
     estimateSize,
     measureElement,
     overscan: VIRTUAL_OVERSCAN,
+  })
+
+  // The virtualizer instance is stable, so these callbacks are too. react-pdf
+  // keeps the first `onItemClick` it receives, so it must not change.
+  const scrollToPage = useCallback(
+    (pageIndex: number): void => {
+      virtualizer.scrollToIndex(pageIndex, { align: "start" })
+    },
+    [virtualizer]
+  )
+
+  const ensurePageRendered = useCallback(
+    (pageIndex: number): void => {
+      const isRendered = virtualizer
+        .getVirtualItems()
+        .some(item => item.index === pageIndex)
+      if (!isRendered) {
+        scrollToPage(pageIndex)
+      }
+    },
+    [virtualizer, scrollToPage]
+  )
+
+  /** Internal links, such as a table of contents, scroll to their page. */
+  const handleItemClick = useCallback(
+    ({ pageIndex }: { pageIndex: number }): void => {
+      scrollToPage(pageIndex)
+    },
+    [scrollToPage]
+  )
+
+  const search = usePdfSearch({
+    pdfDocument,
+    scrollAreaRef,
+    ensurePageRendered,
   })
 
   // Every page changes size with the zoom. Re-measure before paint so pages
@@ -290,8 +371,9 @@ function PdfDocumentView({
   )
 
   const handleDocumentLoadSuccess = useCallback(
-    ({ numPages: loadedNumPages }: { numPages: number }): void => {
-      setNumPages(loadedNumPages)
+    (loadedDocument: PDFDocumentProxy): void => {
+      setPdfDocument(loadedDocument)
+      setNumPages(loadedDocument.numPages)
       setIsLoading(false)
       setLoadError(null)
     },
@@ -308,10 +390,7 @@ function PdfDocumentView({
   )
 
   const handlePageLoadSuccess = useCallback(
-    (
-      pageIndex: number,
-      page: { originalWidth: number; originalHeight: number }
-    ): void => {
+    (pageIndex: number, page: PdfPageSize): void => {
       const { originalWidth: width, originalHeight: height } = page
       setPageSizes(prev => {
         const known = prev.get(pageIndex)
@@ -325,144 +404,293 @@ function PdfDocumentView({
     []
   )
 
-  const handleZoomIn = (): void => {
-    onZoomChange(Math.min(MAX_ZOOM, zoom + ZOOM_STEP))
+  // A zoom button disabled while focused would drop focus to the page, so
+  // move it to the other button first.
+  const handleZoomIn = (event: MouseEvent<HTMLButtonElement>): void => {
+    const nextZoom = Math.min(MAX_ZOOM, zoom + ZOOM_STEP)
+    if (
+      nextZoom >= MAX_ZOOM &&
+      document.activeElement === event.currentTarget
+    ) {
+      zoomOutButtonRef.current?.focus()
+    }
+    onZoomChange(nextZoom)
   }
 
-  const handleZoomOut = (): void => {
-    onZoomChange(Math.max(MIN_ZOOM, zoom - ZOOM_STEP))
+  const handleZoomOut = (event: MouseEvent<HTMLButtonElement>): void => {
+    const nextZoom = Math.max(MIN_ZOOM, zoom - ZOOM_STEP)
+    if (
+      nextZoom <= MIN_ZOOM &&
+      document.activeElement === event.currentTarget
+    ) {
+      zoomInButtonRef.current?.focus()
+    }
+    onZoomChange(nextZoom)
+  }
+
+  const isDocumentShown = pdfDocument !== null && loadError === null
+  const canDownload = isDocumentShown && !disableDataExport
+
+  const handleDownload = useCallback((): void => {
+    if (pdfDocument === null) {
+      return
+    }
+    // The bytes pdf.js loaded, so this needs no second request and works for
+    // URLs on other origins.
+    const download = async (): Promise<void> => {
+      try {
+        const data = await pdfDocument.getData()
+        downloadPdfData({ data, fileName, enforceDownloadInNewTab })
+      } catch (error) {
+        LOG.error("Failed to download the PDF", error)
+      }
+    }
+    void download()
+  }, [pdfDocument, fileName, enforceDownloadInNewTab])
+
+  const { reset: resetSearch } = search
+
+  const openSearch = useCallback((): void => {
+    const { activeElement } = document
+    focusBeforeSearchRef.current =
+      activeElement instanceof HTMLElement &&
+      rootRef.current?.contains(activeElement) === true
+        ? activeElement
+        : null
+    setIsSearchOpen(true)
+  }, [])
+
+  const closeSearch = useCallback(
+    (shouldRestoreFocus: boolean): void => {
+      if (shouldRestoreFocus) {
+        const target = focusBeforeSearchRef.current
+        // The opener may be gone, e.g. a toolbar that unmounted meanwhile.
+        if (target?.isConnected === true) {
+          target.focus()
+        } else {
+          scrollAreaRef.current?.focus()
+        }
+      }
+      focusBeforeSearchRef.current = null
+      setIsSearchOpen(false)
+      resetSearch()
+    },
+    [resetSearch]
+  )
+
+  const handleSearchBarClose = useCallback((): void => {
+    closeSearch(true)
+  }, [closeSearch])
+
+  const handleSearchAction = (): void => {
+    if (isSearchOpen) {
+      // Clicking a button doesn't move focus in Safari, so focus may still be
+      // in the input that is about to unmount.
+      closeSearch(document.activeElement === searchInputRef.current)
+    } else {
+      openSearch()
+    }
+  }
+
+  // Ctrl/Cmd+F opens the find bar while focus is inside the viewer, and
+  // leaves the browser's own search to the rest of the page.
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const isFindShortcut =
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      event.key.toLowerCase() === "f"
+    if (!isFindShortcut || !isDocumentShown) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    if (isSearchOpen) {
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    } else {
+      openSearch()
+    }
   }
 
   const canZoomIn = zoom < MAX_ZOOM
   const canZoomOut = zoom > MIN_ZOOM
 
   return (
-    <StyledPdfContainer
-      className="stPdf"
-      data-testid="stPdf"
-      // A bare div with aria-label may not expose a name in all assistive
-      // technologies, so set role="region" only when alt is provided.
-      role={accessibleName === undefined ? undefined : "region"}
-      aria-label={accessibleName}
-      onMouseEnter={handleMouseEnter}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={hideZoomControls}
+    <StyledToolbarElementContainer
+      ref={rootRef}
+      // In fullscreen, the viewer fills the window below the toolbar.
+      height={isFullScreen ? fullScreenHeight : undefined}
+      useContainerWidth
+      useContainerHeight
+      onKeyDown={handleKeyDown}
     >
-      {!isLoading && !loadError && (
-        <StyledPdfZoomControls
-          data-testid="stPdfZoomControls"
-          isVisible={areZoomControlsVisible}
-          onMouseEnter={handleZoomControlsMouseEnter}
-          onMouseLeave={handleZoomControlsMouseLeave}
-        >
-          <StyledPdfZoomButton
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={!canZoomIn}
-            onClick={handleZoomIn}
-          >
-            <Icon content={Plus} size="sm" />
-          </StyledPdfZoomButton>
-          <StyledPdfZoomButton
-            type="button"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={!canZoomOut}
-            onClick={handleZoomOut}
-          >
-            <Icon content={Minus} size="sm" />
-          </StyledPdfZoomButton>
-        </StyledPdfZoomControls>
-      )}
-
-      <StyledPdfScrollArea
-        ref={scrollAreaRef}
-        data-testid="stPdfContent"
-        onScroll={handleScroll}
+      <Toolbar
+        target={StyledToolbarElementContainer}
+        isFullScreen={isFullScreen}
+        onExpand={expand}
+        onCollapse={collapse}
+        disableFullscreenMode={disableFullscreenMode}
+        labelContext={accessibleName}
       >
-        {isLoading && (
-          <StyledPdfMessage data-testid="stPdfLoading">
-            <DynamicIcon iconValue="spinner" size="twoXL" />
-            <div>Loading PDF...</div>
-          </StyledPdfMessage>
+        {canDownload && (
+          <ToolbarAction
+            label="Download"
+            icon={FileDownload}
+            onClick={handleDownload}
+            labelContext={accessibleName}
+          />
+        )}
+        {isDocumentShown && (
+          <ToolbarAction
+            label="Search"
+            icon={Search}
+            onClick={handleSearchAction}
+            labelContext={accessibleName}
+          />
+        )}
+      </Toolbar>
+      <StyledPdfContainer
+        className="stPdf"
+        data-testid="stPdf"
+        // A bare div with aria-label may not expose a name in all assistive
+        // technologies, so set role="region" only when alt is provided.
+        role={accessibleName === undefined ? undefined : "region"}
+        aria-label={accessibleName}
+        onMouseEnter={handleMouseEnter}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={hideZoomControls}
+      >
+        {!isLoading && !loadError && (
+          <StyledPdfZoomControls
+            data-testid="stPdfZoomControls"
+            isVisible={areZoomControlsVisible}
+            onMouseEnter={handleZoomControlsMouseEnter}
+            onMouseLeave={handleZoomControlsMouseLeave}
+          >
+            <StyledPdfZoomButton
+              ref={zoomInButtonRef}
+              type="button"
+              aria-label="Zoom in"
+              title="Zoom in"
+              disabled={!canZoomIn}
+              onClick={handleZoomIn}
+            >
+              <Icon content={Plus} size="sm" />
+            </StyledPdfZoomButton>
+            <StyledPdfZoomButton
+              ref={zoomOutButtonRef}
+              type="button"
+              aria-label="Zoom out"
+              title="Zoom out"
+              disabled={!canZoomOut}
+              onClick={handleZoomOut}
+            >
+              <Icon content={Minus} size="sm" />
+            </StyledPdfZoomButton>
+          </StyledPdfZoomControls>
         )}
 
-        {loadError ? (
-          <StyledPdfMessage data-testid="stPdfError" role="alert">
-            <StyledPdfErrorIcon aria-hidden="true">⚠️</StyledPdfErrorIcon>
-            <StyledPdfErrorTitle>{loadError.title}</StyledPdfErrorTitle>
-            <div>{loadError.help}</div>
-          </StyledPdfMessage>
-        ) : (
-          <StyledPdfDocument>
-            <Document
-              file={url}
-              options={pdfOptions}
-              onLoadSuccess={handleDocumentLoadSuccess}
-              onLoadError={handleDocumentLoadError}
-              onPassword={handlePassword}
-              loading=""
-              error=""
-            >
-              {numPages > 0 && (
-                <StyledPdfPageList
-                  style={{ height: `${virtualizer.getTotalSize()}px` }}
-                >
-                  {virtualizer.getVirtualItems().map(virtualItem => {
-                    const pageIndex = virtualItem.index
-                    const pageNumber = pageIndex + 1
-                    const pageWidth =
-                      (pageSizes.get(pageIndex)?.width ?? DEFAULT_PAGE_WIDTH) *
-                      zoom
-                    const leftOffset = Math.max(
-                      minPageOffsetPx,
-                      (scrollAreaWidth - pageWidth) / 2
-                    )
+        {isSearchOpen && isDocumentShown && (
+          <PdfSearchBar
+            inputRef={searchInputRef}
+            query={search.query}
+            matchCount={search.matchCount}
+            currentMatchIndex={search.currentMatchIndex}
+            onQueryChange={search.setQuery}
+            onSubmit={search.submit}
+            onPreviousMatch={search.goToPreviousMatch}
+            onNextMatch={search.goToNextMatch}
+            onClose={handleSearchBarClose}
+          />
+        )}
 
-                    return (
-                      <StyledPdfVirtualPage
-                        key={virtualItem.key}
-                        // The virtualizer reads data-index to match a
-                        // measured element to its item.
-                        data-index={pageIndex}
-                        ref={virtualizer.measureElement}
-                        // Inline, because an Emotion prop would generate a
-                        // CSS class for every distinct position and width.
-                        style={{
-                          left: `${leftOffset}px`,
-                          width: `${pageWidth}px`,
-                          transform: `translateY(${virtualItem.start}px)`,
-                        }}
-                      >
-                        <StyledPdfPageFrame>
-                          <Page
-                            pageNumber={pageNumber}
-                            scale={zoom}
-                            renderTextLayer={false}
-                            renderAnnotationLayer={false}
-                            onLoadSuccess={page => {
-                              handlePageLoadSuccess(pageIndex, page)
-                            }}
-                            loading={
-                              <StyledPdfPagePlaceholder
-                                heightPx={averagePageHeight * zoom}
-                              >
-                                Loading page {pageNumber}...
-                              </StyledPdfPagePlaceholder>
+        <StyledPdfScrollArea
+          ref={scrollAreaRef}
+          data-testid="stPdfContent"
+          // Focusable so keyboard users can scroll with the arrow, Page Up/
+          // Down, and Space keys. The root carries the viewer's name.
+          tabIndex={numPages > 0 ? 0 : undefined}
+          // Like the dataframe, data export restrictions also block copying.
+          isTextSelectionDisabled={disableDataExport}
+          onScroll={handleScroll}
+        >
+          {isLoading && (
+            <StyledPdfMessage data-testid="stPdfLoading">
+              <DynamicIcon iconValue="spinner" size="twoXL" />
+              <div>Loading PDF...</div>
+            </StyledPdfMessage>
+          )}
+
+          {loadError ? (
+            <StyledPdfMessage data-testid="stPdfError" role="alert">
+              <StyledPdfErrorIcon aria-hidden="true">⚠️</StyledPdfErrorIcon>
+              <StyledPdfErrorTitle>{loadError.title}</StyledPdfErrorTitle>
+              <div>{loadError.help}</div>
+            </StyledPdfMessage>
+          ) : (
+            <StyledPdfDocument>
+              <Document
+                file={url}
+                options={pdfOptions}
+                onLoadSuccess={handleDocumentLoadSuccess}
+                onLoadError={handleDocumentLoadError}
+                onPassword={handlePassword}
+                externalLinkTarget={EXTERNAL_LINK_TARGET}
+                externalLinkRel={EXTERNAL_LINK_REL}
+                onItemClick={handleItemClick}
+                loading=""
+                error=""
+              >
+                {numPages > 0 && (
+                  <StyledPdfPageList
+                    style={{ height: `${virtualizer.getTotalSize()}px` }}
+                  >
+                    {virtualizer.getVirtualItems().map(virtualItem => {
+                      const pageIndex = virtualItem.index
+                      const pageWidth =
+                        (pageSizes.get(pageIndex)?.width ??
+                          DEFAULT_PAGE_WIDTH) * zoom
+                      const leftOffset = Math.max(
+                        minPageOffsetPx,
+                        (scrollAreaWidth - pageWidth) / 2
+                      )
+
+                      return (
+                        <StyledPdfVirtualPage
+                          key={virtualItem.key}
+                          // The virtualizer reads data-index to match a
+                          // measured element to its item.
+                          data-index={pageIndex}
+                          ref={virtualizer.measureElement}
+                          // Inline, because an Emotion prop would generate a
+                          // CSS class for every distinct position and width.
+                          style={{
+                            left: `${leftOffset}px`,
+                            width: `${pageWidth}px`,
+                            transform: `translateY(${virtualItem.start}px)`,
+                          }}
+                        >
+                          <PdfPage
+                            pageIndex={pageIndex}
+                            zoom={zoom}
+                            placeholderHeightPx={averagePageHeight * zoom}
+                            customTextRenderer={search.customTextRenderer}
+                            onLoadSuccess={handlePageLoadSuccess}
+                            onTextLayerRendered={
+                              search.handleTextLayerRendered
                             }
                           />
-                        </StyledPdfPageFrame>
-                      </StyledPdfVirtualPage>
-                    )
-                  })}
-                </StyledPdfPageList>
-              )}
-            </Document>
-          </StyledPdfDocument>
-        )}
-      </StyledPdfScrollArea>
-    </StyledPdfContainer>
+                        </StyledPdfVirtualPage>
+                      )
+                    })}
+                  </StyledPdfPageList>
+                )}
+              </Document>
+            </StyledPdfDocument>
+          )}
+        </StyledPdfScrollArea>
+      </StyledPdfContainer>
+    </StyledToolbarElementContainer>
   )
 }
 

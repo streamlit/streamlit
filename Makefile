@@ -555,7 +555,6 @@ update-notices:
 	# st.pdf ships pdf.js data files that carry their own licenses.
 	./scripts/append_license.sh frontend/node_modules/pdfjs-dist/cmaps/LICENSE "Adobe CMap resources (pdfjs-dist cmaps)"
 	./scripts/append_license.sh frontend/node_modules/pdfjs-dist/standard_fonts/LICENSE_FOXIT "Foxit fonts from PDFium (pdfjs-dist standard_fonts)"
-	./scripts/append_license.sh frontend/node_modules/pdfjs-dist/standard_fonts/LICENSE_LIBERATION "Liberation Sans fonts (pdfjs-dist standard_fonts)"
 
 .PHONY: update-headers
 # Update all license headers.

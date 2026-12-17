@@ -563,12 +563,14 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.LARGE_ELEMENT}
+          // The toolbar sits above the element, outside its pixel height.
+          config={ElementContainerConfig.LARGE_OVERFLOW_VISIBLE}
           isStale={isStale}
         >
           <Pdf
             element={node.element.pdf as PdfProto}
             endpoints={props.endpoints}
+            {...elementProps}
           />
         </ElementContainer>
       )
