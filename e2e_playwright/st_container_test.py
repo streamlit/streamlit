@@ -219,3 +219,42 @@ def test_autoscroll_parameter(app: Page):
     expect(container_without_autoscroll).to_have_attribute(
         "data-test-scroll-behavior", "normal"
     )
+
+
+def test_theme_paints_the_scope_surface(app: Page):
+    """A scoped theme paints its own background and text color."""
+    dark = get_element_by_key(app, "container_theme_dark")
+    expect(dark).to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(dark).to_have_css("color", "rgb(237, 235, 232)")
+
+    custom = get_element_by_key(app, "container_theme_custom")
+    expect(custom).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(custom).to_have_css("color", "rgb(59, 47, 30)")
+
+
+def test_theme_without_a_surface_paints_nothing(app: Page):
+    """A primary-only scope leaves the surrounding surface showing through."""
+    primary_only = get_element_by_key(app, "container_theme_primary")
+    expect(primary_only).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+    nested = get_element_by_key(app, "container_theme_nested_primary")
+    expect(nested).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
+def test_theme_keeps_widget_state_when_toggled(app: Page):
+    """Adding or removing a theme keeps the container's contents mounted."""
+    text_input = app.get_by_role("textbox", name="Toggled input")
+    text_input.fill("kept")
+    text_input.press("Enter")
+    wait_for_app_run(app)
+
+    toggled = get_element_by_key(app, "container_theme_toggled")
+    expect(toggled).not_to_have_css("background-color", "rgb(23, 22, 20)")
+
+    click_checkbox(app, "Apply dark theme")
+    expect(toggled).to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(text_input).to_have_value("kept")
+
+    click_checkbox(app, "Apply dark theme")
+    expect(toggled).not_to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(text_input).to_have_value("kept")

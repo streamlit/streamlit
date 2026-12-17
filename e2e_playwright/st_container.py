@@ -135,3 +135,27 @@ with st.container(
 ):
     for i in range(10):
         st.chat_message("user").write(f"Message {i}")
+
+# Scoped themes
+with st.container(theme={"base": "dark"}, border=True, key="container_theme_dark"):
+    st.write("Dark scope")
+    with st.container(
+        theme={"primary_color": "#ff4b4b"}, key="container_theme_nested_primary"
+    ):
+        st.write("Nested primary-only scope")
+
+with st.container(
+    theme={"background_color": "#fff7e6", "text_color": "#3b2f1e"},
+    border=True,
+    key="container_theme_custom",
+):
+    st.write("Custom surface scope")
+
+with st.container(theme={"primary_color": "#ff4b4b"}, key="container_theme_primary"):
+    st.write("Primary-only scope")
+
+theme_toggle = st.checkbox("Apply dark theme", key="container_theme_toggle")
+with st.container(
+    theme={"base": "dark"} if theme_toggle else None, key="container_theme_toggled"
+):
+    st.text_input("Toggled input", key="container_theme_toggled_input")
