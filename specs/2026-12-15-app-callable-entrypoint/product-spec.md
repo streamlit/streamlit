@@ -82,8 +82,7 @@ class App:
 - `script_path : str | Path | Callable[[], None]`
   The app entrypoint: either a path to a Streamlit script (existing behavior) or a
   zero-argument synchronous callable defined in a filesystem-backed Python source file.
-  - At runtime, any `os.PathLike` is checked before `callable(...)` so an object implementing
-    both `__fspath__` and `__call__` stays on the path branch.
+  - An object that is both path-like and callable is treated as a path.
   - Any normal return value from the callable is ignored (like `st.Page`). Using
     `Callable[[], None]` in the type signature matches `st.Page` ($5).
 
@@ -114,7 +113,7 @@ if __name__ == "__main__":
     app.run()
 ```
 
-All four launch modes work identically on this single file:
+The same file can be launched in four ways:
 
 ```bash
 python app.py            # direct via App.run()
@@ -250,9 +249,9 @@ We adopt **Option 1**.
 
 ### Reload and File-Watching Options Considered
 
-PR #16333 left file watching unchanged (`LocalSourcesWatcher` still watched the callable's
-source file and evicted local modules from `sys.modules` on save), while `ScriptRunner` kept
-invoking the original retained callable object. That produced two bugs:
+PR #16333 left source file watching on (Streamlit still watched the callable's source file and
+evicted local modules from `sys.modules` on save), while reruns kept invoking the original
+retained callable object. That produced two bugs:
 
 1. Saving the file triggered a "Source file changed" rerun that silently executed the old
    callable — presenting a no-op as a reload ($43).
@@ -260,8 +259,8 @@ invoking the original retained callable object. That produced two bugs:
    callable's `__globals__` still pointed at the old module dict caused split-brain module
    state (`isinstance` / `pickle` / cache mismatches).
 
-**Option A: Disable `LocalSourcesWatcher` for callable entrypoints; retain the callable for
-the process lifetime** ✅ PREFERRED
+**Option A: Don't watch source files for callable entrypoints; retain the callable for the
+process lifetime** ✅ PREFERRED
 
 - Pros: Honest UX — never prompts or reruns with stale code ($43); zero `sys.modules`
   split-brain; works identically for all callable shapes (functions, closures, lambdas,
@@ -297,29 +296,31 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
 - **Rejected at `st.App(...)` construction**:
   - Unsupported type (neither `str` / `os.PathLike` nor callable) →
     `StreamlitInvalidParameterTypeError` (`parameter="script_path"`).
-  - Async function, async generator, or callable whose `__call__` (or unwrapped `partial.func`)
-    is async → `StreamlitAPIException` (`error_id="app-async-callable-not-supported"`).
-  - Sync generator function or callable whose `__call__` (or unwrapped `partial.func`) is a
-    generator → `StreamlitAPIException` (`error_id="app-generator-callable-not-supported"`).
-  - Callable whose signature (`inspect.signature(..., follow_wrapped=False)`) cannot bind zero
-    arguments → `StreamlitAPIException` (`error_id="app-callable-requires-arguments"`). If
-    `inspect.signature` cannot inspect a callable (e.g., certain C builtins), construction does
-    not falsely reject it.
+  - Async function or async generator function, including one wrapped in `functools.partial`
+    or exposed as a callable instance's `__call__` → `StreamlitAPIException`
+    (`error_id="app-async-callable-not-supported"`).
+  - Sync generator function, with the same wrappers → `StreamlitAPIException`
+    (`error_id="app-generator-callable-not-supported"`).
+  - Callable that requires arguments → `StreamlitAPIException`
+    (`error_id="app-callable-requires-arguments"`). Callables whose signature Python can't
+    inspect (e.g., some C builtins) pass this check.
   - Callable without a filesystem-backed `.py` source file (e.g., defined in a REPL,
     `python -c`, or `exec()`) → `StreamlitAPIException`
     (`error_id="app-callable-missing-source-file"`). Starting strict here follows $4; relaxing
     this later is backward compatible.
 - **Rejected at runtime**: if a synchronous wrapper passes construction but returns an
-  awaitable (coroutine, `Future`, `Task`) or generator (sync or async) when invoked,
-  `ScriptRunner` performs best-effort cleanup (closing or cancelling the returned object) and
-  raises `StreamlitAPIException` (`error_id="app-callable-returns-awaitable-or-generator"`).
+  awaitable (coroutine, `Future`, `Task`) or generator (sync or async) when invoked, Streamlit
+  closes or cancels the returned object where it can and raises `StreamlitAPIException`
+  (`error_id="app-callable-returns-awaitable-or-generator"`).
+- **Stricter than `st.Page` ($10)**: `st.Page(fn)` doesn't run these checks today. `st.App`
+  runs them at construction, so a mistake fails at startup instead of showing up later as a
+  blank page or a `TypeError` during a run ($23). Aligning `st.Page` is separate work.
 
-#### Execution, reruns, and state ($39, $41, $44)
+#### Execution, reruns, and state ($41, $43, $44)
 
-- **Reruns**: Streamlit invokes the callable once per full app rerun inside the standard
-  `ScriptRunner` execution envelope (`st.rerun()`, `st.stop()`, widget callbacks,
-  `on_script_error`, and `@st.fragment` partial reruns all behave identically to path-based
-  apps; fragment reruns do not re-invoke the top-level callable).
+- **Reruns**: Streamlit invokes the callable once per full app rerun. `st.rerun()`,
+  `st.stop()`, widget callbacks, `on_script_error`, and `@st.fragment` partial reruns behave
+  as in path-based apps; fragment reruns don't re-invoke the top-level callable.
 - **No fake `__main__`**: Unlike file-based scripts, callable entrypoints execute directly in
   their defining module without replacing `sys.modules["__main__"]`. `if __name__ == "__main__"`
   never re-enters during app runs, and classes/functions defined in the module keep their real
@@ -334,25 +335,26 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   callable entrypoint (Python has already compiled the function). Call `st.write(...)`
   explicitly, matching `st.Page(fn)` and `@st.fragment`.
 - **Retained callable / reload**: Streamlit retains the callable object for the lifetime of the
-  `App` and disables `LocalSourcesWatcher` (see [Reload options](#reload-and-file-watching-options-considered)).
-  Restart the process after code edits, or use `uvicorn app:app --reload` during development.
+  `App` and doesn't watch Python source files (see [Reload options](#reload-and-file-watching-options-considered)).
+  Saving the app file or a helper module doesn't rerun the app or show a rerun prompt, and the
+  developer menu hides the Auto rerun option ($43). Restart the process after code edits, or
+  use `uvicorn app:app --reload` during development.
 
 #### Filesystem anchor and configuration
 
-- The callable's source file is resolved using standard Python unwrapping (plain
-  `functools.partial` wrappers before and after `inspect.unwrap` for `__wrapped__`, and
-  `type(obj)` for callable instances) via `inspect.getsourcefile`.
+- Streamlit anchors the app to the file that defines the callable. It looks through
+  `functools.partial` and `functools.wraps`-style decorators to the wrapped function, and uses
+  the class's file for callable instances.
 - **What anchors to the callable's source file**: `app.script_path`, `static/` serving
   (`server.enableStaticServing`), relative paths in `st.Page("subpage.py")` /
-  `st.switch_page` / `st.page_link`, and default app name (`ScriptData.name`). Because
-  callable runs skip `modified_sys_path`, file-backed `st.Page` scripts use normal Python
-  package imports (e.g. `from ui import helpers`) rather than implicitly adding the
-  callable's directory to `sys.path`.
+  `st.switch_page` / `st.page_link`, and the default app name. Callable runs don't add the
+  callable's directory to `sys.path`, so file-backed `st.Page` scripts use normal Python
+  package imports, such as `from ui import helpers`.
 - **What anchors to the launched file**: Under `streamlit run app.py` and `python app.py`
   (`App.run()`), script-level `.streamlit/config.toml` and `.streamlit/secrets.toml` continue
-  to come from the launched file (`config._main_script_path`), matching path-based `st.App`.
-  When no launched file is set (e.g., `uvicorn app:app`), they come from the callable's source
-  file. For single-file apps, both are the same file.
+  to come from the launched file, matching path-based `st.App`. When no launched file is set
+  (e.g., `uvicorn app:app`), they come from the callable's source file. For single-file apps,
+  both are the same file.
 
 #### Multipage apps (`st.navigation` and `pages/`)
 
@@ -360,13 +362,13 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   never enter legacy `pages/` directory mode, even if a `pages/` folder exists next to the
   file. Use `st.navigation` with `st.Page` (callable or file-based pages) for multipage apps.
 - **Create `st.Page` inside the entrypoint**: A module defining `app = st.App(main)` is
-  imported (or executed as `__main__`) before any `ScriptRunContext` exists. Calling
-  `st.Page(...)` at module top level leaves the `Page` uninitialized (and sharing one `Page`
-  instance across concurrent sessions would race on its internal callability state). Passing an
-  import-time `Page` to `st.navigation`, `st.switch_page`, `st.page_link`, or calling
-  `Page.run()` / reading its metadata properties during a run raises `StreamlitAPIException`
-  (`error_id="page-created-outside-script-run"`) telling the author to create `st.Page` inside
-  the entrypoint ($23).
+  imported (or executed as `__main__`) before any script run starts. Calling `st.Page(...)` at
+  module top level leaves the `Page` uninitialized (and sharing one `Page` instance across
+  concurrent sessions would race on its internal callability state). Passing an import-time
+  `Page` to `st.navigation`, `st.switch_page`, `st.page_link`, or calling `Page.run()` /
+  reading its `title`, `icon`, `url_path`, or external-URL properties during a run raises
+  `StreamlitAPIException` (`error_id="page-created-outside-script-run"`) telling the author
+  to create `st.Page` inside the entrypoint ($23).
 
 #### Data exposure, cost, and compatibility
 
@@ -377,13 +379,17 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   - Path-based `st.App("main.py")` behavior is completely unchanged.
   - `streamlit run app.py` AST discovery already detects `app = st.App(main)`.
   - Agent API (`server.enableAgentApi=true`) and `/_stcore/script-health-check` work
-    automatically because both execute through `Runtime` → `AppSession` → `ScriptRunner`.
-  - For testing, `AppTest.from_function(main)` copies the function's source into an isolated
-    module (so it works only for self-contained callables with imports inside `main` and does
-    not retain module globals or boot the ASGI layer). For single-file apps that rely on
-    module-level imports, globals, or ASGI routes, use a thin wrapper script with
-    `AppTest.from_file` (or `AppTest.from_string("from app import main; main()")`) or test
-    the launched app via the agent API / Playwright.
+    automatically because both run the callable through the same session path as browser
+    sessions.
+  - AppTest covers UI logic only and never starts the ASGI layer.
+    `AppTest.from_function(main)` copies the function's source into an isolated module, so it
+    works only for self-contained callables (imports inside `main`, no module globals).
+    `AppTest.from_file("app.py")` runs the file as `__main__` and reaches `app.run()`, so
+    import and call the entrypoint instead, e.g.
+    `AppTest.from_string("from app import main; main()")` with the app's directory on
+    `sys.path`. Relative `st.Page` paths in that wrapper resolve from AppTest's temporary
+    directory, not the app's. Check custom routes, middleware, and multipage file layouts
+    against a running app via the agent API or Playwright.
 
 ## Out of Scope (Future Work)
 
@@ -397,9 +403,11 @@ We adopt **Option A**. Config file watching (`config.toml`) continues to work un
   be proposed separately.
 - **Renaming `script_path`**: Keeping `script_path` preserves keyword compatibility; any rename
   would require a deprecation cycle ($25).
-- **Callables without a `.py` source file** (REPL, notebooks, `python -c`, `exec()`): Starting
-  strict ($4); can relax later if a concrete use case emerges.
-- **Same-file `st.App(__file__)` launchers**: Explicitly unsupported; use `st.App(main)`.
+- **Callables without a `.py` source file** (REPL, notebooks, `python -c`, `exec()`, and
+  frozen or zipped deployments such as PyInstaller bundles and zipapps): Starting strict
+  ($4); can relax later if a concrete use case emerges.
+- **Same-file `st.App(__file__)` launchers**: Explicitly unsupported; use `st.App(main)`. The
+  script run re-enters `app.run()`, which raises the existing `app-already-running` error.
 - **`AppTest.from_app(app)`**: Testing full `st.App` ASGI instances via `AppTest` is separate
   from callable entrypoints.
 
