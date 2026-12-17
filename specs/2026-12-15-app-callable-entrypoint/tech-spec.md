@@ -108,7 +108,7 @@ can write a plain wrapper function without `@functools.wraps`. That is a clear, 
 rule rather than a 350-line heuristic.
 
 **`App.run()` interaction:**
-In `App.run()`, lines 631–639 currently re-resolve `self._resolved_script_path` against
+In `App.run()`, the `if has_launcher:` block re-resolves `self._resolved_script_path` against
 `launcher_path` so a relative path like `st.App("dashboard.py")` resolves next to `app.py`.
 For a callable entrypoint, `self._script_path` is already an absolute resolved `Path`, so
 `_resolve_script_path()` returns it unchanged while `config._main_script_path = launcher_path`
@@ -138,19 +138,19 @@ decide whether to call `_mpa_v1()`.
 
 Instead of mutating `PagesManager.uses_pages_directory = False` globally:
 
-- Pass `has_callable_entrypoint: bool = False` (or `disable_pages_directory: bool = False`) to
-  `PagesManager.__init__` from `AppSession` (derived from
-  `script_data.script_entrypoint is not None`).
-- Store an instance flag `self._disable_pages_directory` (or expose an instance property
-  `uses_pages_dir` / helper) so:
+- Pass `disable_pages_directory: bool = False` to `PagesManager.__init__` from `AppSession`
+  (derived from `script_data.script_entrypoint is not None`).
+- Store it as the instance flag `self._disable_pages_directory` and expose the instance
+  property `is_pages_directory_enabled` (`False` when the flag is set, otherwise the class
+  attribute) so:
   - When `disable_pages_directory` is `True`, `PagesManager.__init__` does not inspect the
     filesystem for `pages/` and does not write the class attribute.
   - `ScriptRunner` checks `if self._script_entrypoint is not None:` *before* checking
-    `PagesManager.uses_pages_directory`.
-  - `st.switch_page` checks `ctx.pages_manager` (not only the class attribute) so a callable
-    app with an unrelated `pages/` directory beside it gets the `st.navigation` error message
-    rather than the legacy `pages/` hint, while never mutating class state for other apps or
-    tests in the same process.
+    `self._pages_manager.is_pages_directory_enabled`.
+  - `st.switch_page` and `st.page_link` check `ctx.pages_manager.is_pages_directory_enabled`
+    (not the class attribute) so a callable app with an unrelated `pages/` directory beside it
+    gets the `st.navigation` error message rather than the legacy `pages/` hint, while never
+    mutating class state for other apps or tests in the same process.
 
 ### 5. `ScriptRunner` execution path
 

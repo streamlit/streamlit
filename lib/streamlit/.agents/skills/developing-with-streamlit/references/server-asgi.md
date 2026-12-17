@@ -111,7 +111,8 @@ avoid same-file `app = st.App(__file__)`: file-based scripts execute in a fake
 
 **Callable entrypoint caveats:**
 - Local source file auto-reload is disabled; restart the process after edits or use
-  `uvicorn app:app --reload` during development (`config.toml` watching still works).
+  `uvicorn app:app --reload` during development. `streamlit run` and `App.run()` still
+  apply `config.toml` edits.
 - Legacy `pages/` directories are ignored; use `st.navigation` and create `st.Page`
   objects inside the callable rather than at module import time. File-backed `st.Page`
   scripts use normal Python imports rather than implicitly adding the callable's

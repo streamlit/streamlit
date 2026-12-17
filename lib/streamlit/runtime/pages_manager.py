@@ -59,7 +59,9 @@ class PagesManager:
         #
         # NOTE: we will update the feature if the flag has not been set
         #       this means that if users use v2 behavior, the flag will
-        #       always be set to False
+        #       always be set to False. Managers created with
+        #       disable_pages_directory=True (callable entrypoints) skip
+        #       detection.
         if not disable_pages_directory and PagesManager.uses_pages_directory is None:
             PagesManager.uses_pages_directory = Path(
                 self.main_script_parent / "pages"

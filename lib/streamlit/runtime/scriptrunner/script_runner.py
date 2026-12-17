@@ -782,9 +782,10 @@ class ScriptRunner:
                 run_descriptor=run_descriptor,
             )
 
-            # Compile the script. Any errors thrown here will be surfaced
-            # to the user via a modal dialog in the frontend, and won't result
-            # in their previous script elements disappearing.
+            # Resolve the requested page and, for file-based runs, compile the
+            # script. Any errors thrown here will be surfaced to the user via a
+            # modal dialog in the frontend, and won't result in their previous
+            # script elements disappearing.
             code: Any = None
             try:
                 if active_script is not None:

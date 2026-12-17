@@ -117,6 +117,8 @@ def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
     """Validate that a callable entrypoint is synchronous and accepts zero arguments."""
     target = _unwrap_partial(entrypoint)
     candidates: list[Any] = [target]
+    # Callable instances define async/generator behavior on __call__, not on
+    # the instance itself.
     if (
         not inspect.isroutine(target)
         and not isinstance(target, type)
@@ -141,7 +143,16 @@ def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
             )
 
     try:
-        signature = inspect.signature(entrypoint, follow_wrapped=False)
+        if sys.version_info >= (3, 14):
+            from annotationlib import Format
+
+            # Read annotations as strings so names imported only under
+            # TYPE_CHECKING don't raise NameError (PEP 649).
+            signature = inspect.signature(
+                entrypoint, follow_wrapped=False, annotation_format=Format.STRING
+            )
+        else:
+            signature = inspect.signature(entrypoint, follow_wrapped=False)
     except (ValueError, TypeError):
         # Some callables (e.g., C builtins) have no inspectable signature;
         # avoid falsely rejecting them here.
@@ -431,10 +442,10 @@ class App:
         - If a callable, Streamlit invokes it directly on every full app rerun
           without re-executing the launcher's top-level code (so
           ``if __name__ == "__main__":`` guards do not re-enter). Relative
-          ``st.Page`` paths and static file serving anchor to the callable's
-          source file, while script-level config and secrets anchor to the
-          launched file under ``streamlit run`` and ``App.run()`` (and to the
-          callable's source file otherwise). Callable entrypoints differ from
+          ``st.Page`` paths and static files resolve next to the callable's
+          source file. Script-level config and secrets follow the launched file
+          under ``streamlit run`` and ``App.run()``, and the callable's source
+          file under other ASGI servers. Callable entrypoints differ from
           script paths in a few ways:
 
           - Streamlit rejects async functions, generators, and callables that

@@ -155,6 +155,12 @@ at = AppTest.from_function(script, args=("Ada",)).run()
 assert at.markdown[0].value == "Ada"
 ```
 
+`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Import the entrypoint and call it instead. The app's directory must be on the test's `sys.path` (for example, through pytest's `pythonpath` option):
+
+```python
+at = AppTest.from_string("from app import main\n\nmain()").run()
+```
+
 ### Multipage apps
 
 `AppTest` renders one page at a time. Initialize from the app's **entrypoint** script — the same file you would pass to `streamlit run` — whether the app uses `st.navigation` or a `pages/` directory:

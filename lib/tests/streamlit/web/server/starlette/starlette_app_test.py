@@ -18,6 +18,7 @@ import asyncio
 import atexit
 import functools
 import importlib
+import inspect
 import json
 import math
 import os
@@ -75,7 +76,7 @@ from streamlit.web.server.starlette.starlette_server_config import (
 from streamlit.web.server.starlette.starlette_static_routes import (
     STATIC_ASSET_CACHE_MAX_AGE_SECONDS,
 )
-from tests.testutil import patch_config_options
+from tests.testutil import create_pep649_function, patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Iterator
@@ -3758,6 +3759,25 @@ class TestCallableEntrypoint:
         with pytest.raises(StreamlitAPIException) as exc_info:
             App(arg_callable)
         assert exc_info.value.error_id == "app-callable-requires-arguments"
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 14),
+        reason="PEP 649 deferred annotation evaluation is only in Python 3.14+",
+    )
+    def test_accepts_callable_with_type_checking_only_annotations(self) -> None:
+        """Annotations naming TYPE_CHECKING-only types don't raise NameError (PEP 649)."""
+
+        def base_main(scale: object = None) -> None:
+            _ = scale
+
+        entrypoint: Any = create_pep649_function(
+            base_main, {"scale": "UndefinedType", "return": "None"}
+        )
+        with pytest.raises(NameError, match="UndefinedType"):
+            inspect.signature(entrypoint)
+
+        app = App(entrypoint)
+        assert app._script_entrypoint is entrypoint
 
     def test_rejects_non_file_backed_callables(self) -> None:
         """Callables defined via exec() or C builtins without a source file are rejected."""
