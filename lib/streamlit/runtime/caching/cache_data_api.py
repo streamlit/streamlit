@@ -693,6 +693,12 @@ class CacheDataAPI:
         You can clear a function's cache with ``func.clear()`` or clear the entire
         cache with ``st.cache_data.clear()``.
 
+        To compute a value before the viewer needs it, call
+        ``func.prefetch()`` with the arguments the next page, tab, or detail
+        view will use. ``prefetch`` returns at once and computes a missing or
+        expired entry on a background thread, so a later call finds it in the
+        cache. For details, see ``func.prefetch``.
+
         A function's arguments must be hashable to cache it. Streamlit makes a
         best effort to hash a variety of objects, but the fallback hashing method
         requires that the argument be pickleable, also. If you have an unhashable
