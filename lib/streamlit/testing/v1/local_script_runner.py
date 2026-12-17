@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from urllib import parse
 
 from streamlit import runtime
+from streamlit.runtime.caching import cache_prefetch
 from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
 from streamlit.runtime.fragment import MemoryFragmentStorage
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
@@ -230,6 +231,7 @@ class LocalScriptRunner(ScriptRunner):
             fragment_id=self.fragment_id or None,
         )
         self.request_rerun(rerun_data)
+        started_at = time.time()
         try:
             if not self._script_thread:
                 self.start()
@@ -238,6 +240,16 @@ class LocalScriptRunner(ScriptRunner):
             # SHUTDOWN is emitted before the script thread returns. Joining
             # ensures AppTest never observes completion before loop cleanup.
             self.join()
+
+        # Wait for the session's prefetches, so tests see a deterministic cache.
+        remaining = max(timeout - (time.time() - started_at), 0)
+        if not cache_prefetch.get_prefetch_manager().wait_for_session(
+            self._session_id, remaining
+        ):
+            raise RuntimeError(
+                f"AppTest script run timed out after {timeout}(s) waiting for "
+                "its prefetches to finish"
+            )
 
         return parse_tree_from_messages(self.forward_msgs())
 

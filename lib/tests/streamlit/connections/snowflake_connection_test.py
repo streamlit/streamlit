@@ -21,6 +21,7 @@ import sys
 import threading
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -37,6 +38,10 @@ from streamlit.connections import retry_util as snowflake_retry_util
 from streamlit.connections.snowflake_connection import SNOWPARK_USER_TOKEN_HEADER_NAME
 from streamlit.errors import StreamlitAPIException
 from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
+)
 from streamlit.runtime.secrets import AttrDict
 from tests.testutil import (
     create_mock_script_run_ctx,
@@ -1220,6 +1225,40 @@ class TestSnowflakeCallersRightsConnectionSessionBinding:
             conn.cursor()
 
         mock_connect.assert_called_once()
+
+    def test_background_worker_uses_connection_only_with_owner_identity(
+        self,
+    ) -> None:
+        """A worker can use the connection with its owner's identity, and no other."""
+        conn = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+        owner_session_id = get_script_run_ctx().session_id
+
+        def use_with(session_id: str | None) -> str:
+            identity = (
+                None
+                if session_id is None
+                else SessionIdentity(
+                    session_id=session_id, user_info={}, context_info=None, url=None
+                )
+            )
+            with background_identity(identity):
+                try:
+                    conn.cursor()
+                except StreamlitAPIException as ex:
+                    return ex.error_id or ""
+                return "ok"
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            results = [
+                executor.submit(use_with, session_id).result()
+                for session_id in (owner_session_id, "other_session_id", None)
+            ]
+
+        assert results == [
+            "ok",
+            "snowflake-callers-rights-shared-across-sessions",
+            "snowflake-callers-rights-outside-session",
+        ]
 
     def test_query_results_are_session_scoped(self) -> None:
         """Caller's-rights query results use a session-scoped cache."""

@@ -721,6 +721,8 @@ _CACHE_METRICS_FAMILIES = (
     "cache_compute_duration_seconds",
     "cache_evictions",
     "cache_background_refreshes",
+    "cache_prefetches",
+    "cache_prefetch_reads",
 )
 
 
@@ -737,6 +739,10 @@ def _install_cache_metrics(runtime: _DummyRuntime) -> None:
     metrics.record_compute_duration(2.0, trigger="refresh")
     metrics.record_background_refresh("success")
     metrics.record_background_refresh("skipped")
+    metrics.record_compute_duration(0.5, trigger="prefetch")
+    metrics.record_prefetch("computed")
+    metrics.record_prefetch("fresh")
+    metrics.record_prefetch_read()
     metrics.record_evictions("ttl", 2)
     stats_mgr = StatsManager()
     stats_mgr.register_provider(registry)
@@ -771,6 +777,13 @@ def test_metrics_endpoint_cache_metrics_text(
     assert f'cache_background_refreshes_total{{{labels},result="success"}} 1' in lines
     assert f'cache_background_refreshes_total{{{labels},result="error"}} 0' in lines
     assert f'cache_background_refreshes_total{{{labels},result="skipped"}} 1' in lines
+
+    assert "# TYPE cache_prefetches counter" in lines
+    assert f'cache_prefetches_total{{{labels},result="computed"}} 1' in lines
+    assert f'cache_prefetches_total{{{labels},result="fresh"}} 1' in lines
+    assert f'cache_prefetches_total{{{labels},result="dropped"}} 0' in lines
+    assert "# TYPE cache_prefetch_reads counter" in lines
+    assert f"cache_prefetch_reads_total{{{labels}}} 1" in lines
 
     assert "# TYPE cache_compute_duration_seconds histogram" in lines
     assert "# UNIT cache_compute_duration_seconds seconds" in lines
@@ -808,6 +821,8 @@ def test_metrics_endpoint_cache_metrics_text(
     )
     assert f"cache_compute_duration_seconds_sum{{{labels},{refresh}}} 2.0" in lines
     assert f"cache_compute_duration_seconds_count{{{labels},{refresh}}} 1" in lines
+    prefetch = 'trigger="prefetch"'
+    assert f"cache_compute_duration_seconds_count{{{labels},{prefetch}}} 1" in lines
     assert lines[-1] == "# EOF"
 
 
@@ -850,6 +865,8 @@ def test_metrics_endpoint_cache_metrics_protobuf(
     assert families["cache_lookups"].type == COUNTER
     assert families["cache_evictions"].type == COUNTER
     assert families["cache_background_refreshes"].type == COUNTER
+    assert families["cache_prefetches"].type == COUNTER
+    assert families["cache_prefetch_reads"].type == COUNTER
 
     duration_family = families["cache_compute_duration_seconds"]
     assert duration_family.type == HISTOGRAM
@@ -860,7 +877,7 @@ def test_metrics_endpoint_cache_metrics_protobuf(
         trigger = labels.pop("trigger")
         assert labels == {"cache": "app.load", "cache_type": "st_cache_data"}
         histograms[trigger] = metric.metric_points[0].histogram_value
-    assert set(histograms) == {"miss", "refresh"}
+    assert set(histograms) == {"miss", "refresh", "prefetch"}
     histogram = histograms["miss"]
     assert histogram.count == 3
     assert histogram.double_value == pytest.approx(75.303)
@@ -870,6 +887,7 @@ def test_metrics_endpoint_cache_metrics_protobuf(
     assert histogram.buckets[-1].count == 3
     assert histograms["refresh"].count == 1
     assert histograms["refresh"].double_value == pytest.approx(2.0)
+    assert histograms["prefetch"].count == 1
 
 
 def test_media_endpoint_serves_file(

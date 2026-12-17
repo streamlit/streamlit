@@ -43,6 +43,9 @@ from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     get_script_run_ctx as _get_script_run_ctx,
 )
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    get_session_identity as _get_session_identity,
+)
 from streamlit.url_util import make_url_path
 
 if TYPE_CHECKING:
@@ -383,14 +386,14 @@ def generate_login_redirect_url(provider: str) -> str:
 
 
 def _get_user_info() -> UserInfoType:
-    ctx = _get_script_run_ctx()
+    ctx = _get_session_identity()
     if ctx is None:
         _LOGGER.warning(
             "No script run context available. st.user will return an empty dictionary."
         )
         return {}
 
-    context_user_info = ctx.user_info.copy()
+    context_user_info = dict(ctx.user_info)
 
     auth_section_exists = get_secrets_auth_section()
     if "is_logged_in" not in context_user_info and auth_section_exists:

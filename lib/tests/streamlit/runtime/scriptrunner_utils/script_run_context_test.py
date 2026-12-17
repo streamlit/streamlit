@@ -17,12 +17,13 @@ from __future__ import annotations
 import contextvars
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
-from streamlit.errors import NoSessionContext
+from streamlit.errors import NoSessionContext, StreamlitAPIException
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.PageProfile_pb2 import Command
 from streamlit.runtime.forward_msg_cache import populate_hash_if_needed
@@ -33,10 +34,14 @@ from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     SCRIPT_RUN_CONTEXT_ATTR_NAME,
     ScriptRunContext,
+    SessionIdentity,
     ThreadState,
     add_script_run_ctx,
+    background_identity,
     enqueue_message,
     get_run_yield_check,
+    get_session_identity,
+    reject_in_background_work,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 from streamlit.runtime.state import SafeSessionState, SessionState
@@ -616,3 +621,88 @@ def test_script_run_context_attr_name_reexported_from_leaf_module() -> None:
         SCRIPT_RUN_CONTEXT_ATTR_NAME
         is script_run_context_attr.SCRIPT_RUN_CONTEXT_ATTR_NAME
     )
+
+
+def _make_identity(session_id: str = "BackgroundSession") -> SessionIdentity:
+    return SessionIdentity(
+        session_id=session_id,
+        user_info={"email": "bg@example.com"},
+        context_info=None,
+        url=None,
+    )
+
+
+def _run_on_new_thread(fn: Callable[[], object]) -> object:
+    """Run ``fn`` on a fresh thread with no script run context and return its result."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(fn).result()
+
+
+class TestSessionIdentity:
+    def test_real_context_wins_over_background_identity(self) -> None:
+        ctx = _create_script_run_context(lambda _msg: None)
+        add_script_run_ctx(threading.current_thread(), ctx)
+        try:
+            with background_identity(_make_identity()):
+                assert get_session_identity() is ctx
+                # The script thread can use every API, so nothing is rejected.
+                reject_in_background_work("st.session_state")
+        finally:
+            delattr(threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME)
+
+    def test_background_identity_is_returned_without_context(self) -> None:
+        identity = _make_identity()
+
+        def read() -> object:
+            with background_identity(identity):
+                return get_session_identity()
+
+        assert _run_on_new_thread(read) is identity
+
+    def test_identity_is_reset_after_exit_and_on_exception(self) -> None:
+        def read() -> tuple[object, object]:
+            with background_identity(_make_identity()):
+                pass
+            after_exit = get_session_identity()
+            with (
+                pytest.raises(ValueError, match="boom"),
+                background_identity(_make_identity()),
+            ):
+                raise ValueError("boom")
+            return after_exit, get_session_identity()
+
+        assert _run_on_new_thread(read) == (None, None)
+
+    def test_identity_does_not_leak_to_next_task_on_reused_thread(self) -> None:
+        def first() -> str:
+            with background_identity(_make_identity()):
+                return threading.current_thread().name
+
+        def second() -> tuple[str, object]:
+            return threading.current_thread().name, get_session_identity()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first_thread = executor.submit(first).result()
+            second_thread, identity = executor.submit(second).result()
+
+        assert first_thread == second_thread
+        assert identity is None
+
+    def test_from_ctx_copies_user_info(self) -> None:
+        ctx = _create_script_run_context(lambda _msg: None)
+        identity = SessionIdentity.from_ctx(ctx)
+        ctx.user_info["email"] = "changed@example.com"
+
+        assert identity.session_id == "TestSessionID"
+        assert identity.user_info == {"email": "test@example.com"}
+        assert identity.url is None
+
+    def test_reject_in_background_work_raises_only_with_identity(self) -> None:
+        def reject() -> None:
+            with background_identity(_make_identity()):
+                reject_in_background_work("st.rerun")
+
+        with pytest.raises(StreamlitAPIException, match=r"st\.rerun can't be used"):
+            _run_on_new_thread(reject)
+        # A plain thread with no identity keeps its existing behavior.
+        assert _run_on_new_thread(lambda: reject_in_background_work("st.rerun")) is None

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import operator
 import unittest
-from typing import TYPE_CHECKING
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, TypeVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,9 +35,16 @@ from streamlit.runtime.context import (
     _normalize_header,
 )
 from streamlit.runtime.pages_manager import PagesManager
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from contextlib import AbstractContextManager
+
+T = TypeVar("T")
 
 
 def _create_mock_client_context(
@@ -93,14 +101,14 @@ class StContextTest(unittest.TestCase):
         assert st.context.ip_address == expected_value
 
     @patch(
-        "streamlit.runtime.context.get_script_run_ctx",
+        "streamlit.runtime.context.get_session_identity",
         MagicMock(return_value=None),
     )
     def test_url_none_context(self):
         """Test that `st.context.url` returns None if context is None"""
         assert st.context.url is None
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     def test_url_none_context_info(self, mock_get_script_run_ctx):
         """Test that `st.context.url` returns None if context_info is None"""
         # Create a mock context with None context_info
@@ -110,7 +118,7 @@ class StContextTest(unittest.TestCase):
 
         assert st.context.url is None
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     @patch("streamlit.runtime.context.maybe_trim_page_path")
     @patch("streamlit.runtime.context.maybe_add_page_path")
     def test_url(self, mock_add_path, mock_trim_path, mock_get_script_run_ctx):
@@ -154,7 +162,7 @@ class StContextTest(unittest.TestCase):
         assert public_properties == _CONTEXT_KEYS
 
     @parameterized.expand([(key,) for key in sorted(_CONTEXT_KEYS)])
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     @patch("streamlit.runtime.context._get_client_context")
     def test_getitem_matches_attribute(
         self,
@@ -201,7 +209,7 @@ class StContextTest(unittest.TestCase):
         assert "theme" in st.context
         assert "not_a_property" not in st.context
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     def test_contains_does_not_read_properties(
         self, mock_get_script_run_ctx: MagicMock
     ) -> None:
@@ -335,7 +343,9 @@ class ContextPropertiesNoneTest(unittest.TestCase):
             ("is_embedded",),
         ]
     )
-    @patch("streamlit.runtime.context.get_script_run_ctx", MagicMock(return_value=None))
+    @patch(
+        "streamlit.runtime.context.get_session_identity", MagicMock(return_value=None)
+    )
     def test_property_none_context(self, property_name):
         """Test that properties return None when context is None."""
         if property_name == "theme":
@@ -352,7 +362,7 @@ class ContextPropertiesNoneTest(unittest.TestCase):
             ("is_embedded",),
         ]
     )
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     def test_property_none_context_info(self, property_name, mock_get_script_run_ctx):
         """Test that properties return None when context_info is None."""
         mock_ctx = MagicMock()
@@ -373,7 +383,7 @@ class ContextPropertiesNoneTest(unittest.TestCase):
             ("is_embedded", "is_embedded", True, True),
         ]
     )
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     def test_property_with_value(
         self,
         property_name,
@@ -405,12 +415,14 @@ class ContextPropertiesNoneTest(unittest.TestCase):
 class GetClientContextTest(unittest.TestCase):
     """Test _get_client_context function edge cases."""
 
-    @patch("streamlit.runtime.context.get_script_run_ctx", MagicMock(return_value=None))
+    @patch(
+        "streamlit.runtime.context.get_session_identity", MagicMock(return_value=None)
+    )
     def test_get_client_context_none_context(self) -> None:
         """Test that _get_client_context returns None when script context is None."""
         assert _get_client_context() is None
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     @patch("streamlit.runtime.context.runtime")
     def test_get_client_context_none_session_client(
         self, mock_runtime: MagicMock, mock_get_script_run_ctx: MagicMock
@@ -426,7 +438,7 @@ class GetClientContextTest(unittest.TestCase):
 
         assert _get_client_context() is None
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     @patch("streamlit.runtime.context.runtime")
     def test_get_client_context_no_client_context_property(
         self, mock_runtime: MagicMock, mock_get_script_run_ctx: MagicMock
@@ -446,7 +458,7 @@ class GetClientContextTest(unittest.TestCase):
 
         assert _get_client_context() is None
 
-    @patch("streamlit.runtime.context.get_script_run_ctx")
+    @patch("streamlit.runtime.context.get_session_identity")
     @patch("streamlit.runtime.context.runtime")
     def test_get_client_context_valid_session_client(
         self, mock_runtime: MagicMock, mock_get_script_run_ctx: MagicMock
@@ -479,7 +491,7 @@ def _patch_script_run_ctx(
     ctx = MagicMock()
     ctx.context_info = context_info
     ctx.pages_manager = pages_manager or PagesManager("/fake/app.py")
-    return patch("streamlit.runtime.context.get_script_run_ctx", return_value=ctx)
+    return patch("streamlit.runtime.context.get_session_identity", return_value=ctx)
 
 
 @pytest.mark.parametrize(
@@ -522,3 +534,48 @@ def test_set_url_is_still_rewritten_to_the_current_page() -> None:
         ContextInfo(url="https://example.com/app/home/"), pages_manager
     ):
         assert st.context.url == "https://example.com/app/report"
+
+
+def _run_with_background_identity(identity: SessionIdentity, fn: Callable[[], T]) -> T:
+    """Run ``fn`` on a thread with no script run context, under ``identity``."""
+
+    def run() -> T:
+        with background_identity(identity):
+            return fn()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(run).result()
+
+
+def test_readers_use_background_identity_without_script_run_context() -> None:
+    """Context readers return the identity's snapshot on a background thread."""
+    identity = SessionIdentity(
+        session_id="requesting-session",
+        user_info={},
+        context_info=ContextInfo(timezone="Europe/Paris", url="https://raw/home"),
+        url="https://example.com/app/report",
+    )
+    client_context = _create_mock_client_context(headers=[("X-Token", "abc")])
+    mock_runtime = MagicMock()
+    mock_runtime.get_client.return_value.client_context = client_context
+
+    with patch(
+        "streamlit.runtime.context.runtime.get_instance", return_value=mock_runtime
+    ):
+        timezone, url, headers = _run_with_background_identity(
+            identity,
+            lambda: (st.context.timezone, st.context.url, dict(st.context.headers)),
+        )
+
+    assert timezone == "Europe/Paris"
+    # The URL computed on the script thread, not the raw browser URL.
+    assert url == "https://example.com/app/report"
+    assert headers == {"X-Token": "abc"}
+    mock_runtime.get_client.assert_called_once_with("requesting-session")
+
+
+def test_readers_without_any_identity_return_none() -> None:
+    """A thread with neither a context nor an identity reads nothing."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(_get_client_context).result() is None
+        assert executor.submit(lambda: st.context.url).result() is None

@@ -37,7 +37,11 @@ import streamlit as st
 from streamlit.connections import SnowflakeConnection, query_telemetry
 from streamlit.proto.PageProfile_pb2 import SnowflakeQuery
 from streamlit.runtime import Runtime, metrics_util
-from streamlit.runtime.caching import cache_background_refresh, cache_metrics
+from streamlit.runtime.caching import (
+    cache_background_refresh,
+    cache_metrics,
+    cache_prefetch,
+)
 from streamlit.runtime.caching.cache_metrics import CacheMetrics
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
@@ -177,6 +181,7 @@ def ctx(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptRunContext]:
         yield run_ctx
     st.cache_data.clear()
     cache_background_refresh.reset()
+    cache_prefetch.reset()
 
 
 @pytest.fixture

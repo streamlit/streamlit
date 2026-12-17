@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +27,10 @@ from streamlit.errors import (
 )
 from streamlit.navigation.page import Page, StreamlitPage
 from streamlit.proto.Navigation_pb2 import Navigation as NavigationProto
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
+)
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.testutil import patch_config_options
 
@@ -783,3 +788,20 @@ class NavigationTest(DeltaGeneratorTestCase):
                     st.Page("https://other.com", title="Other Page", url_path="shared"),
                 ]
             )
+
+
+def test_navigation_raises_in_background_work() -> None:
+    """``st.navigation`` raises in a prefetch instead of reading mock state."""
+    identity = SessionIdentity(
+        session_id="requesting-session", user_info={}, context_info=None, url=None
+    )
+
+    def run() -> None:
+        with background_identity(identity):
+            st.navigation([st.Page(lambda: None, title="Home")])
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            executor.submit(run).result()
+
+    assert exc_info.value.error_id == "unavailable-in-background-work"

@@ -828,6 +828,7 @@ class ConfigTest(unittest.TestCase):
                 "runner.cacheBackgroundRefreshMaxWorkers",
                 "runner.cacheBackgroundRefreshTTLMultiplier",
                 "runner.cacheHashSeed",
+                "runner.cachePrefetchMaxWorkers",
                 "runner.connectionDefaultTTL",
                 "runner.enforceSerializableSessionState",
                 "runner.magicEnabled",

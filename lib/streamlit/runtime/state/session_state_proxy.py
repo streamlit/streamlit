@@ -43,8 +43,10 @@ def get_session_state() -> SafeSessionState:
     global _state_use_warning_already_displayed  # noqa: PLW0603
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
         get_script_run_ctx,
+        reject_in_background_work,
     )
 
+    reject_in_background_work("`st.session_state` and `st.query_params`")
     ctx = get_script_run_ctx()
 
     # If there is no script run context because the script is run bare, we

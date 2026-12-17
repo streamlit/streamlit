@@ -544,7 +544,7 @@ class CliTest(unittest.TestCase):
 
     def test_docs_command_property_member_does_not_evaluate_property(self):
         """Tests the docs command resolves property docs without calling the property."""
-        with patch("streamlit.runtime.context.get_script_run_ctx") as mock_get_ctx:
+        with patch("streamlit.runtime.context.get_session_identity") as mock_get_ctx:
             result = self.runner.invoke(cli, ["docs", "st.context.headers"])
 
         assert result.exit_code == 0

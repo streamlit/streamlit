@@ -39,7 +39,12 @@ from streamlit.errors import (
 )
 from streamlit.proto.Text_pb2 import Text as TextProto
 from streamlit.runtime import Runtime
-from streamlit.runtime.caching import cached_message_replay
+from streamlit.runtime.caching import (
+    cache_background_refresh,
+    cache_prefetch,
+    cache_utils,
+    cached_message_replay,
+)
 from streamlit.runtime.caching.cache_data_api import (
     DataCache,
     _data_caches,
@@ -84,7 +89,7 @@ from tests.streamlit.runtime.caching.common_cache_test import (
 from tests.testutil import create_mock_script_run_ctx, patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 def as_cached_result(value: Any) -> CachedResult:
@@ -1622,3 +1627,392 @@ def test_write_result_if_current_discards_result_cleared_during_pickle(
         )
 
     mock_set.assert_not_called()
+
+
+_PREFETCH_WAIT = 5.0
+
+
+class CacheDataPrefetchTest(unittest.TestCase):
+    """Tests for ``prefetch()`` on ``st.cache_data`` functions."""
+
+    def setUp(self) -> None:
+        self.ctx = create_mock_script_run_ctx()
+        add_script_run_ctx(threading.current_thread(), self.ctx)
+        mock_runtime = MagicMock(spec=Runtime)
+        mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+        Runtime._instance = mock_runtime
+        self._config = patch_config_options({"runner.cachePrefetchMaxWorkers": 1})
+        self._config.__enter__()
+        cache_prefetch.reset()
+
+    def tearDown(self) -> None:
+        cache_prefetch.reset()
+        self._config.__exit__(None, None, None)
+        st.cache_data.clear()
+        Runtime._instance = None
+
+    def _wait_for_prefetches(self) -> None:
+        assert cache_prefetch.get_prefetch_manager().wait_for_session(
+            self.ctx.session_id, _PREFETCH_WAIT
+        )
+
+    def _block_worker(self) -> threading.Event:
+        """Occupy the single prefetch worker until the returned event is set."""
+        gate = threading.Event()
+        started = threading.Event()
+
+        @st.cache_data(show_spinner=False)
+        def blocker() -> None:
+            started.set()
+            assert gate.wait(_PREFETCH_WAIT)
+
+        blocker.prefetch()
+        assert started.wait(_PREFETCH_WAIT)
+        return gate
+
+    @staticmethod
+    def _call_on_thread(fn: Callable[[], Any]) -> tuple[threading.Thread, list[Any]]:
+        """Call ``fn`` on a new thread, as another viewer would."""
+        result: list[Any] = []
+        thread = threading.Thread(target=lambda: result.append(fn()))
+        thread.start()
+        return thread, result
+
+    def test_fresh_entry_does_not_queue(self) -> None:
+        @st.cache_data(show_spinner=False)
+        def load(x: int) -> int:
+            return x
+
+        load(1)
+        with patch.object(cache_prefetch.get_prefetch_manager(), "request") as request:
+            load.prefetch(1)
+
+        request.assert_not_called()
+        assert load._metrics._prefetches["fresh"] == 1
+
+    def test_missing_entry_is_computed_and_stored(self) -> None:
+        calls: list[str] = []
+
+        @st.cache_data(show_spinner=False)
+        def load(x: int) -> int:
+            calls.append(threading.current_thread().name)
+            return x * 10
+
+        load.prefetch(1)
+        self._wait_for_prefetches()
+
+        assert load(1) == 10
+        assert len(calls) == 1
+        assert calls[0].startswith("CachePrefetch")
+        assert load._metrics._prefetches["computed"] == 1
+        assert load._metrics._prefetch_reads == 1
+
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_stale_background_entry_is_replaced(self, timer: Mock) -> None:
+        calls = [0]
+
+        @st.cache_data(ttl=100, refresh_mode="background", show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            return calls[0]
+
+        timer.return_value = 0
+        assert load() == 1
+        timer.return_value = 150
+        load.prefetch()
+        self._wait_for_prefetches()
+
+        assert load() == 2
+        assert calls[0] == 2
+
+    def test_skipped_while_another_caller_holds_the_lock(self) -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            started.set()
+            assert gate.wait(_PREFETCH_WAIT)
+            return calls[0]
+
+        viewer, result = self._call_on_thread(load)
+        assert started.wait(_PREFETCH_WAIT)
+        load.prefetch()
+        self._wait_for_prefetches()
+        gate.set()
+        viewer.join(_PREFETCH_WAIT)
+
+        assert result == [1]
+        assert calls[0] == 1
+        assert load._metrics._prefetches["in_progress"] == 1
+
+    def test_viewer_waits_for_prefetch_of_missing_entry(self) -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            started.set()
+            assert gate.wait(_PREFETCH_WAIT)
+            return 42
+
+        load.prefetch()
+        assert started.wait(_PREFETCH_WAIT)
+        viewer, result = self._call_on_thread(load)
+        gate.set()
+        viewer.join(_PREFETCH_WAIT)
+
+        assert result == [42]
+        assert calls[0] == 1
+        assert load._metrics._prefetch_reads == 1
+
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_viewer_gets_stale_value_while_prefetch_refreshes(
+        self, timer: Mock
+    ) -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        calls = [0]
+
+        @st.cache_data(ttl=100, refresh_mode="background", show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            if calls[0] > 1:
+                started.set()
+                assert gate.wait(_PREFETCH_WAIT)
+            return calls[0]
+
+        timer.return_value = 0
+        assert load() == 1
+        timer.return_value = 150
+        load.prefetch()
+        assert started.wait(_PREFETCH_WAIT)
+        with patch.object(
+            cache_background_refresh.get_background_refresh_manager(), "submit"
+        ) as submit:
+            assert load() == 1
+        submit.assert_not_called()
+        gate.set()
+        self._wait_for_prefetches()
+
+        assert load() == 2
+        assert calls[0] == 2
+
+    def test_viewer_computes_entry_while_prefetch_is_queued(self) -> None:
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            return calls[0]
+
+        gate = self._block_worker()
+        load.prefetch()
+        assert load() == 1
+        gate.set()
+        self._wait_for_prefetches()
+
+        assert calls[0] == 1
+        assert load._metrics._prefetches["fresh"] == 1
+
+    def test_failure_stores_nothing_and_starts_cooldown(self) -> None:
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load(secret: str) -> str:
+            calls[0] += 1
+            raise ValueError("upstream failed")
+
+        with patch.object(cache_utils._LOGGER, "warning") as warning:
+            load.prefetch("secret-argument")
+            self._wait_for_prefetches()
+
+        assert "secret-argument" not in str(warning.call_args)
+        assert "upstream failed" in str(warning.call_args)
+        assert load._metrics._prefetches["error"] == 1
+
+        # The cooldown skips further prefetches without queueing them.
+        with patch.object(cache_prefetch.get_prefetch_manager(), "request") as request:
+            load.prefetch("secret-argument")
+        request.assert_not_called()
+        assert load._metrics._prefetches["cooldown"] == 1
+
+        # Viewer calls ignore the cooldown, and nothing was stored.
+        with pytest.raises(ValueError, match="upstream failed"):
+            load("secret-argument")
+        assert calls[0] == 2
+
+    @parameterized.expand(
+        [
+            ("display_command", lambda: st.text("Loading")),
+            ("widget", lambda: st.button("Reload")),
+        ]
+    )
+    def test_display_output_fails_the_prefetch(
+        self, _: str, draw: Callable[[], object]
+    ) -> None:
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            draw()
+            return calls[0]
+
+        # Both cases define the same function, so they share its metrics.
+        errors_before = load._metrics._prefetches["error"]
+        load.prefetch()
+        self._wait_for_prefetches()
+
+        assert load._metrics._prefetches["error"] == errors_before + 1
+        assert load() == 2
+
+    def test_mutated_argument_is_rejected(self) -> None:
+        calls: list[list[int]] = []
+
+        @st.cache_data(show_spinner=False)
+        def load(values: list[int]) -> int:
+            calls.append(list(values))
+            return sum(values)
+
+        gate = self._block_worker()
+        values = [1, 2]
+        load.prefetch(values)
+        values.append(3)
+        gate.set()
+        self._wait_for_prefetches()
+
+        assert calls == []
+        assert load._metrics._prefetches["error"] == 1
+
+    def test_clear_during_computation_discards_the_result(self) -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            if calls[0] == 1:
+                started.set()
+                assert gate.wait(_PREFETCH_WAIT)
+            return calls[0]
+
+        load.prefetch()
+        assert started.wait(_PREFETCH_WAIT)
+        load.clear()
+        gate.set()
+        self._wait_for_prefetches()
+
+        assert load() == 2
+
+    @parameterized.expand([("session", 2), ("global", 1)])
+    def test_session_end_discards_only_session_scoped_results(
+        self, scope: str, expected: int
+    ) -> None:
+        gate = threading.Event()
+        started = threading.Event()
+        calls = [0]
+
+        @st.cache_data(scope=scope, show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            if calls[0] == 1:
+                started.set()
+                assert gate.wait(_PREFETCH_WAIT)
+            return calls[0]
+
+        load.prefetch()
+        assert started.wait(_PREFETCH_WAIT)
+        clear_session_cache(self.ctx.session_id)
+        gate.set()
+        self._wait_for_prefetches()
+
+        assert load() == expected
+
+    def test_session_scoped_prefetch_fills_the_requesting_session(self) -> None:
+        @st.cache_data(scope="session", show_spinner=False)
+        def load() -> str:
+            return st.user.email
+
+        load.prefetch()
+        self._wait_for_prefetches()
+
+        assert load._metrics._prefetches["computed"] == 1
+        assert load() == "mock@example.com"
+        assert load._metrics._prefetch_reads == 1
+
+    def test_async_function_raises(self) -> None:
+        @st.cache_data
+        async def load() -> int:
+            return 1
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            load.prefetch()
+        assert exc_info.value.error_id == "cache-prefetch-async-function"
+
+    def test_prefetch_inside_cached_function_raises(self) -> None:
+        @st.cache_data(show_spinner=False)
+        def inner() -> int:
+            return 1
+
+        @st.cache_data(show_spinner=False)
+        def outer() -> int:
+            inner.prefetch()
+            return 1
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            outer()
+        assert exc_info.value.error_id == "cache-prefetch-in-cached-function"
+
+    def test_prefetch_outside_script_run_raises(self) -> None:
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            return 1
+
+        thread, result = self._call_on_thread(lambda: _capture_exception(load.prefetch))
+        thread.join(_PREFETCH_WAIT)
+
+        assert result[0].error_id == "cache-prefetch-outside-script-run"
+
+    def test_methods_support_prefetch(self) -> None:
+        calls = [0]
+
+        class Loader:
+            @st.cache_data(show_spinner=False)
+            def load(_self, x: int) -> int:
+                calls[0] += 1
+                return x * 2
+
+        Loader().load.prefetch(3)
+        self._wait_for_prefetches()
+
+        assert Loader().load(3) == 6
+        assert calls[0] == 1
+
+    def test_size_zero_turns_prefetching_off(self) -> None:
+        calls = [0]
+
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            calls[0] += 1
+            return calls[0]
+
+        with patch_config_options({"runner.cachePrefetchMaxWorkers": 0}):
+            cache_prefetch.reset()
+            load.prefetch()
+
+        assert calls[0] == 0
+        assert load() == 1
+
+
+def _capture_exception(fn: Callable[[], Any]) -> BaseException | None:
+    try:
+        fn()
+    except BaseException as ex:
+        return ex
+    return None

@@ -49,6 +49,7 @@ from streamlit.runtime.scriptrunner import (
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     RunLocation,
     ThreadState,
+    reject_in_background_work,
     suppress_fragment_callback_warning,
 )
 
@@ -107,6 +108,7 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     >>> st.success("Thank you for inputting a name.")
 
     """
+    reject_in_background_work("`st.stop`")
     ctx = get_script_run_ctx()
 
     if ctx and ctx.script_requests:
@@ -277,6 +279,7 @@ def rerun(  # type: ignore[misc]
     >>> )
 
     """
+    reject_in_background_work("`st.rerun`")
     if isinstance(scope, int):
         scope = str(scope)
     if isinstance(scope, (bytes, bytearray)):

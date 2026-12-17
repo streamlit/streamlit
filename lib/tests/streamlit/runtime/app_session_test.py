@@ -48,6 +48,7 @@ from streamlit.runtime.app_session import (
     AppSessionState,
     _close_script_event_loop,
 )
+from streamlit.runtime.caching import cache_prefetch
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
 )
@@ -167,6 +168,9 @@ class AppSessionTest(unittest.TestCase):
             patch.object(
                 caching, "clear_session_resource_cache"
             ) as mock_clear_session_resource,
+            patch.object(
+                cache_prefetch.get_prefetch_manager(), "drop_session"
+            ) as mock_drop_prefetches,
         ):
             session = _create_test_session()
 
@@ -178,6 +182,7 @@ class AppSessionTest(unittest.TestCase):
             mock_file_mgr.remove_session_files.assert_called_once_with(session.id)
             mock_clear_session_data.assert_called_once_with(session.id)
             mock_clear_session_resource.assert_called_once_with(session.id)
+            mock_drop_prefetches.assert_called_once_with(session.id)
             patched_disconnect.assert_called_once_with(session._on_secrets_file_changed)
 
             # A 2nd shutdown call should have no effect.
@@ -187,6 +192,7 @@ class AppSessionTest(unittest.TestCase):
             mock_file_mgr.remove_session_files.assert_called_once_with(session.id)
             mock_clear_session_data.assert_called_once_with(session.id)
             mock_clear_session_resource.assert_called_once_with(session.id)
+            mock_drop_prefetches.assert_called_once_with(session.id)
 
     def test_shutdown_with_running_scriptrunner(self):
         """If we have a running ScriptRunner, shutting down should stop it."""

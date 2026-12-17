@@ -33,6 +33,7 @@ from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ScriptRunContext,
     get_script_run_ctx,
+    reject_in_background_work,
 )
 from streamlit.string_util import is_emoji
 
@@ -391,6 +392,8 @@ def navigation(
     .. _st.Page: https://docs.streamlit.io/develop/api-reference/navigation/st.page
 
     """
+    reject_in_background_work("`st.navigation`")
+
     # Validate position parameter
     if not isinstance(position, str) or position not in {"sidebar", "hidden", "top"}:
         raise StreamlitValueError("position", ["'sidebar'", "'hidden'", "'top'"])
