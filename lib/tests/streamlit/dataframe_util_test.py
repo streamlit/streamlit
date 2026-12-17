@@ -15,10 +15,11 @@
 from __future__ import annotations
 
 import enum
+import json
 import os
 import sqlite3
 import unittest
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import date
 from decimal import Decimal
@@ -1803,6 +1804,93 @@ def test_downcast_large_arrow_types_casts_large_columns() -> None:
     result = dataframe_util._downcast_large_arrow_types(table)
     assert result.schema.field("text").type == pa.string()
     assert result.column("text").to_pylist() == ["a", "b", "c"]
+
+
+def _read_pandas_metadata_as_strict_json(arrow_bytes: bytes) -> Any:
+    """Parse the pandas schema metadata, rejecting tokens that JSON.parse rejects."""
+
+    def reject_constant(token: str) -> None:
+        raise ValueError(f"Invalid JSON token: {token}")
+
+    metadata = pa.ipc.open_stream(arrow_bytes).schema.metadata[b"pandas"]
+    return json.loads(metadata, parse_constant=reject_constant)
+
+
+def _df_with_nan_column_label() -> pd.DataFrame:
+    # A pivot over a key column with missing values produces a NaN column label.
+    return pd.pivot_table(
+        pd.DataFrame({"key": ["x", np.nan], "row": ["p", "q"], "value": [1.0, 2.0]}),
+        index="row",
+        columns="key",
+        values="value",
+        dropna=False,
+    )
+
+
+def _df_with_nan_columns_name() -> pd.DataFrame:
+    df = pd.DataFrame({"a": [1]})
+    df.columns.name = np.nan
+    return df
+
+
+def _df_with_nan_range_index_name() -> pd.DataFrame:
+    df = pd.DataFrame({"a": [1]})
+    df.index.name = np.nan
+    return df
+
+
+def _df_with_non_finite_attrs() -> pd.DataFrame:
+    df = pd.DataFrame({"a": [1]})
+    df.attrs = {"nan": np.nan, "inf": np.inf, "neg_inf": -np.inf}
+    return df
+
+
+@pytest.mark.parametrize(
+    "make_df",
+    [
+        _df_with_nan_column_label,
+        _df_with_nan_columns_name,
+        _df_with_nan_range_index_name,
+        _df_with_non_finite_attrs,
+    ],
+)
+def test_convert_pandas_df_to_arrow_bytes_writes_valid_json_pandas_metadata(
+    make_df: Callable[[], pd.DataFrame],
+) -> None:
+    """The pandas metadata stays valid JSON when it holds non-finite floats."""
+    arrow_bytes = dataframe_util.convert_pandas_df_to_arrow_bytes(make_df())
+    _read_pandas_metadata_as_strict_json(arrow_bytes)
+
+
+def test_convert_pandas_df_to_arrow_bytes_keeps_nan_text_in_pandas_metadata() -> None:
+    """Strings that spell NaN or Infinity are not replaced."""
+    df = pd.DataFrame({"NaN": [1.0], "-Infinity": [np.nan]})
+    # The NaN axis name puts a bare NaN token in the metadata on all supported
+    # pyarrow versions, so the metadata is rewritten.
+    df.columns.name = np.nan
+    arrow_bytes = dataframe_util.convert_pandas_df_to_arrow_bytes(df)
+    metadata = _read_pandas_metadata_as_strict_json(arrow_bytes)
+    assert [column["name"] for column in metadata["columns"]] == ["NaN", "-Infinity"]
+    assert metadata["column_indexes"][0]["name"] is None
+
+
+@pytest.mark.skipif(
+    dataframe_util.is_pyarrow_version_less_than("19.0.0"),
+    reason="pyarrow < 19 writes a NaN column label as the string 'nan'.",
+)
+def test_nan_column_label_reads_back_as_missing_label() -> None:
+    """A NaN column label reads back from the Arrow bytes as a missing label.
+
+    With a string-dtype column index (pandas 3), the label comes back as NaN.
+    With an object-dtype column index (pandas 2), pyarrow takes the label from
+    the metadata, where it is null, so it comes back as None.
+    """
+    arrow_bytes = dataframe_util.convert_pandas_df_to_arrow_bytes(
+        _df_with_nan_column_label()
+    )
+    labels = list(dataframe_util.convert_arrow_bytes_to_pandas_df(arrow_bytes).columns)
+    assert labels[0] == "x"
+    assert pd.isna(labels[1])
 
 
 @pytest.mark.parametrize(
