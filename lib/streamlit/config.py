@@ -845,6 +845,27 @@ _create_option(
 )
 
 _create_option(
+    "runner.cachePrefetchMaxWorkers",
+    description="""
+        Maximum number of concurrent prefetches started by the prefetch()
+        method of @st.cache_data functions. Sizes a single, process-wide
+        thread pool. When every worker is busy, prefetches wait in a queue of
+        up to four requests per worker and start in the order they were
+        requested. A full queue drops its oldest request.
+
+        Set to 0 to turn off prefetching: prefetch() then does nothing, and
+        each entry is computed when the app first calls the function.
+
+        Prefetches usually wait on a database or API, where they compete with
+        viewers' own queries. Size this option together with
+        runner.cacheBackgroundRefreshMaxWorkers so that the two pools combined
+        don't exceed the concurrency your database supports.
+    """,
+    default_val=4,
+    type_=int,
+)
+
+_create_option(
     "runner.cacheBackgroundRefreshTTLMultiplier",
     description="""
         Multiplier applied to a cached function's ttl to set the hard-expiration

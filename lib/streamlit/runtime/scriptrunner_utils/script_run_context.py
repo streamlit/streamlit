@@ -18,9 +18,10 @@ import contextlib
 import contextvars
 import dataclasses
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -33,6 +34,7 @@ from typing_extensions import Unpack
 from streamlit import config
 from streamlit.errors import (
     NoSessionContext,
+    StreamlitAPIException,
 )
 from streamlit.logger import get_logger
 from streamlit.runtime.forward_msg_cache import (
@@ -546,6 +548,95 @@ def get_script_run_ctx(suppress_warning: bool = False) -> ScriptRunContext | Non
         )
 
     return ctx
+
+
+@dataclass(frozen=True)
+class SessionIdentity:
+    """A snapshot of a session's identity for work that runs off the script thread.
+
+    Prefetches and session-scoped background refreshes run on pool threads that
+    have no ``ScriptRunContext``. They carry this snapshot instead, which lets the
+    readers behind session-scoped caches, caller's-rights connections, ``st.user``,
+    and ``st.context`` resolve the requesting session. It holds nothing that can
+    draw or change the session.
+    """
+
+    session_id: str
+    user_info: Mapping[str, str | bool | dict[str, str] | None]
+    context_info: ContextInfo | None
+    # The URL st.context.url returns. Computed on the script thread because it
+    # needs the session's pages manager.
+    url: str | None
+
+    @classmethod
+    def from_ctx(cls, ctx: ScriptRunContext) -> SessionIdentity:
+        """Snapshot the identity of the session that owns ``ctx``."""
+        from streamlit.runtime.context_util import (
+            maybe_add_page_path,
+            maybe_trim_page_path,
+        )
+
+        url: str | None = None
+        if ctx.context_info is not None and ctx.context_info.HasField("url"):
+            url = maybe_add_page_path(
+                maybe_trim_page_path(ctx.context_info.url, ctx.pages_manager),
+                ctx.pages_manager,
+            )
+        return cls(
+            session_id=ctx.session_id,
+            user_info=MappingProxyType(ctx.user_info.copy()),
+            context_info=ctx.context_info,
+            url=url,
+        )
+
+
+_background_identity: contextvars.ContextVar[SessionIdentity | None] = (
+    contextvars.ContextVar("background_identity", default=None)
+)
+
+
+@contextlib.contextmanager
+def background_identity(
+    identity: SessionIdentity | None,
+) -> Generator[None, None, None]:
+    """Run the enclosed block with ``identity`` as the session's background identity.
+
+    The identity is reset on exit, so a pool thread reused for other work starts
+    without it.
+    """
+    token = _background_identity.set(identity)
+    try:
+        yield
+    finally:
+        _background_identity.reset(token)
+
+
+def get_session_identity() -> ScriptRunContext | SessionIdentity | None:
+    """Return the current session's context, or its background identity.
+
+    The script run context wins when the thread has one. On a prefetch or
+    background refresh thread, this returns the identity snapshot of the session
+    that requested the work. Returns ``None`` when the thread has neither.
+    """
+    ctx = get_script_run_ctx(suppress_warning=True)
+    return ctx if ctx is not None else _background_identity.get()
+
+
+def reject_in_background_work(feature: str) -> None:
+    """Raise if called from a prefetch or background refresh.
+
+    These APIs need a live script run, which background work doesn't have.
+    Without this check they would silently do nothing or read mock state.
+    """
+    if (
+        _background_identity.get() is not None
+        and get_script_run_ctx(suppress_warning=True) is None
+    ):
+        raise StreamlitAPIException(
+            f"{feature} can't be used in a prefetch or background refresh. "
+            "Pass the values the cached function needs as arguments.",
+            error_id="unavailable-in-background-work",
+        )
 
 
 def get_run_yield_check() -> Callable[[], None] | None:

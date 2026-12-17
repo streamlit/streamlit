@@ -44,6 +44,10 @@ from streamlit.runtime.caching.cache_utils import (
 )
 from streamlit.runtime.caching.cached_message_replay import CachedResult
 from streamlit.runtime.scriptrunner_utils import script_run_context
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
+)
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
@@ -548,3 +552,19 @@ def test_background_refresh_scheduling_error_serves_stale_and_releases_lock(
         assert load() == 1
 
     mock_submit.assert_called_once()
+
+
+def test_get_session_id_or_throw_uses_background_identity() -> None:
+    """A background identity resolves the session, and no identity still raises."""
+    identity = SessionIdentity(
+        session_id="requesting-session", user_info={}, context_info=None, url=None
+    )
+
+    def read_with_identity() -> str:
+        with background_identity(identity):
+            return get_session_id_or_throw()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(read_with_identity).result() == "requesting-session"
+        with pytest.raises(StreamlitAPIException):
+            executor.submit(get_session_id_or_throw).result()

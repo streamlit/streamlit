@@ -1994,6 +1994,116 @@ class CommonCacheBackgroundRefreshTest(DeltaGeneratorTestCase):
         timer_patch.return_value = ttl * 1.5 + 61
         assert foo() == 3
 
+    def _patch_threaded_submit(self):
+        """Run each refresh on a separate thread with no script run context, and wait."""
+
+        def submit(task):
+            worker = threading.Thread(target=task)
+            worker.start()
+            worker.join()
+            return True
+
+        return patch.object(
+            cache_background_refresh.get_background_refresh_manager(),
+            "submit",
+            side_effect=submit,
+        )
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_session_scoped_refresh_runs_with_session_identity(
+        self, _, cache_decorator, timer_patch: Mock
+    ):
+        """A session-scoped refresh can read a nested session cache and ``st.user``."""
+        seen: list[tuple[int, dict[str, Any]]] = []
+
+        @cache_data(scope="session", show_spinner=False)
+        def inner() -> int:
+            return 42
+
+        @cache_decorator(
+            ttl=_BG_TTL, refresh_mode="background", scope="session", show_spinner=False
+        )
+        def outer() -> int:
+            seen.append((inner(), dict(st.user)))
+            return len(seen)
+
+        timer_patch.return_value = 0
+        assert outer() == 1
+
+        with self._patch_threaded_submit():
+            timer_patch.return_value = _BG_TTL * 1.5
+            assert outer() == 1
+        assert outer() == 2
+        # The worker saw the same session cache and user info as the script thread.
+        assert seen[1] == seen[0]
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_global_refresh_runs_without_identity(
+        self, _, cache_decorator, timer_patch: Mock
+    ):
+        """A global refresh stays context-free."""
+        seen: list[object] = []
+
+        @cache_decorator(ttl=_BG_TTL, refresh_mode="background", show_spinner=False)
+        def foo() -> int:
+            seen.append(script_run_context.get_session_identity())
+            return len(seen)
+
+        timer_patch.return_value = 0
+        assert foo() == 1
+        with self._patch_threaded_submit():
+            timer_patch.return_value = _BG_TTL * 1.5
+            foo()
+
+        assert seen[0] is not None
+        assert seen[1] is None
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_session_state_fails_session_scoped_refresh(
+        self, _, cache_decorator, timer_patch: Mock
+    ):
+        """Reading session state fails the refresh and starts the cooldown."""
+        ttl = 1000
+        call_count = [0]
+
+        @cache_decorator(
+            ttl=ttl, refresh_mode="background", scope="session", show_spinner=False
+        )
+        def foo() -> int:
+            call_count[0] += 1
+            if call_count[0] > 1:
+                st.session_state.get("account")
+            return call_count[0]
+
+        timer_patch.return_value = 0
+        assert foo() == 1
+
+        with (
+            self._patch_threaded_submit(),
+            patch.object(_LOGGER, "warning") as warning_mock,
+        ):
+            timer_patch.return_value = ttl * 1.5
+            assert foo() == 1
+        assert call_count[0] == 2
+        logged_exception = warning_mock.call_args.args[-1]
+        assert logged_exception.error_id == "unavailable-in-background-work"
+
+        with patch.object(
+            cache_background_refresh.get_background_refresh_manager(), "submit"
+        ) as submit_mock:
+            timer_patch.return_value = ttl * 1.5 + 30
+            assert foo() == 1
+            submit_mock.assert_not_called()
+
     @parameterized.expand(
         [("cache_data", cache_data), ("cache_resource", cache_resource)]
     )

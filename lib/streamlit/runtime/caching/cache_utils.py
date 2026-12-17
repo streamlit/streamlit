@@ -75,7 +75,10 @@ from streamlit.runtime.caching.cached_message_replay import (
 )
 from streamlit.runtime.caching.hashing import HashFuncsDict, update_hash
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
     get_run_yield_check,
+    get_session_identity,
     in_cached_function,
     is_in_skeleton_slot,
 )
@@ -333,19 +336,28 @@ def validate_refresh_mode(refresh_mode: str, ttl_seconds: float | None) -> None:
             )
 
 
+def _capture_session_identity() -> SessionIdentity | None:
+    """Snapshot the current session's identity for work on another thread.
+
+    On the script thread this snapshots the run context. On a prefetch or refresh
+    thread, which has no run context, it passes on the identity that thread
+    already runs with.
+    """
+    ctx = get_session_identity()
+    if ctx is None or isinstance(ctx, SessionIdentity):
+        return ctx
+    return SessionIdentity.from_ctx(ctx)
+
+
 def get_session_id_or_throw() -> str:
-    """Returns the active session ID from the thread-local run context.
+    """Returns the active session ID from the run context or background identity.
 
     Raises
     ------
     StreamlitAPIException
-        Raised if there is no thread-local run context.
+        Raised if the thread has neither a run context nor a background identity.
     """
-    from streamlit.runtime.scriptrunner_utils.script_run_context import (
-        get_script_run_ctx,
-    )
-
-    ctx = get_script_run_ctx()
+    ctx = get_session_identity()
     if ctx is None:
         raise StreamlitAPIException(
             "A session-scoped cache was accessed outside of the app execution thread. "
@@ -1213,6 +1225,11 @@ class CachedFunc(Generic[P, R]):
             triggered_at = TTLCACHE_TIMER()
             expected_generation = cache.generation
             expected_key_generation = cache.key_generation(value_key)
+            # Refreshing a global entry with one viewer's identity would write that
+            # viewer's results for everyone, so only session-scoped refreshes get one.
+            identity = (
+                _capture_session_identity() if self._info.scope == "session" else None
+            )
             scheduled = (
                 cache_background_refresh.get_background_refresh_manager().submit(
                     lambda: self._run_background_refresh(
@@ -1224,6 +1241,7 @@ class CachedFunc(Generic[P, R]):
                         triggered_at,
                         expected_generation,
                         expected_key_generation,
+                        identity,
                     )
                 )
             )
@@ -1248,18 +1266,22 @@ class CachedFunc(Generic[P, R]):
         triggered_at: float,
         expected_generation: int,
         expected_key_generation: int,
+        identity: SessionIdentity | None = None,
     ) -> None:
         """Recompute a stale entry off the script thread and write it back.
 
-        Runs without a ScriptRunContext, so the cached function must be context-free
-        (session-bound APIs and st.* display commands do not resolve here). Never
+        Runs without a ScriptRunContext, so st.* display commands and APIs that
+        need a live run don't work here. A session-scoped refresh runs with the
+        ``identity`` of the session that triggered it, so it can read session-scoped
+        caches, caller's-rights connections, ``st.user``, and ``st.context``. Never
         raises: failures log a warning and start a per-key retry cooldown. The
         compute lock is always released.
         """
         try:
             compute_start = time.perf_counter()
             try:
-                new_value = self._info.func(*func_args, **func_kwargs)
+                with background_identity(identity):
+                    new_value = self._info.func(*func_args, **func_kwargs)
             finally:
                 self._metrics.record_compute_duration(
                     time.perf_counter() - compute_start, trigger="refresh"

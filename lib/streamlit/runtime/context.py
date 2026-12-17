@@ -22,7 +22,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal, overload
 from streamlit import runtime
 from streamlit.runtime.context_util import maybe_add_page_path, maybe_trim_page_path
 from streamlit.runtime.metrics_util import gather_metrics
-from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    get_session_identity,
+)
 from streamlit.util import AttributeDictionary
 
 if TYPE_CHECKING:
@@ -52,7 +55,7 @@ def _get_client_context() -> ClientContext | None:
     or None if not available (e.g., no active session or the session
     client doesn't provide a client context).
     """
-    ctx = get_script_run_ctx()
+    ctx = get_session_identity()
     if ctx is None:
         return None
 
@@ -87,7 +90,7 @@ def _context_info_field(
     A browser sends every field, but a non-browser client may state only some,
     and an unset proto field would otherwise read as "" or 0.
     """
-    ctx = get_script_run_ctx()
+    ctx = get_session_identity()
     if ctx is None or ctx.context_info is None or not ctx.context_info.HasField(name):
         return None
     value: str | int | bool = getattr(ctx.context_info, name)
@@ -419,8 +422,10 @@ class ContextProxy:
         >>> if st.context.url.startswith("http://localhost"):
         >>>     st.write("You are running the app locally.")
         """
+        ctx = get_session_identity()
+        if isinstance(ctx, SessionIdentity):
+            return ctx.url
         url_from_frontend = _context_info_field("url")
-        ctx = get_script_run_ctx()
         if url_from_frontend is None or ctx is None:
             return None
 

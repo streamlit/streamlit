@@ -967,10 +967,10 @@ class SnowflakeCallersRightsConnection(SnowflakeConnection):
         """
         # Local import needed to avoid cycles.
         from streamlit.runtime.scriptrunner_utils.script_run_context import (
-            get_script_run_ctx,
+            get_session_identity,
         )
 
-        ctx = get_script_run_ctx(suppress_warning=True)
+        ctx = get_session_identity()
         if ctx is None:
             raise StreamlitAPIException(
                 "Caller's rights connections can only be created and used in an app "

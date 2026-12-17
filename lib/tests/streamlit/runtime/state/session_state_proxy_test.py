@@ -17,12 +17,18 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import streamlit as st
 from streamlit.errors import StreamlitAPIException
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
+)
 from streamlit.runtime.state import (
     SafeSessionState,
     SessionState,
@@ -38,7 +44,7 @@ from streamlit.runtime.state.common import (
 from streamlit.runtime.state.session_state_proxy import get_session_state
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 def _create_mock_session_state(
@@ -211,3 +217,27 @@ def test_get_session_state_skips_warning_when_runtime_exists() -> None:
 
     assert isinstance(result, SafeSessionState)
     mock_logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(lambda: st.session_state.get("account"), id="session_state"),
+        pytest.param(lambda: st.query_params.get("account"), id="query_params"),
+    ],
+)
+def test_session_state_raises_in_background_work(read: Callable[[], Any]) -> None:
+    """Session state and query params raise in a prefetch instead of reading mock state."""
+    identity = SessionIdentity(
+        session_id="requesting-session", user_info={}, context_info=None, url=None
+    )
+
+    def run() -> None:
+        with background_identity(identity):
+            read()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            executor.submit(run).result()
+
+    assert exc_info.value.error_id == "unavailable-in-background-work"

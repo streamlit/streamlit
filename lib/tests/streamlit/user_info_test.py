@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
@@ -37,6 +38,10 @@ from streamlit.runtime.scriptrunner import (
     ScriptRunContext,
     add_script_run_ctx,
     get_script_run_ctx,
+)
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SessionIdentity,
+    background_identity,
 )
 from streamlit.runtime.state import SafeSessionState, SessionState
 from streamlit.user_info import TokensProxy, UserInfoProxy, _get_user_info
@@ -427,7 +432,7 @@ def test_user_info_proxy_iter_yields_user_info_keys() -> None:
 def test_get_user_info_returns_empty_when_no_context() -> None:
     """``_get_user_info`` returns an empty dict and warns when no ctx is set."""
     with (
-        patch("streamlit.user_info._get_script_run_ctx", return_value=None),
+        patch("streamlit.user_info._get_session_identity", return_value=None),
         patch("streamlit.user_info._LOGGER") as mock_logger,
     ):
         assert _get_user_info() == {}
@@ -438,7 +443,7 @@ def test_get_user_info_marks_logged_out_when_auth_configured() -> None:
     """When auth is configured but ``is_logged_in`` is missing, it defaults to ``False``."""
     ctx = MagicMock(user_info={"email": "x@y.com"})
     with (
-        patch("streamlit.user_info._get_script_run_ctx", return_value=ctx),
+        patch("streamlit.user_info._get_session_identity", return_value=ctx),
         patch("streamlit.user_info.get_secrets_auth_section", return_value=True),
     ):
         assert _get_user_info()["is_logged_in"] is False
@@ -477,3 +482,23 @@ class UserInfoLoginDefaultsTest(DeltaGeneratorTestCase):
             pytest.raises(StreamlitMissingAuthlibError),
         ):
             st.login()
+
+
+def test_get_user_info_reads_background_identity() -> None:
+    """On a prefetch thread, ``st.user`` reads the requesting session's snapshot."""
+    identity = SessionIdentity(
+        session_id="requesting-session",
+        user_info={"email": "viewer@example.com", "is_logged_in": True},
+        context_info=None,
+        url=None,
+    )
+
+    def read() -> dict[str, object]:
+        with background_identity(identity):
+            return dict(st.user)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(read).result() == {
+            "email": "viewer@example.com",
+            "is_logged_in": True,
+        }

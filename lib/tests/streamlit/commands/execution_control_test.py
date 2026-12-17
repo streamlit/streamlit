@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -23,6 +25,7 @@ import pytest
 from streamlit.commands.execution_control import (
     _new_fragment_id_queue,
     rerun,
+    stop,
     switch_page,
 )
 from streamlit.errors import (
@@ -37,10 +40,15 @@ from streamlit.navigation.page import Page
 from streamlit.runtime.scriptrunner import RerunData, RerunException
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     RunLocation,
+    SessionIdentity,
     ThreadState,
+    background_identity,
 )
 from streamlit.testing.v1 import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class NewFragmentIdQueueTest(unittest.TestCase):
@@ -879,3 +887,25 @@ class SwitchPagePageValidationTest(DeltaGeneratorTestCase):
         # url_path "bar" is not registered; hash lookup misses, so the
         # validator silently passes and the rerun side effect proceeds.
         st.switch_page(st.Page("other.py", url_path="bar"))
+
+
+@pytest.mark.parametrize("command", [rerun, stop], ids=["rerun", "stop"])
+def test_execution_control_raises_in_background_work(
+    command: Callable[[], object],
+) -> None:
+    """``st.rerun`` and ``st.stop`` raise in a prefetch instead of doing nothing."""
+    identity = SessionIdentity(
+        session_id="requesting-session", user_info={}, context_info=None, url=None
+    )
+
+    def run() -> None:
+        with background_identity(identity):
+            command()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            executor.submit(run).result()
+        # Without an identity, st.stop keeps its existing no-op behavior.
+        assert executor.submit(stop).result() is None
+
+    assert exc_info.value.error_id == "unavailable-in-background-work"
