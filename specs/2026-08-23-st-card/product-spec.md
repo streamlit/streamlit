@@ -194,14 +194,15 @@ It must work in a card about `12.5rem` wide (200 pixels at the default font size
 default minimum column width of `st.grid`.
 
 - **Label:** one line, ending in an ellipsis. The icon and help icon stay visible. The
-  label is the card's accessible name. It is 20px with font-weight 700 (the `extrabold`
+  label is the card's accessible name. It is 16px with font-weight 700 (the `extrabold`
   theme token) and a line height of 1, as in the Figma design. It is not a heading, so it has no anchor and is not part of the
   page's heading outline.
 - **Caption:** up to two lines, then an ellipsis. It looks like `st.caption`: 14px at
-  the secondary text opacity, with a 1.2 line height.
+  the secondary text opacity, with a 1.2 line height, and `0.25rem` (4px at the default root size) below the label row.
 - **`header_extras`:** a horizontal, right-aligned, content-width slot for buttons, menus,
   popovers, segmented controls, pills, toggles, `st.badge`, and short inline text. It
-  stays on the right, top-aligned with the label. Card filters go in an `st.popover`.
+  stays on the right, top-aligned with the label. A badge is centered with the other
+  controls in the slot. Card filters go in an `st.popover`.
   Widgets use `label_visibility="collapsed"`. Other elements are allowed, but taller or
   full-width elements can push the header out of alignment.
   If the slot and the title don't fit on one row, the whole slot wraps to its own row

@@ -87,8 +87,8 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   alignItems: "center",
   alignContent: "flex-start",
   columnGap: theme.spacing.sm,
-  // The caption sits directly under the label row, with no gap.
-  rowGap: theme.spacing.none,
+  // Space between the label row and the caption (4px at the default root size).
+  rowGap: theme.spacing.twoXS,
   // Keeps the label row's minimum width. A wide `header_extras` wraps under the
   // title instead of squeezing the label.
   flex: "1 1 min(8rem, 100%)",
@@ -99,6 +99,9 @@ export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.twoXS,
+  // The title icon is taller than the 16px title. Reserving its height keeps
+  // the label at the same place whether or not the card has an icon.
+  minHeight: theme.iconSizes.lg,
   // Shrinks with the card down to a minimum width.
   flex: "0 1 auto",
   minWidth: "min(8rem, 100%)",
@@ -111,9 +114,9 @@ export const StyledCardIcon = styled.span({
   flexShrink: 0,
 })
 
-/** Card title from the card design: 20px and weight 700, not the 14px label size. */
+/** Card title from the card design: 16px and weight 700, not the 14px label size. */
 export const StyledCardLabel = styled.div(({ theme }) => ({
-  fontSize: theme.fontSizes.lg,
+  fontSize: theme.fontSizes.md,
   fontWeight: theme.fontWeights.extrabold,
   lineHeight: theme.lineHeights.none,
   color: theme.colors.bodyText,
@@ -136,11 +139,24 @@ export const StyledCardTextWrapper = styled.span({
   display: "contents",
 })
 
-export const StyledCardHelp = styled.span({
+/**
+ * Help trigger beside the title. The shared TooltipIcon glyph defaults to
+ * `iconSizes.base`; draw it at `md` so it sits quietly beside the title. The
+ * trigger is as tall as the title line, so it never makes the label row taller.
+ */
+export const StyledCardHelp = styled.span(({ theme }) => ({
   display: "inline-flex",
   alignItems: "center",
   flexShrink: 0,
-})
+  "& button": {
+    width: theme.iconSizes.base,
+    height: theme.iconSizes.base,
+  },
+  "& svg.icon": {
+    width: theme.iconSizes.md,
+    height: theme.iconSizes.md,
+  },
+}))
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
@@ -183,6 +199,13 @@ export const StyledCardHeaderExtras = styled.div({
   marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
+  // A badge is an inline-block with `vertical-align: middle`, which sits about
+  // 1px below the center of its text line. Centering it in a flex paragraph
+  // aligns it with the other controls in the slot.
+  "& p:has(> .stMarkdownBadge:only-child)": {
+    display: "flex",
+    alignItems: "center",
+  },
 })
 
 /**

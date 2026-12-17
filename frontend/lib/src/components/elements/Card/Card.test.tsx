@@ -104,6 +104,14 @@ describe("Card", () => {
     expect(screen.getByRole("button", { name: /help/i })).toBeVisible()
   })
 
+  it("sizes the help trigger to the title line without growing the row", () => {
+    render(<Card {...getProps({ help: "More details" })} />)
+
+    // As tall as the 16px title (`fontSizes.md`), so the label row keeps its height.
+    const help = screen.getByRole("button", { name: /help/i })
+    expect(help).toHaveStyle({ width: "1rem", height: "1rem" })
+  })
+
   it("hides the icon from assistive technology", () => {
     render(<Card {...getProps({ icon: ":material/payments:" })} />)
 

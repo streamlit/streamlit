@@ -103,15 +103,28 @@ def test_header_variants_in_main_and_sidebar(app: Page):
         offsets = [_label_offset(c) for c in (full, truncated, label_only)]
         assert max(offsets) - min(offsets) < 1, (prefix, offsets)
 
-    # Label: 20px, extra bold, no extra line height. Caption: 14px with a 1.2 line
+    # Label: 16px, extra bold, no extra line height. Caption: 14px with a 1.2 line
     # height.
     full = _card(app, "header_full_header")
     label = full.get_by_test_id("stCardLabel")
     caption = full.get_by_test_id("stCardCaption").locator("p").first
-    expect(label).to_have_css("font-size", "20px")
+    expect(label).to_have_css("font-size", "16px")
     expect(caption).to_have_css("font-size", "14px")
-    assert abs(_css_px(label, "lineHeight") - 20) < 0.1
+    assert abs(_css_px(label, "lineHeight") - 16) < 0.1
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
+
+
+def test_header_extras_top_aligned_with_centered_badge(app: Page):
+    """The slot sits at the top of the header, and a badge centers in the slot."""
+    card = _card(app, "extras_badge")
+    header_box = _box(card.get_by_test_id("stCardHeader"))
+    extras_box = _box(card.get_by_test_id("stCardHeaderExtras"))
+    assert abs(header_box["y"] - extras_box["y"]) < 1
+
+    badge_box = _box(card.locator(".stMarkdownBadge").first)
+    badge_center = badge_box["y"] + badge_box["height"] / 2
+    extras_center = extras_box["y"] + extras_box["height"] / 2
+    assert abs(badge_center - extras_center) < 0.5
 
 
 def test_header_extras_sizes_and_keyboard_order(app: Page):
@@ -144,8 +157,8 @@ def test_header_extras_dashboard_controls(app: Page):
     expect_markdown(mrr, "View: %")
     expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
 
-    # Slot sits on the right of a wide-enough card, level with the label. The
-    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # Slot sits on the right of a wide-enough card, level with the label.
+    # The extras wrapper has a few pixels of focus-ring padding, so compare the
     # controls themselves to the label and header rather than the wrapper box.
     label = _box(mrr.get_by_test_id("stCardLabel"))
     control = _box(get_segment_button(mrr_extras, "$"))
