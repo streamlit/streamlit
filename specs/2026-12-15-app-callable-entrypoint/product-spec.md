@@ -8,10 +8,10 @@ created: 2026-12-15
 ## Summary
 
 Extend `st.App` so its first parameter accepts a zero-argument synchronous callable
-(`st.App(main)`) in addition to a file path (`str | Path`), matching `st.Page`. Combined with
-`App.run()`, this enables true single-file Python-executable Streamlit apps (`python app.py`
-and `uv run app.py` with PEP 723 inline dependencies) as well as single-file ASGI integrations
-without needing a separate UI script file.
+(`st.App(main)`) in addition to a file path (`str | Path`), matching `st.Page`. This enables
+single-file ASGI integrations (custom routes, middleware, lifespan hooks, FastAPI mounting) and,
+combined with `App.run()`, single-file Python-executable Streamlit apps (`python app.py` and
+`uv run app.py` with PEP 723 inline dependencies) without needing a separate UI script file.
 
 > [!NOTE]
 > This is a follow-up to [`st.App`](../2025-12-23-st-app/product-spec.md) and
@@ -44,10 +44,10 @@ all server-setup code on every rerun.
 
 ### Use cases
 
-- **Single-file shareable apps with PEP 723 metadata**: `uv run app.py` launches a complete,
-  self-contained Streamlit app from a single file.
 - **Single-file ASGI & FastAPI composition**: define custom HTTP routes, middleware, lifespan
   hooks, or a FastAPI parent app alongside the Streamlit UI function in one Python module.
+- **Single-file shareable apps with PEP 723 metadata**: `uv run app.py` launches a complete,
+  self-contained Streamlit app from a single file.
 - **Library-packaged and CLI-launched apps**: ship a Streamlit UI as a Python function inside a
   package or CLI subcommand (`mytool ui` calling `st.App(render_ui).run()`) without exposing
   internal script file paths.

@@ -497,23 +497,6 @@ class App:
 
     Examples
     --------
-    Single-file app with a callable entrypoint:
-
-    .. code-block:: python
-       :filename: app.py
-
-       import streamlit as st
-
-
-       def main():
-           st.title("Hello from a single file")
-
-
-       app = st.App(main)
-
-       if __name__ == "__main__":
-           app.run()
-
     Basic path-based usage:
 
     >>> import streamlit as st
@@ -580,6 +563,23 @@ class App:
     ...     return True  # Suppress default exception display
     >>>
     >>> app = st.App("main.py", on_script_error=custom_error_handler)
+
+    Single-file app with a callable entrypoint:
+
+    .. code-block:: python
+       :filename: app.py
+
+       import streamlit as st
+
+
+       def main():
+           st.title("Hello from a single file")
+
+
+       app = st.App(main)
+
+       if __name__ == "__main__":
+           app.run()
     """
 
     def __init__(

@@ -1,6 +1,6 @@
 # Advanced server configuration with st.App
 
-Use `st.App` for single-file Python-executable apps (`python app.py` / `uv run app.py` via `App.run()`) or when a Streamlit app needs ASGI-level composition: custom HTTP routes, middleware, startup/shutdown hooks, programmatic secrets, custom exception handling, or mounting with another ASGI framework.
+Use `st.App` when a Streamlit app needs ASGI-level composition: custom HTTP routes, middleware, startup/shutdown hooks, programmatic secrets, custom exception handling, or mounting with another ASGI framework. It also lets a single-file app start with `python app.py` / `uv run app.py` via `App.run()`.
 
 Do not use `st.App` for a simple app that only needs Streamlit UI and is launched with `streamlit run`. Use it when the app needs ASGI features, or must start with `python app.py` / `uv run app.py`—in that case, keep the UI in a separate Streamlit script (`st.App("streamlit_app.py")`) or a zero-argument callable (`st.App(main)`).
 
@@ -23,7 +23,6 @@ Do not use `st.App` for a simple app that only needs Streamlit UI and is launche
 ## When to use it
 
 Use `st.App` for:
-- Single-file Python-executable apps (`python app.py` / `uv run app.py`, including PEP 723 inline dependencies) via `st.App(main)` and `app.run()`
 - Custom REST or webhook endpoints alongside a Streamlit app
 - HTTP middleware for security headers, request logging, authentication, CORS, or setting cookies on the HTTP response
 - Startup/shutdown work through ASGI lifespan hooks
@@ -31,6 +30,7 @@ Use `st.App` for:
 - Mounting Streamlit inside a parent ASGI app
 - Programmatically supplying secrets to `st.secrets`
 - Custom script-error or network exception handling
+- Single-file Python-executable apps (`python app.py` / `uv run app.py`, including PEP 723 inline dependencies) via `st.App(main)` and `app.run()`
 
 Do not use it just to set ports, headless mode, theme options, or regular Streamlit config. Use `.streamlit/config.toml` or `streamlit run` flags for those.
 
