@@ -17,6 +17,7 @@ import time
 import uuid
 
 import streamlit as st
+from streamlit import runtime
 
 # A token per session keeps each test's cache entries separate, since the
 # cache outlives the browser sessions the tests open.
@@ -40,7 +41,9 @@ overview, details = st.tabs(["Overview", "Details"], on_change="rerun")
 if overview.open:
     with overview:
         st.write("Overview content")
-        load_details.prefetch(token)
+        # prefetch() raises outside a script run, such as in bare execution.
+        if runtime.exists():
+            load_details.prefetch(token)
 if details.open:
     with details:
         st.text(f"Details loaded by {load_details(token)}")
@@ -49,7 +52,8 @@ summary, report = st.tabs(["Summary", "Report"], on_change="rerun")
 if summary.open:
     with summary:
         st.write("Summary content")
-        load_report.prefetch(token)
+        if runtime.exists():
+            load_report.prefetch(token)
 if report.open:
     with report:
         st.text(f"Report loaded by {load_report(token)}")
