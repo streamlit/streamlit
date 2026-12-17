@@ -95,7 +95,7 @@ Do not use the deprecated `st.components.v1.html` or `st.components.v1.iframe` c
 
 When a native Streamlit command covers the behavior, use it instead of a third-party package or a new custom component. Most community packages are not maintained by Streamlit and often miss theming, accessibility, and performance fixes. Use one only for behavior Streamlit does not provide.
 
-Common replacements are `@st.fragment(run_every=...)` for `streamlit-autorefresh`, `st.dataframe` or `st.data_editor` for `streamlit-aggrid`, and `st.map` or `st.pydeck_chart` for `streamlit-folium`. The full mapping, including cases that still need a package, is in [third-party-components.md](third-party-components.md).
+Common replacements are `@st.fragment(run_every=...)` or `st.set_page_config(run_every=...)` for `streamlit-autorefresh`, `st.dataframe` or `st.data_editor` for `streamlit-aggrid`, and `st.map` or `st.pydeck_chart` for `streamlit-folium`. The full mapping, including cases that still need a package, is in [third-party-components.md](third-party-components.md).
 
 ## Layout
 
@@ -271,7 +271,7 @@ with st.skeleton(height=400):
 
 With several slow sections, each skeleton still waits for the slow work above it. Call each section's `@st.fragment(parallel=True)` inside its skeleton so the sections load concurrently (see "Layout-first loading" in `dashboards.md`). See `performance.md` for the rendering-order details and a fuller placeholder example.
 
-Use fragments for independent sections that can rerun separately from the page. For a timer, refresh that section with `@st.fragment(run_every=...)` instead of looping the script or adding `streamlit-autorefresh`.
+Use fragments for independent sections that can rerun separately from the page. For a timer, prefer `@st.fragment(run_every=...)` on the live section—or `st.set_page_config(run_every=...)` (minimum 1 second) when the whole page must refresh—instead of looping the script or adding `streamlit-autorefresh`.
 
 ```python
 # BAD: Blocks the script in an endless loop
@@ -280,7 +280,7 @@ while True:
     placeholder.metric("Active users", get_active_user_count())
     time.sleep(30)
 
-# BAD: Reruns the entire app on a timer
+# BAD: Blocks the script with sleep() before rerunning
 st.metric("Active users", get_active_user_count())
 time.sleep(30)
 st.rerun()
