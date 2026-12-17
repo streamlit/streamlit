@@ -59,15 +59,17 @@ class PdfMixin:
 
         Parameters
         ----------
-        data : str, Path, BytesIO, or bytes
+        data : str, Path, bytes, BytesIO, or file
             The PDF file to show. This can be one of the following:
 
-            - A URL (string) for a hosted PDF file.
+            - A URL (string) for a hosted PDF file. The browser fetches the
+              file directly, so a server on another origin must allow
+              cross-origin requests (CORS).
             - A path to a local PDF file. If you use a relative path, it must
               be relative to the current working directory.
             - A file-like object. For example, this can be an ``UploadedFile``
               from ``st.file_uploader``, or this can be a local file opened
-              with ``open()``.
+              with ``open(path, "rb")``.
             - Raw bytes data.
 
         height : int or "stretch"
@@ -76,10 +78,9 @@ class PdfMixin:
             - An integer specifying the height in pixels: The viewer has a
               fixed height. If the content is larger than the specified
               height, scrolling is enabled. This is ``500`` by default.
-            - ``"stretch"``: The height of the viewer matches the height of
-              its content or the height of the parent container, whichever is
-              larger. If the viewer is not in a parent container, the height
-              of the viewer matches the height of its content.
+            - ``"stretch"``: In a fixed-height parent container, the viewer
+              fills the container and scrolls internally. Otherwise, the
+              height of the viewer matches the height of its content.
 
         key : str or None
             An optional string to use for giving this element a stable
@@ -123,7 +124,7 @@ class PdfMixin:
         user_key = to_key(key)
 
         pdf_proto = PdfProto()
-        pdf_proto.url = _marshall_pdf_url(data, self.dg._get_delta_path_str())
+        pdf_proto.url = _marshall_pdf_url(data, self.dg._get_write_delta_path_str())
         if normalized_alt is not None:
             pdf_proto.alt = normalized_alt
         # Only keyed viewers get an ID: it adds the ``st-key-<key>`` CSS class,

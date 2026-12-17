@@ -61,14 +61,18 @@ function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
     ? undefined
     : trimmedAlt
 
-  // A keyed viewer keeps its zoom across documents. An unkeyed one keeps it
-  // only for the document it was set on.
+  // A keyed viewer keeps its zoom across documents. An unkeyed one resets it
+  // whenever it shows a different document.
   const [zoomState, setZoomState] = useState<ZoomState>({
     url,
     zoom: DEFAULT_ZOOM,
   })
-  const zoom =
-    element.id || zoomState.url === url ? zoomState.zoom : DEFAULT_ZOOM
+  if (!element.id && zoomState.url !== url) {
+    // Updating state while rendering makes React render again right away,
+    // before the stale zoom reaches the document.
+    setZoomState({ url, zoom: DEFAULT_ZOOM })
+  }
+  const zoom = zoomState.zoom
 
   const handleZoomChange = useCallback(
     (nextZoom: number): void => {
@@ -80,10 +84,13 @@ function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
   const handleLoadError = useCallback(
     (error: Error): void => {
       LOG.error(`Client Error: PDF source error - ${url}`)
+      // As in the media elements, the URL goes only in `source`. The error
+      // name (e.g. "InvalidPDFException") categorizes the failure without
+      // repeating the URL, which pdf.js error messages can contain.
       endpoints.sendClientErrorToHost(
         "Pdf",
         "PDF failed to load",
-        error.message,
+        error.name,
         url
       )
     },

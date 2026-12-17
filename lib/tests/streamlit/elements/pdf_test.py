@@ -39,6 +39,7 @@ from streamlit.errors import (
 from streamlit.proto.Common_pb2 import FileURLs as FileURLsProto
 from streamlit.runtime import Runtime, caching
 from streamlit.runtime.memory_media_file_storage import _calculate_file_id
+from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
 from streamlit.runtime.state.common import user_key_from_element_id
 from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 from streamlit.web.server.server import MEDIA_ENDPOINT
@@ -309,6 +310,23 @@ class PdfTest(DeltaGeneratorTestCase):
             call.args[2] for call in add.call_args_list
         )
         assert left_coordinates != right_coordinates
+
+    def test_fragment_pdfs_in_outside_container_get_own_coordinates(self) -> None:
+        """PDFs a fragment writes to an outside container don't share coordinates.
+
+        Shared coordinates would drop the earlier PDFs' media references, so
+        their files would be deleted while the viewers still show them.
+        """
+        outside = st.container()
+        ThreadState.update(fragment_id="frag", delta_path=(0, 99))
+        self.addCleanup(lambda: ThreadState.update(fragment_id=None, delta_path=None))
+        media_file_mgr = Runtime.instance().media_file_mgr
+        with patch.object(media_file_mgr, "add", wraps=media_file_mgr.add) as add:
+            for suffix in (b"", b"\n", b"\n\n"):
+                outside.pdf(_PDF_BYTES + suffix)
+
+        coordinates = [call.args[2] for call in add.call_args_list]
+        assert len(set(coordinates)) == 3
 
     def test_returns_delta_generator(self) -> None:
         """st.pdf returns the DeltaGenerator of the new element."""

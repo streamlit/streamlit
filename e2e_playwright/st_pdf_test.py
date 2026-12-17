@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import TYPE_CHECKING
 
@@ -104,7 +105,7 @@ def test_pdf_renders_document(
 
 
 def test_pdf_inputs_and_errors(app: Page) -> None:
-    """Test that every input type renders and that invalid bytes show an error."""
+    """Test that bytes and binary streams render and invalid bytes show an error."""
     for key in ("pdf_bytes", "pdf_bytesio", "pdf_file"):
         _expect_page_rendered(_get_viewer(app, key))
 
@@ -185,6 +186,63 @@ def test_pdf_zoom_controls(app: Page, browser_name: str) -> None:
         expect(zoom_controls).to_have_css("opacity", "1")
 
 
+def _are_rendered_pages_evenly_spaced(viewer: Locator) -> bool:
+    """Return whether the rendered pages follow each other with equal gaps.
+
+    Pages placed by a wrong height estimate overlap or leave uneven gaps.
+    """
+    # Read all pages at once: the virtualizer unmounts pages while scrolling.
+    edges: list[list[float]] = viewer.evaluate(
+        """el => [...el.querySelectorAll("[data-page-number]")].map(page => {
+            const rect = page.getBoundingClientRect()
+            return [rect.top, rect.bottom]
+        })"""
+    )
+    tops_and_bottoms = sorted((top, bottom) for top, bottom in edges)
+    gaps = [
+        next_top - bottom
+        for (_, bottom), (next_top, _) in itertools.pairwise(tops_and_bottoms)
+    ]
+    return len(gaps) > 1 and min(gaps) >= 0 and max(gaps) - min(gaps) <= 1
+
+
+def test_pdf_scrolls_to_later_pages(app: Page) -> None:
+    """Test that a long document with mixed page sizes renders its later pages.
+
+    The pages alternate between landscape and portrait, so the viewer has to
+    measure each page to place the next one, also after zooming.
+    """
+    viewer = _get_viewer(app, "pdf_multi_page")
+    viewer.scroll_into_view_if_needed()
+    _expect_page_rendered(viewer)
+    content = viewer.get_by_test_id("stPdfContent")
+    last_page_canvas = viewer.locator('[data-page-number="12"] canvas')
+
+    # Only the pages around the visible ones are rendered.
+    expect(last_page_canvas).not_to_be_attached()
+
+    def is_last_page_rendered_at_end() -> bool:
+        content.evaluate("el => { el.scrollTop = el.scrollHeight }")
+        return last_page_canvas.is_visible()
+
+    wait_until(app, is_last_page_rendered_at_end, timeout=PDF_RENDER_TIMEOUT_MS)
+    wait_until(app, lambda: _are_rendered_pages_evenly_spaced(viewer))
+    expect(viewer.locator('[data-page-number="1"]')).not_to_be_attached()
+    initial_width = _get_width(last_page_canvas)
+
+    viewer.hover()
+    viewer.get_by_role("button", name="Zoom in").click()
+    wait_until(
+        app,
+        lambda: (
+            is_last_page_rendered_at_end()
+            and _get_width(last_page_canvas) > initial_width * 1.2
+        ),
+        timeout=PDF_RENDER_TIMEOUT_MS,
+    )
+    wait_until(app, lambda: _are_rendered_pages_evenly_spaced(viewer))
+
+
 def test_pdf_in_collapsed_expander(app: Page) -> None:
     """Test that a PDF in a collapsed expander renders once it is expanded.
 
@@ -198,18 +256,24 @@ def test_pdf_in_collapsed_expander(app: Page) -> None:
     _expect_page_rendered(viewer)
 
     # The page is centered in the scroll area, which shows that the viewer
-    # measured its width after the expander opened. Measured against the
-    # client width, so a vertical scrollbar doesn't count as a gap.
+    # measured its width after the expander opened. Compare against the
+    # client width so a vertical scrollbar doesn't skew the right gap.
     content = viewer.get_by_test_id("stPdfContent")
-    content_box = content.bounding_box()
-    canvas_box = _get_page_canvas(viewer).bounding_box()
-    assert content_box is not None
-    assert canvas_box is not None
-    content_width = int(content.evaluate("el => el.clientWidth"))
-    left_gap = canvas_box["x"] - content_box["x"]
-    right_gap = content_box["x"] + content_width - canvas_box["x"] - canvas_box["width"]
-    assert left_gap > 0
-    assert abs(left_gap - right_gap) <= 2
+    canvas = _get_page_canvas(viewer)
+
+    def is_page_centered() -> bool:
+        content_box = content.bounding_box()
+        canvas_box = canvas.bounding_box()
+        assert content_box is not None
+        assert canvas_box is not None
+        content_width = int(content.evaluate("el => el.clientWidth"))
+        left_gap = canvas_box["x"] - content_box["x"]
+        right_gap = (
+            content_box["x"] + content_width - canvas_box["x"] - canvas_box["width"]
+        )
+        return left_gap > 0 and abs(left_gap - right_gap) <= 2
+
+    wait_until(app, is_page_centered)
 
 
 def test_pdf_assets_load(page: Page, app_base_url: str) -> None:

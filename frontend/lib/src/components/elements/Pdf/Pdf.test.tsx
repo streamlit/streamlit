@@ -400,6 +400,8 @@ describe("Pdf", () => {
 
       const errorState = screen.getByTestId("stPdfError")
       expect(errorState).toBeVisible()
+      // Screen readers announce the error that replaces the loading state.
+      expect(screen.getByRole("alert")).toHaveTextContent(title)
       expect(screen.getByText(title)).toBeVisible()
       expect(screen.getByText(help)).toBeVisible()
       expect(screen.queryByTestId("stPdfLoading")).not.toBeInTheDocument()
@@ -409,18 +411,25 @@ describe("Pdf", () => {
       ).not.toBeInTheDocument()
     })
 
-    it("reports the error to the host once", () => {
+    it("reports the error name, not its message, to the host once", () => {
       const endpoints = makeEndpoints()
-      mockPdf.loadError = new Error("Invalid PDF structure.")
+      const error = new Error(
+        `Unexpected server response (403) while retrieving PDF "${BUILT_MEDIA_URL}?token=secret".`
+      )
+      error.name = "ResponseException"
+      mockPdf.loadError = error
       render(<Pdf {...getProps({}, endpoints)} />)
 
       expect(endpoints.sendClientErrorToHost).toHaveBeenCalledTimes(1)
       expect(endpoints.sendClientErrorToHost).toHaveBeenCalledWith(
         "Pdf",
         "PDF failed to load",
-        "Invalid PDF structure.",
+        "ResponseException",
         BUILT_MEDIA_URL
       )
+      expect(
+        JSON.stringify(vi.mocked(endpoints.sendClientErrorToHost).mock.calls)
+      ).not.toContain("token=secret")
     })
 
     it("does not report successful loads", () => {
@@ -429,6 +438,7 @@ describe("Pdf", () => {
 
       expect(endpoints.sendClientErrorToHost).not.toHaveBeenCalled()
       expect(screen.queryByTestId("stPdfError")).not.toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     })
   })
 
@@ -662,6 +672,26 @@ describe("Pdf", () => {
         lastDocumentProps().onLoadSuccess({ numPages: 1 })
       })
       expect(lastPageProps().scale).toBe(1)
+    })
+
+    it("resets an unkeyed viewer's zoom when it returns to a document", async () => {
+      const user = setupUser()
+      const endpoints = makeEndpoints()
+      const { rerender } = render(<Pdf {...getProps({}, endpoints)} />)
+      await user.hover(screen.getByTestId("stPdf"))
+      await user.click(screen.getByRole("button", { name: "Zoom in" }))
+      expect(lastPageProps().scale).toBe(1.25)
+
+      rerender(<Pdf {...getProps({ url: "/media/other.pdf" }, endpoints)} />)
+      expect(lastPageProps().scale).toBe(1)
+
+      const pageRendersBefore = mockPdf.pageProps.length
+      rerender(<Pdf {...getProps({}, endpoints)} />)
+      expect(lastDocumentProps().file).toBe(BUILT_MEDIA_URL)
+      // No page of the returned-to document renders at its earlier zoom.
+      const pageRenders = mockPdf.pageProps.slice(pageRendersBefore)
+      expect(pageRenders.length).toBeGreaterThan(0)
+      expect(pageRenders.map(page => page.scale)).not.toContain(1.25)
     })
 
     it("keeps a keyed viewer's zoom", async () => {

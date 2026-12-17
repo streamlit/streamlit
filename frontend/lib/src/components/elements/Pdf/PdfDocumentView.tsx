@@ -341,7 +341,7 @@ function PdfDocumentView({
       className="stPdf"
       data-testid="stPdf"
       // A bare div with aria-label may not expose a name in all assistive
-      // technologies, so a naming role is added only together with alt.
+      // technologies, so set role="region" only when alt is provided.
       role={accessibleName === undefined ? undefined : "region"}
       aria-label={accessibleName}
       onMouseEnter={handleMouseEnter}
@@ -389,7 +389,7 @@ function PdfDocumentView({
         )}
 
         {loadError ? (
-          <StyledPdfMessage data-testid="stPdfError">
+          <StyledPdfMessage data-testid="stPdfError" role="alert">
             <StyledPdfErrorIcon aria-hidden="true">⚠️</StyledPdfErrorIcon>
             <StyledPdfErrorTitle>{loadError.title}</StyledPdfErrorTitle>
             <div>{loadError.help}</div>

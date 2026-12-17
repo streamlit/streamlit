@@ -66,9 +66,9 @@ const PDFJS_WORKER_SOURCE_PATTERN =
   /(?:^|[\\/])pdfjs-dist[\\/]build[\\/]pdf\.worker\.min\.mjs$/
 
 /**
- * Data folders pdf.js fetches at runtime, relative to the worker's folder:
- * predefined CMaps (`cMapUrl`) for CJK text and the standard fonts
- * (`standardFontDataUrl`) for PDFs that don't embed them.
+ * Data folders pdf.js fetches at runtime, copied next to the worker's
+ * `build/` folder: predefined CMaps (`cMapUrl`) for CJK text and the standard
+ * fonts (`standardFontDataUrl`) for PDFs that don't embed them.
  */
 const PDFJS_DATA_DIRS = ["cmaps", "standard_fonts"] as const
 
