@@ -450,9 +450,10 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Run ID whose `PageConfig` messages and finish may update the page timer,
-   * or `null` while detached (after a full rerun request or Stop). Unlike
-   * `hasReceivedNewSession`, a queued fragment rerun request doesn't reset it,
-   * so an in-flight full run still applies its pending interval.
+   * or `null` while detached (after a full rerun request or Stop, until the
+   * next full-run `NewSession`). Unlike `hasReceivedNewSession`, a queued
+   * fragment rerun request doesn't reset it, so an in-flight full run still
+   * applies its pending interval.
    */
   private pageAutoRerunRunId: string | null = null
 
@@ -468,9 +469,9 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Fragment IDs of user-initiated fragment reruns (`fragmentId` set,
-   * `isAutoRerun !== true`) awaiting `NewSession`. Only populated while page
-   * auto-rerun is active, suspended, or pending; page ticks skip while
-   * non-empty.
+   * `isAutoRerun !== true`) awaiting `NewSession`. `sendRerunBackMsg` adds IDs
+   * only while page auto-rerun is active, suspended, or pending; page ticks
+   * skip while this set is non-empty.
    */
   private readonly pendingUserFragmentIds: Set<string> = new Set()
 
@@ -1833,13 +1834,24 @@ export class App extends PureComponent<Props, State> {
       // Fragment-only reruns preserve an active page auto-rerun timer and any
       // unapplied pending value across an early-rerun fragment boundary
       // (e.g. set_page_config(run_every=None) followed by st.rerun(scope="fragment")).
-      this.pageAutoRerunRunId = scriptRunId
-      const matchedPendingUserFragments = fragmentIdsThisRun.filter(
-        fragmentId => this.pendingUserFragmentIds.delete(fragmentId)
-      )
+      // Stay detached after a full rerun request or Stop, so a stale fragment
+      // run or a fragment run after Stop cannot re-arm the timer before the
+      // next full run.
+      if (this.pageAutoRerunRunId !== null) {
+        this.pageAutoRerunRunId = scriptRunId
+      }
+      // Track runs that match a pending user fragment rerun or an early-rerun
+      // follow-up so page ticks defer until they finish. Check every ID
+      // without short-circuiting so all coalesced fragment IDs are cleared.
+      let matchedPendingUserFragment = false
+      for (const fragmentId of fragmentIdsThisRun) {
+        if (this.pendingUserFragmentIds.delete(fragmentId)) {
+          matchedPendingUserFragment = true
+        }
+      }
       const wasFragmentFollowup = this.hasPendingFragmentFollowup
       this.hasPendingFragmentFollowup = false
-      if (matchedPendingUserFragments.length > 0 || wasFragmentFollowup) {
+      if (matchedPendingUserFragment || wasFragmentFollowup) {
         this.runningUserFragmentRunIds.add(scriptRunId)
       }
       this.setState({

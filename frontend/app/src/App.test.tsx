@@ -7724,6 +7724,21 @@ describe("App", () => {
         runOnSave: false,
         scriptIsRunning: false,
       })
+      // A fragment run after Stop (e.g. from a fragment run_every timer) that
+      // calls set_page_config(run_every=...) must not re-arm the page timer
+      // before the next full app rerun.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_after_stop",
+        fragmentIds: ["fragA"],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_after_stop",
+          fragmentIds: ["fragA"],
+        }
+      )
 
       const callsAfterStop = getSendMessageCount(connectionManager)
       act(() => {
@@ -7753,6 +7768,77 @@ describe("App", () => {
       })
       expect(
         getPageAutoRerunCalls(connectionManager, callsAfterRestart)
+      ).toHaveLength(1)
+    })
+
+    it("does not let a stale fragment finish re-arm the suspended page timer before the full run's NewSession", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_1",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_1",
+          fragmentIds: [],
+        }
+      )
+
+      // The page tick requests a full rerun, which suspends the page timer.
+      const callsBeforeTick = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsBeforeTick)
+      ).toHaveLength(1)
+
+      // An older fragment run's NewSession and finish arrive before the full
+      // run's NewSession. They must not restore the suspended timer.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "frag_stale",
+        fragmentIds: ["fragA"],
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
+        {
+          scriptRunId: "frag_stale",
+          fragmentIds: ["fragA"],
+        }
+      )
+
+      const callsAfterStaleFinish = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(4000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterStaleFinish)
+      ).toHaveLength(0)
+
+      // The full run still re-arms the timer once it finishes.
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "full_2",
+        fragmentIds: [],
+      })
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        {
+          scriptRunId: "full_2",
+          fragmentIds: [],
+        }
+      )
+
+      const callsAfterFullRun = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterFullRun)
       ).toHaveLength(1)
     })
 
