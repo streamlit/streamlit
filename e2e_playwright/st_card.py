@@ -197,6 +197,16 @@ with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
     card.header_extras.button("Large", size="large", key="extras_large")
     st.button("Body size button", key="extras_body_size_button")
 
+# Badge in the slot: it must center vertically within header_extras.
+with st.card("Badge", caption="Status badge in the slot", key="extras_badge") as card:
+    card.header_extras.badge("Certified", icon=":material/verified:", color="green")
+    st.write("Body")
+
+# A badge between plain text keeps its surrounding spaces.
+with st.card("Badge with text", key="extras_badge_text") as card:
+    card.header_extras.markdown("Status :green-badge[Live] now")
+    st.write("Body")
+
 # Fixed-height cards with beside bars (below the snapshotted sections).
 with st.card(
     "Fixed height chart",
