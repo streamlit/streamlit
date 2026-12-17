@@ -116,8 +116,8 @@ snowflake = [
   "snowflake-snowpark-python[modin]>=1.17.0",
   "snowflake-connector-python>=3.3.0",
 ]
-# st.pdf no longer needs extra packages. The empty extra keeps
-# `streamlit[pdf]` installable for existing requirement files.
+# Empty on purpose: keeps `streamlit[pdf]` in existing requirement files
+# installable. st.pdf needs no extra packages.
 pdf = []
 # Optional dependencies required for auth:
 auth = [

@@ -60,8 +60,8 @@ import {
   StyledPdfZoomControls,
 } from "./styled-components"
 
-// Set in the module that imports react-pdf: react-pdf assigns its own default
-// when it is first evaluated, so this has to run after that.
+// Point pdf.js at the bundled worker. This must run after react-pdf's module,
+// which sets its own default workerSrc when it is first evaluated.
 pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC
 
 export const DEFAULT_ZOOM = 1
@@ -350,6 +350,7 @@ function PdfDocumentView({
     >
       {!isLoading && !loadError && (
         <StyledPdfZoomControls
+          data-testid="stPdfZoomControls"
           isVisible={areZoomControlsVisible}
           onMouseEnter={handleZoomControlsMouseEnter}
           onMouseLeave={handleZoomControlsMouseLeave}

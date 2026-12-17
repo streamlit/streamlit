@@ -62,7 +62,7 @@ export const PDFJS_ASSETS_DIR = `static/pdfjs-${PDFJS_VERSION}`
 const PDFJS_WORKER_DIR = `${PDFJS_ASSETS_DIR}/build`
 
 /** The worker that `frontend/lib` imports with `?url`. */
-const PDFJS_WORKER_SOURCE =
+const PDFJS_WORKER_SOURCE_PATTERN =
   /(?:^|[\\/])pdfjs-dist[\\/]build[\\/]pdf\.worker\.min\.mjs$/
 
 /**
@@ -82,7 +82,7 @@ const PDFJS_DATA_DIRS = ["cmaps", "standard_fonts"] as const
 export const getPdfjsWorkerFileName = (
   originalFileNames: readonly string[]
 ): string | undefined =>
-  originalFileNames.some(name => PDFJS_WORKER_SOURCE.test(name))
+  originalFileNames.some(name => PDFJS_WORKER_SOURCE_PATTERN.test(name))
     ? `${PDFJS_WORKER_DIR}/[name].[hash].js`
     : undefined
 

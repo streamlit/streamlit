@@ -61,8 +61,8 @@ function Pdf({ element, endpoints }: Readonly<PdfProps>): ReactElement {
     ? undefined
     : trimmedAlt
 
-  // A keyed viewer keeps its zoom when it shows another document. An unkeyed
-  // one starts each new document at the default zoom.
+  // A keyed viewer keeps its zoom across documents. An unkeyed one keeps it
+  // only for the document it was set on.
   const [zoomState, setZoomState] = useState<ZoomState>({
     url,
     zoom: DEFAULT_ZOOM,

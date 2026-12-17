@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// The import plugin resolves the worker file itself, which has no default
-// export; Vite's `?url` suffix makes the default export the asset URL.
+// eslint's import-x plugin resolves the .mjs file behind `?url`, which has no
+// default export; Vite's `?url` suffix makes the asset URL the default export.
 // eslint-disable-next-line import-x/default
 import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 

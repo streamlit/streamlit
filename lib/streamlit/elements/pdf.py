@@ -14,9 +14,8 @@
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TypeAlias, cast
+from typing import IO, TYPE_CHECKING, Final, TypeAlias, cast
 
 from streamlit import runtime, url_util
 from streamlit.elements.lib import agent_spec
@@ -36,10 +35,12 @@ from streamlit.runtime import caching
 from streamlit.runtime.metrics_util import gather_metrics
 
 if TYPE_CHECKING:
+    import io
+
     from streamlit.delta_generator import DeltaGenerator
     from streamlit.elements.lib.layout_utils import HeightWithoutContent
 
-PdfData: TypeAlias = str | Path | bytes | io.BytesIO | io.BufferedReader
+PdfData: TypeAlias = str | Path | bytes | IO[bytes]
 
 _PDF_MIMETYPE: Final = "application/pdf"
 
@@ -82,8 +83,10 @@ class PdfMixin:
 
         key : str or None
             An optional string to use for giving this element a stable
-            identity. If this is ``None`` (default), the element's identity
-            will be determined based on the values of the other parameters.
+            identity. If this is ``None`` (default), the viewer's identity
+            follows its position in the app, and showing a different document
+            resets its zoom level. If ``key`` is provided, the viewer keeps its
+            zoom level across reruns and document changes.
 
             Additionally, if ``key`` is provided, it will be used as a
             CSS class name prefixed with ``st-key-``.
@@ -123,10 +126,10 @@ class PdfMixin:
         pdf_proto.url = _marshall_pdf_url(data, self.dg._get_delta_path_str())
         if normalized_alt is not None:
             pdf_proto.alt = normalized_alt
-        # A key gives the viewer the ``st-key-<key>`` CSS class and a stable
-        # identity across reruns and document changes, and registers the key
-        # for duplicate detection. Unkeyed viewers are positional, like other
-        # display elements, so they skip the ID.
+        # Only keyed viewers get an ID: it adds the ``st-key-<key>`` CSS class,
+        # keeps the viewer's identity (and zoom) across document changes, and
+        # registers the key for duplicate checks. Unkeyed viewers are
+        # positional, like other display elements.
         if user_key is not None:
             pdf_proto.id = compute_and_register_element_id(
                 "pdf", user_key=user_key, key_as_main_identity=True, dg=None
@@ -176,8 +179,8 @@ def _marshall_pdf_url(data: PdfData, coordinates: str) -> str:
         pdf_bytes = data
     elif hasattr(data, "read") and hasattr(data, "getvalue"):
         # BytesIO and UploadedFile: the whole buffer, whatever its position.
-        # The cast is for ty, which types the attribute that hasattr found on
-        # other union members as `object`.
+        # The cast is only for ty, which types getvalue() as `object` after
+        # the hasattr() checks.
         pdf_bytes = cast("io.BytesIO", data).getvalue()
     elif hasattr(data, "read"):
         # Other file-like objects, such as open(..., "rb"): read from the

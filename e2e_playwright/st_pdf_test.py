@@ -46,7 +46,7 @@ def _get_page_canvas(viewer: Locator) -> Locator:
 
 def _get_zoom_controls(viewer: Locator) -> Locator:
     """Return the container of the zoom buttons, which carries their opacity."""
-    return viewer.get_by_role("button", name="Zoom in").locator("xpath=..")
+    return viewer.get_by_test_id("stPdfZoomControls")
 
 
 def _expect_page_rendered(viewer: Locator) -> None:
