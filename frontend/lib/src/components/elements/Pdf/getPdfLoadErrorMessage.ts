@@ -20,6 +20,12 @@ export interface PdfLoadErrorMessage {
   help: string
 }
 
+/** Shown when the user cancels the password prompt of an encrypted PDF. */
+export const PDF_PASSWORD_CANCELLED_MESSAGE: PdfLoadErrorMessage = {
+  title: "Password-protected PDF",
+  help: "This PDF needs a password to open. Reload the page to enter it.",
+}
+
 /**
  * Maps a pdf.js load error to a friendly title and help text, based on
  * keywords in the error message. The first matching category wins; anything

@@ -31,7 +31,7 @@ import {
   useVirtualizer,
   type Virtualizer,
 } from "@tanstack/react-virtual"
-import { Document, Page, pdfjs } from "react-pdf"
+import { Document, Page, PasswordResponses, pdfjs } from "react-pdf"
 
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
@@ -41,6 +41,7 @@ import { convertRemToPx } from "~lib/theme/utils"
 
 import {
   getPdfLoadErrorMessage,
+  PDF_PASSWORD_CANCELLED_MESSAGE,
   type PdfLoadErrorMessage,
 } from "./getPdfLoadErrorMessage"
 import { getPdfjsDataUrls, PDFJS_WORKER_SRC } from "./pdfjsAssets"
@@ -67,6 +68,14 @@ export const DEFAULT_ZOOM = 1
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 const ZOOM_STEP = 0.25
+
+/** Password prompt texts, by the reason pdf.js asks (react-pdf's defaults). */
+const PASSWORD_PROMPTS: Record<number, string> = {
+  [PasswordResponses.NEED_PASSWORD]:
+    "Enter the password to open this PDF file.",
+  [PasswordResponses.INCORRECT_PASSWORD]:
+    "Invalid password. Please try again.",
+}
 
 /** Hide the zoom controls after this long without pointer movement. */
 const ZOOM_CONTROLS_INACTIVITY_TIMEOUT_MS = 5000
@@ -125,6 +134,8 @@ function PdfDocumentView({
   const [scrollAreaWidth, setScrollAreaWidth] = useState(0)
 
   const scrollAreaRef = useRef<HTMLDivElement>(null)
+  /** Whether the pointer is on the zoom controls (only possible while shown). */
+  const isPointerOnZoomControlsRef = useRef(false)
 
   const { pageGapPx, minPageOffsetPx } = useMemo(
     () => ({
@@ -243,6 +254,42 @@ function PdfDocumentView({
     clearInactivityTimeout()
   }
 
+  const handleZoomControlsMouseEnter = (): void => {
+    isPointerOnZoomControlsRef.current = true
+  }
+
+  const handleZoomControlsMouseLeave = (): void => {
+    isPointerOnZoomControlsRef.current = false
+  }
+
+  const handleScroll = (): void => {
+    // Zooming resizes the pages, which can scroll the document while the
+    // pointer is still on the zoom buttons. Only other scrolls hide them.
+    if (!isPointerOnZoomControlsRef.current) {
+      hideZoomControls()
+    }
+  }
+
+  // react-pdf's default handler passes a cancelled prompt on to pdf.js, which
+  // asks again right away, so cancelling would reopen the prompt endlessly.
+  // A cancel shows an error instead; unmounting the Document then stops the
+  // load.
+  const handlePassword = useCallback(
+    (callback: (password: string | null) => void, reason: number): void => {
+      const password = window.prompt(
+        PASSWORD_PROMPTS[reason] ??
+          PASSWORD_PROMPTS[PasswordResponses.NEED_PASSWORD]
+      )
+      if (password === null) {
+        setIsLoading(false)
+        setLoadError(PDF_PASSWORD_CANCELLED_MESSAGE)
+        return
+      }
+      callback(password)
+    },
+    []
+  )
+
   const handleDocumentLoadSuccess = useCallback(
     ({ numPages: loadedNumPages }: { numPages: number }): void => {
       setNumPages(loadedNumPages)
@@ -303,7 +350,11 @@ function PdfDocumentView({
       onMouseLeave={hideZoomControls}
     >
       {!isLoading && !loadError && (
-        <StyledPdfZoomControls isVisible={areZoomControlsVisible}>
+        <StyledPdfZoomControls
+          isVisible={areZoomControlsVisible}
+          onMouseEnter={handleZoomControlsMouseEnter}
+          onMouseLeave={handleZoomControlsMouseLeave}
+        >
           <StyledPdfZoomButton
             type="button"
             aria-label="Zoom in"
@@ -328,7 +379,7 @@ function PdfDocumentView({
       <StyledPdfScrollArea
         ref={scrollAreaRef}
         data-testid="stPdfContent"
-        onScroll={hideZoomControls}
+        onScroll={handleScroll}
       >
         {isLoading && (
           <StyledPdfMessage data-testid="stPdfLoading">
@@ -350,6 +401,7 @@ function PdfDocumentView({
               options={pdfOptions}
               onLoadSuccess={handleDocumentLoadSuccess}
               onLoadError={handleDocumentLoadError}
+              onPassword={handlePassword}
               loading=""
               error=""
             >

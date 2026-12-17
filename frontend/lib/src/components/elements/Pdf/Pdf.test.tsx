@@ -45,6 +45,10 @@ interface MockDocumentProps {
   options: Record<string, unknown>
   onLoadSuccess: (pdf: { numPages: number }) => void
   onLoadError: (error: Error) => void
+  onPassword: (
+    callback: (password: string | null) => void,
+    reason: number
+  ) => void
   children?: ReactNode
 }
 
@@ -113,6 +117,7 @@ vi.mock("react-pdf", async () => {
   return {
     Document,
     Page,
+    PasswordResponses: { NEED_PASSWORD: 1, INCORRECT_PASSWORD: 2 },
     pdfjs: { GlobalWorkerOptions: { workerSrc: "" } },
   }
 })
@@ -427,6 +432,50 @@ describe("Pdf", () => {
     })
   })
 
+  describe("password-protected documents", () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it.each([
+      [1, "Enter the password to open this PDF file."],
+      [2, "Invalid password. Please try again."],
+    ])("passes the entered password on (reason %d)", (reason, promptText) => {
+      mockPdf.autoLoadDocument = false
+      const promptSpy = vi.spyOn(window, "prompt").mockReturnValue("secret")
+      const callback = vi.fn()
+      render(<Pdf {...getProps()} />)
+
+      act(() => {
+        lastDocumentProps().onPassword(callback, reason)
+      })
+
+      expect(promptSpy).toHaveBeenCalledWith(promptText)
+      expect(callback).toHaveBeenCalledWith("secret")
+      expect(screen.getByTestId("stPdfLoading")).toBeVisible()
+      expect(screen.queryByTestId("stPdfError")).not.toBeInTheDocument()
+    })
+
+    it("shows an error instead of asking again when the prompt is cancelled", () => {
+      mockPdf.autoLoadDocument = false
+      const endpoints = makeEndpoints()
+      vi.spyOn(window, "prompt").mockReturnValue(null)
+      const callback = vi.fn()
+      render(<Pdf {...getProps({}, endpoints)} />)
+
+      act(() => {
+        lastDocumentProps().onPassword(callback, 1)
+      })
+
+      expect(callback).not.toHaveBeenCalled()
+      expect(screen.getByText("Password-protected PDF")).toBeVisible()
+      expect(screen.queryByTestId("stPdfLoading")).not.toBeInTheDocument()
+      // Unmounting the Document stops pdf.js from asking again.
+      expect(screen.queryByTestId("mockPdfDocument")).not.toBeInTheDocument()
+      expect(endpoints.sendClientErrorToHost).not.toHaveBeenCalled()
+    })
+  })
+
   describe("zoom", () => {
     it("shows the controls only while hovering", async () => {
       const user = userEvent.setup()
@@ -570,6 +619,25 @@ describe("Pdf", () => {
       expect(zoomIn).toBeVisible()
 
       fireEvent.scroll(screen.getByTestId("stPdfContent"))
+      expect(zoomIn).not.toBeVisible()
+    })
+
+    it("keeps the controls while the pointer is on them during a scroll", async () => {
+      // Zooming a scrolled document moves its scroll position.
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      const viewer = screen.getByTestId("stPdf")
+      const scrollArea = screen.getByTestId("stPdfContent")
+      const zoomIn = screen.getByRole("button", { name: "Zoom in" })
+
+      await user.hover(viewer)
+      await user.hover(zoomIn)
+      fireEvent.scroll(scrollArea)
+      expect(zoomIn).toBeVisible()
+
+      await user.hover(scrollArea)
+      expect(zoomIn).toBeVisible()
+      fireEvent.scroll(scrollArea)
       expect(zoomIn).not.toBeVisible()
     })
   })
