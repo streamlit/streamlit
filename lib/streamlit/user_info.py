@@ -414,6 +414,9 @@ class TokensProxy(Mapping[str, str]):
     single token type as a string or multiple token types as a list. Streamlit
     supports exposing ``"id"`` tokens and ``"access"`` tokens. If
     ``expose_tokens`` isn't configured, ``st.user.tokens`` is an empty dict.
+    A configured token can also be missing when the tokens are too large to
+    store in the auth cookie (Streamlit logs a warning), so check for it
+    before use, like ``"access" in st.user.tokens``.
 
     .. warning::
         Tokens are sensitive credentials that should be handled securely. Never

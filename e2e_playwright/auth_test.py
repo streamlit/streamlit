@@ -89,17 +89,14 @@ def fake_oidc_server(
     """Fixture that starts and stops the OIDC app server."""
 
     scenario = getattr(request, "param", "success")
-    is_large_token_scenario = scenario == "success_large_tokens"
-    is_successful_scenario = scenario != "failure"
-
     cmd = [
         "python",
         "shared/oidc_mock_server.py",
         "--port",
         str(oidc_server_port),
-        "--success" if is_successful_scenario else "--failure",
+        "--failure" if scenario == "failure" else "--success",
     ]
-    if is_large_token_scenario:
+    if scenario == "success_large_tokens":
         cmd.append("--large-tokens")
 
     oidc_server_proc = AsyncSubprocess(cmd, cwd=".")

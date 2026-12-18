@@ -130,24 +130,18 @@ def oidc_app(
             "exp": int(time.time()) + 3600,
             "nonce": NONCE_REGISTRY[code],
         }
+        access_token = str(uuid.uuid4())
         if large_tokens:
-            # Enough distinct groups that the signed JSON exceeds 4KiB after
-            # zlib, while the pre-compressed cookie still fits in one cookie.
+            # 700 groups push the signed tokens cookie past 4 KiB, so Streamlit
+            # compresses it, and the compressed cookie still fits in one cookie.
             claims["groups"] = [f"authentik-group-{i:03d}" for i in range(700)]
-
-        id_token = generate_token(claims)
-        if large_tokens:
-            access_claims = dict(claims)
-            access_claims["token_use"] = "access"
-            access_token = generate_token(access_claims)
-        else:
-            access_token = str(uuid.uuid4())
+            access_token = generate_token(dict(claims, token_use="access"))
 
         # Return dummy token
         response = {
             "access_token": access_token,
             "token_type": "Bearer",
-            "id_token": id_token,
+            "id_token": generate_token(claims),
         }
         status = "200 OK"
         headers = [("Content-Type", "application/json")]
