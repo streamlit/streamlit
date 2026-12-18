@@ -142,6 +142,7 @@ vi.mock("@streamlit/connection", async () => {
       props,
       connect: vi.fn(),
       isConnected: vi.fn(),
+      isReadOnly: vi.fn(() => false),
       disconnect: vi.fn(),
       sendMessage: vi.fn(),
       incrementMessageCacheRunCount: vi.fn(),
@@ -9322,6 +9323,47 @@ describe("App", () => {
       expect(screen.getByLabelText("test input")).not.toHaveAttribute(
         "disabled"
       )
+    })
+
+    it("disables widgets when the connection is read-only", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+      // @ts-expect-error - isReadOnly is not typed as a vitest mock
+      connectionManager.isReadOnly.mockImplementation(() => true)
+      act(() =>
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      )
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: true,
+      })
+      act(() => {
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: {
+              type: "textInput",
+              textInput: {
+                label: "test input",
+                type: TextInput.Type.DEFAULT,
+                id: "test_input",
+                disabled: false,
+              },
+            },
+          },
+          { deltaPath: [0, 0] }
+        )
+      })
+
+      await waitFor(() => {
+        expect(screen.getByLabelText("test input")).toBeInTheDocument()
+      })
+
+      expect(screen.getByLabelText("test input")).toHaveAttribute("disabled")
     })
 
     it("sends SCRIPT_RUN_STATE_CHANGED signal to the host when scriptRunState changing", () => {
