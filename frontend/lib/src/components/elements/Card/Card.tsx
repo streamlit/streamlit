@@ -87,7 +87,7 @@ export interface CardProps {
 }
 
 /** How much lighter an elevated card is than its surroundings in dark themes. */
-const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.03
+const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 /**
  * Dark-mode theme for an elevated card and its descendants, with lightened

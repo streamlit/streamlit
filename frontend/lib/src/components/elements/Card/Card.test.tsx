@@ -285,7 +285,7 @@ describe("Card", () => {
         normalizeShadow(darkTheme.emotion.shadows.card)
       )
       expect(card).toHaveStyle({
-        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.03),
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
       })
       expect(card).not.toHaveStyle({
         backgroundColor: darkTheme.emotion.colors.bgColor,
@@ -340,8 +340,8 @@ describe("Card", () => {
         const [bgColor, secondaryBg, code, dataframeHeader, bgMix] = screen
           .getByTestId("probe")
           .textContent.split("|")
-        expect(bgColor).toBe(lighten(dark.bgColor, 0.03))
-        expect(secondaryBg).toBe(lighten(dark.secondaryBg, 0.03))
+        expect(bgColor).toBe(lighten(dark.bgColor, 0.05))
+        expect(secondaryBg).toBe(lighten(dark.secondaryBg, 0.05))
         // Derived colors follow the lightened surfaces.
         expect(bgMix).not.toBe(dark.bgMix)
         // Lightening the code background would lower the contrast of
@@ -390,10 +390,10 @@ describe("Card", () => {
         )
 
         expect(screen.getByTestId("stCard")).toHaveStyle({
-          backgroundColor: lighten("#102030", 0.03),
+          backgroundColor: lighten("#102030", 0.05),
         })
         expect(screen.getByTestId("probe").textContent.split("|")[0]).toBe(
-          lighten("#102030", 0.03)
+          lighten("#102030", 0.05)
         )
       })
 
@@ -442,10 +442,10 @@ describe("Card", () => {
 
         const [inner] = screen.getAllByTestId("stCard").slice(1)
         expect(inner).toHaveStyle({
-          backgroundColor: lighten(lighten(dark.bgColor, 0.03), 0.03),
+          backgroundColor: lighten(lighten(dark.bgColor, 0.05), 0.05),
         })
         expect(screen.getByTestId("inner").textContent.split("|")[0]).toBe(
-          lighten(lighten(dark.bgColor, 0.03), 0.03)
+          lighten(lighten(dark.bgColor, 0.05), 0.05)
         )
       })
     })

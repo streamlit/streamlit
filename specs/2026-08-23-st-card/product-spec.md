@@ -386,7 +386,7 @@ frontend computes both from the theme:
 - **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
   and the theme's default background color.
 - **Dark themes:** a stronger shadow, `0 0.5px 3px rgba(0, 0, 0, 0.3), 0 1.5px 11px rgba(0, 0, 0, 0.45)`,
-  and `lighten(backgroundColor, 0.03)`, so the card reads as raised on a dark page.
+  and `lighten(backgroundColor, 0.05)`, so the card reads as raised on a dark page.
 - In dark themes, the card's contents get a theme with the same lightening applied to the
   background and secondary background, so charts and inputs match the card. Code and
   dataframe header backgrounds keep their values: lightening them lowers the contrast of
