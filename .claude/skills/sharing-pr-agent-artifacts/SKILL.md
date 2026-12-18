@@ -154,7 +154,7 @@ Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=references/YY
 
 For material about a GitHub issue, such as a bug reproduction or a root-cause analysis, use `issues/<issue-number>/`. No PR is needed. Follow the `issues/<issue-number>/` section of `agent-wiki/AGENTS.md` for the file names (`repro_app.py` and `repro_app_verify.py` for runnable reproductions) and what they should contain.
 
-Use the same commit/push workflow as PR artifacts (step 5), with `issues/` in the `git add` command and a commit message like `"Add artifacts for issue #<issue-number>"`. Then link the files in an issue comment with `gh issue comment <issue-number>`.
+Use the same commit/push workflow as PR artifacts (step 5), with `issues/<issue-number>/` in the `git add` command and a commit message like `"Add artifacts for issue #<issue-number>"`. Then link the files in an issue comment with `gh issue comment <issue-number>`.
 
 Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=issues/<issue-number>/repro_app.py`
 

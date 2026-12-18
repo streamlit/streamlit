@@ -31,7 +31,7 @@ Every issue needs at least one `feature:*` or `area:*` label. Use `feature:*` fo
 | Label | Meaning |
 |-------|---------|
 | `status:needs-triage` | Not triaged yet. The bug report and docs templates add it to new issues. |
-| `status:confirmed` | The team reproduced the bug |
+| `status:confirmed` | The bug was reproduced or traced to the code that causes it |
 | `status:cannot-reproduce` | The team couldn't reproduce the bug with the information given |
 | `status:awaiting-user-response` | Waiting for the reporter to answer a question |
 | `status:awaiting-team-response` | Waiting for the team to answer |
@@ -81,7 +81,7 @@ Optionally, add a repro app for confirmed bugs and link it from the issue. This 
 
 ## Priorities
 
-SLAs are measured from the date the issue was created.
+Each priority's SLA, the target time to fix the bug, starts when the issue is created.
 
 | Priority | SLA |
 |----------|-----|
@@ -145,4 +145,4 @@ For bug reports that still have `status:needs-triage`, the workflow applies one 
 - **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent tried and asks the reporter for the missing information.
 - **No outcome:** The agent wasn't sure, the bug is already fixed on `develop`, or the behavior is intended. `status:needs-triage` stays, and the comment explains what a maintainer should check.
 
-The workflow changes the type label and removes `status:needs-triage` only while the issue still has `status:needs-triage`, so it doesn't override a maintainer's triage. To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status and priority labels. The workflow never closes issues. Check its labels when you next look at the issue, especially a P0 or P1 priority.
+The workflow changes the type label and removes `status:needs-triage` only while the issue still has `status:needs-triage`, so it doesn't override a maintainer's triage. To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue that turns out not to be a bug loses them. The workflow never closes issues. Check its labels when you next look at the issue, especially a P0 or P1 priority.
