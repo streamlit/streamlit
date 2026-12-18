@@ -2900,29 +2900,29 @@ _create_theme_options(
 
         For light themes, the following colors are the default:
         [
-            "#0068c9", # blue80
-            "#83c9ff", # blue40
-            "#ff2b2b", # red80
-            "#ffabab", # red40
-            "#29b09d", # blueGreen80
-            "#7defa1", # green40
-            "#ff8700", # orange80
-            "#ffd16a", # orange50
-            "#6d3fc0", # purple80
-            "#d5dae5", # gray40
+            "#0373e1", # blue
+            "#4fa8f3", # light blue
+            "#d83a4c", # red
+            "#fe6d70", # light red
+            "#0a9b97", # teal
+            "#40b167", # light green
+            "#fa6704", # orange
+            "#d9a409", # amber
+            "#7a4cd5", # purple
+            "#927e7f", # gray
         ]
         For dark themes, the following colors are the default:
         [
-            "#83c9ff", # blue40
-            "#0068c9", # blue80
-            "#ffabab", # red40
-            "#ff2b2b", # red80
-            "#7defa1", # green40
-            "#29b09d", # blueGreen80
-            "#ffd16a", # orange50
-            "#ff8700", # orange80
-            "#6d3fc0", # purple80
-            "#d5dae5", # gray40
+            "#72bdff", # light blue
+            "#0483f5", # blue
+            "#ff8a8e", # light red
+            "#dd5665", # red
+            "#72ef94", # light green
+            "#09999d", # teal
+            "#fec033", # amber
+            "#f16906", # orange
+            "#8c63ed", # purple
+            "#a49091", # gray
         ]
     """,
 )
