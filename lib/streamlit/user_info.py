@@ -416,7 +416,9 @@ class TokensProxy(Mapping[str, str]):
     ``expose_tokens`` isn't configured, ``st.user.tokens`` is an empty dict.
     Streamlit omits a configured token, and logs a warning, when the auth
     cookies would exceed the request header limit. Check for a token before
-    you use it, for example with ``"access" in st.user.tokens``.
+    you use it, for example with ``"access" in st.user.tokens``. If you add
+    ``"access"`` to ``expose_tokens``, each user gets the access token at
+    their next login.
 
     .. warning::
         Tokens are sensitive credentials that should be handled securely. Never
@@ -459,7 +461,7 @@ class TokensProxy(Mapping[str, str]):
 
         import streamlit as st
 
-        if st.user.is_logged_in:
+        if "id" in st.user.tokens:
             id_token = st.user.tokens["id"]
             # Use the token for API verification
 
@@ -492,7 +494,7 @@ class TokensProxy(Mapping[str, str]):
 
         import streamlit as st
 
-        if st.user.is_logged_in:
+        if "id" in st.user.tokens and "access" in st.user.tokens:
             id_token = st.user.tokens["id"]
             access_token = st.user.tokens["access"]
             # Use the tokens for API verification

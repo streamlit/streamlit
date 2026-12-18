@@ -132,11 +132,12 @@ def get_expose_tokens_config() -> list[str]:
 
 
 def get_tokens_to_store(token_payload: Mapping[str, Any]) -> dict[str, str]:
-    """Select which OAuth tokens should be persisted in auth cookies.
+    """Select the OAuth tokens to try storing in the auth cookies.
 
-    Always retains the ID token when available so logout can send an
-    ``id_token_hint`` to providers that support RP-initiated logout. The
-    access token is only persisted when ``expose_tokens`` explicitly opts in.
+    Always includes the ID token when available so logout can send an
+    ``id_token_hint`` to providers that support RP-initiated logout. Includes
+    the access token only when ``expose_tokens`` opts in. The callback still
+    drops tokens that would push the auth cookies past the Cookie header limit.
     """
     stored_tokens: dict[str, str] = {}
 
@@ -466,7 +467,7 @@ def _plan_cookie(
     cookie_name: str,
     value: str,
 ) -> _PlannedCookie:
-    """Return the cookie with its ``name=signed_value`` size in the Cookie header."""
+    """Sign ``value`` to measure the cookie's ``name=signed_value`` size in the Cookie header."""
     size = len(cookie_name) + 1 + len(create_signed_value_fn(cookie_name, value))
     return _PlannedCookie(cookie_name, value, size)
 
@@ -515,7 +516,7 @@ def set_cookie_with_chunks(
     cookie_attr_size: int,
     max_header_bytes: int,
 ) -> int:
-    """Set a signed cookie, compressing and splitting it to fit browser limits.
+    """Write a signed cookie within ``max_header_bytes``, compressing and splitting it as needed.
 
     The value is stored as JSON in one cookie if that signed cookie fits in
     ``MAX_COOKIE_BYTES``. Otherwise it is zlib-compressed (``z:`` prefix) into

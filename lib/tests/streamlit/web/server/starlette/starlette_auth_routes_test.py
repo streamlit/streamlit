@@ -1223,8 +1223,8 @@ class TestAuthCookieFlags:
         """A chunk name that is both leftover and rewritten ends with the write.
 
         Browsers apply Set-Cookie headers in order, so the deletion of a leftover
-        chunk must come before the new chunk with the same name. The raw headers
-        are checked because TestClient's cookie jar hides a reversed order.
+        chunk must come before the new chunk with the same name. Checks the raw
+        headers because TestClient's cookie jar hides a reversed order.
         """
         leftover_names = [f"{TOKENS_COOKIE_NAME}_{index}" for index in (1, 2, 3)]
         cookie_header = "; ".join(

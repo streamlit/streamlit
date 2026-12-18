@@ -63,14 +63,15 @@ _ROUTE_AUTH_LOGOUT: Final = "auth/logout"
 _ROUTE_OAUTH_CALLBACK: Final = "oauth2callback"
 _AUTH_COOKIE_SAMESITE: Final = "lax"
 _AUTH_COOKIE_NAMES: Final = (USER_COOKIE_NAME, TOKENS_COOKIE_NAME)
-# Bytes of the Cookie header line kept free for cookies other than the auth
-# cookies. uvicorn parses the WebSocket handshake with websockets, which
-# rejects header lines over WEBSOCKETS_MAX_LINE_LENGTH (8192 by default;
-# honored from websockets 13) with HTTP 431 (HTTP 400 before websockets 17),
-# so the app never connects. The reserve covers "Cookie: " and CRLF (10 bytes),
-# the _streamlit_xsrf cookie (70 bytes), and other small cookies on the domain.
-# The OAuth _streamlit_session cookie is usually gone after the callback; each
-# login still pending in another tab adds about 1 KB.
+# Cookie header bytes left for cookies other than the auth cookies. The
+# WebSocket handshake fails (HTTP 431, or 400 before websockets 17) when the
+# Cookie line exceeds WEBSOCKETS_MAX_LINE_LENGTH (8192 by default; websockets
+# 13+ honors the variable), so the app never connects. The reserve covers:
+# - "Cookie: " and CRLF (10 bytes)
+# - the _streamlit_xsrf cookie (about 70 bytes)
+# - other small cookies on the domain. The OAuth _streamlit_session cookie is
+#   usually gone after the callback; each login still pending in another tab
+#   adds about 1 KB.
 _COOKIE_HEADER_RESERVE_BYTES: Final = 512
 _COOKIE_LIMIT_REMEDY: Final = (
     "Reduce the claims in the identity provider's tokens (for example, filter "
@@ -78,7 +79,7 @@ _COOKIE_LIMIT_REMEDY: Final = (
     "and of the WebSocket server (the WEBSOCKETS_MAX_LINE_LENGTH environment "
     "variable, websockets 13+)."
 )
-# The tokens-dropped warnings are formatted with the error and
+# Both warnings take two %s arguments: the StreamlitAuthError message and
 # _COOKIE_LIMIT_REMEDY.
 _ACCESS_NOT_STORED_WARNING: Final = (
     "The access token isn't stored for this login because the auth cookies "
@@ -87,8 +88,8 @@ _ACCESS_NOT_STORED_WARNING: Final = (
 )
 _NO_TOKENS_STORED_WARNING: Final = (
     "No tokens are stored for this login because the auth cookies would "
-    "exceed the Cookie header limit, so logout won't send id_token_hint and "
-    "st.user.tokens has no tokens. %s %s"
+    "exceed the Cookie header limit. Logout won't send id_token_hint, and "
+    "st.user.tokens won't include any configured tokens. %s %s"
 )
 
 
@@ -203,13 +204,13 @@ async def _set_auth_cookie(
     Cookies use itsdangerous signing and are compressed or split into chunks
     when they exceed browser limits.
 
-    - The identity cookie is written first and may use the whole limit from
+    - Writes the identity cookie first, using up to the full limit from
       ``_get_cookie_header_limit``.
-    - The tokens cookie gets the remaining bytes and falls back from all
-      selected tokens to the ID token only, then to no tokens, which deletes
-      the tokens cookie.
-    - Numbered chunk cookies left over from a previous login are deleted so
-      they don't inflate the Cookie header.
+    - Gives the tokens cookie the remaining bytes and falls back from all
+      selected tokens to the ID token only, then to no tokens (deleting the
+      tokens cookie).
+    - Deletes numbered chunk cookies left over from a previous login so they
+      don't inflate the Cookie header.
 
     Raises
     ------
