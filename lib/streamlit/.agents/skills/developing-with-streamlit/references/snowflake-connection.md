@@ -88,7 +88,7 @@ conn = st.connection("snowflake")
 df = conn.query("SELECT * FROM metrics", ttl=timedelta(minutes=10))
 ```
 
-When you need Snowpark DataFrame operations, call `st.connection(...).session()` inside an `@st.cache_data` function (with `scope="session"` for caller's-rights connections) and return the materialized result (such as `.to_pandas()`), not the lazy Snowpark DataFrame.
+When you need Snowpark DataFrame operations, call `st.connection(...).session()` inside an `@st.cache_data` function and return a materialized result (such as `.to_pandas()`), not the lazy Snowpark DataFrame. For caller's-rights connections, also pass `scope="session"`: the default global cache would serve one viewer's rows to other viewers.
 
 ## Configure with st.secrets
 
