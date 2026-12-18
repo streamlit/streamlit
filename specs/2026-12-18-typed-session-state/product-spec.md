@@ -391,9 +391,12 @@ plain default, so the errors don't depend on which keys already exist:
 | A field has neither `default` nor `default_factory` | `StreamlitAPIException` (`error_id="session-state-bind-missing-default"`) naming the field |
 | The class defines `__post_init__` | `StreamlitAPIException` (`error_id="session-state-bind-post-init"`), asking to move the logic into a `default_factory` or a method |
 | A plain default can't be deep-copied | `StreamlitAPIException` (`error_id="session-state-bind-uncopyable-default"`), asking for a `default_factory` |
+| `cls` is a Pydantic dataclass (`@pydantic.dataclasses.dataclass`) | `StreamlitAPIException` (`error_id="session-state-bind-pydantic-dataclass"`), saying that `bind` doesn't run Pydantic validation yet and asking for a standard dataclass |
 
-Starting strict follows $4: accepting `__post_init__` or other schema types later is
-backward compatible.
+Pydantic dataclasses are standard dataclasses, so `bind` could accept them, but their
+validation would silently never run ($43). See the Pydantic follow-up under
+[Out of scope](#out-of-scope-future-work). Starting strict follows $4: accepting
+`__post_init__` or other schema types later is backward compatible.
 
 #### Data exposure, cost, and compatibility
 
@@ -506,8 +509,28 @@ keys. Returning a bound object also matches Python precedent such as `structlog`
   example one per instance of a reusable component.
 - **Typed widget keys:** passing a field reference as a widget's `key`, so type checkers
   catch renamed fields and typos.
-- **Runtime validation:** validating assigned values, for example by accepting Pydantic
-  models or attrs classes.
+- **Pydantic models:** accept `pydantic.BaseModel` subclasses and Pydantic dataclasses, so
+  that assignments through the handle are validated and coerced. This needs no new
+  dependency:
+  - Streamlit already detects Pydantic models by class name without importing Pydantic,
+    as `st.json` does.
+  - Everything else goes through the user's own class: defaults come from `model_fields`,
+    and `state.age = "7"` is checked by running the class's validator on a copy of the
+    current values. A prototype with Pydantic 2.14 confirmed that this coerces `"7"` to
+    `7` and enforces constraints such as `Field(ge=0)`.
+
+  Two limits to settle first:
+  - The handle can't be a full model. Pydantic's methods read values stored on the
+    instance itself, and a live view keeps them in Session State instead. In the
+    prototype, `model_dump()` returned `{}` and `==` returned `False`. Making them work
+    means depending on Pydantic internals. The follow-up therefore decides which model
+    methods the handle supports, or points users to a validated snapshot: a real model
+    built from the current values with `cls.model_validate(...)`.
+  - Validation covers only assignments through the handle. Widget values,
+    `st.session_state[...]` writes, and in-place edits such as `state.tags.append(...)`
+    skip it, just as in-place edits skip Pydantic's own `validate_assignment`.
+
+  attrs classes could follow the same path.
 - **Typed AppTest access:** a typed handle for test code, such as
   `at.session_state.bind(cls)`.
 - **Bulk reset:** resetting every field of a class in one call. `del state.field` resets one
