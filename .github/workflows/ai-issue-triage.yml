@@ -238,8 +238,8 @@ jobs:
           11. Share the reproduction and supporting material:
              - Follow the 'Issue artifacts' section of '.claude/skills/sharing-pr-agent-artifacts/SKILL.md' and 'agent-wiki/AGENTS.md' for what to share and how to name files.
              - Copy the files to share into a 'wiki-artifacts/' directory in the current directory, without subdirectories. Copy files from '/opt/repro/work' with 'run-as-repro cat /opt/repro/work/<path> > wiki-artifacts/<name>', so the repro user reads them. The workflow only publishes .py, .md, .txt, and .png files up to 5MB. Share a screenshot only when it shows the reproduced bug. Don't push them: the workflow publishes them to 'agent-wiki/issues/$ISSUE_NUMBER/' and links them below your comment.
-             - The workflow doesn't replace files that already exist in 'agent-wiki/issues/$ISSUE_NUMBER/', so give new files other names. If a repro already exists there, start from it.
-             - Name the repro files 'repro_app.py' and 'repro_app_verify.py'. The workflow publishes them as 'triage_repro_app.py' and 'triage_repro_app_verify.py' until a maintainer reviews them, because the st-issues app runs every 'repro_app.py' in the wiki.
+             - Name the repro files 'repro_app.py' and 'repro_app_verify.py'. The public issue explorer (https://issues.streamlit.app) runs 'repro_app.py' files when a viewer opts in, inside an app that holds read-only credentials. If your repro looks unsafe to run there, name the files 'triage_repro_app.py' and 'triage_repro_app_verify.py' instead and say why in the comment. Unsafe examples: it reads 'st.secrets', environment variables, or files outside its folder, makes network requests, starts processes, or uses a lot of CPU or memory. The explorer doesn't run 'triage_' files, and a maintainer copies them to the canonical names after a review.
+             - The workflow doesn't replace files that already exist in 'agent-wiki/issues/$ISSUE_NUMBER/'. If a repro already exists there, run it instead of writing a new one, and give any new files other names.
              - Skip this step when there is nothing worth sharing, such as for issues that aren't bugs.
 
           12. Create 'comment.txt':
@@ -485,11 +485,6 @@ jobs:
           mkdir -p "agent-wiki/$ISSUE_DIR"
           for file in "${FILES[@]}"; do
             name=$(basename "$file")
-            # The st-issues app runs issues/<n>/repro_app.py, so the agent's
-            # unreviewed repros get a prefix until a maintainer renames them.
-            case "$name" in
-              repro_app.py|repro_app_verify.py) name="triage_$name" ;;
-            esac
             if [ ! -f "$file" ] || ! [[ "$name" =~ $NAME_PATTERN ]] || [[ "${name,,}" =~ $INSTRUCTION_FILES ]] || [ "$(wc -c < "$file")" -gt "$MAX_BYTES" ]; then
               echo "Skipping $name"
             elif [ -e "agent-wiki/$ISSUE_DIR/$name" ]; then
