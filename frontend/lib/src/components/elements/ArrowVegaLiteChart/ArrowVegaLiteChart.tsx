@@ -20,6 +20,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -209,6 +210,14 @@ export interface Props {
   heightConfig: streamlit.HeightConfig.$Properties | null | undefined
 }
 
+/**
+ * Id of the Vega-Lite chart that most recently inserted its
+ * `#vg-tooltip-element` rule, which sets the theme of the tooltip that all
+ * charts share. `st.metric` sparklines and the dataframe statistics chart
+ * insert the same rule without updating this owner.
+ */
+let tooltipRuleOwner: string | null = null
+
 /** Iterates over datasets and converts data to Quiver. */
 function wrapDatasets(
   datasets: ArrowNamedDataSet.$Properties[]
@@ -250,6 +259,24 @@ const ArrowVegaLiteChart: FC<Props> = ({
   )
   const [showData, setShowData] = useState(false)
   const [enableShowData, setEnableShowData] = useState(false)
+
+  // Style the shared tooltip from the hovered chart by remounting its
+  // `<Global>` rule, which moves the rule to the end of the stylesheet.
+  const chartId = useId()
+  const [tooltipRuleKey, setTooltipRuleKey] = useState(0)
+  useEffect(() => {
+    // This chart's `<Global>` remounts when the chart mounts or returns from
+    // the "Show data" view, placing its rule last in the stylesheet.
+    if (!showData) {
+      tooltipRuleOwner = chartId
+    }
+  }, [chartId, showData])
+  const handlePointerEnter = useCallback(() => {
+    if (tooltipRuleOwner !== chartId) {
+      tooltipRuleOwner = chartId
+      setTooltipRuleKey(key => key + 1)
+    }
+  }, [chartId])
 
   const {
     expanded: isFullScreen,
@@ -698,8 +725,9 @@ const ArrowVegaLiteChart: FC<Props> = ({
           />
         )}
       </Toolbar>
-      <Global styles={StyledVegaLiteChartTooltips} />
+      <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
       <StyledVegaLiteChartContainer
+        onPointerEnter={handlePointerEnter}
         data-testid="stVegaLiteChart"
         className={
           hasIntrinsicPrintWidth
