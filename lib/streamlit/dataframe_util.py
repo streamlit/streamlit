@@ -524,21 +524,28 @@ def _iterable_to_list(
     return result
 
 
-def _fix_column_naming(data_df: DataFrame) -> DataFrame:
+def _fix_column_naming(data_df: DataFrame, *, in_place: bool = False) -> DataFrame:
     """Rename the first column to "value" if it is not named
     and if there is only one column in the dataframe.
 
     The default name of the first column is 0 if it is not named
     which is not very descriptive.
+
+    By default, the renamed frame is a copy on pandas < 3. The copy keeps edits
+    from writing through to an input that the frame shares memory with, such as
+    an extension-dtype Series in ``pd.DataFrame({0: series})`` on pandas 1.5.
+    ``in_place=True`` relabels ``data_df`` without copying. Pass it only when the
+    caller has already copied the data or needs no copy.
     """
 
     if len(data_df.columns) == 1 and cast("Any", data_df.columns[0]) == 0:
         # Pandas automatically names the first column with 0 if it is not named.
         # We rename it to "value" to make it more descriptive if there is only
-        # one column in the dataframe. Assign the name instead of calling
-        # rename(), which copies all data on pandas < 3. Every caller passes a
-        # frame it just built, so changing it in place is safe.
-        data_df.columns = ["value"]
+        # one column in the dataframe.
+        if in_place:
+            data_df.columns = ["value"]
+        else:
+            data_df = data_df.rename(columns={0: "value"})
     return data_df
 
 
@@ -617,7 +624,7 @@ def convert_anything_to_pandas_df(
         # Unlike the Series branch above, copy=True copies an ndarray on every
         # pandas version. None keeps the pandas default when no copy is required.
         return _fix_column_naming(
-            pd.DataFrame(data, copy=True if ensure_copy else None)
+            pd.DataFrame(data, copy=True if ensure_copy else None), in_place=True
         )
 
     if is_polars_dataframe(data):

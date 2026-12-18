@@ -1291,6 +1291,10 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
         (lambda: np.array([1, 2, 3]), lambda a: a.tolist()),
         (lambda: np.array([[1, 2], [3, 4], [5, 6]]), lambda a: a.tolist()),
         (lambda: pa.array([1, 2, 3]), lambda a: a.to_pylist()),
+        (
+            lambda: {0: pd.Series([1, 2, 3], dtype="Int64")},
+            lambda d: list(d[0]),
+        ),
     ],
     ids=[
         "series",
@@ -1299,6 +1303,7 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
         "ndarray_1d",
         "ndarray_2d",
         "pyarrow_array",
+        "dict_of_unnamed_extension_series",
     ],
 )
 def test_convert_anything_to_pandas_df_ensure_copy_does_not_share_data(
