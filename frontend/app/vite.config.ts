@@ -24,6 +24,10 @@ import react from "@vitejs/plugin-react-swc"
 
 // Vite's native config loader requires the extension on relative imports.
 import { katexWoff2Only } from "./vite-plugins/katexWoff2Only.ts"
+import {
+  getPdfjsWorkerFileName,
+  pdfjsAssets,
+} from "./vite-plugins/pdfjsAssets.ts"
 
 const BASE = "./"
 const HASH = process.env.OMIT_HASH_FROM_MAIN_FILES ? "" : ".[hash]"
@@ -103,6 +107,7 @@ export default defineConfig(({ command }) => ({
   },
   plugins: [
     katexWoff2Only(),
+    pdfjsAssets(),
     react({
       jsxImportSource: "@emotion/react",
       plugins: [["@swc/plugin-emotion", {}]],
@@ -226,6 +231,15 @@ export default defineConfig(({ command }) => ({
 
             // For chunk css files, include the hash in the filename.
             return `static/css/[name].[hash][extname]`
+          }
+
+          // The pdf.js worker for st.pdf goes next to the data files that
+          // pdfjsAssets copies, since st.pdf derives their URLs from it.
+          const pdfjsWorkerFileName = getPdfjsWorkerFileName(
+            assetInfo.originalFileNames
+          )
+          if (pdfjsWorkerFileName) {
+            return pdfjsWorkerFileName
           }
 
           // For other assets, use the /static/media/ directory

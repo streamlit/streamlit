@@ -229,7 +229,7 @@ function ComponentInstance(props: Props): ReactElement {
   // is a real state change and re-renders to hide the loading skeleton.
   const [isReadyTimeout, setIsReadyTimeout] = useState<boolean>()
   // Initial iframe height comes from args.height, e.g. my_custom_component(height=100)
-  // or st.pdf, which sends a numeric string. Numbers and numeric strings are used;
+  // or a numeric string such as height="100". Numbers and numeric strings are used;
   // "stretch", empty, boolean, and missing values are unspecified and the iframe
   // falls back to height 0 until setFrameHeight.
   const [frameHeight, setFrameHeight] = useState<number | undefined>(() => {

@@ -56,6 +56,7 @@ import "streamlit/proto/MultiSelect.proto";
 import "streamlit/proto/NumberInput.proto";
 import "streamlit/proto/PageLink.proto";
 import "streamlit/proto/Pagination.proto";
+import "streamlit/proto/Pdf.proto";
 import "streamlit/proto/PlotlyChart.proto";
 import "streamlit/proto/Progress.proto";
 import "streamlit/proto/Radio.proto";
@@ -146,7 +147,8 @@ message Element {
     MenuButton menu_button = 64;
     Pagination pagination = 66;
     EChartsChart echarts_chart = 67;
-    // Next ID: 68
+    Pdf pdf = 68;
+    // Next ID: 69
   }
 
   reserved 3, 9, 10, 11, 17;

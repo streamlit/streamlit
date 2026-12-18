@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     assert_type(pdf(Path("path/to/file.pdf")), DeltaGenerator)
     assert_type(pdf(b"binary data"), DeltaGenerator)
     assert_type(pdf(io.BytesIO(b"binary data")), DeltaGenerator)
+    with open("path/to/file.pdf", "rb") as pdf_file:
+        assert_type(pdf(pdf_file), DeltaGenerator)
 
     # pdf with height parameter - int or "stretch"
     assert_type(pdf("file.pdf", height=600), DeltaGenerator)

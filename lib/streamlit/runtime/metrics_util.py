@@ -340,7 +340,6 @@ _STREAMLIT_IMPORT_MODULE_PREFIXES: Final = frozenset(
         "sqlalchemy",
         "starlette",
         "streamlit",
-        "streamlit_pdf",
         "toml",
         "typing_extensions",
         "uvicorn",

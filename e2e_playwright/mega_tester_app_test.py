@@ -425,9 +425,19 @@ def test_mega_tester_app_renders_expected_content(app_target: AppTarget) -> None
     expect(app_target.get_by_text("Form submitted", exact=True)).to_have_count(0)
 
     if app_target.get_by_role("heading", name="PDF element", exact=True).count() == 1:
-        pdf_container = app_target.get_by_test_id("pdf-container").first
+        # Older Streamlit versions render st.pdf with the streamlit-pdf custom
+        # component, which uses different test IDs than the native viewer.
+        pdf_container = (
+            app_target.get_by_test_id("stPdf")
+            .or_(app_target.get_by_test_id("pdf-container"))
+            .first
+        )
         expect(pdf_container).to_be_visible(timeout=30000)
-        expect(pdf_container.get_by_test_id("pdf-loading")).to_be_hidden(timeout=30000)
+        expect(
+            pdf_container.get_by_test_id("stPdfLoading").or_(
+                pdf_container.get_by_test_id("pdf-loading")
+            )
+        ).to_be_hidden(timeout=30000)
         expect(pdf_container.locator('[data-index="0"]').first).to_be_visible(
             timeout=30000
         )

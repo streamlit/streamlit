@@ -145,9 +145,8 @@ test = [
   # exercise the real extra dependency graphs instead of a hand-maintained copy:
   #   - auth -> Authlib, httpx
   #   - charts -> matplotlib, graphviz, plotly
-  #   - pdf -> streamlit-pdf
   #   - performance -> httptools, uvloop
-  "streamlit[auth,charts,pdf,performance]",
+  "streamlit[auth,charts,performance]",
   # Test-only packages not provided by any extra:
   "seaborn",
   # Improved exception formatting (only bundled in the `all` extra):
