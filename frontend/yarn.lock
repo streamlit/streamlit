@@ -3526,7 +3526,7 @@ __metadata:
     react-aria: "npm:^3.54.0"
     react-aria-components: "npm:^1.23.0"
     react-color: "npm:^2.18.1"
-    react-dropzone: "npm:^20.2.1"
+    react-dropzone: "npm:^20.2.2"
     react-feather: "npm:^2.0.10"
     react-map-gl: "npm:^5.3.21"
     react-markdown: "npm:^10.1.0"
@@ -8124,7 +8124,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"file-selector@npm:^5.0.2":
+"file-selector@npm:^5.0.3":
   version: 5.0.3
   resolution: "file-selector@npm:5.0.3"
   checksum: 10c0/fd225c1038f56d25562fae203fe3262828ea72d7e81553a58f486d976c6f1a34bb8c74b8a89ea2c3a720cc25d9d2bcd77fd017a299ee6e1b3b3814c97ebe3704
@@ -12714,19 +12714,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-dropzone@npm:^20.2.1":
-  version: 20.2.1
-  resolution: "react-dropzone@npm:20.2.1"
+"react-dropzone@npm:^20.2.2":
+  version: 20.2.2
+  resolution: "react-dropzone@npm:20.2.2"
   dependencies:
     attr-accept: "npm:^4.0.1"
-    file-selector: "npm:^5.0.2"
+    file-selector: "npm:^5.0.3"
   peerDependencies:
     "@types/react": "*"
     react: ">= 18"
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/698bc4711c205c60693597d63176bbff0a7621361855e6f15c96a56e8aedfb0b8276fe18e4ae949d2e58b4a8fd69bb8e88e97bb857b2307a60380368ebbd9a02
+  checksum: 10c0/9ccb96bf4bc0e118e964dee92e9d75a56e6b6b7f5d7e48e9ce4761c896adcab1d3d54c168371a555dfb987ae6151a46502e1ad20886fd4e02c09eaa96b10f740
   languageName: node
   linkType: hard
 
