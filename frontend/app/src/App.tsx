@@ -3610,7 +3610,11 @@ export class App extends PureComponent<Props, State> {
               addScriptFinishedHandler={this.addScriptFinishedHandler}
               removeScriptFinishedHandler={this.removeScriptFinishedHandler}
               widgetsDisabled={
-                inputsDisabled || connectionState !== ConnectionState.CONNECTED
+                inputsDisabled ||
+                connectionState !== ConnectionState.CONNECTED ||
+                // The user cannot change the app through a read-only
+                // connection, such as an MCP Apps view's.
+                this.connectionManager?.isReadOnly() === true
               }
               showToolbar={showToolbar}
               disableFullscreenMode={libConfig.disableFullscreenMode}
