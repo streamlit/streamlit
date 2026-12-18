@@ -15,8 +15,8 @@
 """Why a cache miss happened, from a bounded record of removed keys.
 
 A miss is expired when the entry was removed because its ttl elapsed, evicted
-when it was dropped to make room or rejected by ``validate``, and new when
-there is no usable record. Expired misses also say how many freshness ttls
+when it was dropped to make room or rejected by ``validate`` and would still
+have been stored, and new when there is no usable record. Expired misses also say how many freshness ttls
 past expiry the entry was. A record holds the key, the reason, and the
 cache's expiry timestamp, never the cached value. Hits don't read records.
 
@@ -75,8 +75,8 @@ class _Removal:
     # The log's clear generation when this was recorded. A record from before
     # the log's last clear is ignored.
     generation: int
-    # When lookups may drop the record. Measured in storage ttls, which are at
-    # least the freshness ttl, so it's never before the lifetime ends.
+    # Time after which a lookup may drop this record. Measured in storage ttls,
+    # which are at least the freshness ttl, so it never precedes the lifetime end.
     drop_after: float
 
 
@@ -85,8 +85,9 @@ class RemovalRecords:
 
     Not locked, so caches never wait on each other for telemetry. Each step is
     one dict operation, which is atomic. A concurrent change between steps can
-    drop a record early, let the cap briefly overshoot, or raise ``KeyError``
-    or ``RuntimeError``, which callers catch: it only costs accuracy.
+    drop a record early or let the cap briefly overshoot, and one during a
+    lookup's scan raises ``RuntimeError``, which callers catch: it only costs
+    accuracy.
     """
 
     def __init__(self) -> None:
@@ -100,7 +101,10 @@ class RemovalRecords:
         records.pop(record_key, None)
         records[record_key] = removal
         while len(records) > REMOVAL_RECORD_CAP:
-            records.pop(next(iter(records)), None)
+            oldest_key = next(iter(records), None)
+            if oldest_key is None:
+                break
+            records.pop(oldest_key, None)
 
     def pop(self, record_key: tuple[int, str]) -> None:
         self._records.pop(record_key, None)
@@ -113,13 +117,14 @@ class RemovalRecords:
         function, or for a later lookup past ``MAX_DROPS_PER_LOOKUP``.
         """
         records = self._records
-        for _ in range(MAX_DROPS_PER_LOOKUP):
-            if not records:
+        # Collect in one pass, then pop: each fresh iterator would skip the
+        # deleted slots at the front of the dict again.
+        expired: list[tuple[int, str]] = []
+        for oldest_key, oldest in records.items():
+            if len(expired) >= MAX_DROPS_PER_LOOKUP or not (oldest.drop_after < now):
                 break
-            oldest_key = next(iter(records))
-            oldest = records.get(oldest_key)
-            if oldest is not None and not (oldest.drop_after < now):
-                break
+            expired.append(oldest_key)
+        for oldest_key in expired:
             records.pop(oldest_key, None)
         return records.get(record_key)
 
@@ -280,9 +285,11 @@ class RemovedKeyLog:
         freshness_expiry = _freshness_expiry(expiry, self._storage_ttl, fresh_ttl)
         staleness = _staleness_in_ttls(now - freshness_expiry, fresh_ttl)
         # Evictions get the same lifetime. One whose entry hadn't expired yet
-        # has a negative staleness.
+        # has a negative staleness. Written as ``not <=`` so NaN is new.
         if not staleness <= RECORD_LIFETIME_TTLS:
             return CacheMissClassification("new")
-        if reason == "evicted":
+        # An entry evicted before its storage expiry but missed after it would
+        # have expired anyway, so more cache space wouldn't have saved the miss.
+        if reason == "evicted" and now < expiry:
             return CacheMissClassification("evicted")
         return CacheMissClassification("expired", staleness)

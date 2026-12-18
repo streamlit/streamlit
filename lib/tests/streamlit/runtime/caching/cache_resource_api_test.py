@@ -251,6 +251,22 @@ If you think this is actually a Streamlit bug, please
         st.cache_resource.clear()
         assert seen == [1, 2, 3, 4, 5]
 
+    def test_clearing_an_expired_key_releases_it(self) -> None:
+        """Clearing a key that expired but wasn't cleaned up yet releases it."""
+        seen: list[int] = []
+
+        with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+            timer.return_value = 0
+
+            @st.cache_resource(ttl=10, on_release=seen.append)
+            def return_plus_one(value: int) -> int:
+                return value + 1
+
+            return_plus_one(1)
+            timer.return_value = 11
+            return_plus_one.clear(1)
+            assert seen == [2]
+
     def test_on_release_fires_when_cleared_with_exceptions(self):
         """Tests that on_release functions are called.
 

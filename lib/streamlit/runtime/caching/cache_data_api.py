@@ -957,10 +957,11 @@ class DataCache(Cache[R]):
             raise CacheError(f"Failed to unpickle {value_key}") from exc
 
     def classify_miss(self, value_key: str) -> CacheMissClassification:
-        """Classify a miss from the storage's removal log. Hits do not call this.
+        """Classify a miss from the in-memory storage's removal log. Hits do not
+        call this.
 
-        The in-memory wrapper classifies from its removal log. Disk persistence
-        has no log, and a custom storage has no classifier, so both report new.
+        Disk persistence and custom storages keep no removal log, so their
+        misses are new.
         """
         storage = self.storage
         if not isinstance(storage, InMemoryCacheStorageWrapper):

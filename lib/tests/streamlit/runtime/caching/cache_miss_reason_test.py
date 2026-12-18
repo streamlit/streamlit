@@ -160,8 +160,24 @@ def test_misses_past_the_record_lifetime_are_new(
     log = _log()
     log.record("k", reason, 10.0)
 
-    assert _classify(log, "k", now=170.0).reason == reason
+    assert _classify(log, "k", now=170.0).reason == "expired"
     assert _classify(log, "k", now=171.0).reason == "new"
+
+
+def test_eviction_missed_after_its_expiry_is_expired() -> None:
+    """More cache space wouldn't have saved a miss after the entry would have expired."""
+    log = _log()
+    log.record("k", "evicted", 10.0)
+    assert _classify(log, "k", now=9.0).reason == "evicted"
+    miss = _classify(log, "k", now=25.0)
+    assert (miss.reason, miss.staleness_ttls) == ("expired", 1.5)
+
+    # Stored until 30 but fresh only until 20, so at 25 it would have been a
+    # stale hit.
+    background = _log(storage_ttl=20.0)
+    background.record("k", "evicted", 30.0)
+    assert _classify(background, "k", now=25.0).reason == "evicted"
+    assert _classify(background, "k", now=30.0).reason == "expired"
 
 
 def test_records_without_a_ttl_do_not_expire() -> None:

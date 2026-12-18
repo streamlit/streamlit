@@ -1021,8 +1021,8 @@ class ResourceCache(Cache[R]):
                             errors.append(e)
                 finally:
                     # len() reaps expired entries and may raise from on_release
-                    # before the loop body runs. Drop the removal records anyway,
-                    # so a later miss is new.
+                    # before the loop body runs. Invalidate the removal log
+                    # anyway, so a later miss is new.
                     self._removal_log.clear()
 
                 # Log all errors encountered at warning. This could potentially result in a
