@@ -42,6 +42,7 @@ vi.mock("./StaticConnection", () => ({
 import { ConnectionManager } from "./ConnectionManager"
 import { ConnectionState } from "./ConnectionState"
 import { MAX_RETRIES_BEFORE_CLIENT_ERROR } from "./constants"
+import { type McpViewHost, registerMcpViewHost } from "./McpViewHost"
 import { establishStaticConnection } from "./StaticConnection"
 import { mockEndpoints } from "./testUtils"
 import type { ErrorDetails } from "./types"
@@ -622,5 +623,51 @@ describe("ConnectionManager showRetryError", () => {
     )
 
     expect(onConnectionError).not.toHaveBeenCalled()
+  })
+})
+
+describe("ConnectionManager in an MCP Apps view", () => {
+  afterEach(() => {
+    registerMcpViewHost(undefined)
+    vi.clearAllMocks()
+  })
+
+  it("connects through the host instead of a WebSocket, which it does not send through", async () => {
+    const callTool = vi.fn((name: string): Promise<unknown> =>
+      name === "view_load" ? new Promise(() => {}) : Promise.resolve({})
+    )
+    const host: McpViewHost = {
+      sessionId: Promise.resolve("s_1"),
+      callTool,
+      notifySizeChanged: vi.fn(),
+      onSessionEnded: vi.fn(),
+      close: vi.fn(),
+    }
+    registerMcpViewHost(host)
+
+    const connectionManager = new ConnectionManager({
+      getLastSessionId: () => undefined,
+      endpoints: mockEndpoints(),
+      onMessage: vi.fn(),
+      onConnectionError: vi.fn(),
+      connectionStateChanged: vi.fn(),
+      claimHostAuthToken: () => Promise.resolve(undefined),
+      resetHostAuthToken: vi.fn(),
+      sendClientError: vi.fn(),
+      onHostConfigResp: vi.fn(),
+    })
+    await Promise.resolve()
+    connectionManager.sendMessage(new BackMsg({ stopScript: true }))
+    await vi.waitFor(() =>
+      expect(callTool).toHaveBeenCalledWith("view_load", { session_id: "s_1" })
+    )
+
+    expect(callTool).not.toHaveBeenCalledWith("view_send", expect.anything())
+    expect(connectionManager.isReadOnly()).toBe(true)
+    expect(establishStaticConnection).not.toHaveBeenCalled()
+    expect(connectionManager.getCachedMessageHashes()).toEqual([])
+    // The app needs a base URI to send a rerun, which a view has none of.
+    expect(connectionManager.getBaseUriParts()).toBeInstanceOf(URL)
+    connectionManager.disconnect()
   })
 })
