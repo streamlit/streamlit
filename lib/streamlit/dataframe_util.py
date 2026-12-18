@@ -599,9 +599,10 @@ def convert_anything_to_pandas_df(
         return data.copy() if ensure_copy else data
 
     if isinstance(data, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray)):
-        # pd.DataFrame() reuses a Series' Index object and, on pandas < 3, can share
-        # memory with these inputs. Copy the built frame, because pandas < 3 ignores
-        # copy=True for some ExtensionArrays (for example, Int64 and Categorical).
+        # Copy after construction instead of passing copy=True: pd.DataFrame()
+        # reuses a Series' Index object, and on pandas < 3 it can share memory with
+        # these inputs and ignores copy=True for some ExtensionArrays (for example,
+        # Int64 and Categorical).
         data_df = pd.DataFrame(data)
         return data_df.copy() if ensure_copy else data_df
 
@@ -611,8 +612,11 @@ def convert_anything_to_pandas_df(
     if isinstance(data, np.ndarray):
         if len(data.shape) == 0:
             return pd.DataFrame([])
-        data_df = _fix_column_naming(pd.DataFrame(data))
-        return data_df.copy() if ensure_copy else data_df
+        # Unlike the Series branch above, copy=True copies an ndarray on every
+        # pandas version. None keeps the pandas default when no copy is required.
+        return _fix_column_naming(
+            pd.DataFrame(data, copy=True if ensure_copy else None)
+        )
 
     if is_polars_dataframe(data):
         data = data.clone() if ensure_copy else data
@@ -735,8 +739,9 @@ def convert_anything_to_pandas_df(
             pass
 
     if has_callable_attr(data, "to_pandas"):
-        # to_pandas() can return an object the caller still holds, or a read-only
-        # zero-copy view of Arrow memory (for example, from a pyarrow.Array).
+        # Copy the result: to_pandas() can return an object the caller still holds,
+        # or a read-only zero-copy view of Arrow memory (for example, from a
+        # pyarrow.Array).
         data_df = pd.DataFrame(data.to_pandas())
         return data_df.copy() if ensure_copy else data_df
 

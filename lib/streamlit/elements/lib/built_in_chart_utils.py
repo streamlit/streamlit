@@ -621,6 +621,9 @@ def _maybe_reset_index(
             # Reuse index's name for the new column.
             x_column = str(df.index.name)
 
+        # Rename a shallow copy of the index: a frame built from a dict of Series
+        # reuses the caller's Index object, even when the data is copied.
+        df.index = df.index.copy()
         df.index.name = x_column
         if dataframe_util.is_pandas_version_less_than("3.0.0"):
             # The caller passes a private copy, so mutating df is safe. Without

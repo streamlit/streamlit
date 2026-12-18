@@ -1283,7 +1283,7 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
 
 
 @pytest.mark.parametrize(
-    ("factory", "snapshot"),
+    ("factory", "read_values"),
     [
         (lambda: pd.Series([1, 2, 3]), list),
         (lambda: pd.Index([1, 2, 3]), list),
@@ -1294,18 +1294,18 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
     ids=["series", "index", "extension_array", "ndarray_2d", "pyarrow_array"],
 )
 def test_convert_anything_to_pandas_df_ensure_copy_does_not_share_data(
-    factory: Callable[[], Any], snapshot: Callable[[Any], Any]
+    factory: Callable[[], Any], read_values: Callable[[Any], Any]
 ) -> None:
     """With ``ensure_copy=True``, the result is writable and independent of the
     input data."""
     original = factory()
-    before = snapshot(original)
+    before = read_values(original)
 
     df = dataframe_util.convert_anything_to_pandas_df(original, ensure_copy=True)
     # Mirror the cell write st.data_editor uses to apply edits.
     df.iat[0, 0] = 99
 
-    assert snapshot(original) == before
+    assert read_values(original) == before
 
 
 def test_convert_series_to_pandas_df_ensure_copy_does_not_share_index() -> None:
