@@ -904,6 +904,20 @@ class ConfigTest(unittest.TestCase):
         ):
             config._check_conflicts()
 
+    @parameterized.expand(
+        ["/assets/", "localhost:8600/dev", "ftp://host/x", "https://"]
+    )
+    def test_check_conflicts_agent_view_assets_url_must_be_absolute(self, value):
+        config._set_option("server.agentViewAssetsUrl", value, "test")
+        with pytest.raises(RuntimeError, match=r"server.agentViewAssetsUrl"):
+            config._check_conflicts()
+
+    def test_check_conflicts_agent_view_assets_url_accepts_http_urls(self):
+        config._set_option(
+            "server.agentViewAssetsUrl", "http://localhost:8600/dev", "t"
+        )
+        config._check_conflicts()
+
     @patch("streamlit.logger.get_logger")
     def test_check_conflicts_cors_disabled_does_not_claim_an_override(self, get_logger):
         """Disabling CORS protection must warn without claiming an override.

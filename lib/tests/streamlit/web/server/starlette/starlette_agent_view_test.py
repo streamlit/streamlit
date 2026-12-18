@@ -97,6 +97,17 @@ def test_the_view_tools_and_resource_are_served_only_when_enabled() -> None:
     assert "error" in refused
 
 
+def test_the_model_tools_are_model_only_when_the_view_is_on() -> None:
+    with _client(MagicMock(), **_ON) as client:
+        on = {tool["name"]: tool for tool in _list(client, "tools/list")["tools"]}
+    with _client(MagicMock()) as client:
+        off = {tool["name"]: tool for tool in _list(client, "tools/list")["tools"]}
+
+    for name in ("interact", "get_data"):
+        assert on[name]["_meta"] == {"ui": {"visibility": ["model"]}}
+        assert "_meta" not in off[name]
+
+
 def test_an_unknown_resource_is_refused() -> None:
     with _client(MagicMock(), **_ON) as client:
         body = client.post(

@@ -3672,6 +3672,17 @@ WebSocket connection.
             "would have no effect."
         )
 
+    # The view declares this URL's origin to the chat host, which lets it load
+    # from nowhere else, so a relative URL would leave the view blank.
+    agent_view_assets_url = get_option("server.agentViewAssetsUrl")
+    if agent_view_assets_url and not re.match(
+        r"https?://[^/?#]+", str(agent_view_assets_url)
+    ):
+        raise RuntimeError(
+            "Invalid value for config option server.agentViewAssetsUrl: "
+            f'"{agent_view_assets_url}". It must be an absolute http or https URL.'
+        )
+
     # Warn about combinations where SameSite="none" silently has no effect or
     # requires additional setup, to avoid hard-to-debug misconfigurations.
     if xsrf_cookie_same_site.lower() == "none":

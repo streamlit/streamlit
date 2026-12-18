@@ -463,7 +463,14 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
     def mcp_tools() -> list[dict[str, Any]]:
         session_ttl = float(config.get_option("server.agentSessionTTL"))
         tools = protocol.build_mcp_tools(session_ttl=session_ttl)
-        return [*tools, *view.build_tools()] if view_enabled else tools
+        if not view_enabled:
+            return tools
+        # Model-only, so a host that follows MCP Apps refuses them to the view,
+        # which is read-only.
+        model_only = [
+            {**tool, "_meta": {"ui": {"visibility": ["model"]}}} for tool in tools
+        ]
+        return [*model_only, *view.build_tools()]
 
     def error_response(code: errors.AgentErrorCode, message: str) -> Response:
         status, body = http_refusal(code, message)
@@ -583,7 +590,17 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                     view.read_media, runtime.media_file_mgr, media_url, media_part
                 )
             elif call.name == "view_load":
-                text = view.load_text(session, app_session, cursor)
+                # The arguments are read here, on the event loop, where the
+                # runtime writes them. Encoding a large app takes a while.
+                text = await asyncio.to_thread(
+                    functools.partial(
+                        view.load_text,
+                        session.client.messages,
+                        app_session.session_state.get_widget_states(),
+                        finished_at=session.client.finished_at,
+                        cursor=cursor,
+                    )
+                )
             else:
                 text = view.shown_text()
         except errors.AgentRequestError as exc:

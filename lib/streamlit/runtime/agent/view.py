@@ -39,25 +39,17 @@ from __future__ import annotations
 
 import base64
 import json
-import time
 from html import escape as html_escape
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
-from streamlit.logger import get_logger
 from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.version import STREAMLIT_VERSION_STRING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
     from streamlit.proto.WidgetStates_pb2 import WidgetState
-    from streamlit.runtime.agent.interaction import AgentSession
-    from streamlit.runtime.app_session import AppSession
     from streamlit.runtime.media_file_manager import MediaFileManager
-
-_LOGGER: Final = get_logger(__name__)
 
 VIEW_TOOL_NAMES: Final = ("show_view", "view_load", "view_media")
 VIEW_RESOURCE_URI: Final = "ui://streamlit/view"
@@ -93,7 +85,7 @@ _SHOW_VIEW_DESCRIPTION: Final = (
     "A client that cannot display apps shows nothing, and this tool says so in "
     "its result."
 )
-_VIEW_POLL_DESCRIPTION: Final = (
+_VIEW_LOAD_DESCRIPTION: Final = (
     "Used by the view to load what an app shows. The model does not call it."
 )
 _VIEW_MEDIA_DESCRIPTION: Final = (
@@ -166,7 +158,7 @@ def build_tools() -> list[dict[str, Any]]:
         },
         {
             "name": "view_load",
-            "description": _VIEW_POLL_DESCRIPTION,
+            "description": _VIEW_LOAD_DESCRIPTION,
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -240,9 +232,12 @@ def read_resource(assets: str) -> dict[str, Any]:
     host builds the view's Content Security Policy from.
 
     The view declares the origin of ``assets``, the folder it loads the app's
-    build from, and the hosts of the default basemap, and no others.
+    build from, and the hosts of the default basemap, and no others. It
+    declares them for `fetch` too: the map fetches its tiles, and a host may
+    allow `fetch` only from `connectDomains`.
     """
     parts = urlsplit(assets)
+    domains = [f"{parts.scheme}://{parts.netloc}", *_MAP_DOMAINS]
     html = _VIEW_HTML.format(
         assets_url=html_escape(assets, quote=True),
         # `</` must not end the script that holds the value.
@@ -258,11 +253,8 @@ def read_resource(assets: str) -> dict[str, Any]:
                     "ui": {
                         "prefersBorder": True,
                         "csp": {
-                            "resourceDomains": [
-                                f"{parts.scheme}://{parts.netloc}",
-                                *_MAP_DOMAINS,
-                            ],
-                            "connectDomains": list(_MAP_DOMAINS),
+                            "resourceDomains": domains,
+                            "connectDomains": list(domains),
                         },
                     }
                 },
@@ -284,12 +276,17 @@ def read_media(media: MediaFileManager, url: str, part: int = 0) -> str:
     ------
     AgentRequestError
         ``invalid_request`` for a URL that names no media file the app still
-        has, for a file that is too large to return, or for a part the file
-        does not have.
+        has, for a file that is too large to return, for a part the file
+        does not have, or when the deployment's media storage cannot return
+        files.
     """
     # Imported here, since the module that holds it does not import this one.
     from streamlit.runtime.agent.mcp import media_file_id
 
+    if not media.can_read_files:
+        raise AgentRequestError(
+            "invalid_request", "This server cannot show the app's media in a view."
+        )
     file_id = media_file_id(url)
     stored = media.read_file(file_id) if file_id is not None else None
     if stored is None:
@@ -325,33 +322,39 @@ def shown_text() -> str:
 
 
 def load_text(
-    session: AgentSession, app_session: AppSession, cursor: str | None
+    messages: list[ForwardMsg],
+    widget_states: list[WidgetState],
+    *,
+    finished_at: float,
+    cursor: str | None,
 ) -> str:
     """Answer ``view_load``: the JSON text of the next messages of the view.
 
-    The messages are what the session shows now, in the order a browser gets
-    them. The view is a snapshot: it never receives what the session does
-    later, so a later ``show_view`` leaves it as it is. A large snapshot comes
-    in several results, each with the ``cursor`` of the next, and a ``cursor``
-    of ``null`` ends it.
+    ``messages`` and ``widget_states`` are what the session shows now, which a
+    caller on the event loop reads there, where the runtime writes them, before
+    it runs this in a thread. ``finished_at`` is when the session's last run
+    finished. The messages are returned in the order a browser gets them. The
+    view is a snapshot: it never receives what the session does later, so a
+    later ``show_view`` leaves it as it is. A large snapshot comes in several
+    results, each with the ``cursor`` of the next, and a ``cursor`` of ``null``
+    ends it.
 
     Raises
     ------
     AgentRequestError
-        ``invalid_request`` for a cursor this server did not issue.
+        ``invalid_request`` for a cursor this server did not issue, or one
+        issued before the session's last run finished, whose position would
+        mix two runs.
     """
-    # A view that is loading is open, so the session is in use.
-    session.last_used = time.monotonic()
-    position = _parse_cursor(cursor)
-    states = {
-        state.id: state for state in app_session.session_state.get_widget_states()
-    }
-    messages = _in_browser_order(session.client.messages)
+    run = repr(finished_at)
+    position = _parse_cursor(cursor, run)
+    states = {state.id: state for state in widget_states}
+    ordered = _in_browser_order(messages)
     batch: list[str] = []
     characters = 0
-    while position < len(messages):
+    while position < len(ordered):
         encoded = base64.b64encode(
-            _with_widget_values(messages[position], lambda: states).SerializeToString()
+            _with_widget_values(ordered[position], states).SerializeToString()
         ).decode("ascii")
         if batch and characters + len(encoded) > MAX_LOAD_CHARACTERS:
             break
@@ -361,21 +364,29 @@ def load_text(
     return json.dumps(
         {
             "messages": batch,
-            "cursor": str(position) if position < len(messages) else None,
+            "cursor": f"{run}:{position}" if position < len(ordered) else None,
         },
         separators=(",", ":"),
     )
 
 
-def _parse_cursor(cursor: str | None) -> int:
+def _parse_cursor(cursor: str | None, run: str) -> int:
+    """The position a ``cursor`` names, if it was issued during ``run``."""
     if cursor is None:
         return 0
-    if not cursor.isascii() or not cursor.isdigit():
+    cursor_run, _, position = cursor.rpartition(":")
+    if not cursor_run or not position.isascii() or not position.isdigit():
         raise AgentRequestError(
             "invalid_request",
             "`cursor` must be the `cursor` of a `view_load` result.",
         )
-    return int(cursor)
+    if cursor_run != run:
+        raise AgentRequestError(
+            "invalid_request",
+            "The app changed while the view was loading. Ask the assistant to "
+            "show it again.",
+        )
+    return int(position)
 
 
 def _in_browser_order(messages: list[ForwardMsg]) -> list[ForwardMsg]:
@@ -395,16 +406,19 @@ def _in_browser_order(messages: list[ForwardMsg]) -> list[ForwardMsg]:
 
 
 def _with_widget_values(
-    msg: ForwardMsg, widget_states: Callable[[], dict[str, WidgetState]]
+    msg: ForwardMsg, widget_states: dict[str, WidgetState]
 ) -> ForwardMsg:
     """``msg``, or a copy that tells the browser the widget's current value.
 
     A widget the agent set shows its default in a browser that never held the
     value, because only a write from app code sets ``set_value``. So a widget
     element carries the session's value for its id, for the common widgets
-    whose element has ``set_value`` and a ``value`` or ``raw_value``.
+    whose element has ``set_value`` and a ``value``, ``raw_value`` or
+    ``raw_values``. A password input carries neither its value nor its
+    default, which the agent API never reports: the host can log tool results.
     """
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+    from streamlit.proto.TextInput_pb2 import TextInput
 
     if msg.WhichOneof("type") != "delta" or msg.delta.WhichOneof("type") != (
         "new_element"
@@ -413,12 +427,26 @@ def _with_widget_values(
     kind = msg.delta.new_element.WhichOneof("type")
     if kind is None:
         return msg
+    if kind == "text_input" and msg.delta.new_element.text_input.type == (
+        TextInput.PASSWORD
+    ):
+        blanked = ForwardMsg()
+        blanked.CopyFrom(msg)
+        blanked.delta.new_element.text_input.ClearField("default")
+        blanked.delta.new_element.text_input.ClearField("value")
+        blanked.delta.new_element.text_input.set_value = False
+        return blanked
     fields = getattr(msg.delta.new_element, kind).DESCRIPTOR.fields_by_name
-    # Selectbox and radio carry the chosen option's text in `raw_value`.
-    value_field = "value" if "value" in fields else "raw_value"
-    if not {"id", value_field, "set_value"} <= set(fields):
+    # Selectbox and radio carry the chosen option's text in `raw_value`, and
+    # multiselect, pills and segmented control the chosen options' texts in
+    # `raw_values`.
+    value_field = next(
+        (name for name in ("value", "raw_value", "raw_values") if name in fields),
+        None,
+    )
+    if value_field is None or not {"id", "set_value"} <= set(fields):
         return msg
-    state = widget_states().get(getattr(msg.delta.new_element, kind).id)
+    state = widget_states.get(getattr(msg.delta.new_element, kind).id)
     value_kind = state.WhichOneof("value") if state is not None else None
     if state is None or value_kind not in _SCALAR_VALUE_KINDS | _ARRAY_VALUE_KINDS:
         return msg
@@ -436,7 +464,7 @@ def _with_widget_values(
         # Without this the frontend reuses the widget's earlier payload, which
         # still holds the old value, because the element hash is unchanged.
         pushed.delta.new_element.has_one_shot_effect = True
-    except (TypeError, ValueError):
-        # The element's value has another type than the state. Show its default.
+    except (AttributeError, TypeError, ValueError):
+        # The element's value has another shape than the state. Show its default.
         return msg
     return pushed
