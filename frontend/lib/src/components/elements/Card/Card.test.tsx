@@ -17,7 +17,7 @@
 import { type ReactElement, useContext } from "react"
 
 import { screen, within } from "@testing-library/react"
-import { lighten } from "color2k"
+import { getContrast, lighten } from "color2k"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
@@ -216,7 +216,7 @@ describe("Card", () => {
       ["outlined", true, false],
       ["outlined and elevated", true, true],
       ["elevated without outline", false, true],
-    ])("draws a frame for a %s card", (_name, border, elevated) => {
+    ])("rounds the corners of a %s card", (_name, border, elevated) => {
       render(<Card {...getProps({ border, elevated })} />)
 
       expect(screen.getByTestId("stCard")).toHaveStyle({
@@ -327,7 +327,7 @@ describe("Card", () => {
         )
       })
 
-      it("lightens the surfaces for the contents of an elevated card in a dark theme", () => {
+      it("lightens the background for the contents of an elevated card in a dark theme", () => {
         const dark = darkTheme.emotion.colors
         render(
           <ThemeProvider theme={darkTheme.emotion}>
@@ -342,12 +342,38 @@ describe("Card", () => {
           .textContent.split("|")
         expect(bgColor).toBe(lighten(dark.bgColor, 0.03))
         expect(secondaryBg).toBe(lighten(dark.secondaryBg, 0.03))
-        expect(code).toBe(lighten(dark.codeBackgroundColor, 0.03))
-        expect(dataframeHeader).toBe(
-          lighten(dark.dataframeHeaderBackgroundColor, 0.03)
-        )
         // Derived colors follow the lightened surfaces.
         expect(bgMix).not.toBe(dark.bgMix)
+        // Lightening the code background would lower the contrast of
+        // highlighted comments below WCAG AA and blend code blocks into the
+        // card in the dark sidebar.
+        expect(code).toBe(dark.codeBackgroundColor)
+        expect(dataframeHeader).toBe(dark.dataframeHeaderBackgroundColor)
+      })
+
+      it("keeps the contrast of highlighted code in a dark sidebar", () => {
+        const sidebarCode = "#1A1917"
+        const sidebar = {
+          ...darkTheme.emotion,
+          colors: {
+            ...darkTheme.emotion.colors,
+            bgColor: "#21201D",
+            codeBackgroundColor: sidebarCode,
+          },
+        }
+        render(
+          <ThemeProvider theme={sidebar}>
+            <Card
+              {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+            />
+          </ThemeProvider>
+        )
+
+        const code = screen.getByTestId("probe").textContent.split("|")[2]
+        expect(code).toBe(sidebarCode)
+        expect(
+          getContrast(darkTheme.emotion.colors.gray70, code)
+        ).toBeGreaterThanOrEqual(4.5)
       })
 
       it("lightens the background of the surrounding theme context", () => {

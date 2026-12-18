@@ -97,6 +97,7 @@ class CardTest(DeltaGeneratorTestCase):
             ("outlined_elevated", True, True, True),
             ("frameless", False, False, False),
             ("explicit_outline_flat", True, False, True),
+            ("explicit_no_border_elevated", False, True, False),
         ]
     )
     def test_border_defaults_to_not_elevated(
@@ -293,7 +294,7 @@ class CardTest(DeltaGeneratorTestCase):
         ]
     )
     def test_non_bool_surface_raises(self, _name: str, kwargs: dict[str, Any]) -> None:
-        """Surface flags must be booleans."""
+        """Surface options must be booleans; only ``border`` also accepts ``None``."""
         with pytest.raises(StreamlitInvalidParameterTypeError):
             st.card("Revenue", **kwargs)
 

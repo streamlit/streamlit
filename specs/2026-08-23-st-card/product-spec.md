@@ -69,7 +69,7 @@ The helper works, but:
 - The panel has no name for assistive technology or the agent API.
 - Loading is hand-built: slow cards are wrapped in `st.skeleton(height=...)` with a height
   kept in sync by hand, and some apps hide the title too.
-- The raised "cards on a tinted canvas" look needs custom CSS on private selectors.
+- The raised-card look, a shadow instead of an outline, needs custom CSS on private selectors.
 
 ### User requests
 
@@ -77,7 +77,9 @@ The helper works, but:
   with a title, help, and any body content.
 - [#12418](https://github.com/streamlit/streamlit/issues/12418),
   [#10531](https://github.com/streamlit/streamlit/issues/10531): cards on a tinted
-  page. [#12301](https://github.com/streamlit/streamlit/issues/12301) asks for shadows,
+  page, which needs a fill that differs from the page (a follow-up, see
+  [Surface follow-ups](#surface-follow-ups)).
+  [#12301](https://github.com/streamlit/streamlit/issues/12301) asks for shadows,
   which `elevated=True` provides.
 - [#12322](https://github.com/streamlit/streamlit/issues/12322),
   [#9370](https://github.com/streamlit/streamlit/issues/9370): actions on `st.metric`,
@@ -105,7 +107,7 @@ this design does not optimize for them.
 
 ### Non-goals
 
-- A styling API (custom colors, shadows, outline styles). Theming is a follow-up.
+- Custom fill colors, shadow settings, and outline styles. Theming is a follow-up.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
@@ -386,22 +388,19 @@ frontend computes both from the theme:
 - **Dark themes:** a stronger shadow, `0 0.5px 3px rgba(0, 0, 0, 0.3), 0 1.5px 11px rgba(0, 0, 0, 0.45)`,
   and `lighten(backgroundColor, 0.03)`, so the card reads as raised on a dark page.
 - In dark themes, the card's contents get a theme with the same lightening applied to the
-  background, secondary background, code background, and dataframe header colors, so
-  charts, inputs, dataframes, and code blocks match the card. A nested elevated card
-  lightens again. In light themes, the contents keep the surrounding theme.
+  background and secondary background, so charts and inputs match the card. Code and
+  dataframe header backgrounds keep their values: lightening them lowers the contrast of
+  syntax-highlighted comments below WCAG AA and blends code blocks into the card in the
+  sidebar. A nested elevated card lightens again. In light themes, the contents keep the
+  surrounding theme.
 - In the sidebar, the card uses the sidebar's own background color.
 
 The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and
 `sidebar`.
 
-There is no `background` parameter. A card that needs a different fill gets it from a
-scoped container theme, a follow-up. White cards on a gray page come from theme options:
-
-```toml
-[theme]
-backgroundColor = "#f0f2f6"
-secondaryBackgroundColor = "#ffffff"
-```
+There is no `background` parameter. A light-theme elevated card paints the theme's
+background color, so a fill that differs from the page, such as white cards on a gray
+page, is not supported yet. It comes from a scoped container theme, a follow-up.
 
 `border` is an optional boolean and `elevated` is a boolean. A single color value
 wouldn't work in both light and dark mode, so per-card colors come with scoped themes.
@@ -569,11 +568,12 @@ in it default to the compact `small` size.
 **An outlined card with opt-in `elevated=True` is preferred.** The default matches the
 outlines of `st.metric(border=True)` and `st.container(border=True)` in both modes. All
 four hand-built dashboard cards reviewed for this spec rely on an outline, in light and
-dark mode. `elevated=True` swaps the outline for a shadow and a raised background, which
-is the look requested in
-[#10531](https://github.com/streamlit/streamlit/issues/10531),
-[#12418](https://github.com/streamlit/streamlit/issues/12418), and
-[#12301](https://github.com/streamlit/streamlit/issues/12301).
+dark mode. `elevated=True` swaps the outline for a shadow and, in dark themes, a raised
+background, which is the look requested in
+[#12301](https://github.com/streamlit/streamlit/issues/12301). The tinted-page fill in
+[#10531](https://github.com/streamlit/streamlit/issues/10531) and
+[#12418](https://github.com/streamlit/streamlit/issues/12418) needs a scoped container
+theme.
 
 A `background` parameter next to `border` and `elevated` is not in v1. The three together
 are confusing, and an elevated card in dark mode needs a lighter fill than the page
@@ -724,7 +724,8 @@ block, so nothing needs reserving now.
 
 ### Surface follow-ups
 
-- **Background color.** A scoped container theme sets a different card fill. A
+- **Background color.** A scoped container theme sets a different card fill, such as
+  white cards on a gray page. A
   `background` parameter, if added, must mean the same thing as
   `st.container(background=...)` in
   [#14683](https://github.com/streamlit/streamlit/pull/14683).

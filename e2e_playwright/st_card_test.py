@@ -255,10 +255,14 @@ def test_surfaces(app: Page):
         styles["elevated"]["background"]
         == (styles["outlined_and_elevated"]["background"])
     )
-    assert styles["elevated"]["background"] != styles["outlined"]["background"]
+    # In a light theme, the elevated fill is the sidebar's own background.
+    sidebar_background = app.get_by_test_id("stSidebar").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+    assert styles["elevated"]["background"] == sidebar_background
 
     # An unset border follows elevation: elevated cards have no visible outline
-    # unless the border is requested.
+    # unless the caller passes border=True.
     assert styles["elevated"]["border"] == "rgba(0, 0, 0, 0)"
     assert styles["outlined"]["border"] != "rgba(0, 0, 0, 0)"
     assert styles["outlined_and_elevated"]["border"] != "rgba(0, 0, 0, 0)"

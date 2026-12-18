@@ -172,7 +172,8 @@ message Block {
     // Whether to draw an outline. The backend resolves an unset `border` to
     // `!elevated`, so this is always the final value.
     bool border = 5;
-    // Whether to draw the card with a drop shadow and an elevated background.
+    // Whether to draw a drop shadow and an opaque background. The frontend
+    // lightens the background in dark themes.
     bool elevated = 6;
   }
 

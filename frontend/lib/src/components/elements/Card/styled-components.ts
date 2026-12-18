@@ -53,8 +53,8 @@ export const StyledCard = styled.div<StyledCardProps>(
           hasBorder ? theme.colors.borderColor : "transparent"
         }`,
       }),
-      // In dark themes, the card's theme lightens the background so the card
-      // stands out from the page.
+      // Card.tsx wraps the card in a theme whose bgColor is lightened in dark
+      // themes, so this paints the raised surface.
       ...(isElevated && {
         boxShadow: theme.shadows.card,
         backgroundColor: theme.colors.bgColor,
