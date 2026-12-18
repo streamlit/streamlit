@@ -66,8 +66,8 @@ jobs:
             exit 1
           fi
 
-      # Read-only clone, so the agent can check existing files for the issue.
-      # The post job publishes the files the agent shares.
+      # Unauthenticated clone: the agent can read the existing files for the
+      # issue but can't push. The post job publishes the files the agent shares.
       - name: Clone agent wiki
         continue-on-error: true
         run: |
@@ -478,6 +478,10 @@ jobs:
 
           ISSUE_DIR="issues/$ISSUE_NUMBER"
           NAME_PATTERN='^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(py|md|txt|png)$'
+          # Coding agents load instruction files such as CLAUDE.md from the
+          # folders they read, so the agent can't publish under those names.
+          INSTRUCTION_FILES='^(agents?|claude(\.local)?|gemini|skill)\.md$'
+          MAX_BYTES=$((5 * 1024 * 1024))
           mkdir -p "agent-wiki/$ISSUE_DIR"
           for file in "${FILES[@]}"; do
             name=$(basename "$file")
@@ -486,7 +490,7 @@ jobs:
             case "$name" in
               repro_app.py|repro_app_verify.py) name="triage_$name" ;;
             esac
-            if [ ! -f "$file" ] || ! [[ "$name" =~ $NAME_PATTERN ]] || [ "$(wc -c < "$file")" -gt 5242880 ]; then
+            if [ ! -f "$file" ] || ! [[ "$name" =~ $NAME_PATTERN ]] || [[ "${name,,}" =~ $INSTRUCTION_FILES ]] || [ "$(wc -c < "$file")" -gt "$MAX_BYTES" ]; then
               echo "Skipping $name"
             elif [ -e "agent-wiki/$ISSUE_DIR/$name" ]; then
               echo "Keeping existing $ISSUE_DIR/$name"

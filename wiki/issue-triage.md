@@ -20,7 +20,7 @@ Every issue has exactly one main type label.
 | `type:possible-component` | Requests that could be built as a custom component |
 | `type:kudos` | Positive feedback |
 
-`type:regression` is added on top of `type:bug` for a confirmed bug that worked as expected in an earlier Streamlit version.
+Add `type:regression` alongside `type:bug` when a confirmed bug worked as expected in an earlier Streamlit version.
 
 ### Feature and area
 
@@ -31,7 +31,7 @@ Every issue needs at least one `feature:*` or `area:*` label. Use `feature:*` fo
 | Label | Meaning |
 |-------|---------|
 | `status:needs-triage` | Not triaged yet. The bug report and docs templates add it to new issues. |
-| `status:confirmed` | The bug was reproduced or traced to the code that causes it |
+| `status:confirmed` | A reproduction or code analysis confirmed the bug |
 | `status:cannot-reproduce` | The team couldn't reproduce the bug with the information given |
 | `status:awaiting-user-response` | Waiting for the reporter to answer a question |
 | `status:awaiting-team-response` | Waiting for the team to answer |
@@ -104,7 +104,7 @@ The Interrupt rotation dashboard lists P0–P2 bugs with their SLA status. Make 
 
 - Streamlit blocks most users from doing something, and there is no workaround.
 - A new or high-profile feature is visibly broken in a common scenario.
-- Streamlit causes a major incident with an internal hosting partner (Community Cloud or SiS).
+- Streamlit causes a major incident with an internal hosting partner (Community Cloud or Streamlit in Snowflake).
 - A non-blocking but noticeable regression (more than 5% of users will notice) in a primary user journey or Streamlit behavior, including:
   - A performance regression
   - A visual or design issue
@@ -136,7 +136,7 @@ Choosing between P3 and P4 is a judgment call. Upvotes and comments on the issue
 Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, and the workflow posts the agent's analysis and related issues as a comment. It works for every issue type:
 
 - **All issues** get a type label and `feature:*` or `area:*` labels.
-- **Bug reports** also get a reproduction. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
+- **Bug reports** also get a reproduction attempt. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
 - **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there. It publishes repro apps as `triage_repro_app.py` and `triage_repro_app_verify.py`, because the [issue explorer](https://issues.streamlit.app/) runs any `repro_app.py`. After you review one, rename it to `repro_app.py` (and `repro_app_verify.py`) so the explorer picks it up.
 
 For bug reports that still have `status:needs-triage`, the workflow applies one triage outcome:
