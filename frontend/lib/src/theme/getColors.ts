@@ -272,34 +272,51 @@ function defaultSequentialColorsArray(genericColors: GenericColors): string[] {
     : getBlueArrayDesc(genericColors)
 }
 
+/**
+ * Default categorical chart colors for light backgrounds. Every color has
+ * at least 2.2:1 contrast against white, and half reach the 3:1 that WCAG
+ * 1.4.11 asks of graphical objects.
+ */
+const DEFAULT_CATEGORICAL_COLORS_LIGHT = [
+  "#0373e1", // blue
+  "#4fa8f3", // light blue
+  "#d83a4c", // red
+  "#fe6d70", // light red
+  "#0a9b97", // teal
+  "#40b167", // light green
+  "#fa6704", // orange
+  "#d9a409", // amber
+  "#7a4cd5", // purple
+  "#927e7f", // gray
+] as const
+
+/**
+ * Default categorical chart colors for dark backgrounds. Uses the same hue
+ * pairs as the light palette with the lighter shade leading each pair, and
+ * every color reaches at least 3:1 contrast (WCAG 1.4.11) against the
+ * default dark background.
+ */
+const DEFAULT_CATEGORICAL_COLORS_DARK = [
+  "#72bdff", // light blue
+  "#0483f5", // blue
+  "#ff8a8e", // light red
+  "#dd5665", // red
+  "#72ef94", // light green
+  "#09999d", // teal
+  "#fec033", // amber
+  "#f16906", // orange
+  "#8c63ed", // purple
+  "#a49091", // gray
+] as const
+
 function defaultCategoricalColorsArray(
   genericColors: GenericColors
 ): string[] {
-  return _isLightBackground(genericColors.bgColor)
-    ? [
-        genericColors.blue80,
-        genericColors.blue40,
-        genericColors.red80,
-        genericColors.red40,
-        genericColors.blueGreen80,
-        genericColors.green40,
-        genericColors.orange80,
-        genericColors.orange50,
-        genericColors.purple80,
-        genericColors.gray40,
-      ]
-    : [
-        genericColors.blue40,
-        genericColors.blue80,
-        genericColors.red40,
-        genericColors.red80,
-        genericColors.green40,
-        genericColors.blueGreen80,
-        genericColors.orange50,
-        genericColors.orange80,
-        genericColors.purple80,
-        genericColors.gray40,
-      ]
+  return [
+    ...(_isLightBackground(genericColors.bgColor)
+      ? DEFAULT_CATEGORICAL_COLORS_LIGHT
+      : DEFAULT_CATEGORICAL_COLORS_DARK),
+  ]
 }
 
 export function getDecreasingRed(theme: EmotionTheme): string {

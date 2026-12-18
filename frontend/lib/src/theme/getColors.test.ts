@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { transparentize } from "color2k"
+import { getContrast, transparentize } from "color2k"
 
 import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
@@ -471,4 +471,57 @@ describe("resolveNamedBackgroundColor", () => {
     // Unlike main colors, purple and violet have distinct background colors
     expect(bgColors.purplebg).not.toBe(bgColors.violetbg)
   })
+})
+
+describe("default chartCategoricalColors", () => {
+  it.each([
+    [
+      "light",
+      lightTheme,
+      [
+        "#0373e1",
+        "#4fa8f3",
+        "#d83a4c",
+        "#fe6d70",
+        "#0a9b97",
+        "#40b167",
+        "#fa6704",
+        "#d9a409",
+        "#7a4cd5",
+        "#927e7f",
+      ],
+    ],
+    [
+      "dark",
+      darkTheme,
+      [
+        "#72bdff",
+        "#0483f5",
+        "#ff8a8e",
+        "#dd5665",
+        "#72ef94",
+        "#09999d",
+        "#fec033",
+        "#f16906",
+        "#8c63ed",
+        "#a49091",
+      ],
+    ],
+  ])("uses the %s palette", (_, theme, expected) => {
+    expect(theme.emotion.colors.chartCategoricalColors).toEqual(expected)
+  })
+
+  it.each([
+    ["light", lightTheme, 2.2],
+    ["dark", darkTheme, 3],
+  ])(
+    "keeps every opaque %s swatch at %f:1 or better against the stock background",
+    (_, theme, minContrast) => {
+      const { bgColor, chartCategoricalColors } = theme.emotion.colors
+
+      for (const color of chartCategoricalColors) {
+        expect(getContrast(color, bgColor)).toBeGreaterThanOrEqual(minContrast)
+      }
+    }
+  )
 })
