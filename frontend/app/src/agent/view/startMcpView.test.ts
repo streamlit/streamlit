@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/agent/view/blobImages"
 import { loadMediaThroughHost } from "@streamlit/app/src/agent/view/media"
+import { rasterBasemap } from "@streamlit/app/src/agent/view/rasterBasemap"
 import { reportSize } from "@streamlit/app/src/agent/view/reportSize"
 import { showNoticeWhenSessionEnds } from "@streamlit/app/src/agent/view/sessionEnded"
 import { startMcpView } from "@streamlit/app/src/agent/view/startMcpView"
@@ -25,7 +26,7 @@ import {
   connectToMcpViewHost,
   registerMcpViewHost,
 } from "@streamlit/connection"
-import { overrideEmbedSearch } from "@streamlit/lib"
+import { overrideEmbedSearch, overrideMapStyle } from "@streamlit/lib"
 
 const host = { name: "host" }
 
@@ -35,6 +36,7 @@ vi.mock("@streamlit/connection", () => ({
 }))
 vi.mock("@streamlit/lib", () => ({
   overrideEmbedSearch: vi.fn(),
+  overrideMapStyle: vi.fn(),
 }))
 vi.mock("@streamlit/app/src/agent/view/blobImages", () => ({
   loadBlobImagesAsDataUrls: vi.fn(),
@@ -61,10 +63,11 @@ describe("startMcpView", () => {
     expect(registerMcpViewHost).toHaveBeenCalledWith(host)
   })
 
-  it("embeds the app", () => {
+  it("embeds the app and draws maps with a raster basemap", () => {
     startMcpView()
 
     expect(overrideEmbedSearch).toHaveBeenCalledWith("?embed=true")
+    expect(overrideMapStyle).toHaveBeenCalledWith(rasterBasemap)
   })
 
   it("connects the page's size, session end, images and media to the host", () => {
