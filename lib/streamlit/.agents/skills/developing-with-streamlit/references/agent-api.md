@@ -2,7 +2,7 @@
 
 The agent API runs the real app without a browser. You send widget values as JSON and get back the finished page as a tree of elements named after the `st.*` commands that produced them, with their parameters as `props`. Use it after an edit to confirm the app runs, the changed widgets work, and the output is right before you report the change as done. To keep checks as tests that run in CI, see [testing.md](testing.md).
 
-Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, so the deployed app's configuration doesn't change:
+Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, where it would turn the API on wherever the app is deployed:
 
 ```bash
 streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8765 --server.enableAgentApi=true

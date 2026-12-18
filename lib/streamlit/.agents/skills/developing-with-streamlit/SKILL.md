@@ -70,7 +70,7 @@ When annotating Streamlit-owned values returned by commands or stored in Session
 
 This is the default workflow for creating or changing an app.
 - For questions that don't change code, skip the steps, but still read the matching reference before answering questions about Streamlit's API or behavior.
-- Where the user or the project's instructions (such as `AGENTS.md`) prescribe a different step, follow theirs and keep the other steps. Project checks such as tests add to Step 4 instead of replacing it.
+- Where the user or the project's instructions (such as `AGENTS.md`) prescribe a different step, follow theirs and keep the other steps. A prescribed verification step such as "verify the UI with Playwright" replaces Step 4, but generic checks such as tests add to it.
 - The best practices above still apply.
 
 ```
