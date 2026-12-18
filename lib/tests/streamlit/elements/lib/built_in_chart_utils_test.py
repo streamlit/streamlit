@@ -595,6 +595,15 @@ def test_maybe_reset_index_keeps_index_when_x_column_given() -> None:
     assert list(out_df.columns) == ["x", "y"]
 
 
+def test_generate_chart_does_not_rename_series_index() -> None:
+    """Charting a Series leaves its index name unchanged."""
+    series = pd.Series([1, 2, 3])
+
+    chart_utils.generate_chart(chart_utils.ChartType.LINE, series)
+
+    assert series.index.name is None
+
+
 def test_generate_chart_shows_original_names_for_aliased_columns() -> None:
     """Regression test for #7714: columns renamed to safe aliases keep their original
     names in the color legend and in every tooltip."""

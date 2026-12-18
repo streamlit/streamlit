@@ -599,25 +599,30 @@ def convert_anything_to_pandas_df(
         return data.copy() if ensure_copy else data
 
     if isinstance(data, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray)):
-        return pd.DataFrame(data)
+        # pd.DataFrame() reuses a Series' Index object and, on pandas < 3, can share
+        # memory with these inputs. Copy the built frame, because pandas < 3 ignores
+        # copy=True for some ExtensionArrays (for example, Int64 and Categorical).
+        data_df = pd.DataFrame(data)
+        return data_df.copy() if ensure_copy else data_df
 
     if is_pandas_styler(data):
         return cast("pd.DataFrame", data.data.copy() if ensure_copy else data.data)  # type: ignore
 
     if isinstance(data, np.ndarray):
-        return (
-            pd.DataFrame([])
-            if len(data.shape) == 0
-            else _fix_column_naming(pd.DataFrame(data))
-        )
+        if len(data.shape) == 0:
+            return pd.DataFrame([])
+        data_df = _fix_column_naming(pd.DataFrame(data))
+        return data_df.copy() if ensure_copy else data_df
 
     if is_polars_dataframe(data):
         data = data.clone() if ensure_copy else data
         return cast("pd.DataFrame", data.to_pandas())
 
     if is_polars_series(data):
-        data = data.clone() if ensure_copy else data
-        return cast("pd.DataFrame", data.to_pandas().to_frame())
+        # Copy the pandas result: to_pandas() can return a read-only zero-copy view
+        # of the Arrow buffer, and clone() shares that buffer.
+        data_df = cast("pd.DataFrame", data.to_pandas().to_frame())
+        return data_df.copy() if ensure_copy else data_df
 
     if is_polars_lazyframe(data):
         data = data.limit(max_unevaluated_rows).collect().to_pandas()
@@ -730,7 +735,10 @@ def convert_anything_to_pandas_df(
             pass
 
     if has_callable_attr(data, "to_pandas"):
-        return pd.DataFrame(data.to_pandas())
+        # to_pandas() can return an object the caller still holds, or a read-only
+        # zero-copy view of Arrow memory (for example, from a pyarrow.Array).
+        data_df = pd.DataFrame(data.to_pandas())
+        return data_df.copy() if ensure_copy else data_df
 
     # Check for Arrow PyCapsule Interface (__arrow_c_stream__). Preferred over
     # the deprecated DataFrame Interchange Protocol for cross-library data exchange.
