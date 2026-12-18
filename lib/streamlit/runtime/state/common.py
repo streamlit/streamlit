@@ -223,6 +223,12 @@ class WidgetMetadata(Generic[T]):
     # suppressed, guarding against forged BackMsg/WidgetState values.
     disabled: bool = False
 
+    # Whether SessionState should track incoming changes across reruns and
+    # carry unattempted submissions across interrupted runs. Used by widgets
+    # that consume and reset their own pending state, such as st.data_editor
+    # with commit_edits.
+    track_incoming_changes: bool = False
+
     def __repr__(self) -> str:
         return util.repr_(self)
 
@@ -261,12 +267,18 @@ class RegisterWidgetResult(Generic[T_co]):
         labels (not re-derived from the deserialized ``value``), callers can
         detect that a stored selection's formatted label changed between runs
         even when the deserialized value is unchanged.
+    incoming_value_changed : bool
+        True if a widget registered with ``track_incoming_changes=True``
+        received a new incoming value for this run (from frontend widget state
+        or a pre-run session state assignment) that differs from its previous
+        value. Always False for untracked widgets and disabled widgets.
     """
 
     value: T_co
     value_changed: bool
     incoming_serialized_value: str | None = None
     incoming_serialized_values: list[str] | None = None
+    incoming_value_changed: bool = False
 
     @classmethod
     def failure(

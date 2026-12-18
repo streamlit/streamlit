@@ -27,12 +27,17 @@ import { userEvent } from "@testing-library/user-event"
 import { Dataframe as DataframeProto } from "@streamlit/protobuf"
 
 import { DATAFRAME_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import {
+  ScriptRunContext,
+  type ScriptRunContextProps,
+} from "~lib/components/core/ScriptRunContext"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Quiver } from "~lib/dataframes/Quiver"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import * as UseScrollbarGutterSize from "~lib/hooks/useScrollbarGutterSize"
 import { EMPTY } from "~lib/mocks/arrow/empty"
 import { TEN_BY_TEN } from "~lib/mocks/arrow/tenByTen"
+import { ScriptRunState } from "~lib/ScriptRunState"
 import { render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
@@ -97,6 +102,8 @@ describe("DataFrame widget", () => {
     ({
       getStringValue: vi.fn(),
       setStringValue: vi.fn(),
+      getElementState: vi.fn(),
+      setElementState: vi.fn(),
     }) as unknown as WidgetStateManager
 
   const emptyGridSelection = (): GridSelection => ({
@@ -1887,6 +1894,239 @@ describe("DataFrame widget", () => {
         formId: "testForm",
       })
       expect(pendingFormIds).toEqual(new Set(["testForm"]))
+    })
+  })
+
+  describe("commit_edits in-flight disabling (disableOnEdit)", () => {
+    const createScriptRunContext = (
+      overrides: Partial<ScriptRunContextProps> = {}
+    ): ScriptRunContextProps => ({
+      scriptRunState: ScriptRunState.NOT_RUNNING,
+      scriptRunId: "run-1",
+      fragmentIdsThisRun: [],
+      scriptRunFinishedSequence: 1,
+      scriptRunFinishedId: "run-0",
+      scriptRunFinishedFragmentIds: [],
+      stopScript: vi.fn(),
+      ...overrides,
+    })
+
+    it("disables editing immediately on edit batch submit and re-enables when matching full-script run finishes", async () => {
+      const sendRerunBackMsg = vi.fn()
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg,
+        formsDataChanged: vi.fn(),
+      })
+      const element = DataframeProto.create({
+        arrowData: { data: TEN_BY_TEN },
+        editingMode: DataframeProto.EditingMode.DYNAMIC,
+        id: "commit-editor-1",
+        disableOnEdit: true,
+      })
+
+      const { rerender } = render(
+        <ScriptRunContext.Provider value={createScriptRunContext()}>
+          <DataFrame
+            element={element}
+            elementHash="commit-hash-1"
+            disabled={false}
+            widgetMgr={widgetMgr}
+          />
+        </ScriptRunContext.Provider>
+      )
+
+      const container = screen.getByTestId("stDataFrame")
+      expect(container).not.toHaveAttribute("aria-busy")
+      expect(dataEditorMockFn.mock.lastCall?.[0].onCellEdited).toBeDefined()
+      expect(dataEditorMockFn.mock.lastCall?.[0].onRowAppended).toBeDefined()
+
+      // Commit a cell edit and wait for the microtask submission.
+      const propsBefore = dataEditorMockFn.mock.lastCall?.[0]
+      act(() => {
+        propsBefore.onCellEdited([1, 0], {
+          ...propsBefore.getCellContent([1, 0]),
+          data: 777,
+          displayData: "777",
+        })
+      })
+
+      await waitFor(() => {
+        expect(container).toHaveAttribute("aria-busy", "true")
+      })
+
+      // Editing capabilities are removed even before scriptRunState changes,
+      // while pending edits remain displayed and delete row markers stay
+      // mounted (non-selectable) to prevent flicker and horizontal layout jump.
+      const propsWhilePending = dataEditorMockFn.mock.lastCall?.[0]
+      expect(propsWhilePending.onCellEdited).toBeUndefined()
+      expect(propsWhilePending.onRowAppended).toBeUndefined()
+      expect(propsWhilePending.onDelete).toBeUndefined()
+      expect(propsWhilePending.rowMarkers).toEqual(
+        expect.objectContaining({ kind: "checkbox" })
+      )
+      expect(propsWhilePending.rowSelect).toBe("none")
+      expect(propsWhilePending.getCellContent([1, 0])).toEqual(
+        expect.objectContaining({ data: 777, readonly: true })
+      )
+      // Add row toolbar action stays mounted with aria-disabled="true" so
+      // keyboard focus is preserved while preventing activation.
+      const addRowButton = screen.getByRole("button", { name: "Add row" })
+      expect(addRowButton).toHaveAttribute("aria-disabled", "true")
+
+      // Matching full-script run completes -> editor re-enables.
+      rerender(
+        <ScriptRunContext.Provider
+          value={createScriptRunContext({
+            scriptRunId: "run-2",
+            scriptRunFinishedId: "run-2",
+            scriptRunFinishedSequence: 2,
+            scriptRunFinishedFragmentIds: [],
+          })}
+        >
+          <DataFrame
+            element={DataframeProto.create({
+              arrowData: { data: TEN_BY_TEN },
+              editingMode: DataframeProto.EditingMode.DYNAMIC,
+              id: "commit-editor-1",
+              disableOnEdit: true,
+              clearEditingState: true,
+            })}
+            elementHash="commit-hash-2"
+            disabled={false}
+            widgetMgr={widgetMgr}
+          />
+        </ScriptRunContext.Provider>
+      )
+
+      await waitFor(() => {
+        expect(container).not.toHaveAttribute("aria-busy")
+      })
+      expect(dataEditorMockFn.mock.lastCall?.[0].onCellEdited).toBeDefined()
+      expect(dataEditorMockFn.mock.lastCall?.[0].onRowAppended).toBeDefined()
+    })
+
+    it("stays disabled on unrelated fragment completion and re-enables on matching fragment completion", async () => {
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg: vi.fn(),
+        formsDataChanged: vi.fn(),
+      })
+      const element = DataframeProto.create({
+        arrowData: { data: TEN_BY_TEN },
+        editingMode: DataframeProto.EditingMode.FIXED,
+        id: "commit-frag-editor",
+        disableOnEdit: true,
+      })
+
+      const { rerender } = render(
+        <ScriptRunContext.Provider value={createScriptRunContext()}>
+          <DataFrame
+            element={element}
+            elementHash="frag-hash-1"
+            disabled={false}
+            widgetMgr={widgetMgr}
+            fragmentId="frag-owner"
+          />
+        </ScriptRunContext.Provider>
+      )
+
+      const container = screen.getByTestId("stDataFrame")
+      const propsBefore = dataEditorMockFn.mock.lastCall?.[0]
+      act(() => {
+        propsBefore.onCellEdited([1, 0], {
+          ...propsBefore.getCellContent([1, 0]),
+          data: 555,
+          displayData: "555",
+        })
+      })
+
+      await waitFor(() => {
+        expect(container).toHaveAttribute("aria-busy", "true")
+      })
+
+      // Unrelated fragment finishes -> stays disabled.
+      rerender(
+        <ScriptRunContext.Provider
+          value={createScriptRunContext({
+            scriptRunId: "run-2",
+            scriptRunFinishedId: "run-2",
+            scriptRunFinishedSequence: 2,
+            scriptRunFinishedFragmentIds: ["frag-other"],
+          })}
+        >
+          <DataFrame
+            element={element}
+            elementHash="frag-hash-1"
+            disabled={false}
+            widgetMgr={widgetMgr}
+            fragmentId="frag-owner"
+          />
+        </ScriptRunContext.Provider>
+      )
+      expect(container).toHaveAttribute("aria-busy", "true")
+
+      // Owning fragment finishes -> re-enables.
+      rerender(
+        <ScriptRunContext.Provider
+          value={createScriptRunContext({
+            scriptRunId: "run-3",
+            scriptRunFinishedId: "run-3",
+            scriptRunFinishedSequence: 3,
+            scriptRunFinishedFragmentIds: ["frag-owner"],
+          })}
+        >
+          <DataFrame
+            element={element}
+            elementHash="frag-hash-1"
+            disabled={false}
+            widgetMgr={widgetMgr}
+            fragmentId="frag-owner"
+          />
+        </ScriptRunContext.Provider>
+      )
+
+      await waitFor(() => {
+        expect(container).not.toHaveAttribute("aria-busy")
+      })
+    })
+
+    it("does not disable editor on edit submit when disableOnEdit is false", async () => {
+      const sendRerunBackMsg = vi.fn()
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg,
+        formsDataChanged: vi.fn(),
+      })
+
+      render(
+        <ScriptRunContext.Provider value={createScriptRunContext()}>
+          <DataFrame
+            element={DataframeProto.create({
+              arrowData: { data: TEN_BY_TEN },
+              editingMode: DataframeProto.EditingMode.FIXED,
+              id: "plain-editor",
+              disableOnEdit: false,
+            })}
+            elementHash="plain-hash"
+            disabled={false}
+            widgetMgr={widgetMgr}
+          />
+        </ScriptRunContext.Provider>
+      )
+
+      const container = screen.getByTestId("stDataFrame")
+      const propsBefore = dataEditorMockFn.mock.lastCall?.[0]
+      act(() => {
+        propsBefore.onCellEdited([1, 0], {
+          ...propsBefore.getCellContent([1, 0]),
+          data: 333,
+          displayData: "333",
+        })
+      })
+
+      await waitFor(() => {
+        expect(sendRerunBackMsg).toHaveBeenCalled()
+      })
+      expect(container).not.toHaveAttribute("aria-busy")
+      expect(dataEditorMockFn.mock.lastCall?.[0].onCellEdited).toBeDefined()
     })
   })
 })

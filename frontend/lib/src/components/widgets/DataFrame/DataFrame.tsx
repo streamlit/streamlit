@@ -69,9 +69,14 @@ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useDebouncedCallback } from "~lib/hooks/useDebouncedCallback"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
+import { useSubmittedRunScope } from "~lib/hooks/useSubmittedRunScope"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
+import {
+  isNullOrUndefined,
+  isValidFormId,
+  notNullOrUndefined,
+} from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -169,6 +174,13 @@ export interface DataFrameProps {
   heightConfig?: streamlit.HeightConfig.$Properties | null
 }
 
+interface DataFrameInnerProps extends DataFrameProps {
+  /** Whether an edit batch from this commit_edits editor has a run in flight. */
+  isCommitRunPending: boolean
+  /** Marks a commit_edits run as submitted in the owning run scope. */
+  markCommitRunSubmitted?: () => void
+}
+
 /**
  * The main component used by dataframe & data_editor to render an editable table.
  *
@@ -177,7 +189,7 @@ export interface DataFrameProps {
  * @param disabled - Whether the widget is disabled
  * @param widgetMgr - The widget manager
  */
-function DataFrame({
+function DataFrameInner({
   element,
   elementHash,
   data: dataProp,
@@ -188,7 +200,9 @@ function DataFrame({
   customToolbarActions,
   widthConfig,
   heightConfig,
-}: Readonly<DataFrameProps>): ReactElement {
+  isCommitRunPending,
+  markCommitRunSubmitted,
+}: Readonly<DataFrameInnerProps>): ReactElement {
   // Lazy mode metadata. When present, rows are loaded on demand in chunks from
   // the backend instead of being delivered eagerly in `arrowData`.
   const lazyData = element.lazyData ?? null
@@ -304,6 +318,16 @@ function DataFrame({
     ? Math.max(0, lazyRowCount)
     : Math.max(0, dataDimensions.numDataRows)
 
+  const isDisabledDuringCommit =
+    !disabled && element.disableOnEdit && isCommitRunPending
+  const effectiveDisabled = disabled || isDisabledDuringCommit
+  const onEditBatchSubmitted =
+    element.disableOnEdit &&
+    !element.ignoreRerun &&
+    !isValidFormId(element.formId)
+      ? markCommitRunSubmitted
+      : undefined
+
   // Centralized capability layer that determines which features are enabled
   const {
     canSort,
@@ -321,7 +345,7 @@ function DataFrame({
     supportsRectangleSelection,
   } = useDataFrameCapabilities({
     editingMode,
-    disabled,
+    disabled: effectiveDisabled,
     numDataRows: originalNumRows,
     numDataColumns: dataDimensions.numDataColumns,
     isLazy,
@@ -329,6 +353,25 @@ function DataFrame({
     hasButtonColumnInteractions,
     disableDataExport,
   })
+
+  // Keep the delete row-marker column mounted during transient commit_edits
+  // locks (with rowSelect="none") so the grid width does not jump on every edit.
+  const showDeleteRowMarkers =
+    canDeleteRows ||
+    (isDisabledDuringCommit &&
+      !isEmptyTable &&
+      (editingMode === DataframeProto.EditingMode.DYNAMIC ||
+        editingMode === DataframeProto.EditingMode.DELETE_ONLY))
+
+  // Keep the Add row toolbar action mounted (with aria-disabled) during
+  // transient commit_edits locks so keyboard focus is preserved when
+  // activating Add row submits a complete row.
+  const showAddRowAction =
+    canAddRows ||
+    (isDisabledDuringCommit &&
+      dataDimensions.numDataColumns > 0 &&
+      (editingMode === DataframeProto.EditingMode.DYNAMIC ||
+        editingMode === DataframeProto.EditingMode.ADD_ONLY))
 
   const [columnOrder, setColumnOrder] = useState(element.columnOrder)
 
@@ -343,7 +386,13 @@ function DataFrame({
     columns: originalColumns,
     allColumns,
     setColumnConfigMapping,
-  } = useColumnLoader(element, data, disabled, columnOrder, widthConfig)
+  } = useColumnLoader(
+    element,
+    data,
+    effectiveDisabled,
+    columnOrder,
+    widthConfig
+  )
 
   // Widget state management hook - handles editing state, syncing with widget manager,
   // and form clear handling
@@ -364,6 +413,9 @@ function DataFrame({
     fragmentId,
     originalNumRows,
     originalColumns,
+    isDisabled: effectiveDisabled,
+    isDisabledDuringCommit,
+    onEditBatchSubmitted,
   })
 
   const flushEditStateOnFinishedEditingRef = useRef(false)
@@ -411,7 +463,8 @@ function DataFrame({
     data,
     originalColumns,
     numRows,
-    editingState
+    editingState,
+    isDisabledDuringCommit
   )
 
   // A single sort hook handles both modes: client-side (eager) sorting and
@@ -470,7 +523,7 @@ function DataFrame({
     getCellContent,
     getOriginalIndex,
     theme: gridTheme.glideTheme,
-    disabled,
+    disabled: effectiveDisabled,
   })
 
   // Ref to access the latest getOriginalIndex in deferred callbacks.
@@ -511,7 +564,7 @@ function DataFrame({
   } = useSelectionHandler(
     element,
     isEmptyTable,
-    disabled,
+    effectiveDisabled,
     columns,
     syncSelectionState
   )
@@ -1050,6 +1103,7 @@ function DataFrame({
     <StyledResizableContainer
       className="stDataFrame"
       data-testid="stDataFrame"
+      aria-busy={isDisabledDuringCommit || undefined}
       ref={resizableContainerRef}
       isInHorizontalLayout={isInHorizontalLayout}
       minHeight={minHeight}
@@ -1155,10 +1209,11 @@ function DataFrame({
             labelContext={accessibleName}
           />
         )}
-        {canAddRows && !isRowSelected && (
+        {showAddRowAction && !isRowSelected && (
           <ToolbarAction
             label="Add row"
             icon={Add}
+            ariaDisabled={!canAddRows}
             onClick={() => {
               if (onRowAppended) {
                 setIsFocused(true)
@@ -1484,7 +1539,7 @@ function DataFrame({
               },
             },
             rowSelectionMode: isMultiRowSelectionActivated ? "multi" : "auto",
-            rowSelect: disabled
+            rowSelect: effectiveDisabled
               ? "none"
               : isMultiRowSelectionActivated
                 ? "multi"
@@ -1494,7 +1549,7 @@ function DataFrame({
           })}
           // Activate features required for column selection:
           {...(isColumnSelectionActivated && {
-            columnSelect: disabled
+            columnSelect: effectiveDisabled
               ? "none"
               : isMultiColumnSelectionActivated
                 ? "multi"
@@ -1537,7 +1592,7 @@ function DataFrame({
             onHeaderClicked: undefined,
           })}
           // If element allows deleting rows (DYNAMIC or DELETE_ONLY), enable row selection:
-          {...(canDeleteRows && {
+          {...(showDeleteRowMarkers && {
             rowMarkers: {
               kind: "checkbox",
               checkboxStyle: "square",
@@ -1547,7 +1602,7 @@ function DataFrame({
               },
             },
             rowSelectionMode: "multi",
-            rowSelect: disabled ? "none" : "multi",
+            rowSelect: effectiveDisabled ? "none" : "multi",
           })}
         />
       </Resizable>
@@ -1638,6 +1693,36 @@ function DataFrame({
         )}
     </StyledResizableContainer>
   )
+}
+
+/**
+ * Isolates the `ScriptRunContext` subscription to editors with `disableOnEdit`
+ * (`commit_edits`) so plain dataframes and standard editors do not re-render on
+ * every script run completion.
+ */
+function DataFrameWithCommitLock(
+  props: Readonly<DataFrameProps>
+): ReactElement {
+  const { isRunPending, markRunSubmitted } = useSubmittedRunScope({
+    widgetMgr: props.widgetMgr,
+    id: props.element.id,
+    fragmentId: props.fragmentId,
+    keepLockedOnEarlyRerun: true,
+  })
+  return (
+    <DataFrameInner
+      {...props}
+      isCommitRunPending={isRunPending}
+      markCommitRunSubmitted={markRunSubmitted}
+    />
+  )
+}
+
+function DataFrame(props: Readonly<DataFrameProps>): ReactElement {
+  if (props.element.disableOnEdit) {
+    return <DataFrameWithCommitLock {...props} />
+  }
+  return <DataFrameInner {...props} isCommitRunPending={false} />
 }
 
 const DataFrameWithFullscreen = withFullScreenWrapper(DataFrame)

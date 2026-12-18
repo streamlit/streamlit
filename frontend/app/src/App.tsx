@@ -120,6 +120,7 @@ import {
   notUndefined,
   preserveEmbedQueryParams,
   type PresetThemeName,
+  type ScriptRunFinishedInfo,
   ScriptRunState,
   SessionInfo,
   sortThemeInputKeys,
@@ -240,11 +241,19 @@ interface State {
   latestRunTime: number
   fragmentIdsThisRun: Array<string>
   // Monotonic counter bumped on every scriptFinished message; lets widgets
-  // detect that a run completed. Consumed by ChatInput.
+  // detect that a run completed. Consumed by ChatInput and DataFrame.
   scriptRunFinishedSequence: number
+  // The scriptRunId of the run that just finished (from scriptFinished metadata).
+  scriptRunFinishedId: string
   // Fragments that ran in the run that just finished; empty for full-script
-  // runs, and may contain more than one. Consumed by ChatInput.
+  // runs, and may contain more than one. Consumed by ChatInput and DataFrame.
   scriptRunFinishedFragmentIds: Array<string>
+  // True when the most recent scriptFinished ended with FINISHED_EARLY_FOR_RERUN.
+  scriptRunFinishedEarly: boolean
+  // Latest attributed finish per scope ("" for full-script, or fragment ID).
+  scriptRunFinishedByScope: ReadonlyMap<string, ScriptRunFinishedInfo>
+  // Latest terminal (non-early) finish per scope.
+  scriptRunTerminalFinishedByScope: ReadonlyMap<string, ScriptRunFinishedInfo>
   // host communication info
   isOwner: boolean
   hostMenuItems: IMenuItem[]
@@ -595,7 +604,11 @@ export class App extends PureComponent<Props, State> {
       latestRunTime: performance.now(),
       fragmentIdsThisRun: [],
       scriptRunFinishedSequence: 0,
+      scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
       scriptRunFinishedFragmentIds: [],
+      scriptRunFinishedEarly: false,
+      scriptRunFinishedByScope: new Map(),
+      scriptRunTerminalFinishedByScope: new Map(),
       // Information sent from the host
       isOwner: false,
       hostMenuItems: [],
@@ -2305,13 +2318,41 @@ export class App extends PureComponent<Props, State> {
     // for every attributed finish status (including FINISHED_WITH_COMPILE_ERROR)
     // so widgets re-enable even when a run ends with a compilation error.
     if (finishedRun) {
-      this.setState(prevState => ({
-        scriptRunFinishedSequence: prevState.scriptRunFinishedSequence + 1,
-        // Widgets in a fragment whose output was dropped re-enable when that
-        // fragment's own rerun finishes.
-        scriptRunFinishedFragmentIds:
-          finishedRun.cleanupFragmentIds ?? finishedRun.fragmentIds,
-      }))
+      const finishedFragmentIds =
+        finishedRun.cleanupFragmentIds ?? finishedRun.fragmentIds
+      const isEarly =
+        status === ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+      this.setState(prevState => {
+        const nextSequence = prevState.scriptRunFinishedSequence + 1
+        const finishInfo: ScriptRunFinishedInfo = {
+          sequence: nextSequence,
+          scriptRunId: finishedRun.scriptRunId,
+        }
+        const scopes =
+          finishedFragmentIds.length === 0 ? [""] : finishedFragmentIds
+        const nextByScope = new Map(prevState.scriptRunFinishedByScope)
+        for (const scope of scopes) {
+          nextByScope.set(scope, finishInfo)
+        }
+        let nextTerminalByScope = prevState.scriptRunTerminalFinishedByScope
+        if (!isEarly) {
+          const updatedTerminal = new Map(nextTerminalByScope)
+          for (const scope of scopes) {
+            updatedTerminal.set(scope, finishInfo)
+          }
+          nextTerminalByScope = updatedTerminal
+        }
+        return {
+          scriptRunFinishedSequence: nextSequence,
+          scriptRunFinishedId: finishedRun.scriptRunId,
+          // Widgets in a fragment whose output was dropped re-enable when that
+          // fragment's own rerun finishes.
+          scriptRunFinishedFragmentIds: finishedFragmentIds,
+          scriptRunFinishedEarly: isEarly,
+          scriptRunFinishedByScope: nextByScope,
+          scriptRunTerminalFinishedByScope: nextTerminalByScope,
+        }
+      })
     }
 
     // Clear history replaceState only on a real finish for the latest
@@ -3543,7 +3584,13 @@ export class App extends PureComponent<Props, State> {
         availableThemes={this.props.theme.availableThemes}
         fragmentIdsThisRun={this.state.fragmentIdsThisRun}
         scriptRunFinishedSequence={this.state.scriptRunFinishedSequence}
+        scriptRunFinishedId={this.state.scriptRunFinishedId}
         scriptRunFinishedFragmentIds={this.state.scriptRunFinishedFragmentIds}
+        scriptRunFinishedEarly={this.state.scriptRunFinishedEarly}
+        scriptRunFinishedByScope={this.state.scriptRunFinishedByScope}
+        scriptRunTerminalFinishedByScope={
+          this.state.scriptRunTerminalFinishedByScope
+        }
         locale={window.navigator.language}
         formsData={this.state.formsData}
         scriptRunState={scriptRunState}

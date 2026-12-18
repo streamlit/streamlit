@@ -1850,25 +1850,39 @@ describe("ChatInput widget", () => {
       await user.type(chatInput, "Hello{enter}")
       expect(screen.getByTestId("stChatInputTextArea")).toBeDisabled()
 
-      // The run that was active at submit time finishes. Because it keeps the
-      // same scriptRunId, it must not be mistaken for the run we triggered, so
-      // the input stays disabled.
+      // The run that was active at submit time finishes. Because its finished
+      // run ID matches scriptRunIdAtSubmit, it must not be mistaken for the
+      // run we triggered, so the input stays disabled.
       rerenderWithContexts(<ChatInput {...props} />, {
         scriptRunContext: {
           scriptRunState: ScriptRunState.NOT_RUNNING,
           scriptRunId: "in-flight-run",
+          scriptRunFinishedId: "in-flight-run",
           scriptRunFinishedSequence: 1,
           scriptRunFinishedFragmentIds: [],
         },
       })
       expect(screen.getByTestId("stChatInputTextArea")).toBeDisabled()
 
-      // Once our own run starts (new scriptRunId) and finishes, the input
-      // re-enables.
+      // When our triggered run starts (new scriptRunId, but scriptRunFinishedId
+      // still reflects the earlier in-flight finish), the input stays disabled.
+      rerenderWithContexts(<ChatInput {...props} />, {
+        scriptRunContext: {
+          scriptRunState: ScriptRunState.RUNNING,
+          scriptRunId: "triggered-run",
+          scriptRunFinishedId: "in-flight-run",
+          scriptRunFinishedSequence: 1,
+          scriptRunFinishedFragmentIds: [],
+        },
+      })
+      expect(screen.getByTestId("stChatInputTextArea")).toBeDisabled()
+
+      // Once our own run finishes, the input re-enables.
       rerenderWithContexts(<ChatInput {...props} />, {
         scriptRunContext: {
           scriptRunState: ScriptRunState.NOT_RUNNING,
           scriptRunId: "triggered-run",
+          scriptRunFinishedId: "triggered-run",
           scriptRunFinishedSequence: 2,
           scriptRunFinishedFragmentIds: [],
         },

@@ -38,6 +38,7 @@ type DataLoaderReturn = Pick<DataEditorProps, "getCellContent">
  * @param data - The Arrow data extracted from the proto message
  * @param numRows - The number of rows of the current state (includes row additions/deletions)
  * @param editingState - The editing state of the data editor
+ * @param showPendingEdits - Whether to keep rendering pending edits while editing is transiently disabled (e.g. during an in-flight commit_edits run)
  *
  * @returns the columns and the cell content getter compatible with glide-data-grid.
  */
@@ -45,7 +46,8 @@ function useDataLoader(
   data: Quiver,
   columns: BaseColumn[],
   numRows: number,
-  editingState: React.MutableRefObject<EditingState>
+  editingState: React.MutableRefObject<EditingState>,
+  showPendingEdits = false
 ): DataLoaderReturn {
   const getCellContent = useCallback(
     ([col, row]: readonly [number, number]): GridCell => {
@@ -69,8 +71,9 @@ function useDataLoader(
         const originalCol = column.indexNumber
         const originalRow = editingState.current.getOriginalRowIndex(row)
         const isAddedRow = editingState.current.isAddedRow(originalRow)
-        // Use editing state if editable or if it is an appended row
-        if (column.isEditable || isAddedRow) {
+        // Use editing state if editable, an appended row, or while preserving
+        // pending edits visually during an in-flight commit_edits run.
+        if (column.isEditable || isAddedRow || showPendingEdits) {
           // TODO(lukasmasuch): Investigate why this might throw an error when
           // the input data of a read-only dataframe changes its dimensions.
           // https://github.com/streamlit/streamlit/issues/10937
@@ -119,7 +122,7 @@ function useDataLoader(
         )
       }
     },
-    [columns, numRows, data, editingState]
+    [columns, numRows, data, editingState, showPendingEdits]
   )
 
   return {

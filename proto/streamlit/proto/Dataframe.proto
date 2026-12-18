@@ -71,6 +71,21 @@ message Dataframe {
   // batches values until submit.
   bool ignore_rerun = 16;
 
+  // Tells the frontend to discard its pending edits (for example after
+  // commit_edits succeeds). Sent with has_one_shot_effect so it applies even
+  // when arrow_data is unchanged.
+  bool clear_editing_state = 17;
+
+  // When true (commit_edits is configured), the frontend disables editing as
+  // soon as an edit batch is submitted and keeps it disabled until the
+  // matching full-script or fragment rerun finishes.
+  bool disable_on_edit = 18;
+
+  // Optional submission token echoed alongside clear_editing_state so the
+  // browser ignores a late repeat clear if a newer edit batch was already
+  // submitted.
+  optional string cleared_submission_id = 19;
+
   // Available editing modes:
   enum EditingMode {
     READ_ONLY = 0; // Read-only table.

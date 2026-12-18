@@ -245,4 +245,43 @@ describe("useDataLoader hook", () => {
     // We should get an error cell since an error is thrown in the try/catch block
     expect(isErrorCell(result.current.getCellContent([1, 0]))).toBe(true)
   })
+
+  it.each([
+    { showPendingEdits: false, expectedValue: "foo" },
+    { showPendingEdits: true, expectedValue: "pending-edit" },
+  ])(
+    "returns $expectedValue on non-editable columns when showPendingEdits is $showPendingEdits",
+    ({ showPendingEdits, expectedValue }) => {
+      const arrowData: ArrowData.$Properties = { data: UNICODE }
+      const data = new Quiver(arrowData)
+      const numRows = data.dimensions.numRows
+      const readOnlyColumns = MOCK_COLUMNS.map(col =>
+        TextColumn({
+          ...col,
+          isEditable: false,
+        })
+      )
+
+      const { result } = renderHook(() => {
+        const editingStateRef = useRef<EditingState>(new EditingState(numRows))
+        editingStateRef.current.setCell(1, 0, {
+          kind: GridCellKind.Text,
+          displayData: "pending-edit",
+          data: "pending-edit",
+          allowOverlay: true,
+        })
+        return useDataLoader(
+          data,
+          readOnlyColumns,
+          numRows,
+          editingStateRef,
+          showPendingEdits
+        )
+      })
+
+      const cell = result.current.getCellContent([1, 0])
+      expect(readOnlyColumns[1].getCellValue(cell)).toEqual(expectedValue)
+      expect(cell).toMatchObject({ readonly: true })
+    }
+  )
 })

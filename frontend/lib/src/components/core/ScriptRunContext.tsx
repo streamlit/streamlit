@@ -20,6 +20,11 @@ import { ScriptRunState } from "~lib/ScriptRunState"
 
 export const INITIAL_SCRIPT_RUN_ID = "<null>"
 
+export interface ScriptRunFinishedInfo {
+  sequence: number
+  scriptRunId: string
+}
+
 export interface ScriptRunContextProps {
   /**
    * The app's current ScriptRunState. This is used in combination with
@@ -64,18 +69,54 @@ export interface ScriptRunContextProps {
    * Lets widgets detect that a run finished. Bumped on every scriptFinished
    * message (a monotonic counter, so consecutive finishes stay distinct).
    *
-   * Consumed by: ChatInput, TextInput
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope), TextInput
    */
   scriptRunFinishedSequence: number
 
   /**
-   * IDs of the fragments that ran in the run that just finished; empty for a
-   * full-script run. A single rerun can batch multiple fragments (e.g. several
-   * run_every auto-reruns coming due at once), so this may contain more than one.
+   * The `scriptRunId` of the run that just finished. Widgets compare it with
+   * the run ID that was active when they submitted, so a run already in flight
+   * cannot count as the run their submission triggered.
    *
-   * Consumed by: ChatInput
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedId: string
+
+  /**
+   * IDs of the fragments that ran in the run that just finished; empty for a
+   * full-script run. One run can include several fragments (for example,
+   * several run_every reruns coming due at once). Fragments whose output was
+   * dropped are left out, so their widgets stay locked until that fragment's
+   * own rerun finishes.
+   *
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
    */
   scriptRunFinishedFragmentIds: Array<string>
+
+  /**
+   * True when the most recent scriptFinished message ended with
+   * `FINISHED_EARLY_FOR_RERUN` (output superseded by a queued rerun).
+   *
+   * Consumed by: DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedEarly?: boolean
+
+  /**
+   * Latest attributed finish per scope (`""` for full-script runs, or a
+   * fragment ID). Allows widgets that unmount while a run is in flight and
+   * remount after an unrelated fragment finishes to observe their own run's
+   * completion.
+   *
+   * Consumed by: ChatInput, DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
+
+  /**
+   * Latest terminal (non-`FINISHED_EARLY_FOR_RERUN`) finish per scope.
+   *
+   * Consumed by: DataFrame (via useSubmittedRunScope)
+   */
+  scriptRunTerminalFinishedByScope?: ReadonlyMap<string, ScriptRunFinishedInfo>
 
   /**
    * Stops the currently running script. Used by widgets that provide a stop
@@ -101,7 +142,9 @@ export const ScriptRunContext = createContext<ScriptRunContextProps>({
   scriptRunId: INITIAL_SCRIPT_RUN_ID,
   fragmentIdsThisRun: [],
   scriptRunFinishedSequence: 0,
+  scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
   scriptRunFinishedFragmentIds: [],
+  scriptRunFinishedEarly: false,
   stopScript: noop,
 })
 

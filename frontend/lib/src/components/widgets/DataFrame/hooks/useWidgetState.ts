@@ -33,7 +33,6 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import type { BaseColumn } from "~lib/components/widgets/DataFrame/columns"
 import { useDebouncedCallback } from "~lib/hooks/useDebouncedCallback"
-import { useExecuteWhenChanged } from "~lib/hooks/useExecuteWhenChanged"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import EditingState, { getColumnName } from "./EditingState"
@@ -41,6 +40,78 @@ import EditingState, { getColumnName } from "./EditingState"
 // Debounce time for triggering a widget state update
 // This prevents rapid updates to the widget state.
 export const DEBOUNCE_TIME_MS = 150
+
+const EMPTY_EDITING_STATE_JSON = new EditingState(0).toJson([])
+const LAST_CLEARED_SUBMISSION_ID_KEY = "lastClearedSubmissionId"
+
+/**
+ * Monotonic client-side token attached to `commit_edits` submissions so the
+ * backend can distinguish a stale queued snapshot (e.g. a `run_every` timer
+ * firing during a slow commit) from a genuinely repeated user edit.
+ */
+let nextEditSubmissionId = 0
+
+function getSubmissionId(
+  widgetStateJson: string | undefined
+): string | undefined {
+  if (
+    isNullOrEmptyString(widgetStateJson) ||
+    !widgetStateJson.includes('"_submission_id"')
+  ) {
+    return undefined
+  }
+  try {
+    const parsed = JSON.parse(widgetStateJson) as Record<string, unknown>
+    const subId = parsed._submission_id
+    return typeof subId === "string" || typeof subId === "number"
+      ? String(subId)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Returns true if an element's `clearEditingState` applies to the currently
+ * stored batch (either un-tokenized or matching the stored `_submission_id`).
+ * Only inspects `WidgetStateManager` when a tokenized clear is present.
+ */
+function doesClearMatchCurrentBatch(
+  element: DataframeProto,
+  widgetMgr: WidgetStateManager | undefined
+): boolean {
+  const clearedSubmissionId = element.clearedSubmissionId ?? ""
+  if (!widgetMgr || isNullOrEmptyString(clearedSubmissionId)) {
+    return true
+  }
+  const currentStoredSubmissionId = getSubmissionId(
+    widgetMgr.getStringValue({ id: element.id, formId: element.formId })
+  )
+  return (
+    currentStoredSubmissionId === undefined ||
+    currentStoredSubmissionId === clearedSubmissionId
+  )
+}
+
+function stripTransportMetadata(
+  widgetStateJson: string | undefined
+): string | undefined {
+  if (
+    isNullOrEmptyString(widgetStateJson) ||
+    (!widgetStateJson.includes('"_submission_id"') &&
+      !widgetStateJson.includes('"_last_cleared_submission_id"'))
+  ) {
+    return widgetStateJson
+  }
+  try {
+    const parsed = JSON.parse(widgetStateJson) as Record<string, unknown>
+    delete parsed._submission_id
+    delete parsed._last_cleared_submission_id
+    return JSON.stringify(parsed)
+  } catch {
+    return widgetStateJson
+  }
+}
 
 /**
  * Selection JSON persisted on the widget. The arrays are optional because a
@@ -188,6 +259,12 @@ interface UseWidgetStateParams {
   fragmentId?: string
   originalNumRows: number
   originalColumns: BaseColumn[]
+  /** True when the grid is currently disabled (including commit lock or app-wide disconnect). */
+  isDisabled?: boolean
+  /** True only while a transient commit_edits lock is active (independent of explicit disabled). */
+  isDisabledDuringCommit?: boolean
+  /** Invoked when a changed edit batch is submitted to WidgetStateManager. */
+  onEditBatchSubmitted?: () => void
 }
 
 interface UseWidgetStateReturn {
@@ -256,8 +333,12 @@ function useWidgetState({
   fragmentId,
   originalNumRows,
   originalColumns,
+  isDisabled,
+  isDisabledDuringCommit = false,
+  onEditBatchSubmitted,
 }: UseWidgetStateParams): UseWidgetStateReturn {
   const { READ_ONLY } = DataframeProto.EditingMode
+  const isGridDisabled = isDisabled ?? isDisabledDuringCommit
 
   // EditingState management
   const editingStateRef = useRef<EditingState>(
@@ -270,14 +351,95 @@ function useWidgetState({
   // match the current source data).
   const [editStateHydrationCount, setEditStateHydrationCount] = useState(0)
 
-  // Reset editing state when originalNumRows changes.
-  // Using useExecuteWhenChanged instead of useEffect to follow React best practices
-  // for adjusting state when props change (avoids extra render cycle).
-  // See: https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
-  useExecuteWhenChanged(() => {
-    editingStateRef.current = new EditingState(originalNumRows)
-    setNumRows(editingStateRef.current.getNumRows())
-  }, [originalNumRows])
+  /**
+   * Tracks the last element reference whose one-shot clear ran during render so
+   * re-renders with the same element do not wipe subsequent edits. Reset to
+   * null as soon as a normal delta replaces it so large Arrow payloads are not
+   * retained across reruns.
+   */
+  const [lastClearedElement, setLastClearedElement] =
+    useState<DataframeProto | null>(() =>
+      element.clearEditingState ? element : null
+    )
+  /**
+   * Tracks the last element reference whose clear effect wrote empty state to
+   * `WidgetStateManager`, separate from render-time `lastClearedElement` so
+   * StrictMode double-renders still run the effect once per clear delta.
+   */
+  const processedClearEffectRef = useRef<DataframeProto | null>(null)
+  const lastClearedSubmissionIdRef = useRef<string | undefined>(
+    widgetMgr && !isNullOrEmptyString(element.id)
+      ? widgetMgr.getElementState<string>(
+          element.id,
+          LAST_CLEARED_SUBMISSION_ID_KEY
+        )
+      : undefined
+  )
+  const [prevOriginalNumRows, setPrevOriginalNumRows] =
+    useState(originalNumRows)
+
+  // Remember column editability from the last enabled render. When
+  // clearEditingState arrives while the grid is temporarily disabled (either
+  // during an in-flight commit or across an app-wide disconnect disable, which
+  // marks every column in originalColumns non-editable), draft-row detection
+  // uses these unlocked columns instead.
+  const unlockedColumnsRef = useRef(originalColumns)
+  useEffect(() => {
+    if (!isGridDisabled) {
+      unlockedColumnsRef.current = originalColumns
+    }
+  }, [isGridDisabled, originalColumns])
+
+  // Apply one-shot backend edit clearing synchronously during render so stale
+  // pending edits do not flash or get reconciled onto committed data. Preserve
+  // local incomplete draft rows (which EditingState.toJson omits from the
+  // submitted batch) so committing another edit does not discard them.
+  if (element.clearEditingState && lastClearedElement !== element) {
+    setLastClearedElement(element)
+    const rowCountChanged = prevOriginalNumRows !== originalNumRows
+    if (rowCountChanged) {
+      setPrevOriginalNumRows(originalNumRows)
+    }
+    const columnsForDraftCheck = isGridDisabled
+      ? unlockedColumnsRef.current
+      : originalColumns
+    if (doesClearMatchCurrentBatch(element, widgetMgr)) {
+      if (!isNullOrEmptyString(element.clearedSubmissionId)) {
+        lastClearedSubmissionIdRef.current = element.clearedSubmissionId
+      }
+      const incompleteDraftRows =
+        editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
+      const nextEditingState = new EditingState(originalNumRows)
+      incompleteDraftRows.forEach(row => nextEditingState.addRow(row))
+      editingStateRef.current = nextEditingState
+      setNumRows(nextEditingState.getNumRows())
+    } else if (rowCountChanged) {
+      // Rebase EditingState to the new baseline row count while preserving the
+      // newer unacknowledged batch and any local incomplete draft rows. Use
+      // columnsForDraftCheck so incomplete drafts are omitted from toJson while
+      // locked (when originalColumns are all non-editable) and not duplicated.
+      const preservedJson = editingStateRef.current.toJson(
+        columnsForDraftCheck
+      )
+      const incompleteDraftRows =
+        editingStateRef.current.getIncompleteAddedRows(columnsForDraftCheck)
+      const rebasedState = new EditingState(originalNumRows)
+      rebasedState.fromJson(preservedJson, columnsForDraftCheck)
+      incompleteDraftRows.forEach(row => rebasedState.addRow(row))
+      editingStateRef.current = rebasedState
+      setNumRows(rebasedState.getNumRows())
+    }
+  } else {
+    if (!element.clearEditingState && lastClearedElement !== null) {
+      setLastClearedElement(null)
+    }
+    // Reset editing state when originalNumRows changes on a normal render.
+    if (prevOriginalNumRows !== originalNumRows) {
+      setPrevOriginalNumRows(originalNumRows)
+      editingStateRef.current = new EditingState(originalNumRows)
+      setNumRows(editingStateRef.current.getNumRows())
+    }
+  }
 
   /**
    * Resets the editing state to a fresh state
@@ -308,9 +470,15 @@ function useWidgetState({
    */
   useEffect(
     () => {
-      if (element.editingMode === READ_ONLY || !widgetMgr) {
-        // We don't need to load the initial widget state
-        // for read-only dataframes.
+      if (
+        element.editingMode === READ_ONLY ||
+        !widgetMgr ||
+        (element.clearEditingState &&
+          doesClearMatchCurrentBatch(element, widgetMgr))
+      ) {
+        // We don't need to load the initial widget state for read-only
+        // dataframes, or when the backend cleared the current batch on this
+        // render (e.g. a remount caused by commit_edits inserting elements).
         return
       }
 
@@ -337,26 +505,48 @@ function useWidgetState({
   )
 
   /**
-   * Inner sync of editing state to the widget manager.
-   * `syncEditState` debounces this, except when `on_change="ignore"`.
+   * Writes the current editing state to `WidgetStateManager` if it changed.
+   * `syncEditState` debounces this by default, or flushes in a microtask for
+   * `on_change="ignore"` and `disableOnEdit` (`commit_edits`).
    */
   const innerSyncEditState = useCallback(() => {
-    if (!widgetMgr) {
+    if (!widgetMgr || isDisabledDuringCommit) {
       return
     }
 
     const currentEditingState = editingStateRef.current.toJson(originalColumns)
-    let currentWidgetState = widgetMgr.getStringValue({
+    const rawWidgetState = widgetMgr.getStringValue({
       id: element.id,
       formId: element.formId,
     })
 
-    // Create an empty widget state when the manager has no value yet.
-    currentWidgetState ??= new EditingState(0).toJson([])
+    // Compare canonical editing state (without internal transport tokens)
+    // and treat an unset widget value as empty.
+    const currentWidgetState =
+      stripTransportMetadata(rawWidgetState) ?? EMPTY_EDITING_STATE_JSON
 
     // Only update if there is actually a difference between editing and widget state
     if (currentEditingState !== currentWidgetState) {
-      widgetMgr.setStringValue(element.id, currentEditingState, {
+      const lastClearedSubmissionId =
+        lastClearedSubmissionIdRef.current ??
+        (!isNullOrEmptyString(element.id)
+          ? widgetMgr.getElementState<string>(
+              element.id,
+              LAST_CLEARED_SUBMISSION_ID_KEY
+            )
+          : undefined)
+      const valueToStore =
+        element.disableOnEdit &&
+        currentEditingState !== EMPTY_EDITING_STATE_JSON
+          ? JSON.stringify({
+              ...(JSON.parse(currentEditingState) as Record<string, unknown>),
+              _submission_id: ++nextEditSubmissionId,
+              ...(!isNullOrEmptyString(lastClearedSubmissionId)
+                ? { _last_cleared_submission_id: lastClearedSubmissionId }
+                : {}),
+            })
+          : currentEditingState
+      widgetMgr.setStringValue(element.id, valueToStore, {
         formId: element.formId,
         fragmentId,
         fromUser: true,
@@ -365,14 +555,18 @@ function useWidgetState({
         // commit timing).
         ...(element.ignoreRerun ? { triggerRerun: false } : {}),
       })
+      onEditBatchSubmitted?.()
     }
   }, [
     originalColumns,
     element.id,
     element.formId,
     element.ignoreRerun,
+    element.disableOnEdit,
     widgetMgr,
     fragmentId,
+    isDisabledDuringCommit,
+    onEditBatchSubmitted,
   ])
 
   const {
@@ -381,29 +575,74 @@ function useWidgetState({
     cancel: cancelSyncEditState,
   } = useDebouncedCallback(innerSyncEditState, DEBOUNCE_TIME_MS)
 
+  // Synchronize WidgetStateManager when the backend signals a one-shot edit
+  // clear, and cancel any pending debounced edit sync.
+  useEffect(() => {
+    if (!element.clearEditingState) {
+      processedClearEffectRef.current = null
+      return
+    }
+    if (processedClearEffectRef.current === element) {
+      return
+    }
+
+    processedClearEffectRef.current = element
+
+    if (!doesClearMatchCurrentBatch(element, widgetMgr)) {
+      // Ignore a late repeat clear for an older batch when a newer edit
+      // batch is already stored in WidgetStateManager.
+      return
+    }
+
+    cancelSyncEditState()
+
+    if (widgetMgr) {
+      if (
+        !isNullOrEmptyString(element.id) &&
+        !isNullOrEmptyString(element.clearedSubmissionId)
+      ) {
+        lastClearedSubmissionIdRef.current = element.clearedSubmissionId
+        widgetMgr.setElementState(
+          element.id,
+          LAST_CLEARED_SUBMISSION_ID_KEY,
+          element.clearedSubmissionId
+        )
+      }
+      widgetMgr.setStringValue(element.id, EMPTY_EDITING_STATE_JSON, {
+        formId: element.formId,
+        fragmentId,
+        fromUser: false,
+      })
+    }
+  }, [element, widgetMgr, fragmentId, cancelSyncEditState])
+
   const innerSyncEditStateRef = useRef(innerSyncEditState)
   // Assigned during render (not in an effect) so a microtask queued by
   // render-time edit reconciliation uses this render's columns and id.
   innerSyncEditStateRef.current = innerSyncEditState
-  const ignoreSyncScheduledRef = useRef(false)
+  const microtaskSyncScheduledRef = useRef(false)
 
   /**
    * Writes the editing state to the widget manager.
    *
    * - Default mode: debounced, to coalesce reruns.
-   * - `on_change="ignore"`: written in a microtask, so a button click right
-   *   after the commit still includes the edit. One microtask covers a
-   *   multi-row paste and also runs after render-time reconciliation.
+   * - `on_change="ignore"` or `disableOnEdit` (`commit_edits`): written in a
+   *   microtask. One microtask still coalesces a multi-row paste, while
+   *   engaging the commit lock before the user can open an adjacent cell
+   *   overlay during the debounce window.
    */
   const syncEditState = useCallback(() => {
-    if (element.ignoreRerun) {
+    if (isDisabledDuringCommit) {
+      return
+    }
+    if (element.ignoreRerun || element.disableOnEdit) {
       cancelSyncEditState()
-      if (ignoreSyncScheduledRef.current) {
+      if (microtaskSyncScheduledRef.current) {
         return
       }
-      ignoreSyncScheduledRef.current = true
+      microtaskSyncScheduledRef.current = true
       queueMicrotask(() => {
-        ignoreSyncScheduledRef.current = false
+        microtaskSyncScheduledRef.current = false
         // Not cancelled on unmount. This microtask runs before passive-effect
         // cleanup, and a same-turn remount hydrates the edit from this write.
         innerSyncEditStateRef.current()
@@ -411,7 +650,13 @@ function useWidgetState({
       return
     }
     debouncedSyncEditState()
-  }, [element.ignoreRerun, cancelSyncEditState, debouncedSyncEditState])
+  }, [
+    isDisabledDuringCommit,
+    element.ignoreRerun,
+    element.disableOnEdit,
+    cancelSyncEditState,
+    debouncedSyncEditState,
+  ])
 
   /**
    * Creates a function to sync selection state with the widget manager.

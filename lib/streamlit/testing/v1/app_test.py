@@ -295,7 +295,7 @@ class _AppTestSessionState:
         return self._state[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
-        self._state[key] = value
+        self._state.set_pre_run_value(key, value)
 
     def __delitem__(self, key: str) -> None:
         del self._state[key]
@@ -1221,7 +1221,9 @@ class AppTest:
         - A keyed editor's session state value is the edit state
           (``edited_rows``, ``added_rows``, ``deleted_rows``). Assigning
           that state on ``at.session_state`` before ``.run()`` changes the
-          table the script receives. ``.value`` stays the input table.
+          table the script receives. ``.value`` stays the input table unless
+          ``commit_edits`` returns a new baseline, in which case ``.value``
+          updates to the committed table and ``at.session_state[key]`` clears.
         - The script rejects ``st.session_state`` writes to that key.
 
         Returns

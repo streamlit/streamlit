@@ -1151,7 +1151,8 @@ class ColorPicker(Widget):
 class Dataframe(Element):
     """A representation of ``st.dataframe`` and ``st.data_editor``.
 
-    ``.value`` is the input table as a pandas DataFrame, without cell edits.
+    ``.value`` returns the input table without pending edits. After a
+    successful ``commit_edits`` callback, it returns the callback's DataFrame.
     ``set_value()`` raises ``AppTestError`` and leaves that table unchanged.
     Tables whose ``editing_mode`` is not ``"read_only"`` are also listed on
     ``AppTest.data_editor``.

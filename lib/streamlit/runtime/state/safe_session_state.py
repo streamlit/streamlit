@@ -14,11 +14,17 @@
 
 from __future__ import annotations
 
-import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from streamlit.runtime.scriptrunner_utils.exceptions import (
+    RerunException,
+    StopException,
+)
+from streamlit.runtime.state.session_state import _RUN_EPOCH_LOCAL, _UNSET
+
 if TYPE_CHECKING:
+    import threading
     from collections.abc import Callable, Generator, Mapping
 
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
@@ -41,15 +47,22 @@ class SafeSessionState:
     _state: SessionState
     _lock: threading.RLock
     _yield_callback: Callable[[], None]
+    _emitted_reset_tokens: dict[str, str]
+    _run_epoch: int
 
     def __init__(self, state: SessionState, yield_callback: Callable[[], None]) -> None:
         # Fields must be set using the object's setattr method to avoid
         # infinite recursion from trying to look up the fields we're setting.
         object.__setattr__(self, "_state", state)
-        # TODO: we'd prefer this be a threading.Lock instead of RLock -
-        #  but `call_callbacks` first needs to be rewritten.
-        object.__setattr__(self, "_lock", threading.RLock())
+        # Share the underlying SessionState's lock so concurrent ScriptRunners
+        # (under runner.fastReruns) serialize all SessionState access.
+        object.__setattr__(self, "_lock", state._lock)
         object.__setattr__(self, "_yield_callback", yield_callback)
+        object.__setattr__(self, "_emitted_reset_tokens", {})
+        # Snapshot the current epoch without acquiring state._lock because
+        # __init__ runs on the server event loop in AppSession._create_scriptrunner;
+        # reruns update _run_epoch atomically under state._lock in on_script_will_rerun.
+        object.__setattr__(self, "_run_epoch", state._run_epoch)
 
     def register_widget(
         self, metadata: WidgetMetadata[T], user_key: str | None
@@ -67,17 +80,29 @@ class SafeSessionState:
         is_history_navigation: bool = False,
     ) -> None:
         self._yield_callback()
-        with self._lock:
-            # TODO: rewrite this to copy the callbacks list into a local
-            #  variable so that we don't need to hold our lock for the
-            #  duration. (This will also allow us to downgrade our RLock
-            #  to a Lock.)
+        self._emitted_reset_tokens.clear()
+
+        def _record_run_epoch(epoch: int) -> None:
+            # Bypass SafeSessionState.__setattr__ (which writes to session state).
+            object.__setattr__(self, "_run_epoch", epoch)  # noqa: PLC2801
+
+        prev_receiver = getattr(_RUN_EPOCH_LOCAL, "receiver", None)
+        _RUN_EPOCH_LOCAL.receiver = _record_run_epoch
+        try:
+            # SessionState.on_script_will_rerun advances _run_epoch, ingests
+            # widget states, records tracked changes, and collects Path-1
+            # callbacks in one critical section (recording _run_epoch before any
+            # callback can raise or stop), then releases the lock while invoking
+            # user callbacks so a blocking callback never stalls a fastReruns
+            # replacement runner.
             self._state.on_script_will_rerun(
                 fresh_widget_states,
                 replay_trigger_states=replay_trigger_states,
                 replay_trigger_values=replay_trigger_values,
                 is_history_navigation=is_history_navigation,
             )
+        finally:
+            _RUN_EPOCH_LOCAL.receiver = prev_receiver
 
     def on_script_finished(
         self,
@@ -86,8 +111,13 @@ class SafeSessionState:
         remove_stale_widgets: bool = True,
     ) -> None:
         with self._lock:
+            emitted_tokens = dict(self._emitted_reset_tokens)
+            self._emitted_reset_tokens.clear()
             self._state.on_script_finished(
-                widget_ids_this_run, remove_stale_widgets=remove_stale_widgets
+                widget_ids_this_run,
+                remove_stale_widgets=remove_stale_widgets,
+                emitted_reset_tokens=emitted_tokens,
+                run_epoch=self._run_epoch,
             )
 
     def maybe_check_serializable(self) -> None:
@@ -114,6 +144,93 @@ class SafeSessionState:
         self._yield_callback()
         with self._lock:
             self._state.reset_state_value(user_key, value)
+
+    def get_incoming_widget_wire_bytes(self, widget_id: str) -> bytes | None:
+        """Return the raw serialized ``WidgetStateProto`` bytes for ``widget_id``
+        from the interaction that triggered this run, if any.
+        """
+        with self._lock:
+            return self._state.get_incoming_widget_wire_bytes(widget_id)
+
+    def claim_widget_change(self, widget_id: str) -> bool:
+        """Atomically claim ``widget_id``'s incoming change after a yield check
+        so only one runner processes a batch and failed attempts are not retried.
+        """
+        self._yield_callback()
+        with self._lock:
+            return self._state.claim_widget_change(widget_id)
+
+    def release_widget_change_claim(self, widget_id: str) -> None:
+        """Release the in-flight claim for ``widget_id`` after its callback exits."""
+        with self._lock:
+            self._state.release_widget_change_claim(widget_id)
+
+    def is_widget_change_in_flight(self, widget_id: str) -> bool:
+        """Return whether another runner is currently executing a claimed change for ``widget_id``."""
+        with self._lock:
+            return self._state.is_widget_change_in_flight(widget_id)
+
+    def record_emitted_widget_reset(self, widget_id: str, reset_token: str) -> None:
+        """Record that this runner enqueued a clear delta for ``reset_token``
+        so only this runner's completed finish can retire it.
+        """
+        with self._lock:
+            self._emitted_reset_tokens[widget_id] = reset_token
+
+    def reset_widget_value(
+        self,
+        widget_id: str,
+        value: Any,
+        *,
+        expected_value: Any = _UNSET,
+        expected_wire_bytes: bytes | None = None,
+        reset_token: str = "",
+    ) -> bool:
+        """Reset a widget's value so this run and the next rerun both observe ``value``."""
+        try:
+            self._yield_callback()
+        except (RerunException, StopException):
+            # Record the completed batch via compare-and-clear before
+            # propagating a rerun or fastReruns StopException so a completed
+            # write cannot replay against shifted rows, while newer pending
+            # submissions are protected by expected_value.
+            with self._lock:
+                self._state.reset_widget_value(
+                    widget_id,
+                    value,
+                    expected_value=expected_value,
+                    expected_wire_bytes=expected_wire_bytes,
+                    reset_token=reset_token,
+                )
+            raise
+        with self._lock:
+            return self._state.reset_widget_value(
+                widget_id,
+                value,
+                expected_value=expected_value,
+                expected_wire_bytes=expected_wire_bytes,
+                reset_token=reset_token,
+            )
+
+    def get_pending_widget_reset_token(self, widget_id: str) -> str | None:
+        """Return the reset token if the widget's next render must tell the
+        browser to discard a consumed value, or ``None`` otherwise.
+        """
+        with self._lock:
+            return self._state.get_pending_widget_reset_token(widget_id)
+
+    def acknowledge_widget_reset_token(self, widget_id: str, reset_token: str) -> None:
+        """Retire a pending reset token once a browser submission proves it
+        already applied that clear delta.
+        """
+        with self._lock:
+            self._state.acknowledge_widget_reset_token(widget_id, reset_token)
+
+    def set_pre_run_value(self, user_key: str, value: Any) -> None:
+        """Set a session_state value outside an active script run (for AppTest)."""
+        self._yield_callback()
+        with self._lock:
+            self._state.set_pre_run_value(user_key, value)
 
     @property
     def filtered_state(self) -> dict[str, Any]:
