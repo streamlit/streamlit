@@ -1,0 +1,292 @@
+---
+author: lukasmasuch
+created: 2026-12-18
+---
+
+# Configurable login lifetime for `st.login`
+
+## Summary
+
+Add a `cookie_ttl` setting to the `[auth]` section of `secrets.toml` that controls how
+long a user stays logged in after `st.login()`. It replaces the fixed 30-day lifetime of
+the identity cookie. Streamlit enforces it on the server, including in sessions that are
+already open.
+
+## Problem
+
+[#10161](https://github.com/streamlit/streamlit/issues/10161) (18 👍) asks to configure
+the 30-day lifetime of the login cookie. It names two use cases:
+
+1. **Low-security apps** (internal dashboards, demos) want users to stay logged in longer,
+   or never be asked again.
+2. **High-security apps** want users to log in more often, for example once a day.
+
+**Current behavior:**
+
+- At login, Streamlit sets the identity cookie (`_streamlit_user`) and the token cookie
+  (`_streamlit_user_tokens`) with a fixed 30-day `Max-Age`. The lifetime counts from login
+  and activity doesn't extend it.
+- The server accepts cookie signatures up to 31 days old. The extra day is inherited from
+  Tornado's defaults and isn't needed: browsers already drop the cookie at 30 days.
+- `st.user` reads the cookie only when a session connects or reconnects. A tab that stays
+  connected keeps the user logged in after the cookie has expired.
+
+**Workarounds:** There is no way to stay logged in for longer than 30 days. To make the
+login shorter, the `st.user` docs tell developers to check the ID token's claims
+themselves:
+
+```python
+import time
+
+import streamlit as st
+
+if st.user.is_logged_in and time.time() - st.user.iat > 24 * 60 * 60:
+    st.logout()
+```
+
+Every page has to repeat this check, and `st.logout()` also ends the session at the
+identity provider, which the app may not want.
+[#16888](https://github.com/streamlit/streamlit/issues/16888) (device-bound sessions)
+lists this check as one of only two app-level mitigations for stolen cookies.
+
+## Proposal
+
+### Configuration
+
+```toml
+[auth]
+redirect_uri = "https://example.com/oauth2callback"
+cookie_secret = "xxx"
+cookie_ttl = "1d"
+```
+
+`cookie_ttl : str`: how long a login lasts, counted from the moment the user logs in.
+If it isn't set (default), logins last 30 days, as they do today.
+
+- **Accepted values:** a duration string with a unit, in the same string format as `ttl`
+  in `st.cache_data`, such as `"30d"`, `"12h"`, `"90m"`, `"1h30m"`, or `"1w"`.
+- **Range:** greater than zero and at most `"400d"`.
+- **Shared setting:** like `redirect_uri` and `cookie_secret`, it's read from `[auth]` and
+  applies to every provider. It works the same in `secrets.toml` and in
+  `st.App(secrets=...)`.
+
+Apps need no code changes. The usual login pattern picks up the configured lifetime:
+
+```python
+import streamlit as st
+
+if not st.user.is_logged_in:
+    st.button("Log in", on_click=st.login)
+    st.stop()
+
+st.write(f"Hello, {st.user.name}!")
+```
+
+### Naming
+
+**Option 1: `cookie_ttl`** ✅ PREFERRED
+
+- Pros: Sits next to `cookie_secret` and names what the docs already describe ("the
+  identity cookie will expire after 30 days"). Reuses `ttl` from `st.cache_data`,
+  `st.cache_resource`, and `st.connection`, where it also means "how long until
+  something created now expires" ($7, $10). The issue suggests this name.
+- Cons: Names the mechanism, not the outcome ($8). This is acceptable because the people
+  editing `[auth]` already set `cookie_secret`, and cookie expiry is the standard term for
+  this concept, which is the exception $8 allows.
+
+**Option 2: `cookie_max_age`**
+
+- Pros: Mirrors the HTTP `Max-Age` cookie attribute.
+- Cons: OIDC has its own `max_age` authorization parameter, which developers set in
+  `client_kwargs` to force users to re-enter their credentials. Two `max_age` settings in
+  the same section with different meanings and units invite mistakes.
+
+**Option 3: `login_ttl` or `login_expiration`**
+
+- Pros: Names the outcome.
+- Cons: Easy to confuse with the login round trip itself, which Streamlit already limits
+  to a few minutes, and with the identity provider's own session, which this setting
+  doesn't end. $8 says a name must not promise more than the feature delivers.
+
+### Values
+
+- **Units are required.** `cookie_ttl = 30` raises. This deliberately departs from the
+  $45 duration grammar, which accepts a bare number as seconds, and follows its rule to
+  require a unit where readers would misread a bare number. In a secrets file, next to
+  docs that say "30 days", a bare `30` reads as days. A unitless string is worse: `"30"`
+  parses as 30 nanoseconds in the `ttl` string format, so it raises too. Following $4,
+  numbers can be accepted as seconds later if users ask for it.
+- **No "never".** Browsers cap cookie lifetimes: Chrome has limited them to 400 days
+  since 2022, as RFC 6265bis recommends, and Safari can drop cookies sooner. A value above
+  `"400d"` raises and names `"400d"` as the longest supported lifetime, instead of
+  promising something the browser won't keep ($43).
+- **Zero and negative durations raise.**
+
+### Behavior
+
+**What the lifetime controls:**
+
+1. **Browser:** Both auth cookies get a `Max-Age` equal to `cookie_ttl` at login. Activity
+   doesn't extend the lifetime, as today.
+2. **Server:** Streamlit rejects auth cookies that were signed longer ago than
+   `cookie_ttl`. A copied cookie, or one kept by a browser that ignores `Max-Age`, stops
+   working at the same time ($48). There is no extra grace day.
+3. **Open sessions:** Once `cookie_ttl` has passed since login, `st.user` reports the user
+   as logged out from the next script run of that session, even while the tab stays
+   connected.
+
+Point 3 changes today's behavior. The options:
+
+**Option A: Also enforce the lifetime in open sessions** ✅ PREFERRED
+
+- Pros: The setting means what it says: nobody stays logged in longer than `cookie_ttl`.
+  Short lifetimes such as `"1h"` also work for users who keep a tab open all day, so apps
+  no longer need the manual `iat` check. The cost is one timestamp comparison per run.
+- Cons: A user can be logged out between two interactions. Logging in again starts a new
+  session, so their widget state is lost. Any absolute timeout has this cost.
+
+**Option B: Enforce the lifetime only when a session connects**
+
+- Pros: Matches today's behavior exactly.
+- Cons: A connected tab keeps the user logged in indefinitely, so short lifetimes mostly
+  don't apply to active users, and high-security apps still need the manual check.
+
+Details for Option A:
+
+- Streamlit checks the lifetime at the start of each script run, including fragment runs,
+  so `st.user` doesn't change partway through a run ($33).
+- Streamlit doesn't rerun the app when the lifetime ends. The app shows the logged-out
+  state on its next rerun, whether that comes from an interaction, `st.rerun()`, or
+  `run_every`. An app that must hide content promptly can add
+  `st.set_page_config(run_every=...)`.
+- "Logged out" means the same as having no cookie: `st.user.is_logged_in` is `False` and
+  the identity claims and `st.user.tokens` are gone. Streamlit doesn't contact the
+  identity provider, so its session is not ended.
+
+**Changing the setting:**
+
+- Streamlit reads `cookie_ttl` each time it sets or checks a cookie, so edits to
+  `secrets.toml` apply without a restart.
+- Lowering the value applies at once to existing logins, including open sessions, because
+  Streamlit measures each login against the current value.
+- Raising the value applies only to new logins. Browsers still drop existing cookies at
+  the `Max-Age` they received.
+- To log out every user at once, rotate `cookie_secret`, as today.
+
+**Identity provider sessions:** `cookie_ttl` limits how long Streamlit trusts a login. It
+doesn't limit the provider's own session. When a login expires and the user calls
+`st.login()` again, a provider with an active session may sign them in without asking for
+credentials. With Streamlit's default `prompt="select_account"`, the user only picks their
+account. To require credentials again, configure the provider's session policy, or set
+`prompt = "login"` or `max_age` in `client_kwargs` where the provider supports them. This
+is the most likely surprise in
+the high-security use case, so the docs must state it next to `cookie_ttl`.
+
+**Failures:**
+
+- `st.login()` raises `StreamlitAuthError` for an invalid value, such as a missing unit, an
+  unparseable string, or a value that is zero, negative, or above `"400d"`. The message
+  names `cookie_ttl`, the problem, and an example such as `"1d"`. A missing `redirect_uri`
+  is reported the same way. The value is fixed for a deployment, so the developer sees
+  the error the first time they log in ($23).
+- `st.login()` also raises when `cookie_ttl` is set in a provider section such as
+  `[auth.google]`, and points to `[auth]`. Otherwise the setting would be silently ignored
+  and a short lifetime would quietly become 30 days ($23).
+- If the value becomes invalid after login, for example through a secrets edit, the server
+  logs an error and treats existing logins as expired. Users appear logged out, and the next
+  `st.login()` shows the error. The server never falls back to 30 days, because a mistyped
+  short lifetime would silently turn into a long one ($23, $44).
+
+**Data exposure:** No new data reaches the browser, `st.user`, or the logs. The login time
+comes from the signature timestamp that each auth cookie already carries.
+
+**Cost:** Apps without `[auth]` pay nothing. For apps with auth, Streamlit parses the value
+once per change and compares a timestamp once per run ($52).
+
+**Compatibility:**
+
+- When `cookie_ttl` isn't set, existing apps change in two ways, both release-note level:
+  the server accepts cookies for 30 days instead of 31 days, and a session that stays
+  connected for more than 30 days is logged out on its next run.
+- Cookies issued before the upgrade are measured from their signing time, so a shorter
+  `cookie_ttl` applies to them too.
+- Sessions that don't come from an `st.login()` cookie are unaffected. This includes
+  AppTest, agent API sessions, and identities from `server.trustedUserHeaders`.
+- The cookie names don't change, so the Community Cloud proxy's cookie allowlist keeps
+  working.
+
+### Examples
+
+**Log users in once per workday and require credentials each time** (default provider,
+Microsoft Entra ID):
+
+```toml
+[auth]
+redirect_uri = "https://example.com/oauth2callback"
+cookie_secret = "xxx"
+cookie_ttl = "10h"
+client_id = "xxx"
+client_secret = "xxx"
+server_metadata_url = "https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration"
+client_kwargs = { prompt = "login" }
+```
+
+**Keep users of an internal tool logged in as long as browsers allow** (named provider):
+
+```toml
+[auth]
+redirect_uri = "https://example.com/oauth2callback"
+cookie_secret = "xxx"
+cookie_ttl = "400d"
+
+[auth.google]
+client_id = "xxx"
+client_secret = "xxx"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+### Implementation notes
+
+- The setting is read and validated in `auth_util.py`: `validate_auth_credentials` checks
+  it, and a helper returns the lifetime in seconds with the 30-day default. String
+  parsing reuses `time_util.time_to_seconds` and rejects strings without a unit.
+- `starlette_auth_routes.py` uses the lifetime for `Max-Age` and for the cookie-size
+  estimate in `_get_auth_cookie_attribute_size`. `decode_signed_value` checks signatures
+  against the lifetime instead of `AUTH_COOKIE_MAX_AGE_SECONDS` plus one day.
+- The websocket handler reads the login time from the identity cookie's signature
+  timestamp (itsdangerous `return_timestamp=True`) and stores it with the session's user
+  info. It doesn't add it to the claims that `st.user` exposes.
+- Before each script run, `AppSession` checks the login time. Once the lifetime has
+  passed, it removes the cookie-derived fields from the session's user info and marks the
+  session as not resumable, as `clear_user_info` does, so a reconnect can't resume it as
+  the expired user.
+
+## Out of Scope (Future Work)
+
+- **Idle timeout (sliding expiry).** Websocket messages can't set cookies, so extending a
+  login on activity would need a separate cookie-refresh request. Device-bound sessions
+  ([#16888](https://github.com/streamlit/streamlit/issues/16888)) would introduce
+  short-lived refreshing cookies and could carry this later.
+- **Log out when the browser closes** (a session cookie with no `Max-Age`). This could
+  become a separate setting later. Browsers that restore sessions keep such cookies
+  anyway, which limits its value.
+- **Lifetime from the provider's ID token `exp`**, as suggested in a
+  [#10161 comment](https://github.com/streamlit/streamlit/issues/10161#issuecomment-2790383189).
+  Google and Microsoft issue ID tokens that expire after about an hour, and the token is
+  meant for the initial sign-in, not as a session length. Following it would log most
+  users out every hour. Apps can already read `st.user.exp`. This could become an explicit
+  opt-in value if users ask for it.
+- **Different lifetimes per provider.**
+- **Access token refresh.** This remains a non-goal, as in
+  [Expose ID and access tokens](../2025-11-19-auth-oidc-tokens/product-spec.md).
+
+## Checklist
+
+| Item                         | ✅ or comment                                                                                         |
+|------------------------------|-------------------------------------------------------------------------------------------------------|
+| Works on SiS, Cloud, etc?    | Cloud and self-hosted: yes. SiS and embedded apps don't support `st.login`.                           |
+| No breaking API changes      | Additive. Unset keeps 30 days. Two small behavior changes are listed under Compatibility.             |
+| No new dependencies          | ✅ Reuses the `ttl` parser and itsdangerous.                                                           |
+| Metrics collected            | When `st.login()` runs: whether `cookie_ttl` is set and whether it's shorter or longer than 30 days. The value itself is never recorded. |
+| Any security/legal impact?   | Short lifetimes are enforced on the server and in open sessions. Lifetimes up to 400 days give a stolen cookie more time, so the docs must say so. |
+| Any docs changes needed?     | `st.login` (shared settings, 30-day note), `st.user` (`iat`/`exp` note), and the authentication guide (provider sessions, `prompt="login"`). |
