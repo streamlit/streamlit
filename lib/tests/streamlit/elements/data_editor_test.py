@@ -64,7 +64,7 @@ from tests.streamlit.elements.layout_test_utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 
 def _get_arrow_schema(df: pd.DataFrame) -> pa.Schema:
@@ -1897,6 +1897,41 @@ class DataEditorTest(DeltaGeneratorTestCase):
         assert return_df["col"].tolist() == [2]
         # The input dataframe is not modified.
         assert df["col"].tolist() == [1, 2, 3]
+
+    @parameterized.expand(
+        [
+            ("series", lambda: pd.Series([1, 2, 3]), list),
+            (
+                "ndarray_2d",
+                lambda: np.array([[1, 2], [3, 4]]),
+                lambda a: a[:, 0].tolist(),
+            ),
+            ("pyarrow_array", lambda: pa.array([1, 2, 3]), lambda a: a.to_pylist()),
+        ]
+    )
+    @patch(
+        "streamlit.elements.widgets.data_editor.register_widget",
+        MagicMock(
+            return_value=RegisterWidgetResult(
+                {"edited_rows": {0: {"0": 99}}, "added_rows": [], "deleted_rows": []},
+                False,
+            )
+        ),
+    )
+    def test_returns_edits_without_modifying_input(
+        self,
+        _name: str,
+        factory: Callable[[], Any],
+        first_column: Callable[[Any], list[Any]],
+    ) -> None:
+        """Test that cell edits change the returned data, not the input data."""
+        data = factory()
+        before = first_column(data)
+
+        return_data = st.data_editor(data)
+
+        assert first_column(return_data)[0] == 99
+        assert first_column(data) == before
 
     def test_index_column_name_raises_exception(self):
         """Test that an index column name raises an exception."""
