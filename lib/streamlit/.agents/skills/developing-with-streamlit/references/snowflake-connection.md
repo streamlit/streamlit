@@ -70,6 +70,26 @@ Snowflake: expiry closes the connection and the next `st.connection` call
 opens a new one. Set the server default via `.streamlit/config.toml` or
 `STREAMLIT_RUNNER_CONNECTION_DEFAULT_TTL`.
 
+## Replace get_active_session for queries
+
+In Streamlit in Snowflake, `get_active_session().sql(...).to_pandas()` reruns the query on every rerun. `get_active_session()` also isn't thread-safe and doesn't work in container runtimes.
+
+```python
+# BAD: Uncached, and warehouse runtimes only
+from snowflake.snowpark.context import get_active_session
+
+session = get_active_session()
+df = session.sql("SELECT * FROM metrics").to_pandas()
+
+# GOOD: Cached, and works in warehouse and container runtimes
+from datetime import timedelta
+
+conn = st.connection("snowflake")
+df = conn.query("SELECT * FROM metrics", ttl=timedelta(minutes=10))
+```
+
+When you need Snowpark DataFrame operations, use `st.connection("snowflake").session()` and cache the result with `st.cache_data`.
+
 ## Configure with st.secrets
 
 Store credentials in `.streamlit/secrets.toml` (never commit this file).
