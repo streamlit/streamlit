@@ -512,15 +512,15 @@ describe("default chartCategoricalColors", () => {
   })
 
   it.each([
-    ["light", lightTheme],
-    ["dark", darkTheme],
+    ["light", lightTheme, 2.2],
+    ["dark", darkTheme, 3],
   ])(
-    "keeps every %s color at 2.2:1 or better against the background",
-    (_, theme) => {
+    "keeps every opaque %s swatch at %f:1 or better against the stock background",
+    (_, theme, minContrast) => {
       const { bgColor, chartCategoricalColors } = theme.emotion.colors
 
       for (const color of chartCategoricalColors) {
-        expect(getContrast(color, bgColor)).toBeGreaterThanOrEqual(2.2)
+        expect(getContrast(color, bgColor)).toBeGreaterThanOrEqual(minContrast)
       }
     }
   )

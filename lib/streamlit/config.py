@@ -2887,8 +2887,8 @@ _create_theme_options(
         An array of colors to use for categorical chart data.
 
         This is a list of one or more color strings which are applied in order
-        to categorical data. These colors apply to Plotly, Altair, and
-        Vega-Lite charts.
+        to categorical data. These colors apply to Plotly, Altair, Vega-Lite,
+        and ECharts charts.
 
         Invalid colors are skipped, and colors repeat cyclically if there are
         more categories than colors. If no chart categorical colors are set,

@@ -274,7 +274,7 @@ function defaultSequentialColorsArray(genericColors: GenericColors): string[] {
 
 /**
  * Default categorical chart colors for light backgrounds. Every color has
- * at least 2.3:1 contrast against white, and most reach the 3:1 that WCAG
+ * at least 2.2:1 contrast against white, and half reach the 3:1 that WCAG
  * 1.4.11 asks of graphical objects.
  */
 const DEFAULT_CATEGORICAL_COLORS_LIGHT = [
@@ -291,8 +291,10 @@ const DEFAULT_CATEGORICAL_COLORS_LIGHT = [
 ] as const
 
 /**
- * Default categorical chart colors for dark backgrounds. Same hues and
- * order as the light colors, tuned for contrast against the dark background.
+ * Default categorical chart colors for dark backgrounds. Uses the same hue
+ * pairs as the light palette with the lighter shade leading each pair, and
+ * every color reaches at least 3:1 contrast (WCAG 1.4.11) against the
+ * default dark background.
  */
 const DEFAULT_CATEGORICAL_COLORS_DARK = [
   "#72bdff", // light blue
