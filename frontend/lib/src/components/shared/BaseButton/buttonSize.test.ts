@@ -20,7 +20,6 @@ import { mapProtoButtonSize } from "./buttonSize"
 
 describe("mapProtoButtonSize", () => {
   it.each([
-    [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "xsmall"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "small"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "medium"],
     [streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "large"],

@@ -119,7 +119,7 @@ function getSizeStyle(size: BaseButtonSize, theme: EmotionTheme): CSSObject {
  * the default button styles, and button variants can override the returned
  * padding.
  *
- * Compact buttons use block-level flex because `inline-flex` participates in
+ * `"small"` buttons use block-level flex because `inline-flex` participates in
  * the parent wrapper's inline formatting context. Baseline alignment can add
  * space below the button, increasing the wrapper height and misaligning
  * neighboring controls in horizontal layouts. Block-level flex would otherwise
@@ -131,18 +131,16 @@ export function getControlSizeStyle(
   theme: EmotionTheme,
   containerWidth: boolean
 ): CSSObject {
-  const compactStyle: CSSObject = {
-    display: "flex",
-    width: containerWidth ? "100%" : "fit-content",
-    paddingBlock: theme.spacing.none,
-    paddingInline: theme.spacing.sm,
-    lineHeight: theme.lineHeights.tight,
-  }
   switch (controlSize) {
-    case "xsmall":
-      return { ...compactStyle, minHeight: theme.sizes.buttonHeightXSmall }
     case "small":
-      return { ...compactStyle, minHeight: theme.sizes.buttonHeightSmall }
+      return {
+        display: "flex",
+        width: containerWidth ? "100%" : "fit-content",
+        minHeight: theme.sizes.smallElementHeight,
+        paddingBlock: theme.spacing.none,
+        paddingInline: theme.spacing.sm,
+        lineHeight: theme.lineHeights.tight,
+      }
     case "medium":
       return {
         minHeight: theme.sizes.buttonHeightMedium,
@@ -798,8 +796,8 @@ const StyledBaseToggleButton = styled(ToggleButton)(({ theme }) => ({
  * Returns the fixed height of a pills or segmented control option for a
  * public size. `height` keeps a long label from growing the option (the
  * label truncates instead), and the matching `minHeight` keeps flex layouts
- * from shrinking it. `"xsmall"` and `"small"` also drop the vertical padding,
- * use `compactPaddingInline` horizontally, and tighten the line height.
+ * from shrinking it. `"small"` also drops the vertical padding, uses
+ * `compactPaddingInline` horizontally, and tightens the line height.
  */
 function getToggleSizeStyle(
   controlSize: ButtonControlSize,
@@ -807,8 +805,7 @@ function getToggleSizeStyle(
   compactPaddingInline: string
 ): CSSObject {
   const heights: Record<ButtonControlSize, string> = {
-    xsmall: theme.sizes.buttonHeightXSmall,
-    small: theme.sizes.buttonHeightSmall,
+    small: theme.sizes.smallElementHeight,
     medium: theme.sizes.buttonHeightMedium,
     large: theme.sizes.minElementHeight,
   }
@@ -816,7 +813,7 @@ function getToggleSizeStyle(
     height: heights[controlSize],
     minHeight: heights[controlSize],
   }
-  if (controlSize === "xsmall" || controlSize === "small") {
+  if (controlSize === "small") {
     return {
       ...sizeStyle,
       paddingBlock: theme.spacing.none,

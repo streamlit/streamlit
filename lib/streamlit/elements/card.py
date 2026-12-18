@@ -118,7 +118,7 @@ class CardMixin:
         call commands directly on the returned object. To add compact controls
         or other extras to the right side of the header, write to the
         ``header_extras`` attribute of the returned object. Button-like
-        widgets there use the ``"xsmall"`` size unless you set ``size``.
+        widgets there use the ``"small"`` size unless you set ``size``.
         Use ``label_visibility="collapsed"`` for labeled widgets there, and
         move extra controls into an ``st.popover`` when the card is narrow.
         The slot is content-width, so a control with ``width="stretch"`` still
@@ -317,7 +317,7 @@ class CardMixin:
         **Example 4: Header extras**
 
         Write compact controls to ``header_extras``, which sits on the right
-        side of the header. Button-like widgets there use ``size="xsmall"``
+        side of the header. Button-like widgets there use ``size="small"``
         unless you set ``size``.
 
         .. code-block:: python

@@ -232,7 +232,7 @@ const Card = ({
         </StyledCardTitleCluster>
         {notNullOrUndefined(headerExtras) && (
           <StyledCardHeaderExtras data-testid="stCardHeaderExtras">
-            <DefaultButtonSizeContext.Provider value="xsmall">
+            <DefaultButtonSizeContext.Provider value="small">
               {headerExtras}
             </DefaultButtonSizeContext.Provider>
           </StyledCardHeaderExtras>

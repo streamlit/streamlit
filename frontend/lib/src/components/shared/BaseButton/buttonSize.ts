@@ -17,7 +17,7 @@
 import { streamlit } from "@streamlit/protobuf"
 
 /** Public button size preset after protobuf default resolution. */
-export type ButtonControlSize = "xsmall" | "small" | "medium" | "large"
+export type ButtonControlSize = "small" | "medium" | "large"
 
 /**
  * Maps the protobuf size to the public preset used by button-like elements.
@@ -29,8 +29,6 @@ export function mapProtoButtonSize(
   unspecifiedSize: ButtonControlSize = "large"
 ): ButtonControlSize {
   switch (size) {
-    case streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL:
-      return "xsmall"
     case streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL:
       return "small"
     case streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM:

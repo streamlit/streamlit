@@ -356,22 +356,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------
@@ -722,22 +722,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------
@@ -1177,22 +1177,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------

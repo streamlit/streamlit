@@ -50,7 +50,7 @@ class CardContainer(DeltaGenerator):
         """The right-aligned header slot for compact controls and other extras.
 
         Returns the same container every time. An empty slot takes no space.
-        Button-like widgets written here default to ``size="xsmall"`` when
+        Button-like widgets written here default to ``size="small"`` when
         ``size`` is left unset.
         """
         if self._header_extras is None:
