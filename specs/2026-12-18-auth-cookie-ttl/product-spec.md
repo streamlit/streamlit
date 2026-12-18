@@ -293,8 +293,9 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
   before dispatching a backend operation request. Once the lifetime has passed, they skip
   the work, mark the session with `Runtime.mark_session_nonresumable` (the mark
   `st.logout()` sets), and enqueue the existing `auth_redirect` message. The server
-  builds its URL from `server.baseUrlPath`, the target page, and the query string, as
-  `st.logout()` does, instead of reusing a URL the client sent.
+  builds its URL from `server.baseUrlPath`, the target page, and the query string,
+  instead of reusing a URL the client sent. Unlike `st.logout()`, it doesn't point to
+  `/auth/logout`, so the cookies stay and the provider isn't contacted.
 - The session's user-info dict isn't cleared, so a run that `runner.fastReruns` is still
   stopping keeps its `st.user`, and the stored login time keeps failing the check until
   the browser reloads. The reload opens an ordinary new session, so the feature needs no
