@@ -137,7 +137,7 @@ Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github
 
 - **All issues** get a type label and `feature:*` or `area:*` labels.
 - **Bug reports** also get a reproduction. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
-- **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there.
+- **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there. It publishes repro apps as `triage_repro_app.py` and `triage_repro_app_verify.py`, because the [issue explorer](https://issues.streamlit.app/) runs any `repro_app.py`. After you review one, rename it to `repro_app.py` (and `repro_app_verify.py`) so the explorer picks it up.
 
 For bug reports that still have `status:needs-triage`, the workflow applies one triage outcome:
 
