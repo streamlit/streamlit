@@ -75,7 +75,8 @@ _COOKIE_HEADER_RESERVE_BYTES: Final = 512
 _COOKIE_LIMIT_REMEDY: Final = (
     "Reduce the claims in the identity provider's tokens (for example, filter "
     "group claims), or raise the Cookie header limits of your reverse proxy "
-    "and of the WebSocket server (WEBSOCKETS_MAX_LINE_LENGTH, websockets 13+)."
+    "and of the WebSocket server (the WEBSOCKETS_MAX_LINE_LENGTH environment "
+    "variable, websockets 13+)."
 )
 # The tokens-dropped warnings are formatted with the error and
 # _COOKIE_LIMIT_REMEDY.
