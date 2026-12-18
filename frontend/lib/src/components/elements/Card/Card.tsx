@@ -24,7 +24,7 @@ import {
   useState,
 } from "react"
 
-import { lighten } from "color2k"
+import { getLuminance, lighten } from "color2k"
 
 import type { Block as BlockProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
@@ -96,18 +96,25 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
  *
  * Input fills (`secondaryBg`) take the surrounding background, so fields look
  * recessed into the raised card. Lightening them instead drops the stock focus
- * border (`primary`) below 3:1 against the fill. The code and dataframe header
- * backgrounds stay as they are so that elevation doesn't reduce the contrast of
- * syntax tokens (`gray70` comments).
+ * border (`primary`) below 3:1 against the fill. Code blocks use the darker of
+ * their inherited background and the surrounding background. In the main area
+ * the inherited fill is almost the card's color, which would hide the block,
+ * and lightening it lowers the contrast of syntax comments (`gray70`) below
+ * 4.5:1. The dataframe header background stays as it is.
  */
 function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
   const { colors } = theme
   const lift = (color: string): string =>
     lighten(color, ELEVATED_DARK_LIGHTEN_AMOUNT)
+  const codeBackgroundColor =
+    getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
+      ? colors.codeBackgroundColor
+      : colors.bgColor
   const surfaceColors = {
     ...colors,
     bgColor: lift(colors.bgColor),
     secondaryBg: colors.bgColor,
+    codeBackgroundColor,
   }
   return {
     ...theme,

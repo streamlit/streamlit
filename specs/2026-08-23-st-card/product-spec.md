@@ -391,10 +391,11 @@ from the theme:
 - In dark themes, the card's contents get a theme with the lightened background, so
   charts match the card. Input fills (the secondary background) take the surrounding
   background, so fields look recessed into the raised card; lightening them would drop the
-  focus border below the 3:1 WCAG AA contrast against the fill. Code and dataframe header
-  backgrounds keep their values: lightening them lowers the contrast of
-  syntax-highlighted comments below WCAG AA and blends code blocks into the card in the
-  sidebar. A nested elevated card lightens again. In light themes, the contents keep the
+  focus border below the 3:1 WCAG AA contrast against the fill. Code blocks use the darker
+  of their own background and the surrounding background: in the main area the stock code
+  fill is almost the card's color, which would hide the block, and lightening it lowers the
+  contrast of syntax-highlighted comments below WCAG AA. The dataframe header background
+  keeps its value. A nested elevated card lightens again. In light themes, the contents keep the
   surrounding theme.
 - In the sidebar, the card starts from the sidebar theme's colors, so a dark sidebar card
   lightens the sidebar background.

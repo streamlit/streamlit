@@ -344,10 +344,10 @@ describe("Card", () => {
         expect(secondaryBg).toBe(dark.bgColor)
         // Derived colors follow the lightened surfaces.
         expect(bgMix).not.toBe(dark.bgMix)
-        // Lightening the code background would lower the contrast of
-        // highlighted comments below WCAG AA and blend code blocks into the
-        // card in the dark sidebar.
-        expect(code).toBe(dark.codeBackgroundColor)
+        // The stock main-area code fill is lighter than the page, so it takes
+        // the page background to stay visible against the card.
+        expect(code).toBe(dark.bgColor)
+        expect(getContrast(dark.gray70, code)).toBeGreaterThanOrEqual(4.5)
         expect(dataframeHeader).toBe(dark.dataframeHeaderBackgroundColor)
       })
 
@@ -370,8 +370,9 @@ describe("Card", () => {
         )
 
         const code = screen.getByTestId("probe").textContent.split("|")[2]
-        // Syntax comments use gray70, which has about 4.7:1 contrast on the
-        // stock sidebar code background but drops below 4.5:1 if it is lifted.
+        // The sidebar code fill is already darker than the sidebar, so it
+        // stays: comments (gray70) have 4.7:1 contrast on it but only 4.4:1
+        // on the sidebar background.
         expect(code).toBe(sidebarCode)
       })
 
