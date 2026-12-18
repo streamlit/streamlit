@@ -71,12 +71,11 @@ def kpi_card(label: str, metric_name: str) -> None:
     # The last 4 weeks (29 daily points) of the 7-day average: the value is
     # the latest point, the delta compares it to the first one.
     trend = data.load_metric(metric_name)["value_7d_ma"].tail(29)
-    change = round(trend.iloc[-1] / trend.iloc[0] - 1, 3)
+    change = trend.iloc[-1] / trend.iloc[0] - 1
     st.metric(
         label,
         f"{trend.iloc[-1]:,.0f}",
-        # String deltas like "+0.0%" still get an arrow; pass 0 when flat.
-        f"{change:+.1%}" if change else 0,
+        f"{change:+.1%}",
         delta_description="vs. 4 weeks ago",
         help="7-day average",
         chart_data=trend,
