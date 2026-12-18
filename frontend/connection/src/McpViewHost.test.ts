@@ -78,6 +78,8 @@ describe("connectToMcpViewHost", () => {
 
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ method: "ui/initialize", id: 1 })
+    expect(posted[0].params).toHaveProperty("appInfo.name", "streamlit-view")
+    expect(posted[0].params).not.toHaveProperty("clientInfo")
 
     fromHost(result(1, {}))
     await Promise.resolve()
@@ -140,6 +142,52 @@ describe("connectToMcpViewHost", () => {
       message: "busy",
     })
     await expect(call).rejects.toBeInstanceOf(McpToolError)
+  })
+
+  it.each([
+    [
+      "plain text",
+      { content: [{ type: "text", text: "Tool not found" }] },
+      "Tool not found",
+    ],
+    ["no content", {}, "The tool failed."],
+  ])(
+    "rejects an error result with %s as a tool error",
+    async (_, extra, message) => {
+      const { win, posted, fromHost } = fakeWindow()
+      const host = connectToMcpViewHost(win)
+
+      const call = host.callTool("view_load", {})
+      fromHost(result(lastId(posted), { isError: true, ...extra }))
+
+      await expect(call).rejects.toMatchObject({
+        name: "McpToolError",
+        code: "unknown",
+        message,
+      })
+    }
+  )
+
+  it("fails a call the host never answers", async () => {
+    vi.useFakeTimers()
+    try {
+      const { win, posted, fromHost } = fakeWindow()
+      const host = connectToMcpViewHost(win)
+      const call = host.callTool("view_load", {})
+      const id = lastId(posted)
+      const failure = call.catch((error: unknown) => error)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(await failure).toMatchObject({
+        message: "The host did not answer tools/call.",
+      })
+      // A late answer is ignored.
+      fromHost(result(id, { content: [{ type: "text", text: "{}" }] }))
+      await expect(call).rejects.not.toBeInstanceOf(McpToolError)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   describe("onSessionEnded", () => {

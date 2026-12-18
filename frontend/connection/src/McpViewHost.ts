@@ -100,6 +100,20 @@ export function getRegisteredMcpViewHost(): McpViewHost | undefined {
 const PROTOCOL_VERSION = "2026-01-26"
 
 /**
+ * How long a request waits for the host's answer. A host that dropped one
+ * would otherwise leave the view loading forever, and a failed call is retried.
+ */
+const REQUEST_TIMEOUT_MS = 60_000
+
+function parseJson<T>(text: string): T | null {
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    return null
+  }
+}
+
+/**
  * Connect to the host that embeds the view, which is the parent window.
  * Starts the MCP Apps handshake right away.
  */
@@ -125,7 +139,21 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = nextId++
-      pending.set(id, { resolve, reject })
+      // eslint-disable-next-line no-restricted-globals -- Not a React timer.
+      const timeout = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error(`The host did not answer ${method}.`))
+      }, REQUEST_TIMEOUT_MS)
+      pending.set(id, {
+        resolve: result => {
+          clearTimeout(timeout)
+          resolve(result)
+        },
+        reject: error => {
+          clearTimeout(timeout)
+          reject(error)
+        },
+      })
       post({ id, method, params })
     })
 
@@ -176,7 +204,7 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
     try {
       await request("ui/initialize", {
         protocolVersion: PROTOCOL_VERSION,
-        clientInfo: { name: "streamlit-view", version: "0" },
+        appInfo: { name: "streamlit-view", version: "0" },
         appCapabilities: {},
       })
       post({ method: "ui/notifications/initialized", params: {} })
@@ -194,23 +222,23 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
       const result = (await request("tools/call", {
         name,
         arguments: args,
-      })) as ToolResult
-      const text = result.content?.[0]?.text ?? "null"
-      const body: unknown = JSON.parse(text)
-      if (result.isError === true) {
-        const error = (
-          body as { error?: { code?: string; message?: string } } | null
-        )?.error
+      })) as ToolResult | null | undefined
+      const text = result?.content?.[0]?.text ?? "null"
+      if (result?.isError === true) {
+        // A host or framework can refuse a call with plain text, not JSON.
+        const error = parseJson<{
+          error?: { code?: string; message?: string }
+        }>(text)?.error
         if (error?.code === "unknown_session" && !sessionEnded) {
           sessionEnded = true
           sessionEndedListeners.splice(0).forEach(listener => listener())
         }
         throw new McpToolError(
           error?.code ?? "unknown",
-          error?.message ?? "The tool failed."
+          error?.message ?? (text === "null" ? "The tool failed." : text)
         )
       }
-      return body
+      return JSON.parse(text) as unknown
     },
     onSessionEnded(listener) {
       if (sessionEnded) {
