@@ -24,7 +24,7 @@ import {
   useState,
 } from "react"
 
-import { getLuminance, lighten } from "color2k"
+import { getContrast, getLuminance, lighten } from "color2k"
 
 import type { Block as BlockProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
@@ -90,29 +90,31 @@ export interface CardProps {
 const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 /**
- * Dark-mode theme for an elevated card and its descendants. Wrapping
- * `StyledCard` in this theme lets the card paint its own lightened `bgColor`
- * while charts inside it adapt. A nested elevated card lightens again.
+ * Dark-theme surface colors for an elevated card and its contents.
  *
- * Input fills (`secondaryBg`) take the surrounding background, so fields look
- * recessed into the raised card. Lightening them instead drops the stock focus
- * border (`primary`) below 3:1 against the fill. Code blocks use the darker of
- * their inherited background and the surrounding background. In the main area
- * the inherited fill is almost the card's color, which would hide the block,
- * and lightening it lowers the contrast of syntax comments (`gray70`) below
- * 4.5:1. The dataframe header background stays as it is.
+ * `StyledCard` paints the lightened `bgColor`, and charts inside adapt to it.
+ * A nested elevated card lightens again. Other surfaces keep their contrast:
+ * - `secondaryBg` (input fills and other secondary surfaces) takes the
+ *   surrounding background, so the focus border keeps 3:1 against inputs.
+ * - Code blocks take the darker of their own and the surrounding background,
+ *   so they stay visible and syntax comments keep 4.5:1. A code background
+ *   that is lighter than the page stays if the surrounding background would
+ *   leave the code text below 4.5:1.
+ * - The dataframe header background is unchanged.
  */
 function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
   const { colors } = theme
-  const lift = (color: string): string =>
-    lighten(color, ELEVATED_DARK_LIGHTEN_AMOUNT)
-  const codeBackgroundColor =
+  const isCodeBackgroundDarker =
     getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
+  const canUseSurroundingForCode =
+    getContrast(colors.codeTextColor, colors.bgColor) >= 4.5
+  const codeBackgroundColor =
+    isCodeBackgroundDarker || !canUseSurroundingForCode
       ? colors.codeBackgroundColor
       : colors.bgColor
   const surfaceColors = {
     ...colors,
-    bgColor: lift(colors.bgColor),
+    bgColor: lighten(colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
     secondaryBg: colors.bgColor,
     codeBackgroundColor,
   }

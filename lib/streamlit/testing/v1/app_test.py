@@ -1412,8 +1412,8 @@ class AppTest:
             ``at.card[0]`` or ``at.card(key="revenue")``. ``label``, ``icon``,
             ``caption_text``, ``help_text``, ``border``, ``elevated``,
             ``width``, and ``height`` are available on each card. ``border``
-            reports whether the card draws an outline, including when you
-            leave ``border`` unset or pass ``None``. ``caption``
+            reports whether the card draws an outline, after resolving the
+            ``None`` default. ``caption``
             and ``help`` stay the collections of ``st.caption`` and
             ``st.help`` elements inside the card. Card is an extension of the
             Block class.

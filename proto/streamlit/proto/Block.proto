@@ -172,8 +172,8 @@ message Block {
     // Whether to draw an outline. The backend resolves an unset `border` to
     // the opposite of `elevated`, so this is always the final value.
     bool border = 5;
-    // Whether to draw a drop shadow and an opaque background. The frontend
-    // lightens the background in dark themes.
+    // Whether to draw a drop shadow and paint the surrounding theme's
+    // background. The frontend uses a lighter shade in dark themes.
     bool elevated = 6;
   }
 

@@ -207,14 +207,16 @@ class CardMixin:
             the frames don't stack.
 
         elevated : bool
-            Whether to raise the card off the page. If this is ``False``
-            (default), the card is flat. If this is ``True``, the card draws a
-            drop shadow and paints the surrounding theme's background color.
-            In dark themes, it lightens that color and adapts the surface
-            colors used by elements inside the card. An elevated card has no
-            border unless you set ``border=True``. A container that scrolls, such as
-            ``st.container(height=...)``, clips the shadow, so use an
-            outlined card (``elevated=False``) there.
+            Whether to draw a drop shadow. By default, the card has no
+            shadow. If this is ``True``, the card draws a drop shadow and
+            paints the surrounding theme's background color. In dark themes,
+            it lightens that color and adapts the surface colors used by
+            elements inside the card. An elevated card has no border unless
+            you set ``border=True``.
+
+            A container that scrolls, such as ``st.container(height=...)``,
+            clips the shadow, so use an outlined card (``elevated=False``)
+            there.
 
         width : "stretch", "content", or int
             The width of the card. This can be one of the following:

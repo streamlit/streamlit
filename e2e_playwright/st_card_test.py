@@ -255,7 +255,7 @@ def test_surfaces(app: Page):
     assert styles["outlined_and_elevated"]["shadow"] == styles["elevated"]["shadow"]
     assert (
         styles["elevated"]["background"]
-        == (styles["outlined_and_elevated"]["background"])
+        == styles["outlined_and_elevated"]["background"]
     )
     # In a light theme, the elevated fill is the sidebar's own background.
     sidebar_background = app.get_by_test_id("stSidebar").evaluate(

@@ -403,6 +403,28 @@ describe("Card", () => {
         }
       )
 
+      it("keeps a light code background when the surrounding one would hide the code text", () => {
+        const surroundings = {
+          ...darkTheme.emotion,
+          colors: {
+            ...darkTheme.emotion.colors,
+            codeBackgroundColor: "#F4F4F4",
+            codeTextColor: "#171614",
+          },
+        }
+        render(
+          <ThemeProvider theme={surroundings}>
+            <Card
+              {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+            />
+          </ThemeProvider>
+        )
+
+        expect(screen.getByTestId("probe").textContent.split("|")[2]).toBe(
+          "#F4F4F4"
+        )
+      })
+
       it("lightens the background of the surrounding theme context", () => {
         const surroundings = {
           ...darkTheme.emotion,

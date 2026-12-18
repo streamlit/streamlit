@@ -41,7 +41,7 @@ describe("createShadows", () => {
     })
 
     it("returns light elevation shadows", () => {
-      // Light theme uses lower opacity values (0.08-0.16)
+      // Light elevation shadows use lower opacity than their dark equivalents.
       expect(shadows.tooltip).toBe("0px 1px 4px rgba(0, 0, 0, 0.16)")
       expect(shadows.popover).toBe("0px 4px 16px rgba(0, 0, 0, 0.16)")
       expect(shadows.toolbar).toBe("1px 2px 8px rgba(0, 0, 0, 0.08)")

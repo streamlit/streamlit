@@ -380,9 +380,8 @@ without a second frame. The backend resolves `None` and sends the final value.
 The docstring recommends `border=False` for cards inside `st.grid(border=True)` or nested
 inside another card, which would otherwise show a double frame.
 
-`elevated=True` draws a drop shadow and an opaque background: the surrounding theme's
-background in light themes, or a lighter shade in dark themes. The frontend computes both
-from the theme:
+`elevated=True` draws a drop shadow and paints the surrounding theme's background, using a
+lighter shade in dark themes. The frontend computes both from the theme:
 
 - **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
   and the surrounding theme's background color.
