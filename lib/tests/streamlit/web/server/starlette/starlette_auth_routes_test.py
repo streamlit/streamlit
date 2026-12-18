@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import json
+import secrets
 from http.cookies import SimpleCookie
 from typing import Any
 from unittest.mock import MagicMock
@@ -553,6 +554,69 @@ def test_auth_callback_redirects_when_auth_cookie_cannot_be_stored(
     assert response.headers["location"].endswith("/")
     assert _has_auth_cookie_deletion(response, USER_COOKIE_NAME)
     assert _has_auth_cookie_deletion(response, TOKENS_COOKIE_NAME)
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_clears_chunks_left_by_larger_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A smaller re-login deletes the chunk cookies an earlier login wrote.
+
+    The leftover chunks carry valid signatures, so the invalid-cookie cleanup
+    never removes them, and they would inflate every later Cookie header.
+    """
+    token_responses = iter(
+        [
+            {
+                "userinfo": {
+                    "email": "first@example.com",
+                    "groups": [secrets.token_hex(32) for _ in range(90)],
+                },
+                "id_token": secrets.token_hex(3000),
+            },
+            {"userinfo": {"email": "second@example.com"}, "id_token": "id-tok"},
+        ]
+    )
+
+    class _DummyClient:
+        async def authorize_access_token(self, request: Any) -> dict[str, Any]:
+            return next(token_responses)
+
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_create_oauth_client",
+        lambda provider: (_DummyClient(), "/redirect"),
+    )
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_get_provider_by_state",
+        lambda request, state: "default",
+    )
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_get_origin_from_secrets",
+        lambda: "http://testserver",
+    )
+
+    with TestClient(_build_app()) as client:
+        client.get("/oauth2callback?state=abc", follow_redirects=False)
+        first_login_cookies = set(client.cookies)
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+        second_login_cookies = dict(client.cookies)
+
+    assert {f"{USER_COOKIE_NAME}_1", f"{TOKENS_COOKIE_NAME}_1"} <= first_login_cookies
+    assert response.status_code == 302
+    assert set(second_login_cookies) == {USER_COOKIE_NAME, TOKENS_COOKIE_NAME}
+    user_cookie = starlette_app_utils.decode_signed_value(
+        "test-secret", USER_COOKIE_NAME, second_login_cookies[USER_COOKIE_NAME]
+    )
+    assert user_cookie is not None
+    assert json.loads(user_cookie)["email"] == "second@example.com"
+    tokens_cookie = starlette_app_utils.decode_signed_value(
+        "test-secret", TOKENS_COOKIE_NAME, second_login_cookies[TOKENS_COOKIE_NAME]
+    )
+    assert tokens_cookie is not None
+    assert json.loads(tokens_cookie) == {"id_token": "id-tok"}
 
 
 def test_login_initializes_session(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -628,7 +628,7 @@ def _set_split_cookie(
         for name, chunk in zip(chunk_names, chunks, strict=True):
             set_single_cookie_fn(name, chunk)
 
-        _LOGGER.info(
+        _LOGGER.debug(
             "Split cookie '%s' into %d chunks",
             cookie_name,
             len(chunks),

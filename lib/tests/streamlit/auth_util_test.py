@@ -434,6 +434,24 @@ class CookieChunkingTest(unittest.TestCase):
         larger_value = larger_cookies[cookie_name]
         assert larger_value.startswith(("chunks-", "z:"))
 
+    def test_set_cookie_with_chunks_does_not_log_split_at_info(self) -> None:
+        """Splitting a cookie happens on routine logins, so it logs below INFO."""
+        cookies: dict[str, str] = {}
+
+        def mock_set_cookie(name: str, value: str) -> None:
+            cookies[name] = value
+
+        with self.assertNoLogs(auth_util._LOGGER, level="INFO"):
+            set_cookie_with_chunks(
+                mock_set_cookie,
+                create_realistic_signed_value,
+                "test_cookie",
+                {"token": secrets.token_urlsafe(3000)},
+                cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            )
+
+        assert cookies["test_cookie"].startswith("chunks-")
+
     def test_get_cookie_with_chunks_single_cookie(self):
         """Test retrieving a single (non-chunked) cookie."""
         cookies: dict[str, bytes] = {
