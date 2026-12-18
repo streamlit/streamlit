@@ -78,7 +78,9 @@ function getPageUrl(): string {
 }
 
 /**
- * Return the BaseUriParts for either the given url or the global window
+ * Return the given URL, or the current page URL, with leading and trailing
+ * slashes removed from its pathname. On an `about:` page, the current page URL
+ * is the `ABOUT_PAGE_URL` placeholder.
  */
 export function parseUriIntoBaseParts(url?: string): URL {
   const currentUrl = new URL(url ?? getPageUrl())

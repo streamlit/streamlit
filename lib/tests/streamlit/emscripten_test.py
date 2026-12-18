@@ -60,8 +60,8 @@ _THREAD_STARTING_MODULES: Final = {
     "web/bootstrap.py": "Only runs for `streamlit run` and `App.run()`.",
 }
 
-# Dependencies without a wheel for Emscripten. micropip fails the whole
-# `streamlit` install if any of them is required there.
+# Dependencies without a wheel for Emscripten. Pyodide's installer, micropip,
+# fails the whole `streamlit` install if any of them is required there.
 _NO_EMSCRIPTEN_WHEEL: Final = frozenset({"httptools", "uvloop", "watchdog"})
 
 _EMSCRIPTEN_MARKER_ENV: Final = {
@@ -113,8 +113,8 @@ def test_thread_starting_modules_are_known() -> None:
 def test_emscripten_markers_skip_dependencies_only_on_emscripten() -> None:
     """Dependencies without an Emscripten wheel aren't required on Emscripten.
 
-    They must stay required everywhere else, so the markers don't change what
-    a normal install gets.
+    They must stay required on Linux and macOS, so the markers don't change
+    what a normal install gets.
     """
     checked: set[str] = set()
     for requirement, extra in _list_requirements():
@@ -132,7 +132,7 @@ def test_emscripten_markers_skip_dependencies_only_on_emscripten() -> None:
 
 
 def test_runtime_does_not_import_click(tmp_path: Path) -> None:
-    """Importing Streamlit and starting an app don't import the CLI library.
+    """Importing Streamlit, loading config, and preparing the app don't import click.
 
     Browser hosts leave click out. The ASGI lifespan of ``st.App`` loads the
     config and runs ``prepare_streamlit_environment``, so neither may need it.

@@ -23,9 +23,8 @@ SYSTEM = platform.system().lower()  # ty: ignore[missing-attribute]
 IS_WINDOWS = SYSTEM == "windows"
 IS_DARWIN = SYSTEM == "darwin"
 IS_LINUX_OR_BSD = (SYSTEM == "linux") or ("bsd" in SYSTEM)
-# True on Emscripten (WebAssembly) builds of CPython such as Pyodide, which
-# can't start threads and run on one event loop that the host, usually a
-# browser, owns.
+# True on Emscripten (WebAssembly) builds of CPython, such as Pyodide. They
+# can't start threads, and the host (usually a browser) owns the only event loop.
 IS_EMSCRIPTEN = sys.platform == "emscripten"
 
 

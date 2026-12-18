@@ -163,10 +163,11 @@ def anyio_backend() -> str:
 def emscripten_without_threads(monkeypatch: pytest.MonkeyPatch) -> None:
     """Simulate Emscripten (Pyodide): the platform flag is on, threads can't start.
 
-    Pyodide raises this error from ``Thread.start()``, which also covers
-    ``threading.Timer``. ``ThreadPoolExecutor.submit()`` is refused too: a pool
-    that an earlier test started would otherwise reuse its idle worker without
-    starting a thread.
+    ``Thread.start()``, which also covers ``threading.Timer``, raises
+    ``RuntimeError("can't start new thread")``, as on Pyodide.
+    ``ThreadPoolExecutor.submit()`` raises it too, because a pool that an
+    earlier test started would otherwise reuse its idle worker without starting
+    a thread.
     """
     from streamlit import env_util
 

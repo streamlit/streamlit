@@ -2983,3 +2983,34 @@ def test_parallel_fragment_runs_inline_on_emscripten(
     assert my_parallel_fragment() is None
     assert calls == ["ran"]
     mock_coordinator.submit.assert_not_called()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@patch("streamlit.runtime.fragment.get_script_run_ctx")
+def test_raising_parallel_fragment_is_contained_on_emscripten(
+    patched_get_script_run_ctx: MagicMock,
+) -> None:
+    """An error in an inline parallel fragment on Emscripten doesn't stop the run.
+
+    ``st.stop()`` isn't an error, so it still propagates.
+    """
+    ctx = MagicMock()
+    ctx.fragment_storage = MemoryFragmentStorage()
+    ctx.fragment_ids_this_run = None
+    ctx.shared = SharedRunState()
+    ctx.cursors = {}
+    patched_get_script_run_ctx.return_value = ctx
+
+    ThreadState.initialize()
+
+    @fragment(parallel=True)
+    def failing_fragment() -> None:
+        raise ValueError("boom")
+
+    @fragment(parallel=True)
+    def stopping_fragment() -> None:
+        raise StopException()
+
+    assert failing_fragment() is None
+    with pytest.raises(StopException):
+        stopping_fragment()

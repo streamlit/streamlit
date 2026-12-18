@@ -255,10 +255,10 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     try:
         config._validate_env_vars()
     except Exception as exc:
-        # Import click only after a failure, so the ASGI lifespan of `st.App`,
-        # which calls this function, doesn't need the CLI library. A Click
-        # error means config has already imported it, so without it loaded the
-        # error can't be one.
+        # Import click only after a failure: the ASGI lifespan of `st.App` calls
+        # this function and must not need the CLI library. Config imports click
+        # before it raises a Click error, so if click isn't loaded, `exc` isn't
+        # a Click error and is re-raised unchanged.
         if "click" not in sys.modules:
             raise
         import click

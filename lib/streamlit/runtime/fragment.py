@@ -834,9 +834,11 @@ def _fragment(
         if parallel and not ctx.fragment_ids_this_run:
             if env_util.IS_EMSCRIPTEN:
                 # Emscripten (Pyodide) can't start the coordinator's worker
-                # threads, so the fragment runs inline. It still returns None,
-                # as a dispatched parallel fragment does.
-                wrapped_fragment()
+                # threads, so the fragment runs inline. As on a worker, it
+                # returns None, and an error it already rendered doesn't stop
+                # the rest of the run.
+                with contextlib.suppress(FragmentHandledException):
+                    wrapped_fragment()
             else:
                 _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
             return None
