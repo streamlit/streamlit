@@ -518,11 +518,12 @@ def set_cookie_with_chunks(
 ) -> int:
     """Write a signed cookie within ``max_header_bytes``, compressing and splitting it as needed.
 
-    The value is stored as JSON in one cookie if that signed cookie fits in
-    ``MAX_COOKIE_BYTES``. Otherwise it is zlib-compressed (``z:`` prefix) into
-    one cookie or, if that is still too large, split into a ``chunks-N`` main
-    cookie plus ``{cookie_name}_1`` … ``{cookie_name}_N``. Nothing is written
-    unless these cookies fit in ``max_header_bytes``.
+    Stores the value as plain JSON when that signed cookie and its attributes
+    fit in ``MAX_COOKIE_BYTES`` and the cookie fits in ``max_header_bytes``.
+    Otherwise zlib-compresses it (``z:`` prefix) into one cookie or, if that
+    is still too large, splits the compressed value into a ``chunks-N`` main
+    cookie plus ``{cookie_name}_1`` … ``{cookie_name}_N``. Writes nothing
+    unless all cookies fit in ``max_header_bytes``.
 
     Parameters
     ----------
@@ -582,24 +583,30 @@ def _plan_cookies(
     max_cookie_size: int,
     max_header_bytes: int,
 ) -> list[_PlannedCookie]:
-    """Return the cookies that store ``serialized`` (see ``set_cookie_with_chunks``).
+    """Return the first form of ``serialized`` whose cookies each fit ``max_cookie_size``.
 
-    Each cookie fits in ``max_cookie_size`` unless the cookies already exceed
-    ``max_header_bytes``, which the caller rejects.
+    Tries plain JSON, which must also fit ``max_header_bytes``, then one
+    compressed cookie, then compressed chunks. The result can exceed
+    ``max_header_bytes``; ``set_cookie_with_chunks`` then rejects it.
     """
     plain = _plan_cookie(create_signed_value_fn, cookie_name, serialized)
-    if plain.size <= max_cookie_size:
+    # A plain cookie within the browser limit can still exceed a tight header
+    # budget that its compressed form fits.
+    if plain.size <= min(max_cookie_size, max_header_bytes):
         return [plain]
 
     _LOGGER.debug(
-        "Signed cookie '%s' (%d bytes) exceeds the browser limit; compressing "
-        "the payload.",
+        "Signed cookie '%s' (%d bytes) exceeds the browser or header limit; "
+        "compressing the payload.",
         cookie_name,
         plain.size,
     )
     compressed = _plan_cookie(
         create_signed_value_fn, cookie_name, _compress_cookie_payload(serialized)
     )
+    if plain.size <= max_cookie_size and plain.size <= compressed.size:
+        # Compression doesn't help, so the caller reports the plain cookie's size.
+        return [plain]
     if compressed.size <= max_cookie_size:
         return [compressed]
     if compressed.size > max_header_bytes:
@@ -661,13 +668,19 @@ def get_cookie_with_chunks(
       decompress when the payload starts with ``z:``.
     - Otherwise return the main cookie, decompressing a ``z:`` payload if present.
 
-    Args:
-        get_single_cookie_fn: Function to get a single cookie (cookie_name) -> bytes | None
-        cookie_name: Name of the cookie
+    Parameters
+    ----------
+    get_single_cookie_fn : Callable[[str], bytes | None]
+        Function that returns one decoded cookie by name, or ``None`` if it
+        is missing.
+    cookie_name : str
+        Name of the main cookie.
 
     Returns
     -------
-        Cookie value as bytes, or None if not found
+    bytes | None
+        The cookie value, or ``None`` if it is missing or can't be
+        reconstructed.
     """
     cookie_value = get_single_cookie_fn(cookie_name)
     if cookie_value is None:

@@ -483,6 +483,10 @@ def create_websocket_handler(runtime: Runtime) -> Any:
                                 )
                             )
 
+                            # Logins whose tokens don't fit the Cookie header
+                            # have no tokens cookie, so a "tokens" claim in the
+                            # identity cookie must not stand in for it.
+                            user_info["tokens"] = {}
                             raw_token_cookie = _get_signed_cookie_with_chunks(
                                 websocket.cookies, TOKENS_COOKIE_NAME
                             )

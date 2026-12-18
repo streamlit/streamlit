@@ -351,7 +351,7 @@ class CookieChunkingTest(unittest.TestCase):
         assert json.loads(cookies["test_cookie"]) == small_data
 
     def test_set_cookie_with_chunks_large_cookie(self):
-        """Large compressible cookies are compacted rather than split into many chunks."""
+        """Store a large compressible cookie in one compressed cookie instead of splitting it."""
         cookies: dict[str, str] = {}
 
         def mock_set_cookie(name: str, value: str) -> None:
@@ -541,7 +541,7 @@ class CookieChunkingTest(unittest.TestCase):
         assert json.loads(result) == data
 
     def test_round_trip_large_cookie(self):
-        """Test setting and getting a large cookie that is compacted or chunked."""
+        """Round-trip a large cookie that compresses below the per-cookie limit."""
         cookies: dict[str, bytes] = {}
 
         def mock_set_cookie(name: str, value: str) -> None:
@@ -583,7 +583,7 @@ def _jwt_like_token(groups: list[str], salt: str) -> str:
     payload_b64 = (
         base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     )
-    # Distinct per-token signatures so the two JWTs do not compress together.
+    # Distinct per-token signature bytes, so compression can't reuse one across tokens.
     signature_bytes = random.Random(salt).randbytes(256)
     signature = base64.urlsafe_b64encode(signature_bytes).decode().rstrip("=")
     return f"{header}.{payload_b64}.{signature}"
@@ -1194,6 +1194,30 @@ def test_set_cookie_with_chunks_rejects_unsplit_cookie_over_budget() -> None:
         f"{needed - 1} bytes are available."
     )
     assert set_calls == []
+
+
+def test_set_cookie_with_chunks_compresses_plain_cookie_over_budget() -> None:
+    """A plain cookie under the browser limit but over the budget is compressed to fit."""
+    cookies: dict[str, str] = {}
+
+    def mock_set(name: str, value: str) -> None:
+        cookies[name] = value
+
+    value = {"token": "x" * 2000}
+    plain_bytes = len("c=") + len(create_realistic_signed_value("c", json.dumps(value)))
+
+    header_bytes = set_cookie_with_chunks(
+        mock_set,
+        create_realistic_signed_value,
+        "c",
+        value,
+        cookie_attr_size=0,
+        max_header_bytes=plain_bytes - 1,
+    )
+
+    assert set(cookies) == {"c"}
+    assert cookies["c"].startswith("z:")
+    assert header_bytes < plain_bytes
 
 
 def test_set_cookie_with_chunks_does_not_split_compressed_cookie_over_budget() -> None:
