@@ -1,6 +1,6 @@
 ---
 name: sharing-pr-agent-artifacts
-description: Uploads agent-generated artifacts (specs, plans, learnings) to the streamlit.wiki for sharing via PR comments. Use when you have agent artifacts to share with reviewers.
+description: Uploads agent-generated artifacts (specs, plans, learnings, issue reproductions) to the streamlit.wiki for sharing via PR or issue comments. Use when you have agent artifacts to share with reviewers or on a GitHub issue.
 ---
 
 # Sharing PR agent artifacts
@@ -21,7 +21,7 @@ Example: `https://issues.streamlit.app/agent_wiki_explorer?file=pull-requests/12
 
 ## Prerequisites
 
-- A PR must exist for the current branch
+- A PR must exist for the current branch. For artifacts about a GitHub issue, see [Issue artifacts](#issue-artifacts) instead.
 
 ## Workflow
 
@@ -73,7 +73,7 @@ mkdir -p agent-wiki/pull-requests/<pr-number>
 - Files already tracked in the main repo (use `git ls-files` to check)
 - Credentials, secrets, tokens, API keys (`.env`, `*credentials*`, `*secret*`, `*token*`, `*api_key*`)
 - Confidential or internal-only information
-- Test-related artifacts
+- Test-related artifacts, except screenshots that show a bug reproduction or its fix
 - Debug logs and temporary output
 - Build artifacts
 - Large binary files (>10MB)
@@ -149,6 +149,14 @@ Example: `2024-03-15-widget-state-deep-dive.md`
 Use the same commit/push workflow as PR artifacts (step 5), substituting `references/` for `pull-requests/` in both the `git add` command and the commit message (e.g., `"Add reference: YYYY-MM-DD-<description>"`).
 
 Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=references/YYYY-MM-DD-<description>.md`
+
+## Issue artifacts
+
+For material about a GitHub issue, such as a bug reproduction or a root-cause analysis, use `issues/<issue-number>/`. No PR is needed. Follow the `issues/<issue-number>/` section of `agent-wiki/AGENTS.md` for the file names (`repro_app.py` and `repro_app_verify.py` for runnable reproductions) and what they should contain.
+
+Use the same commit/push workflow as PR artifacts (step 5), with `issues/` in the `git add` command and a commit message like `"Add artifacts for issue #<issue-number>"`. Then link the files in an issue comment with `gh issue comment <issue-number>`.
+
+Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=issues/<issue-number>/repro_app.py`
 
 ## Notes
 

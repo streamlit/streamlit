@@ -89,7 +89,7 @@ Skip QA for small backend, process, or error-message-only fixes.
 
 Run `/finalizing-pr` until the PR is merge-ready. Use the `change:bugfix` label with the matching `impact:` label, and include `- Closes #<id>` in the PR description for every issue this work resolves.
 
-Use `/sharing-pr-agent-artifacts` to upload the plan, the repro app, and the before/after screenshots to the agent wiki, so reviewers can check the root cause and the fix without rebuilding the repro. These are an intended exception to that skill's test-artifact exclusion. Keep logs local, and do not upload secrets or private data from the bug report.
+Use `/sharing-pr-agent-artifacts` to upload the plan, the repro app, and the before/after screenshots to the agent wiki, so reviewers can check the root cause and the fix without rebuilding the repro. Keep logs local, and do not upload secrets or private data from the bug report.
 
 ## Early exit
 
