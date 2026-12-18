@@ -36,6 +36,10 @@ describe("rasterBasemap", () => {
       "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json",
       "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?api_key=k",
     ],
+    [
+      "https://basemaps.cartocdn.com/gl/positron-nolabels-gl-style/style.json",
+      "https://basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png?api_key=k",
+    ],
   ])("draws %s from raster tiles", (style, tiles) => {
     expect(tilesOf(rasterBasemap(style, "k"))).toEqual([tiles])
   })
@@ -49,10 +53,14 @@ describe("rasterBasemap", () => {
     expect(style.sources.basemap.attribution).toContain("CARTO")
   })
 
-  it.each(["https://example.com/style.json", undefined])(
-    "leaves %s as it is",
-    style => {
-      expect(rasterBasemap(style, "k")).toBe(style)
-    }
-  )
+  it.each([
+    "https://example.com/style.json",
+    // Custom styles that merely mention Carto keep the author's choice.
+    "https://maps.example.com/styles/cartocdn-custom/style.json",
+    "https://example.com/cartocdn/positron/style.json",
+    "https://basemaps.cartocdn.com/gl/unknown-gl-style/style.json",
+    undefined,
+  ])("leaves %s as it is", style => {
+    expect(rasterBasemap(style, "k")).toBe(style)
+  })
 })
