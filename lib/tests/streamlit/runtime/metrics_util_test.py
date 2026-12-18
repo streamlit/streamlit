@@ -1536,6 +1536,50 @@ def test_create_page_profile_message_sets_uncaught_exception() -> None:
     assert msg.page_profile.uncaught_exception == exc_text
 
 
+def test_attributions_to_check_has_no_duplicates() -> None:
+    """Every attribution name is listed once."""
+    duplicates = [
+        name
+        for name, count in Counter(metrics_util._ATTRIBUTIONS_TO_CHECK).items()
+        if count > 1
+    ]
+    assert duplicates == []
+
+
+def test_create_page_profile_message_reports_imported_attributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report names from ``_ATTRIBUTIONS_TO_CHECK`` present in ``sys.modules``,
+    including dotted submodule names, and exclude everything else.
+    """
+    # Make sure a listed module is absent even if it is installed and imported.
+    monkeypatch.delitem(sys.modules, "pyathena", raising=False)
+    monkeypatch.setitem(sys.modules, "trino", MagicMock())
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", MagicMock())
+    monkeypatch.setitem(sys.modules, "not_a_listed_package", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    attributions = set(msg.page_profile.attributions)
+    assert {"trino", "google.cloud.bigquery"} <= attributions
+    assert "pyathena" not in attributions
+    assert "not_a_listed_package" not in attributions
+    assert attributions <= set(metrics_util._ATTRIBUTIONS_TO_CHECK)
+
+
+def test_create_page_profile_message_attributes_psycopg_by_import_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attribute Psycopg 3 under its actual import name, ``psycopg``."""
+    monkeypatch.setitem(sys.modules, "psycopg", MagicMock())
+    monkeypatch.setitem(sys.modules, "psycopg3", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert "psycopg" in msg.page_profile.attributions
+    assert "psycopg3" not in msg.page_profile.attributions
+
+
 def test_create_page_profile_message_reports_agent_api_usage() -> None:
     """``agent_api_usage`` carries the process's agent API counts, and is unset
     while nothing has been counted.

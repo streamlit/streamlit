@@ -81,7 +81,8 @@ _OBJECT_NAME_MAPPING: Final = {
     "streamlit.connections.sql_connection.SQLConnection": "SQLConnection",
 }
 
-# A list of dependencies to check for attribution
+# Import names (``sys.modules`` keys, not PyPI distribution names) reported as
+# attributions when the app's process has imported them. Dotted submodules work.
 _ATTRIBUTIONS_TO_CHECK: Final = [
     # DB Clients:
     "pymysql",
@@ -91,7 +92,7 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "ibis",
     "boto3",
     "psycopg2",
-    "psycopg3",
+    "psycopg",
     "sqlalchemy",
     "elasticsearch",
     "pyodbc",
@@ -105,6 +106,24 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "opensearchpy",
     "supabase",
     "databricks",
+    # Data Warehouses & Query Engines:
+    "google.cloud.bigquery",
+    "pandas_gbq",
+    "sqlalchemy_bigquery",
+    "redshift_connector",
+    "pyathena",
+    "awswrangler",
+    "clickhouse_connect",
+    "clickhouse_driver",
+    "trino",
+    "pyhive",
+    "oracledb",
+    "cx_Oracle",
+    "teradatasql",
+    "vertica_python",
+    "singlestoredb",
+    "firebolt",
+    "ibm_db",
     # Dataframe Libraries:
     "polars",
     "dask",
@@ -170,7 +189,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "langgraph",
     "dspy",
     "ultralytics",
-    "instructor",
     "ragas",
     "swarm",
     "faster_whisper",
@@ -230,7 +248,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "fastapi",
     "playwright",
     "folium",
-    "geopandas",
     "httpx",
     "pyecharts",
     "fastplotlib",
