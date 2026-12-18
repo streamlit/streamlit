@@ -5,7 +5,7 @@ description: Uploads agent-generated artifacts (specs, plans, learnings, issue r
 
 # Sharing PR agent artifacts
 
-Uploads intermediate files (implementation plans, specs, learnings, explorations, architecture diagrams) to [streamlit.wiki](https://github.com/streamlit/streamlit.wiki.git) so they can be linked in PR descriptions and comments. Use this for agent-generated artifacts that are useful for reviewers but don't belong in the main repo.
+Uploads intermediate files (implementation plans, specs, learnings, explorations, architecture diagrams) to [streamlit.wiki](https://github.com/streamlit/streamlit.wiki.git) so they can be linked in PR descriptions and in PR or issue comments. Use this for agent-generated artifacts that are useful for reviewers but don't belong in the main repo.
 
 **Important:** The wiki repo uses `master` as its default branch. Always push to `master`, never create other branches.
 
@@ -76,7 +76,7 @@ mkdir -p agent-wiki/pull-requests/<pr-number>
 - Test-related artifacts, except screenshots that show a bug reproduction or its fix
 - Debug logs and temporary output
 - Build artifacts
-- Large binary files (>10MB)
+- Videos and other large files (images must be 5MB or smaller)
 - IDE/editor files
 - Files unrelated to the current PR
 
@@ -163,4 +163,4 @@ Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=issues/<issue
 - The `agent-wiki/` directory is gitignored and persists across sessions
 - Always push to `master` — never create feature branches or use `--force`
 - This is a **public repo** — never push sensitive information
-- Only upload files directly relevant to the current PR or general reference materials
+- Only upload files directly relevant to the current PR or issue, or general reference materials

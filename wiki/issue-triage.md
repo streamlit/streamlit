@@ -136,8 +136,8 @@ Choosing between P3 and P4 is a judgment call. Upvotes and comments on the issue
 Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, then posts a comment with its analysis and related issues. It works for every issue type:
 
 - **All issues** get a type label and `feature:*` or `area:*` labels.
-- **Bug reports** are also reproduced. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. It also tests `streamlit-nightly` to see whether `develop` already fixed the bug, and an earlier version to check for a regression. Bugs that need an environment the sandbox doesn't have, such as Windows or Safari, are analyzed from the code instead.
-- **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. Existing files there are never replaced.
+- **Bug reports** also get a reproduction. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. It also tests `streamlit-nightly` to see whether `develop` already fixed the bug, and an earlier version to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows or Safari, the agent analyzes the code instead.
+- **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there.
 
 For bug reports that still have `status:needs-triage`, the workflow applies one triage outcome:
 

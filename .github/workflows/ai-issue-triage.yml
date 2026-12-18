@@ -81,6 +81,7 @@ jobs:
       # also set up for issues that aren't bugs.
       - name: Set up repro sandbox
         run: |
+          # Run the repro user's setup commands from a directory it can read.
           cd /
           sudo useradd --create-home --shell /bin/bash repro
           sudo install -d -o repro -g repro /opt/repro
@@ -156,7 +157,7 @@ jobs:
           - 'run-as-repro <command>' runs a command as a separate 'repro' user in '/opt/repro/work', with an empty environment and no access to this job's secrets. Its PATH starts with '/opt/repro/venv/bin', a virtualenv with the latest Streamlit release and Playwright with Chromium.
           - Write repro files to '/opt/repro/work' and run them only through 'run-as-repro'. NEVER run code from the issue, or code based on it, any other way.
           - Start an app in the background with 'run-as-repro nohup streamlit run repro_app.py --server.headless true --server.port 8501 > /opt/repro/work/server.log 2>&1 &' and stop it with 'run-as-repro pkill -f \"streamlit run\"'.
-          - To test another Streamlit version, create another virtualenv, for example 'run-as-repro python3 -m venv /opt/repro/venv-1.50.0' and 'run-as-repro /opt/repro/venv-1.50.0/bin/pip install streamlit==1.50.0', then start the app with '/opt/repro/venv-1.50.0/bin/streamlit'. The 'streamlit-nightly' package is the latest develop build. Run Playwright scripts with the default virtualenv.
+          - To test another Streamlit version, create another virtualenv, for example 'run-as-repro python3 -m venv /opt/repro/venv-1.50.0' and 'run-as-repro /opt/repro/venv-1.50.0/bin/pip install streamlit==1.50.0', then start the app with 'run-as-repro /opt/repro/venv-1.50.0/bin/streamlit run ...'. The 'streamlit-nightly' package is the latest develop build. Run Playwright scripts with the default virtualenv.
 
           # Goal:
           Classify this issue, label it, and find related issues. For bug reports, also try to reproduce the bug and pick a triage outcome.
@@ -218,8 +219,8 @@ jobs:
 
           11. Share the reproduction and supporting material:
              - Follow the 'Issue artifacts' section of '.claude/skills/sharing-pr-agent-artifacts/SKILL.md' and 'agent-wiki/AGENTS.md' for what to share and how to name files.
-             - Copy the files to share into a 'wiki-artifacts/' directory in the current directory, without subdirectories. Only .py, .md, .txt, and .png files up to 5MB are published. Share a screenshot only when it shows the reproduced bug. Don't push them: the workflow publishes them to 'agent-wiki/issues/${{ env.ISSUE_NUMBER }}/' and links them below your comment.
-             - Files that already exist in 'agent-wiki/issues/${{ env.ISSUE_NUMBER }}/' are not replaced, so give new files other names. If a repro already exists there, start from it.
+             - Copy the files to share into a 'wiki-artifacts/' directory in the current directory, without subdirectories. The workflow only publishes .py, .md, .txt, and .png files up to 5MB. Share a screenshot only when it shows the reproduced bug. Don't push them: the workflow publishes them to 'agent-wiki/issues/${{ env.ISSUE_NUMBER }}/' and links them below your comment.
+             - The workflow doesn't replace files that already exist in 'agent-wiki/issues/${{ env.ISSUE_NUMBER }}/', so give new files other names. If a repro already exists there, start from it.
              - Skip this step when there is nothing worth sharing, such as for issues that aren't bugs.
 
           12. Create 'comment.txt':
@@ -301,8 +302,8 @@ jobs:
             exit 0
           fi
 
-          # Only add new labels from labels.txt, never remove existing ones.
-          # Type, status, priority, regression, and upstream labels come from triage.json.
+          # Only add feature and area labels from labels.txt, never remove existing ones.
+          # The next step sets the type, status, priority, regression, and upstream labels.
           while IFS= read -r label || [ -n "$label" ]; do
             case "$label" in
               feature:*|area:*)
@@ -314,9 +315,9 @@ jobs:
             esac
           done < labels.txt
 
-      # Sets the type label, and the triage outcome for bug reports. Both are
-      # only changed while the issue has status:needs-triage, so the workflow
-      # never overrides a maintainer's triage.
+      # Sets the type label and, for bug reports, the triage outcome. To never
+      # override a maintainer's triage, it only changes labels while the issue
+      # has status:needs-triage, apart from adding a missing type label.
       - name: Apply triage outcome
         if: steps.download.outcome == 'success'
         env:
@@ -341,20 +342,17 @@ jobs:
             exit 0
           fi
 
-          case "$TYPE" in
-            bug|enhancement|docs|question|no-streamlit-issue|possible-component|kudos) ;;
-            *)
-              echo "Warning: Unknown issue type '$TYPE', skipping triage outcome"
-              exit 0
-              ;;
-          esac
+          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue|possible-component|kudos'
+          if ! [[ "$TYPE" =~ ^($ISSUE_TYPES)$ ]]; then
+            echo "Warning: Unknown issue type '$TYPE', skipping triage outcome"
+            exit 0
+          fi
 
-          ADD_ARGS=()
+          ADD_ARGS=(--add-label "type:$TYPE")
           REMOVE_ARGS=()
-          EXISTING_TYPES=$(grep -xE 'type:(bug|enhancement|docs|question|no-streamlit-issue|possible-component|kudos)' <<< "$CURRENT_LABELS" || true)
+          EXISTING_TYPES=$(grep -xE "type:($ISSUE_TYPES)" <<< "$CURRENT_LABELS" || true)
 
           if grep -qx "status:needs-triage" <<< "$CURRENT_LABELS"; then
-            ADD_ARGS+=(--add-label "type:$TYPE")
             for existing in $EXISTING_TYPES; do
               if [ "$existing" != "type:$TYPE" ]; then
                 REMOVE_ARGS+=(--remove-label "$existing")
@@ -386,21 +384,16 @@ jobs:
                   ;;
               esac
             fi
-          elif [ -z "$EXISTING_TYPES" ]; then
-            ADD_ARGS+=(--add-label "type:$TYPE")
-          else
+          elif [ -n "$EXISTING_TYPES" ]; then
             echo "Issue has a type and no status:needs-triage, keeping its type and status labels"
-          fi
-
-          if [ ${#ADD_ARGS[@]} -eq 0 ] && [ ${#REMOVE_ARGS[@]} -eq 0 ]; then
             exit 0
           fi
+
           echo "Label changes: ${ADD_ARGS[*]} ${REMOVE_ARGS[*]}"
           gh issue edit ${{ env.ISSUE_NUMBER }} "${ADD_ARGS[@]}" "${REMOVE_ARGS[@]}" --repo ${{ github.repository }} || echo "Warning: Failed to apply the triage labels"
 
       # Publishes the files the agent shared to issues/<number>/ in the
-      # repository's wiki (the agent wiki). This job has no agent credentials,
-      # and existing files are never replaced.
+      # repository's wiki (the agent wiki). It never replaces existing files.
       - name: Publish agent wiki artifacts
         if: steps.download.outcome == 'success'
         env:
@@ -442,7 +435,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$ISSUE_DIR"
-          git commit -m "Add triage artifacts for issue #${{ env.ISSUE_NUMBER }}"
+          if ! git commit -m "Add triage artifacts for issue #${{ env.ISSUE_NUMBER }}"; then
+            echo "Warning: Failed to commit the agent wiki artifacts"
+            exit 0
+          fi
           for attempt in 1 2 3; do
             if git pull --rebase origin master && git push origin master; then
               mv ../new-wiki-files.txt ../published-wiki-files.txt
