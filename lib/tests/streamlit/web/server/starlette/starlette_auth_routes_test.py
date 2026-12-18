@@ -35,7 +35,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from streamlit.errors import StreamlitAuthError, StreamlitMissingAuthlibError
+from streamlit.errors import StreamlitMissingAuthlibError
 from streamlit.web.server.starlette import (
     starlette_app_utils,
     starlette_auth_routes,
@@ -559,21 +559,26 @@ def test_auth_callback_redirects_when_auth_cookie_cannot_be_stored(
 ) -> None:
     """Oversized identity cookies fail login with a redirect instead of HTTP 500."""
     _patch_callback_token_responses(
-        monkeypatch, {"userinfo": {"email": "user@example.com"}}
+        monkeypatch, _entra_like_token_response(group_count=300)
     )
 
-    async def _raise_auth_error(*_args: Any, **_kwargs: Any) -> None:
-        raise StreamlitAuthError("too large to split")
-
-    monkeypatch.setattr(starlette_auth_routes, "_set_auth_cookie", _raise_auth_error)
-
-    with TestClient(_build_app()) as client:
+    with (
+        patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        TestClient(_build_app()) as client,
+    ):
         response = client.get("/oauth2callback?state=abc", follow_redirects=False)
 
     assert response.status_code == 302
     assert response.headers["location"].endswith("/")
     assert _has_auth_cookie_deletion(response, USER_COOKIE_NAME)
     assert _has_auth_cookie_deletion(response, TOKENS_COOKIE_NAME)
+    assert _get_auth_cookie_set_header(response, USER_COOKIE_NAME) is None
+    log_warning.assert_called_once()
+    message = log_warning.call_args.args[0] % log_warning.call_args.args[1:]
+    assert message.startswith("Login with provider 'default' failed: ")
+    assert "bytes are available" in message
+    assert starlette_auth_routes._COOKIE_LIMIT_REMEDY in message
+    assert "exc_info" not in log_warning.call_args.kwargs
 
 
 @patch_config_options({"server.cookieSecret": "test-secret"})
@@ -622,7 +627,13 @@ def test_auth_callback_clears_chunks_left_by_larger_login(
 
 
 @pytest.mark.parametrize(
-    ("group_count", "role_count", "expose_tokens", "stored_tokens", "warnings"),
+    (
+        "group_count",
+        "role_count",
+        "expose_tokens",
+        "stored_tokens",
+        "expected_warnings",
+    ),
     [
         pytest.param(100, 0, [], set(), ["No tokens are stored"], id="default_config"),
         pytest.param(
@@ -650,7 +661,7 @@ def test_auth_callback_keeps_auth_cookies_within_websocket_header_limit(
     role_count: int,
     expose_tokens: list[str],
     stored_tokens: set[str],
-    warnings: list[str],
+    expected_warnings: list[str],
 ) -> None:
     """Tokens that don't fit next to the identity cookie are dropped.
 
@@ -687,9 +698,10 @@ def test_auth_callback_keeps_auth_cookies_within_websocket_header_limit(
     )
     assert (set(json.loads(tokens)) if tokens else set()) == stored_tokens
     messages = [call.args[0] % call.args[1:] for call in log_warning.call_args_list]
-    for message, expected in zip(messages, warnings, strict=True):
+    for message, expected in zip(messages, expected_warnings, strict=True):
         assert expected in message
         assert "bytes are available" in message
+        assert starlette_auth_routes._COOKIE_LIMIT_REMEDY in message
 
 
 @patch_config_options({"server.cookieSecret": "test-secret"})
@@ -1201,6 +1213,58 @@ class TestAuthCookieFlags:
         }
         assert set(chunk_names) <= deleted_names
         assert {USER_COOKIE_NAME, TOKENS_COOKIE_NAME} <= written_names
+
+    @patch_config_options(
+        {"server.cookieSecret": "test-secret", "server.baseUrlPath": ""}
+    )
+    def test_set_auth_cookie_writes_reused_chunk_names_after_deleting_them(
+        self,
+    ) -> None:
+        """A chunk name that is both leftover and rewritten ends with the write.
+
+        Browsers apply Set-Cookie headers in order, so the deletion of a leftover
+        chunk must come before the new chunk with the same name. The raw headers
+        are checked because TestClient's cookie jar hides a reversed order.
+        """
+        leftover_names = [f"{TOKENS_COOKIE_NAME}_{index}" for index in (1, 2, 3)]
+        cookie_header = "; ".join(
+            [
+                f"{TOKENS_COOKIE_NAME}=chunks-3",
+                *(f"{name}=old" for name in leftover_names),
+            ]
+        )
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"cookie", cookie_header.encode("latin-1"))],
+            }
+        )
+        response = PlainTextResponse("ok")
+        asyncio.run(
+            starlette_auth_routes._set_auth_cookie(
+                response,
+                {"email": "user@example.com"},
+                {"id_token": secrets.token_hex(3000)},
+                request=request,
+            )
+        )
+
+        set_cookie_headers = response.headers.getlist("set-cookie")
+
+        def headers_for(name: str) -> list[str]:
+            return [h for h in set_cookie_headers if h.startswith(f"{name}=")]
+
+        write_attr = f"Max-Age={AUTH_COOKIE_MAX_AGE_SECONDS}"
+        reused_names = [
+            name
+            for name in leftover_names
+            if any(write_attr in header for header in headers_for(name))
+        ]
+        assert f"{TOKENS_COOKIE_NAME}_1" in reused_names
+        for name in reused_names:
+            headers = headers_for(name)
+            assert any("Max-Age=0" in header for header in headers)
+            assert write_attr in headers[-1]
 
     @patch_config_options(
         {"server.cookieSecret": "test-secret", "server.baseUrlPath": ""}

@@ -454,9 +454,10 @@ def generate_default_provider_section(auth_section: AttrDict) -> dict[str, Any]:
 
 
 class _PlannedCookie(NamedTuple):
+    """A cookie to write, with its ``name=signed_value`` size in the Cookie request header."""
+
     name: str
     value: str
-    # Bytes of ``name=signed_value`` in the Cookie request header.
     size: int
 
 
@@ -522,22 +523,33 @@ def set_cookie_with_chunks(
     cookie plus ``{cookie_name}_1`` … ``{cookie_name}_N``. Nothing is written
     unless these cookies fit in ``max_header_bytes``.
 
-    Args:
-        set_single_cookie_fn: Function to set a single cookie (cookie_name, value)
-        create_signed_value_fn: Function to create a signed cookie value (cookie_name, value)
-        cookie_name: Name of the cookie
-        value: Dictionary value to serialize and store
-        cookie_attr_size: Number of attribute bytes appended to each cookie.
-        max_header_bytes: Cookie request-header bytes the cookies may use,
-            including the separators between them.
+    Parameters
+    ----------
+    set_single_cookie_fn : Callable[[str, str], None]
+        Function that writes one cookie, called with the cookie name and value.
+    create_signed_value_fn : Callable[[str, str], bytes]
+        Function that signs a cookie value, called with the cookie name and
+        value. It is only used to measure cookie sizes.
+    cookie_name : str
+        Name of the main cookie.
+    value : dict[str, Any]
+        Value to serialize as JSON and store.
+    cookie_attr_size : int
+        Number of attribute bytes appended to each cookie.
+    max_header_bytes : int
+        Cookie request-header bytes the cookies may use, including the
+        separators between them.
 
     Returns
     -------
+    int
         The Cookie request-header bytes of the written cookies.
 
     Raises
     ------
-        StreamlitAuthError: If the cookies do not fit in ``max_header_bytes``.
+    StreamlitAuthError
+        If the cookies do not fit in ``max_header_bytes``. Nothing is written
+        in that case.
     """
     cookies = _plan_cookies(
         create_signed_value_fn,

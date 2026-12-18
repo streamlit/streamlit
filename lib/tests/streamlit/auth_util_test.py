@@ -373,7 +373,7 @@ class CookieChunkingTest(unittest.TestCase):
         assert cookies["test_cookie"].startswith("z:")
 
     def test_set_cookie_with_chunks_respects_cookie_attr_size(self):
-        """Test that larger cookie attributes trigger chunking sooner."""
+        """Larger cookie attributes switch a cookie from plain JSON to compressed storage sooner."""
         cookie_name = "test_cookie"
         larger_cookie_attr_size = TEST_COOKIE_ATTR_SIZE + 32
         payload_size = 1
@@ -426,7 +426,7 @@ class CookieChunkingTest(unittest.TestCase):
             max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
-        assert larger_cookies[cookie_name].startswith(("chunks-", "z:"))
+        assert larger_cookies[cookie_name].startswith("z:")
 
     def test_set_cookie_with_chunks_does_not_log_split_at_info(self) -> None:
         """Splitting a cookie happens on routine logins, so it logs below INFO."""
@@ -1221,8 +1221,8 @@ def test_set_cookie_with_chunks_does_not_split_compressed_cookie_over_budget() -
     assert signed_names == ["c", "c"]
 
 
-def test_set_cookie_with_chunks_budget_counts_every_chunk() -> None:
-    """A split cookie is rejected when its chunks together exceed the budget."""
+def test_set_cookie_with_chunks_rejects_split_cookie_over_budget() -> None:
+    """A split cookie over the budget raises, and nothing is written."""
     cookies: dict[str, str] = {}
 
     def mock_set(name: str, value: str) -> None:

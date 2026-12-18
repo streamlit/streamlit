@@ -63,26 +63,31 @@ _ROUTE_AUTH_LOGOUT: Final = "auth/logout"
 _ROUTE_OAUTH_CALLBACK: Final = "oauth2callback"
 _AUTH_COOKIE_SAMESITE: Final = "lax"
 _AUTH_COOKIE_NAMES: Final = (USER_COOKIE_NAME, TOKENS_COOKIE_NAME)
-# Bytes of the Cookie header line that the auth cookies leave free. The
-# websockets library, which uvicorn uses to parse Streamlit's WebSocket
-# handshake, answers HTTP 431 to any header line longer than
-# WEBSOCKETS_MAX_LINE_LENGTH bytes (8192 by default), and the app then never
-# connects; nginx's default large_client_header_buffers also allows 8 KiB per
-# line. The reserve covers "Cookie: " and CRLF (10 bytes), the _streamlit_xsrf
-# cookie (70 bytes), and other small cookies on the domain. The
-# _streamlit_session cookie holds only OAuth state, which the callback
-# consumes, so it is usually gone afterwards; each login still pending in
-# another tab adds about 1 KB.
+# Bytes of the Cookie header line kept free for cookies other than the auth
+# cookies. uvicorn parses the WebSocket handshake with websockets, which
+# rejects header lines over WEBSOCKETS_MAX_LINE_LENGTH (8192 by default;
+# honored from websockets 13) with HTTP 431 (HTTP 400 before websockets 17),
+# so the app never connects. The reserve covers "Cookie: " and CRLF (10 bytes),
+# the _streamlit_xsrf cookie (70 bytes), and other small cookies on the domain.
+# The OAuth _streamlit_session cookie is usually gone after the callback; each
+# login still pending in another tab adds about 1 KB.
 _COOKIE_HEADER_RESERVE_BYTES: Final = 512
+_COOKIE_LIMIT_REMEDY: Final = (
+    "Reduce the claims in the identity provider's tokens (for example, filter "
+    "group claims), or raise the Cookie header limits of your reverse proxy "
+    "and of the WebSocket server (WEBSOCKETS_MAX_LINE_LENGTH, websockets 13+)."
+)
+# The tokens-dropped warnings are formatted with the error and
+# _COOKIE_LIMIT_REMEDY.
 _ACCESS_NOT_STORED_WARNING: Final = (
     "The access token isn't stored for this login because the auth cookies "
     "would exceed the Cookie header limit, so st.user.tokens won't include "
-    '"access". %s'
+    '"access". %s %s'
 )
 _NO_TOKENS_STORED_WARNING: Final = (
     "No tokens are stored for this login because the auth cookies would "
-    "exceed the Cookie header limit, so st.user.tokens is empty and logout "
-    "won't send id_token_hint. %s"
+    "exceed the Cookie header limit, so logout won't send id_token_hint and "
+    "st.user.tokens has no tokens. %s %s"
 )
 
 
@@ -215,6 +220,8 @@ async def _set_auth_cookie(
         _set_single_cookie(response, cookie_name, value)
 
     _delete_legacy_root_auth_cookies(response)
+    # Delete leftover chunks before writing: browsers apply Set-Cookie headers
+    # in order, so a chunk name this login rewrites keeps its new value.
     _clear_cookie_chunk_siblings(response, request, USER_COOKIE_NAME)
     _clear_cookie_chunk_siblings(response, request, TOKENS_COOKIE_NAME)
 
@@ -234,11 +241,10 @@ async def _set_auth_cookie(
 
     # Each candidate payload is paired with the warning logged if it doesn't fit.
     token_candidates: list[tuple[dict[str, Any], str]] = []
-    id_token = tokens.get("id_token")
-    if "access_token" in tokens and isinstance(id_token, str):
+    if "access_token" in tokens and "id_token" in tokens:
         token_candidates = [
             (tokens, _ACCESS_NOT_STORED_WARNING),
-            ({"id_token": id_token}, _NO_TOKENS_STORED_WARNING),
+            ({"id_token": tokens["id_token"]}, _NO_TOKENS_STORED_WARNING),
         ]
     elif tokens:
         token_candidates = [(tokens, _NO_TOKENS_STORED_WARNING)]
@@ -255,7 +261,7 @@ async def _set_auth_cookie(
             )
             break
         except StreamlitAuthError as ex:
-            _LOGGER.warning(warning, ex)
+            _LOGGER.warning(warning, ex, _COOKIE_LIMIT_REMEDY)
     else:  # No payload fit, or there were no tokens to store.
         _delete_cookie_at_current_and_legacy_paths(response, TOKENS_COOKIE_NAME)
 
@@ -700,13 +706,10 @@ async def _auth_callback(request: Request, base_url: str) -> Response:
             await _set_auth_cookie(response, cookie_value, tokens, request=request)
         except StreamlitAuthError as ex:
             _LOGGER.warning(
-                "Login with provider '%s' failed: %s Reduce the claims the "
-                "identity provider includes in the ID token (for example, "
-                "filter group claims), or raise the Cookie header limits of "
-                "your reverse proxy and of the WebSocket server "
-                "(WEBSOCKETS_MAX_LINE_LENGTH).",
+                "Login with provider '%s' failed: %s %s",
                 provider,
                 ex,
+                _COOKIE_LIMIT_REMEDY,
             )
             response = await _redirect_to_base(base_url)
             _clear_auth_cookie(response, request)
