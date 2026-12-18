@@ -136,8 +136,8 @@ st.write(f"Hello, {st.user.name}!")
    `cookie_ttl`. A copied cookie, or one kept by a browser that ignores `Max-Age`, stops
    working at the same time ($48). There is no extra grace day.
 3. **Open sessions:** Once `cookie_ttl` has passed since login, the session ends before
-   its next script run, even while the tab stays connected. The page reloads into a new,
-   logged-out session.
+   its next script run or data request, even while the tab stays connected. The page
+   reloads into a new, logged-out session.
 
 Point 3 changes today's behavior. The options:
 
@@ -159,20 +159,25 @@ Point 3 changes today's behavior. The options:
 Details for Option A:
 
 - Streamlit checks the lifetime before each script run, including fragment runs and runs
-  started by `st.rerun()`. A run that started before the lifetime ended finishes with the
+  started by `st.rerun()`, and before serving requests that a page sends without a run,
+  such as rows of a lazily loaded `st.dataframe` or a file that `st.download_button`
+  generates on click. A run that started before the lifetime ended finishes with the
   user still logged in, so `st.user` never changes partway through a run ($33).
-- When the lifetime has passed, Streamlit ends the session the way `st.logout()` does,
-  without contacting the identity provider. It doesn't start the run or the interaction's
-  callbacks, marks the session so a reconnect can't resume it, and reloads the current
-  page in the browser. The reloaded page starts a new session, which the expired cookie
-  makes a logged-out one. Session state, fragments, session-scoped caches, and widget
-  values all start fresh, so nothing set up during the login outlives it ($48).
+- When the lifetime has passed, Streamlit ends the session like `st.logout()`, without
+  contacting the identity provider:
+  - It skips the run or request, including the interaction's callbacks. Later requests
+    find the same expired login, so nothing runs in the session again.
+  - It marks the session so a reconnect can't resume it.
+  - It reloads the page the user was on or navigating to. The new session reads the
+    browser's current cookie, so it's logged out unless the user has logged in again in
+    another tab. Session state, fragments, session-scoped caches, and widget values all
+    start fresh, so nothing set up during the login outlives it ($48).
 - Skipping the interaction's callback deliberately departs from $23 (never skip a user's
   callback silently): running it would act on behalf of a login that has already
   expired. The reload makes the skip visible, and the docs state it next to `cookie_ttl`.
 - Streamlit doesn't watch the clock between runs. The reload happens on the session's next
-  run, whether that comes from an interaction, `st.rerun()`, or `run_every`. An app that
-  should hide content soon after the lifetime ends can add
+  run or request, whether that comes from an interaction, `st.rerun()`, or `run_every`.
+  An app that should hide content soon after the lifetime ends can add
   `st.set_page_config(run_every=...)`.
 - "Logged out" means the same as having no cookie: `st.user.is_logged_in` is `False`, the
   identity claims are gone, and `st.user.tokens` is empty. The provider's session is not
@@ -183,12 +188,12 @@ Details for Option A:
 - Streamlit reads `cookie_ttl` each time it sets a cookie or checks a login, so edits to
   `secrets.toml` apply without a restart.
 - Lowering the value applies to existing logins, including open sessions, from their next
-  connection or script run, because Streamlit measures each login against the current
+  connection, run, or request, because Streamlit measures each login against the current
   value.
 - Raising the value extends existing logins on the server and in open sessions for the
   same reason, but browsers still drop existing cookies at the `Max-Age` they received.
-  Raising a lifetime deliberately loosens it, so Streamlit doesn't store each login's
-  original deadline.
+  Streamlit doesn't store each login's original deadline, because an operator who raises
+  the lifetime means to loosen it.
 - Rotating `cookie_secret` ends each login the next time one of its tabs connects or
   reconnects, as today. Tabs that stay connected keep their user until `cookie_ttl`
   passes.
@@ -207,19 +212,20 @@ to `cookie_ttl`.
 - `st.login()` raises `StreamlitAuthError` for an invalid value, such as a missing unit, an
   unparseable string, a fraction of a second, or a value under `"1s"` or above `"400d"`.
   The message names `cookie_ttl`, the problem, and an example such as `"1d"`. This
-  matches how `st.login()` already reports a missing `redirect_uri`. The value is fixed
-  for a deployment, so the developer sees the error the first time they log in ($23).
+  matches how `st.login()` already reports a missing `redirect_uri`. The value doesn't
+  depend on data or user input, so the developer sees the error the first time they log
+  in ($23).
 - `st.login()` also raises when `cookie_ttl` is set in any provider section such as
   `[auth.google]`, including one the call doesn't use, and points to `[auth]`. Otherwise
   the setting would be silently ignored and a short lifetime would quietly become 30 days
   ($23).
-- The server runs these checks each time it reads `cookie_ttl`. If one fails after login,
-  for example after a secrets edit, the server logs an error and treats existing logins as
-  expired. The same applies when the `[auth]` section can't be read, for example because
-  `secrets.toml` no longer parses: an unreadable section doesn't count as an unset
-  `cookie_ttl`. Users are logged out, and the next `st.login()` shows the error. The
-  server never falls back to 30 days, because a mistyped short lifetime would silently
-  turn into a long one ($23, $44).
+- The server runs these checks each time it reads `cookie_ttl` and fails closed. When a
+  secrets edit after login makes the value invalid, or leaves `[auth]` unreadable because
+  `secrets.toml` no longer parses, it logs an error and treats existing logins as expired.
+  It never falls back to 30 days, because a mistyped short lifetime would silently turn
+  into a long one ($23, $44). An invalid value then shows its error at the next
+  `st.login()`. With an unparseable `secrets.toml`, `st.user` and `st.login()` fail as
+  they do today.
 
 **Data exposure:** No new data reaches the browser, `st.user`, or the logs. The login time
 comes from the signature timestamp that each auth cookie already carries.
@@ -241,7 +247,7 @@ once per change and compares a timestamp once per run ($52).
 
 ### Examples
 
-**Log users in once per workday and require credentials each time** (default provider,
+**End logins after 10 hours and require credentials at each login** (default provider,
 Microsoft Entra ID):
 
 ```toml
@@ -282,12 +288,17 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 - The websocket handler reads the login time from the identity cookie's signature
   timestamp (itsdangerous `return_timestamp=True`) and stores it with the session's user
   info. It doesn't add it to the claims that `st.user` exposes.
-- `ScriptRunner` checks the login time before each iteration of `_run_script`, which also
-  covers `st.rerun()`. Once the lifetime has passed, it skips the run, ends the session
-  through the `clear_user_info_for_session` path that `st.logout()` uses, and enqueues the
-  existing `auth_redirect` message with the current page's URL and query string. The new
-  session that the reload opens is an ordinary one, so the feature needs no proto or
-  frontend change and no extra reset logic.
+- `ScriptRunner` checks the login time at the start of each iteration of `_run_script`,
+  before it sends `SCRIPT_STARTED`, which clears queued messages. `AppSession` checks it
+  before dispatching a backend operation request. Once the lifetime has passed, they skip
+  the work, mark the session with `Runtime.mark_session_nonresumable` (the mark
+  `st.logout()` sets), and enqueue the existing `auth_redirect` message. The server
+  builds its URL from `server.baseUrlPath`, the target page, and the query string, as
+  `st.logout()` does, instead of reusing a URL the client sent.
+- The session's user-info dict isn't cleared, so a run that `runner.fastReruns` is still
+  stopping keeps its `st.user`, and the stored login time keeps failing the check until
+  the browser reloads. The reload opens an ordinary new session, so the feature needs no
+  proto or frontend change and no reset logic.
 
 ## Out of Scope (Future Work)
 
