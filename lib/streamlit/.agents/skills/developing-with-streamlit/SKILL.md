@@ -17,14 +17,13 @@ This is a **routing skill** that directs you to specialized references for Strea
 
 **IMPORTANT — `use_container_width` is deprecated.** Never add `use_container_width` to new code. Use `width="stretch"` or `width="content"` instead. Dataframes and most charts stretch to fill their container by default, but buttons, including `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, and `st.page_link`, default to `width="content"`; pass `width="stretch"` to make one fill its container. Remove `use_container_width` when you encounter it.
 
-**Accessibility (do not skip).** Before you report a change as done, check the app you created, or the elements you added or changed in an existing app, against these rules; mention other gaps you notice instead of fixing them unasked. Details are in `references/accessibility.md`:
+**Accessibility.** Check what you created or changed against these rules before you report it done, and mention other gaps instead of fixing them unasked. Details are in `references/accessibility.md`:
 - Give author-content displays (images, charts, maps, media, iframes, PDFs, tables, dataframes, and data editors) a useful keyword-only `alt=` when the command supports it: the takeaway, not the chart type. Decorative `alt=""` is only for `st.image` / `st.pyplot`. Do not pass `alt=` to `st.logo`.
 - Give input widgets real labels; `help=` and `placeholder` are not substitutes. Use `label_visibility="collapsed"` or `label_visibility="hidden"` instead of an empty label. Icon-only buttons use `""` plus a descriptive Material `icon=` (the spoken name is the icon id plus "icon", so prefer a single-word id); avoid emoji-only labels. `st.chat_input` is named by its placeholder.
 - Set a descriptive `st.set_page_config(page_title=...)` when needed; on multipage apps prefer per-page `st.Page` titles over one flattening global `page_title`.
-- Give video with speech synchronized captions (`st.video(..., subtitles=...)`; YouTube URLs don't accept `subtitles=`, so use on-platform captions), and put a transcript near essential audio.
 - Do not encode meaning with color alone in charts, `st.metric` deltas, or status text.
 - Put critical errors in `st.error` or another on-page alert, not only in `st.toast`.
-- Never claim WCAG certification; prefer native `st.*`; do not CSS-patch known library gaps (listed in `references/accessibility.md`) or strip focus styles. When customizing theme or markdown colors, prefer checking contrast; brand colors can still win when the user asks for them.
+- Never claim WCAG certification. Prefer native `st.*` over custom HTML or third-party widgets, which often lose keyboard, focus, and screen-reader support, and do not CSS-patch known library gaps (listed in `references/accessibility.md`) or strip focus styles. When customizing theme or markdown colors, prefer checking contrast; brand colors can still win when the user asks for them.
 
 Apply these defaults unless the user's app or request clearly needs a different approach. For examples, read `references/best-practices.md`.
 - Prefer native Streamlit elements over recreating UI with custom HTML. This includes UI created with `st.html`, `st.markdown(..., unsafe_allow_html=True)`, or deprecated `st.components.v1.html`. Use custom HTML only when no native element provides the required UI or behavior.
@@ -69,7 +68,10 @@ When annotating Streamlit-owned values returned by commands or stored in Session
 
 ## Workflow
 
-This is the default workflow for creating or changing an app. For questions that don't change code, skip the steps, but still read the matching reference before answering questions about Streamlit's API or behavior. Where the user or the project's instructions (such as `AGENTS.md`) prescribe a different step, follow theirs and keep the other steps; project checks such as tests and linters add to Step 4 instead of replacing it. The best practices above still apply.
+This is the default workflow for creating or changing an app.
+- For questions that don't change code, skip the steps, but still read the matching reference before answering questions about Streamlit's API or behavior.
+- Where the user or the project's instructions (such as `AGENTS.md`) prescribe a different step, follow theirs and keep the other steps. Project checks such as tests add to Step 4 instead of replacing it.
+- The best practices above still apply.
 
 ```
 Step 1: Locate the app's entry point
@@ -89,7 +91,7 @@ Skip this step when the file is clear from the request or context. Otherwise, se
 
 ### Step 2: Identify Task Type and Route to Reference
 
-### Reference routing table
+#### Reference routing table
 
 Use this routing table to select reference(s).
 

@@ -2,11 +2,13 @@
 
 The agent API runs the real app without a browser. You send widget values as JSON and get back the finished page as a tree of elements named after the `st.*` commands that produced them, with their parameters as `props`. Use it after an edit to confirm the app runs, the changed widgets work, and the output is right before you report the change as done. To keep checks as tests that run in CI, see [testing.md](testing.md).
 
-Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, so the deployed app's configuration doesn't change. An `st.App` script works the same way; start it with `streamlit run` for the check, not uvicorn (for a callable `st.App(main)`, source file auto-reload is disabled, so restart the server after edits):
+Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, so the deployed app's configuration doesn't change:
 
 ```bash
 streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8765 --server.enableAgentApi=true
 ```
+
+An `st.App` script works the same way: start it with `streamlit run` for the check, not uvicorn.
 
 If the app's config sets any of these, add the matching override to the same command, or the URLs below return 404 or `host_not_allowed`, or script edits don't apply until a restart:
 
@@ -14,7 +16,7 @@ If the app's config sets any of these, add the matching override to the same com
 - `server.allowedHosts`: `--server.allowedHosts=127.0.0.1`
 - `server.fileWatcherType = "none"`: `--server.fileWatcherType=auto`
 
-Wait until `curl -s http://127.0.0.1:8765/_stcore/health` prints `ok`. On Windows, use `curl.exe` with double-quoted, escaped JSON, or send the requests from a short Python script. If the port is taken, Streamlit exits; pick another port and use it below. Keep the server running while you work; a script edit needs no restart. After editing the script, send only `session_id` first. Requests are checked against the last snapshot, so new options and changed keys show up only after that rerun. Stop the server when you're done.
+Wait until `curl -s http://127.0.0.1:8765/_stcore/health` prints `ok`. On Windows, use `curl.exe` with double-quoted, escaped JSON, or send the requests from a short Python script. If the port is taken, Streamlit exits; pick another port and use it below. Keep the server running while you work; a script edit needs no restart, except for a callable `st.App(main)`, which disables source file auto-reload. After editing the script, send only `session_id` first. Requests are checked against the last snapshot, so new options and changed keys show up only after that rerun. Stop the server when you're done.
 
 **Watch the server's console output.** Keep it where you can read it (the background process's output, or a log file outside the project) and check it after every request, not only on errors. Streamlit logs warnings and tracebacks there that the snapshot does not show, such as deprecations and ignored parameters. Treat a new warning or traceback as something to fix or report.
 

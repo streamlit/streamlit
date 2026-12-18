@@ -12,4 +12,4 @@ If the app isn't on the latest Streamlit, first ask the user whether to upgrade 
 6. **Theme:** keep an existing brand theme or `theme.base`; otherwise add one that fits the app's domain, starting from `assets/templates/themes/configs/` ([theme.md](theme.md)). For dashboards, aim for the `dashboard-revenue` template and the `bi-dashboard` theme ([dashboards.md](dashboards.md)).
 7. **Code organization:** split a large single-file app into modules where [code-organization.md](code-organization.md) calls for it.
 
-Keep features, widget keys, query parameters, page URLs, and data logic intact, and verify every page with the agent API ([agent-api.md](agent-api.md)).
+Keep features, widget keys, query parameters, page URLs, and data logic intact, and verify every page as in [Step 4](../SKILL.md#step-4-verify-the-change-in-the-running-app).
