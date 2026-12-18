@@ -8,34 +8,35 @@ created: 2026-12-18
 ## Summary
 
 This tech spec describes how the [product spec](./product-spec.md)'s view reaches the app.
-The real Streamlit frontend runs inside the MCP Apps view, and every message in both
-directions travels as a tool call through the host, with no nested frame or WebSocket of
-its own. The view document is a small server-generated HTML shell that loads the frontend
+The real Streamlit frontend runs inside the MCP Apps view, and the session's messages
+reach it as tool call results through the host, with no nested frame or WebSocket of its
+own. The view document is a small server-generated HTML shell that loads the frontend
 from the static assets Streamlit publishes for each version, the way a browser loads it
 from the server. Nothing is built or packaged for the view, and no loader, vendor list, or
 asset tool is needed.
 
-It is an alternative to [MCP Apps view: tool-call relay and a shared
-frontend](../2026-12-07-agent-app-mcp-apps/tech-spec.md), which builds a self-contained
-view document of 5 MB and serves the heavy libraries through a `view_asset` tool. The
-server tools and `McpBridgeConnection` are the same in both, except that this spec's view is a snapshot. This spec
-replaces the view build, the vendor loading, and `view_asset`.
+It is an alternative to the tech spec in
+[#18262](https://github.com/streamlit/streamlit/pull/18262), which builds a self-contained
+view document of 5 MB and serves the heavy libraries through a `view_asset` tool. This
+spec's view is a read-only snapshot, and it replaces that design's view build, vendor
+loading, and `view_asset`.
 
 ## Problem
 
-### The nested frame needs its own credentials
+### A nested frame needs its own credentials
 
-The proof of concept loads the app at `server.agentViewUrl` in a nested frame, and that
-frame opens a WebSocket with a single-use token. That works for a local app, but not where
-the app's origin requires authentication, as in Streamlit in Snowflake. Inside a chat host,
+Loading the app at its own address in a nested frame means that frame opens a WebSocket,
+which needs a token the server issues. That works for a local app, but not where the
+app's origin requires authentication, as in Streamlit in Snowflake. Inside a chat host,
 nothing posts the token. The one channel that carries the MCP connection's identity is the
 host's proxied tool call, so the view makes no direct request to the app.
 
 ### The frontend is large, and the host's sandbox is strict
 
-The frontend build is 316 JavaScript files, 23 MB minified. The earlier design inlined the
-core into the view document and shipped the libraries as separate scripts through a tool,
-because the sandbox, as measured in Cursor 3.33, allows only inline scripts from tool
+The frontend build is 316 JavaScript files, 23 MB minified. The design of
+[#18262](https://github.com/streamlit/streamlit/pull/18262) inlines the core into the
+view document and ships the libraries as separate scripts through a tool, because the
+sandbox, as measured in Cursor 3.33, allows only inline scripts from tool
 results. A second look found that the host does honor the CSP domains that an MCP Apps
 resource declares in `_meta.ui.csp`, and Streamlit already publishes every release's files
 to a CDN at `https://app.snowflake.com/static/streamlit/<version>/`.
@@ -100,15 +101,57 @@ sequenceDiagram
 
 ### Server
 
-The removal of the token and the nested frame is the same as in the earlier tech spec's
-[Server](../2026-12-07-agent-app-mcp-apps/tech-spec.md#server) section and is not
-repeated here. The first version is read-only, so it has no `view_send`, no `busy` rule for
-the user's actions, and no change report in `interact` snapshots. It is also a snapshot,
-so it has no outbox and no viewer on the session: `view_load` reads the messages the
-session already buffers for its snapshot, orders them as a browser receives them, sets
-each widget's current value, and returns them in results of at most 4 million characters.
-The `cursor` of a result is the position of the next message, and the last result has
-none. The call needs no lock, because it runs no app code. What differs:
+The first version is read-only, so it has no `view_send`, no `busy` rule for the user's
+actions, and no change report in `interact` snapshots. It is also a snapshot, so it has no
+outbox and no viewer on the session.
+
+#### The MCP endpoint with the setting on
+
+`server.enableAgentMcpApps` is read once when the routes are created, like
+`server.enableAgentApi`, so the tool list does not change during a connection. With it
+on:
+
+- `initialize` advertises `capabilities.resources` next to `capabilities.tools`.
+- `tools/list` adds `show_view`, `view_load` and `view_media`. `show_view` has
+  `_meta.ui.resourceUri: "ui://streamlit/view"` and the read-only annotations. The two
+  app-only tools have `_meta.ui.visibility: ["app"]` and no `resourceUri`, since a host
+  renders a view for every call of a tool that names one. `interact` and `get_data` gain
+  `_meta.ui.visibility: ["model"]`, so a host that follows the MCP Apps rules refuses them
+  to the view.
+- `resources/list` returns the view as the only resource, and `resources/read` returns it
+  for `ui://streamlit/view`. Another URI is refused with `-32602`.
+- Each view tool checks `session_id` against the caller's identity, as `get_data` does,
+  and refuses with `unknown_session` for a session that does not exist, has expired, or
+  belongs to another identity. A malformed argument is `invalid_request`.
+
+With the setting off, nothing changes: the tools are not listed, a call to one names an
+unknown tool, and `resources/list` and `resources/read` are refused with `-32601`.
+
+#### `view_load(session_id, cursor)`
+
+`view_load` reads the messages the session already buffers for its snapshot, orders them
+as a browser receives them, and returns them base64-encoded in results of at most 4
+million characters. A single message larger than that, such as a very large eager
+dataframe, comes alone in its own result. A host that refuses a result that large fails
+the call, so the view never reports itself connected: it shows the connection error, or
+keeps loading while the bridge retries a call the host failed on its own.
+
+- **Widget values.** A browser that never held a value the agent set shows the widget's
+  default, so each widget element whose proto has `set_value` and a `value`, `raw_value`
+  or `raw_values` field carries the session's current value for its ID. Other widgets show
+  their defaults.
+- **Passwords.** A password `st.text_input` is replayed without its `default` and value,
+  as the agent API never reports a password. Tool results can be logged by the host.
+- **Cursor.** The `cursor` of a result names the position of the next message and the run
+  the load started from, which is when the session's last run finished. If a run finishes
+  between two calls, the next call is refused with `invalid_request`, and the view shows
+  the error rather than mixing two runs. A load that overlaps a run that has not finished
+  yet shows what a browser shows during that run.
+- **No lock and no event-loop work.** The call runs no app code, so it takes no lock. It
+  reads the messages and widget states on the event loop, where the runtime writes them,
+  and encodes them in a worker thread.
+
+What differs from a browser's server:
 
 #### The view resource
 
@@ -127,29 +170,36 @@ from a template:
     <div id="root"></div>
     <script>
       globalThis.__stMcpView = true
-      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE = "{assets}"
+      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE = { assets_json }
     </script>
     <script type="module" src="{assets}static/js/index.js"></script>
   </body>
 </html>
 ```
 
-`{assets}` is the assets URL with a trailing slash. The result's `_meta.ui` carries:
+`{assets}` is the assets URL with a trailing slash, HTML-escaped for the attributes.
+`{assets_json}` is the same URL as a JSON string, with `</` escaped so it cannot end the
+script. The result's `_meta.ui` carries:
 
 - `prefersBorder: true`
 - `csp.resourceDomains`: the assets URL's origin and the map host
-- `csp.connectDomains`: the map host, whose tiles the map fetches
+- `csp.connectDomains`: the same two. The map fetches its tiles, and a host whose policy
+  maps only `connectDomains` to `connect-src` would otherwise block a `fetch` of the
+  frontend's own files.
 
 The CDN's files are the browser build, so the frontend renders the app in the view by the
 same code path as in a browser. The shell sets `__stMcpView` so the entry point can tell
-it from a browser page.
+it from a browser page. The title is `Streamlit` for every app, and the frontend sets the
+app's page title once it runs, as in a browser. A frame whose assets fail to load stays
+blank. The model still has the text result of `show_view`.
 
 #### The assets URL
 
 `server.agentViewAssetsUrl` is a string option, empty by default. Empty means
 `https://app.snowflake.com/static/streamlit/<version>/`, with the running version from
-`STREAMLIT_VERSION_STRING`. Any other value is used as given, with a trailing slash
-added. The files at that URL must be the output of a frontend build made with
+`STREAMLIT_VERSION_STRING`. Any other value must be an absolute `http` or `https` URL, or
+Streamlit refuses to start, and is used as given, with a trailing slash added. The files
+at that URL must be the output of a frontend build made with
 `OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1`, and the server must send CORS
 headers for module scripts, `fetch` and fonts. A deployment without access to the CDN
 copies the files from the release and serves them itself, and a developer who changes the
@@ -166,11 +216,15 @@ Nightly builds and release candidates are not on the CDN, so they need the optio
 #### `view_media(session_id, name, part)`
 
 An app-only tool that replaces `view_asset`. `name` is the URL of a media file of the
-session, as the frontend requests it. The server resolves it in the session's media file
-manager, which already enforces what the session owns, and returns `{mime_type, part,
-parts, data}` with the file as base64, in parts of at most 1,000,000 characters. A file
-over `MAX_MEDIA_BYTES` is refused with an error. Nothing else is served through it: not
-the frontend, fonts, or icons, which load from the assets URL.
+session, as the frontend requests it. The server takes the file ID from it and reads the
+file from the media file manager, the lookup that the `/media/` route and `get_data` use,
+and returns `{mime_type, part, parts, data}` with the file as base64, in parts of at most
+1,000,000 characters. The lookup does not check which session holds the file. A file ID
+is derived from the file's content, so a caller can only name a file it already knows,
+as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, and any file when a deployment
+plugs in its own media storage, which cannot return files, is refused with an error.
+Nothing else is served through it: not the frontend, fonts, or icons, which load from the
+assets URL.
 
 ### Frontend
 
@@ -191,7 +245,9 @@ creates its `ConnectionManager`:
 2. `overrideEmbedSearch("?embed=true")` makes the app embedded, because the view's frame
    has no URL to carry the option.
 3. `overrideMapStyle(rasterBasemap)` swaps the default basemap, see [Maps](#maps).
-4. `reportSize` tells the host the document's height with `ui/notifications/size-changed`.
+4. `reportSize` tells the host the content's height with `ui/notifications/size-changed`,
+   and the host sizes the frame from it. The product spec's expand control is a
+   follow-up.
 5. `showNoticeWhenSessionEnds` shows a notice and disables the app when a tool call
    reports `unknown_session`.
 6. `loadBlobImagesAsDataUrls` gives a `data:` URL to an image that fails to load from a
@@ -229,12 +285,15 @@ the Mapbox hosts.
 
 #### Capabilities
 
-Elements that cannot work in the sandbox degrade where they already can: GraphViz
-(WebAssembly), custom components v1 (nested frames from the app's origin), and
+Elements that cannot work in the sandbox fail as they do in a browser that blocks them:
+GraphViz (WebAssembly), custom components v1 (nested frames from the app's origin), and
 bidirectional components (module URLs from the app's origin). Uploads, `st.login`, and
-page navigation need paths the view does not have yet. The earlier spec's
-capability-flag design applies if these need a visible note, and is not part of this
-change.
+page navigation need paths the view does not have yet. A lazy `st.dataframe` shows its
+initial chunk, and the chunks it requests while scrolling or sorting go out as backend
+operations that the bridge drops, so those rows show loading cells until the request
+times out and then error cells. A visible note in place of these elements, as the
+capability flags of [#18262](https://github.com/streamlit/streamlit/pull/18262) would
+give, is a follow-up, as the product spec says.
 
 ### What normal browser mode gets
 
@@ -243,6 +302,8 @@ sets the flag, and the two lib overrides default to the current behavior.
 
 ### Rollout
 
+One pull request per step, merged in order, as the product spec's rollout lists:
+
 1. **Spec.**
 2. **Server tools and resource:** the setting, the tools including `view_media`, the shell
    and its CSP, `server.agentViewAssetsUrl`.
@@ -250,14 +311,18 @@ sets the flag, and the two lib overrides default to the current behavior.
 4. **View:** `startMcpView`, `view_media` in the frontend, session end, blob images,
    embed override.
 5. **Maps:** the raster basemap.
-6. **Interactivity** is a follow-up: `view_send`, its busy rule, the report of the user's
-   changes to the model, and enabled widgets, as in the earlier spec.
+
+The setting is experimental and off by default, so each merge changes nothing for an app
+that has not set it, and the view is announced once all five have merged. Changing the
+app in the view (`view_send`, its busy rule, and the report of the user's changes to the
+model) is out of scope, see the alternative below.
 
 ## Alternatives Considered
 
 ### Let the user change the app in the first version
 
-The earlier spec's `view_send` applies the frontend's own `BackMsg`s. It needs a busy rule
+The `view_send` of [#18262](https://github.com/streamlit/streamlit/pull/18262) applies
+the frontend's own `BackMsg`s. It needs a busy rule
 while the model's `interact` runs, a retry in the bridge, and a report of the user's
 changes to the model in the next snapshot. That is the part of the design with the most
 open questions, and a view that shows the app exactly as the model left it is useful on
@@ -265,7 +330,7 @@ its own, so it follows later.
 
 ### Build a self-contained view document
 
-The [earlier design](../2026-12-07-agent-app-mcp-apps/tech-spec.md) inlines the Streamlit
+The design of [#18262](https://github.com/streamlit/streamlit/pull/18262) inlines the Streamlit
 core into the document (5.3 MB, 1.7 MB gzipped) and ships the vendor libraries, fonts and
 images as assets through a tool. It works without any outside host, and with every host
 that allows inline scripts. It needs a second Vite build with plugins that rewrite the
@@ -275,7 +340,7 @@ the price of depending on the CDN and the host's honoring the declared domains.
 
 ### Load the frontend from the app's own origin
 
-The view would declare the app's origin. This is the proof of concept's problem: the files
+The view would declare the app's origin. This has the nested frame's problem: the files
 may need credentials, which a chat host does not have, and the app may not be reachable
 from the host at all. The static assets need neither.
 
