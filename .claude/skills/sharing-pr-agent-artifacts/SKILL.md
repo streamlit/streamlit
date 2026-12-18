@@ -73,7 +73,7 @@ mkdir -p agent-wiki/pull-requests/<pr-number>
 - Files already tracked in the main repo (use `git ls-files` to check)
 - Credentials, secrets, tokens, API keys (`.env`, `*credentials*`, `*secret*`, `*token*`, `*api_key*`)
 - Confidential or internal-only information
-- Test-related artifacts, except screenshots that show a bug reproduction or its fix
+- Test-related artifacts, except bug repro apps and screenshots that show a bug reproduction or its fix
 - Debug logs and temporary output
 - Build artifacts
 - Videos and other large files (images must be 5MB or smaller)

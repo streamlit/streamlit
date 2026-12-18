@@ -133,10 +133,10 @@ Choosing between P3 and P4 is a judgment call. Upvotes and comments on the issue
 
 ## AI triage
 
-Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, then posts a comment with its analysis and related issues. It works for every issue type:
+Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, and the workflow posts the agent's analysis and related issues as a comment. It works for every issue type:
 
 - **All issues** get a type label and `feature:*` or `area:*` labels.
-- **Bug reports** also get a reproduction. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. It also tests `streamlit-nightly` to see whether `develop` already fixed the bug, and an earlier version to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows or Safari, the agent analyzes the code instead.
+- **Bug reports** also get a reproduction. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
 - **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there.
 
 For bug reports that still have `status:needs-triage`, the workflow applies one triage outcome:
@@ -145,4 +145,4 @@ For bug reports that still have `status:needs-triage`, the workflow applies one 
 - **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent tried and asks the reporter for the missing information.
 - **No outcome:** The agent wasn't sure, the bug is already fixed on `develop`, or the behavior is intended. `status:needs-triage` stays, and the comment explains what a maintainer should check.
 
-It changes the type label and removes `status:needs-triage` only while the issue still has `status:needs-triage`, so it doesn't override a maintainer's triage. It never closes issues. Check its labels when you next look at the issue, especially a P0 or P1 priority.
+The workflow changes the type label and removes `status:needs-triage` only while the issue still has `status:needs-triage`, so it doesn't override a maintainer's triage. To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status and priority labels. The workflow never closes issues. Check its labels when you next look at the issue, especially a P0 or P1 priority.
