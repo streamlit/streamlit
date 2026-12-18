@@ -33,18 +33,39 @@ if (process.env.NODE_ENV === "development") {
 
 preloadIconFont()
 
-const rootDomNode = document.getElementById("root")
-
-if (!rootDomNode) {
-  throw new Error("#root DOM element not found")
+declare global {
+  // oxlint-disable-next-line no-var -- A global of the page is declared with `var`.
+  var __stMcpView: boolean | undefined
 }
 
-const reactRoot = createRoot(rootDomNode)
+function render(): void {
+  const rootDomNode = document.getElementById("root")
 
-reactRoot.render(
-  <StrictMode>
-    <HelmetProvider>
-      <ThemedApp streamlitExecutionStartedAt={streamlitExecutionStartedAt} />
-    </HelmetProvider>
-  </StrictMode>
-)
+  if (!rootDomNode) {
+    throw new Error("#root DOM element not found")
+  }
+
+  const reactRoot = createRoot(rootDomNode)
+
+  reactRoot.render(
+    <StrictMode>
+      <HelmetProvider>
+        <ThemedApp streamlitExecutionStartedAt={streamlitExecutionStartedAt} />
+      </HelmetProvider>
+    </StrictMode>
+  )
+}
+
+async function renderInMcpView(): Promise<void> {
+  const { startMcpView } = await import("./agent/view/startMcpView")
+  startMcpView()
+  render()
+}
+
+if (globalThis.__stMcpView === true) {
+  // The document of an MCP Apps host's view sets the flag. The view's code
+  // loads on demand, so other pages do not carry it.
+  void renderInMcpView()
+} else {
+  render()
+}

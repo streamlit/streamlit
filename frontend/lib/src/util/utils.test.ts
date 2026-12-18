@@ -72,6 +72,7 @@ import {
   makeElementWithInfoText,
   normalizeQueryString,
   notUndefined,
+  overrideEmbedSearch,
   preserveEmbedQueryParams,
   setCookie,
 } from "./utils"
@@ -216,6 +217,31 @@ describe("getEmbedUrlParams", () => {
       },
     }))
     expect(getEmbedUrlParams(EMBED_QUERY_PARAM_KEY).size).toBe(1)
+  })
+})
+
+describe("overrideEmbedSearch", () => {
+  afterEach(() => {
+    overrideEmbedSearch(undefined)
+  })
+
+  it("reads the embed options from the override instead of the URL", () => {
+    expect(isEmbed()).toBe(false)
+
+    overrideEmbedSearch("?embed=true&embed_options=show_padding")
+
+    expect(isEmbed()).toBe(true)
+    expect(isPaddingDisplayed()).toBe(true)
+    expect(preserveEmbedQueryParams()).toBe(
+      "embed=true&embed_options=show_padding"
+    )
+  })
+
+  it("reads the URL again once the override is cleared", () => {
+    overrideEmbedSearch("?embed=true")
+    overrideEmbedSearch(undefined)
+
+    expect(isEmbed()).toBe(false)
   })
 })
 
