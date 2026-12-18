@@ -104,7 +104,7 @@ const installMediaMocks = (): void => {
       options?: { once?: boolean }
     ): void {
       const wrapped = (event: Event): void => {
-        if (options?.once) {
+        if (options?.once === true) {
           this.listeners.set(
             type,
             (this.listeners.get(type) ?? []).filter(item => item !== wrapped)
@@ -190,6 +190,17 @@ describe("ScreenCastRecorder.isSupportedBrowser", () => {
   it("returns false when MediaRecorder.isTypeSupported throws", () => {
     mediaRecorderIsTypeSupported.mockImplementation(() => {
       throw new Error("not supported")
+    })
+    expect(ScreenCastRecorder.isSupportedBrowser()).toBe(false)
+  })
+
+  it("returns false when getUserMedia is present but not callable", () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: getDisplayMediaMock,
+        getUserMedia: {},
+      },
     })
     expect(ScreenCastRecorder.isSupportedBrowser()).toBe(false)
   })

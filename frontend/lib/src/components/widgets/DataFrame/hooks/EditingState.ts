@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import { GridCell } from "@glideapps/glide-data-grid"
+import type { GridCell } from "@glideapps/glide-data-grid"
 
 import {
-  BaseColumn,
+  type BaseColumn,
   isMissingValueCell,
 } from "~lib/components/widgets/DataFrame/columns"
 import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
@@ -110,7 +110,7 @@ class EditingState {
           const cellValue = column.getCellValue(cell)
 
           if (
-            column.isRequired &&
+            column.isRequired === true &&
             column.isEditable &&
             isMissingValueCell(cell)
           ) {
@@ -123,6 +123,8 @@ class EditingState {
           }
         }
       })
+      // TypeScript doesn't see the write to isIncomplete inside row.forEach.
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- written in forEach
       if (!isIncomplete) {
         currentState.added_rows.push(addedRow)
       }
@@ -133,7 +135,7 @@ class EditingState {
 
     // Convert undefined values to null, otherwise this is removed here since
     // undefined does not exist in JSON.
-    const json = JSON.stringify(currentState, (_k, v) =>
+    const json = JSON.stringify(currentState, (_k, v: unknown) =>
       v === undefined ? null : v
     )
     return json
@@ -152,7 +154,11 @@ class EditingState {
     this.deletedRows = []
 
     // Parse JSON editing string:
-    const editingState = JSON.parse(editingStateJson)
+    const editingState = JSON.parse(editingStateJson) as {
+      edited_rows: Record<string, Record<string, unknown>>
+      added_rows: Record<string, unknown>[]
+      deleted_rows: number[]
+    }
     // Map columns to column index
     const columnsByIndex = new Map<number, BaseColumn>()
     columns.forEach(column => {
@@ -176,12 +182,10 @@ class EditingState {
         const column = columnsByName.get(colName)
         if (column) {
           const cell = column.getCell(cellValue)
-          if (cell) {
-            if (!this.editedCells.has(rowIndex)) {
-              this.editedCells.set(rowIndex, new Map())
-            }
-            this.editedCells.get(rowIndex)?.set(column.indexNumber, cell)
+          if (!this.editedCells.has(rowIndex)) {
+            this.editedCells.set(rowIndex, new Map())
           }
+          this.editedCells.get(rowIndex)?.set(column.indexNumber, cell)
         }
       })
     })
@@ -208,9 +212,7 @@ class EditingState {
 
         if (column) {
           const cell = column.getCell(cellValue)
-          if (cell) {
-            addedRow.set(column.indexNumber, cell)
-          }
+          addedRow.set(column.indexNumber, cell)
         }
       })
       this.addedRows.push(addedRow)

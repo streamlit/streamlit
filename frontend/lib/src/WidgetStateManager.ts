@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-import { Draft, produce } from "immer"
+import { type Draft, produce } from "immer"
 import { getLogger } from "loglevel"
 import { type Long, util } from "protobufjs/minimal"
 import queryString from "query-string"
-import { Signal, SignalConnection } from "typed-signals"
+import { Signal, type SignalConnection } from "typed-signals"
 
 import {
   type ArrowTable,
@@ -28,7 +28,7 @@ import {
   SInt64Array,
   StringArray,
   StringTriggerValue,
-  Button as SubmitButtonProto,
+  type Button as SubmitButtonProto,
   WidgetState,
   WidgetStates,
 } from "@streamlit/protobuf"
@@ -567,10 +567,8 @@ export class WidgetStateManager {
     // If we already have a pending trigger for this widget in the current
     // macrotask, append to it instead of overwriting so multiple triggers are
     // delivered in a single backend message.
-    let widgetState = this.getWidgetState(widget)
-    if (widgetState === undefined) {
-      widgetState = this.createWidgetState(widget, update)
-    }
+    const widgetState =
+      this.getWidgetState(widget) ?? this.createWidgetState(widget, update)
 
     if (value === undefined) {
       // Simple boolean trigger.
@@ -750,15 +748,12 @@ export class WidgetStateManager {
     update: WidgetUpdate
   ): void {
     const widget = { id: elementId, formId: update.formId }
-    // Filter out invalid values (NaN, undefined, null) before storing.
-    const validValue = value.filter(
-      v => v !== undefined && v !== null && !Number.isNaN(v)
-    )
-    // If all values are invalid, preserve previous state and warn.
-    // This can happen if user code passes NaN values (e.g., from empty DataFrame operations).
+    // Drop NaN before storing. If every value is NaN (for example from an empty
+    // DataFrame), keep the previous widget state and warn.
+    const validValue = value.filter(v => !Number.isNaN(v))
     if (validValue.length === 0) {
       LOG.warn(
-        `setDoubleArrayValue: All values were invalid (NaN/null/undefined) ` +
+        `setDoubleArrayValue: All values were NaN ` +
           `for widget "${elementId}". Preserving previous state.`
       )
       this.maybeSyncValueToUrl(widget, update, [])
@@ -1170,6 +1165,13 @@ export class WidgetStateManager {
   }
 
   /**
+   * Returns whether a batched widget-state flush is queued to run.
+   */
+  public hasPendingFlush(): boolean {
+    return this.flushScheduled
+  }
+
+  /**
    * Schedule a macrotask-level flush of pending widget updates (triggers and
    * regular value changes). Multiple calls within the same macrotask will be
    * coalesced into a single `updateWidgets` message.
@@ -1178,9 +1180,7 @@ export class WidgetStateManager {
     // Update the stored fragmentId if we don't have one yet. If multiple calls
     // happen and at least one of them specifies a fragmentId, we keep the
     // first non-undefined value.
-    if (this.scheduledFragmentId === undefined) {
-      this.scheduledFragmentId = fragmentId
-    }
+    this.scheduledFragmentId ??= fragmentId
 
     // If we already have a scheduled fragmentId and a new (different) one is
     // provided in the same macrotask, log a warning and proceed with the first

@@ -55,7 +55,9 @@ _EXCLUDED_BLOCK_TYPES: dict[str, str] = {
 
 # AppTest node.type values that are not Element/Block type oneofs
 # (unknown is a synthetic placeholder for intermediate delta-path segments).
-_NON_PROTO_NODE_TYPES = frozenset({"root", "main", "sidebar", "event", "unknown"})
+_NON_PROTO_NODE_TYPES = frozenset(
+    {"root", "main", "sidebar", "event", "bottom", "unknown"}
+)
 
 # Mock command name -> proto oneofs claimed for inventory coverage.
 # Empty frozenset: the mock emits nothing unique (logo is a top-level
@@ -73,6 +75,8 @@ _MOCK_PROTO_OVERRIDES: dict[str, frozenset[str]] = {
     "help": frozenset({"help_info"}),
     "tabs": frozenset({"tab_container", "tab"}),
     "columns": frozenset({"column"}),
+    "grid": frozenset({"grid_container"}),
+    "card": frozenset({"card"}),
     "container": frozenset({"flex_container"}),
     "expander": frozenset({"expandable"}),
     "status": frozenset({"expandable"}),

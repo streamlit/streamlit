@@ -25,8 +25,8 @@ import math
 import threading
 import time
 from abc import abstractmethod
-from collections import defaultdict
-from collections.abc import Callable
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -51,8 +51,13 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.logger import get_logger
-from streamlit.runtime.caching import cache_background_refresh
+from streamlit.runtime.caching import (
+    cache_background_refresh,
+    cache_call_timer,
+    cache_metrics,
+)
 from streamlit.runtime.caching.cache_errors import (
+    CachedFunctionReturnedAwaitableError,
     CachedStFunctionInBackgroundModeWarning,
     CacheError,
     CacheKeyNotFoundError,
@@ -62,6 +67,7 @@ from streamlit.runtime.caching.cache_errors import (
     UnserializableReturnValueError,
     get_cached_func_name_md,
 )
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cached_message_replay import (
     CachedMessageReplayContext,
     CachedResult,
@@ -70,7 +76,9 @@ from streamlit.runtime.caching.cached_message_replay import (
 )
 from streamlit.runtime.caching.hashing import HashFuncsDict, update_hash
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    get_run_yield_check,
     in_cached_function,
+    is_in_skeleton_slot,
 )
 
 if TYPE_CHECKING:
@@ -99,6 +107,7 @@ CacheScope: TypeAlias = Literal["global", "session"]
 # How a cache entry is refreshed once its ttl expires.
 RefreshMode: TypeAlias = Literal["foreground", "background"]
 
+
 # Unset or invalid config still hard-expires background caches at 2 * ttl.
 _DEFAULT_BACKGROUND_REFRESH_TTL_MULTIPLIER: Final = 2.0
 
@@ -110,6 +119,46 @@ _warned_background_refresh_ttl_multipliers: Final[set[str]] = set()
 # How long (in seconds) to wait before retrying a background refresh after a failure,
 # so a persistently failing upstream isn't retried on every rerun.
 _FAILURE_COOLDOWN_SECONDS: Final = 60.0
+
+# How often a cache miss waiting on another thread checks whether its run
+# should stop or rerun.
+_COMPUTE_LOCK_POLL_SECONDS: Final = 0.1
+
+
+@contextlib.contextmanager
+def _hold_compute_lock(
+    lock: threading.Lock,
+    *,
+    call_timer: cache_call_timer.CacheCallTimer | None = None,
+) -> Generator[None, None, None]:
+    """Acquire a compute lock while allowing a waiting run to stop or rerun.
+
+    If ``call_timer`` is given, it times how long this call is blocked on a lock
+    another caller holds, including a wait that a stop or rerun ends.
+    """
+    yield_check = None
+    if not lock.acquire(blocking=False):
+        if call_timer is not None:
+            call_timer.begin_wait()
+        # Stopping inside a cached function would discard its outer computation.
+        # A thread without a script run has no stop/rerun callback.
+        yield_check = None if in_cached_function.get() else get_run_yield_check()
+        if yield_check is None:
+            lock.acquire()
+        else:
+            while not lock.acquire(timeout=_COMPUTE_LOCK_POLL_SECONDS):
+                yield_check()
+        if call_timer is not None:
+            call_timer.end_wait()
+
+    try:
+        # A stop or rerun may arrive during the timed acquire just before the
+        # lock becomes available.
+        if yield_check is not None:
+            yield_check()
+        yield
+    finally:
+        lock.release()
 
 
 @dataclass
@@ -136,6 +185,27 @@ class CacheInvalidationToken:
 AsyncComputeClaim: TypeAlias = tuple[
     concurrent.futures.Future[None], bool, CacheInvalidationToken | None
 ]
+
+
+def _reject_awaitable_return_value(
+    cache_type: CacheType, func: Callable[..., Any], value: Any
+) -> None:
+    """Raise if a synchronous cached function returned an awaitable.
+
+    Closes unstarted native coroutines so Python does not warn that they were
+    never awaited. Leaves started coroutines and other awaitables untouched
+    because the caller may still own their lifecycle.
+    """
+    if not inspect.isawaitable(value):
+        return
+
+    if (
+        inspect.iscoroutine(value)
+        and inspect.getcoroutinestate(value) == inspect.CORO_CREATED
+    ):
+        value.close()
+
+    raise CachedFunctionReturnedAwaitableError(cache_type, func, value)
 
 
 def _warn_background_refresh_ttl_multiplier(configured: object, reason: str) -> None:
@@ -290,6 +360,10 @@ def get_session_id_or_throw() -> str:
 class Cache(Generic[R]):
     """Function cache interface. Caches persist across script runs."""
 
+    # How long an entry stays fresh before a background refresh is due, or None for
+    # no freshness limit. Set by subclasses.
+    fresh_ttl_seconds: float | None
+
     def __init__(self) -> None:
         self._value_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._value_locks_lock = threading.Lock()
@@ -315,6 +389,11 @@ class Cache(Generic[R]):
         self._invalidation_lock = threading.Lock()
         # Maps value_key -> monotonic time until which a failed refresh won't retry.
         self._refresh_cooldowns: dict[str, float] = {}
+        # Maps value_key -> (trigger time, write time) of the latest background refresh
+        # that wrote its result, in write order. A cached entry stored before the
+        # trigger time was already replaced, so a caller holding it must not refresh
+        # again.
+        self._refresh_written: OrderedDict[str, tuple[float, float]] = OrderedDict()
 
     @property
     def is_active(self) -> bool:
@@ -377,6 +456,15 @@ class Cache(Generic[R]):
         result = self.read_result(value_key)
         return CacheReadResult(result, is_stale=self._is_stale(result))
 
+    def classify_miss(self, value_key: str) -> CacheMissClassification:  # noqa: ARG002
+        """Classify a miss for ``value_key``.
+
+        Called only when a call is about to run the function. Hits do not call
+        this. Caches that keep removal records override it; otherwise the miss
+        is new.
+        """
+        return CacheMissClassification("new")
+
     # Positional-only so subclasses can name the parameter freely (e.g. result).
     def _is_stale(self, _result: CachedResult[R], /) -> bool:
         """Whether a present entry is past its freshness TTL.
@@ -424,7 +512,7 @@ class Cache(Generic[R]):
         *,
         expected_generation: int,
         expected_key_generation: int,
-    ) -> None:
+    ) -> bool:
         """Write back the result of a background refresh, unless it is orphaned.
 
         The write is discarded (not applied) if the cache was detached, the whole
@@ -432,6 +520,7 @@ class Cache(Generic[R]):
         entry is no longer present (hard-evicted, LRU-evicted, or cleared).
         ``cache_resource`` also releases the replaced resource on success and the
         freshly produced resource on a discard so nothing leaks.
+        Returns whether the result was written.
         """
         raise NotImplementedError
 
@@ -485,6 +574,41 @@ class Cache(Generic[R]):
         """Clear any failure cooldown for a key after a successful refresh."""
         with self._invalidation_lock:
             self._refresh_cooldowns.pop(value_key, None)
+
+    def record_refresh_written(self, value_key: str, triggered_at: float) -> None:
+        """Record that a background refresh triggered at ``triggered_at`` wrote its
+        result, and drop records older than one fresh TTL.
+        """
+        lifetime = self.fresh_ttl_seconds
+        with self._invalidation_lock:
+            records = self._refresh_written
+            now = TTLCACHE_TIMER()
+            records.pop(value_key, None)
+            records[value_key] = (triggered_at, now)
+            if lifetime is None:
+                return
+            # Keep each record for one fresh TTL after its write. After that, the
+            # entry the refresh wrote is stale too, so the record can no longer flag
+            # a duplicate. Records are in write order, so expired ones are at the
+            # front.
+            while records:
+                oldest_key, (_, written_at) = next(iter(records.items()))
+                if now - written_at < lifetime:
+                    break
+                del records[oldest_key]
+
+    def refreshed_since(self, value_key: str, stored_at: float) -> bool:
+        """Whether an entry stored at ``stored_at`` was already replaced by a
+        background refresh.
+
+        Lets a caller that read a stale entry tell a lock that is free because an
+        earlier refresh already finished from one where no refresh has run yet.
+        """
+        with self._invalidation_lock:
+            record = self._refresh_written.get(value_key)
+            # Strictly before the trigger: the value this refresh wrote is stamped at
+            # or after triggered_at and must stay eligible for a later refresh.
+            return record is not None and stored_at < record[0]
 
     def compute_value_lock(self, value_key: str) -> threading.Lock:
         """Return the lock that should be held while computing a new cached value.
@@ -547,10 +671,12 @@ class Cache(Generic[R]):
                     self._generation += 1
                     self._refresh_cooldowns.clear()
                     self._key_generations.clear()
+                    self._refresh_written.clear()
                 else:
                     # A per-key clear invalidates only earlier writes for this key.
                     self._key_generations[key] = self._key_generations.get(key, 0) + 1
                     self._refresh_cooldowns.pop(key, None)
+                    self._refresh_written.pop(key, None)
         self._clear(key=key)
 
     @abstractmethod
@@ -668,6 +794,11 @@ class CachedFunc(Generic[P, R]):
     def __init__(self, info: CachedFuncInfo[P, R]) -> None:
         self._info = info
         self._function_key = _make_function_key(info.cache_type, info.func)
+        self._metrics = cache_metrics.get_cache_metrics().get_function_metrics(
+            info.cache_type, info.display_name
+        )
+        if info.refresh_mode == "background":
+            self._metrics.enable_background_refresh()
 
     def __repr__(self) -> str:
         return f"<CachedFunc: {self._info.func}>"
@@ -686,7 +817,9 @@ class CachedFunc(Generic[P, R]):
         spinner_message: str | None = None
         if isinstance(self._info.show_spinner, str):
             spinner_message = self._info.show_spinner
-        elif self._info.show_spinner is True:
+        elif self._info.show_spinner is True and not is_in_skeleton_slot():
+            # Inside a skeleton slot, the skeleton is already the loading
+            # indicator. Custom text still shows, as the skeleton's label.
             name = cast("FunctionType", self._info.func).__qualname__
             if len(args) == 0 and len(kwargs) == 0:
                 spinner_message = f"Running `{name}()`."
@@ -702,13 +835,20 @@ class CachedFunc(Generic[P, R]):
                 self._get_or_create_cached_value_async(args, kwargs, spinner_message),
             )
 
-        return self._get_or_create_cached_value(args, kwargs, spinner_message)
+        call_timer = cache_call_timer.start_call(self._info.cache_type, self._metrics)
+        try:
+            return self._get_or_create_cached_value(
+                args, kwargs, spinner_message, call_timer
+            )
+        finally:
+            call_timer.finish()
 
     def _get_or_create_cached_value(
         self,
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
-        spinner_message: str | None = None,
+        spinner_message: str | None,
+        call_timer: cache_call_timer.CacheCallTimer,
     ) -> R:
         # Retrieve the function's cache object. We must do this "just-in-time"
         # (as opposed to in the constructor), because caches can be invalidated
@@ -725,18 +865,23 @@ class CachedFunc(Generic[P, R]):
             hash_funcs=self._info.hash_funcs,
         )
 
+        # Only a hit is recorded here. `_handle_cache_miss` records a miss just before
+        # it runs the function, and a hit if another caller's computation filled the
+        # entry while this call waited for the compute lock.
         try:
             read = cache.read_result_and_freshness(value_key)
         except CacheKeyNotFoundError:
-            # Hard miss (never computed or past the hard-eviction bound): fall through
-            # to a blocking foreground compute below.
+            # Not stored (never computed or past the hard-eviction bound): fall
+            # through to a blocking foreground compute below.
             pass
         else:
+            # A stale value served during a background refresh is still a hit.
+            call_timer.record_hit(is_stale=read.is_stale)
             if read.is_stale:
                 # Background mode, stale grace window: return the stale value now and
                 # kick off a single deduplicated background refresh (no spinner).
                 self._maybe_trigger_background_refresh(
-                    cache, value_key, func_args, func_kwargs
+                    cache, value_key, read.result.stored_at, func_args, func_kwargs
                 )
             return self._handle_cache_hit(read.result)
 
@@ -758,7 +903,9 @@ class CachedFunc(Generic[P, R]):
             else contextlib.nullcontext()
         )
         with spinner_or_no_context:
-            return self._handle_cache_miss(cache, value_key, func_args, func_kwargs)
+            return self._handle_cache_miss(
+                cache, value_key, func_args, func_kwargs, call_timer
+            )
 
     def _handle_cache_hit(self, result: CachedResult[R]) -> R:
         """Handle a cache hit: replay the result's cached messages, and return its
@@ -780,6 +927,7 @@ class CachedFunc(Generic[P, R]):
         value_key: str,
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
+        call_timer: cache_call_timer.CacheCallTimer,
     ) -> R:
         """Handle a cache miss: compute a new cached value, write it back to the cache,
         and return that newly-computed value.
@@ -803,13 +951,16 @@ class CachedFunc(Generic[P, R]):
         #   no lock is acquired. But the unhappy path ("cache entry needs to be recomputed") is
         #   a wee bit slower, because we do two lookups for the entry.
 
-        with cache.compute_value_lock(value_key):
+        with _hold_compute_lock(
+            cache.compute_value_lock(value_key), call_timer=call_timer
+        ):
             # We've acquired the lock - but another thread may have acquired it first
             # and already computed the value. So we need to test for a cache hit again,
             # before computing.
             try:
                 cached_result = cache.read_result(value_key)
                 # Another thread computed the value before us. Early exit!
+                call_timer.record_hit()
                 return self._handle_cache_hit(cached_result)
             except CacheKeyNotFoundError:
                 # No cache hit -> we will call the cached function
@@ -817,11 +968,19 @@ class CachedFunc(Generic[P, R]):
                 pass
 
             # We acquired the lock before any other thread. Compute the value!
-            with self._info.cached_message_replay_ctx.calling_cached_function(
-                self._info.func
-            ):
-                computed_value = self._info.func(*func_args, **func_kwargs)
+            # Classify before the write below drops this key's removal record.
+            call_timer.begin_compute(functools.partial(cache.classify_miss, value_key))
+            try:
+                with self._info.cached_message_replay_ctx.calling_cached_function(
+                    self._info.func
+                ):
+                    computed_value = self._info.func(*func_args, **func_kwargs)
+            finally:
+                call_timer.end_compute()
 
+            _reject_awaitable_return_value(
+                self._info.cache_type, self._info.func, computed_value
+            )
             return self._store_computed_value(cache, value_key, computed_value)
 
     def _store_computed_value(
@@ -904,6 +1063,21 @@ class CachedFunc(Generic[P, R]):
         is intentionally not driven here (it recomputes off the script thread, which
         cannot await a coroutine); async caches use the foreground path only.
         """
+        call_timer = cache_call_timer.start_call(self._info.cache_type, self._metrics)
+        try:
+            return await self._lookup_or_compute_async(
+                func_args, func_kwargs, spinner_message, call_timer
+            )
+        finally:
+            call_timer.finish()
+
+    async def _lookup_or_compute_async(
+        self,
+        func_args: tuple[Any, ...],
+        func_kwargs: dict[str, Any],
+        spinner_message: str | None,
+        call_timer: cache_call_timer.CacheCallTimer,
+    ) -> R:
         cache = self._info.get_function_cache(self._function_key)
 
         value_key = _make_value_key(
@@ -914,12 +1088,14 @@ class CachedFunc(Generic[P, R]):
             hash_funcs=self._info.hash_funcs,
         )
 
+        # As in the sync path, a call is a miss only once it runs the function.
         try:
             cached_result = cache.read_result(value_key)
         except CacheKeyNotFoundError:
             # Hard miss: fall through to the awaiting compute below.
             pass
         else:
+            call_timer.record_hit()
             return self._handle_cache_hit(cached_result)
 
         is_nested_cache_function = in_cached_function.get()
@@ -932,7 +1108,7 @@ class CachedFunc(Generic[P, R]):
         )
         with spinner_or_no_context:
             return await self._handle_cache_miss_async(
-                cache, value_key, func_args, func_kwargs
+                cache, value_key, func_args, func_kwargs, call_timer
             )
 
     async def _handle_cache_miss_async(
@@ -941,6 +1117,7 @@ class CachedFunc(Generic[P, R]):
         value_key: str,
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
+        call_timer: cache_call_timer.CacheCallTimer,
     ) -> R:
         """Await the underlying coroutine on a miss and cache its awaited result.
 
@@ -957,13 +1134,16 @@ class CachedFunc(Generic[P, R]):
                 # Shield the shared signal because cancelling one task otherwise
                 # propagates through wrap_future and cancels it for the owner and all
                 # other waiters.
+                call_timer.begin_wait()
                 await asyncio.shield(asyncio.wrap_future(compute_future))
+                call_timer.end_wait()
                 try:
                     cached_result = cache.read_result(value_key)
                 except CacheKeyNotFoundError:
                     # The owner failed, was cancelled, or its result was cleared.
                     # Compete to become the owner of the retry.
                     continue
+                call_timer.record_hit()
                 return self._handle_cache_hit(cached_result)
 
             try:
@@ -974,22 +1154,30 @@ class CachedFunc(Generic[P, R]):
                 except CacheKeyNotFoundError:
                     pass
                 else:
+                    call_timer.record_hit()
                     return self._handle_cache_hit(cached_result)
 
                 # Owners capture their invalidation token atomically with the claim.
-                if invalidation_token is None:
+                if invalidation_token is None:  # pragma: no cover - defensive
                     raise RuntimeError(
                         "Async computation owner has no invalidation token"
                     )
-                with self._info.cached_message_replay_ctx.calling_cached_function(
-                    self._info.func
-                ):
-                    # `is_async` guarantees the call returns a coroutine; cast so the
-                    # type checker allows awaiting it (the wrapper's `R` is the coroutine
-                    # type for an `async def`, not the awaited value type).
-                    computed_value = await cast(
-                        "Any", self._info.func(*func_args, **func_kwargs)
-                    )
+                # Classify before the write below drops this key's removal record.
+                call_timer.begin_compute(
+                    functools.partial(cache.classify_miss, value_key)
+                )
+                try:
+                    with self._info.cached_message_replay_ctx.calling_cached_function(
+                        self._info.func
+                    ):
+                        # `is_async` guarantees the call returns a coroutine; cast so
+                        # the type checker allows awaiting it (the wrapper's `R` is the
+                        # coroutine type for an `async def`, not the awaited value type).
+                        computed_value = await cast(
+                            "Any", self._info.func(*func_args, **func_kwargs)
+                        )
+                finally:
+                    call_timer.end_compute()
 
                 return self._store_computed_value(
                     cache,
@@ -1004,15 +1192,17 @@ class CachedFunc(Generic[P, R]):
         self,
         cache: Cache[R],
         value_key: str,
+        stale_stored_at: float | None,
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
     ) -> None:
         """Trigger a deduplicated background refresh for a stale entry.
 
-        Skips the refresh if a recent failure's cooldown is still active or another
-        compute/refresh already holds the per-key lock. The per-key compute lock
-        doubles as the "refresh in flight" flag and is handed to the worker, which
-        releases it when done.
+        Skips the refresh if a recent failure's cooldown is still active, another
+        compute/refresh already holds the per-key lock, or a refresh already replaced
+        the stale entry (stored at ``stale_stored_at``) after this caller read it. The
+        per-key compute lock doubles as the "refresh in flight" flag and is handed to
+        the worker, which releases it when done.
         """
         if cache.in_refresh_cooldown(value_key):
             return
@@ -1023,11 +1213,18 @@ class CachedFunc(Generic[P, R]):
         if not lock.acquire(blocking=False):
             return
 
+        if stale_stored_at is not None and cache.refreshed_since(
+            value_key, stale_stored_at
+        ):
+            lock.release()
+            return
+
         # Triggering must never fail the stale-serve path or leak the per-key lock. When
         # the task is scheduled, the worker owns the lock and releases it; otherwise we
         # release it here (in the finally) so the key can be retried on a later access.
         scheduled = False
         try:
+            triggered_at = TTLCACHE_TIMER()
             expected_generation = cache.generation
             expected_key_generation = cache.key_generation(value_key)
             scheduled = (
@@ -1038,6 +1235,7 @@ class CachedFunc(Generic[P, R]):
                         func_args,
                         func_kwargs,
                         lock,
+                        triggered_at,
                         expected_generation,
                         expected_key_generation,
                     )
@@ -1052,6 +1250,7 @@ class CachedFunc(Generic[P, R]):
                 # Saturated pool, degraded runtime, or scheduling error: keep serving
                 # stale and retry on a later access.
                 lock.release()
+                self._metrics.record_background_refresh("skipped")
 
     def _run_background_refresh(
         self,
@@ -1060,6 +1259,7 @@ class CachedFunc(Generic[P, R]):
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
         lock: threading.Lock,
+        triggered_at: float,
         expected_generation: int,
         expected_key_generation: int,
     ) -> None:
@@ -1071,16 +1271,30 @@ class CachedFunc(Generic[P, R]):
         compute lock is always released.
         """
         try:
-            new_value = self._info.func(*func_args, **func_kwargs)
-            cache.write_background_refresh_result(
+            compute_start = time.perf_counter()
+            try:
+                new_value = self._info.func(*func_args, **func_kwargs)
+            finally:
+                self._metrics.record_compute_duration(
+                    time.perf_counter() - compute_start, trigger="refresh"
+                )
+            _reject_awaitable_return_value(
+                self._info.cache_type, self._info.func, new_value
+            )
+            if cache.write_background_refresh_result(
                 value_key,
                 new_value,
                 expected_generation=expected_generation,
                 expected_key_generation=expected_key_generation,
-            )
+            ):
+                # Record the write before releasing the compute lock so the next
+                # caller that acquires it sees the record.
+                cache.record_refresh_written(value_key, triggered_at)
             cache.clear_refresh_cooldown(value_key)
+            self._metrics.record_background_refresh("success")
         except Exception as ex:
             cache.mark_refresh_failed(value_key)
+            self._metrics.record_background_refresh("error")
             _LOGGER.warning(
                 "Background cache refresh failed for %s: %s",
                 getattr(self._info.func, "__qualname__", "?"),

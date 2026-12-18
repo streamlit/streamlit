@@ -18,7 +18,10 @@ import styled from "@emotion/styled"
 import { getLuminance } from "color2k"
 import { DateInput, DateSegment, TimeField } from "react-aria-components"
 
-import { getBorderColor } from "~lib/components/shared/Base/styled-components"
+import {
+  getBorderColor,
+  getSecondaryIconButtonColorStyles,
+} from "~lib/components/shared/Base/styled-components"
 
 /** Outermost wrapper for layout. */
 export const StyledTimeFieldContainer = styled.div({
@@ -33,8 +36,10 @@ export const StyledTimeField = styled(TimeField)({
 /**
  * Visual container for the time input (border, background).
  *
- * Padding lives on StyledTimeFieldInput (DateInput) so React Aria's built-in
- * click-to-nearest-segment behaviour covers the full clickable area.
+ * Padding lives on StyledTimeFieldInput (React Aria's DateInput), where React
+ * Aria focuses the last segment on press. `focusNearestSegmentOnMouseDown`
+ * focuses the nearest segment for a press on other wrapper chrome, such as the
+ * error icon, so the field stays focused.
  */
 export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   display: "flex",
@@ -63,7 +68,7 @@ export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
   },
 }))
 
-/** DateInput that fills the wrapper, with padding so clicks anywhere focus the nearest segment. */
+/** React Aria input that fills the wrapper. A press on its padding focuses the last segment. */
 export const StyledTimeFieldInput = styled(DateInput)(({ theme }) => ({
   display: "flex",
   alignItems: "center",
@@ -88,11 +93,11 @@ export const StyledTimeSegment = styled(DateSegment)(({ theme }) => {
     outline: "none",
     fontWeight: theme.fontWeights.normal,
     "&[data-type=literal]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
       padding: 0,
     },
     "&[data-placeholder]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
     },
     // focused must come after placeholder so contrast text always wins on the
     // primary-colored focused highlight, even when the segment is still a placeholder.
@@ -125,17 +130,18 @@ export const StyledClearButton = styled.button(({ theme }) => ({
   justifyContent: "center",
   background: "none",
   border: "none",
+  // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
+  borderRadius: theme.radii.default,
   cursor: "pointer",
   padding: `0 ${theme.spacing.twoXS}`,
   marginRight: theme.spacing.sm,
-  color: theme.colors.grayTextColor,
   flexShrink: 0,
-  "&:hover": {
-    color: theme.colors.bodyText,
+  ...getSecondaryIconButtonColorStyles(theme),
+  "&:focus": {
+    outline: "none",
   },
   "&:focus-visible": {
-    outline: `${theme.sizes.borderWidth} solid ${theme.colors.primary}`,
-    borderRadius: theme.radii.sm,
+    boxShadow: theme.shadows.focusRing,
   },
 }))
 
@@ -148,7 +154,7 @@ export const StyledVisuallyHidden = styled.span({
   padding: 0,
   margin: "-1px",
   overflow: "hidden",
-  clip: "rect(0, 0, 0, 0)",
+  clipPath: "inset(50%)",
   whiteSpace: "nowrap",
   border: 0,
 })

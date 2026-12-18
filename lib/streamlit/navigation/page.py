@@ -31,9 +31,30 @@ from streamlit.path_security import is_windows_unc_path
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.source_util import page_icon_and_name
-from streamlit.string_util import validate_icon_or_emoji
+from streamlit.string_util import to_help_str, validate_icon_or_emoji
 from streamlit.url_util import is_url
 from streamlit.util import calc_hash
+
+
+def _raise_if_unsafe_page_path(page_path: str, *, error_prefix: str = "") -> None:
+    """Reject page paths that are unsafe to pass to filesystem operations."""
+    if "\x00" in page_path:
+        raise StreamlitAPIException(
+            f"{error_prefix}Page paths must not contain null bytes.",
+            error_id="page-path-contains-null-bytes",
+        )
+
+    # Reject UNC, device-namespace, and extended-prefix paths lexically: resolving
+    # them can make Windows open an SMB connection and leak the server process's
+    # NTLM credentials, or access a Windows device directly. Drive-absolute paths
+    # (for example, "C:\app\page.py") remain allowed by the navigation API contract.
+    if env_util.IS_WINDOWS and is_windows_unc_path(page_path):
+        raise StreamlitAPIException(
+            f"{error_prefix}Network paths and device paths are not supported. "
+            "Use a path relative to the app entrypoint, or a local absolute path "
+            r"such as 'C:\app\page.py'.",
+            error_id="page-network-path-not-supported",
+        )
 
 
 def _sanitize_url_path(title: str) -> str:
@@ -65,6 +86,14 @@ def _raise_if_nested_url_path(url_path: str) -> None:
             "see GitHub issue [#8971](https://github.com/streamlit/streamlit/issues/8971).",
             error_id="page-nested-url-path",
         )
+
+
+def _normalize_page_help(help: str | None) -> str:
+    """Return ``help`` dedented, or ``""`` when it is ``None`` or only whitespace."""
+    if help is None:
+        return ""
+    dedented = to_help_str(help)
+    return dedented if dedented.strip() else ""
 
 
 if TYPE_CHECKING:
@@ -160,11 +189,16 @@ class Page:
         see `Overview of multipage apps
         <https://docs.streamlit.io/st.page.automatic-page-urls>`_.
 
+        Each page's URL pathname must be unique among all pages passed to
+        ``st.navigation``, including pages in different sections, hidden
+        pages, and external URL pages.
+
         The default page will have a pathname of ``""``, indicating the root
-        URL of the app. If you set ``default=True``, ``url_path`` is ignored.
-        ``url_path`` can't include forward slashes because Streamlit doesn't
-        support nested URL pathnames yet. To upvote support for nested
-        pathnames, see GitHub issue
+        URL of the app. If you set ``default=True``, the page is served at the
+        root URL instead of ``url_path``, but its ``url_path`` or inferred
+        pathname must still be unique. ``url_path`` can't include forward
+        slashes because Streamlit doesn't support nested URL pathnames yet.
+        To upvote support for nested pathnames, see GitHub issue
         `#8971 <https://github.com/streamlit/streamlit/issues/8971>`_.
 
     default : bool
@@ -172,8 +206,10 @@ class Page:
         loaded. If ``default`` is ``False`` (default), the page will have a
         nonempty URL pathname. However, if no default page is passed to
         ``st.navigation`` and this is the first page, this page will become the
-        default page. If ``default`` is ``True``, then the page will have
-        an empty pathname and ``url_path`` will be ignored.
+        default page. If ``default`` is ``True``, Streamlit serves the page at
+        the app's root URL, so its public pathname is ``""``. The ``url_path``
+        you pass, or the inferred pathname if you omit it, must still be
+        unique.
 
     visibility : "visible" or "hidden"
         Whether the page is shown in the navigation menu. If this is
@@ -191,8 +227,36 @@ class Page:
            ``st.navigation`` during the new session's initial script
            run. The page can be visible or hidden.
 
+    help : str or None
+        A short summary of the page, shown as a tooltip on the page's item in
+        the navigation menu. If this is ``None`` (default), no tooltip is
+        displayed.
+
+        Write it to help users and agents find the right page without
+        opening it. In one to three short sentences (about 200 characters),
+        say what the page shows, what users can do there, and what sets it
+        apart from similar pages. Describe the page itself, not its current
+        values or step-by-step instructions.
+
+        Streamlit shows the summary as soon as the page is passed to
+        ``st.navigation``, before the page runs. It's also the default
+        tooltip of ``st.page_link`` for this page. The agent API (see
+        ``server.enableAgentApi``) reports it as the page's ``help`` in its
+        snapshot, except for external-URL pages, which the snapshot doesn't
+        list. It isn't shown on the page and doesn't set the meta
+        description.
+
+        The summary can optionally contain GitHub-flavored Markdown,
+        including the Markdown directives described in the ``body``
+        parameter of ``st.markdown``.
+
     Attributes
     ----------
+    help : str
+        The help text of the page, as Markdown.
+
+        If no help was declared in ``st.Page``, this property returns ``""``.
+
     icon : str
         The icon of the page.
 
@@ -248,7 +312,15 @@ class Page:
             st.title("Second page")
 
         pg = st.navigation([
-            st.Page("page1.py", title="First page", icon="🔥"),
+            st.Page(
+                "page1.py",
+                title="First page",
+                icon="🔥",
+                help=(
+                    "Quarterly sales by region and product line. "
+                    "Filter by region and download the table as CSV."
+                ),
+            ),
             st.Page(page2, title="Second page", icon=":material/favorite:"),
             st.Page(
                 "https://docs.streamlit.io",
@@ -258,6 +330,8 @@ class Page:
         ])
         pg.run()
     """
+
+    _created_outside_run: bool = False
 
     @gather_metrics("Page", _positional_arg_offset=1)
     def __init__(
@@ -269,19 +343,24 @@ class Page:
         url_path: str | None = None,
         default: bool = False,
         visibility: Literal["visible", "hidden"] = "visible",
+        help: str | None = None,
     ) -> None:
         # Must appear before the return so all pages, even if running in bare Python,
         # have a _default property. This way we can always tell which script needs to run.
         self._default: bool = default
         self._external_url: str | None = None
+        # st.navigation sets this to True on the selected page.
+        self._can_be_called: bool = False
 
         # Validate and store visibility before potential early return
         if visibility not in {"visible", "hidden"}:
             raise StreamlitValueError("visibility", ["visible", "hidden"])
         self._visibility: Literal["visible", "hidden"] = visibility
+        self._help: str = _normalize_page_help(help)
 
         ctx = get_script_run_ctx()
         if not ctx:
+            self._created_outside_run = True
             return
 
         # Check if page is an external URL
@@ -321,26 +400,13 @@ class Page:
                 )
             _raise_if_nested_url_path(self._url_path)
 
-            self._can_be_called: bool = False
             return
 
         if isinstance(page, (str, Path)):
             page_path = str(page)
-            if "\x00" in page_path:
-                raise StreamlitAPIException(
-                    "Unable to create Page. Page paths must not contain null bytes.",
-                    error_id="page-path-contains-null-bytes",
-                )
-
-            # Reject UNC paths before resolve/is_file can initiate an SMB connection
-            # and disclose the server process's Windows credentials. Absolute and
-            # drive-local paths (e.g. "C:\\...") are intentionally still allowed, as
-            # passing an absolute page path is part of the public st.Page contract.
-            if env_util.IS_WINDOWS and is_windows_unc_path(page_path):
-                raise StreamlitAPIException(
-                    "Unable to create Page. Network paths are not supported.",
-                    error_id="page-network-path-not-supported",
-                )
+            _raise_if_unsafe_page_path(
+                page_path, error_prefix="Unable to create Page. "
+            )
 
         main_path = ctx.pages_manager.main_script_parent
         if isinstance(page, str):
@@ -396,9 +462,6 @@ class Page:
             self._url_path = stripped_url_path
             _raise_if_nested_url_path(self._url_path)
 
-        # used by st.navigation to ordain a page as runnable
-        self._can_be_called = False
-
     @property
     def title(self) -> str:
         """The title of the page.
@@ -410,6 +473,7 @@ class Page:
 
         The title supports GitHub-flavored Markdown as described in ``st.Page``.
         """
+        _raise_if_page_created_outside_run(self)
         return self._title
 
     @property
@@ -418,7 +482,18 @@ class Page:
 
         If no icon was declared in ``st.Page``, this property returns ``""``.
         """
+        _raise_if_page_created_outside_run(self)
         return self._icon
+
+    @property
+    def help(self) -> str:
+        """The page's summary from ``help``, as Markdown.
+
+        This is the tooltip on the page's item in the navigation menu and the
+        default tooltip of ``st.page_link`` for this page. If no help was
+        declared in ``st.Page``, this property returns ``""``.
+        """
+        return self._help
 
     @property
     def url_path(self) -> str:
@@ -433,6 +508,7 @@ class Page:
         The default page will always have a ``url_path`` of ``""`` to indicate
         the root URL (e.g. homepage).
         """
+        _raise_if_page_created_outside_run(self)
         return "" if self._default else self._url_path
 
     @property
@@ -455,6 +531,7 @@ class Page:
         the external URL in a new browser tab instead of navigating within
         the app.
         """
+        _raise_if_page_created_outside_run(self, raise_only_in_script_run=True)
         return self._external_url is not None
 
     @property
@@ -463,6 +540,7 @@ class Page:
 
         Returns ``None`` if this is not an external URL page.
         """
+        _raise_if_page_created_outside_run(self, raise_only_in_script_run=True)
         return self._external_url
 
     def run(self) -> None:
@@ -477,6 +555,12 @@ class Page:
         to the external URL is handled by the frontend.
 
         """
+        # A page that st.navigation returned in bare Python (no script run) stays a
+        # no-op; every other page created outside a run is rejected.
+        _raise_if_page_created_outside_run(
+            self, raise_only_in_script_run=self._can_be_called
+        )
+
         if not self._can_be_called:
             raise StreamlitAPIException(
                 "This page cannot be called directly. Only the page returned from st.navigation can be called once.",
@@ -515,12 +599,32 @@ class Page:
 StreamlitPage = Page
 
 
+def _raise_if_page_created_outside_run(
+    page: Page, *, raise_only_in_script_run: bool = False
+) -> None:
+    """Raise an error if ``page`` was instantiated outside a script run.
+
+    Set ``raise_only_in_script_run=True`` at call sites that must stay
+    no-ops in bare Python mode (when no ``ScriptRunContext`` is active).
+    """
+    if not page._created_outside_run:
+        return
+    if raise_only_in_script_run and get_script_run_ctx(suppress_warning=True) is None:
+        return
+    raise StreamlitAPIException(
+        "This `st.Page` object was created outside of a Streamlit script run. "
+        "Create `st.Page` objects during a Streamlit script run, not at module "
+        "import time. For `st.App(main)`, create them inside `main`.",
+        error_id="page-created-outside-script-run",
+    )
+
+
 def _create_page(page: str | Path, *, default: bool = False) -> Page:
     """Create an internal Page without recording public-command telemetry."""
     page_object = Page.__new__(Page)
     # ``gather_metrics`` wraps ``__init__``, so ``__wrapped__`` is the original
     # initializer; calling it directly skips the telemetry recorded for st.Page.
-    Page.__init__.__wrapped__(  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    Page.__init__.__wrapped__(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         page_object, page, default=default
     )
     return page_object

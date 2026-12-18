@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import { ComponentType } from "react"
+import type { ComponentType } from "react"
 
 import styled from "@emotion/styled"
-import { CalendarDate } from "@internationalized/date"
+import type { CalendarDate } from "@internationalized/date"
 import { getLuminance, transparentize } from "color2k"
 import {
   Button,
@@ -25,14 +25,14 @@ import {
   CalendarCell,
   CalendarGrid,
   CalendarHeaderCell,
-  CalendarProps,
+  type CalendarProps,
   DateSegment,
   Group,
   ListBox,
   ListBoxItem,
   Popover,
   RangeCalendar,
-  RangeCalendarProps,
+  type RangeCalendarProps,
   Select,
 } from "react-aria-components"
 
@@ -40,6 +40,7 @@ import {
   getBorderColor,
   getOverlayZIndex,
   getPopoverContainerStyle,
+  getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
@@ -49,7 +50,7 @@ export const StyledDateFieldContainer = styled.div({
 
 export const StyledDateField = styled("div", {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isRange?: boolean }>(({ theme, $isRange }) => ({
+})<{ $isRange?: boolean }>(({ theme, $isRange = false }) => ({
   flex: $isRange ? "0 0 auto" : "1 0 auto",
   minWidth: 0,
   ...($isRange && {
@@ -80,6 +81,14 @@ export const StyledDateInputWrapper = styled.div(({ theme }) => ({
   cursor: "text",
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.inputWidget,
+  // React Aria's `HiddenDateInput` is visually hidden, but Chromium and Firefox
+  // can still paint `::-webkit-calendar-picker-indicator` inside the field.
+  "& input[type='date'], & input[type='datetime-local']": {
+    appearance: "none",
+    "&::-webkit-calendar-picker-indicator": {
+      display: "none",
+    },
+  },
   "&:focus-within": {
     borderColor: getBorderColor(theme.colors, true),
     outline: "none",
@@ -116,7 +125,7 @@ export const StyledDateFieldsScroller = styled.div({
 /** Uses RAC `Group` instead of `DateInput` to allow custom segment ordering. */
 export const StyledDateFieldInput = styled(Group, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isRange?: boolean }>(({ theme, $isRange }) => ({
+})<{ $isRange?: boolean }>(({ theme, $isRange = false }) => ({
   display: "flex",
   alignItems: "center",
   flex: "1 0 auto",
@@ -145,11 +154,11 @@ export const StyledDateSegment = styled(DateSegment)(({ theme }) => {
     fontWeight: theme.fontWeights.normal,
     whiteSpace: "pre",
     "&[data-type=literal]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
       padding: 0,
     },
     "&[data-placeholder]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
     },
     // Must come after placeholder so focused contrast always wins.
     "&[data-focused]": {
@@ -167,7 +176,7 @@ export const StyledDateSegment = styled(DateSegment)(({ theme }) => {
 })
 
 export const StyledRangeSeparator = styled.span(({ theme }) => ({
-  color: theme.colors.fadedText60,
+  color: theme.colors.fadedText70,
   paddingLeft: theme.spacing.twoXS,
   paddingRight: theme.spacing.twoXS,
   flexShrink: 0,
@@ -195,19 +204,27 @@ export const StyledClearButton = styled.button(({ theme }) => ({
   justifyContent: "center",
   background: "none",
   border: "none",
+  // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
+  borderRadius: theme.radii.default,
   cursor: "pointer",
   padding: `0 ${theme.spacing.twoXS}`,
   marginRight: theme.spacing.sm,
-  color: theme.colors.grayTextColor,
   flexShrink: 0,
-  "&:hover": {
-    color: theme.colors.bodyText,
+  ...getSecondaryIconButtonColorStyles(theme),
+  "&:focus": {
+    outline: "none",
   },
   "&:focus-visible": {
-    outline: `${theme.sizes.borderWidth} solid ${theme.colors.primary}`,
-    borderRadius: theme.radii.sm,
+    boxShadow: theme.shadows.focusRing,
   },
 }))
+
+/**
+ * Calendar toggle button. Same icon-button styles as the clear control
+ * (including disabled); kept as a separate export so calendar and clear stay
+ * distinct components.
+ */
+export const StyledCalendarButton = styled(StyledClearButton)({})
 
 /* eslint-disable streamlit-custom/no-hardcoded-theme-values */
 const visuallyHiddenStyle = {
@@ -230,9 +247,8 @@ export const StyledVisuallyHidden = styled.span(visuallyHiddenStyle)
 // ---------------------------------------------------------------------------
 
 export const StyledCalendarPopover = styled.div(({ theme }) => {
-  // In the sidebar, bgColor and secondaryBg are swapped (bgColor = sidebar
-  // background, secondaryBg = main panel white). Overlays should always use the
-  // "main panel" white regardless of which container triggered them.
+  // In the sidebar, secondaryBg is the widget/surface color. Overlays opened
+  // from the sidebar should use that surface rather than the sidebar page bg.
   const overlayBg = theme.inSidebar
     ? theme.colors.secondaryBg
     : theme.colors.bgColor
@@ -324,6 +340,11 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  gap: theme.spacing.md,
+  // Zero intrinsic width so a long preset label can't widen the calendar; the
+  // row stretches to the calendar's width instead.
+  width: 0,
+  minWidth: "100%",
   paddingTop: theme.spacing.twoXS,
   marginTop: theme.spacing.sm,
   borderTop: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
@@ -332,19 +353,30 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
 export const StyledQuickSelectLabel = styled.div(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  flexShrink: 0,
+  whiteSpace: "nowrap",
 }))
+
+/** Selected preset label inside the trigger; truncated when it doesn't fit. */
+export const StyledQuickSelectTriggerText = styled.span({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+})
 
 export const StyledQuickSelectTrigger = styled(Button, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isPlaceholder?: boolean }>(({ theme, $isPlaceholder }) => ({
+})<{ $isPlaceholder?: boolean }>(({ theme, $isPlaceholder = false }) => ({
   appearance: "none",
+  minWidth: 0,
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.threeXS,
   border: "none",
   borderRadius: theme.radii.sm,
   backgroundColor: "transparent",
-  color: $isPlaceholder ? theme.colors.fadedText60 : theme.colors.bodyText,
+  color: $isPlaceholder ? theme.colors.fadedText70 : theme.colors.bodyText,
   fontSize: theme.fontSizes.sm,
   fontWeight: theme.fontWeights.normal,
   cursor: "pointer",
@@ -368,7 +400,10 @@ export const StyledQuickSelectTrigger = styled(Button, {
 /** Popover shell shared by quick-select and calendar header pickers. */
 export const StyledDropdownPopover = styled(Popover)(({ theme }) => ({
   ...getPopoverContainerStyle(theme),
-  // Same sidebar swap as StyledCalendarPopover — use "main panel" white.
+  // Never wider than the viewport minus React Aria's 12px container padding,
+  // so a long quick-select label can't overflow the page.
+  maxWidth: `calc(100vw - 2 * ${theme.spacing.md})`,
+  // Same as StyledCalendarPopover: sidebar overlays use the widget surface.
   backgroundColor: theme.inSidebar
     ? theme.colors.secondaryBg
     : theme.colors.bgColor,
@@ -395,6 +430,7 @@ export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
   cursor: "pointer",
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  overflowWrap: "anywhere",
   outline: "none",
   // Interactive fills exclude disabled items rather than relying on the rule
   // below coming last, matching how BaseButton gates its own states.
@@ -444,7 +480,23 @@ export const StyledCalendarHeaderSelectTrigger = styled(Button)(
 
 export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
   display: "flex",
+  flexShrink: 0,
   color: theme.colors.fadedText60,
+}))
+
+/**
+ * Plain month or year text when min/max leave at most one choice.
+ * Uses the select trigger's type size, weight, and padding so the text
+ * lines up with a neighboring dropdown.
+ */
+export const StyledCalendarHeaderStaticLabel = styled.span(({ theme }) => ({
+  display: "inline-flex",
+  alignItems: "center",
+  padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+  fontWeight: theme.fontWeights.semiBold,
+  maxWidth: "100%",
 }))
 
 export const StyledCalendarHeadingFallback = styled.div(visuallyHiddenStyle)
@@ -632,10 +684,20 @@ export const StyledCalendarCell = styled(CalendarCell, {
       boxShadow: `inset 0 0 0 ${borderWidth} ${primary}`,
     },
 
-    "&[data-disabled], &[data-unavailable]": {
+    "&[data-disabled]": {
       color: theme.colors.fadedText40,
       cursor: "not-allowed",
       boxShadow: "none",
+    },
+
+    // Availability-blocked cells: strike-through at full contrast, still
+    // focusable (keep the focus ring). Out-of-range cells can also carry
+    // data-unavailable; :not([data-disabled]) leaves them to the style above.
+    "&[data-unavailable]:not([data-disabled])": {
+      color: theme.colors.bodyText,
+      textDecoration: "line-through",
+      textDecorationThickness: "1px",
+      cursor: "not-allowed",
     },
 
     "&[data-outside-month]": {
@@ -645,8 +707,9 @@ export const StyledCalendarCell = styled(CalendarCell, {
     // React Aria sets data-today; :not([data-outside-month]) keeps the
     // mark on the visible month only. Underline intentionally blends with
     // the primary fill when today is also selected. Hardcoded px because
-    // text-decoration has no related theme token.
-    "&[data-today]:not([data-outside-month])": {
+    // text-decoration has no related theme token. Keep line-through when
+    // today itself is unavailable.
+    "&[data-today]:not([data-outside-month]):not([data-unavailable])": {
       textDecorationLine: "underline",
       textDecorationColor: primary,
       textDecorationThickness: "2px",

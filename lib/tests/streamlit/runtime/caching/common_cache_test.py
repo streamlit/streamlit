@@ -17,13 +17,16 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import threading
 import time
 import unittest
 from datetime import timedelta
-from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock, Mock, call, patch
 
+import numpy as np
+import pandas as pd
 import pytest
 from parameterized import parameterized
 
@@ -36,10 +39,12 @@ from streamlit.runtime.caching import (
     cache_data_api,
     cache_resource,
     cache_resource_api,
+    cache_utils,
     clear_session_data_cache,
     clear_session_resource_cache,
 )
 from streamlit.runtime.caching.cache_errors import (
+    CachedFunctionReturnedAwaitableError,
     CachedStFunctionInBackgroundModeWarning,
     CacheReplayClosureError,
 )
@@ -57,12 +62,16 @@ from streamlit.runtime.scriptrunner import (
     get_script_run_ctx,
 )
 from streamlit.runtime.scriptrunner_utils import script_run_context
+from streamlit.runtime.scriptrunner_utils.exceptions import StopException
 from streamlit.runtime.state import SafeSessionState, SessionState
 from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.exception_capturing_thread import call_on_threads
 from tests.streamlit.elements.image_test import create_image
 from tests.testutil import create_mock_script_run_ctx, patch_config_options
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def get_text_or_block(delta):
@@ -827,6 +836,27 @@ class CommonCacheTest(DeltaGeneratorTestCase):
     @parameterized.expand(
         [("cache_data", cache_data), ("cache_resource", cache_resource)]
     )
+    def test_default_spinner_is_hidden_in_skeleton_slot(self, _, cache_decorator):
+        """Inside a skeleton slot, only a spinner with custom text is shown."""
+
+        @cache_decorator(show_spinner=True)
+        def function_with_default_spinner(x: int) -> int:
+            return x
+
+        @cache_decorator(show_spinner="CUSTOM_TEXT")
+        def function_with_custom_text(x: int) -> int:
+            return x
+
+        with script_run_context.ThreadState.scoped(in_skeleton_slot=True):
+            function_with_default_spinner(3)
+            assert self.forward_msg_queue.is_empty()
+
+            function_with_custom_text(3)
+            assert not self.forward_msg_queue.is_empty()
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
     def test_with_custom_text_spinner(self, _, cache_decorator):
         """If the show_spinner flag is set, there should be one element in the
         report queue.
@@ -1253,6 +1283,304 @@ class CommonCacheThreadingTest(unittest.TestCase):
         call_on_threads(call_foo, num_threads=self.NUM_THREADS, timeout=0.5)
 
     @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    def test_contended_wait_can_be_interrupted(self, _, cache_decorator):
+        """An abandoned waiter exits without interrupting the cache owner."""
+        compute_started = threading.Event()
+        release_compute = threading.Event()
+        yield_checked = threading.Event()
+        call_count = 0
+        owner_results: list[int] = []
+        waiter_exceptions: list[BaseException] = []
+
+        @cache_decorator(show_spinner=False)
+        def get_value() -> int:
+            nonlocal call_count
+            call_count += 1
+            compute_started.set()
+            assert release_compute.wait(timeout=5)
+            return 42
+
+        owner = threading.Thread(target=lambda: owner_results.append(get_value()))
+        add_script_run_ctx(owner, create_mock_script_run_ctx())
+        owner.start()
+        assert compute_started.wait(timeout=1)
+
+        def cancel_wait() -> None:
+            yield_checked.set()
+            raise StopException()
+
+        waiter_ctx = create_mock_script_run_ctx()
+        waiter_ctx.reset(yield_check=cancel_wait)
+
+        def wait_for_value() -> None:
+            try:
+                get_value()
+            except BaseException as ex:
+                waiter_exceptions.append(ex)
+
+        waiter = threading.Thread(target=wait_for_value)
+        add_script_run_ctx(waiter, waiter_ctx)
+        try:
+            with patch.object(cache_utils, "_COMPUTE_LOCK_POLL_SECONDS", 0.01):
+                waiter.start()
+                assert yield_checked.wait(timeout=1)
+                waiter.join(timeout=0.5)
+                assert not waiter.is_alive()
+        finally:
+            release_compute.set()
+            owner.join(timeout=1)
+            waiter.join(timeout=1)
+
+        assert not owner.is_alive()
+        assert owner_results == [42]
+        assert len(waiter_exceptions) == 1
+        assert isinstance(waiter_exceptions[0], StopException)
+        assert get_value() == 42
+        assert call_count == 1
+
+    def test_contended_acquire_checks_for_interruption_before_use(self):
+        """A waiter checks for interruption after acquiring a contended lock."""
+        lock = MagicMock()
+        lock.acquire.side_effect = [False, True]
+        yield_check = MagicMock(side_effect=StopException)
+
+        with (
+            patch.object(cache_utils, "get_run_yield_check", return_value=yield_check),
+            pytest.raises(StopException),
+            cache_utils._hold_compute_lock(lock),
+        ):
+            pytest.fail("An interrupted waiter must not use the compute lock")
+
+        assert lock.acquire.call_args_list == [
+            call(blocking=False),
+            call(timeout=cache_utils._COMPUTE_LOCK_POLL_SECONDS),
+        ]
+        yield_check.assert_called_once_with()
+        lock.release.assert_called_once_with()
+
+    def test_contended_acquire_reuses_yield_check_while_polling(self):
+        """A contended waiter reuses one yield check across every polling timeout."""
+        lock = MagicMock()
+        lock.acquire.side_effect = [False, False, False, True]
+        yield_check = MagicMock()
+
+        with (
+            patch.object(
+                cache_utils, "get_run_yield_check", return_value=yield_check
+            ) as get_yield_check,
+            cache_utils._hold_compute_lock(lock),
+        ):
+            pass
+
+        get_yield_check.assert_called_once_with()
+        assert lock.acquire.call_args_list == [
+            call(blocking=False),
+            call(timeout=cache_utils._COMPUTE_LOCK_POLL_SECONDS),
+            call(timeout=cache_utils._COMPUTE_LOCK_POLL_SECONDS),
+            call(timeout=cache_utils._COMPUTE_LOCK_POLL_SECONDS),
+        ]
+        assert yield_check.call_count == 3
+        lock.release.assert_called_once_with()
+
+    def test_contended_acquire_without_yield_check_blocks_once(self):
+        """A waiter without a yield check uses a blocking lock acquisition."""
+        lock = MagicMock()
+        lock.acquire.side_effect = [False, True]
+
+        with (
+            patch.object(cache_utils, "get_run_yield_check", return_value=None),
+            cache_utils._hold_compute_lock(lock),
+        ):
+            pass
+
+        assert lock.acquire.call_args_list == [call(blocking=False), call()]
+        lock.release.assert_called_once_with()
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    def test_contended_live_waiter_returns_owner_value(self, _, cache_decorator):
+        """A live waiter returns the value computed by the cache owner."""
+        compute_started = threading.Event()
+        release_compute = threading.Event()
+        yield_checked = threading.Event()
+        call_count = 0
+        waiter_results: list[int] = []
+
+        @cache_decorator(show_spinner=False)
+        def get_value() -> int:
+            nonlocal call_count
+            call_count += 1
+            compute_started.set()
+            assert release_compute.wait(timeout=5)
+            return 42
+
+        owner = threading.Thread(target=get_value)
+        add_script_run_ctx(owner, create_mock_script_run_ctx())
+        owner.start()
+        assert compute_started.wait(timeout=1)
+
+        waiter_ctx = create_mock_script_run_ctx()
+        waiter_ctx.reset(yield_check=yield_checked.set)
+        waiter = threading.Thread(target=lambda: waiter_results.append(get_value()))
+        add_script_run_ctx(waiter, waiter_ctx)
+        try:
+            with patch.object(cache_utils, "_COMPUTE_LOCK_POLL_SECONDS", 0.01):
+                waiter.start()
+                assert yield_checked.wait(timeout=1)
+                assert waiter.is_alive()
+                release_compute.set()
+                waiter.join(timeout=1)
+        finally:
+            release_compute.set()
+            owner.join(timeout=1)
+            waiter.join(timeout=1)
+
+        assert not owner.is_alive()
+        assert not waiter.is_alive()
+        assert waiter_results == [42]
+        assert call_count == 1
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    def test_nested_cache_wait_is_not_interrupted(self, _, cache_decorator):
+        """A nested cached call remains protected from run interruption."""
+        inner_compute_started = threading.Event()
+        outer_compute_started = threading.Event()
+        release_inner_compute = threading.Event()
+        yield_checked = threading.Event()
+        outer_results: list[int] = []
+        outer_exceptions: list[BaseException] = []
+
+        @cache_decorator(show_spinner=False)
+        def inner() -> int:
+            inner_compute_started.set()
+            assert release_inner_compute.wait(timeout=5)
+            return 42
+
+        @cache_decorator(show_spinner=False)
+        def outer() -> int:
+            outer_compute_started.set()
+            return inner()
+
+        inner_owner = threading.Thread(target=inner)
+        add_script_run_ctx(inner_owner, create_mock_script_run_ctx())
+        inner_owner.start()
+        assert inner_compute_started.wait(timeout=1)
+
+        def interrupt_if_called() -> None:
+            yield_checked.set()
+            raise StopException()
+
+        outer_ctx = create_mock_script_run_ctx()
+        outer_ctx.reset(yield_check=interrupt_if_called)
+
+        def call_outer() -> None:
+            try:
+                outer_results.append(outer())
+            except BaseException as ex:
+                outer_exceptions.append(ex)
+
+        outer_waiter = threading.Thread(target=call_outer)
+        add_script_run_ctx(outer_waiter, outer_ctx)
+        try:
+            with patch.object(cache_utils, "_COMPUTE_LOCK_POLL_SECONDS", 0.01):
+                outer_waiter.start()
+                assert outer_compute_started.wait(timeout=1)
+                time.sleep(0.05)
+                assert outer_waiter.is_alive()
+                assert not yield_checked.is_set()
+                release_inner_compute.set()
+                outer_waiter.join(timeout=1)
+        finally:
+            release_inner_compute.set()
+            inner_owner.join(timeout=1)
+            outer_waiter.join(timeout=1)
+
+        assert not inner_owner.is_alive()
+        assert not outer_waiter.is_alive()
+        assert outer_exceptions == []
+        assert outer_results == [42]
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    def test_uncontended_miss_does_not_resolve_yield_check(self, _, cache_decorator):
+        """An uncontended miss does not look up or call the run yield check."""
+        callback = MagicMock()
+        results: list[int] = []
+
+        @cache_decorator(show_spinner=False)
+        def get_value() -> int:
+            return 42
+
+        ctx = create_mock_script_run_ctx()
+        ctx.reset(yield_check=callback)
+        worker = threading.Thread(target=lambda: results.append(get_value()))
+        add_script_run_ctx(worker, ctx)
+
+        with patch.object(cache_utils, "get_run_yield_check") as get_yield_check:
+            worker.start()
+            worker.join(timeout=1)
+
+        assert not worker.is_alive()
+        assert results == [42]
+        get_yield_check.assert_not_called()
+        callback.assert_not_called()
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    def test_contended_wait_without_script_context_is_not_interrupted(
+        self, _, cache_decorator
+    ):
+        """A waiter without a script context keeps waiting for the owner."""
+        compute_started = threading.Event()
+        waiter_started = threading.Event()
+        release_compute = threading.Event()
+        call_count = 0
+        waiter_results: list[int] = []
+
+        @cache_decorator(show_spinner=False)
+        def get_value() -> int:
+            nonlocal call_count
+            call_count += 1
+            compute_started.set()
+            assert release_compute.wait(timeout=5)
+            return 42
+
+        owner = threading.Thread(target=get_value)
+        add_script_run_ctx(owner, create_mock_script_run_ctx())
+        owner.start()
+        assert compute_started.wait(timeout=1)
+
+        def wait_for_value() -> None:
+            waiter_started.set()
+            waiter_results.append(get_value())
+
+        waiter = threading.Thread(target=wait_for_value)
+        try:
+            with patch.object(cache_utils, "_COMPUTE_LOCK_POLL_SECONDS", 0.01):
+                waiter.start()
+                assert waiter_started.wait(timeout=1)
+                time.sleep(0.05)
+                assert waiter.is_alive()
+                release_compute.set()
+                waiter.join(timeout=1)
+        finally:
+            release_compute.set()
+            owner.join(timeout=1)
+            waiter.join(timeout=1)
+
+        assert not owner.is_alive()
+        assert not waiter.is_alive()
+        assert waiter_results == [42]
+        assert call_count == 1
+
+    @parameterized.expand(
         [
             ("cache_data", cache_data, cache_data.clear),
             ("cache_resource", cache_resource, cache_resource.clear),
@@ -1396,6 +1724,99 @@ class CommonCacheBackgroundRefreshTest(DeltaGeneratorTestCase):
         assert call_count[0] == 2
         timer_patch.return_value = _BG_TTL * 1.5
         assert foo() == 2
+        assert call_count[0] == 2
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_refresh_finishing_after_stale_read_is_not_repeated(
+        self, _: str, cache_decorator: Any, timer_patch: Mock
+    ) -> None:
+        """A caller whose stale read raced a finished refresh doesn't refresh again."""
+        call_count = [0]
+
+        @cache_decorator(ttl=_BG_TTL, refresh_mode="background", show_spinner=False)
+        def foo() -> int:
+            call_count[0] += 1
+            return call_count[0]
+
+        timer_patch.return_value = 0
+        assert foo() == 1
+
+        original_in_refresh_cooldown = cache_utils.Cache.in_refresh_cooldown
+        raced = [False]
+
+        def refresh_finishes_after_read(cache: Any, value_key: str) -> bool:
+            # Runs after the outer caller read the stale entry but before it tries
+            # the refresh lock: another caller's refresh starts and finishes here.
+            if not raced[0]:
+                raced[0] = True
+                assert foo() == 1
+            return original_in_refresh_cooldown(cache, value_key)
+
+        with (
+            self._patch_sync_submit() as submit_mock,
+            patch.object(
+                cache_utils.Cache,
+                "in_refresh_cooldown",
+                autospec=True,
+                side_effect=refresh_finishes_after_read,
+            ),
+        ):
+            timer_patch.return_value = _BG_TTL * 1.5
+            assert foo() == 1
+            submit_mock.assert_called_once()
+            assert call_count[0] == 2
+            assert foo() == 2
+
+            # The next stale window still refreshes.
+            timer_patch.return_value = _BG_TTL * 3
+            assert foo() == 2
+            assert submit_mock.call_count == 2
+            assert call_count[0] == 3
+
+    @parameterized.expand(
+        [("cache_data", cache_data), ("cache_resource", cache_resource)]
+    )
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_background_refresh_rejects_awaitable(
+        self, _, cache_decorator, timer_patch: Mock
+    ):
+        """Streamlit closes the rejected coroutine, serves stale data, and starts cooldown."""
+        call_count = [0]
+        created_coroutines: list[Any] = []
+
+        async def operation() -> int:
+            return 42
+
+        @cache_decorator(ttl=_BG_TTL, refresh_mode="background", show_spinner=False)
+        def foo() -> Any:
+            call_count[0] += 1
+            if call_count[0] == 1:
+                return 1
+            coroutine = operation()
+            created_coroutines.append(coroutine)
+            return coroutine
+
+        timer_patch.return_value = 0
+        assert foo() == 1
+
+        with (
+            self._patch_sync_submit(),
+            patch.object(_LOGGER, "warning") as warning_mock,
+        ):
+            timer_patch.return_value = _BG_TTL * 1.5
+            assert foo() == 1
+
+        assert call_count[0] == 2
+        assert len(created_coroutines) == 1
+        assert inspect.getcoroutinestate(created_coroutines[0]) == inspect.CORO_CLOSED
+        assert isinstance(
+            warning_mock.call_args.args[2], CachedFunctionReturnedAwaitableError
+        )
+        timer_patch.return_value = _BG_TTL * 1.5
+        assert foo() == 1
         assert call_count[0] == 2
 
     @parameterized.expand(
@@ -1813,3 +2234,119 @@ class CommonCacheBackgroundRefreshTest(DeltaGeneratorTestCase):
 
         assert result == 2
         assert call_count[0] == 2
+
+
+_CACHE_HIT_BENCHMARK_ROWS = (10_000, 100_000, 1_000_000)
+
+_CACHE_HIT_BENCHMARK_PARAMS = [
+    (f"{name}_{num_rows}_rows", cache_decorator, num_rows)
+    for name, cache_decorator in (
+        ("cache_data", cache_data),
+        ("cache_resource", cache_resource),
+    )
+    for num_rows in _CACHE_HIT_BENCHMARK_ROWS
+]
+
+
+def _make_mixed_dataframe(num_rows: int) -> pd.DataFrame:
+    """Create a DataFrame with integer, float, string, datetime and bool columns."""
+    rng = np.random.default_rng(seed=0)
+    return pd.DataFrame(
+        {
+            "id": np.arange(num_rows),
+            "value": rng.random(num_rows),
+            "label": [f"item-{i}" for i in range(num_rows)],
+            "timestamp": pd.date_range("2026-01-01", periods=num_rows, freq="s"),
+            "flag": rng.random(num_rows) > 0.5,
+        }
+    )
+
+
+class CacheHitPerformanceTest(DeltaGeneratorTestCase):
+    """Benchmarks for calls to cached functions that hit the cache.
+
+    Each benchmark primes the cache first, so every timed call is a hit. Benchmarks
+    are grouped by DataFrame row count so that st.cache_data and st.cache_resource
+    appear side by side.
+    """
+
+    def tearDown(self) -> None:
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        super().tearDown()
+
+    @parameterized.expand(_CACHE_HIT_BENCHMARK_PARAMS)
+    @pytest.mark.usefixtures("benchmark")
+    def test_cache_hit_without_args_performance(
+        self, _: str, cache_decorator: Callable[..., Any], num_rows: int
+    ) -> None:
+        """A hit on a function without arguments that returns a DataFrame."""
+        df = _make_mixed_dataframe(num_rows)
+        call_count = [0]
+
+        @cache_decorator
+        def load_data() -> pd.DataFrame:
+            call_count[0] += 1
+            return df
+
+        load_data()
+
+        self.benchmark.group = f"cache hit, {num_rows} rows"
+        result = self.benchmark(load_data)
+        assert len(result) == num_rows
+        assert call_count[0] == 1
+
+    @parameterized.expand(_CACHE_HIT_BENCHMARK_PARAMS)
+    @pytest.mark.usefixtures("benchmark")
+    def test_cache_hit_with_dataframe_arg_performance(
+        self, _: str, cache_decorator: Callable[..., Any], num_rows: int
+    ) -> None:
+        """A hit on a function whose DataFrame and scalar arguments get hashed."""
+        source_df = _make_mixed_dataframe(num_rows)
+        call_count = [0]
+
+        @cache_decorator
+        def filter_data(df: pd.DataFrame, min_value: float) -> pd.DataFrame:
+            call_count[0] += 1
+            return df[df["value"] >= min_value]
+
+        filter_data(source_df, 0.0)
+
+        self.benchmark.group = f"cache hit, {num_rows} rows"
+        result = self.benchmark(filter_data, source_df, 0.0)
+        assert len(result) == num_rows
+        assert call_count[0] == 1
+
+    @parameterized.expand(
+        [(f"{num_rows}_rows", num_rows) for num_rows in _CACHE_HIT_BENCHMARK_ROWS]
+    )
+    @pytest.mark.usefixtures("benchmark")
+    def test_cache_data_hit_with_element_replay_performance(
+        self, _: str, num_rows: int
+    ) -> None:
+        """A hit on a function that draws its result with st.dataframe.
+
+        Above the lazy-loading row threshold, st.dataframe stores only the first
+        page of rows in its message, so sizes above the threshold replay a smaller
+        message than the eager sizes.
+        """
+        df = _make_mixed_dataframe(num_rows)
+        call_count = [0]
+
+        @st.cache_data
+        def load_and_show_data() -> pd.DataFrame:
+            call_count[0] += 1
+            st.dataframe(df)
+            return df
+
+        load_and_show_data()
+
+        self.benchmark.group = f"cache hit, {num_rows} rows"
+        # Clearing the queue between rounds keeps replayed elements from piling
+        # up in memory.
+        result = self.benchmark.pedantic(
+            load_and_show_data, setup=self.clear_queue, rounds=50, warmup_rounds=1
+        )
+        assert len(result) == num_rows
+        assert len(self.get_all_deltas_from_queue()) == 1
+        assert call_count[0] == 1

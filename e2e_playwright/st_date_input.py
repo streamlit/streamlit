@@ -241,3 +241,163 @@ st.date_input(
     min_value=date(2024, 8, 3),
     max_value=date(2025, 2, 3),
 )
+
+# --- on_change="ignore" date input ---
+# Run counter so test_date_input_on_change_ignore can detect an unexpected rerun.
+if "runs" not in st.session_state:
+    st.session_state.runs = 0
+st.session_state.runs += 1
+st.write("Runs:", st.session_state.runs)
+
+ignore_date = st.date_input(
+    "Ignore change date input",
+    value=date(2025, 1, 15),
+    min_value=date(2024, 1, 1),
+    max_value=date(2026, 12, 31),
+    key="ignore_date",
+    on_change="ignore",
+    bind="query-params",
+)
+st.write("Ignore date value:", ignore_date)
+
+# Sidebar keeps Apply out from under the calendar overlay so a type-then-click
+# can blur-commit the dirty field and rerun in one action.
+if st.sidebar.button("Apply ignore date", key="apply_ignore_date"):
+    st.write("Applied ignore date value:", ignore_date)
+
+st.markdown("Required date inputs:")
+
+with st.form("required_date_input_form", clear_on_submit=True):
+    st.date_input(
+        "Required date",
+        value=None,
+        key="required_date",
+        required=True,
+    )
+    st.date_input(
+        "Required range",
+        value=[],
+        key="required_range",
+        required=True,
+    )
+    required_form_submitted = st.form_submit_button("Submit required date input form")
+
+st.write("required form submitted:", required_form_submitted)
+st.write("required date:", st.session_state.get("required_date"))
+st.write("required range:", st.session_state.get("required_range"))
+
+required_standalone = st.date_input(
+    "Required standalone",
+    value=None,
+    key="required_standalone",
+    required=True,
+)
+st.write("required standalone:", required_standalone)
+
+required_standalone_range = st.date_input(
+    "Required standalone range",
+    value=[],
+    key="required_standalone_range",
+    required=True,
+)
+st.write("required standalone range:", required_standalone_range)
+
+st.date_input(
+    "Required hidden",
+    value=None,
+    key="required_hidden",
+    required=True,
+    label_visibility="hidden",
+)
+
+
+v_avail = st.date_input(
+    "Weekdays only",
+    date(2024, 3, 8),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="weekdays_only",
+)
+st.write("Value weekdays only:", v_avail)
+
+v_avail_range = st.date_input(
+    "Weekdays only range",
+    (date(2024, 3, 8), date(2024, 3, 11)),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="weekdays_only_range",
+)
+st.write("Value weekdays only range:", v_avail_range)
+
+
+custom_quick_single = st.date_input(
+    "Custom quick select single",
+    date(2024, 3, 13),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="custom_quick_select_single",
+    quick_select_options={
+        "Yesterday": date(2024, 3, 12),
+        "Next Friday": date(2024, 3, 15),
+        "Next Saturday": date(2024, 3, 16),
+        "Last year": date(2023, 3, 13),
+    },
+)
+st.write("Value custom quick select single:", custom_quick_single)
+
+custom_quick_range = st.date_input(
+    "Custom quick select range",
+    (date(2024, 3, 4), date(2024, 3, 8)),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    disabled_dates=["saturday", "sunday"],
+    key="custom_quick_select_range",
+    quick_select_options={
+        "Next week": (date(2024, 3, 11), date(2024, 3, 15)),
+        "Friday to Monday": (date(2024, 3, 8), date(2024, 3, 11)),
+        "Through Saturday": (date(2024, 3, 11), date(2024, 3, 16)),
+        "Reversed": (date(2024, 3, 15), date(2024, 3, 11)),
+    },
+)
+st.write("Value custom quick select range:", custom_quick_range)
+
+hidden_quick_range = st.date_input(
+    "Hidden quick select range",
+    (date(2024, 3, 4), date(2024, 3, 8)),
+    key="hidden_quick_select_range",
+    quick_select_options=False,
+)
+st.write("Value hidden quick select range:", hidden_quick_range)
+
+with st.form("quick_select_form"):
+    form_quick_single = st.date_input(
+        "Custom quick select in form",
+        value=None,
+        min_value=date(2024, 1, 1),
+        max_value=date(2024, 12, 31),
+        key="custom_quick_select_form",
+        quick_select_options={"Pick March 12": date(2024, 3, 12)},
+    )
+    st.form_submit_button("Submit quick select form")
+st.write("Value custom quick select form:", form_quick_single)
+
+long_label_quick_select = st.date_input(
+    "Long quick select labels",
+    value=date(2024, 3, 13),
+    min_value=date(2024, 1, 1),
+    max_value=date(2024, 12, 31),
+    key="long_label_quick_select",
+    quick_select_options={
+        "Short": date(2024, 3, 13),
+        "The first Monday of the next fiscal quarter after the board offsite": date(
+            2024, 4, 1
+        ),
+        "Supercalifragilisticexpialidocious_unbroken_label_without_any_spaces": date(
+            2024, 3, 20
+        ),
+    },
+)
+st.write("Value long label quick select:", long_label_quick_select)

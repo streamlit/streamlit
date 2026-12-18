@@ -15,16 +15,25 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import functools
+import importlib
+import inspect
 import json
+import math
 import os
+import socket
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from starlette.applications import Starlette
@@ -34,15 +43,18 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from streamlit import file_util
+from streamlit import config, file_util
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
 from streamlit.proto.BackMsg_pb2 import BackMsg
+from streamlit.proto.openmetrics_data_model_pb2 import COUNTER, HISTOGRAM
 from streamlit.proto.openmetrics_data_model_pb2 import MetricSet as MetricSetProto
+from streamlit.runtime.caching.cache_metrics import CacheMetrics
+from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.media_file_manager import MediaFileManager, MediaFileMetadata
 from streamlit.runtime.media_file_storage import MediaFileKind
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
-from streamlit.runtime.stats import CacheStat, CounterStat, GaugeStat
+from streamlit.runtime.stats import CacheStat, CounterStat, GaugeStat, StatsManager
 from streamlit.runtime.uploaded_file_manager import UploadedFileRec
 from streamlit.web.server.starlette import starlette_app_utils
 from streamlit.web.server.starlette.starlette_app import (
@@ -64,10 +76,10 @@ from streamlit.web.server.starlette.starlette_server_config import (
 from streamlit.web.server.starlette.starlette_static_routes import (
     STATIC_ASSET_CACHE_MAX_AGE_SECONDS,
 )
-from tests.testutil import patch_config_options
+from tests.testutil import create_pep649_function, patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncGenerator, Callable, Iterator
 
     from starlette.requests import Request
 
@@ -711,6 +723,162 @@ def test_metrics_endpoint_unknown_only_families_returns_empty(
     assert "cache_memory_bytes" not in response.text
 
 
+_CACHE_METRICS_FAMILIES = (
+    "cache_lookups",
+    "cache_compute_duration_seconds",
+    "cache_evictions",
+    "cache_background_refreshes",
+)
+
+
+def _install_cache_metrics(runtime: _DummyRuntime) -> None:
+    """Serve a real cache metrics registry with known values from the runtime."""
+    registry = CacheMetrics()
+    metrics = registry.get_function_metrics(CacheType.DATA, "app.load")
+    metrics.enable_background_refresh()
+    for _ in range(3):
+        metrics.record_hit()
+    for seconds in (0.003, 0.3, 75.0):
+        metrics.record_miss()
+        metrics.record_compute_duration(seconds)
+    metrics.record_compute_duration(2.0, trigger="refresh")
+    metrics.record_background_refresh("success")
+    metrics.record_background_refresh("skipped")
+    metrics.record_evictions("ttl", 2)
+    stats_mgr = StatsManager()
+    stats_mgr.register_provider(registry)
+    runtime.stats_mgr = stats_mgr  # type: ignore[assignment]
+
+
+def test_metrics_endpoint_cache_metrics_text(
+    starlette_client: tuple[TestClient, _DummyRuntime],
+) -> None:
+    """Cache metrics follow the OpenMetrics counter and histogram text format."""
+    client, runtime = starlette_client
+    _install_cache_metrics(runtime)
+
+    response = client.get(
+        "/_stcore/metrics?" + "&".join(f"families={f}" for f in _CACHE_METRICS_FAMILIES)
+    )
+
+    assert response.status_code == 200
+    lines = response.text.splitlines()
+    labels = 'cache="app.load",cache_type="st_cache_data"'
+
+    assert "# TYPE cache_lookups counter" in lines
+    assert not any(line.startswith("# UNIT cache_lookups") for line in lines)
+    assert f'cache_lookups_total{{{labels},result="hit"}} 3' in lines
+    assert f'cache_lookups_total{{{labels},result="miss"}} 3' in lines
+
+    assert "# TYPE cache_evictions counter" in lines
+    assert f'cache_evictions_total{{{labels},reason="ttl"}} 2' in lines
+    assert f'cache_evictions_total{{{labels},reason="max_entries"}} 0' in lines
+
+    assert "# TYPE cache_background_refreshes counter" in lines
+    assert f'cache_background_refreshes_total{{{labels},result="success"}} 1' in lines
+    assert f'cache_background_refreshes_total{{{labels},result="error"}} 0' in lines
+    assert f'cache_background_refreshes_total{{{labels},result="skipped"}} 1' in lines
+
+    assert "# TYPE cache_compute_duration_seconds histogram" in lines
+    assert "# UNIT cache_compute_duration_seconds seconds" in lines
+    miss = 'trigger="miss"'
+    miss_bucket_lines = [
+        line
+        for line in lines
+        if line.startswith("cache_compute_duration_seconds_bucket") and miss in line
+    ]
+    assert miss_bucket_lines[0] == (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="0.005",{miss}}} 1'
+    )
+    assert (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="0.5",{miss}}} 2' in lines
+    )
+    assert (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="60.0",{miss}}} 2' in lines
+    )
+    assert miss_bucket_lines[-1] == (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="+Inf",{miss}}} 3'
+    )
+    bucket_counts = [int(line.rsplit(" ", 1)[1]) for line in miss_bucket_lines]
+    assert bucket_counts == sorted(bucket_counts)
+    assert f"cache_compute_duration_seconds_sum{{{labels},{miss}}} 75.303" in lines
+    assert f"cache_compute_duration_seconds_count{{{labels},{miss}}} 3" in lines
+
+    refresh = 'trigger="refresh"'
+    assert (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="1.0",{refresh}}} 0'
+        in lines
+    )
+    assert (
+        f'cache_compute_duration_seconds_bucket{{{labels},le="2.5",{refresh}}} 1'
+        in lines
+    )
+    assert f"cache_compute_duration_seconds_sum{{{labels},{refresh}}} 2.0" in lines
+    assert f"cache_compute_duration_seconds_count{{{labels},{refresh}}} 1" in lines
+    assert lines[-1] == "# EOF"
+
+
+@pytest.mark.parametrize("family", _CACHE_METRICS_FAMILIES)
+def test_metrics_endpoint_filters_cache_metrics_families(
+    starlette_client: tuple[TestClient, _DummyRuntime], family: str
+) -> None:
+    """Each cache metrics family can be requested on its own."""
+    client, runtime = starlette_client
+    _install_cache_metrics(runtime)
+
+    response = client.get(f"/_stcore/metrics?families={family}")
+
+    assert response.status_code == 200
+    type_lines = [
+        line for line in response.text.splitlines() if line.startswith("# TYPE")
+    ]
+    assert len(type_lines) == 1
+    assert type_lines[0].startswith(f"# TYPE {family} ")
+
+
+def test_metrics_endpoint_cache_metrics_protobuf(
+    starlette_client: tuple[TestClient, _DummyRuntime],
+) -> None:
+    """The protobuf response carries counter and histogram cache metric points."""
+    client, runtime = starlette_client
+    _install_cache_metrics(runtime)
+
+    response = client.get(
+        "/_stcore/metrics?"
+        + "&".join(f"families={f}" for f in _CACHE_METRICS_FAMILIES),
+        headers={"Accept": "application/x-protobuf"},
+    )
+
+    assert response.status_code == 200
+    metric_set = MetricSetProto()
+    metric_set.ParseFromString(response.content)
+    families = {family.name: family for family in metric_set.metric_families}
+    assert set(families) == set(_CACHE_METRICS_FAMILIES)
+    assert families["cache_lookups"].type == COUNTER
+    assert families["cache_evictions"].type == COUNTER
+    assert families["cache_background_refreshes"].type == COUNTER
+
+    duration_family = families["cache_compute_duration_seconds"]
+    assert duration_family.type == HISTOGRAM
+    assert duration_family.unit == "seconds"
+    histograms = {}
+    for metric in duration_family.metrics:
+        labels = {label.name: label.value for label in metric.labels}
+        trigger = labels.pop("trigger")
+        assert labels == {"cache": "app.load", "cache_type": "st_cache_data"}
+        histograms[trigger] = metric.metric_points[0].histogram_value
+    assert set(histograms) == {"miss", "refresh"}
+    histogram = histograms["miss"]
+    assert histogram.count == 3
+    assert histogram.double_value == pytest.approx(75.303)
+    bucket_counts = [bucket.count for bucket in histogram.buckets]
+    assert bucket_counts == sorted(bucket_counts)
+    assert histogram.buckets[-1].upper_bound == math.inf
+    assert histogram.buckets[-1].count == 3
+    assert histograms["refresh"].count == 1
+    assert histograms["refresh"].double_value == pytest.approx(2.0)
+
+
 def test_media_endpoint_serves_file(
     starlette_client: tuple[TestClient, _DummyRuntime],
 ) -> None:
@@ -1259,6 +1427,43 @@ def test_static_files_skipped_in_dev_mode(tmp_path: Path) -> None:
     assert response.status_code == HTTPStatus.NOT_FOUND
 
 
+@pytest.mark.parametrize(
+    ("static_serving_enabled", "expected_status"),
+    [(True, HTTPStatus.OK), (False, HTTPStatus.NOT_FOUND)],
+    ids=["enabled", "disabled"],
+)
+def test_app_static_files_served_only_when_enabled(
+    tmp_path: Path, static_serving_enabled: bool, expected_status: HTTPStatus
+) -> None:
+    """Files next to the main script under static/ are served only when
+    server.enableStaticServing is on.
+    """
+    component_dir = tmp_path / "component"
+    component_dir.mkdir()
+    (component_dir / "index.html").write_text("component")
+    app_static_dir = tmp_path / "static"
+    app_static_dir.mkdir()
+    (app_static_dir / "data.txt").write_text("app static content")
+
+    runtime = _DummyRuntime(component_dir)
+    runtime._main_script_path = str(tmp_path / "main.py")  # type: ignore[attr-defined]
+
+    with patch_config_options(
+        {
+            "server.enableStaticServing": static_serving_enabled,
+            # Dev mode skips the frontend asset mount, which would otherwise
+            # answer unknown paths with index.html.
+            "global.developmentMode": True,
+        }
+    ):
+        client = TestClient(create_starlette_app(runtime))
+        response = client.get("/app/static/data.txt")
+
+    assert response.status_code == expected_status
+    if static_serving_enabled:
+        assert response.text == "app static content"
+
+
 @patch_config_options(
     {
         "server.enableXsrfProtection": True,
@@ -1361,6 +1566,125 @@ def test_static_files_fall_back_to_index(tmp_path: Path) -> None:
         assert response.headers["cache-control"] == "no-cache"
 
     monkeypatch.undo()
+
+
+def test_agent_api_route_answers_instead_of_the_app_html(
+    starlette_client: tuple[TestClient, _DummyRuntime],
+) -> None:
+    """With defaults, the agent routes answer rather than falling through to
+    the app's HTML: the interact route refuses a POST and any other method,
+    the MCP route refuses a message with the 400 MCP clients fall back from
+    and any other method, and the schema route reports that the API is off
+    and refuses a POST itself, rather than leaving it to the static files
+    mount.
+    """
+    client, runtime = starlette_client
+
+    posted = client.post("/_stcore/agent/interact", json={})
+    fetched = client.get("/_stcore/agent/interact")
+    mcp_posted = client.post(
+        "/_stcore/agent/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+    )
+    mcp_fetched = client.get("/_stcore/agent/mcp")
+    schema = client.get("/_stcore/agent/openapi.json")
+    schema_posted = client.post("/_stcore/agent/openapi.json")
+
+    assert mcp_posted.status_code == HTTPStatus.BAD_REQUEST
+    assert mcp_posted.json()["error"]["code"] == -32600
+    assert mcp_posted.json()["error"]["message"].startswith("not_available: ")
+    assert mcp_fetched.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert "<html>" not in mcp_fetched.text
+
+    assert posted.status_code == HTTPStatus.FORBIDDEN
+    assert posted.json()["error"]["code"] == "not_available"
+    assert fetched.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert fetched.headers["Allow"] == "POST"
+    assert "<html>" not in fetched.text
+    assert schema.status_code == HTTPStatus.OK
+    assert schema.json()["info"]["x-streamlit-agent-api"] == "disabled"
+    assert schema_posted.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert schema_posted.headers["Allow"] == "GET, HEAD"
+    assert schema_posted.headers["Link"] == '<openapi.json>; rel="service-desc"'
+    assert schema_posted.content == b""
+    assert runtime.last_user_info is None
+
+
+def test_a_reserved_path_refuses_other_methods_by_where_it_is(
+    starlette_client: tuple[TestClient, _DummyRuntime],
+) -> None:
+    """A method the health route does not take keeps the static files' 405 at
+    the app's root, while a reserved path under a page's URL is a 404.
+    """
+    client, _ = starlette_client
+
+    root = client.post("/_stcore/health")
+    under_a_page = client.post("/page2/_stcore/agent/mcp", json={})
+
+    assert root.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert under_a_page.status_code == HTTPStatus.NOT_FOUND
+    assert "<html>" not in under_a_page.text
+
+
+def test_an_unknown_agent_path_is_a_404_beside_the_agent_routes(
+    starlette_client: tuple[TestClient, _DummyRuntime],
+) -> None:
+    """A path under the agent prefix that no route serves is a 404 for every
+    method, while the agent routes beside it keep answering themselves.
+    """
+    client, _ = starlette_client
+
+    fetched = client.get("/_stcore/agent/foo")
+    posted = client.post("/_stcore/agent/foo", json={})
+    route = client.get("/_stcore/agent/interact")
+
+    assert fetched.status_code == HTTPStatus.NOT_FOUND
+    assert "<html>" not in fetched.text
+    assert posted.status_code == HTTPStatus.NOT_FOUND
+    assert route.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert route.headers["Allow"] == "POST"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "mcp_path"),
+    [("", "/_stcore/agent/mcp"), ("app", "/app/_stcore/agent/mcp")],
+)
+def test_the_mcp_url_with_a_trailing_slash_redirects_to_the_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_url: str, mcp_path: str
+) -> None:
+    """The MCP URL with a trailing slash falls through to the static files
+    mount, whose 308 keeps the POST, so a client that follows it initializes.
+    """
+    component_dir = tmp_path / "component"
+    component_dir.mkdir()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html>test</html>")
+    monkeypatch.setattr(file_util, "get_static_dir", lambda: str(static_dir))
+    initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+
+    with (
+        patch_config_options(
+            {
+                "server.enableAgentApi": True,
+                "server.baseUrlPath": base_url,
+                "global.developmentMode": False,
+            }
+        ),
+        TestClient(create_starlette_app(_DummyRuntime(component_dir))) as client,
+    ):
+        redirected = client.post(
+            f"{mcp_path}/", json=initialize, follow_redirects=False
+        )
+        followed = client.post(f"{mcp_path}/", json=initialize)
+
+    assert redirected.status_code == HTTPStatus.PERMANENT_REDIRECT
+    assert redirected.headers["location"] == "../mcp"
+    assert [response.status_code for response in followed.history] == [
+        HTTPStatus.PERMANENT_REDIRECT
+    ]
+    assert followed.url.path == mcp_path
+    assert followed.status_code == HTTPStatus.OK, followed.text
+    assert followed.json()["result"]["serverInfo"]["name"] == "streamlit"
 
 
 @patch_config_options({"global.developmentMode": False})
@@ -1699,6 +2023,43 @@ class TestAppRouteValidation:
 class TestAppRun:
     """Tests for App.run()."""
 
+    def test_run_reconfigures_cache_budget_created_in_raw_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset_runtime: None
+    ) -> None:
+        """App.run applies its cache limit after an earlier raw-mode cache call."""
+        from streamlit import cache_data
+        from streamlit.runtime.caching.cache_data_api import _data_caches
+        from streamlit.runtime.caching.global_cache_budget import (
+            _GLOBAL_CACHE_BUDGET_HOLDER,
+            GlobalCacheBudget,
+        )
+
+        launcher = tmp_path / "app.py"
+        launcher.write_text("import streamlit as st\n")
+        script = tmp_path / "dashboard.py"
+        script.write_text("import streamlit as st\n")
+        monkeypatch.setattr(sys, "argv", [str(launcher)])
+
+        budget = GlobalCacheBudget(max_bytes=None)
+        with patch.object(_GLOBAL_CACHE_BUDGET_HOLDER, "budget", budget):
+
+            @cache_data
+            def raw_mode_cached_value() -> bytes:
+                return b"cached before App.run"
+
+            raw_mode_cached_value()
+            app = App(script)
+            with (
+                patch("streamlit.config._on_config_parsed.send"),
+                patch("streamlit.web.bootstrap._prepare_asgi_app_run_context"),
+                patch("streamlit.web.server.starlette.starlette_server.UvicornRunner"),
+            ):
+                app.run(config={"server.maxCacheDataSize": "1KiB"})
+
+            assert budget._max_bytes == 1024
+            assert budget.total_bytes > 0
+            _data_caches.clear_all()
+
     def test_run_uses_existing_app_instance_and_bootstrap_helpers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset_runtime: None
     ) -> None:
@@ -1935,6 +2296,59 @@ class TestAppRun:
         ):
             app.run(config=["server.port"])  # type: ignore[arg-type]
 
+    def test_run_exits_like_the_cli_for_invalid_env_var(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        reset_runtime: None,
+    ) -> None:
+        """App.run should print the `streamlit run` error and exit with code 2."""
+        script = tmp_path / "dashboard.py"
+        script.write_text("import streamlit as st\n")
+        app = App(script)
+        monkeypatch.setenv("STREAMLIT_SERVER_MAX_UPLOAD_SIZE", "abc")
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_server.UvicornRunner"
+            ) as runner_cls,
+            pytest.raises(SystemExit) as exit_info,
+        ):
+            app.run()
+
+        assert exit_info.value.code == 2
+        error_output = capsys.readouterr().err.strip()
+        assert error_output.startswith(
+            "Error: Invalid value for '--server.maxUploadSize' "
+            "(env var: 'STREAMLIT_SERVER_MAX_UPLOAD_SIZE'): "
+        )
+        assert "not a valid integer" in error_output
+        runner_cls.assert_not_called()
+
+    def test_run_ignores_invalid_env_var_overridden_by_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        reset_runtime: None,
+    ) -> None:
+        """An invalid env var is not an error when `config=` overrides the option."""
+        script = tmp_path / "dashboard.py"
+        script.write_text("import streamlit as st\n")
+        app = App(script)
+        monkeypatch.setenv("STREAMLIT_SERVER_MAX_UPLOAD_SIZE", "abc")
+
+        with (
+            patch("streamlit.web.bootstrap.load_config_options"),
+            patch("streamlit.web.bootstrap._prepare_asgi_app_run_context"),
+            patch(
+                "streamlit.web.server.starlette.starlette_server.UvicornRunner"
+            ) as runner_cls,
+        ):
+            app.run(config={"server.maxUploadSize": 300})
+
+        runner_cls.return_value.run.assert_called_once()
+
 
 class TestAppLifespan:
     """Tests for App lifespan handling."""
@@ -1943,7 +2357,7 @@ class TestAppLifespan:
         """Test that App stores the user-provided lifespan context manager."""
 
         @asynccontextmanager
-        async def lifespan(app: App) -> AsyncIterator[dict[str, Any]]:
+        async def lifespan(app: App) -> AsyncGenerator[dict[str, Any], None]:
             yield {"key": "value"}
 
         app = App("main.py", lifespan=lifespan)
@@ -2298,6 +2712,57 @@ class TestAppConfigDiscovery:
     discover the script-level `.streamlit/config.toml`.
     """
 
+    def test_raw_mode_cache_does_not_snapshot_config_before_external_startup(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        reset_runtime: None,
+    ) -> None:
+        """A pre-start cache is activated using the app script's config."""
+        from streamlit import cache_data, config
+        from streamlit.runtime.caching.cache_data_api import _data_caches
+        from streamlit.runtime.caching.global_cache_budget import (
+            _GLOBAL_CACHE_BUDGET_HOLDER,
+            get_global_cache_budget,
+        )
+
+        monkeypatch.setattr(config, "_main_script_path", None)
+        monkeypatch.setattr(config, "_config_options", None)
+
+        project = tmp_path / "myproject"
+        myapp = project / "myapp"
+        (myapp / ".streamlit").mkdir(parents=True)
+        (myapp / ".streamlit" / "config.toml").write_text(
+            '[server]\nmaxCacheDataSize = "1KiB"\n[theme]\nprimaryColor = "#ff0000"\n'
+        )
+        (myapp / "app.py").write_text("import streamlit as st\n")
+        monkeypatch.chdir(project)
+
+        with patch.object(_GLOBAL_CACHE_BUDGET_HOLDER, "budget", None):
+
+            @cache_data(show_spinner=False)
+            def raw_mode_cached_value() -> bytes:
+                return b"cached before external App startup"
+
+            try:
+                raw_mode_cached_value()
+                budget = get_global_cache_budget()
+
+                assert budget.max_bytes is None
+                assert config._config_options is None
+
+                app = App("myapp/app.py")
+                # Creating the externally managed lifespan creates Runtime,
+                # which is the explicit cache-budget configuration point.
+                with patch.object(config._on_config_parsed, "send"):
+                    app.lifespan()
+
+                assert budget.max_bytes == 1024
+                assert budget.total_bytes > 0
+                assert config.get_option("theme.primaryColor") == "#ff0000"
+            finally:
+                _data_caches.clear_all()
+
     def test_script_level_config_discovered_with_relative_script_path(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2491,7 +2956,7 @@ class TestAppAsgi:
         shutdown_count = 0
 
         @asynccontextmanager
-        async def lifespan(app: App) -> AsyncIterator[dict[str, Any]]:
+        async def lifespan(app: App) -> AsyncGenerator[dict[str, Any], None]:
             nonlocal startup_count, shutdown_count
             startup_count += 1
             yield {"model": "loaded", "version": "1.0"}
@@ -2574,7 +3039,7 @@ class TestAppAsgi:
         startup_called = False
 
         @asynccontextmanager
-        async def lifespan(app: App) -> AsyncIterator[None]:
+        async def lifespan(app: App) -> AsyncGenerator[None, None]:
             nonlocal startup_called
             startup_called = True
             yield
@@ -2829,6 +3294,73 @@ class TestAppAutoStart:
         assert config._server_mode == "asgi-mounted"
 
 
+@pytest.mark.anyio
+async def test_combined_lifespan_requires_created_runtime(simple_script: Path) -> None:
+    """The lifespan refuses to run before the runtime has been created."""
+    app = App(simple_script)
+
+    with pytest.raises(RuntimeError, match="Runtime not initialized"):
+        async with app._combined_lifespan(Starlette()):
+            pass
+
+
+@pytest.mark.anyio
+async def test_auto_start_runtime_without_runtime_is_noop(
+    simple_script: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Auto-start does nothing when no runtime has been created."""
+    mock_prepare = Mock()
+    monkeypatch.setattr(
+        "streamlit.web.bootstrap.prepare_streamlit_environment", mock_prepare
+    )
+    app = App(simple_script)
+
+    await app._auto_start_runtime()
+
+    assert app._auto_started is False
+    mock_prepare.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stop_side_effect",
+    [None, RuntimeError("Event loop is closed")],
+    ids=["stops_cleanly", "event_loop_closed"],
+)
+async def test_auto_start_registers_exit_cleanup_that_stops_runtime(
+    simple_script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_side_effect: Exception | None,
+) -> None:
+    """Auto-start registers an exit hook that stops the runtime, and a closed
+    event loop during interpreter shutdown does not raise from that hook.
+    """
+    registered: list[Callable[[], None]] = []
+    monkeypatch.setattr(atexit, "register", registered.append)
+    monkeypatch.setattr("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
+    monkeypatch.setattr(
+        "streamlit.web.server.starlette.starlette_app._set_anyio_thread_limiter",
+        Mock(),
+    )
+    monkeypatch.setattr(config, "_server_mode", "asgi-mounted")
+
+    runtime = MagicMock()
+    runtime.start = AsyncMock()
+    runtime.stop = Mock(side_effect=stop_side_effect)
+    app = App(simple_script)
+    app._runtime = runtime
+
+    await app._auto_start_runtime()
+
+    runtime.start.assert_awaited_once()
+    runtime.stop.assert_not_called()
+    assert len(registered) == 1
+
+    registered[0]()
+
+    runtime.stop.assert_called_once_with()
+
+
 # --- Tests for App secrets parameter ---
 
 
@@ -2981,7 +3513,7 @@ class TestAppSecrets:
         startup_called = False
 
         @asynccontextmanager
-        async def lifespan(app: App) -> AsyncIterator[dict[str, Any]]:
+        async def lifespan(app: App) -> AsyncGenerator[dict[str, Any], None]:
             nonlocal startup_called
             startup_called = True
             yield {"loaded": True}
@@ -3023,3 +3555,439 @@ class TestAppSecrets:
             assert response.status_code == 200
 
             assert secrets_singleton["auto_start_secret"] == "value"
+
+
+# Module-level helpers for TestCallableEntrypoint
+def _module_callable_main() -> None:
+    """Zero-argument synchronous entrypoint for callable st.App tests."""
+    return
+
+
+def _module_callable_with_args(label: str, *, suffix: str = "!") -> None:
+    """Entrypoint requiring one positional argument."""
+    _ = (label, suffix)
+
+
+async def _module_async_main() -> None:
+    """Async coroutine entrypoint (unsupported)."""
+    return
+
+
+async def _module_async_gen_main():
+    """Async generator entrypoint (unsupported)."""
+    yield 1
+
+
+def _module_sync_gen_main():
+    """Synchronous generator entrypoint (unsupported)."""
+    yield 1
+
+
+class _SyncCallableObject:
+    """Callable class instance accepting zero arguments."""
+
+    def __call__(self) -> None:
+        return None
+
+
+class _InheritedCallableObject(_SyncCallableObject):
+    """Subclass inheriting __call__ from its base class."""
+
+
+class _CallableObjectRequiringArg:
+    """Callable class instance requiring an argument."""
+
+    def __call__(self, required: int) -> None:
+        _ = required
+
+
+class _AsyncCallableObject:
+    """Callable class instance with async __call__."""
+
+    async def __call__(self) -> None:
+        return None
+
+
+class _GeneratorCallableObject:
+    """Callable class instance with generator __call__."""
+
+    def __call__(self):
+        yield 1
+
+
+class _MethodHost:
+    """Helper class providing a bound method entrypoint."""
+
+    def render(self) -> None:
+        return None
+
+
+class _CallablePathLike:
+    """Object implementing both os.PathLike and __call__."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def __fspath__(self) -> str:
+        return self._path
+
+    def __call__(self) -> None:
+        raise AssertionError("PathLike object should take the path branch")
+
+
+class _BytesPathLike:
+    """Object implementing os.PathLike returning bytes (unsupported)."""
+
+    def __fspath__(self) -> bytes:
+        return b"main.py"
+
+
+class TestCallableEntrypoint:
+    """Tests for callable entrypoints in st.App."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_runtime(self, reset_runtime: None) -> None:
+        """Auto-use the reset_runtime fixture for all tests in this class."""
+
+    def test_accepts_valid_callable_shapes(self) -> None:
+        """All synchronous zero-arg file-backed callable shapes are accepted."""
+        this_file = Path(__file__).resolve()
+
+        def sync_decorator(fn: Any) -> Any:
+            @functools.wraps(fn)
+            def wrapper() -> None:
+                fn()
+
+            return wrapper
+
+        decorated = sync_decorator(_module_callable_main)
+
+        def with_defaults(x: int = 1, *args: Any, **kwargs: Any) -> None:
+            _ = (x, args, kwargs)
+
+        callables: list[Any] = [
+            _module_callable_main,
+            lambda: None,
+            _MethodHost().render,
+            functools.partial(_module_callable_with_args, "hi"),
+            functools.partial(
+                functools.partial(_module_callable_with_args, "hi"),
+                suffix="?",
+            ),
+            functools.partial(_SyncCallableObject()),
+            _SyncCallableObject(),
+            _InheritedCallableObject(),
+            decorated,
+            with_defaults,
+        ]
+
+        for fn in callables:
+            app = App(fn)
+            assert app.script_path == this_file
+            assert app._script_entrypoint is fn
+
+    @pytest.mark.parametrize(
+        "bad_input",
+        [None, 123, ["main.py"], _BytesPathLike()],
+        ids=["none", "int", "list", "bytes_pathlike"],
+    )
+    def test_rejects_unsupported_script_path_types(self, bad_input: Any) -> None:
+        """Non-path, non-callable inputs raise StreamlitInvalidParameterTypeError."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
+            App(bad_input)
+        assert "script_path" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "async_callable",
+        [
+            _module_async_main,
+            _module_async_gen_main,
+            functools.partial(_module_async_main),
+            _AsyncCallableObject(),
+            functools.partial(_AsyncCallableObject()),
+        ],
+        ids=[
+            "async_fn",
+            "async_gen_fn",
+            "partial_async_fn",
+            "async_callable_obj",
+            "partial_async_callable_obj",
+        ],
+    )
+    def test_rejects_async_callables(self, async_callable: Any) -> None:
+        """Async functions, async generators, and async callable instances are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(async_callable)
+        assert exc_info.value.error_id == "app-async-callable-not-supported"
+
+    @pytest.mark.parametrize(
+        "generator_callable",
+        [
+            _module_sync_gen_main,
+            functools.partial(_module_sync_gen_main),
+            _GeneratorCallableObject(),
+            functools.partial(_GeneratorCallableObject()),
+        ],
+        ids=[
+            "sync_gen_fn",
+            "partial_sync_gen_fn",
+            "gen_callable_obj",
+            "partial_gen_callable_obj",
+        ],
+    )
+    def test_rejects_generator_callables(self, generator_callable: Any) -> None:
+        """Generator functions and generator callable instances are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(generator_callable)
+        assert exc_info.value.error_id == "app-generator-callable-not-supported"
+
+    @pytest.mark.parametrize(
+        "arg_callable",
+        [
+            _module_callable_with_args,
+            functools.partial(_module_callable_with_args, suffix="?"),
+            _CallableObjectRequiringArg(),
+        ],
+        ids=[
+            "fn_with_required_arg",
+            "partial_missing_required_arg",
+            "callable_obj_requiring_arg",
+        ],
+    )
+    def test_rejects_callables_requiring_arguments(self, arg_callable: Any) -> None:
+        """Callables whose signature cannot bind zero arguments are rejected."""
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(arg_callable)
+        assert exc_info.value.error_id == "app-callable-requires-arguments"
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 14),
+        reason="PEP 649 deferred annotation evaluation is only in Python 3.14+",
+    )
+    def test_accepts_callable_with_type_checking_only_annotations(self) -> None:
+        """Annotations naming TYPE_CHECKING-only types don't raise NameError (PEP 649)."""
+
+        def base_main(scale: object = None) -> None:
+            _ = scale
+
+        entrypoint: Any = create_pep649_function(
+            base_main, {"scale": "UndefinedType", "return": "None"}
+        )
+        with pytest.raises(NameError, match="UndefinedType"):
+            inspect.signature(entrypoint)
+
+        app = App(entrypoint)
+        assert app._script_entrypoint is entrypoint
+
+    def test_rejects_non_file_backed_callables(self) -> None:
+        """Callables defined via exec() or C builtins without a source file are rejected."""
+        namespace: dict[str, Any] = {}
+        exec("def dynamic_main():\n    pass\n", namespace)
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            App(namespace["dynamic_main"])
+        assert exc_info.value.error_id == "app-callable-missing-source-file"
+
+        with pytest.raises(StreamlitAPIException) as builtin_exc:
+            App(dict)  # type: ignore[arg-type]
+        assert builtin_exc.value.error_id == "app-callable-missing-source-file"
+
+    def test_resolves_cross_module_callable_and_broken_wrapped_descriptor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Cross-module callables anchor to their own module, and broken __wrapped__ falls back."""
+
+        external_file = tmp_path / "external_ui_mod.py"
+        external_file.write_text(
+            "def render_ui(prefix: str = '') -> None:\n    _ = prefix\n"
+        )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        mod = importlib.import_module("external_ui_mod")
+        try:
+            app = App(mod.render_ui)
+            assert app.script_path == external_file.resolve()
+
+            # A decorator using functools.wraps around a functools.partial must
+            # resolve to the wrapped function's file, not stdlib functools.py.
+            bound_partial = functools.partial(mod.render_ui, "hi")
+
+            @functools.wraps(bound_partial)
+            def decorated_partial() -> None:
+                bound_partial()
+
+            decorated_partial_app = App(decorated_partial)
+            assert decorated_partial_app.script_path == external_file.resolve()
+        finally:
+            sys.modules.pop("external_ui_mod", None)
+
+        class _BrokenWrappedCallable:
+            @property
+            def __wrapped__(self) -> Any:
+                raise RuntimeError("broken descriptor")
+
+            def __call__(self) -> None:
+                return None
+
+        fallback_app = App(_BrokenWrappedCallable())
+        assert fallback_app.script_path == Path(__file__).resolve()
+
+    def test_pathlike_takes_precedence_over_callable(self, simple_script: Path) -> None:
+        """An object implementing both __fspath__ and __call__ stays on the path branch."""
+        dual = _CallablePathLike(str(simple_script))
+        app = App(dual)  # type: ignore[arg-type]
+        assert app.script_path == Path(str(simple_script))
+        assert app._script_entrypoint is None
+
+    def test_create_runtime_forwards_script_entrypoint(self) -> None:
+        """_create_runtime populates RuntimeConfig.script_entrypoint."""
+        app = App(_module_callable_main)
+        runtime_instance = app._create_runtime()
+        assert runtime_instance._script_entrypoint is _module_callable_main
+        assert runtime_instance._main_script_path == str(Path(__file__).resolve())
+
+    def test_app_run_keeps_callable_source_path_and_anchors_config_to_launcher(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """App.run() pins config._main_script_path to launcher while keeping callable's path."""
+        launcher = tmp_path / "launcher.py"
+        launcher.write_text("import streamlit as st\n")
+
+        monkeypatch.setattr(config, "_main_script_path", None)
+        monkeypatch.setattr(config, "_server_mode", None)
+        monkeypatch.setattr(sys, "argv", [str(launcher)])
+
+        app = App(_module_callable_main)
+        expected_source = Path(__file__).resolve()
+        assert app.script_path == expected_source
+
+        with (
+            patch("streamlit.web.bootstrap.load_config_options"),
+            patch("streamlit.web.bootstrap._prepare_asgi_app_run_context"),
+            patch("streamlit.web.server.starlette.starlette_server.UvicornRunner"),
+        ):
+            app.run()
+
+        assert config._main_script_path == str(launcher.resolve())
+        assert app._resolve_script_path() == expected_source
+
+    @patch_config_options(
+        {
+            "server.baseUrlPath": "",
+            "global.developmentMode": False,
+            "server.enableXsrfProtection": False,
+            "server.scriptHealthCheckEnabled": True,
+        }
+    )
+    def test_callable_app_serves_health_and_script_health_check(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Callable App runs end-to-end under TestClient and passes script health check."""
+        monkeypatch.setattr(config, "_server_mode", None)
+        calls: list[str] = []
+
+        def entrypoint() -> None:
+            calls.append("ran")
+
+        app = App(entrypoint)
+        with TestClient(app) as client:
+            assert config._server_mode == "asgi-server"
+            health = client.get("/_stcore/health")
+            assert health.status_code == 200
+
+            script_health = client.get("/_stcore/script-health-check")
+            assert script_health.status_code == 200
+            assert script_health.text == "ok"
+            assert calls == ["ran"]
+
+    def test_direct_launch_callable_app_reruns_without_reentering_main_guard(
+        self, tmp_path: Path
+    ) -> None:
+        """Direct `python app.py` via App.run() serves initial run and rerun without re-entering __main__."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+
+        app_file = tmp_path / "direct_callable_app.py"
+        app_file.write_text(
+            f"""import streamlit as st
+
+_main_guard_runs = 0
+
+
+def main() -> None:
+    st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+    st.write(f"runs={{st.session_state['runs']}} guard={{_main_guard_runs}}")
+
+
+app = st.App(main)
+
+if __name__ == "__main__":
+    _main_guard_runs += 1
+    app.run(
+        config={{
+            "global.developmentMode": False,
+            "server.address": "127.0.0.1",
+            "server.port": {port},
+            "server.headless": True,
+            "server.enableAgentApi": True,
+            "browser.gatherUsageStats": False,
+        }}
+    )
+""",
+            encoding="utf-8",
+        )
+
+        base_url = f"http://127.0.0.1:{port}"
+        with subprocess.Popen(
+            [sys.executable, str(app_file)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as proc:
+            try:
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        _, stderr = proc.communicate()
+                        pytest.fail(
+                            f"Direct launch exited early with code {proc.returncode}:\n{stderr}"
+                        )
+                    try:
+                        with urllib.request.urlopen(
+                            f"{base_url}/_stcore/health", timeout=1.0
+                        ) as resp:
+                            if resp.status == HTTPStatus.OK:
+                                break
+                    except (urllib.error.URLError, TimeoutError, OSError):
+                        time.sleep(0.1)
+                else:
+                    pytest.fail("Timed out waiting for direct-launched callable app")
+
+                def _interact(payload: dict[str, Any]) -> dict[str, Any]:
+                    req = urllib.request.Request(
+                        f"{base_url}/_stcore/agent/interact",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10.0) as resp:
+                        assert resp.status == HTTPStatus.OK
+                        return json.loads(resp.read().decode("utf-8"))
+
+                first = _interact({})
+                assert first["status"] == "ready"
+                assert "runs=1 guard=1" in json.dumps(first)
+
+                second = _interact({"session_id": first["session_id"]})
+                assert second["status"] == "ready"
+                assert "runs=2 guard=1" in json.dumps(second)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.communicate(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate(timeout=5.0)

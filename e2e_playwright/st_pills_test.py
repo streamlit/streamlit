@@ -14,6 +14,7 @@
 
 import re
 
+import pytest
 from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import (
@@ -766,3 +767,143 @@ def test_pills_wrap_behavior(app: Page, assert_snapshot: ImageCompareFunction):
     click_toggle(app, "Enable wrap")
     wait_for_app_run(app)
     expect_text(app, "pills_wrap_preserve: Beta")
+
+
+def test_pills_on_change_ignore(app: Page):
+    """Test that on_change='ignore' suppresses rerun, updates bound query params
+    on commit, and sends the buffered value on the next rerun.
+    """
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills: None")
+    expect_text(app, "ignore_pills_multi: []")
+    # Empty selection equals the default, so the param is omitted.
+    expect(app).not_to_have_url(re.compile(r"ignore_pills="))
+    expect(app).not_to_have_url(re.compile(r"ignore_pills_multi="))
+
+    ignore_single = get_element_by_key(app, "ignore_pills")
+    ignore_multi = get_element_by_key(app, "ignore_pills_multi")
+
+    # Single select updates the URL without rerunning the app.
+    get_pill_button(ignore_single, "beta").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 2", exact=True)).not_to_be_visible()
+    expect(get_pill_button(ignore_single, "beta")).to_be_checked()
+    expect_text(app, "ignore_pills: None")
+    expect(app).to_have_url(re.compile(r"[?&]ignore_pills=beta"))
+
+    # Single deselect (toggle off) clears the param without rerunning.
+    get_pill_button(ignore_single, "beta").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(get_pill_button(ignore_single, "beta")).not_to_be_checked()
+    expect_text(app, "ignore_pills: None")
+    expect(app).not_to_have_url(re.compile(r"ignore_pills="))
+
+    # Reselect so the buffered value is non-empty.
+    get_pill_button(ignore_single, "beta").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills: None")
+    expect(app).to_have_url(re.compile(r"[?&]ignore_pills=beta"))
+
+    # Multi add. Assert each repeated param so order cannot flake.
+    get_pill_button(ignore_multi, "Red").click()
+    wait_for_app_run(app)
+    get_pill_button(ignore_multi, "Green").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills_multi: []")
+    expect(app).to_have_url(re.compile(r"ignore_pills_multi=Red"))
+    expect(app).to_have_url(re.compile(r"ignore_pills_multi=Green"))
+    # Multi-select pills expose the selected state with data-selected.
+    expect(get_pill_button(ignore_multi, "Red")).to_have_attribute(
+        "data-selected", "true"
+    )
+    expect(get_pill_button(ignore_multi, "Green")).to_have_attribute(
+        "data-selected", "true"
+    )
+
+    # Multi remove.
+    get_pill_button(ignore_multi, "Green").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills_multi: []")
+    expect(app).to_have_url(re.compile(r"ignore_pills_multi=Red"))
+    expect(app).not_to_have_url(re.compile(r"ignore_pills_multi=Green"))
+    expect(get_pill_button(ignore_multi, "Green")).not_to_have_attribute(
+        "data-selected"
+    )
+
+    # Click Green again so the buffered list is Red and Green.
+    get_pill_button(ignore_multi, "Green").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills_multi: []")
+
+    # A later rerun delivers both buffered values.
+    app.get_by_role("button", name="Apply ignore pills", exact=True).click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 2", exact=True)).to_be_visible()
+    expect_text(app, "ignore_pills: beta")
+    expect_text(app, "ignore_pills_multi: ['Red', 'Green']")
+    expect_text(app, "Applied ignore pills: beta")
+    expect_text(app, "Applied ignore multi pills: ['Red', 'Green']")
+
+    # Bound ignore-mode values persist across reload via the URL.
+    app.reload()
+    wait_for_app_loaded(app)
+    expect(get_pill_button(ignore_single, "beta")).to_be_checked()
+    expect(get_pill_button(ignore_multi, "Red")).to_have_attribute(
+        "data-selected", "true"
+    )
+    expect(get_pill_button(ignore_multi, "Green")).to_have_attribute(
+        "data-selected", "true"
+    )
+    expect_text(app, "ignore_pills: beta")
+    expect_text(app, "ignore_pills_multi: ['Red', 'Green']")
+
+
+def test_pills_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all four presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "pills_sizes")
+    expect(size_row.get_by_test_id("stButtonGroup")).to_have_count(4)
+    assert_snapshot(size_row, name="st_pills-sizes")
+
+
+def test_pills_size_layout(app: Page):
+    """Options keep their preset height, stay aligned and truncate long labels."""
+    # Expected option heights in px at the default 16px root font size.
+    expected_heights = {"xsmall": 24, "small": 28, "medium": 32, "large": 40}
+    for size, expected_height in expected_heights.items():
+        option = get_button_group(app, f"pills_size_{size}").locator("button").first
+        expect(option).to_be_visible()
+        box = option.bounding_box()
+        assert box is not None
+        assert box["height"] == pytest.approx(expected_height, abs=0.5)
+
+    # Compact groups must not add wrapper height that misaligns horizontal rows.
+    centers = []
+    for key in ["compact_text", "compact_icon", "compact_multi"]:
+        option = get_button_group(app, key).locator("button").first
+        box = option.bounding_box()
+        assert box is not None
+        assert box["height"] == pytest.approx(24, abs=0.5)
+        centers.append(box["y"] + box["height"] / 2)
+    assert max(centers) - min(centers) < 0.5
+
+    # A compact option truncates a long label instead of growing taller.
+    option = get_button_group(app, "compact_long_label").locator("button").first
+    box = option.bounding_box()
+    assert box is not None
+    assert box["height"] == pytest.approx(24, abs=0.5)
+    assert box["width"] <= 150.5

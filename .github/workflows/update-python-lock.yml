@@ -37,7 +37,7 @@ jobs:
           persist-credentials: true
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -176,7 +176,7 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: created.data.number,
-              labels: ['change:chore', 'impact:internal', 'never-stale', 'bot-pr'],
+              labels: ['change:chore', 'impact:internal', 'bot-pr'],
             });
 
       - name: Write workflow summary

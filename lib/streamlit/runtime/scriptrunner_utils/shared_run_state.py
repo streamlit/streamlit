@@ -18,6 +18,10 @@ import collections
 import threading
 from typing import TYPE_CHECKING
 
+from streamlit.runtime.scriptrunner_utils.parallel_fragment_stats import (
+    ParallelFragmentUsageStats,
+)
+from streamlit.runtime.scriptrunner_utils.run_stats import RunStats
 from streamlit.runtime.scriptrunner_utils.thread_safe_set import ThreadSafeSet
 
 if TYPE_CHECKING:
@@ -48,6 +52,13 @@ class SharedRunState:
         self._tracked_commands: list[Command] = []
         self._tracked_commands_counter: collections.Counter[str] = collections.Counter()
 
+        # reset() replaces these rather than clearing them, so a cached call,
+        # timed query or parallel fragment still running from the previous run
+        # finishes into that run's totals. A Snowpark query is counted on the
+        # run that receives its callback.
+        self.stats = RunStats()
+        self.parallel_fragments = ParallelFragmentUsageStats(self.stats)
+
     def reset(self) -> None:
         """Re-initialize all shared mutable state for a new script run.
 
@@ -66,6 +77,9 @@ class SharedRunState:
             self._tracked_commands = []
             self._tracked_commands_counter = collections.Counter()
 
+        self.stats = RunStats()
+        self.parallel_fragments = ParallelFragmentUsageStats(self.stats)
+
     @property
     def tracked_commands(self) -> tuple[Command, ...]:
         """An immutable snapshot of tracked commands."""
@@ -78,16 +92,27 @@ class SharedRunState:
         with self._telemetry_lock:
             return len(self._tracked_commands)
 
-    def track_command(self, command: Command, max_per_command: int) -> None:
-        """Atomically track a command.
+    def track_command(
+        self, command: Command, *, max_per_command: int, max_total: int
+    ) -> bool:
+        """Atomically record a command, enforcing both caps.
 
-        Appends the command to the list if it is under the per-command cap, and
-        always updates the counter.
+        - If the list already holds ``max_total`` commands, drop the command
+          without counting it, matching the fast-path check in
+          ``gather_metrics``.
+        - Otherwise, count it, and append it if its name is under
+          ``max_per_command``.
+
+        Returns whether the command was appended to the list.
         """
         with self._telemetry_lock:
-            if self._tracked_commands_counter[command.name] < max_per_command:
+            if len(self._tracked_commands) >= max_total:
+                return False
+            is_appended = self._tracked_commands_counter[command.name] < max_per_command
+            if is_appended:
                 self._tracked_commands.append(command)
             self._tracked_commands_counter.update([command.name])
+            return is_appended
 
     def command_count_for(self, name: str) -> int:
         """Return how many times a command name has been tracked."""

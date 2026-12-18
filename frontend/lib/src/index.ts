@@ -59,6 +59,7 @@ export { ViewStateContext } from "./components/core/ViewStateContext"
 export type { ViewStateContextProps } from "./components/core/ViewStateContext"
 export { default as AlertElement } from "./components/elements/AlertElement/AlertElement"
 export { default as StreamlitErrorCodeBlock } from "./components/elements/CodeBlock/StreamlitErrorCodeBlock"
+export { hasOpenUserDialog } from "./components/elements/Dialog/Dialog"
 export { handleFavicon } from "./components/elements/Favicon/Favicon"
 export { default as TextElement } from "./components/elements/TextElement/TextElement"
 export { toastQueue } from "./components/elements/Toast/toastQueue"
@@ -74,6 +75,7 @@ export {
   getOverlayZIndex,
   getPopoverContainerStyle,
 } from "./components/shared/Base/styled-components"
+export { getToggleTrackColor } from "./components/shared/Checkbox/toggleTrackStyles"
 export {
   default as BaseButton,
   BaseButtonKind,
@@ -93,6 +95,7 @@ export {
   ModalFooter,
   ModalHeader,
 } from "./components/shared/Modal/Modal"
+export { getBareEmbedOverlayToolbarPadding } from "./components/shared/Toolbar/overlayToolbarSpacing"
 export { CircularBuffer } from "./components/shared/Profiler/CircularBuffer"
 export { Profiler } from "./components/shared/Profiler/Profiler"
 export { default as CopyButton } from "./components/shared/CopyButton/CopyButton"

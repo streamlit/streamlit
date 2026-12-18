@@ -25,6 +25,7 @@ from typing import (
 )
 
 from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import create_layout_config
 from streamlit.elements.lib.options_selector_utils import (
@@ -47,7 +48,10 @@ from streamlit.elements.lib.utils import (
     save_for_app_testing,
     to_key,
 )
-from streamlit.errors import StreamlitMissingRequiredParameterError
+from streamlit.errors import (
+    StreamlitDefaultNotInOptionsError,
+    StreamlitMissingRequiredParameterError,
+)
 from streamlit.proto.Slider_pb2 import Slider as SliderProto
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner import ScriptRunContext, get_script_run_ctx
@@ -500,21 +504,27 @@ class SelectSliderMixin:
                 "options", detail="Provide at least one option."
             )
 
+        def option_index(v: Any) -> int:
+            try:
+                return index_(opt, v)
+            except ValueError:
+                raise StreamlitDefaultNotInOptionsError(v) from None
+
         def as_index_list(v: Any) -> list[int]:
             if _is_range_value(v):
-                slider_value = [index_(opt, val) for val in v]
+                slider_value = [option_index(val) for val in v]
                 start, end = slider_value
                 if start > end:
                     slider_value = [end, start]
                 return slider_value
             # Simplify future logic by always making value a list
-            try:
-                return [index_(opt, v)]
-            except ValueError:
-                if value is not None:
-                    raise
-
-                return [0]
+            if v is None:
+                # Without a value, start at a `None` option or the first option.
+                try:
+                    return [index_(opt, v)]
+                except ValueError:
+                    return [0]
+            return [option_index(v)]
 
         # Convert element to index of the elements
         slider_value = as_index_list(value)
@@ -643,6 +653,21 @@ class SelectSliderMixin:
             slider_proto,
             layout_config=layout_config,
             has_one_shot_effect=value_needs_reset or widget_state.value_changed,
+            agent_props=agent_spec.element(
+                # st.slider and st.select_slider share this proto.
+                "select_slider",
+                key=element_id,
+                action="value",
+                value_schema=agent_spec.range_of(agent_spec.STRING)
+                if actual_is_range
+                else agent_spec.STRING,
+                label=label,
+                options=formatted_options,
+                help=slider_proto.help or None,
+                disabled=disabled,
+                label_visibility=label_visibility,
+                on_change="ignore" if on_change == "ignore" else "rerun",
+            ),
         )
         return current_value
 

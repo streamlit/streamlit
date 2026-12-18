@@ -44,6 +44,18 @@ that includes:
 
 Detailed feature requests help us understand community needs and prioritize our roadmap.
 
+### Suggest a documentation improvement
+
+[Search existing documentation issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue+label%3Atype%3Adocs)
+first. If the issue or improvement has not already been reported,
+[open a documentation improvement request](https://github.com/streamlit/streamlit/issues/new?template=docs_improvement.yml)
+that includes:
+
+1. A clear, descriptive title and summary of what is incorrect, outdated, or missing.
+2. A link to the relevant documentation page on [docs.streamlit.io](https://docs.streamlit.io), when applicable.
+3. The Streamlit feature, command, or topic involved, when applicable.
+4. What you think the documentation should say or cover, if you have a suggestion in mind.
+
 ### Help improve existing issues and specs
 
 - Add relevant details to [existing issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue%20state%3Aopen%20sort%3Areactions-%2B1-desc),
@@ -109,9 +121,13 @@ This repository includes skills and subagents in `.claude/` usable with Claude C
 | `assessing-external-test-risk` | When reviewing branch or PR changes to decide whether `@pytest.mark.external_test` coverage is needed for externally hosted or embedded scenarios |
 | `debugging-streamlit` | When testing code changes, investigating bugs, or checking UI behavior |
 | `discovering-make-commands` | To list available `make` commands for build, test, lint, or format tasks |
-| `fixing-streamlit-ci` | When CI checks fail and you need to diagnose and fix errors |
+| `fixing-streamlit-ci` | When CI checks fail on your branch or PR and you need to diagnose and fix errors |
 | `fixing-flaky-e2e-tests` | When E2E tests fail intermittently, show timeout errors, have snapshot mismatches, or exhibit browser-specific failures |
+| `fixing-develop-ci` | When push CI fails on a commit merged into `develop`: reruns transient failures, fixes real breakages in a PR, or reports what needs a maintainer |
+| `fixing-nightly` | When a nightly build fails: reruns transient failures, fixes real breakages in a PR, or reports what needs a maintainer |
+| `fixing-ci-annotations` | When passing unit-test jobs on `develop` leave warnings, deprecations, or tool notices as check-run annotations that should be fixed |
 | `implementing-feature` | When you have a spec folder, URL, or GitHub issue to implement end-to-end, or want the next papercut enhancement selected automatically |
+| `implementing-bug-fix` | When you have a GitHub bug issue to reproduce and fix end-to-end, or want the next feasible confirmed P0-P3 bug selected automatically |
 | `understanding-streamlit-architecture` | When debugging cross-layer issues, understanding how features work end-to-end, or onboarding to the codebase |
 | `creating-pull-requests` | When changes are ready to be submitted as a PR with proper labels and formatting |
 | `addressing-pr-review-comments` | When a PR has reviewer feedback to address, including inline and general PR comments |
@@ -120,6 +136,7 @@ This repository includes skills and subagents in `.claude/` usable with Claude C
 | `writing-spec` | When designing new API commands, widgets, or significant changes that need team review before implementation |
 | `finalizing-pr` | When changes are ready to merge — runs quality checks, simplifies code, and creates/updates the PR |
 | `generating-changelog` | When preparing release notes between two git tags |
+| `releasing-streamlit` | Explicit `/releasing-streamlit <version>` only: drives a core or patch release from `wiki/release-process.md`, checking what is already done and pausing at each human gate |
 | `improving-frontend-coverage` | When you want to systematically improve frontend test coverage with high-value test cases |
 | `improving-python-coverage` | When you want to systematically improve Python test coverage with high-value test cases |
 | `reviewing-readability` | When reviewing a PR, branch, or changes for comment, docstring, and naming readability — produces findings with concrete proposed rewrites |
@@ -133,7 +150,7 @@ Subagents run autonomously in a fresh context, which optimizes for context size 
 |----------|-------------|
 | `reviewing-local-changes` | When you want a code review of the current branch's changes for quality, security, best practices, and product/API alignment |
 | `simplifying-local-changes` | When you want to simplify and refine code for clarity and maintainability |
-| `fixing-pr` | When a PR needs CI fixes, review feedback handling, and validation before merge |
+| `fixing-pr` | When a PR needs CI fixes, merge-conflict resolution against its base branch, review feedback handling, and validation before merge |
 | `qa-testing-feature` | After implementing a feature to perform comprehensive QA testing before finalizing a PR |
 
 ### Bundled user-facing skills
@@ -167,23 +184,10 @@ $ brew install gh
 $ brew install ripgrep
 ```
 
-**Installing Node JS and yarn**
+**Installing nvm**
 
 We recommend that you [manage your nodejs installation with nvm](https://github.com/nvm-sh/nvm#install--update-script).
-After following the instructions linked above to install `nvm`, use the following command to install the latest supported node version
-
-```bash
-# Install node
-nvm install node
-```
-
-**Note:** Node has added Corepack which is a manager of package managers 🥳. It supports yarn! You can enable it by running the following:
-
-```bash
-corepack enable
-```
-
-You may need to `brew install corepack` depending on how you installed node.
+Install `nvm` now using those instructions. In step 2 ("Grab the code") you will install the Node version pinned in `.nvmrc` and enable Corepack (Yarn ships via Corepack).
 
 #### Ubuntu
 
@@ -192,11 +196,9 @@ You may need to `brew install corepack` depending on how you installed node.
 $ sudo apt-get update
 $ sudo apt-get install -y sudo make build-essential curl git rsync unzip protobuf-compiler
 
-# Set frontend dependencies:
+# Install nvm (Node version from .nvmrc is installed after cloning)
 $ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
 $ source ~/.bashrc
-$ nvm install node
-$ corepack enable
 
 # Install uv for Python
 $ curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -214,11 +216,9 @@ $ sudo apt-get install -y ripgrep
 # Install some essentials
 $ sudo dnf install -y make gcc-c++ curl git rsync unzip protobuf-compiler
 
-# Set frontend dependencies:
+# Install nvm (Node version from .nvmrc is installed after cloning)
 $ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
 $ source ~/.bashrc
-$ nvm install node
-$ corepack enable
 
 # Install uv for Python
 $ curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -250,6 +250,18 @@ git remote add remote https://github.com/streamlit/streamlit.git
 git checkout develop
 git checkout -b ${BRANCH_NAME}
 ```
+
+From the repo root, install the Node version pinned in `.nvmrc` and enable Corepack:
+
+```bash
+nvm install
+corepack enable
+
+# Re-activate the pinned version in new shells with `nvm use`,
+# or make it your default with `nvm alias default $(cat .nvmrc)`.
+```
+
+On macOS you may need to `brew install corepack` depending on how you installed Node.
 
 ### 3. Create a new Python environment
 
@@ -366,10 +378,13 @@ You should always write unit tests and end-to-end tests! This is true for new fe
   uv run pytest lib/tests/streamlit/the_test_name.py -k test_that_something_works
   ```
 
-- Some tests require you to set up credentials to connect to Snowflake and install [the `snowflake-snowpark-python` package](https://pypi.org/project/snowflake-snowpark-python/). Information on how the Snowflake environment is set up is in our [test utils](./lib/tests/testutil.py) including environment variables to be set. They are skipped by default when running tests. To enable them and disable all others, pass the `--require-integration` flag to `pytest`.
+- Integration tests need the `integration` dependency group (Snowflake, Polars, Pydantic, and others). Some also need Snowflake credentials described in [test utils](./lib/tests/testutil.py). They are skipped by default.
+
+  Install the integration environment, then run `make python-integration-tests`. Do not use a bare `uv run pytest --require-integration`: a default `uv run` re-syncs to the `dev` group and drops integration-only packages.
 
   ```bash
-  uv run pytest --require-integration
+  PYTHON_DEPENDENCY_GROUP=integration make python-init
+  make python-integration-tests
   ```
 
 #### JS unit tests
@@ -528,7 +543,9 @@ Drop the leading major version to convert: Python `protobuf` 6.33.6
 corresponds to `protoc` 33.6, and any `protoc` at or below that is fine.
 CI's 26.1 is an example of an older compiler that still works with the
 current lockfile. If generation already works, keep that compiler; do not
-replace a working install just to match CI.
+replace a working install just to match CI. When changing that CI version,
+update `PROTOC_SHA256` in `.github/actions/make_init/action.yml` to the
+`sha256sum` of the `linux-x86_64` zip.
 
 - Too old (`Error: protoc version X is < 3.20`): install a newer compiler from
   the [official installation instructions](https://protobuf.dev/installation/),

@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import threading
 import unittest
+import weakref
 from unittest.mock import Mock, patch
 
 import pytest
@@ -249,6 +250,22 @@ If you think this is actually a Streamlit bug, please
         # Clear the cache, and validate that `release` was called.
         st.cache_resource.clear()
         assert seen == [1, 2, 3, 4, 5]
+
+    def test_clearing_an_expired_key_releases_it(self) -> None:
+        """Clearing a key that expired but wasn't cleaned up yet releases it."""
+        seen: list[int] = []
+
+        with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+            timer.return_value = 0
+
+            @st.cache_resource(ttl=10, on_release=seen.append)
+            def return_plus_one(value: int) -> int:
+                return value + 1
+
+            return_plus_one(1)
+            timer.return_value = 11
+            return_plus_one.clear(1)
+            assert seen == [2]
 
     def test_on_release_fires_when_cleared_with_exceptions(self):
         """Tests that on_release functions are called.
@@ -568,6 +585,7 @@ class CacheResourceMessageReplayTest(DeltaGeneratorTestCase):
 
     def tearDown(self):
         st.cache_resource.clear()
+        super().tearDown()
 
     @parameterized.expand(WIDGET_ELEMENTS)
     def test_shows_cached_widget_replay_warning(
@@ -952,15 +970,43 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         singleton = object()
         cache.write_result("k", singleton, [])
 
-        cache.write_background_refresh_result(
-            "k",
-            singleton,
-            expected_generation=cache.generation,
-            expected_key_generation=cache.key_generation("k"),
+        assert (
+            cache.write_background_refresh_result(
+                "k",
+                singleton,
+                expected_generation=cache.generation,
+                expected_key_generation=cache.key_generation("k"),
+            )
+            is True
         )
 
         assert released == []
         assert cache.read_result("k").value is singleton
+
+    @patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER")
+    def test_refresh_records_expire_a_fresh_ttl_after_their_write(
+        self, timer_patch: Mock
+    ) -> None:
+        """Refresh records for keys that are never read again don't accumulate."""
+        cache: ResourceCache[int] = ResourceCache(
+            key="records",
+            max_entries=float("inf"),
+            ttl_seconds=_BG_TTL * 2,
+            validate=None,
+            display_name="records",
+            on_release=lambda _: None,
+            fresh_ttl_seconds=_BG_TTL,
+            refresh_mode="background",
+        )
+
+        timer_patch.return_value = 0
+        cache.record_refresh_written("a", 0)
+        timer_patch.return_value = _BG_TTL
+        cache.record_refresh_written("b", _BG_TTL)
+
+        assert not cache.refreshed_since("a", -1)
+        assert cache.refreshed_since("b", _BG_TTL - 1)
+        assert list(cache._refresh_written) == ["b"]
 
     def test_orphan_discard_swallows_release_error(self) -> None:
         """A raising on_release while discarding an orphaned refresh must not propagate.
@@ -989,11 +1035,14 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
 
         # A stale generation orphans the write-back, so the produced value (2) is
         # discarded and released; the raising on_release must not escape.
-        cache.write_background_refresh_result(
-            "k",
-            2,
-            expected_generation=cache.generation + 1,
-            expected_key_generation=cache.key_generation("k"),
+        assert (
+            cache.write_background_refresh_result(
+                "k",
+                2,
+                expected_generation=cache.generation + 1,
+                expected_key_generation=cache.key_generation("k"),
+            )
+            is False
         )
 
         assert released == [2]
@@ -1099,3 +1148,22 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         # its resource released rather than repopulating the ended session's cache.
         captured[0]()
         assert released == [1, 2]
+
+
+@patch_config_options({"browser.gatherUsageStats": True})
+def test_removal_callback_does_not_pin_resource_cache() -> None:
+    """The removal callback does not keep the cache alive until cyclic GC."""
+    cache: ResourceCache[int] = ResourceCache(
+        key="pin",
+        max_entries=float("inf"),
+        ttl_seconds=10,
+        validate=None,
+        display_name="pin",
+        on_release=lambda _value: None,
+    )
+    assert cache._mem_cache._on_automatic_removal is not None
+    cache_ref = weakref.ref(cache)
+
+    del cache
+
+    assert cache_ref() is None

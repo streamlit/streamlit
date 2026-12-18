@@ -75,6 +75,7 @@ from streamlit.runtime.state.session_state import (
     SessionStateStatProvider,
     Value,
     WStates,
+    _CallbackRerunVotes,
     _is_stale_widget,
     _sanitize_url_array,
 )
@@ -496,6 +497,163 @@ class WStateTests(unittest.TestCase):
             # Verify no warning was logged
             mock_logger.warning.assert_not_called()
 
+    def test_fragment_callback_rerun_does_not_warn(self):
+        """st.rerun() from a fragment callback displays nothing, so it must not warn."""
+        with patch("streamlit.delta_generator.logger.get_logger") as mock_get_logger:
+            mock_logger = MagicMock()
+            mock_get_logger.return_value = mock_logger
+
+            def script():
+                import streamlit as st
+
+                @st.fragment
+                def frag():
+                    def cb():
+                        st.rerun()
+
+                    st.button("go", on_click=cb)
+
+                frag()
+
+            at = AppTest.from_function(script).run()
+            at.button[0].click().run()
+
+            mock_logger.warning.assert_not_called()
+
+    def test_fragment_callback_switch_page_does_not_warn(self):
+        """st.switch_page() from a fragment callback must not warn about its yield point."""
+        with patch("streamlit.delta_generator.logger.get_logger") as mock_get_logger:
+            mock_logger = MagicMock()
+            mock_get_logger.return_value = mock_logger
+
+            def script():
+                import streamlit as st
+
+                def other():
+                    st.text("other page")
+
+                def home():
+                    @st.fragment
+                    def frag():
+                        def go():
+                            st.switch_page(
+                                st.Page(other, title="Other", url_path="other")
+                            )
+
+                        st.button("go", on_click=go)
+
+                    frag()
+
+                st.navigation(
+                    [
+                        st.Page(home, title="Home", url_path="home", default=True),
+                        st.Page(other, title="Other", url_path="other"),
+                    ]
+                ).run()
+
+            at = AppTest.from_function(script).run()
+            at.button[0].click().run()
+            assert [text.value for text in at.text] == ["other page"]
+
+            mock_logger.warning.assert_not_called()
+
+    def test_fragment_callback_stop_does_not_warn(self):
+        """st.stop() from a fragment callback must not warn about its yield point."""
+        with patch("streamlit.delta_generator.logger.get_logger") as mock_get_logger:
+            mock_logger = MagicMock()
+            mock_get_logger.return_value = mock_logger
+
+            def script():
+                import streamlit as st
+
+                @st.fragment
+                def frag():
+                    def cb():
+                        st.stop()
+
+                    st.button("go", on_click=cb)
+                    st.text("after")
+
+                frag()
+
+            at = AppTest.from_function(script).run()
+            at.button[0].click().run()
+            assert [text.value for text in at.text] == []
+            assert len(at.exception) == 0
+
+            mock_logger.warning.assert_not_called()
+
+    def test_fragment_callback_element_before_switch_page_still_warns(self):
+        """A real element write still warns when the callback then calls st.switch_page()."""
+        with patch("streamlit.delta_generator.logger.get_logger") as mock_get_logger:
+            mock_logger = MagicMock()
+            mock_get_logger.return_value = mock_logger
+
+            def script():
+                import streamlit as st
+
+                def other():
+                    st.text("other page")
+
+                def home():
+                    @st.fragment
+                    def frag():
+                        def go():
+                            st.write("from callback")
+                            st.switch_page(
+                                st.Page(other, title="Other", url_path="other")
+                            )
+
+                        st.button("go", on_click=go)
+
+                    frag()
+
+                st.navigation(
+                    [
+                        st.Page(home, title="Home", url_path="home", default=True),
+                        st.Page(other, title="Other", url_path="other"),
+                    ]
+                ).run()
+
+            at = AppTest.from_function(script).run()
+            at.button[0].click().run()
+
+            mock_logger.warning.assert_called_once()
+            warning_msg = mock_logger.warning.call_args[0]
+            assert any(
+                "callback that displays one or more elements" in msg
+                for msg in warning_msg
+            )
+
+    def test_fragment_callback_element_before_rerun_still_warns(self):
+        """A real element write in a fragment callback still warns, even if it then reruns."""
+        with patch("streamlit.delta_generator.logger.get_logger") as mock_get_logger:
+            mock_logger = MagicMock()
+            mock_get_logger.return_value = mock_logger
+
+            def script():
+                import streamlit as st
+
+                @st.fragment
+                def frag():
+                    def cb():
+                        st.write("from callback")
+                        st.rerun()
+
+                    st.button("go", on_click=cb)
+
+                frag()
+
+            at = AppTest.from_function(script).run()
+            at.button[0].click().run()
+
+            mock_logger.warning.assert_called()
+            warning_msg = mock_logger.warning.call_args[0]
+            assert any(
+                "callback that displays one or more elements" in msg
+                for msg in warning_msg
+            )
+
 
 @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
 class SessionStateUpdateTest(DeltaGeneratorTestCase):
@@ -847,7 +1005,7 @@ def test_callback_switch_page_wins_over_a_competing_callback_rerun() -> None:
 
     assert len(at.exception) == 0
     assert [text.value for text in at.text] == ["other page"]
-    assert at.query_params == {"utm_source": ["home"]}
+    assert at.query_params == {"utm_source": "home"}
 
 
 def _state_with_unregistered_widgets() -> SessionState:
@@ -1527,6 +1685,61 @@ def test_active_fresh_chat_wins_over_hydrated_replay_with_same_id() -> None:
 
     assert calls == ["fresh"]
     assert ss["chat"] == "new"
+
+
+def test_session_state_value_precedes_serialized_chat_proto() -> None:
+    """A session-state value wins over a still-serialized chat proto.
+
+    The read returns the proto's text without running its deserializer. A
+    value written through session state is returned instead, and the proto
+    stays serialized.
+    """
+    ss = SessionState()
+    ss._key_id_mapper["prompt"] = "chat"
+    proto = WidgetStateProto(id="chat")
+    proto.chat_input_value.data = "from-proto"
+    ss._new_widget_state.states["chat"] = Serialized(proto)
+
+    assert ss.get_widget_value("chat") == "from-proto"
+
+    ss._new_session_state["prompt"] = "from-session"
+
+    assert ss.get_widget_value("chat") == "from-session"
+    assert isinstance(ss._new_widget_state.states["chat"], Serialized)
+
+
+def test_get_widget_value_reads_unfired_chat_proto_as_none() -> None:
+    """A chat proto without data reads as None, not ``""``, and stays serialized."""
+    ss = SessionState()
+    proto = WidgetStateProto(id="chat")
+    proto.chat_input_value.SetInParent()
+    ss._new_widget_state.states["chat"] = Serialized(proto)
+
+    assert ss.get_widget_value("chat") is None
+    assert isinstance(ss._new_widget_state.states["chat"], Serialized)
+
+
+def test_get_widget_value_falls_back_to_previous_run() -> None:
+    """The previous run's value is returned when this run has not stored one."""
+    ss = SessionState()
+    ss._key_id_mapper["prompt"] = "chat"
+    ss._old_state["chat"] = "previous"
+
+    assert ss.get_widget_value("chat") == "previous"
+
+    with pytest.raises(KeyError):
+        ss.get_widget_value("missing")
+
+
+def test_get_widget_id_from_key_returns_the_registered_id() -> None:
+    """A user key maps to the element ID it last registered under, else None."""
+    ss = SessionState()
+    ss._set_key_widget_mapping("$$ID-old-prompt", "prompt")
+    ss._set_key_widget_mapping("$$ID-new-prompt", "prompt")
+
+    assert ss.get_widget_id_from_key("prompt") == "$$ID-new-prompt"
+    assert ss.get_widget_id_from_key("$$ID-new-prompt") is None
+    assert ss.get_widget_id_from_key("missing") is None
 
 
 def test_callback_mutation_survives_replay_overlay() -> None:
@@ -3127,6 +3340,41 @@ def test_per_key_callbacks_only_fire_for_changed_keys() -> None:
     assert calls == ["b"]
 
 
+@pytest.mark.parametrize(
+    ("old_value", "new_value", "expected_calls"),
+    [
+        pytest.param(None, {"value": {"a": 1}}, ["a"], id="no_previous_value"),
+        pytest.param({"a": 1, "b": 2}, "not-a-mapping", ["a", "b"], id="non_dict_new"),
+    ],
+)
+def test_json_change_callbacks_treat_non_dict_values_as_empty(
+    old_value: Any, new_value: Any, expected_calls: list[str]
+) -> None:
+    """A non-dict JSON value counts as empty, so every key on the other side fires."""
+    calls: list[str] = []
+    ss = SessionState()
+    wid = "w-json"
+    ss._set_widget_metadata(
+        WidgetMetadata(
+            id=wid,
+            deserializer=lambda v: v,
+            serializer=lambda v: v,
+            value_type="json_value",
+            callbacks={
+                "a": lambda: calls.append("a"),
+                "b": lambda: calls.append("b"),
+                "c": lambda: calls.append("c"),
+            },
+        )
+    )
+    ss._old_state[wid] = old_value
+    ss._new_widget_state.set_from_value(wid, new_value)
+
+    ss._call_callbacks()
+
+    assert sorted(calls) == expected_calls
+
+
 def test_json_trigger_aggregator_routes_to_named_callback() -> None:
     """Test that JSON trigger values are routed to the correct named callback.
 
@@ -3162,6 +3410,82 @@ def test_json_trigger_aggregator_routes_to_named_callback() -> None:
 
     ss._call_callbacks()
     assert called == ["submit"]
+
+
+def test_json_trigger_aggregator_dispatches_each_event_in_a_list() -> None:
+    """A list payload runs each named callback in order and skips other entries."""
+    called: list[str] = []
+    ss = SessionState()
+    wid = "w-trig"
+    ss._set_widget_metadata(
+        WidgetMetadata(
+            id=wid,
+            deserializer=lambda s: json.loads(s) if s else None,
+            serializer=lambda v: v,
+            value_type="json_trigger_value",
+            callbacks={
+                "click": lambda: called.append("click"),
+                "submit": lambda: called.append("submit"),
+            },
+        )
+    )
+    ws = WidgetStateProto(id=wid)
+    ws.json_trigger_value = json.dumps(
+        [{"event": "submit"}, "not-an-event", {"event": "unknown"}, {"event": "click"}]
+    )
+    ss._new_widget_state.set_widget_from_proto(ws)
+
+    ss._call_callbacks()
+
+    assert called == ["submit", "click"]
+
+
+def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> None:
+    """A trigger payload that fails to deserialize with KeyError runs no callback."""
+    called: list[str] = []
+
+    def failing_deserializer(value: str | None) -> Any:
+        if value is None:
+            return None
+        raise KeyError("event")
+
+    ss = SessionState()
+    wid = "w-trig"
+    ss._set_widget_metadata(
+        WidgetMetadata(
+            id=wid,
+            deserializer=failing_deserializer,
+            serializer=lambda v: v,
+            value_type="json_trigger_value",
+            callbacks={"submit": lambda: called.append("submit")},
+        )
+    )
+    ws = WidgetStateProto(id=wid)
+    ws.json_trigger_value = json.dumps({"event": "submit"})
+    ss._new_widget_state.set_widget_from_proto(ws)
+
+    ss._call_callbacks()
+
+    assert called == []
+
+
+def test_trigger_dispatch_ignores_widget_without_state() -> None:
+    """Trigger dispatch runs no callback for a widget that has no stored state."""
+    called: list[str] = []
+    ss = SessionState()
+    metadata = WidgetMetadata(
+        id="w-trig",
+        deserializer=lambda s: json.loads(s) if s else None,
+        serializer=lambda v: v,
+        value_type="json_trigger_value",
+        callbacks={"submit": lambda: called.append("submit")},
+    )
+
+    # _call_callbacks only dispatches widgets that have state, so this guards
+    # against inconsistent internal state.
+    ss._dispatch_trigger_callbacks(_CallbackRerunVotes(), "w-trig", metadata, (), {})
+
+    assert called == []
 
 
 def _dummy_serializer(x):
@@ -3381,6 +3705,82 @@ class MockScriptRunCtx:
 
     fragment_ids_this_run: list[str] | None = None
     page_script_hash: str = "page_1_hash"
+    is_history_navigation: bool = False
+
+
+class OmitQueryBoundWidgetStatesTest(DeltaGeneratorTestCase):
+    """Bound widgets are dropped from incoming proto state so the URL can restore them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.session_state = SessionState()
+
+    def test_omit_query_bound_widget_states(self) -> None:
+        """Drop bound widget proto states and keep unbound ones."""
+        widget_states = WidgetStatesProto()
+        bound = widget_states.widgets.add()
+        bound.id = "bound_widget"
+        unbound = widget_states.widgets.add()
+        unbound.id = "plain_widget"
+
+        self.session_state._query_param_bound_widget_ids.add("bound_widget")
+
+        filtered = self.session_state._omit_query_bound_widget_states(widget_states)
+
+        assert [widget.id for widget in filtered.widgets] == ["plain_widget"]
+
+    def test_omit_query_bound_widget_states_without_bindings_keeps_input(
+        self,
+    ) -> None:
+        """Without bound widgets, the incoming proto state is returned unchanged."""
+        widget_states = WidgetStatesProto()
+        widget_states.widgets.add().id = "plain_widget"
+
+        filtered = self.session_state._omit_query_bound_widget_states(widget_states)
+
+        assert filtered is widget_states
+
+    def test_on_script_will_rerun_omits_bound_widgets_on_history_navigation(
+        self,
+    ) -> None:
+        """History navigation drops bound widget proto state and keeps unbound values."""
+        widget_states = WidgetStatesProto()
+        bound = widget_states.widgets.add()
+        bound.id = "bound_widget"
+        bound.string_value = "stale"
+        unbound = widget_states.widgets.add()
+        unbound.id = "plain_widget"
+        unbound.string_value = "keep"
+
+        bound_callback = MagicMock()
+        self.session_state._query_param_bound_widget_ids.add("bound_widget")
+        self.session_state._set_widget_metadata(
+            WidgetMetadata(
+                id="bound_widget",
+                deserializer=lambda v: v,
+                serializer=lambda v: v,
+                value_type="string_value",
+                callback=bound_callback,
+            )
+        )
+        self.session_state._set_widget_metadata(
+            WidgetMetadata(
+                id="plain_widget",
+                deserializer=lambda v: v,
+                serializer=lambda v: v,
+                value_type="string_value",
+            )
+        )
+        self.session_state._old_state["bound_widget"] = "previous"
+        self.session_state._old_state["plain_widget"] = "previous"
+
+        self.session_state.on_script_will_rerun(
+            widget_states, is_history_navigation=True
+        )
+
+        assert "bound_widget" not in self.session_state._new_widget_state
+        assert self.session_state._new_widget_state["plain_widget"] == "keep"
+        bound_callback.assert_not_called()
 
 
 class HandleQueryParamBindingTest(DeltaGeneratorTestCase):
@@ -3452,6 +3852,172 @@ class HandleQueryParamBindingTest(DeltaGeneratorTestCase):
         assert (
             self.session_state._new_widget_state["$$ID-hash-my_widget"] == "user_value"
         )
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_url_seeds_widget_on_history_navigation(self, mock_ctx: MagicMock) -> None:
+        """Browser history navigation restores bound widgets from the URL."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "stale_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("my_widget=url_value")
+
+        self.session_state._new_widget_state.set_from_value(
+            "$$ID-hash-my_widget", "stale_value"
+        )
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert (
+            self.session_state._new_widget_state["$$ID-hash-my_widget"] == "url_value"
+        )
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_restores_default_when_param_missing(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Browser back to a URL without the param restores the widget default."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "stale_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("")
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert self.session_state._new_widget_state["$$ID-hash-my_widget"] == "default"
+        assert self.session_state._new_session_state["my_widget"] == "default"
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_restores_default_when_param_equals_default(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Browser back restores the default when the URL param equals the default."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "stale_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("my_widget=default")
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert self.session_state._new_widget_state["$$ID-hash-my_widget"] == "default"
+        assert self.session_state._new_session_state["my_widget"] == "default"
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_url_wins_over_code_set_session_state(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Browser history navigation prefers the URL over code-assigned values."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "old_value"
+        self.session_state._new_session_state["my_widget"] = "code_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("my_widget=url_value")
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert (
+            self.session_state._new_widget_state["$$ID-hash-my_widget"] == "url_value"
+        )
+        assert self.session_state._new_session_state["my_widget"] == "url_value"
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_missing_param_wins_over_code_set_session_state(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Missing URL param on history navigation restores the default over code."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "old_value"
+        self.session_state._new_session_state["my_widget"] = "code_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("")
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert self.session_state._new_widget_state["$$ID-hash-my_widget"] == "default"
+        assert self.session_state._new_session_state["my_widget"] == "default"
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_discards_preserved_widget_state(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """History navigation drops preserved widget state before URL seeding."""
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.session_state._new_widget_state.set_from_value(
+            "$$ID-hash-my_widget", "preserved_value"
+        )
+        self.query_params.set_initial_query_params("my_widget=url_value")
+
+        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert (
+            self.session_state._new_widget_state["$$ID-hash-my_widget"] == "url_value"
+        )
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_history_navigation_restores_default_for_invalid_option(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Invalid URL options restore the default on history navigation."""
+        self.session_state._old_state["$$ID-hash-my_widget"] = "stale_value"
+        self.session_state._query_param_bound_widget_ids.add("$$ID-hash-my_widget")
+        self.query_params.set_initial_query_params("my_widget=invalid")
+
+        metadata = _create_test_widget_metadata(
+            "$$ID-hash-my_widget",
+            formatted_options=["alpha", "beta"],
+        )
+
+        seeded = self.session_state._handle_query_param_binding(
+            metadata, "my_widget", "$$ID-hash-my_widget"
+        )
+
+        assert seeded is True
+        assert self.session_state._new_widget_state["$$ID-hash-my_widget"] == "default"
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -4529,10 +5095,12 @@ class RegisterWidgetValueChangedTest(DeltaGeneratorTestCase):
     ) -> None:
         """On normal same-page rerun with param already present, value_changed
         should be False (no restore needed)."""
+        widget_id = "$$ID-hash-my_widget"
         self.session_state._old_state["my_widget"] = "custom_value"
-        self.session_state._set_key_widget_mapping("$$ID-hash-my_widget", "my_widget")
+        self.session_state._set_key_widget_mapping(widget_id, "my_widget")
+        self.session_state._new_widget_state.set_from_value(widget_id, "custom_value")
         self.query_params.set_with_no_forward_msg("my_widget", "custom_value")
-        metadata = _create_test_widget_metadata("$$ID-hash-my_widget")
+        metadata = _create_test_widget_metadata(widget_id)
 
         result = self.session_state.register_widget(metadata, user_key="my_widget")
 
@@ -4562,19 +5130,20 @@ class RegisterWidgetValueChangedTest(DeltaGeneratorTestCase):
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=MockScriptRunCtx(),
     )
-    def test_value_changed_false_for_non_persisted_remount(
+    def test_value_changed_true_when_widget_first_mounts_with_prior_run_session_state(
         self, mock_ctx: MagicMock
     ) -> None:
-        """A plain (persist_state=None) widget does not signal value_changed
-        on remount, so the restore behavior is specific to persisted widgets."""
+        """A previous-run user-key value (setdefault / assignment while the
+        widget was unregistered) must set value_changed so the frontend adopts
+        it instead of the widget default. See issues #17093 and #9082."""
         widget_id = "$$ID-hash-my_widget"
         self.session_state._old_state["my_widget"] = "custom_value"
-        self.session_state._set_key_widget_mapping(widget_id, "my_widget")
         metadata = _create_persist_state_metadata(widget_id, None)
 
         result = self.session_state.register_widget(metadata, user_key="my_widget")
 
-        assert result.value_changed is False
+        assert result.value == "custom_value"
+        assert result.value_changed is True
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -4615,6 +5184,71 @@ class RegisterWidgetValueChangedTest(DeltaGeneratorTestCase):
         result = self.session_state.register_widget(metadata, user_key="my_widget")
 
         assert result.value == "custom_value"
+        assert result.value_changed is True
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_prior_run_user_key_survives_non_persisted_unmount(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A user key written before first registration stays in old state after
+        a persist_state=None unmount. Remount adopts that original value, not
+        the last widget edit or the element default."""
+        widget_id = "$$ID-hash-my_widget"
+        metadata = _create_persist_state_metadata(widget_id, None)
+
+        self.session_state._old_state["my_widget"] = "custom_value"
+        self.session_state.register_widget(metadata, user_key="my_widget")
+        self.session_state._new_widget_state.set_from_value(widget_id, "edited_value")
+        self.session_state._compact_state()
+        self.session_state._remove_stale_widgets(frozenset())
+
+        result = self.session_state.register_widget(metadata, user_key="my_widget")
+
+        assert result.value == "custom_value"
+        assert result.value_changed is True
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_value_changed_false_after_non_persisted_unmount(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A persist_state=None widget that was registered then hidden resets
+        to the default on remount. Cleanup drops the widget id; no independent
+        user-key value remains, so the frontend is not told to restore."""
+        widget_id = "$$ID-hash-my_widget"
+        metadata = _create_persist_state_metadata(widget_id, None)
+
+        self.session_state.register_widget(metadata, user_key="my_widget")
+        self.session_state._new_widget_state.set_from_value(widget_id, "custom_value")
+        self.session_state._compact_state()
+        self.session_state._remove_stale_widgets(frozenset())
+
+        result = self.session_state.register_widget(metadata, user_key="my_widget")
+
+        assert result.value == "default"
+        assert result.value_changed is False
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_same_run_user_key_assignment_still_sets_value_changed(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A same-run session_state write immediately before the widget still
+        sets value_changed, whether or not persist_state is set."""
+        widget_id = "$$ID-hash-my_widget"
+        metadata = _create_persist_state_metadata(widget_id, None)
+        self.session_state._new_session_state["my_widget"] = "same_run_value"
+
+        result = self.session_state.register_widget(metadata, user_key="my_widget")
+
+        assert result.value == "same_run_value"
         assert result.value_changed is True
 
 
@@ -4679,6 +5313,7 @@ class ConditionalRemountBoundBehaviorTest(DeltaGeneratorTestCase):
 
         remounted = self.session_state.register_widget(metadata, user_key="my_widget")
         assert remounted.value == "default"
+        assert remounted.value_changed is False
         assert "my_widget" not in self.query_params._query_params
 
 
@@ -4811,6 +5446,33 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
 
         assert seeded is False
         assert "tags" not in self.query_params._query_params
+
+    def test_seed_widget_clears_all_filtered_options_with_non_empty_default(
+        self,
+    ) -> None:
+        """All-invalid URL options clear the param instead of seeding an empty list."""
+        self.query_params._query_params["tags"] = ["InvalidA", "InvalidB"]
+
+        def filter_deserializer(values: list[str] | None) -> list[str]:
+            if values is None:
+                return ["Apple"]
+            return [v for v in values if v in {"Apple", "Banana"}]
+
+        metadata = _create_test_widget_metadata(
+            "widget_1",
+            value_type="string_array_value",
+            deserializer=filter_deserializer,
+            serializer=lambda x: x,
+        )
+
+        seeded = self.session_state._seed_widget_from_url(
+            metadata, "tags", "widget_1", ["InvalidA", "InvalidB"]
+        )
+
+        assert seeded is False
+        assert "tags" not in self.query_params._query_params
+        assert "widget_1" not in self.session_state._new_widget_state
+        assert "tags" not in self.session_state._new_session_state
 
     def test_seed_widget_with_empty_url_and_clearable_true(self) -> None:
         """Test that empty URL values matching the default are cleared, even for clearable widgets."""

@@ -14,18 +14,21 @@
  * limitations under the License.
  */
 
+import { type ReactElement, useContext } from "react"
+
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
-import { Block as BlockProto } from "@streamlit/protobuf"
+import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
-import { render } from "~lib/test_util"
+import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { iconSizes } from "~lib/theme/primitives/iconSizes"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
-import Popover, { clampPopoverSize, PopoverProps } from "./Popover"
+import Popover, { clampPopoverSize, type PopoverProps } from "./Popover"
 
 const createWidgetMgr = (): WidgetStateManager =>
   new WidgetStateManager({
@@ -90,7 +93,65 @@ describe("Popover container", () => {
     }
   )
 
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_name, size, minHeight) => {
+      render(
+        <Popover {...getProps({ size })}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
+
+    it("uses a parent default for the trigger but resets it inside the body", async () => {
+      const user = userEvent.setup()
+      const SizeProbe = (): ReactElement => (
+        <span data-testid="popover-body-size">
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
+
+      render(
+        <DefaultButtonSizeContext.Provider value="xsmall">
+          <Popover {...getProps()}>
+            <SizeProbe />
+          </Popover>
+        </DefaultButtonSizeContext.Provider>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 1.5rem"
+      )
+      await user.click(screen.getByText("label"))
+      expect(screen.getByTestId("popover-body-size")).toHaveTextContent(
+        "unset"
+      )
+    })
+  })
+
   describe("wrap=false", () => {
+    mockEllipsizedLabels()
+
     it("keeps the chevron visible and sets the full label as a native title", () => {
       const props = getProps({
         label: "A very long popover label",
@@ -827,6 +888,27 @@ describe("Popover chevron visibility", () => {
     expect(button).not.toHaveTextContent("expand_less")
   })
 
+  it.each([
+    ":material/menu:",
+    ":material/more_vert:",
+    ":material/more_horiz:",
+  ])("hides chevron when icon is %s and label is empty", async icon => {
+    const user = userEvent.setup()
+    const props = getProps({ label: "", icon })
+    render(
+      <Popover {...props}>
+        <div>content</div>
+      </Popover>
+    )
+
+    const button = screen.getByTestId("stPopoverButton")
+    expect(button).toHaveTextContent(icon.slice(":material/".length, -1))
+    expect(button).not.toHaveTextContent("expand_more")
+
+    await user.click(button)
+    expect(button).not.toHaveTextContent("expand_less")
+  })
+
   it("shows chevron for regular labels", () => {
     const props = getProps({ label: "Actions" })
     render(
@@ -852,7 +934,37 @@ describe("Popover chevron visibility", () => {
 
     const button = screen.getByTestId("stPopoverButton")
     expect(button).toHaveTextContent("expand_more")
+    expect(button).not.toHaveAttribute("aria-label")
   })
+
+  it.each([
+    [":material/more_vert:", "", "More options"],
+    [":material/more_horiz:", "", "More options"],
+    [":material/menu:", "", "Menu"],
+    [undefined, ":material/more_vert:", "More options"],
+  ])(
+    "names the trigger and dialog by purpose when icon is %s and label is %s",
+    async (icon, label, expectedName) => {
+      const user = userEvent.setup()
+      const props = getProps({ label, icon })
+      render(
+        <Popover {...props}>
+          <div>content</div>
+        </Popover>
+      )
+
+      const button = screen.getByRole("button", { name: expectedName })
+      expect(button).toBeVisible()
+      expect(
+        screen.queryByRole("button", {
+          name: /more_vert|more_horiz|menu icon/,
+        })
+      ).not.toBeInTheDocument()
+
+      await user.click(button)
+      expect(screen.getByRole("dialog", { name: expectedName })).toBeVisible()
+    }
+  )
 })
 
 describe("clampPopoverSize", () => {

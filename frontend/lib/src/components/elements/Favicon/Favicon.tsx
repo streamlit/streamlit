@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { IGuestToHostMessage } from "~lib/hostComm/types"
-import { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
+import type { IGuestToHostMessage } from "~lib/hostComm/types"
+import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 
 function iconToUrl(icon: string): string {
   const iconRegexp = /^:(.+)\/(.+):$/
@@ -136,7 +136,11 @@ async function convertShortcodeToEmoji(shortcode: string): Promise<string> {
   const emoji = nodeEmoji.get(normalizedShortcode)
 
   // Verify it's a valid emoji (not just the shortcode string returned)
-  if (emoji && emoji !== normalizedShortcode && nodeEmoji.has(emoji)) {
+  if (
+    emoji !== undefined &&
+    emoji !== normalizedShortcode &&
+    nodeEmoji.has(emoji)
+  ) {
     return emoji
   }
 

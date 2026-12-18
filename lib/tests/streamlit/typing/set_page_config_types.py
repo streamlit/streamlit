@@ -14,12 +14,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_type
 
-from typing_extensions import assert_type
-
-# Verify that all valid InitialSideBarState literals are accepted by mypy.
+# Verify that all valid InitialSideBarState literals and run_every types are accepted.
 if TYPE_CHECKING:
+    from datetime import timedelta
+
     from streamlit.commands.page_config import set_page_config
 
     set_page_config(initial_sidebar_state="auto")
@@ -28,6 +28,12 @@ if TYPE_CHECKING:
     set_page_config(initial_sidebar_state="locked")
     set_page_config(initial_sidebar_state=300)
     set_page_config(initial_sidebar_state=None)
+
+    set_page_config(run_every=5)
+    set_page_config(run_every=2.5)
+    set_page_config(run_every="10s")
+    set_page_config(run_every=timedelta(seconds=30))
+    set_page_config(run_every=None)
 
     assert_type(
         set_page_config(
@@ -38,6 +44,11 @@ if TYPE_CHECKING:
                 "Get help": "https://example.com/help",
                 "About": "Analytics dashboard",
             },
+            run_every="5s",
         ),
         None,
     )
+
+    # run_every is keyword-only and rejects unsupported types.
+    set_page_config(None, None, None, None, None, 5)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
+    set_page_config(run_every=[5])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

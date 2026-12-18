@@ -16,20 +16,21 @@
 
 import {
   memo,
-  ReactElement,
+  type ReactElement,
   useCallback,
   useEffect,
   useMemo,
   useRef,
 } from "react"
 
-import { Selection } from "react-aria-components"
+import type { Selection } from "react-aria-components"
 
 import {
   ButtonGroup as ButtonGroupProto,
   LabelVisibility,
-  streamlit,
+  type streamlit,
 } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { shouldWidthStretch } from "~lib/components/core/Layout/utils"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
@@ -39,17 +40,18 @@ import {
   StyledSegmentedControlToggleButton,
   StyledToggleButtonGroup,
 } from "~lib/components/shared/BaseButton/styled-components"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIconInline } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIconInline"
 import {
   useBasicWidgetState,
-  ValueWithSource,
+  type ValueWithSource,
 } from "~lib/hooks/useBasicWidgetState"
 import { useHorizontalScrollOverflow } from "~lib/hooks/useHorizontalScrollOverflow"
 import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
-import { WidgetStateManager } from "~lib/WidgetStateManager"
+import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 export interface Props {
   disabled: boolean
@@ -67,7 +69,7 @@ function getOptionBaseContent(
 ): string {
   const icon = option.contentIcon
   const content = option.content ?? ""
-  return icon ? `${icon} ${content}`.trim() : content
+  return isNullOrEmptyString(icon) ? content : `${icon} ${content}`.trim()
 }
 
 /**
@@ -142,17 +144,21 @@ function getInitialValue(
 function getDefaultStateFromProto(
   element: ButtonGroupProto
 ): ButtonGroupValue {
-  const defaultIndices = element.default ?? []
-  return defaultIndices
+  return element.default
     .map(index => {
-      const option = element.options[index]
+      // A negative or missing index must stay missing. `at` would wrap
+      // negatives to the last option.
+      const option =
+        index >= 0 && index < element.options.length
+          ? element.options[index]
+          : undefined
       return option ? getOptionBaseContent(option) : ""
     })
     .filter(s => s !== "")
 }
 
 function getCurrStateFromProto(element: ButtonGroupProto): ButtonGroupValue {
-  return element.rawValues ?? []
+  return element.rawValues
 }
 
 function syncWithWidgetManager(
@@ -165,6 +171,10 @@ function syncWithWidgetManager(
     formId: element.formId,
     fragmentId,
     fromUser: valueWithSource.fromUser,
+    // on_change="ignore" buffers the value without scheduling a rerun.
+    // WidgetStateManager ignores triggerRerun inside forms (the form owns
+    // commit timing).
+    ...(element.ignoreRerun ? { triggerRerun: false } : {}),
   })
 }
 
@@ -173,7 +183,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   const { clickMode, options, style, label, labelVisibility, help, required } =
     element
 
-  const queryParamBinding = element.queryParamKey
+  const queryParamBinding = !isNullOrEmptyString(element.queryParamKey)
     ? {
         paramKey: element.queryParamKey,
         valueType: "string_array_value" as const,
@@ -203,6 +213,9 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   /** The option group scrollport: overflow tracking, scroll-into-view, and aria-required. */
   const groupRef = useRef<HTMLDivElement>(null)
 
+  // Pills and segmented controls are 2rem tall by default, which is "medium".
+  const controlSize = useButtonControlSize(element.size, "medium")
+
   const overflowLayoutKey = useMemo(
     () => options.map(getOptionBaseContent).join("\0"),
     [options]
@@ -210,7 +223,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   const { canScrollLeft, canScrollRight } = useHorizontalScrollOverflow({
     elementRef: groupRef,
     enabled: !wrap,
-    layoutKey: overflowLayoutKey,
+    // Compact sizes use less padding, so a size change alters the overflow.
+    layoutKey: `${overflowLayoutKey}\0${controlSize}`,
   })
   // React Aria's ToggleButtonGroup does not forward aria-required to the DOM
   // element. Imperatively set it on the group root so screen readers can
@@ -234,6 +248,8 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
   //   selections do not yank the viewport.
   // - Depend on overflowLayoutKey (not the options array reference) so a
   //   reorder still scrolls, but unrelated reruns do not.
+  // - Depend on controlSize because compact sizes use less padding, which
+  //   changes the option widths.
   useEffect(() => {
     if (wrap || !groupRef.current || value.length === 0) return
     const group = groupRef.current
@@ -245,7 +261,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
       : group.querySelector("[data-selected]")
     if (!selectedOption) return
     scrollOptionIntoGroup(group, selectedOption)
-  }, [wrap, value, overflowLayoutKey])
+  }, [wrap, value, overflowLayoutKey, controlSize])
 
   // When options change and the currently stored value no longer matches any
   // option (e.g. because format_func changed dynamically due to a language
@@ -332,6 +348,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         data-variant={dataVariant}
         $containerWidth={containerWidth}
         $wrap={wrap}
+        $controlSize={controlSize}
       >
         <DynamicButtonLabel
           icon={option.contentIcon ?? undefined}
@@ -340,7 +357,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
         />
       </ButtonEl>
     ))
-  }, [options, isPills, containerWidth, wrap, buttonId])
+  }, [options, isPills, containerWidth, wrap, controlSize, buttonId])
 
   return (
     <StyledButtonGroup
@@ -356,7 +373,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
             LabelVisibility.LabelVisibilityOptions.COLLAPSED
         )}
       >
-        {help && (
+        {!isNullOrEmptyString(help) && (
           <WidgetLabelHelpIconInline
             content={help}
             placement={Placement.TOP}

@@ -15,22 +15,22 @@
  */
 
 import {
-  BaseGridCell,
-  Theme as GlideTheme,
-  GridCell,
+  type BaseGridCell,
+  type Theme as GlideTheme,
+  type GridCell,
   GridCellKind,
-  GridColumn,
-  LoadingCell,
-  TextCell,
+  type GridColumn,
+  type LoadingCell,
+  type TextCell,
 } from "@glideapps/glide-data-grid"
 import { Vector } from "apache-arrow"
-import { isString, merge, toString } from "lodash-es"
+import { isPlainObject, isString, merge, toString } from "lodash-es"
 import moment from "moment"
 import "moment-duration-format"
 import "moment-timezone"
 import numbro from "numbro"
 
-import { ArrowType } from "~lib/dataframes/arrowTypeUtils"
+import type { ArrowType } from "~lib/dataframes/arrowTypeUtils"
 import type { EmotionTheme } from "~lib/theme/types"
 import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 
@@ -175,6 +175,20 @@ export function hasTooltip(cell: BaseGridCell): cell is CellWithTooltip {
     Object.hasOwn(cell, "tooltip") && (cell as CellWithTooltip).tooltip !== ""
   )
 }
+/** Default token drawn for a missing value (null, NaN, etc.). */
+export const DEFAULT_MISSING_PLACEHOLDER = "None"
+
+/**
+ * Column kinds that draw their own missing-value state (usually an empty
+ * cell) instead of the missing placeholder.
+ */
+export const SELF_DRAWN_MISSING_KINDS: ReadonlySet<string> = new Set([
+  "checkbox",
+  "line_chart",
+  "bar_chart",
+  "progress",
+])
+
 /**
  * Interface used for indicating if a cell contains no value.
  */
@@ -312,11 +326,11 @@ export function mergeColumnParameters<T = Record<string, unknown>>(
   userParams: Record<string, unknown> | undefined | null
 ): T {
   if (isNullOrUndefined(defaultParams)) {
-    return (userParams || {}) as T
+    return (userParams ?? {}) as T
   }
 
   if (isNullOrUndefined(userParams)) {
-    return (defaultParams || {}) as T
+    return defaultParams as T
   }
 
   return merge(defaultParams, userParams) as T
@@ -350,7 +364,8 @@ export function toSafeArray(data: unknown): unknown[] {
     if (data.trim().startsWith("[") && data.trim().endsWith("]")) {
       // Support for JSON arrays: ["foo", 1, null, "test"]
       try {
-        return JSON.parse(data)
+        const parsed: unknown = JSON.parse(data)
+        return Array.isArray(parsed) ? parsed : [data]
       } catch {
         return [data]
       }
@@ -361,8 +376,8 @@ export function toSafeArray(data: unknown): unknown[] {
   }
 
   try {
-    const parsedData = JSON.parse(
-      JSON.stringify(data, (_key, value) =>
+    const parsedData: unknown = JSON.parse(
+      JSON.stringify(data, (_key, value: unknown) =>
         typeof value === "bigint" ? Number(value) : value
       )
     )
@@ -370,11 +385,20 @@ export function toSafeArray(data: unknown): unknown[] {
       return [toSafeString(parsedData)]
     }
 
-    return parsedData.map((value: unknown) =>
-      ["string", "number", "boolean", "null"].includes(typeof value)
-        ? value
-        : toSafeString(value)
-    )
+    return parsedData.map((value: unknown) => {
+      if (["string", "number", "boolean", "null"].includes(typeof value)) {
+        return value
+      }
+      // Dict items (e.g. a list of structs) would otherwise show as
+      // "[object Object]". Arrow adds every key of the list's structs to each
+      // item, so drop the null values like `st.table` does.
+      if (isPlainObject(value)) {
+        return JSON.stringify(value, (_key, item: unknown) =>
+          item === null ? undefined : item
+        )
+      }
+      return toSafeString(value)
+    })
   } catch {
     return [toSafeString(data)]
   }
@@ -425,7 +449,7 @@ export function toSafeString(data: unknown): string {
     try {
       return toString(data)
     } catch {
-      return JSON.stringify(data, (_key, value) =>
+      return JSON.stringify(data, (_key, value: unknown) =>
         typeof value === "bigint" ? Number(value) : value
       )
     }
@@ -550,7 +574,7 @@ export function toJsonString(value: unknown): string {
 
   try {
     // Try to convert the value to a JSON string
-    return JSON.stringify(value, (_key, val) =>
+    return JSON.stringify(value, (_key, val: unknown) =>
       // BigInt are not supported by JSON.stringify
       // so we convert them to a number as fallback
       typeof val === "bigint" ? Number(val) : val
@@ -711,7 +735,7 @@ const LINE_BREAK_REGEX = new RegExp(/(\r\n|\n|\r)/gm)
  */
 export function removeLineBreaks(text: string): string {
   if (text.includes("\n")) {
-    return text.replace(LINE_BREAK_REGEX, " ")
+    return text.replaceAll(LINE_BREAK_REGEX, " ")
   }
   return text
 }

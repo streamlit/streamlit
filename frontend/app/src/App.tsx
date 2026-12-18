@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { createRef, type JSX, PureComponent, ReactNode } from "react"
+import { createRef, type JSX, PureComponent, type ReactNode } from "react"
 
 import { enableMapSet, enablePatches } from "immer"
 import { getLogger } from "loglevel"
@@ -41,16 +41,16 @@ import StreamlitContextProvider from "@streamlit/app/src/components/StreamlitCon
 import { DialogType } from "@streamlit/app/src/components/StreamlitDialog/constants"
 import DialogErrorMessage from "@streamlit/app/src/components/StreamlitDialog/DialogErrorMessage"
 import {
-  ConnectionErrorProps,
-  DialogProps,
-  ScriptCompileErrorProps,
+  type ConnectionErrorProps,
+  type DialogProps,
+  type ScriptCompileErrorProps,
   StreamlitDialog,
-  WarningProps,
+  type WarningProps,
 } from "@streamlit/app/src/components/StreamlitDialog/StreamlitDialog"
-import { UserSettings } from "@streamlit/app/src/components/StreamlitDialog/UserSettings"
+import type { UserSettings } from "@streamlit/app/src/components/StreamlitDialog/UserSettings"
 import ToolbarActions from "@streamlit/app/src/components/ToolbarActions/ToolbarActions"
 import withScreencast, {
-  ScreenCastHOC,
+  type ScreenCastHOC,
 } from "@streamlit/app/src/hocs/withScreencast/withScreencast"
 import { useViewportSize } from "@streamlit/app/src/hooks/useViewportSize"
 import { MetricsManager } from "@streamlit/app/src/MetricsManager"
@@ -58,21 +58,22 @@ import { SessionEventDispatcher } from "@streamlit/app/src/SessionEventDispatche
 import { StyledApp } from "@streamlit/app/src/styled-components"
 import getBrowserInfo from "@streamlit/app/src/util/getBrowserInfo"
 import {
-  AppConfig,
+  type AppConfig,
   ConnectionManager,
   ConnectionState,
   DefaultStreamlitEndpoints,
-  ErrorDetails,
-  IHostConfigProperties,
+  type ErrorDetails,
+  type IHostConfigProperties,
   isHostConfigBypassEnabled,
-  LibConfig,
+  type LibConfig,
   parseUriIntoBaseParts,
-  StreamlitEndpoints,
+  type ReceivedMessageSize,
+  type StreamlitEndpoints,
 } from "@streamlit/connection"
 import {
   AppRoot,
   BackendOperationClient,
-  CircularBuffer,
+  type CircularBuffer,
   ComponentRegistry,
   createAutoTheme,
   createCustomThemes,
@@ -80,12 +81,12 @@ import {
   createPresetThemes,
   CUSTOM_THEME_AUTO_NAME,
   darkTheme,
-  DeployedAppMetadata,
+  type DeployedAppMetadata,
   ensureError,
   ensureHotkeysFilterConfigured,
   extractPageNameFromPathName,
   FileUploadClient,
-  FormsData,
+  type FormsData,
   generateUID,
   getElementId,
   getEmbeddingIdClassName,
@@ -100,8 +101,9 @@ import {
   handleFavicon,
   hashString,
   hasLightBackgroundColor,
+  hasOpenUserDialog,
   HostCommunicationManager,
-  IMenuItem,
+  type IMenuItem,
   INITIAL_SCRIPT_RUN_ID,
   isEmbed,
   isInChildFrame,
@@ -110,47 +112,47 @@ import {
   isPresetTheme,
   isScrollingHidden,
   isToolbarDisplayed,
-  IToolbarItem,
+  type IToolbarItem,
   lightTheme,
   mark,
   measure,
   normalizeQueryString,
   notUndefined,
   preserveEmbedQueryParams,
-  PresetThemeName,
+  type PresetThemeName,
   ScriptRunState,
   SessionInfo,
   sortThemeInputKeys,
-  ThemeConfig,
+  type ThemeConfig,
   toExportedTheme,
   WidgetStateManager,
 } from "@streamlit/lib"
 import {
   type AppPage,
-  AuthRedirect,
-  AutoRerun,
-  BackendOperationResponse,
+  type AuthRedirect,
+  type AutoRerun,
+  type BackendOperationResponse,
   BackMsg,
   Config,
-  CustomThemeConfig,
-  Delta,
-  FileURLsResponse,
+  type CustomThemeConfig,
+  type Delta,
+  type FileURLsResponse,
   ForwardMsg,
-  ForwardMsgMetadata,
-  GitInfo,
-  Initialize,
-  Logo,
+  type ForwardMsgMetadata,
+  type GitInfo,
+  type Initialize,
+  type Logo,
   Navigation,
-  NewSession,
+  type NewSession,
   PageConfig,
-  PageInfo,
-  PageNotFound,
+  type PageInfo,
+  type PageNotFound,
   PageProfile,
-  ParentMessage,
-  SessionEvent,
-  SessionStatus,
-  StopAutoRerun,
-  WidgetStates,
+  type ParentMessage,
+  type SessionEvent,
+  type SessionStatus,
+  type StopAutoRerun,
+  type WidgetStates,
 } from "@streamlit/protobuf"
 import {
   isLocalhost,
@@ -163,12 +165,19 @@ import {
 import { showDevelopmentOptions } from "./showDevelopmentOptions"
 // Import @font-face rules for app and icon fonts
 import "@streamlit/app/src/assets/css/fonts.css"
-import { AppNavigation, MaybeStateUpdate } from "./util/AppNavigation"
+import { AppNavigation, type MaybeStateUpdate } from "./util/AppNavigation"
 import {
   includeIfDefined,
   reconcileHostConfigValues,
 } from "./util/hostConfigHelpers"
-import { ThemeManager } from "./util/useThemeManager"
+import { ReceivedMessagesTracker } from "./util/ReceivedMessagesTracker"
+import {
+  type FinishedRun,
+  getFinishedRun,
+  getRunIdentity,
+  type RunIdentity,
+} from "./util/runIdentity"
+import type { ThemeManager } from "./util/useThemeManager"
 
 // vite config builds global variable PACKAGE_METADATA
 declare const PACKAGE_METADATA: {
@@ -212,8 +221,17 @@ interface State {
   navigationPosition: Navigation.Position
   appPages: AppPage.$Properties[]
   navSections: string[]
-  // The hash of the current page executing
+  /** Hash of the page the server last confirmed (via NewSession, Navigation, or PageNotFound). */
   currentPageScriptHash: string
+  /**
+   * Destination page hash awaiting its confirming full-app `NewSession`, or
+   * `null` when no switch is pending. While set, it drives the active nav
+   * highlight, hides outgoing page elements, and serves as the target for
+   * reruns without an explicit page (shared widgets, main-menu Rerun).
+   * `currentPageScriptHash` retains the confirmed page for page-change
+   * query-param filtering and telemetry.
+   */
+  pendingPageScriptHash: string | null
   // In MPAv2, the main page is executed before and after the current
   // page. The main page is the script the app is started with, and the current
   // page is the dynamically loaded page-script. In MPAv1, the main page holds
@@ -272,6 +290,30 @@ interface State {
 
 export const LOG = getLogger("App")
 
+/**
+ * Maximum 32-bit signed integer delay supported by browser `setInterval`
+ * (~24.8 days). Clamping prevents large `run_every` values from overflowing
+ * into a 1ms spin loop.
+ */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+/**
+ * Returns a new_session's run identity, or a placeholder full-app run when the
+ * message has none (an old recorded stream, or a backend from another build).
+ * The placeholder is a fresh ID, never INITIAL_SCRIPT_RUN_ID, because that ID
+ * makes the app report that no script has run yet.
+ */
+function getNewSessionRunIdentity(
+  metadata?: ForwardMsgMetadata | null
+): RunIdentity {
+  const runIdentity = getRunIdentity(metadata)
+  if (runIdentity) {
+    return runIdentity
+  }
+  LOG.error("Received a new_session message without run identity metadata.")
+  return { scriptRunId: generateUID(), fragmentIds: [] }
+}
+
 declare global {
   interface Window {
     streamlitDebug: {
@@ -301,6 +343,8 @@ export class App extends PureComponent<Props, State> {
   private readonly sessionInfo = new SessionInfo()
 
   private readonly metricsMgr = new MetricsManager(this.sessionInfo)
+
+  private readonly receivedMessagesTracker = new ReceivedMessagesTracker()
 
   private readonly sessionEventDispatcher = new SessionEventDispatcher()
 
@@ -335,6 +379,40 @@ export class App extends PureComponent<Props, State> {
   // This will allow us to ignore finished messages from previous script runs.
   private hasReceivedNewSession: boolean = false
 
+  /**
+   * Memoizes the main-script-filtered render tree while `pendingPageScriptHash`
+   * is set so unrelated re-renders keep stable `AppRoot` references.
+   */
+  private pendingPageElementsCache: {
+    elements: AppRoot
+    mainScriptHash: string
+    result: AppRoot
+  } | null = null
+
+  /**
+   * History-navigation PageInfo should use replaceState, not pushState, so the
+   * restored back/forward entry is not duplicated. Only relevant when the
+   * backend changes the query string during a history rerun; an unchanged
+   * query string never reaches the history API (see applyQueryStringToUrl).
+   *
+   * Attribution is best-effort (PageInfo has no run id):
+   * - {@link rerunEpoch}: increments on every rerun request the frontend sends.
+   * - {@link historyNavigationEpoch}: set to that epoch on a history BackMsg;
+   *   advanced with the epoch only for an auto-rerun that immediately follows
+   *   a still-pending history BackMsg (no NewSession yet, no intervening
+   *   non-history BackMsg) — matching backend sticky coalesce. Left unchanged
+   *   on other non-history BackMsgs; cleared on a superseding NewSession
+   *   (epoch mismatch) or on a successful finish for the latest run.
+   * - PageInfo uses replaceState while historyNavigationEpoch !== null.
+   * - FINISHED_EARLY_FOR_RERUN does not clear the epoch.
+   *
+   * Known limitation: a stale history NewSession after a newer non-history
+   * BackMsg can clear the epoch early (same class as hasReceivedNewSession).
+   * Closing that requires a run id on PageInfo.
+   */
+  private rerunEpoch: number = 0
+  private historyNavigationEpoch: number | null = null
+
   // Active `run_every` auto-rerun timers, keyed by fragment id. These are
   // imperative resources (setInterval handles), so they live outside of React
   // state. Keying by fragment id lets us keep a single timer per fragment: we
@@ -346,6 +424,75 @@ export class App extends PureComponent<Props, State> {
     string,
     { timer: ReturnType<typeof setInterval>; interval: number }
   > = new Map()
+
+  /**
+   * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer and
+   * its interval in seconds.
+   *
+   * - `resetPageAutoRerunState` clears it on full reruns, Stop, full-app
+   *   `NewSession`, and unmount.
+   * - `applyPendingPageAutoRerun` arms it on script finish so slow runs
+   *   complete before the next countdown starts.
+   */
+  private pageAutoRerun: {
+    timer: ReturnType<typeof setInterval>
+    interval: number
+  } | null = null
+
+  /**
+   * Latest `run_every` value (in seconds) from `PageConfig` during the current
+   * run, which `handleScriptFinished` applies once the run completes:
+   * - `undefined`: no `set_page_config` call in this run passed `run_every`.
+   * - `0`: explicit disable (`run_every=None`).
+   * - `> 0`: interval in seconds to arm once the run finishes.
+   */
+  private pendingPageAutoRerunSeconds: number | undefined = undefined
+
+  /**
+   * Run ID whose `PageConfig` messages and finish may update the page timer,
+   * or `null` while detached (after a full rerun request or Stop, until the
+   * next full-run `NewSession`). Unlike `hasReceivedNewSession`, a queued
+   * fragment rerun request doesn't reset it, so an in-flight full run still
+   * applies its pending interval.
+   */
+  private pageAutoRerunRunId: string | null = null
+
+  /**
+   * Interval (in seconds) of an active page auto-rerun timer suspended by a
+   * full rerun that hasn't finished yet, or `null` when none is suspended.
+   * Stays set across `NewSession` until the run finishes (or resets on
+   * Stop/page change), so `handleConnectionStateChanged` requests a recovery
+   * rerun on reconnect and a full run redirected into a keyed fragment rerun
+   * (`st.rerun("<fragment>")`) restores the timer.
+   */
+  private suspendedPageAutoRerunSeconds: number | null = null
+
+  /**
+   * Fragment IDs of user-initiated fragment reruns (`fragmentId` set,
+   * `isAutoRerun !== true`) awaiting `NewSession`. `sendRerunBackMsg` adds IDs
+   * only while page auto-rerun is active, suspended, or pending; page ticks
+   * skip while this set is non-empty.
+   */
+  private readonly pendingUserFragmentIds: Set<string> = new Set()
+
+  /**
+   * Script run IDs of currently executing user-initiated fragment runs. Page
+   * auto-rerun ticks skip while this set or `pendingUserFragmentIds` is
+   * non-empty, or `hasPendingFragmentFollowup` is set, so a tick cannot
+   * preempt the fragment runner and drop one-shot triggers (e.g. button clicks
+   * or form submits).
+   */
+  private readonly runningUserFragmentRunIds: Set<string> = new Set()
+
+  /**
+   * Whether a running user-initiated fragment finished with
+   * `FINISHED_EARLY_FOR_RERUN` (`st.rerun(scope="fragment")` or
+   * `st.rerun("<fragment>")`) and is awaiting its follow-up `NewSession`.
+   * `handleNewSession` consumes this flag on the next fragment `NewSession`
+   * and treats that run as user-initiated regardless of which fragment IDs
+   * run.
+   */
+  private hasPendingFragmentFollowup: boolean = false
 
   // Whether the skills-install nudge has been shown this page load.
   // `handleInitialization` re-runs on websocket reconnect, so this guards
@@ -384,11 +531,12 @@ export class App extends PureComponent<Props, State> {
   private inFlightSkillsInstall: Promise<string | undefined> | null = null
 
   private get skillsCalloutEnvEligible(): boolean {
-    if (this.cachedSkillsCalloutEnvEligible === undefined) {
-      this.cachedSkillsCalloutEnvEligible =
-        isLocalhost() && !isEmbed() && localStorageAvailable()
-    }
-    return this.cachedSkillsCalloutEnvEligible
+    // A stored false is a real cached answer, so only fill an unset value.
+    const eligible =
+      this.cachedSkillsCalloutEnvEligible ??
+      (isLocalhost() && !isEmbed() && localStorageAvailable())
+    this.cachedSkillsCalloutEnvEligible = eligible
+    return eligible
   }
 
   public constructor(props: Props) {
@@ -432,6 +580,7 @@ export class App extends PureComponent<Props, State> {
       appPages: [],
       navSections: [],
       currentPageScriptHash: "",
+      pendingPageScriptHash: null,
       mainScriptHash: "",
       // We set hideTopBar to true by default because this information isn't
       // available on page load (we get it when the script begins to run), so
@@ -456,7 +605,7 @@ export class App extends PureComponent<Props, State> {
       pageLinkBaseUrl: "",
       // Initialize from URL so bound widget params from shared links are
       // preserved on first page navigation (before handlePageInfoChanged fires).
-      queryParams: normalizeQueryString(window.location?.search ?? ""),
+      queryParams: normalizeQueryString(window.location.search),
       deployedAppMetadata: {},
       libConfig: {},
       appConfig: {},
@@ -740,7 +889,7 @@ export class App extends PureComponent<Props, State> {
           // deprecated setAnonymousCrossOriginPropertyOnMediaElements (if true, use "anonymous")
           resourceCrossOriginMode:
             resourceCrossOriginMode ??
-            (setAnonymousCrossOriginPropertyOnMediaElements
+            (setAnonymousCrossOriginPropertyOnMediaElements === true
               ? "anonymous"
               : undefined),
         }
@@ -796,7 +945,7 @@ export class App extends PureComponent<Props, State> {
         },
       }
 
-      // @ts-expect-error
+      // @ts-expect-error - iframe-resizer contentWindow path has no type declarations
       void import("iframe-resizer/js/iframeResizer.contentWindow")
     }
 
@@ -814,10 +963,17 @@ export class App extends PureComponent<Props, State> {
     _prevProps: Readonly<Props>,
     prevState: Readonly<State>
   ): void {
-    // @ts-expect-error
+    // @ts-expect-error - prerenderReady flag is missing from Window
     if (window.prerenderReady === false && this.isAppInReadyState(prevState)) {
-      // @ts-expect-error
+      // @ts-expect-error - prerenderReady flag is missing from Window
       window.prerenderReady = true
+    }
+    // Drop the cached tree once the page switch settles so old nodes aren't retained.
+    if (
+      this.state.pendingPageScriptHash === null &&
+      this.pendingPageElementsCache !== null
+    ) {
+      this.pendingPageElementsCache = null
     }
     if (this.state.scriptRunState !== prevState.scriptRunState) {
       mark(this.state.scriptRunState)
@@ -842,6 +998,8 @@ export class App extends PureComponent<Props, State> {
   }
 
   override componentWillUnmount(): void {
+    this.cleanupAutoReruns()
+
     // Needing to disconnect our connection manager + websocket connection is
     // only needed here to handle the case in dev mode where react hot-reloads
     // the client as a result of a source code change. In this scenario, the
@@ -872,7 +1030,7 @@ export class App extends PureComponent<Props, State> {
   ): void {
     // Show dialog only if blockErrorDialogs host config is false
     const { blockErrorDialogs } = this.state.appConfig
-    if (!blockErrorDialogs) {
+    if (blockErrorDialogs !== true) {
       this.openDialog(newDialog)
     }
 
@@ -998,6 +1156,8 @@ export class App extends PureComponent<Props, State> {
       //   3. the host explicitly requested a reconnect (we trigger scriptRunState to be RERUN_REQUESTED)
       //   4. there is an indication that the script is using fragments (fragments in last run or auto-rerun),
       //      which might need a rerun to be reinitialized if a new app session got created.
+      //   5. page auto-rerun (`st.set_page_config(run_every=...)`) was suspended by a run that hasn't
+      //      finished yet, or a user fragment rerun was in flight while it was active.
 
       const lastRunWasInterrupted =
         this.state.scriptRunState === ScriptRunState.RUNNING
@@ -1011,7 +1171,11 @@ export class App extends PureComponent<Props, State> {
         // Script is using fragments (fragments in last run or
         // fragment auto-reruns configured):
         this.state.fragmentIdsThisRun.length > 0 ||
-        this.autoRerunIntervals.size > 0
+        this.autoRerunIntervals.size > 0 ||
+        // A page auto-rerun was suspended before script completion, or a user
+        // fragment rerun was in flight while page auto-rerun is active:
+        this.suspendedPageAutoRerunSeconds !== null ||
+        (this.pageAutoRerun !== null && this.hasInFlightUserFragmentRerun())
       ) {
         LOG.info("Requesting a script run.")
         this.widgetMgr.sendUpdateWidgetsMessage(undefined)
@@ -1043,11 +1207,38 @@ export class App extends PureComponent<Props, State> {
       this.backendOperationClient.cleanup()
     }
 
+    // Drop any pending page switch on disconnect, and revert an optimistic
+    // RERUN_REQUESTED so the restored page does not stay dimmed and reconnect
+    // does not trigger a stale rerun for the old page.
+    const updateConnectionState = (
+      prevState: State
+    ): Pick<
+      State,
+      "connectionState" | "pendingPageScriptHash" | "scriptRunState"
+    > => {
+      const isDroppingPendingPage =
+        newState !== ConnectionState.CONNECTED &&
+        prevState.pendingPageScriptHash !== null
+
+      return {
+        connectionState: newState,
+        pendingPageScriptHash:
+          newState === ConnectionState.CONNECTED
+            ? prevState.pendingPageScriptHash
+            : null,
+        scriptRunState:
+          isDroppingPendingPage &&
+          prevState.scriptRunState === ScriptRunState.RERUN_REQUESTED
+            ? ScriptRunState.NOT_RUNNING
+            : prevState.scriptRunState,
+      }
+    }
+
     if (this.isInitializingConnectionManager) {
       // If we use `flushSync` while the component is mounting, we will see a warning about
       // "Warning: flushSync was called from inside a lifecycle method."
       // The setState will be applied in the expected render cycle in this case.
-      this.setState({ connectionState: newState })
+      this.setState(updateConnectionState)
     } else {
       /* eslint-disable-next-line @eslint-react/dom-no-flush-sync --
        * We are using `flushSync` here because there is code that expects every
@@ -1057,7 +1248,7 @@ export class App extends PureComponent<Props, State> {
        * `flushSync` ensures that we apply every state change.
        */
       flushSync(() => {
-        this.setState({ connectionState: newState })
+        this.setState(updateConnectionState)
       })
     }
   }
@@ -1069,7 +1260,7 @@ export class App extends PureComponent<Props, State> {
   }
 
   handleCustomParentMessage = (parentMessage: ParentMessage): void => {
-    if (this.state.appConfig.enableCustomParentMessages) {
+    if (this.state.appConfig.enableCustomParentMessages === true) {
       this.hostCommunicationMgr.sendMessageToHost({
         type: "CUSTOM_PARENT_MESSAGE",
         message: parentMessage.message,
@@ -1084,7 +1275,9 @@ export class App extends PureComponent<Props, State> {
   /**
    * Callback when we get a message from the server.
    */
-  handleMessage = (msgProto: ForwardMsg): void => {
+  handleMessage = (msgProto: ForwardMsg, size?: ReceivedMessageSize): void => {
+    this.receivedMessagesTracker.recordMessage(msgProto, size)
+
     // We don't have an immutableProto here, so we can't use
     // the dispatchOneOf helper
 
@@ -1107,7 +1300,10 @@ export class App extends PureComponent<Props, State> {
     try {
       dispatchProto(msgProto, "type", {
         newSession: (newSessionMsg: NewSession) =>
-          this.handleNewSession(newSessionMsg),
+          this.handleNewSession(
+            newSessionMsg,
+            msgProto.metadata as ForwardMsgMetadata
+          ),
         sessionStatusChanged: (msg: SessionStatus) =>
           this.handleSessionStatusChanged(msg),
         sessionEvent: (evtMsg: SessionEvent) =>
@@ -1115,7 +1311,7 @@ export class App extends PureComponent<Props, State> {
         delta: (deltaMsg: Delta) =>
           this.handleDeltaMsg(
             deltaMsg,
-            msgProto.metadata as ForwardMsgMetadata,
+            msgProto.metadata as ForwardMsgMetadata | null | undefined,
             msgProto.hash
           ),
         pageConfigChanged: (pageConfig: PageConfig) =>
@@ -1127,7 +1323,10 @@ export class App extends PureComponent<Props, State> {
         gitInfoChanged: (gitInfo: GitInfo) =>
           this.handleGitInfoChanged(gitInfo),
         scriptFinished: (status: ForwardMsg.ScriptFinishedStatus) =>
-          this.handleScriptFinished(status),
+          this.handleScriptFinished(
+            status,
+            msgProto.metadata as ForwardMsgMetadata
+          ),
         pageProfile: (pageProfile: PageProfile) =>
           this.handlePageProfileMsg(pageProfile),
         autoRerun: (autoRerun: AutoRerun) => this.handleAutoRerun(autoRerun),
@@ -1182,9 +1381,14 @@ export class App extends PureComponent<Props, State> {
       initialSidebarState,
       initialSidebarWidth,
       menuItems,
+      runEvery,
     } = pageConfig
 
     this.appNavigation.handlePageConfigChanged(pageConfig)
+
+    if (notNullOrUndefined(runEvery) && this.pageAutoRerunRunId !== null) {
+      this.pendingPageAutoRerunSeconds = runEvery
+    }
 
     if (title) {
       this.hostCommunicationMgr.sendMessageToHost({
@@ -1243,7 +1447,7 @@ export class App extends PureComponent<Props, State> {
       // Now that we allow multiple set page config calls, menu items are additive
       // for behavior consistency with other page config properties.
       this.setState((prevState: State) => {
-        if (menuItems.clearAboutMd) {
+        if (menuItems.clearAboutMd === true) {
           menuItems.aboutSectionMd = ""
         }
         return {
@@ -1264,25 +1468,37 @@ export class App extends PureComponent<Props, State> {
   }
 
   handlePageInfoChanged = (pageInfo: PageInfo): void => {
-    const { queryString } = pageInfo
+    this.applyQueryStringToUrl(pageInfo.queryString)
+  }
+
+  /**
+   * Writes the query string to the address bar, local state, and the host.
+   *
+   * Skips the history API when the query string is unchanged, and uses
+   * replaceState instead of pushState during a history-navigation rerun.
+   */
+  applyQueryStringToUrl = (queryString: string): void => {
     const targetUrl =
       document.location.pathname + (queryString ? `?${queryString}` : "")
     const currentSearch = normalizeQueryString(document.location.search)
 
-    // `pushState` always adds a history entry, even when the resulting URL is
-    // identical, so reruns that re-assign the same query params would otherwise
-    // fill the back stack with no-op entries. React state and the host message
-    // below are still updated so embeds stay in sync.
+    // `pushState` always adds a history entry, even when the URL does not
+    // change, so a rerun that sets the same query params would fill the back
+    // stack. The frontend still updates React state and notifies the host so
+    // embedded apps stay in sync.
     if (queryString !== currentSearch) {
-      window.history.pushState({}, "", targetUrl)
+      if (this.historyNavigationEpoch !== null) {
+        // Replace the current history entry while a Back/Forward rerun is still
+        // running, so repeated PageInfo messages do not add back-stack entries.
+        // A same-page `st.page_link` clicked in that window replaces the restored
+        // entry instead of pushing a new one.
+        window.history.replaceState({}, "", targetUrl)
+      } else {
+        window.history.pushState({}, "", targetUrl)
+      }
     }
 
-    this.setState({ queryParams: queryString })
-
-    this.hostCommunicationMgr.sendMessageToHost({
-      type: "SET_QUERY_PARAM",
-      queryParams: queryString ? `?${queryString}` : "",
-    })
+    this.syncQueryParams(queryString)
   }
 
   onPageNotFound = (pageName?: string): void => {
@@ -1296,6 +1512,7 @@ export class App extends PureComponent<Props, State> {
 
   handlePageNotFound = (pageNotFound: PageNotFound): void => {
     const { pageName } = pageNotFound
+    this.setState({ pendingPageScriptHash: null })
     this.maybeSetState(this.appNavigation.handlePageNotFound(pageName))
   }
 
@@ -1319,13 +1536,14 @@ export class App extends PureComponent<Props, State> {
     this.metricsMgr.enqueue("pageProfile", {
       ...pageProfileObj,
       isFragmentRun: Boolean(pageProfileObj.isFragmentRun),
-      numPages: this.state.appPages?.length,
+      numPages: this.state.appPages.length,
       pageScriptHash: this.state.currentPageScriptHash,
-      activeTheme: this.props.theme?.activeTheme?.name,
+      activeTheme: this.props.theme.activeTheme.name,
       totalLoadTime: Math.round(
         (performance.now() - this.state.latestRunTime) * 1000
       ),
       browserInfo,
+      receivedMessages: this.receivedMessagesTracker.getRunTotals(),
     })
   }
 
@@ -1371,6 +1589,7 @@ export class App extends PureComponent<Props, State> {
   handleStopAutoRerun = (stopAutoRerun: StopAutoRerun): void => {
     stopAutoRerun.fragmentIds.forEach(fragmentId => {
       this.clearAutoRerunInterval(fragmentId)
+      this.pendingUserFragmentIds.delete(fragmentId)
     })
   }
 
@@ -1381,7 +1600,7 @@ export class App extends PureComponent<Props, State> {
   handleSessionStatusChanged = (statusChangeProto: SessionStatus): void => {
     this.setState((prevState: State) => {
       // Determine our new ScriptRunState
-      let { scriptRunState } = prevState
+      let { scriptRunState, pendingPageScriptHash } = prevState
       let { dialog } = prevState
 
       if (
@@ -1409,6 +1628,12 @@ export class App extends PureComponent<Props, State> {
         // if we don't have a pending rerun request, and we don't have
         // a script compilation failure
         scriptRunState = ScriptRunState.NOT_RUNNING
+        // Clear a pending switch only on an explicit stop. Idle status from an
+        // in-flight previous run can arrive before the destination's NewSession
+        // and must not flash the old page back.
+        if (prevState.scriptRunState === ScriptRunState.STOP_REQUESTED) {
+          pendingPageScriptHash = null
+        }
       }
 
       return {
@@ -1418,6 +1643,7 @@ export class App extends PureComponent<Props, State> {
         },
         dialog,
         scriptRunState,
+        pendingPageScriptHash,
         // Reset scriptChangedOnDisk when script starts running
         scriptChangedOnDisk: statusChangeProto.scriptIsRunning
           ? false
@@ -1433,7 +1659,10 @@ export class App extends PureComponent<Props, State> {
   handleSessionEvent = (sessionEvent: SessionEvent): void => {
     this.sessionEventDispatcher.handleSessionEventMsg(sessionEvent)
     if (sessionEvent.type === "scriptCompilationException") {
-      this.setState({ scriptRunState: ScriptRunState.COMPILATION_ERROR })
+      this.setState({
+        scriptRunState: ScriptRunState.COMPILATION_ERROR,
+        pendingPageScriptHash: null,
+      })
       const newDialog: DialogProps = {
         type: DialogType.SCRIPT_COMPILE_ERROR,
         exception: sessionEvent.scriptCompilationException,
@@ -1507,8 +1736,12 @@ export class App extends PureComponent<Props, State> {
   /**
    * Handler for ForwardMsg.newSession messages. This runs on each rerun
    * @param newSessionProto a NewSession protobuf
+   * @param metadata the ForwardMsg metadata, which carries the run identity
    */
-  handleNewSession = (newSessionProto: NewSession): void => {
+  handleNewSession = (
+    newSessionProto: NewSession,
+    metadata?: ForwardMsgMetadata | null
+  ): void => {
     const initialize = newSessionProto.initialize as Initialize
 
     if (this.hasStreamlitVersionChanged(initialize)) {
@@ -1519,6 +1752,13 @@ export class App extends PureComponent<Props, State> {
     // Set this flag to indicate that we have received a NewSession message
     // after the latest rerun request:
     this.hasReceivedNewSession = true
+
+    // NewSession is attributed to the latest BackMsg (rerunEpoch). Keep
+    // history replaceState only when that BackMsg was history navigation;
+    // otherwise end it so this run's PageInfo can pushState.
+    if (this.historyNavigationEpoch !== this.rerunEpoch) {
+      this.historyNavigationEpoch = null
+    }
 
     // First, handle initialization logic. Each NewSession message has
     // initialization data. If this is the _first_ time we're receiving
@@ -1531,34 +1771,55 @@ export class App extends PureComponent<Props, State> {
 
     const { appHash, currentPageScriptHash: prevPageScriptHash } = this.state
     const {
-      scriptRunId,
       name: scriptName,
       mainScriptPath,
-      fragmentIdsThisRun,
       pageScriptHash: newPageScriptHash,
       mainScriptHash,
     } = newSessionProto
+    const { scriptRunId, fragmentIds: fragmentIdsThisRun } =
+      getNewSessionRunIdentity(metadata)
 
     if (!fragmentIdsThisRun.length) {
+      // Keep suspendedPageAutoRerunSeconds across full-run NewSession until
+      // the run finishes so disconnects before sessionStatusChanged recover
+      // and keyed-fragment callback redirects can restore the timer.
+      const suspendedInterval = this.suspendedPageAutoRerunSeconds
       // This is a normal rerun, remove all the auto reruns intervals
       this.cleanupAutoReruns()
+      this.suspendedPageAutoRerunSeconds = suspendedInterval
+      this.pageAutoRerunRunId = scriptRunId
 
       const config = newSessionProto.config as Config
-      const themeInput = newSessionProto.customTheme as CustomThemeConfig
+      const themeInput = newSessionProto.customTheme as
+        | CustomThemeConfig
+        | null
+        | undefined
 
       this.processThemeInput(themeInput)
-      this.setState({
+      const latestRunTime = performance.now()
+      this.setState(prevState => ({
         allowRunOnSave: config.allowRunOnSave,
         hideTopBar: config.hideTopBar,
         toolbarMode: config.toolbarMode,
         showErrorLinks: config.showErrorLinks,
         disableDataExport: config.disableDataExport,
-        latestRunTime: performance.now(),
+        latestRunTime,
         mainScriptHash,
         // If we're here, the fragmentIdsThisRun variable is always the
         // empty array.
         fragmentIdsThisRun,
-      })
+        // Only the destination's NewSession (or the empty-hash NewSession sent
+        // by AppSession.handle_backmsg_exception) ends a pending switch. A
+        // NewSession for an earlier page may still be in flight and must not
+        // restore the old page. This assumes default runner.fastReruns=true,
+        // where the server replaces the running script rather than coalescing
+        // an outgoing st.rerun() with the queued page change.
+        pendingPageScriptHash:
+          prevState.pendingPageScriptHash === newPageScriptHash ||
+          newPageScriptHash === ""
+            ? null
+            : prevState.pendingPageScriptHash,
+      }))
       this.maybeSetState(this.appNavigation.handleNewSession(newSessionProto))
 
       // Only set default favicon once per page load, and only if no custom icon has been set
@@ -1570,6 +1831,29 @@ export class App extends PureComponent<Props, State> {
         this.onPageIconChanged(`${import.meta.env.BASE_URL}favicon.png`)
       }
     } else {
+      // Fragment-only reruns preserve an active page auto-rerun timer and any
+      // unapplied pending value across an early-rerun fragment boundary
+      // (e.g. set_page_config(run_every=None) followed by st.rerun(scope="fragment")).
+      // Stay detached after a full rerun request or Stop, so a stale fragment
+      // run or a fragment run after Stop cannot re-arm the timer before the
+      // next full run.
+      if (this.pageAutoRerunRunId !== null) {
+        this.pageAutoRerunRunId = scriptRunId
+      }
+      // Track runs that match a pending user fragment rerun or an early-rerun
+      // follow-up so page ticks defer until they finish. Check every ID
+      // without short-circuiting so all coalesced fragment IDs are cleared.
+      let matchedPendingUserFragment = false
+      for (const fragmentId of fragmentIdsThisRun) {
+        if (this.pendingUserFragmentIds.delete(fragmentId)) {
+          matchedPendingUserFragment = true
+        }
+      }
+      const wasFragmentFollowup = this.hasPendingFragmentFollowup
+      this.hasPendingFragmentFollowup = false
+      if (matchedPendingUserFragment || wasFragmentFollowup) {
+        this.runningUserFragmentRunIds.add(scriptRunId)
+      }
       this.setState({
         fragmentIdsThisRun,
         latestRunTime: performance.now(),
@@ -1833,9 +2117,11 @@ export class App extends PureComponent<Props, State> {
     // Best-effort durable suppression: the localStorage flag already suppresses
     // the nudge in this browser, so a failed marker write only means a fresh
     // browser could see it again — log it rather than failing the dismissal.
-    this.backendOperationClient.requestDismissSkillsNudge().catch(error => {
-      LOG.warn("Failed to persist skills nudge dismissal", error)
-    })
+    this.backendOperationClient
+      .requestDismissSkillsNudge()
+      .catch((error: unknown) => {
+        LOG.warn("Failed to persist skills nudge dismissal", error)
+      })
     this.trackSkillsNudge("skillsNudgeDontShowAgain", "toast")
   }
 
@@ -1858,14 +2144,21 @@ export class App extends PureComponent<Props, State> {
       document.location.pathname
     )
 
-    const hasAnchor = document.location.toString().includes("#")
-    const isSamePage = targetAppPage?.pageScriptHash === currentPageScriptHash
-    const queryString = normalizeQueryString(document.location.search)
-    const stateQueryString = normalizeQueryString(queryParams)
-
-    if (isNullOrUndefined(targetAppPage)) {
+    // Before Navigation metadata arrives, findPageByUrlPath returns null.
+    // Fall back to the current page hash so query-only back/forward still reruns
+    // instead of being ignored as unknown-page navigation.
+    const pageScriptHash =
+      targetAppPage?.pageScriptHash ?? currentPageScriptHash
+    if (!pageScriptHash) {
       return
     }
+
+    const hasAnchor = document.location.toString().includes("#")
+    const isSamePage =
+      isNullOrUndefined(targetAppPage) ||
+      targetAppPage.pageScriptHash === currentPageScriptHash
+    const queryString = normalizeQueryString(document.location.search)
+    const stateQueryString = normalizeQueryString(queryParams)
 
     // Do not rerun for anchor-only navigation on the same page.
     if (hasAnchor && isSamePage && queryString === stateQueryString) {
@@ -1876,10 +2169,13 @@ export class App extends PureComponent<Props, State> {
     // explicitly to onPageChange because syncQueryParams' setState has not
     // flushed yet, and preserve it across page changes.
     this.syncQueryParams(queryString)
+    const preserveQueryParams = true
+    const isHistoryNavigation = true
     this.onPageChange(
-      targetAppPage.pageScriptHash as string,
+      pageScriptHash,
       queryString,
-      true
+      preserveQueryParams,
+      isHistoryNavigation
     )
   }
 
@@ -1894,7 +2190,7 @@ export class App extends PureComponent<Props, State> {
     })
   }
 
-  createThemeHash = (themeInput?: CustomThemeConfig): string => {
+  createThemeHash = (themeInput?: CustomThemeConfig | null): string => {
     if (!themeInput) {
       // If themeInput is null, then we didn't receive a custom theme for this
       // app from the server. We use a hardcoded string literal for the
@@ -1915,7 +2211,7 @@ export class App extends PureComponent<Props, State> {
     return hashString(JSON.stringify(sorted))
   }
 
-  processThemeInput(themeInput: CustomThemeConfig): void {
+  processThemeInput(themeInput: CustomThemeConfig | null | undefined): void {
     const themeHash = this.createThemeHash(themeInput)
     if (themeHash === this.state.themeHash) {
       return
@@ -1985,18 +2281,79 @@ export class App extends PureComponent<Props, State> {
   /**
    * Handler for ForwardMsg.scriptFinished messages
    * @param status the ScriptFinishedStatus that the script finished with
+   * @param metadata the ForwardMsg metadata, which carries the identity of the
+   * run that finished and which of its fragments' output was delivered. A
+   * later run may already have started by the time this message is handled,
+   * so React state can't be used to name the finished run.
    */
-  handleScriptFinished(status: ForwardMsg.ScriptFinishedStatus): void {
+  handleScriptFinished(
+    status: ForwardMsg.ScriptFinishedStatus,
+    metadata?: ForwardMsgMetadata | null
+  ): void {
+    // A finish without identity only comes from the stop AppSession sends
+    // when handling a BackMsg exception. Later finishes, from the error run
+    // and from the script that was still running, carry identity and do this
+    // work. Widget completion, stale-node cleanup, and cache aging need the
+    // finished run, so they are skipped here rather than guessed from React
+    // state.
+    const finishedRun = getFinishedRun(metadata)
+
     // Bump a monotonic counter and snapshot the fragment IDs of the run that
     // just finished, so widgets (e.g. ChatInput) can react to the completion of
     // the specific full-script or fragment run they triggered. This runs before
     // the status-conditional handling below on purpose: the counter must bump
-    // for every finish status (including FINISHED_WITH_COMPILE_ERROR) so widgets
-    // re-enable even when a run ends with a compilation error.
-    this.setState(prevState => ({
-      scriptRunFinishedSequence: prevState.scriptRunFinishedSequence + 1,
-      scriptRunFinishedFragmentIds: prevState.fragmentIdsThisRun,
-    }))
+    // for every attributed finish status (including FINISHED_WITH_COMPILE_ERROR)
+    // so widgets re-enable even when a run ends with a compilation error.
+    if (finishedRun) {
+      this.setState(prevState => ({
+        scriptRunFinishedSequence: prevState.scriptRunFinishedSequence + 1,
+        // Widgets in a fragment whose output was dropped re-enable when that
+        // fragment's own rerun finishes.
+        scriptRunFinishedFragmentIds:
+          finishedRun.cleanupFragmentIds ?? finishedRun.fragmentIds,
+      }))
+    }
+
+    // Clear history replaceState only on a real finish for the latest
+    // requested run. An interrupt (FINISHED_EARLY_FOR_RERUN) from an older
+    // history run must not drop the flag for a newer history request that is
+    // still pending.
+    if (
+      this.hasReceivedNewSession &&
+      status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+    ) {
+      this.historyNavigationEpoch = null
+    }
+
+    if (finishedRun) {
+      const wasRunningUserFragment = this.runningUserFragmentRunIds.delete(
+        finishedRun.scriptRunId
+      )
+      if (
+        wasRunningUserFragment &&
+        status === ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+      ) {
+        // Carry the deferral guard into the follow-up run triggered by
+        // st.rerun(scope="fragment") or st.rerun("<fragment>") without assuming
+        // the same fragment IDs run next.
+        this.hasPendingFragmentFollowup = true
+      }
+    } else {
+      // A finish without run identity (sent when the server handles a BackMsg
+      // exception) cannot be matched to a specific run, so clear all guards.
+      this.pendingUserFragmentIds.clear()
+      this.runningUserFragmentRunIds.clear()
+      this.hasPendingFragmentFollowup = false
+    }
+
+    if (
+      status === ForwardMsg.ScriptFinishedStatus.FINISHED_WITH_COMPILE_ERROR &&
+      (finishedRun === undefined ||
+        finishedRun.scriptRunId === this.pageAutoRerunRunId)
+    ) {
+      this.pendingPageAutoRerunSeconds = undefined
+      this.suspendedPageAutoRerunSeconds = null
+    }
 
     if (
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY ||
@@ -2018,10 +2375,13 @@ export class App extends PureComponent<Props, State> {
         })
       })
 
+      const cleanupFragmentIds = finishedRun?.cleanupFragmentIds
       if (
-        status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY ||
-        status ===
-          ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+        finishedRun &&
+        cleanupFragmentIds &&
+        (status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY ||
+          status ===
+            ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY)
       ) {
         // Clear any stale elements left over from the previous run.
         // We only do that for completed runs, not for runs that were finished early
@@ -2030,13 +2390,23 @@ export class App extends PureComponent<Props, State> {
         // leftover elements will be cleared after finished successfully.
         // We also don't do this if our script had a compilation error and didn't
         // finish successfully.
+        // Skip a full-app cleanup once a later run has started (an error run
+        // sent while this run was still executing, whose finish has already
+        // cleaned up): it would drop that run's nodes. Fragment cleanup is
+        // safe, because any later write restamps the blocks on its path.
         this.setState(
-          ({ scriptRunId, fragmentIdsThisRun, elements }) => {
+          ({ elements, scriptRunId }) => {
+            if (
+              finishedRun.fragmentIds.length === 0 &&
+              scriptRunId !== finishedRun.scriptRunId
+            ) {
+              return null
+            }
             return {
-              // Apply any pending elements that haven't been applied.
               elements: elements.clearStaleNodes(
-                scriptRunId,
-                fragmentIdsThisRun
+                finishedRun.scriptRunId,
+                cleanupFragmentIds,
+                finishedRun.droppedFragmentIds
               ),
             }
           },
@@ -2053,6 +2423,7 @@ export class App extends PureComponent<Props, State> {
       // before a NewSession message is processed. This issue should not
       // disrupt users and is not a critical need for the message cache
       if (
+        cleanupFragmentIds &&
         this.connectionManager !== null &&
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN &&
         this.sessionInfo.isSet &&
@@ -2060,14 +2431,17 @@ export class App extends PureComponent<Props, State> {
         // a NewSession message after the latest rerun request. This is done
         // to ignore finished messages from previous script runs, which would
         // cause issues with deleting cached messages that are needed for the
-        // current script run.
+        // current script run. Read the flag here, not in a setState callback:
+        // a later NewSession can set it before React commits.
         this.hasReceivedNewSession
       ) {
         this.connectionManager.incrementMessageCacheRunCount(
           this.sessionInfo.current.maxCachedMessageAge,
-          this.state.fragmentIdsThisRun
+          cleanupFragmentIds
         )
       }
+
+      this.applyPendingPageAutoRerun(status, finishedRun)
     }
   }
 
@@ -2164,16 +2538,28 @@ export class App extends PureComponent<Props, State> {
   }
 
   /**
-   * Update pendingElementsBuffer with the given Delta and set up a timer to
-   * update state.elements. This buffer allows us to process Deltas quickly
-   * without spamming React with too many of render() calls.
+   * Applies one delta to the element tree.
+   *
+   * Logs and drops a delta whose metadata has no usable delta path. A usable
+   * path has at least a root container and an index within it. React runs the
+   * setState updater after handleMessage's try/catch returns, so a throw from
+   * applyDelta there would make React unmount the app.
    */
   handleDeltaMsg = (
     deltaMsg: Delta,
-    metadataMsg: ForwardMsgMetadata,
+    metadataMsg: ForwardMsgMetadata | null | undefined,
     elementHash?: string
   ): void => {
-    // Use functional state update to ensure we have latest elements
+    if (!metadataMsg || metadataMsg.deltaPath.length < 2) {
+      LOG.error(
+        `Dropping a ${deltaMsg.type} delta with a missing or invalid delta path.`
+      )
+      return
+    }
+
+    // A delta belongs to the run of the most recent new_session before it.
+    // Reading scriptRunId from prevState (not this.state) keeps that true,
+    // because React applies queued updaters in order.
     this.setState(prevState => ({
       elements: prevState.elements.applyDelta(
         prevState.scriptRunId,
@@ -2217,7 +2603,7 @@ export class App extends PureComponent<Props, State> {
 
     // It's not a problem that we're mucking around with private fields since
     // this is a test-only method anyway.
-    // @ts-expect-error
+    // @ts-expect-error - test-only access to the private websocket message cache
     this.connectionManager?.websocketConnection?.cache.messages.clear()
   }
 
@@ -2231,6 +2617,135 @@ export class App extends PureComponent<Props, State> {
       clearInterval(timer)
     })
     this.autoRerunIntervals.clear()
+    this.resetPageAutoRerunState()
+  }
+
+  /**
+   * Clear the active page-level auto-rerun timer, pending/suspended intervals,
+   * and user-fragment deferral guards, and detach from the current script run
+   * so stale finishes cannot re-arm it.
+   */
+  private resetPageAutoRerunState(): void {
+    this.clearPageAutoRerun()
+    this.pendingPageAutoRerunSeconds = undefined
+    this.pageAutoRerunRunId = null
+    this.suspendedPageAutoRerunSeconds = null
+    this.pendingUserFragmentIds.clear()
+    this.runningUserFragmentRunIds.clear()
+    this.hasPendingFragmentFollowup = false
+  }
+
+  /**
+   * Returns whether a user-initiated fragment rerun is awaiting `NewSession`
+   * or currently executing.
+   */
+  private hasInFlightUserFragmentRerun(): boolean {
+    return (
+      this.pendingUserFragmentIds.size > 0 ||
+      this.runningUserFragmentRunIds.size > 0 ||
+      this.hasPendingFragmentFollowup
+    )
+  }
+
+  /**
+   * Apply the last `run_every` value recorded via `PageConfig` once the
+   * current run completes (an early fragment rerun leaves it pending for its
+   * continuation). A full run omitting `run_every` clears the timer; a
+   * fragment run preserves it, restores a suspended timer on redirect, and
+   * keeps the countdown when reapplying the same interval.
+   */
+  private applyPendingPageAutoRerun(
+    status: ForwardMsg.ScriptFinishedStatus,
+    finishedRun: FinishedRun | undefined
+  ): void {
+    if (this.pageAutoRerunRunId === null) {
+      return
+    }
+
+    const isFullRun =
+      status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+    const isFragmentRun =
+      status ===
+      ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+    if (!isFullRun && !isFragmentRun) {
+      return
+    }
+
+    // Ignore stale finishes once a newer run has started.
+    // A finish without run identity (sent when the server handles a BackMsg
+    // exception) cannot be stale-checked, so apply it.
+    if (
+      finishedRun !== undefined &&
+      finishedRun.scriptRunId !== this.pageAutoRerunRunId
+    ) {
+      return
+    }
+
+    const suspendedInterval = this.suspendedPageAutoRerunSeconds
+    this.suspendedPageAutoRerunSeconds = null
+
+    const nextInterval = this.pendingPageAutoRerunSeconds
+    this.pendingPageAutoRerunSeconds = undefined
+
+    if (nextInterval === undefined) {
+      // No call in this run passed `run_every`. A full run's `NewSession` has
+      // already cleared the timer; clearing again covers a finish without run
+      // identity. If a full rerun was redirected into a keyed fragment rerun
+      // (e.g. a widget callback calling `st.rerun("charts")`), restore the
+      // timer that was suspended when the interaction started.
+      if (isFullRun) {
+        this.clearPageAutoRerun()
+      } else if (suspendedInterval !== null) {
+        this.armPageAutoRerun(suspendedInterval)
+      }
+      return
+    }
+
+    if (nextInterval > 0) {
+      // Preserve the active countdown when a fragment-only run reapplies the
+      // same interval, so frequent fragment runs cannot starve the page timer.
+      if (isFragmentRun && this.pageAutoRerun?.interval === nextInterval) {
+        return
+      }
+      this.armPageAutoRerun(nextInterval)
+    } else {
+      this.clearPageAutoRerun()
+    }
+  }
+
+  /**
+   * Start (or replace) the page-level `run_every` interval timer.
+   */
+  private armPageAutoRerun(intervalSeconds: number): void {
+    this.clearPageAutoRerun()
+
+    const delayMs = Math.min(intervalSeconds * 1000, MAX_TIMER_DELAY_MS)
+    // Use setInterval even though a sent tick immediately clears the timer via
+    // sendRerunBackMsg: repeating lets skipped ticks (disconnected, open user
+    // st.dialog, queued widget flush, or in-flight user fragment rerun) retry
+    // on the next interval.
+    const timer = setInterval(() => {
+      if (
+        !this.isServerConnected() ||
+        hasOpenUserDialog() ||
+        this.widgetMgr.hasPendingFlush() ||
+        this.hasInFlightUserFragmentRerun()
+      ) {
+        return
+      }
+      this.widgetMgr.sendUpdateWidgetsMessage(undefined, true)
+    }, delayMs)
+    this.pageAutoRerun = { timer, interval: intervalSeconds }
+  }
+
+  /**
+   * Clear the active page-level auto-rerun interval, if one exists.
+   */
+  private clearPageAutoRerun(): void {
+    if (this.pageAutoRerun !== null) {
+      clearInterval(this.pageAutoRerun.timer)
+      this.pageAutoRerun = null
+    }
   }
 
   /**
@@ -2298,9 +2813,15 @@ export class App extends PureComponent<Props, State> {
   onPageChange = (
     pageScriptHash: string,
     queryString?: string,
-    preserveQueryParams?: boolean
+    preserveQueryParams?: boolean,
+    isHistoryNavigation?: boolean
   ): void => {
-    const { elements, mainScriptHash } = this.state
+    const {
+      elements,
+      mainScriptHash,
+      currentPageScriptHash,
+      pendingPageScriptHash,
+    } = this.state
 
     // We are about to change the page, so clear all auto reruns
     // This also happens in handleNewSession, but it might be too late compared
@@ -2326,8 +2847,46 @@ export class App extends PureComponent<Props, State> {
       pageScriptHash,
       undefined,
       queryString,
-      preserveQueryParams
+      preserveQueryParams,
+      isHistoryNavigation
     )
+
+    // Update the UI optimistically instead of waiting for NewSession:
+    // - Keep state.elements intact so late deltas from the old page apply safely.
+    // - Keep state.currentPageScriptHash on the confirmed page so overlapping
+    //   clicks still apply page-change query-param filtering.
+    // Skip clicks on the confirmed page unless they cancel a pending switch.
+    if (
+      this.isServerConnected() &&
+      this.getBaseUriParts() &&
+      pageScriptHash &&
+      (pageScriptHash !== currentPageScriptHash ||
+        pendingPageScriptHash !== null)
+    ) {
+      if (pageScriptHash !== currentPageScriptHash) {
+        // Seed the cache with nextPageElements (already filtered for
+        // activeWidgetIds) so the first optimistic render avoids filtering twice.
+        this.pendingPageElementsCache = {
+          elements,
+          mainScriptHash,
+          result: nextPageElements,
+        }
+      }
+      this.setState(prevState => ({
+        pendingPageScriptHash:
+          pageScriptHash === prevState.currentPageScriptHash
+            ? null
+            : pageScriptHash,
+        // Only move scriptRunState from NOT_RUNNING. With runner.fastReruns
+        // (default), the server replaces a running script without emitting
+        // scriptIsRunning updates, so RERUN_REQUESTED would stay set after the
+        // new run finishes.
+        scriptRunState:
+          prevState.scriptRunState === ScriptRunState.NOT_RUNNING
+            ? ScriptRunState.RERUN_REQUESTED
+            : prevState.scriptRunState,
+      }))
+    }
   }
 
   isAppInReadyState = (prevState: Readonly<State>): boolean => {
@@ -2345,7 +2904,8 @@ export class App extends PureComponent<Props, State> {
     pageScriptHash?: string,
     isAutoRerun?: boolean,
     queryStringOverride?: string,
-    preserveQueryParams?: boolean
+    preserveQueryParams?: boolean,
+    isHistoryNavigation?: boolean
   ): void => {
     const baseUriParts = this.getBaseUriParts()
     if (!baseUriParts) {
@@ -2357,40 +2917,57 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { currentPageScriptHash } = this.state
+    const { currentPageScriptHash, pendingPageScriptHash, queryParams } =
+      this.state
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
-    const contextInfo = {
-      timezone: getTimezone(),
-      timezoneOffset: getTimezoneOffset(),
-      locale: getLocaleLanguage(),
-      url: getUrl(),
-      isEmbedded: isEmbed(),
-      colorScheme: this.getThemeColorScheme(),
-    }
+    const implicitPageScriptHash =
+      pendingPageScriptHash ?? currentPageScriptHash
 
     if (pageScriptHash) {
       // The user specified exactly which page to run. We can simply use this
       // value in the BackMsg we send to the server.
-      if (pageScriptHash !== currentPageScriptHash && !preserveQueryParams) {
-        // When switching pages, preserve only embed params and widget-bound params.
-        // All other params (like ?foo=bar) should be cleared.
+      const isPageChange = pageScriptHash !== currentPageScriptHash
+      // `st.page_link` always passes a query string ("" when `query_params` is
+      // omitted), so a link to the current page replaces params not bound to a
+      // widget, like a page change does. Back/Forward also passes one, but with
+      // preserveQueryParams, so the URL it restored is left alone. The sidebar,
+      // top nav, and logo omit the query string and keep the current params.
+      const isSamePageLinkNavigation =
+        !isPageChange && queryStringOverride !== undefined
+      if (
+        (isPageChange || isSamePageLinkNavigation) &&
+        preserveQueryParams !== true
+      ) {
+        // Keep embed and widget-bound params, drop the rest, then append the
+        // caller's query string (if any).
         const filteredParams = this.widgetMgr.filterParamsForPageChange(
           preserveEmbedQueryParams()
         )
         queryString = getQueryString(queryStringOverride, filteredParams)
-        this.setState({ queryParams: queryString })
-        this.hostCommunicationMgr.sendMessageToHost({
-          type: "SET_QUERY_PARAM",
-          queryParams: queryString ? `?${queryString}` : "",
-        })
+        if (isPageChange) {
+          // maybeUpdatePageUrl pushes the URL once the new page's name arrives.
+          this.syncQueryParams(queryString)
+        } else {
+          // maybeUpdatePageUrl skips same-page runs, so update the URL here.
+          this.applyQueryStringToUrl(queryString)
+        }
       }
-    } else if (currentPageScriptHash) {
-      // The user didn't specify which page to run, which happens when they
-      // click the "Rerun" button in the main menu. In this case, we
-      // rerun the current page.
-      pageScriptHash = currentPageScriptHash
+    } else if (implicitPageScriptHash) {
+      // When the caller omits pageScriptHash (e.g. a widget interaction or the
+      // main menu's "Rerun" action), target the pending page so the rerun does
+      // not cancel an in-flight switch.
+      pageScriptHash = implicitPageScriptHash
+      // getQueryString() treats "" as unset and falls back to the URL, which
+      // still holds the outgoing page's params until PageInfo arrives. Send the
+      // destination's filtered params as-is instead.
+      if (
+        pendingPageScriptHash !== null &&
+        queryStringOverride === undefined
+      ) {
+        queryString = normalizeQueryString(queryParams)
+      }
     } else {
       let pathname
       if (StreamlitConfig.MAIN_PAGE_BASE_URL) {
@@ -2413,8 +2990,35 @@ export class App extends PureComponent<Props, State> {
       pageScriptHash = ""
     }
 
+    // Built after the page-hash branch so same-page `st.page_link` clicks
+    // report the updated URL in `st.context.url` on this rerun.
+    const contextInfo = {
+      timezone: getTimezone(),
+      timezoneOffset: getTimezoneOffset(),
+      locale: getLocaleLanguage(),
+      url: getUrl(),
+      isEmbedded: isEmbed(),
+      colorScheme: this.getThemeColorScheme(),
+    }
+
     const cachedMessageHashes =
       this.connectionManager?.getCachedMessageHashes() ?? []
+
+    this.rerunEpoch += 1
+    if (isHistoryNavigation === true) {
+      this.historyNavigationEpoch = this.rerunEpoch
+    } else if (
+      isAutoRerun === true &&
+      // Only re-stick while a history BackMsg is still awaiting NewSession
+      // (backend pending coalesce). Do not re-stick after the history run's
+      // NewSession (a later auto-rerun is a separate interrupt) or after a
+      // superseding widget BackMsg (epoch gap — last-wins already dropped the
+      // history bit on the backend).
+      !this.hasReceivedNewSession &&
+      this.historyNavigationEpoch === this.rerunEpoch - 1
+    ) {
+      this.historyNavigationEpoch = this.rerunEpoch
+    }
 
     this.sendBackMsg(
       new BackMsg({
@@ -2425,11 +3029,35 @@ export class App extends PureComponent<Props, State> {
           pageName,
           fragmentId,
           isAutoRerun,
+          isHistoryNavigation,
           cachedMessageHashes,
           contextInfo,
         },
       })
     )
+    if (!fragmentId) {
+      // Reset page auto-rerun state while a full rerun is in flight:
+      // - Suspend the timer so a tick cannot fire before NewSession and preempt
+      //   a user trigger (e.g. button click or form submit).
+      // - Detach from the prior run so stale finishes cannot re-arm it.
+      // - Remember the suspended interval so reconnect recovery can re-trigger
+      //   the run on reconnect, and keyed-fragment callback redirects can
+      //   restore the timer.
+      const suspendedInterval =
+        this.pageAutoRerun?.interval ?? this.suspendedPageAutoRerunSeconds
+      this.resetPageAutoRerunState()
+      this.suspendedPageAutoRerunSeconds = suspendedInterval
+    } else if (
+      isAutoRerun !== true &&
+      (this.pageAutoRerun !== null ||
+        this.suspendedPageAutoRerunSeconds !== null ||
+        (this.pendingPageAutoRerunSeconds ?? 0) > 0)
+    ) {
+      // Defer page auto-rerun ticks while a user-triggered fragment rerun is
+      // pending or running so a page tick cannot preempt the fragment runner
+      // and drop one-shot triggers (e.g. button clicks or form submits).
+      this.pendingUserFragmentIds.add(fragmentId)
+    }
     // Reset hasReceivedNewSession to false to ensure that we are aware
     // if a finished message is from a previous script run.
     this.hasReceivedNewSession = false
@@ -2453,6 +3081,7 @@ export class App extends PureComponent<Props, State> {
     const backMsg = new BackMsg({ stopScript: true })
     backMsg.type = "stopScript"
     this.sendBackMsg(backMsg)
+    this.resetPageAutoRerunState()
     this.setState({ scriptRunState: ScriptRunState.STOP_REQUESTED })
   }
 
@@ -2600,7 +3229,7 @@ export class App extends PureComponent<Props, State> {
     } catch {
       windowToPrint = window
     } finally {
-      if (!windowToPrint) windowToPrint = window
+      windowToPrint ??= window
       windowToPrint.print()
     }
   }
@@ -2761,9 +3390,11 @@ export class App extends PureComponent<Props, State> {
   private readonly hasAppDefinedMenuItems = (): boolean => {
     const { menuItems } = this.state
     return Boolean(
+      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank about text still lets other menu items count
       menuItems?.aboutSectionMd ||
-      (menuItems?.getHelpUrl && !menuItems?.hideGetHelp) ||
-      (menuItems?.reportABugUrl && !menuItems?.hideReportABug)
+      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank help url still lets the bug-report item count
+      (menuItems?.getHelpUrl && menuItems.hideGetHelp !== true) ||
+      (menuItems?.reportABugUrl && menuItems.hideReportABug !== true)
     )
   }
 
@@ -2794,6 +3425,28 @@ export class App extends PureComponent<Props, State> {
     return isToolbarAllowedInEmbed && hasContentToShow
   }
 
+  /**
+   * Returns the main-script-only view of `elements` shown while a page switch
+   * is pending, memoized so unrelated re-renders keep a stable `AppRoot`.
+   */
+  private getMainScriptOnlyElements(
+    elements: AppRoot,
+    mainScriptHash: string
+  ): AppRoot {
+    if (
+      this.pendingPageElementsCache?.elements === elements &&
+      this.pendingPageElementsCache.mainScriptHash === mainScriptHash
+    ) {
+      return this.pendingPageElementsCache.result
+    }
+    const result = this.appNavigation.clearPageElements(
+      elements,
+      mainScriptHash
+    )
+    this.pendingPageElementsCache = { elements, mainScriptHash, result }
+    return result
+  }
+
   override render(): JSX.Element {
     const {
       allowRunOnSave,
@@ -2811,6 +3464,8 @@ export class App extends PureComponent<Props, State> {
       expandSidebarNav,
       sidebarNavVisibleItems,
       currentPageScriptHash,
+      pendingPageScriptHash,
+      mainScriptHash,
       hostHideSidebarNav,
       pageLinkBaseUrl,
       sidebarChevronDownshift,
@@ -2823,6 +3478,13 @@ export class App extends PureComponent<Props, State> {
       navigationPosition,
       scriptChangedOnDisk,
     } = this.state
+
+    const displayedPageScriptHash =
+      pendingPageScriptHash ?? currentPageScriptHash
+    const displayedElements =
+      pendingPageScriptHash !== null
+        ? this.getMainScriptOnlyElements(elements, mainScriptHash)
+        : elements
 
     // Always use sidebar navigation on mobile, regardless of the server setting
     const effectiveNavigationPosition = this.props.isMobileViewport
@@ -2861,11 +3523,11 @@ export class App extends PureComponent<Props, State> {
         initialSidebarWidth={this.state.initialSidebarWidth}
         appRootRef={this.appRootRef}
         pageLinkBaseUrl={pageLinkBaseUrl}
-        currentPageScriptHash={currentPageScriptHash}
+        currentPageScriptHash={displayedPageScriptHash}
         onPageChange={this.onPageChange}
         navSections={navSections}
         appPages={appPages}
-        appLogo={elements.logo}
+        appLogo={displayedElements.logo}
         sidebarChevronDownshift={sidebarChevronDownshift}
         expandSidebarNav={expandSidebarNav}
         sidebarNavVisibleItems={sidebarNavVisibleItems}
@@ -2937,7 +3599,7 @@ export class App extends PureComponent<Props, State> {
             <AppView
               endpoints={this.endpoints}
               sendMessageToHost={this.hostCommunicationMgr.sendMessageToHost}
-              elements={elements}
+              elements={displayedElements}
               widgetMgr={this.widgetMgr}
               uploadClient={this.uploadClient}
               navigationPosition={effectiveNavigationPosition}

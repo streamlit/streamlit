@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from numbers import Integral, Real
 from typing import (
     TYPE_CHECKING,
@@ -30,6 +30,7 @@ from typing import (
     overload,
 )
 
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.js_number import JSNumber, JSNumberBoundsException
 from streamlit.elements.lib.layout_utils import create_layout_config
@@ -117,7 +118,7 @@ SliderReturn: TypeAlias = (
 SECONDS_TO_MICROS: Final = 1000 * 1000
 DAYS_TO_MICROS: Final = 24 * 60 * 60 * SECONDS_TO_MICROS
 
-UTC_EPOCH: Final = datetime(1970, 1, 1, tzinfo=timezone.utc)
+UTC_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 
 SUPPORTED_TYPES: Final = {
     Integral: SliderProto.INT,
@@ -142,6 +143,10 @@ _MIN_SAFE_DAY: Final = (datetime(1970, 1, 1) - _SAFE_TIMELIKE_SPAN).date() + tim
 _MAX_SAFE_DAY: Final = (datetime(1970, 1, 1) + _SAFE_TIMELIKE_SPAN).date() - timedelta(
     days=1
 )
+
+
+def _int_to_float(value: Any) -> Any:
+    return float(value) if isinstance(value, Integral) else value
 
 
 def _time_to_datetime(time_: time) -> datetime:
@@ -212,7 +217,7 @@ def _datetime_to_micros(dt: datetime) -> int:
     # as it is in the given datetime object, we just set the tzinfo to UTC and
     # do not do any timezone conversions. Only the backend knows about
     # original timezone and will replace the UTC timestamp in the deserialization.
-    utc_dt = dt.replace(tzinfo=timezone.utc)
+    utc_dt = dt.replace(tzinfo=UTC)
     return _delta_to_micros(utc_dt - UTC_EPOCH)
 
 
@@ -305,8 +310,8 @@ class SliderSerde:
 
 
 class SliderMixin:
-    # If min/max/value/step are not provided, then we return an int.
-    # if ONLY step is provided, then it must be an int and we return an int.
+    # No bounds or value, and step omitted or an int: return an int.
+    # A float step is handled by the numeric overload below.
     @overload
     def slider(
         self,
@@ -648,6 +653,12 @@ class SliderMixin:
             - ``"accounting"``: Show in accounting format with parentheses for negatives.
             - ``"bytes"``: Show in byte units (e.g. ``1.2KB``).
 
+            If ``step`` is a whole number, the ``"dollar"``, ``"euro"``, and
+            ``"accounting"`` formats show whole amounts without decimals (e.g.
+            ``$1,234`` instead of ``$1,234.00``). Sliders with a fractional
+            ``step`` keep the decimals. To always show two decimals, use a
+            printf-style format string such as ``"$%,.2f"`` or ``"€%,.2f"``.
+
             For information about printf-style format strings, see
             `sprintf.js
             <https://github.com/alexei/sprintf.js?tab=readme-ov-file#format-specification>`_.
@@ -791,8 +802,11 @@ class SliderMixin:
         Returns
         -------
         int/float/date/time/datetime or tuple of int/float/date/time/datetime
-            The current value of the slider widget. The return type will match
-            the data type of the value parameter.
+            The current value of the slider widget. The return type matches
+            the numeric or date/time type of ``value``, ``min_value``,
+            ``max_value``, and ``step``. Mixing ``int`` and ``float`` across
+            those arguments makes a float slider that returns ``float``
+            values.
 
         Examples
         --------
@@ -960,6 +974,18 @@ class SliderMixin:
         # Simplify future logic by always making value a list
         prepared_value: Sequence[SliderScalar] = [value] if single_value else value  # ty: ignore[invalid-assignment]
 
+        # Mixing ints and floats makes a float slider, so an int default taken
+        # from data (value=25) works with float bounds (max_value=60.0).
+        value_and_bounds = [*prepared_value, min_value, max_value, step]
+        if all(a is None or isinstance(a, Real) for a in value_and_bounds) and any(
+            isinstance(a, Real) and not isinstance(a, Integral)
+            for a in value_and_bounds
+        ):
+            prepared_value = [_int_to_float(v) for v in prepared_value]
+            min_value = _int_to_float(min_value)
+            max_value = _int_to_float(max_value)
+            step = _int_to_float(step)
+
         def value_to_generic_type(v: Any) -> SliderProto.DataType.ValueType:
             if isinstance(v, Integral):
                 return SUPPORTED_TYPES[Integral]
@@ -1115,6 +1141,11 @@ class SliderMixin:
         else:
             # Empty list, so let's just use the outer bounds
             prepared_value = [min_value, max_value]
+
+        # The effective bounds and step in their own types, for the agent API:
+        # below, dates and times become microseconds, which is the wire format
+        # rather than anything a client could compare a date against.
+        described_bounds = (min_value, max_value, step)
 
         # Bounds checks. JSNumber produces human-readable exceptions that
         # we re-raise as StreamlitJSNumberBoundsError.
@@ -1285,12 +1316,36 @@ class SliderMixin:
             slider_proto.set_value = True
 
         layout_config = create_layout_config(width=width)
+        # Times and datetimes are reported without an offset, which the
+        # standard `time` and `date-time` formats require.
+        value_item = {
+            SliderProto.INT: agent_spec.INTEGER,
+            SliderProto.FLOAT: agent_spec.NUMBER,
+            SliderProto.DATE: agent_spec.DATE,
+        }.get(data_type, agent_spec.STRING)
 
         self.dg._enqueue(
             "slider",
             slider_proto,
             layout_config=layout_config,
             has_one_shot_effect=widget_state.value_changed,
+            agent_props=agent_spec.element(
+                "slider",
+                key=element_id,
+                action="value",
+                value_schema=value_item
+                if single_value
+                else agent_spec.range_of(value_item),
+                label=label,
+                min_value=described_bounds[0],
+                max_value=described_bounds[1],
+                step=described_bounds[2],
+                format=format,
+                help=slider_proto.help or None,
+                disabled=disabled,
+                label_visibility=label_visibility,
+                on_change="ignore" if on_change == "ignore" else "rerun",
+            ),
         )
         return cast("SliderReturn", widget_state.value)
 

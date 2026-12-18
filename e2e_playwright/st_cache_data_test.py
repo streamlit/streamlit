@@ -78,6 +78,19 @@ def test_that_replay_element_works_as_expected(app: Page):
 
 
 @pytest.mark.only_browser("chromium")
+def test_cache_data_max_size_eviction_and_oversized_entry(app: Page) -> None:
+    """max_size evicts the LRU entry while retaining a lone oversized value."""
+    click_button(app, "Run cache_data max_size test")
+    expect(app.get_by_test_id("stException")).to_have_count(0)
+    expect(
+        app.get_by_text(
+            "cache_data max_size executions: a=1, b=2, c=1; oversized=1",
+            exact=True,
+        )
+    ).to_be_visible()
+
+
+@pytest.mark.only_browser("chromium")
 def test_async_cache_data_miss_hit_spinner_and_replay(
     app: Page, app_server_extra_env: dict[str, str]
 ):
@@ -111,7 +124,7 @@ def test_st_audio_player_and_video_player(app: Page):
 
     expect(audio).to_be_visible()
     expect(audio).to_have_attribute("controls", "")
-    expect(audio).to_have_attribute("src", re.compile(r"^.*\.wav$", re.IGNORECASE))
+    expect(audio).to_have_attribute("src", re.compile(r"^.*\.mp3$", re.IGNORECASE))
     audio_src = audio.get_attribute("src")
 
     video_player = app.get_by_test_id("stVideo")

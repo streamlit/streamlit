@@ -23,6 +23,7 @@ from google.protobuf.message import Message
 
 from streamlit import util
 from streamlit.proto.Common_pb2 import ChatInputValue as ChatInputValueProto
+from streamlit.proto.Common_pb2 import StringTriggerValue as StringTriggerValueProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 
 if TYPE_CHECKING:
@@ -65,6 +66,8 @@ class RerunData:
     is_fragment_scoped_rerun: bool = False
     # set to true when a script is rerun by the fragment auto-rerun mechanism
     is_auto_rerun: bool = False
+    # set to true when browser back/forward changed the URL (popstate)
+    is_history_navigation: bool = False
     # Active trigger values whose callbacks already ran. These are applied after
     # fresh widget callbacks so the script body can observe them without
     # dispatching their callbacks again.
@@ -126,11 +129,12 @@ def _coalesce_widget_states(
     old_states: WidgetStates | None,
     new_states: WidgetStates | None,
 ) -> WidgetStates | None:
-    """Merge an older WidgetStates into a newer one, returning the result.
+    """Merge an older WidgetStates into a newer one.
 
-    For most widgets the newer value wins.  Button and chat-input triggers are
-    special: an active trigger in ``old_states`` carries forward so rapid clicks
-    aren't lost.
+    The client clears a trigger as soon as it sends the rerun, so a later request
+    often omits it. The merge keeps that active trigger. The newer value still
+    wins for ordinary widgets, for a different value type, and for a newer active
+    trigger of the same type.
     """
     if not old_states and not new_states:
         return None
@@ -145,7 +149,9 @@ def _coalesce_widget_states(
 
     trigger_value_types = [
         ("trigger_value", False),
+        ("string_trigger_value", StringTriggerValueProto(data=None)),
         ("chat_input_value", ChatInputValueProto(data=None)),
+        ("json_trigger_value", ""),
     ]
     for old_state in old_states.widgets:
         for trigger_value_type, unset_value in trigger_value_types:
@@ -163,9 +169,8 @@ def _coalesce_widget_states(
                 # e2e_playwright/test_fragment_queue_test.py
                 if not new_trigger_val or (
                     # Ensure the corresponding new_state is also a trigger;
-                    # otherwise, a widget that was previously a
-                    # button/chat_input but no longer is could get a bad
-                    # value.
+                    # otherwise, a widget that previously used a trigger but
+                    # no longer does could get a bad value.
                     new_trigger_val.WhichOneof("value") == trigger_value_type
                     # We only want to take the value of old_state if
                     # new_trigger_val is unset as the old value may be
@@ -410,6 +415,23 @@ class ScriptRequests:
                 cached_message_hashes=new_data.cached_message_hashes,
                 is_fragment_scoped_rerun=is_fragment_scoped_rerun,
                 is_auto_rerun=new_data.is_auto_rerun,
+                # Use the newer request's history flag. Preserve a pending flag
+                # only across an automatic rerun so a timer cannot cancel URL
+                # restoration. A widget interaction that lands while a history
+                # rerun is still pending therefore drops the history bit: the
+                # coalesced run keeps the restored query_string, but stale
+                # widget state can win and will not be written back to the URL
+                # (has_param is already true). Leaving that desync until the
+                # next interaction is an accepted limitation; writing the
+                # surviving widget value back would fight the user's click and
+                # the restored URL.
+                is_history_navigation=(
+                    new_data.is_history_navigation
+                    or (
+                        self._rerun_data.is_history_navigation
+                        and new_data.is_auto_rerun
+                    )
+                ),
                 replay_trigger_states=coalesced_replay_states,
                 replay_trigger_values=coalesced_replay_values,
                 context_info=new_data.context_info,

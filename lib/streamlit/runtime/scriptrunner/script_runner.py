@@ -16,25 +16,27 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import inspect
 import sys
 import threading
 import types
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from enum import Enum
 from timeit import default_timer as timer
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from streamlit import config, runtime, util
-from streamlit.errors import FragmentStorageKeyError
+from streamlit.connections import query_telemetry
+from streamlit.errors import FragmentStorageKeyError, StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ClientState_pb2 import ClientState
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.runtime.metrics_util import (
     create_page_profile_message,
     format_uncaught_exception,
+    read_cpu_clocks,
     to_microseconds,
 )
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner.exec_code import (
     exec_func_with_error_handling,
     modified_sys_path,
@@ -43,6 +45,7 @@ from streamlit.runtime.scriptrunner_utils.exceptions import (
     RerunException,
     StopException,
 )
+from streamlit.runtime.scriptrunner_utils.run_descriptor import RunDescriptor
 from streamlit.runtime.scriptrunner_utils.script_requests import (
     RerunData,
     ScriptRequests,
@@ -66,6 +69,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from streamlit.runtime.fragment import FragmentStorage
+    from streamlit.runtime.pages_manager import PagesManager
     from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
     from streamlit.runtime.scriptrunner.script_cache import ScriptCache
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -75,6 +79,34 @@ if TYPE_CHECKING:
     from streamlit.watcher.local_sources_watcher import LocalSourcesWatcher
 
 _LOGGER: Final = get_logger(__name__)
+
+
+def _invoke_script_entrypoint(entrypoint: Callable[[], Any]) -> None:
+    """Invoke a callable entrypoint and reject awaitable or generator results."""
+    result = entrypoint()
+    if not (
+        inspect.isawaitable(result)
+        or inspect.isgenerator(result)
+        or inspect.isasyncgen(result)
+    ):
+        return
+
+    # Best-effort synchronous cleanup so rejected coroutines, generators, and
+    # futures don't leak or emit unawaited-coroutine warnings (async generators
+    # cannot be closed synchronously without an event loop).
+    try:
+        if callable(close_fn := getattr(result, "close", None)):
+            close_fn()
+        elif callable(cancel_fn := getattr(result, "cancel", None)):
+            cancel_fn()
+    except Exception:
+        _LOGGER.debug("Failed to close rejected entrypoint result.", exc_info=True)
+
+    raise StreamlitAPIException(
+        "st.App callable entrypoints must not return an awaitable or generator. "
+        "Run that work synchronously and return a normal value instead.",
+        error_id="app-callable-returns-awaitable-or-generator",
+    )
 
 
 class ScriptRunnerEvent(Enum):
@@ -195,6 +227,7 @@ class ScriptRunner:
         event_loop: asyncio.AbstractEventLoop,
         on_script_error: OnScriptErrorHandler | None = None,
         local_sources_watcher: LocalSourcesWatcher | None = None,
+        script_entrypoint: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the ScriptRunner.
 
@@ -250,6 +283,10 @@ class ScriptRunner:
             never closes it. After this runner emits ``SHUTDOWN``, it no longer
             uses the loop. The caller determines when no other runner is using
             the loop and it is safe to close.
+
+        script_entrypoint
+            Zero-argument callable invoked on each full rerun. If ``None``,
+            the runner executes the script file.
         """
         self._session_id = session_id
         self._main_script_path = main_script_path
@@ -264,6 +301,7 @@ class ScriptRunner:
 
         self._pages_manager = pages_manager
         self._local_sources_watcher = local_sources_watcher
+        self._script_entrypoint = script_entrypoint
         self._requests = ScriptRequests()
         self._requests.request_rerun(initial_rerun_data)
 
@@ -273,9 +311,15 @@ class ScriptRunner:
         # receiver(sender, event=..., **payload); events not listed below carry
         # no payload:
         # - ENQUEUE_FORWARD_MSG: forward_msg
-        # - SCRIPT_STOPPED_WITH_COMPILE_ERROR: exception
+        # - SCRIPT_STARTED: page_script_hash, fragment_ids_this_run, pages,
+        #   run_descriptor
+        # - SCRIPT_STOPPED_WITH_COMPILE_ERROR: exception, run_descriptor
+        # - SCRIPT_STOPPED_WITH_SUCCESS: run_descriptor
+        # - FRAGMENT_STOPPED_WITH_SUCCESS: run_descriptor
+        # - SCRIPT_STOPPED_FOR_RERUN: run_descriptor
         # - SHUTDOWN: client_state (None if setup failed before context creation)
-        # - SCRIPT_STARTED: page_script_hash, fragment_ids_this_run, pages
+        # Each run creates one RunDescriptor and sends the same one on its start
+        # and finish events, so AppSession can tag both messages with that run.
         self.on_event = Signal()
 
         # Set to true while we're executing. Used by
@@ -654,6 +698,15 @@ class ScriptRunner:
             )
 
             ctx = self._get_script_run_ctx()
+            # Read at run start, so a slow first run still reports the uptime
+            # it started with.
+            server_uptime_seconds = (
+                runtime.get_instance().uptime_seconds
+                if ctx.gather_usage_stats
+                else None
+            )
+            if ctx.gather_usage_stats:
+                query_telemetry.install_hooks_for_run()
             # Clear widget state on page change. This normally happens implicitly
             # in the script run cleanup steps, but doing it explicitly ensures
             # it happens even if a script run was interrupted.
@@ -689,6 +742,12 @@ class ScriptRunner:
                     # This prevents stale params from previous pages from seeding
                     # widgets on the new page if keys collide.
                     qp.set_initial_query_params_from_current()
+                    if rerun_data.widget_states is None:
+                        # st.switch_page sends no widget states. Treat main-script
+                        # query-param bindings as still active so the cleanup
+                        # keeps their URL params. Page-local bindings stay stale
+                        # and are removed.
+                        widget_ids = qp.widget_ids_bound_in(main_script_hash)
 
                 # Now safe to do normal cleanup - filtering already done
                 self._session_state.on_script_finished(widget_ids)
@@ -705,22 +764,29 @@ class ScriptRunner:
                 fragment_ids_this_run=fragment_ids_this_run,
                 cached_message_hashes=rerun_data.cached_message_hashes,
                 context_info=rerun_data.context_info,
+                is_history_navigation=rerun_data.is_history_navigation,
                 yield_check=self._maybe_handle_execution_control_request,
             )
             with self._join_wake_lock:
                 self._join_wake_coordinator = ctx.parallel_coordinator
 
+            run_descriptor = RunDescriptor.create(fragment_ids_this_run)
+            # AppSession._clear_queue and LocalScriptRunner take the fragment
+            # list directly, so it's sent next to the descriptor.
             self.on_event.send(
                 self,
                 event=ScriptRunnerEvent.SCRIPT_STARTED,
                 page_script_hash=page_script_hash,
                 fragment_ids_this_run=fragment_ids_this_run,
                 pages=self._pages_manager.get_pages(),
+                run_descriptor=run_descriptor,
             )
 
-            # Compile the script. Any errors thrown here will be surfaced
-            # to the user via a modal dialog in the frontend, and won't result
-            # in their previous script elements disappearing.
+            # Resolve the requested page and, for file-based runs, compile the
+            # script. Any errors thrown here will be surfaced to the user via a
+            # modal dialog in the frontend, and won't result in their previous
+            # script elements disappearing.
+            code: Any = None
             try:
                 if active_script is not None:
                     script_path = active_script["script_path"]
@@ -739,7 +805,8 @@ class ScriptRunner:
                     msg.page_not_found.page_name = rerun_data.page_name
                     ctx.enqueue(msg)
 
-                code = self._script_cache.get_bytecode(script_path)
+                if self._script_entrypoint is None:
+                    code = self._script_cache.get_bytecode(script_path)
 
             except Exception as ex:
                 # We got a compile error. Send an error event and bail immediately.
@@ -751,40 +818,51 @@ class ScriptRunner:
                     self,
                     event=ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
                     exception=ex,
+                    run_descriptor=run_descriptor,
                 )
                 return
 
-            # If we get here, we've successfully compiled our script. The next step
-            # is to run it. Errors thrown during execution will be shown to the
-            # user as ExceptionElements.
+            # If we get here, we've successfully compiled our script (or are
+            # running a callable entrypoint directly). The next step is to run
+            # it. Errors thrown during execution will be shown to the user as
+            # ExceptionElements.
+            module: types.ModuleType | None = None
+            if self._script_entrypoint is None:
+                # Create fake module. This gives us a name global namespace to
+                # execute the code in.
+                module = self._new_module("__main__")
 
-            # Create fake module. This gives us a name global namespace to
-            # execute the code in.
-            module = self._new_module("__main__")
+                # Install the fake module as the __main__ module. This allows
+                # the pickle module to work inside the user's code, since it now
+                # can know the module where the pickled objects stem from.
+                # IMPORTANT: This means we can't use "if __name__ == '__main__'" in
+                # our code, as it will point to the wrong module!!!
+                sys.modules["__main__"] = module
 
-            # Install the fake module as the __main__ module. This allows
-            # the pickle module to work inside the user's code, since it now
-            # can know the module where the pickled objects stem from.
-            # IMPORTANT: This means we can't use "if __name__ == '__main__'" in
-            # our code, as it will point to the wrong module!!!
-            sys.modules["__main__"] = module
-
-            # Add special variables to the module's globals dict.
-            # Note: The following is a requirement for the CodeHasher to
-            # work correctly. The CodeHasher is scoped to
-            # files contained in the directory of __main__.__file__, which we
-            # assume is the main script directory.
-            module.__dict__["__file__"] = script_path
+                # Add special variables to the module's globals dict.
+                # Note: The following is a requirement for the CodeHasher to
+                # work correctly. The CodeHasher is scoped to
+                # files contained in the directory of __main__.__file__, which we
+                # assume is the main script directory.
+                module.__dict__["__file__"] = script_path
 
             def code_to_exec(
-                code: str = code,
-                module: types.ModuleType = module,
+                code: Any = code,
+                module: types.ModuleType | None = module,
                 ctx: ScriptRunContext = ctx,
                 rerun_data: RerunData = rerun_data,
                 fragment_ids_this_run: list[str] | None = fragment_ids_this_run,
             ) -> None:
+                # Skip modified_sys_path for callable entrypoints: their module
+                # is already imported, and prepending its directory can
+                # double-import package submodules.
+                path_context = (
+                    nullcontext()
+                    if self._script_entrypoint is not None
+                    else modified_sys_path(self._main_script_path)
+                )
                 with (
-                    modified_sys_path(self._main_script_path),
+                    path_context,
                     self._set_execing_flag(),
                 ):
                     # Run callbacks for widgets whose values have changed.
@@ -797,6 +875,7 @@ class ScriptRunner:
                             rerun_data.widget_states,
                             replay_trigger_states=rerun_data.replay_trigger_states,
                             replay_trigger_values=rerun_data.replay_trigger_values,
+                            is_history_navigation=rerun_data.is_history_navigation,
                         )
                         # Check for pending rerun/stop requests while
                         # has_script_started is still False so on_script_finished
@@ -916,18 +995,22 @@ class ScriptRunner:
                             ctx.parallel_coordinator,
                         )
                         try:
-                            if PagesManager.uses_pages_directory:
+                            if self._script_entrypoint is not None:
+                                _invoke_script_entrypoint(self._script_entrypoint)
+                            elif self._pages_manager.is_pages_directory_enabled:
                                 _mpa_v1(self._main_script_path)
                             else:
-                                exec(code, module.__dict__)  # noqa: S102
-                            coordinator.join()
+                                exec(code, cast("types.ModuleType", module).__dict__)  # noqa: S102
+                            with _recording_parallel_fragment_wait(ctx):
+                                coordinator.join()
                         except BaseException:
                             # Always drain so in-flight worker fragments
                             # don't outlive the script run, regardless of
                             # whether the escape was a script-control
                             # exception, an uncaught user error, or an
                             # interrupt.
-                            coordinator.drain()
+                            with _recording_parallel_fragment_wait(ctx):
+                                coordinator.drain()
                             raise
                         self._fragment_storage.clear(
                             new_fragment_ids=ctx.shared.new_fragment_ids.snapshot()
@@ -938,6 +1021,7 @@ class ScriptRunner:
                     self._maybe_handle_execution_control_request()
 
             prep_time = timer() - start_time
+            cpu_start = read_cpu_clocks() if ctx.gather_usage_stats else None
             (
                 _,
                 run_without_errors,
@@ -959,24 +1043,34 @@ class ScriptRunner:
 
             if ctx.gather_usage_stats:
                 try:
+                    exec_time = to_microseconds(timer() - start_time)
+                    # Read with exec_time, so building the profile stays out of
+                    # the CPU times.
+                    cpu_end = read_cpu_clocks() if cpu_start is not None else None
                     # Create and send page profile information
                     ctx.enqueue(
                         create_page_profile_message(
                             commands=ctx.shared.tracked_commands,
-                            exec_time=to_microseconds(timer() - start_time),
+                            exec_time=exec_time,
                             prep_time=to_microseconds(prep_time),
                             uncaught_exception=(
                                 format_uncaught_exception(uncaught_exception)
                                 if uncaught_exception
                                 else None
                             ),
+                            server_uptime_seconds=server_uptime_seconds,
+                            run_start=start_time,
+                            cpu_start=cpu_start,
+                            cpu_end=cpu_end,
                         )
                     )
                 except Exception as ex:
                     # Always capture all exceptions since we want to make sure that
                     # the telemetry never causes any issues.
                     _LOGGER.debug("Failed to create page profile", exc_info=ex)
-            self._on_script_finished(ctx, finished_event, premature_stop)
+            self._on_script_finished(
+                ctx, finished_event, premature_stop, run_descriptor
+            )
 
             # # Use _log_if_error() to make sure we never ever ever stop running the
             # # script without meaning to.
@@ -988,7 +1082,11 @@ class ScriptRunner:
                 break
 
     def _on_script_finished(
-        self, ctx: ScriptRunContext, event: ScriptRunnerEvent, premature_stop: bool
+        self,
+        ctx: ScriptRunContext,
+        event: ScriptRunnerEvent,
+        premature_stop: bool,
+        run_descriptor: RunDescriptor,
     ) -> None:
         """Called when our script finishes executing, even if it finished
         early with an exception. We perform post-run cleanup here.
@@ -1011,13 +1109,15 @@ class ScriptRunner:
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
-        self.on_event.send(self, event=event)
+        self.on_event.send(self, event=event, run_descriptor=run_descriptor)
 
-        # Both cleanups below assume the body re-registered whatever is still in use, so
-        # a run that never reached its body would make everything look orphaned. The
-        # session refs were already cleared before this run, so deleting now would take
-        # files the app still displays with it. The next run that renders collects them.
-        if ctx.has_script_started:
+        # Skip orphan cleanup when:
+        # - The body never ran: this run already cleared session refs and
+        #   registered nothing, so collecting now would delete files the app
+        #   still displays. The next run that renders re-registers them.
+        # - No Runtime singleton exists: get_instance() would raise on the
+        #   script thread. There is nothing registered to collect without a Runtime.
+        if ctx.has_script_started and runtime.exists():
             # Remove orphaned files now that the script has run and files in use
             # are marked as active.
             runtime.get_instance().media_file_mgr.remove_orphaned_files()
@@ -1055,6 +1155,27 @@ def _clean_problem_modules() -> None:
         except Exception:  # noqa: S110
             # We don't want to crash the app if we can't close matplotlib
             pass
+
+
+@contextmanager
+def _recording_parallel_fragment_wait(
+    ctx: ScriptRunContext,
+) -> Generator[None, None, None]:
+    """Add the block's duration to ``parallel_fragment_usage.wait_time``.
+
+    The block is where the script thread waits for parallel fragments to finish.
+    """
+    start = timer()
+    try:
+        yield
+    finally:
+        if ctx.gather_usage_stats:
+            try:
+                ctx.shared.parallel_fragments.add_wait_time(timer() - start)
+            except Exception as ex:
+                # The block can be re-raising a script-control exception or the
+                # script's error, which telemetry must never replace.
+                _LOGGER.debug("Failed to record parallel fragment wait", exc_info=ex)
 
 
 # The reason this is not a decorator is because we want to make it clear at the

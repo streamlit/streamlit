@@ -16,13 +16,15 @@
 
 import { act, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MockInstance } from "vitest"
+import type { MockInstance } from "vitest"
 
 import { Config, Exception as ExceptionProto } from "@streamlit/protobuf"
 
 import { render, renderWithContexts } from "~lib/test_util"
 
-import ExceptionElement, { ExceptionElementProps } from "./ExceptionElement"
+import ExceptionElement, {
+  type ExceptionElementProps,
+} from "./ExceptionElement"
 
 const getProps = (
   elementProps: Partial<ExceptionProto> = {}
@@ -151,6 +153,19 @@ describe("ExceptionElement Element", () => {
       expect(screen.queryByText("Ask Google")).not.toBeInTheDocument()
       expect(screen.queryByText("Ask ChatGPT")).not.toBeInTheDocument()
     })
+  })
+
+  it("hides error links when data export is disabled", () => {
+    renderWithContexts(<ExceptionElement {...getProps()} />, {
+      libConfigContext: {
+        showErrorLinks: Config.ShowErrorLinks.SHOW_ERROR_LINKS_TRUE,
+        disableDataExport: true,
+      },
+    })
+    expect(screen.getByTestId("stException")).toBeVisible()
+    expect(screen.queryByText("Copy")).not.toBeInTheDocument()
+    expect(screen.queryByText("Ask Google")).not.toBeInTheDocument()
+    expect(screen.queryByText("Ask ChatGPT")).not.toBeInTheDocument()
   })
 
   describe("Skills install callout", () => {

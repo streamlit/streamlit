@@ -1,6 +1,6 @@
 ---
 name: understanding-streamlit-architecture
-description: Explains Streamlit's internal architecture including backend runtime, frontend rendering, and WebSocket communication. Use when debugging cross-layer issues, understanding how features work end-to-end, planning architectural changes, or onboarding to the codebase. Covers ForwardMsg/BackMsg protocol, script rerun model, element tree, widget state management, and more.
+description: Explains Streamlit's internal architecture including backend runtime, frontend rendering, and WebSocket communication. Use when debugging cross-layer issues, understanding how features work end-to-end, planning architectural changes, or onboarding to the codebase. Covers ForwardMsg/BackMsg protocol, script rerun model, element tree, widget state management, telemetry (page profile, usage stats, server metrics), and the delta-path rules shared by the frontend and the agent snapshot.
 ---
 
 # Understanding Streamlit architecture
@@ -19,7 +19,7 @@ Use this file as a quick mental model and navigation index; use `references/back
 | **Container** | Layout block that groups elements spatially (sidebar, columns, expander, tabs, form). Represented as `BlockNode` in the element tree. | `lib/streamlit/elements/layouts.py`, `Block.proto` |
 | **DeltaGenerator** | The `st` object; API entry point that queues UI deltas. Uses mixin pattern to compose all `st.*` commands. | `lib/streamlit/delta_generator.py` |
 | **Session State** | Per-session dictionary (`st.session_state`) persisting data across reruns. Stores widget values and user variables. | `lib/streamlit/runtime/state/session_state.py` |
-| **Rerun** | Re-execution of the user script for the current page. Triggered by widget interactions, `st.rerun()`, file changes, or fragment timers. Rebuilds the element tree while preserving session state. | `lib/streamlit/runtime/scriptrunner/script_runner.py`, `lib/streamlit/commands/execution_control.py` |
+| **Rerun** | Re-execution of the user script for the current page. Triggered by widget interactions, `st.rerun()`, file changes, or auto-rerun timers. Rebuilds the element tree while preserving session state. | `lib/streamlit/runtime/scriptrunner/script_runner.py`, `lib/streamlit/commands/execution_control.py` |
 | **Form** | Container (`st.form`) that batches widget inputs, deferring reruns until form submission. | `lib/streamlit/elements/form.py`, `WidgetStateManager.ts` |
 | **Fragment** | Decorator (`@st.fragment`) enabling partial reruns of specific UI sections without full script re-execution. | `lib/streamlit/runtime/fragment.py` |
 | **Caching** | Decorators (`@st.cache_data`, `@st.cache_resource`) that memoize function results to avoid redundant computation. | `lib/streamlit/runtime/caching/` |
@@ -75,7 +75,7 @@ Streamlit's execution model differs from traditional web frameworks:
 1. **Widget interaction**: User clicks button, moves slider, etc. (widgets with `on_change="ignore"` update without a rerun)
 2. **Source code change**: File watcher detects script modification
 3. **`st.rerun()`**: Explicit programmatic rerun
-4. **Fragment timer**: `@st.fragment(run_every=...)` periodic reruns
+4. **Auto-rerun timer**: `@st.fragment(run_every=...)` (fragment-scoped) or `st.set_page_config(run_every=...)` (full-page) periodic reruns
 
 **Execution order nuances**:
 - Scripts execute **top-to-bottom** on every rerun
@@ -107,7 +107,7 @@ Streamlit's execution model differs from traditional web frameworks:
 | Component | File | Purpose |
 |-----------|------|---------|
 | Runtime | `lib/streamlit/runtime/runtime.py` | Singleton managing app lifecycle and sessions |
-| AppSession | `lib/streamlit/runtime/app_session.py` | Per-browser-tab: ScriptRunner + SessionState + ForwardMsgQueue |
+| AppSession | `lib/streamlit/runtime/app_session.py` | Per browser tab or agent API session: ScriptRunner + SessionState + ForwardMsgQueue |
 | ScriptRunner | `lib/streamlit/runtime/scriptrunner/script_runner.py` | Executes user scripts in separate thread |
 | DeltaGenerator | `lib/streamlit/delta_generator.py` | API entry point using mixin pattern |
 | SessionState | `lib/streamlit/runtime/state/session_state.py` | Widget values and user variables |
@@ -146,16 +146,28 @@ Streamlit's execution model differs from traditional web frameworks:
   - Deep dive: [references/layout.md](references/layout.md)
 - **Script rerun model**: Widget interaction -> `BackMsg` (`ClientState`) -> backend updates `SessionState` -> script rerun -> `ForwardMsg` deltas.
   - Deep dive: `references/communication.md#widget-interaction-to-script-rerun`
-- **Delta path system**: Elements are addressed by delta paths (for example `[0, 2, 3]`) to support efficient tree updates.
+- **Delta path system**: Elements are addressed by delta paths (for example `[0, 2, 3]`) to support efficient tree updates. The frontend and the agent snapshot apply the same placement rules.
   - Deep dive: `references/communication.md#delta-ui-changes`
 - **`active_script_hash` semantics**: `ForwardMsg.metadata.active_script_hash` scopes node ownership across multipage and fragment reruns.
   - Deep dive: `references/communication.md#forwardmsg-metadata-active_script_hash`
+- **Agent element descriptions**: A command can attach JSON on `ForwardMsg.metadata.agent_props`.
+  - Deep dive: `references/communication.md#agent-command-descriptions`
 - **Element tree structure**: Frontend `AppRoot` maintains `main`, `sidebar`, `event`, and `bottom` containers with `BlockNode`/`ElementNode`.
   - Deep dive: `references/frontend.md#element-tree-frontendlibsrcrender-tree`
 - **Element identity semantics**: Delta paths decide where a node lives; element IDs decide whether stateful elements can reconnect to prior state after remounts.
   - Deep dive: `references/element-identity.md`
 - **Fragments (`@st.fragment`)**: Fragment interactions usually trigger fragment-scoped reruns and update only affected regions. A widget callback can also target named fragments with `st.rerun("<key>")` when the fragment was declared with `@st.fragment(key=...)`.
   - Deep dive: [references/backend.md](references/backend.md#fragment-system-stfragment)
+- **Telemetry**: Each script run sends a `PageProfile` (commands, run timing, environment) that the browser forwards as a usage-stats event, gated by `browser.gatherUsageStats`. `/_stcore/metrics` serves per-process server metrics for hosts to scrape.
+  - Deep dive: [references/telemetry.md](references/telemetry.md), including the rules for adding fields
+
+## Shared delta-path semantics
+
+The browser and the agent interaction API both place nodes by applying `ForwardMsg` deltas in order. The frontend does this in `AppRoot` (`frontend/lib/src/render-tree/`). The interaction API does it in `merge_deltas` (`lib/streamlit/runtime/agent/tree.py`) when it builds a snapshot.
+
+They follow the same placement rules. A delta path addresses a node. A block of the same type keeps its children, and a different block type or dialog identity replaces them. When those rules change, update both sides.
+
+The two trees are not the same structure. The frontend merges deltas as they arrive, and it also filters by script hash, uses the message cache, and keeps transient nodes such as spinners. The snapshot merges the messages that remain after the run and its fragments settle, then drops nodes and props with no semantic value, such as `st.empty`, `st.space`, skeletons, spinners, width, and height. Leave the implementations separate. Do not require the JSON tree to match the render tree node for node.
 
 ## Element identity
 
@@ -163,7 +175,7 @@ Streamlit's execution model differs from traditional web frameworks:
 - **Element ID** controls whether a stateful element can reconnect to prior state after remounts.
 - **Widgets** use the ID to connect frontend `WidgetStateManager` state, `BackMsg.WidgetStates`, backend `SessionState`, callbacks, and `st.session_state`.
 - **Some non-widgets** also use IDs for frontend-only reconstruction (for example chart view state or media autoplay guards).
-- **Delta-path changes can remount elements**, but a stable `element.id` can still let React preserve a leaf when it remains under the same rendered parent list.
+- **Delta-path changes can remount elements**, but a stable `element.id` can still let React preserve a leaf when it remains under the same rendered parent list. A keyed leaf shifted later by inserted output is kept mounted in its parent's `BlockNode.retained` until it is re-emitted.
 
 Deep dive: `references/element-identity.md`
 
@@ -185,8 +197,10 @@ Deep dive: `references/element-identity.md`
 5. **Register in ElementNodeRenderer**: Add case to switch statement
 6. **Compile protos**: `make protobuf`
 
+Element logic belongs in steps 3 and 4. Steps 2 and 5 are wiring.
+
 See `wiki/new-feature-guide.md` for a detailed implementation guide.
 
 ## Maintaining this documentation
 
-When making changes that impact any of the concepts documented here (Runtime, AppSession, DeltaGenerator, element tree, communication protocol, element identity, etc.), update the relevant sections in this skill's files (`SKILL.md`, `references/backend.md`, `references/frontend.md`, `references/communication.md`, `references/element-identity.md`) to keep them accurate.
+When making changes that impact any of the concepts documented here (Runtime, AppSession, DeltaGenerator, element tree, communication protocol, element identity, etc.), update the relevant sections in this skill's files (`SKILL.md`, `references/backend.md`, `references/frontend.md`, `references/communication.md`, `references/element-identity.md`, `references/layout.md`, `references/telemetry.md`) to keep them accurate.

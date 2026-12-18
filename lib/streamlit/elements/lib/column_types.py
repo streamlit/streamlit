@@ -17,12 +17,10 @@
 
 from __future__ import annotations
 
-import datetime
 import itertools
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict, overload
-
-from typing_extensions import NotRequired
+from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict, overload
 
 from streamlit.elements.lib.color_util import is_css_color_like
 from streamlit.errors import (
@@ -50,6 +48,8 @@ NumberFormat: TypeAlias = Literal[
     "accounting",
     "bytes",
 ]
+
+NumberColumnFormat: TypeAlias = NumberFormat | Literal["duration"]
 
 DateTimeFormat: TypeAlias = Literal[
     "localized",
@@ -136,7 +136,7 @@ def _validate_chart_color(maybe_color: str) -> None:
 
 class NumberColumnConfig(TypedDict):
     type: Literal["number"]
-    format: NotRequired[str | NumberFormat | None]
+    format: NotRequired[str | NumberColumnFormat | None]
     min_value: NotRequired[int | float | None]
     max_value: NotRequired[int | float | None]
     step: NotRequired[int | float | None]
@@ -335,6 +335,9 @@ class ColumnConfig(TypedDict, total=False):
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     default : str, bool, int, float, or None
         Specifies the default value in this column when a new row is added by
         the user. This defaults to ``None``.
@@ -461,6 +464,9 @@ def Column(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), the alignment depends on the column type (e.g., numbers
@@ -525,16 +531,18 @@ def NumberColumn(
     pinned: bool | None = None,
     alignment: ContentAlignment | None = None,
     default: int | float | None = None,
-    format: str | NumberFormat | None = None,
+    format: str | NumberColumnFormat | None = None,
     min_value: int | float | None = None,
     max_value: int | float | None = None,
     step: int | float | None = None,
 ) -> ColumnConfig:
     """Configure a number column in ``st.dataframe`` or ``st.data_editor``.
 
-    This is the default column type for integer and float values. This command needs to
-    be used in the ``column_config`` parameter of ``st.dataframe`` or ``st.data_editor``.
-    When used with ``st.data_editor``, editing will be enabled with a numeric input widget.
+    This is the default column type for integer, float, and timedelta values. This
+    command needs to be used in the ``column_config`` parameter of ``st.dataframe``
+    or ``st.data_editor``. When used with ``st.data_editor``, editing will be
+    enabled with a numeric input widget. Timedelta values are edited as a number
+    of seconds.
 
     Parameters
     ----------
@@ -584,6 +592,9 @@ def NumberColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), numbers are right-aligned. Some number-like types (e.g.,
@@ -591,24 +602,34 @@ def NumberColumn(
 
     default : int, float, or None
         Specifies the default value in this column when a new row is added by
-        the user. This defaults to ``None``.
+        the user. This defaults to ``None``. On timedelta / duration columns,
+        this is a number of seconds.
 
-    format :  str, "plain", "localized", "percent", "dollar", "euro", "yen", "accounting", "compact", "scientific", "engineering", or None
+    format : str, "plain", "localized", "percent", "dollar", "euro", "yen", "accounting", "compact", "scientific", "engineering", "bytes", "duration", or None
         A format string controlling how numbers are displayed.
         This can be one of the following values:
 
         - ``None`` (default): Streamlit infers the formatting from the data.
+          On timedelta / duration columns, this uses the same humanized
+          display as ``"duration"``.
         - ``"plain"``: Show the full number without any formatting (e.g. "1234.567").
-        - ``"localized"``: Show the number in the default locale format (e.g. "1,234.567").
+        - ``"localized"``: Show the number in the default locale format
+          (e.g. "1,234.567"). On timedelta / duration columns, show a
+          locale-aware duration instead (e.g. "5 sec", "1 sec, 500 ms").
         - ``"percent"``: Show the number as a percentage (e.g. "123456.70%").
         - ``"dollar"``: Show the number as a dollar amount (e.g. "$1,234.57").
         - ``"euro"``: Show the number as a euro amount (e.g. "€1,234.57").
         - ``"yen"``: Show the number as a yen amount (e.g. "¥1,235").
-        - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.00").
+        - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.57").
         - ``"bytes"``: Show the number in a byte format (e.g. "1.2KB").
         - ``"compact"``: Show the number in a compact format (e.g. "1.2K").
+          On timedelta / duration columns, show an elapsed-time clock instead
+          (e.g. "00:00:01.5", "336:00:00"). Hours are not wrapped at 24.
         - ``"scientific"``: Show the number in scientific notation (e.g. "1.235E3").
         - ``"engineering"``: Show the number in engineering notation (e.g. "1.235E3").
+        - ``"duration"``: Treat the value as seconds and show an approximate
+          humanized duration (e.g. "a few seconds", "2 hours", "a day").
+          Works on any number column, including timedelta columns.
         - printf-style format string: Format the number with a printf
           specifier, like ``"%d"`` to show a signed integer (e.g. "1234") or
           ``"%X"`` to show an unsigned hexadecimal integer (e.g. "4D2"). You
@@ -618,17 +639,22 @@ def NumberColumn(
           `sprintf-js
           <https://github.com/alexei/sprintf.js?tab=readme-ov-file#format-specification>`_.
 
+        For timedelta / duration columns, other named and printf number
+        formats apply to the value in **seconds**.
+
         Formatting from ``column_config`` always takes precedence over
         formatting from ``pandas.Styler``. The formatting does not impact the
         return value when used in ``st.data_editor``.
 
     min_value : int, float, or None
         The minimum value that can be entered. If this is ``None`` (default),
-        there will be no minimum.
+        there will be no minimum. On timedelta / duration columns, this is a
+        number of seconds.
 
     max_value : int, float, or None
         The maximum value that can be entered. If this is ``None`` (default),
-        there will be no maximum.
+        there will be no maximum. On timedelta / duration columns, this is a
+        number of seconds.
 
     step : int, float, or None
         The precision of numbers that can be entered. If this ``None``
@@ -639,7 +665,8 @@ def NumberColumn(
 
         If ``format`` is a predefined format like ``"dollar"``, ``step``
         overrides the display precision. If ``format`` is a printf-style format
-        string, ``step`` will not change the display precision.
+        string, ``step`` will not change the display precision. On timedelta /
+        duration columns, this is a number of seconds.
 
     Examples
     --------
@@ -761,6 +788,9 @@ def TextColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -901,6 +931,9 @@ def LinkColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -1074,6 +1107,9 @@ def CheckboxColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), checkboxes are center-aligned.
@@ -1199,6 +1235,9 @@ def SelectboxColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     default : str, int, float, bool, or None
         Specifies the default value in this column when a new row is added by
@@ -1327,11 +1366,14 @@ def BarChartColumn(
         the Markdown directives described in the ``body`` parameter of
         ``st.markdown``.
 
-    pinned: bool or None
+    pinned : bool or None
         Whether the column is pinned. A pinned column will stay visible on the
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
@@ -1456,6 +1498,9 @@ def LineChartColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
         ``None`` (default), every cell will use the minimum of its data.
@@ -1577,6 +1622,9 @@ def AreaChartColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     y_min : int, float, or None
         The minimum value on the y-axis for all cells in the column. If this is
@@ -1715,6 +1763,9 @@ def ImageColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), images are center-aligned.
@@ -1822,6 +1873,9 @@ def AudioColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -1943,6 +1997,9 @@ def VideoColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), video icons are center-aligned.
@@ -2048,6 +2105,9 @@ def ListColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     disabled : bool or None
         Whether editing should be disabled for this column. If this is ``None``
@@ -2188,6 +2248,9 @@ def MultiselectColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     default : Iterable of str or None
         Specifies the default value in this column when a new row is added by the user.
@@ -2371,11 +2434,11 @@ def DatetimeColumn(
     required: bool | None = None,
     pinned: bool | None = None,
     alignment: ContentAlignment | None = None,
-    default: datetime.datetime | None = None,
+    default: datetime | None = None,
     format: str | DateTimeFormat | None = None,
-    min_value: datetime.datetime | None = None,
-    max_value: datetime.datetime | None = None,
-    step: int | float | datetime.timedelta | None = None,
+    min_value: datetime | None = None,
+    max_value: datetime | None = None,
+    step: int | float | timedelta | None = None,
     timezone: str | None = None,
 ) -> ColumnConfig:
     """Configure a datetime column in ``st.dataframe`` or ``st.data_editor``.
@@ -2432,6 +2495,9 @@ def DatetimeColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -2532,7 +2598,7 @@ def DatetimeColumn(
             format=format,
             min_value=None if min_value is None else min_value.isoformat(),
             max_value=None if max_value is None else max_value.isoformat(),
-            step=step.total_seconds() if isinstance(step, datetime.timedelta) else step,
+            step=step.total_seconds() if isinstance(step, timedelta) else step,
             timezone=timezone,
         ),
     )
@@ -2548,17 +2614,20 @@ def TimeColumn(
     required: bool | None = None,
     pinned: bool | None = None,
     alignment: ContentAlignment | None = None,
-    default: datetime.time | None = None,
+    default: time | None = None,
     format: str | Literal["localized", "iso8601"] | None = None,
-    min_value: datetime.time | None = None,
-    max_value: datetime.time | None = None,
-    step: int | float | datetime.timedelta | None = None,
+    min_value: time | None = None,
+    max_value: time | None = None,
+    step: int | float | timedelta | None = None,
 ) -> ColumnConfig:
     """Configure a time column in ``st.dataframe`` or ``st.data_editor``.
 
     This is the default column type for time values. This command needs to be used in
     the ``column_config`` parameter of ``st.dataframe`` or ``st.data_editor``. When
     used with ``st.data_editor``, editing will be enabled with a time picker widget.
+
+    This column type is for clock times, not elapsed durations. Use
+    ``NumberColumn`` for ``timedelta`` / duration values.
 
     Parameters
     ----------
@@ -2607,6 +2676,9 @@ def TimeColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -2699,7 +2771,7 @@ def TimeColumn(
             format=format,
             min_value=None if min_value is None else min_value.isoformat(),
             max_value=None if max_value is None else max_value.isoformat(),
-            step=step.total_seconds() if isinstance(step, datetime.timedelta) else step,
+            step=step.total_seconds() if isinstance(step, timedelta) else step,
         ),
     )
 
@@ -2714,10 +2786,10 @@ def DateColumn(
     required: bool | None = None,
     pinned: bool | None = None,
     alignment: ContentAlignment | None = None,
-    default: datetime.date | None = None,
+    default: date | None = None,
     format: str | Literal["localized", "distance", "iso8601"] | None = None,
-    min_value: datetime.date | None = None,
-    max_value: datetime.date | None = None,
+    min_value: date | None = None,
+    max_value: date | None = None,
     step: int | None = None,
 ) -> ColumnConfig:
     """Configure a date column in ``st.dataframe`` or ``st.data_editor``.
@@ -2773,6 +2845,9 @@ def DateColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -2929,7 +3004,7 @@ def ProgressColumn(
         - ``"dollar"``: Show the number as a dollar amount (e.g. "$1,234.57").
         - ``"euro"``: Show the number as a euro amount (e.g. "€1,234.57").
         - ``"yen"``: Show the number as a yen amount (e.g. "¥1,235").
-        - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.00").
+        - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.57").
         - ``"bytes"``: Show the number in a byte format (e.g. "1.2KB").
         - ``"compact"``: Show the number in a compact format (e.g. "1.2K").
         - ``"scientific"``: Show the number in scientific notation (e.g. "1.235E3").
@@ -2952,6 +3027,9 @@ def ProgressColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     min_value : int, float, or None
         The minimum value of the progress bar. If this is ``None`` (default),
@@ -3081,6 +3159,9 @@ def JsonColumn(
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
 
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
+
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
         (default), JSON content is left-aligned.
@@ -3199,6 +3280,9 @@ def MarkdownColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of cell content. If this is ``None``
@@ -3343,6 +3427,9 @@ def ButtonColumn(
         left side no matter where the user scrolls. If this is ``None``
         (default), Streamlit will decide: index columns are pinned, and data
         columns are not pinned.
+
+        If pinned columns (including any pinned index) take up too much of the
+        table width, Streamlit disables pinning for the whole table.
 
     alignment : "left", "center", "right", or None
         The horizontal alignment of the button within the cell. If this is

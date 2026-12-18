@@ -297,6 +297,8 @@ frontend-dev:
 # The backend startup loop detects the last numeric port from either the INFO
 # "server started on" or DEBUG "Starting uvicorn runner on" log line,
 # keeping the last match because dev mode may retry ports.
+# Vite exits when another dev server runs for the same project unless it gets
+# --bypass-lock, which concurrent debug sessions on different ports need.
 # Keep comments outside the backslash-continued recipe so Bash parses one command.
 .PHONY: debug
 # Start Streamlit and Vite dev server for debugging. Use via `make debug my-script.py`.
@@ -421,7 +423,7 @@ debug:
 		cd frontend && \
 		DEBUG_TO_CONSOLE=1 \
 		DEV_SERVER_BACKEND_URL="http://localhost:$$BACKEND_PORT" \
-		VITE_PORT="$$FRONTEND_PORT" yarn start -- --strictPort \
+		VITE_PORT="$$FRONTEND_PORT" yarn start -- --strictPort --bypass-lock \
 	) >> "$$DEBUG_DIR/frontend.log" 2>&1 & \
 	FRONTEND_PID=$$!; \
 	BACKEND_READY=true; \
@@ -509,12 +511,12 @@ update-frontend-typesync:
 	cd frontend/ ; yarn
 
 .PHONY: update-snapshots
-# Update e2e playwright snapshots based on the latest completed CI run.
+# Update e2e snapshots from the failed Playwright run for the current commit.
 update-snapshots:
 	uv run python ./scripts/update_e2e_snapshots.py
 
 .PHONY: update-snapshots-changed
-# Update e2e playwright snapshots of changed e2e files based on the latest completed CI run.
+# Update changed-file e2e snapshots from the failed Playwright run for this commit.
 update-snapshots-changed:
 	uv run python ./scripts/update_e2e_snapshots.py --changed
 
@@ -652,6 +654,9 @@ cli-smoke-tests:
 # (b) they live under a dot-prefixed directory (`.agents/`), which confuses
 #     mypy's package-root resolution and prevents `import streamlit` from
 #     resolving — `MYPYPATH=lib` points at the real streamlit package.
+# `project-starter/` is skipped here because its pages import its own root
+# `utils` package (`from utils import data`), which per-file `MYPYPATH=lib`
+# cannot resolve; root `ty check` still checks its `streamlit.*` calls.
 # `make python-types` applies the same per-template treatment to the full set.
 .PHONY: check
 # Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
@@ -735,7 +740,7 @@ check:
 		if [ $$PY_EXIT -eq 0 ] && [ "$$FAST_CHECK" != "true" ]; then \
 			echo "=== Python: type check (mypy) ===" && \
 			PY_MYPY_NON_TEMPLATE=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep -v '^lib/streamlit/\.agents/' | tr '\n' ' '); \
-			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | tr '\n' ' '); \
+			PY_MYPY_TEMPLATES=$$(echo "$$PY_FILES" | tr ' ' '\n' | grep '^lib/streamlit/\.agents/' | grep -v '/assets/templates/project-starter/' | tr '\n' ' '); \
 			if [ -n "$$(echo "$$PY_MYPY_NON_TEMPLATE" | tr -d ' ')" ]; then \
 				uv run mypy $$PY_MYPY_NON_TEMPLATE && \
 				echo "" || PY_EXIT=1; \

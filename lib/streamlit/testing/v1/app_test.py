@@ -13,16 +13,18 @@
 # limitations under the License.
 from __future__ import annotations
 
+import copy
 import inspect
 import tempfile
 import textwrap
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import MagicMock
 from urllib import parse
 
 from streamlit.components.v2.component_manager import BidiComponentManager
+from streamlit.proto.ClientState_pb2 import ContextInfo
 from streamlit.runtime import Runtime
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
@@ -40,11 +42,14 @@ from streamlit.runtime.state.safe_session_state import SafeSessionState
 from streamlit.runtime.state.session_state import SessionState
 from streamlit.source_util import page_icon_and_name
 from streamlit.testing.v1.element_tree import (
+    AudioInput,
     Block,
     BlockList,
     Button,
     ButtonGroup,
+    CameraInput,
     Caption,
+    Card,
     ChatInput,
     ChatMessage,
     Checkbox,
@@ -56,6 +61,7 @@ from streamlit.testing.v1.element_tree import (
     DateTimeInput,
     Divider,
     DownloadButton,
+    EChartsChart,
     ElementList,
     ElementTree,
     Error,
@@ -63,22 +69,30 @@ from streamlit.testing.v1.element_tree import (
     Expander,
     Feedback,
     FileUploader,
+    Grid,
     Header,
+    Help,
+    Html,
     Image,
     Info,
     InitialValue,
     Json,
     Latex,
+    LinkButton,
     Markdown,
     MenuButton,
     Metric,
     Multiselect,
     Node,
     NumberInput,
+    PageLink,
+    Pagination,
+    Progress,
     Radio,
     Selectbox,
     SelectSlider,
     Slider,
+    Space,
     Status,
     Subheader,
     Success,
@@ -99,6 +113,7 @@ from streamlit.testing.v1.element_tree import (
     _widget_form_id,
     repr_,
 )
+from streamlit.testing.v1.errors import AppTestError
 from streamlit.testing.v1.local_script_runner import LocalScriptRunner
 from streamlit.testing.v1.util import patch_config_options
 from streamlit.util import calc_hash
@@ -113,10 +128,127 @@ if TYPE_CHECKING:
         ValuesView,
     )
 
+    from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
     from streamlit.proto.WidgetStates_pb2 import WidgetStates
     from streamlit.source_util import PageHash, PageInfo
 
 TMP_DIR = tempfile.TemporaryDirectory()
+
+# The st.context properties a browser sends with every rerun, mapped to the
+# ContextInfo field that carries each one and the type of its value.
+# headers, cookies, and ip_address come from the session's client instead,
+# so AppTest.context cannot seed them.
+_CONTEXT_INFO_FIELDS: Final[dict[str, tuple[str, type]]] = {
+    "timezone": ("timezone", str),
+    "timezone_offset": ("timezone_offset", int),
+    "locale": ("locale", str),
+    "url": ("url", str),
+    "is_embedded": ("is_embedded", bool),
+    "theme": ("color_scheme", str),
+}
+_CONTEXT_THEMES: Final = ("light", "dark")
+
+
+# A dict subclass rather than UserDict, because ScriptRunContext.user_info
+# must be a dict.
+class _SeededUserInfo(dict[str, Any]):  # noqa: FURB189
+    """User dict for one ``AppTest`` run.
+
+    ``st.logout()`` clears this dict in place. When it contained
+    ``is_logged_in``, ``clear()`` sets that key back to ``False`` so the
+    rest of the run, including an internal ``st.rerun()``, reads a
+    logged-out user. ``st.user`` supplies that default only when an
+    ``[auth]`` secrets section exists, and ``at.secrets`` does not reach the
+    section ``st.user`` checks.
+    """
+
+    def clear(self) -> None:
+        had_login_flag = "is_logged_in" in self
+        super().clear()
+        if had_login_flag:
+            self["is_logged_in"] = False
+
+    def copy(self) -> dict[str, Any]:
+        # st.user.to_dict() returns this copy. Return a plain dict, as a real
+        # session does.
+        return dict(self)
+
+
+def _user_info_for_run(user: object) -> _SeededUserInfo:
+    """Copy ``AppTest.user`` into the dict that a run reads as ``st.user``.
+
+    The copy keeps ``st.logout()`` from clearing the test's own dict. Raises
+    ``AppTestError`` when ``user`` is not a dict.
+    """
+    if not isinstance(user, dict):
+        raise AppTestError(f"AppTest.user must be a dict, not {type(user).__name__}.")
+    return _SeededUserInfo(copy.deepcopy(user))
+
+
+def _context_info_from_dict(context: object) -> ContextInfo | None:
+    """Build the ``ContextInfo`` that ``AppTest.context`` seeds for a run.
+
+    Returns ``None`` when ``context`` is empty. A ``None`` value leaves that
+    field unset, so ``st.context`` reads it as ``None``, matching a client
+    that omitted the field. Raises ``AppTestError`` when ``context`` is not a
+    dict, and for an unknown key, a value of the wrong type, a
+    ``timezone_offset`` outside the int32 range, or a theme other than
+    ``"light"`` or ``"dark"``.
+    """
+    if not isinstance(context, dict):
+        raise AppTestError(
+            f"AppTest.context must be a dict, not {type(context).__name__}."
+        )
+    if not context:
+        return None
+    info = ContextInfo()
+    for key, value in context.items():
+        if key not in _CONTEXT_INFO_FIELDS:
+            supported = ", ".join(repr(name) for name in sorted(_CONTEXT_INFO_FIELDS))
+            raise AppTestError(
+                f"AppTest.context does not support {key!r}. Supported keys: "
+                f"{supported}."
+            )
+        if value is None:
+            continue
+        field, value_type = _CONTEXT_INFO_FIELDS[key]
+        # Reject bool explicitly: protobuf would otherwise coerce True to a
+        # one-minute offset.
+        if not isinstance(value, value_type) or (
+            value_type is int and isinstance(value, bool)
+        ):
+            raise AppTestError(
+                f"AppTest.context[{key!r}] must be {value_type.__name__}, not "
+                f"{type(value).__name__}."
+            )
+        if key == "theme" and value not in _CONTEXT_THEMES:
+            themes = " or ".join(repr(theme) for theme in _CONTEXT_THEMES)
+            raise AppTestError(
+                f"AppTest.context['theme'] must be {themes}, not {value!r}."
+            )
+        try:
+            setattr(info, field, value)
+        except ValueError as ex:
+            # An int outside the int32 range of timezone_offset.
+            raise AppTestError(
+                f"AppTest.context[{key!r}] has an invalid value {value!r}: {ex}"
+            ) from ex
+    return info
+
+
+def _query_params_from_query_string(query_string: str) -> dict[str, str | list[str]]:
+    """Parse a query string into the value shapes a test author assigns to ``AppTest.query_params``.
+
+    Single values become ``str`` so ``at.query_params["x"] = "1"`` round-trips.
+    Repeated keys stay ``list[str]`` so the next run still encodes each value
+    as its own ``key=value`` pair. Blank values (``?foo=``) are kept as ``""``
+    rather than dropped.
+    """
+    parsed = parse.parse_qs(query_string, keep_blank_values=True)
+    # Same single-value unwrap as QueryParams.populate_from_query_string.
+    return {
+        key: values[0] if len(values) == 1 else values for key, values in parsed.items()
+    }
 
 
 class _AppTestSessionState:
@@ -250,8 +382,49 @@ class AppTest:
         ``keys``, ``items``, ``values``, ``to_dict``, ``len``, and iteration.
 
     query_params: dict[str, Any]
-        Dictionary of query parameters to be used by the simulated app. Use
-        dict-like syntax to set ``query_params`` values for the simulated app.
+        Dictionary of query parameters for the simulated app. Use dict-like
+        syntax to set values before ``.run()``. After ``.run()``, a single
+        occurrence is ``str`` (a one-element list collapses to ``str``),
+        blank values are preserved as ``""``, and repeated keys stay
+        ``list[str]``. That last case differs from ``st.query_params``,
+        which returns only the last value.
+
+    user: dict[str, Any]
+        Dictionary of user information that the simulated app reads as
+        ``st.user``. The default is ``{"email": "test@example.com"}``. To
+        test a logged-in user, set ``"is_logged_in"`` to ``True`` and add the
+        identity claims the app reads, such as ``"name"`` and ``"email"``.
+        Put the tokens the app reads from ``st.user.tokens`` in a
+        ``"tokens"`` dictionary. To test a logged-out user, set
+        ``"is_logged_in"`` to ``False``.
+
+        ``st.logout()`` leaves the dict you assigned unchanged and replaces
+        ``user`` with a new dict. That dict applies to the rest of the run,
+        including an internal ``st.rerun()``, and to later ``.run()`` calls:
+
+        - If ``user`` contained ``"is_logged_in"``, it becomes
+          ``{"is_logged_in": False}``, so those runs take the logged-out
+          branch.
+        - Otherwise, logout leaves ``user`` empty.
+
+    context: dict[str, Any]
+        Dictionary of browser information that the simulated app reads from
+        ``st.context``. The supported keys are:
+
+        - ``"timezone"``: A timezone name, such as ``"Europe/Berlin"``.
+        - ``"timezone_offset"``: Minutes behind UTC, such as ``-60`` for
+          UTC+1. AppTest does not derive this from ``"timezone"``: the
+          offset depends on the date, so a derived value would change a
+          test's result across daylight-saving transitions. Set both when
+          the app reads both.
+        - ``"locale"``: A language tag, such as ``"de-DE"``.
+        - ``"url"``: The URL of the app.
+        - ``"is_embedded"``: Whether the app is embedded.
+        - ``"theme"``: ``"light"`` or ``"dark"``, read as
+          ``st.context.theme.type``.
+
+        A missing key or a ``None`` value reads as ``None``. Any other key or
+        an invalid value raises ``AppTestError`` before the script runs.
     """
 
     def __init__(
@@ -270,9 +443,14 @@ class AppTest:
         self.session_state = _AppTestSessionState(self._session_state)
         self.query_params: dict[str, Any] = {}
         self.secrets: dict[str, Any] = {}
+        self.user: dict[str, Any] = {"email": "test@example.com"}
+        self.context: dict[str, Any] = {}
         self.args = args
         self.kwargs = kwargs
         self._page_hash = ""
+        # Page hash at the end of the previous run. A new PagesManager starts at
+        # "", and ScriptRunner treats that mismatch as a page change.
+        self._finished_page_script_hash = ""
         # Pages registered by the most recent run, used to resolve switch_page()
         # against st.navigation hashes (which follow url_path, not filename).
         self._registered_pages: dict[PageHash, PageInfo] = {}
@@ -283,6 +461,9 @@ class AppTest:
         # still resolvable by callbacks that fire before the script body
         # re-registers them in the next run.
         self._fragment_storage = MemoryFragmentStorage()
+        # The previous run's messages. The next run starts from them so a
+        # fragment run keeps the elements outside the fragment.
+        self._last_run_msgs: list[ForwardMsg] = []
         # Form ids whose last submit used clear_on_submit. The next submit of
         # those forms serializes proto defaults for widgets the test has not
         # set, matching frontend pending-clear without an extra rerun.
@@ -452,11 +633,15 @@ class AppTest:
         self,
         widget_state: WidgetStates | None = None,
         timeout: float | None = None,
+        fragment_id: str = "",
     ) -> AppTest:
         """Run the script, and parse the output messages for querying
         and interaction.
 
         Timeout is in seconds, or None to use the default timeout of the runner.
+        A ``fragment_id`` reruns only that fragment, like a widget interaction
+        inside it does in the browser. If the fragment storage no longer holds
+        that fragment, or a switch_page() is pending, the whole app reruns.
         """
         # Have to import the streamlit module itself so replacing st.secrets
         # is visible to other modules.
@@ -465,6 +650,12 @@ class AppTest:
         if timeout is None:
             timeout = self.default_timeout
 
+        # Validate first: the mock Runtime and st.secrets below are only
+        # restored after a run completes, so raising after the swap would
+        # leak them into later tests.
+        context_info = _context_info_from_dict(self.context)
+        user_info = _user_info_for_run(self.user)
+
         # setup
         mock_runtime = MagicMock(spec=Runtime)
         mock_runtime.media_file_mgr = MediaFileManager(
@@ -472,6 +663,8 @@ class AppTest:
         )
         mock_runtime.dataframe_source_mgr = DataframeSourceManager()
         mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+        # An unset MagicMock attribute would be sent as an uptime of 1.
+        mock_runtime.uptime_seconds = None
         if self._bidi_component_manager is None:
             bidi_component_manager = BidiComponentManager()
             bidi_component_manager.discover_and_register_components(
@@ -486,13 +679,28 @@ class AppTest:
         pages_manager = PagesManager(
             self._script_path, script_cache, setup_watcher=False
         )
+        pages_manager.set_current_page_script_hash(self._finished_page_script_hash)
 
         saved_secrets: Secrets = st.secrets
         # Only modify global secrets stuff if we have been given secrets
         if self.secrets:
             new_secrets = Secrets()
-            new_secrets._secrets = self.secrets
+            new_secrets._secrets = self.secrets  # ty: ignore[invalid-assignment]
             st.secrets = new_secrets
+
+        # Fall back to a full rerun when the fragment is no longer registered
+        # (ScriptRunner would skip it) or a switch_page() is pending (the
+        # destination page needs the main script).
+        switch_pending = self._page_hash not in {"", self._finished_page_script_hash}
+        if switch_pending or not self._fragment_storage.contains(fragment_id):
+            fragment_id = ""
+        if fragment_id and any(
+            "url_pathname" in info for info in self._registered_pages.values()
+        ):
+            # A fragment run skips st.navigation. Give it the last full run's
+            # pages so st.switch_page() and st.page_link() inside the
+            # fragment resolve them, as in a browser session.
+            pages_manager.set_pages_and_resolve(dict(self._registered_pages))
 
         script_runner = LocalScriptRunner(
             self._script_path,
@@ -501,30 +709,49 @@ class AppTest:
             args=self.args,
             kwargs=self.kwargs,
             fragment_storage=self._fragment_storage,
+            user_info=user_info,
+            fragment_id=fragment_id,
+            previous_msgs=self._last_run_msgs,
         )
 
-        # Register any files from FileUploader widgets with the file manager
+        # Register recordings and uploads before the script reads them.
         self._register_uploaded_files(script_runner)
 
         with patch_config_options({"global.appTest": True}):
+            # switch_page() sets _page_hash to the destination. An empty
+            # request stays on the page the previous run finished on. Sending
+            # "" would substitute the main-script hash, which does not match
+            # the url-path hash a multipage app finished on.
+            requested_page_hash = self._page_hash or self._finished_page_script_hash
             self._tree = script_runner.run(
-                widget_state, self.query_params, timeout, self._page_hash
+                widget_state,
+                self.query_params,
+                timeout,
+                requested_page_hash,
+                context_info=context_info,
             )
+            self._finished_page_script_hash = pages_manager.current_page_script_hash
+            # The run consumed the switch. Later runs stay on the page it
+            # finished on, which differs when that page called st.switch_page().
+            self._page_hash = ""
+            self._last_run_msgs = script_runner.forward_msgs()
             self._tree._runner = self
             # A failed run that never reaches st.navigation leaves a
-            # main-page-only fallback. Keep the last navigation registry in
-            # that case so switch_page() does not silently hash the filename.
-            # A successful run that no longer calls st.navigation must drop
-            # the stale map.
+            # main-page-only fallback, and so does a fragment run, which
+            # skips st.navigation. Keep the last navigation registry in those
+            # cases so switch_page() does not silently hash the filename. A
+            # successful full run that no longer calls st.navigation must
+            # drop the stale map.
             new_pages = pages_manager.get_pages()
-            if (
-                any("url_pathname" in info for info in new_pages.values())
-                or self.session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY]
+            if any("url_pathname" in info for info in new_pages.values()) or (
+                self.session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY]
+                and not script_runner.ran_only_fragments()
             ):
                 self._registered_pages = new_pages
         # Last event is SHUTDOWN, so the corresponding data includes query string
         query_string = script_runner.event_data[-1]["client_state"].query_string
-        self.query_params = parse.parse_qs(query_string)
+        self.query_params = _query_params_from_query_string(query_string)
+        self.user = dict(user_info)
 
         if self.secrets:
             if st.secrets._secrets is not None:
@@ -535,12 +762,23 @@ class AppTest:
         return self
 
     def _register_uploaded_files(self, script_runner: LocalScriptRunner) -> None:
-        """Register files from FileUploader widgets with the file manager."""
+        """Register bytes for widgets that upload files.
+
+        Covers ``st.file_uploader``, ``st.audio_input``, ``st.camera_input``,
+        and files attached to ``st.chat_input``. Those widgets read the bytes
+        back from ``MemoryUploadedFileManager`` while deserializing widget
+        state.
+        """
         from streamlit.runtime.uploaded_file_manager import UploadedFileRec
 
         submitted = _submitted_form_ids(self._tree)
         form_clears = _form_clear_flags(self._tree)
-        for widget in self._tree.file_uploader:
+        for widget in (
+            *self._tree.file_uploader,
+            *self._tree.audio_input,
+            *self._tree.camera_input,
+            *self._tree.chat_input,
+        ):
             form_id = _widget_form_id(widget)
             saved_files = widget._files
             if form_id and form_id not in submitted:
@@ -579,6 +817,18 @@ class AppTest:
         occurs upon user interaction. ``AppTest.run()`` must be manually called
         after updating a widget value or switching pages as script reruns do
         not occur automatically as they do for live-running Streamlit apps.
+
+        If every widget changed since the last run is inside the same fragment
+        or dialog, only that fragment reruns, as it would in the browser.
+        Elements outside the fragment keep what the previous run rendered. The
+        whole app reruns when widgets changed in more than one fragment or
+        outside any fragment, or when a ``switch_page()`` is pending.
+
+        Changes that don't trigger a rerun in the browser don't count: widgets
+        staged in an unsubmitted form, widgets with ``on_change="ignore"``,
+        and assignments to ``session_state``, ``query_params``, or
+        ``context``. To have the main script read them, call ``run()``
+        without a staged fragment interaction.
 
         Parameters
         ----------
@@ -725,6 +975,36 @@ class AppTest:
         return self._tree.sidebar
 
     @property
+    def bottom(self) -> Block:
+        """Sequence of all elements within ``st.bottom``.
+
+        This includes an ``st.chat_input`` placed at the top level of the
+        app, which Streamlit pins to the bottom container.
+
+        Returns
+        -------
+        Block
+            A container of elements. Block can be queried for elements in the
+            same manner as ``AppTest``. For example, ``Block.checkbox`` will
+            return all ``st.checkbox`` within the associated container.
+        """
+        return self._tree.bottom
+
+    @property
+    def audio_input(self) -> WidgetList[AudioInput]:
+        """Sequence of all ``st.audio_input`` widgets.
+
+        Returns
+        -------
+        WidgetList of AudioInput
+            Sequence of all ``st.audio_input`` widgets. Individual widgets can
+            be accessed from a WidgetList by index (order on the page) or key.
+            For example, ``at.audio_input[0]`` for the first widget or
+            ``at.audio_input(key="my_key")`` for a widget with a given key.
+        """
+        return self._tree.audio_input
+
+    @property
     def button(self) -> WidgetList[Button]:
         """Sequence of all ``st.button`` and ``st.form_submit_button`` widgets.
 
@@ -785,6 +1065,20 @@ class AppTest:
         return self._tree.segmented_control
 
     @property
+    def camera_input(self) -> WidgetList[CameraInput]:
+        """Sequence of all ``st.camera_input`` widgets.
+
+        Returns
+        -------
+        WidgetList of CameraInput
+            Sequence of all ``st.camera_input`` widgets. Individual widgets can
+            be accessed from a WidgetList by index (order on the page) or key.
+            For example, ``at.camera_input[0]`` for the first widget or
+            ``at.camera_input(key="my_key")`` for a widget with a given key.
+        """
+        return self._tree.camera_input
+
+    @property
     def caption(self) -> ElementList[Caption]:
         """Sequence of all ``st.caption`` elements.
 
@@ -813,16 +1107,15 @@ class AppTest:
         return self._tree.chat_input
 
     @property
-    def chat_message(self) -> Sequence[ChatMessage]:
-        """Sequence of all ``st.chat_message`` elements.
+    def chat_message(self) -> BlockList[ChatMessage]:
+        """Sequence of all ``st.chat_message`` blocks.
 
         Returns
         -------
-        Sequence of ChatMessage
-            Sequence of all ``st.chat_message`` elements. Individual elements can be
-            accessed from an ElementList by index (order on the page). For
-            example, ``at.chat_message[0]`` for the first element.  ChatMessage
-            is an extension of the Block class.
+        BlockList of ChatMessage
+            Individual messages can be accessed by index. For example,
+            ``at.chat_message[0]``. ``st.chat_message`` has no key.
+            ChatMessage is an extension of the Block class.
         """
         return self._tree.chat_message
 
@@ -869,7 +1162,7 @@ class AppTest:
         return self._tree.color_picker
 
     @property
-    def columns(self) -> Sequence[Column]:
+    def columns(self) -> BlockList[Column]:
         """Sequence of all columns within ``st.columns`` elements.
 
         Each column within a single ``st.columns`` will be returned as a
@@ -877,16 +1170,15 @@ class AppTest:
 
         Returns
         -------
-        Sequence of Column
-            Sequence of all columns within ``st.columns`` elements. Individual
-            columns can be accessed from an ElementList by index (order on the
-            page). For example, ``at.columns[0]`` for the first column. Column
-            is an extension of the Block class.
+        BlockList of Column
+            Individual columns can be accessed by index. For example,
+            ``at.columns[0]``. ``st.columns`` has no key. Column is an
+            extension of the Block class.
         """
         return self._tree.columns
 
     @property
-    def container(self) -> BlockList:
+    def container(self) -> BlockList[Block]:
         """Sequence of all ``st.container`` blocks, including horizontal containers.
 
         The implicit row that ``st.columns`` creates is not included.
@@ -901,17 +1193,47 @@ class AppTest:
 
     @property
     def dataframe(self) -> ElementList[Dataframe]:
-        """Sequence of all ``st.dataframe`` elements.
+        """Sequence of all ``st.dataframe`` and ``st.data_editor`` elements.
+
+        ``st.data_editor`` elements are also available from ``at.data_editor``.
 
         Returns
         -------
         ElementList of Dataframe
-            Sequence of all ``st.dataframe`` elements. Individual elements can be
-            accessed from an ElementList by index (order on the page). For
-            example, ``at.dataframe[0]`` for the first element. Dataframe is an
-            extension of the Element class.
+            Sequence of all ``st.dataframe`` and ``st.data_editor`` elements.
+            Individual elements can be accessed from an ElementList by index
+            (order on the page) or, when the element has a key, by key. For
+            example, ``at.dataframe[0]`` for the first element or
+            ``at.dataframe(key="editor")`` for an element with a given key.
+            Dataframe is an extension of the Element class.
         """
         return self._tree.dataframe
+
+    @property
+    def data_editor(self) -> ElementList[Dataframe]:
+        """Sequence of all ``st.data_editor`` elements.
+
+        ``at.dataframe`` includes these elements too. A table is included here
+        when ``editing_mode`` is not ``"read_only"``.
+
+        - ``.value`` is the table passed to the editor, without cell edits.
+        - ``set_value()`` raises ``AppTestError``.
+        - A keyed editor's session state value is the edit state
+          (``edited_rows``, ``added_rows``, ``deleted_rows``). Assigning
+          that state on ``at.session_state`` before ``.run()`` changes the
+          table the script receives. ``.value`` stays the input table.
+        - The script rejects ``st.session_state`` writes to that key.
+
+        Returns
+        -------
+        ElementList of Dataframe
+            Sequence of all ``st.data_editor`` elements. Individual elements
+            can be accessed from an ElementList by index (order on the page)
+            or key. For example, ``at.data_editor[0]`` for the first element
+            or ``at.data_editor(key="editor")`` for an element with a given
+            key.
+        """
+        return self._tree.data_editor
 
     @property
     def date_input(self) -> WidgetList[DateInput]:
@@ -970,6 +1292,28 @@ class AppTest:
         return self._tree.download_button
 
     @property
+    def echarts_chart(self) -> ElementList[EChartsChart]:
+        """Sequence of all ``st.echarts_chart`` elements.
+
+        - ``.spec`` and ``.value`` are the chart option as a dict.
+        - ``.datasets`` maps each ``dataset.source`` placeholder name to its
+          DataFrame.
+        - A keyed ``on_select`` chart's selection is ``at.session_state[key]``.
+        - ``set_value()`` raises ``AppTestError``.
+
+        Returns
+        -------
+        ElementList of EChartsChart
+            Sequence of all ``st.echarts_chart`` elements. Individual elements
+            can be accessed from an ElementList by index (order on the page)
+            or, when the chart has a key, by key. For example,
+            ``at.echarts_chart[0]`` for the first element
+            or ``at.echarts_chart(key="sales")`` for an element with a given
+            key. EChartsChart is an extension of the Element class.
+        """
+        return self._tree.echarts_chart
+
+    @property
     def error(self) -> ElementList[Error]:
         """Sequence of all ``st.error`` elements.
 
@@ -1026,16 +1370,80 @@ class AppTest:
         return self._tree.file_uploader
 
     @property
-    def expander(self) -> Sequence[Expander]:
-        """Sequence of all ``st.expander`` elements.
+    def form(self) -> BlockList[Block]:
+        """Sequence of all ``st.form`` blocks.
 
         Returns
         -------
-        Sequence of Expandable
-            Sequence of all ``st.expander`` elements. Individual elements can be
-            accessed from a Sequence by index (order on the page). For
-            example, ``at.expander[0]`` for the first element. Expandable is an
-            extension of the Block class.
+        BlockList
+            Individual forms can be accessed by index or by the form's
+            ``key`` (the form ID). For example, ``at.form[0]`` or
+            ``at.form(key="name-form")``.
+        """
+        return self._tree.form
+
+    @property
+    def form_submit_button(self) -> WidgetList[Button]:
+        """Sequence of all ``st.form_submit_button`` widgets.
+
+        These are also included in ``at.button``. Form widget values are only
+        sent to the script when the form's submit button is clicked, for
+        example ``at.form_submit_button[0].click().run()``.
+
+        Returns
+        -------
+        WidgetList of Button
+            Sequence of all ``st.form_submit_button`` widgets. Individual
+            widgets can be accessed from a WidgetList by index (order on the
+            page) or key. For example, ``at.form_submit_button[0]`` for the
+            first widget or ``at.form_submit_button(key="save")`` for a
+            widget with a given key.
+        """
+        return self._tree.form_submit_button
+
+    @property
+    def card(self) -> BlockList[Card]:
+        """Sequence of all ``st.card`` blocks.
+
+        Returns
+        -------
+        BlockList of Card
+            Individual cards can be accessed by index or key. For example,
+            ``at.card[0]`` or ``at.card(key="revenue")``. ``label``, ``icon``,
+            ``caption_text``, ``help_text``, ``border``, ``background``,
+            ``width``, and ``height`` are available on each card. ``caption``
+            and ``help`` stay the collections of ``st.caption`` and
+            ``st.help`` elements inside the card. Card is an extension of the
+            Block class.
+        """
+        return self._tree.card
+
+    @property
+    def grid(self) -> BlockList[Grid]:
+        """Sequence of all ``st.grid`` blocks.
+
+        Returns
+        -------
+        BlockList of Grid
+            Individual grids can be accessed by index or key. For example,
+            ``at.grid[0]`` or ``at.grid(key="cards")``. ``column_count``,
+            ``min_column_width``, ``wrap``, ``gap``, ``vertical_alignment``,
+            ``border``, ``row_height``, ``width``, ``height``, and ``dense``
+            are available on each grid. ``columns`` stays the nested
+            ``st.columns`` collection. ``grid.cell()`` is not included.
+        """
+        return self._tree.grid
+
+    @property
+    def expander(self) -> BlockList[Expander]:
+        """Sequence of all ``st.expander`` blocks.
+
+        Returns
+        -------
+        BlockList of Expander
+            Individual expanders can be accessed by index or key. For example,
+            ``at.expander[0]`` or ``at.expander(key="details")``. Expander is
+            an extension of the Block class.
         """
         return self._tree.expander
 
@@ -1052,6 +1460,34 @@ class AppTest:
             extension of the Element class.
         """
         return self._tree.header
+
+    @property
+    def help(self) -> ElementList[Help]:
+        """Sequence of all ``st.help`` elements.
+
+        Returns
+        -------
+        ElementList of Help
+            Sequence of all ``st.help`` elements. Individual elements can be
+            accessed from an ElementList by index (order on the page). For
+            example, ``at.help[0]`` for the first element. Help is an
+            extension of the Element class.
+        """
+        return self._tree.help
+
+    @property
+    def html(self) -> ElementList[Html]:
+        """Sequence of all ``st.html`` elements.
+
+        Returns
+        -------
+        ElementList of Html
+            Sequence of all ``st.html`` elements. Individual elements can be
+            accessed from an ElementList by index (order on the page). For
+            example, ``at.html[0]`` for the first element. Html is an
+            extension of the Element class.
+        """
+        return self._tree.html
 
     @property
     def image(self) -> ElementList[Image]:
@@ -1108,6 +1544,21 @@ class AppTest:
             extension of the Element class.
         """
         return self._tree.latex
+
+    @property
+    def link_button(self) -> ElementList[LinkButton]:
+        """Sequence of all ``st.link_button`` elements.
+
+        Returns
+        -------
+        ElementList of LinkButton
+            Sequence of all ``st.link_button`` elements. Individual elements
+            can be accessed from an ElementList by index (order on the page)
+            or key. For example, ``at.link_button[0]`` for the first element
+            or ``at.link_button(key="docs")`` for an element with a given key.
+            LinkButton is an extension of the Element class.
+        """
+        return self._tree.link_button
 
     @property
     def markdown(self) -> ElementList[Markdown]:
@@ -1180,6 +1631,49 @@ class AppTest:
         return self._tree.number_input
 
     @property
+    def page_link(self) -> ElementList[PageLink]:
+        """Sequence of all ``st.page_link`` elements.
+
+        Returns
+        -------
+        ElementList of PageLink
+            Sequence of all ``st.page_link`` elements. Individual elements can
+            be accessed from an ElementList by index (order on the page). For
+            example, ``at.page_link[0]`` for the first element. PageLink is an
+            extension of the Element class.
+        """
+        return self._tree.page_link
+
+    @property
+    def pagination(self) -> WidgetList[Pagination]:
+        """Sequence of all ``st.pagination`` widgets.
+
+        Returns
+        -------
+        WidgetList of Pagination
+            Sequence of all ``st.pagination`` widgets. Individual widgets can
+            be accessed from a WidgetList by index (order on the page) or key.
+            For example, ``at.pagination[0]`` for the first widget or
+            ``at.pagination(key="my_key")`` for a widget with a given key.
+            ``set_value`` and ``select`` choose a page (1-indexed).
+        """
+        return self._tree.pagination
+
+    @property
+    def progress(self) -> ElementList[Progress]:
+        """Sequence of all ``st.progress`` elements.
+
+        Returns
+        -------
+        ElementList of Progress
+            Sequence of all ``st.progress`` elements. Individual elements can be
+            accessed from an ElementList by index (order on the page). For
+            example, ``at.progress[0]`` for the first element. Progress is an
+            extension of the Element class.
+        """
+        return self._tree.progress
+
+    @property
     def radio(self) -> WidgetList[Radio[Any]]:
         """Sequence of all ``st.radio`` widgets.
 
@@ -1236,6 +1730,20 @@ class AppTest:
         return self._tree.slider
 
     @property
+    def space(self) -> ElementList[Space]:
+        """Sequence of all ``st.space`` elements.
+
+        Returns
+        -------
+        ElementList of Space
+            Sequence of all ``st.space`` elements. Individual elements can be
+            accessed from an ElementList by index (order on the page). For
+            example, ``at.space[0]`` for the first element. Space is an
+            extension of the Element class.
+        """
+        return self._tree.space
+
+    @property
     def subheader(self) -> ElementList[Subheader]:
         """Sequence of all ``st.subheader`` elements.
 
@@ -1264,16 +1772,15 @@ class AppTest:
         return self._tree.success
 
     @property
-    def status(self) -> Sequence[Status]:
-        """Sequence of all ``st.status`` elements.
+    def status(self) -> BlockList[Status]:
+        """Sequence of all ``st.status`` blocks.
 
         Returns
         -------
-        Sequence of Status
-            Sequence of all ``st.status`` elements. Individual elements can be
-            accessed from a Sequence by index (order on the page). For
-            example, ``at.status[0]`` for the first element. Status is an
-            extension of the Block class.
+        BlockList of Status
+            Individual status containers can be accessed by index. For
+            example, ``at.status[0]``. ``st.status`` has no key. Status is
+            an extension of the Block class.
         """
         return self._tree.status
 
@@ -1292,7 +1799,7 @@ class AppTest:
         return self._tree.table
 
     @property
-    def tabs(self) -> Sequence[Tab]:
+    def tabs(self) -> BlockList[Tab]:
         """Sequence of all tabs within ``st.tabs`` elements.
 
         Each tab within a single ``st.tabs`` will be returned as a separate Tab
@@ -1303,11 +1810,11 @@ class AppTest:
 
         Returns
         -------
-        Sequence of Tab
-            Sequence of all tabs within ``st.tabs`` elements. Individual
-            tabs can be accessed from an ElementList by index (order on the
-            page). For example, ``at.tabs[0]`` for the first tab. Tab is an
-            extension of the Block class.
+        BlockList of Tab
+            Individual tab panels can be accessed by index. For example,
+            ``at.tabs[0]``. A ``key`` on ``st.tabs`` belongs to the tab
+            container, not each panel; look it up with ``get_by_key``. Tab
+            is an extension of the Block class.
         """
         return self._tree.tabs
 
@@ -1444,9 +1951,11 @@ class AppTest:
         ----------
         element_type: str
             An ``AppTest`` collection name such as ``"button"``,
-            ``"datetime_input"``, ``"pills"``, or ``"tabs"``. Internal node
-            type names such as ``"date_time_input"`` also work. ``"help"``
-            selects ``st.help`` elements (node type ``help_info``).
+            ``"datetime_input"``, ``"pills"``, ``"form"``, or ``"tabs"``.
+            Internal node type names such as ``"date_time_input"`` and
+            ``"help_info"`` also work.
+            ``"form_submit_button"`` selects submit buttons inside forms.
+            ``"data_editor"`` selects dataframes that are not read-only.
 
         Returns
         -------

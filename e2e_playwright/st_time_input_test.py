@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import (
     ImageCompareFunction,
@@ -27,6 +27,7 @@ from e2e_playwright.conftest import (
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     click_toggle,
+    copy_from,
     expect_help_tooltip,
     expect_markdown,
     expect_prefixed_markdown,
@@ -37,7 +38,21 @@ from e2e_playwright.shared.app_utils import (
 )
 from e2e_playwright.shared.theme_utils import apply_theme_via_window
 
-NUM_TIME_INPUTS = 21
+NUM_TIME_INPUTS = 26
+
+
+def _clear_time_segments(time_display: Locator) -> None:
+    """Clear every segment of a time input.
+
+    React Aria emits an empty time only after every segment is cleared.
+    One Backspace deletes a digit; a second Backspace clears the segment.
+    """
+    spinbuttons = time_display.get_by_role("spinbutton")
+    for index in range(spinbuttons.count()):
+        segment = spinbuttons.nth(index)
+        segment.click()
+        segment.press("Backspace")
+        segment.press("Backspace")
 
 
 def test_time_input_widget_rendering(
@@ -594,3 +609,228 @@ def test_form_enter_to_submit(app: Page):
 
     # Must NOT happen: the non-enter form must not have been submitted.
     expect(app.get_by_text("Form time:", exact=True)).not_to_be_visible()
+
+
+def test_time_input_on_change_ignore(app: Page):
+    """Test that on_change='ignore' suppresses rerun, updates bound query params
+    on commit, and sends the buffered value on the next rerun.
+    """
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_prefixed_markdown(app, "Ignore time value:", "08:45:00")
+    # Default is omitted from the URL.
+    expect(app).not_to_have_url(re.compile(r"[?&]ignore_time="))
+
+    time_input = get_time_input(app, "Ignore change time input")
+    time_display = time_input.get_by_test_id("stTimeInputTimeDisplay")
+    spinbuttons = time_display.get_by_role("spinbutton")
+    hour_segment = spinbuttons.first
+    minute_segment = spinbuttons.nth(1)
+
+    # Typing without committing must not update the URL or Python.
+    type_time(time_display, "14", "30", commit=False)
+    wait_for_app_run(app)
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect_prefixed_markdown(app, "Ignore time value:", "08:45:00")
+    expect(app).not_to_have_url(re.compile(r"[?&]ignore_time="))
+
+    # Enter commits the buffered value without a rerun, and updates the URL.
+    minute_segment.press("Enter")
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 2", exact=True)).not_to_be_visible()
+    expect_prefixed_markdown(app, "Ignore time value:", "08:45:00")
+    expect(app).to_have_url(re.compile(r"[?&]ignore_time=14%3A30"))
+    expect(hour_segment).to_have_text("14")
+    expect(minute_segment).to_have_text("30")
+
+    # A later rerun should send the buffered value.
+    app.get_by_role("button", name="Apply ignore time", exact=True).click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 2", exact=True)).to_be_visible()
+    expect(app.get_by_text("Ignore time value: 14:30:00", exact=True)).to_be_visible()
+    expect(
+        app.get_by_text("Applied ignore time value: 14:30:00", exact=True)
+    ).to_be_visible()
+
+    # Type-then-click: blur commits the dirty value, then the button reruns.
+    type_time(time_display, "16", "00", commit=False)
+    app.get_by_role("button", name="Apply ignore time", exact=True).click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 3", exact=True)).to_be_visible()
+    expect(app.get_by_text("Ignore time value: 16:00:00", exact=True)).to_be_visible()
+    expect(
+        app.get_by_text("Applied ignore time value: 16:00:00", exact=True)
+    ).to_be_visible()
+    expect(app).to_have_url(re.compile(r"[?&]ignore_time=16%3A00"))
+
+    # Arrow keys commit immediately without a rerun, and update the URL.
+    # step=900 (default): ArrowUp from 16:00 → 16:15.
+    minute_segment.click()
+    minute_segment.press("ArrowUp")
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 3", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 4", exact=True)).not_to_be_visible()
+    expect(app.get_by_text("Ignore time value: 16:00:00", exact=True)).to_be_visible()
+    expect(app).to_have_url(re.compile(r"[?&]ignore_time=16%3A15"))
+    expect(hour_segment).to_have_text("16")
+    expect(minute_segment).to_have_text("15")
+
+    # Valid paste commits immediately without a rerun, and updates the URL.
+    hour_segment.click()
+    paste_into(hour_segment, "14:30")
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Runs: 3", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 4", exact=True)).not_to_be_visible()
+    expect(app.get_by_text("Ignore time value: 16:00:00", exact=True)).to_be_visible()
+    expect(app).to_have_url(re.compile(r"[?&]ignore_time=14%3A30"))
+    expect(hour_segment).to_have_text("14")
+    expect(minute_segment).to_have_text("30")
+
+    # Bound ignore-mode values persist across reload via the URL.
+    app.reload()
+    wait_for_app_loaded(app)
+    expect_prefixed_markdown(app, "Ignore time value:", "14:30:00")
+    time_display = get_time_input(app, "Ignore change time input").get_by_test_id(
+        "stTimeInputTimeDisplay"
+    )
+    spinbuttons = time_display.get_by_role("spinbutton")
+    expect(spinbuttons.first).to_have_text("14")
+    expect(spinbuttons.nth(1)).to_have_text("30")
+
+
+def test_time_input_required_blocks_empty_commits_and_form_submits(app: Page) -> None:
+    """Required time inputs block empty form submits and later empty commits."""
+    start_widget = get_element_by_key(app, "required_start")
+    end_widget = get_element_by_key(app, "required_end")
+    start_segments = start_widget.get_by_role("spinbutton")
+
+    expect_markdown(app, "required form submitted: False")
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(start_widget.get_by_test_id("stTooltipErrorHoverTarget")).to_have_count(0)
+    expect(start_segments.first).to_have_attribute("aria-required", "true")
+    expect(start_widget.get_by_role("group")).not_to_have_attribute("aria-required")
+    expect(start_widget.get_by_test_id("stWidgetLabelRequired")).to_be_visible()
+
+    submit_button = app.get_by_role(
+        "button", name="Submit required time input form", exact=True
+    )
+    expect(submit_button).to_be_enabled()
+    submit_button.click()
+    expect(start_widget.get_by_role("alert")).to_have_text("This field is required.")
+    expect(end_widget.get_by_role("alert")).to_have_text("This field is required.")
+    expect_markdown(app, "required form submitted: False")
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 2", exact=True)).not_to_be_visible()
+    expect(submit_button).to_be_enabled()
+
+    type_time(start_widget.get_by_test_id("stTimeInputTimeDisplay"), "09", "30")
+    submit_button.click()
+    expect(start_widget.get_by_role("alert")).to_have_count(0)
+    expect(end_widget.get_by_role("alert")).to_have_text("This field is required.")
+    expect_markdown(app, "required form submitted: False")
+    expect(app.get_by_text("Runs: 1", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 2", exact=True)).not_to_be_visible()
+
+    type_time(end_widget.get_by_test_id("stTimeInputTimeDisplay"), "10", "15")
+    submit_button.click()
+    wait_for_app_run(app)
+    expect_markdown(app, "required form submitted: True")
+    expect_markdown(app, "required start: 09:30:00")
+    expect_markdown(app, "required end: 10:15:00")
+    expect(app.get_by_text("Runs: 2", exact=True)).to_be_visible()
+    expect(start_widget.get_by_role("alert")).to_have_count(0)
+    expect(end_widget.get_by_role("alert")).to_have_count(0)
+
+    standalone_widget = get_element_by_key(app, "required_standalone")
+    standalone_display = standalone_widget.get_by_test_id("stTimeInputTimeDisplay")
+    type_time(standalone_display, "07", "00")
+    wait_for_app_run(app)
+    expect_markdown(app, "required standalone: 07:00:00")
+    expect(app.get_by_text("Runs: 3", exact=True)).to_be_visible()
+    expect(standalone_widget.get_by_test_id("stTimeInputClearButton")).to_have_count(0)
+
+    # The last Backspace can move focus to an earlier segment, so blur the
+    # field by clicking outside instead of blurring the last spinbutton.
+    _clear_time_segments(standalone_display)
+    app.get_by_text("Required time inputs:", exact=True).click()
+    expect(standalone_widget.get_by_role("alert")).to_have_text(
+        "This field is required."
+    )
+    expect_markdown(app, "required standalone: 07:00:00")
+    expect(app.get_by_text("Runs: 3", exact=True)).to_be_visible()
+    expect(app.get_by_text("Runs: 4", exact=True)).not_to_be_visible()
+
+    type_time(standalone_display, "00", "00")
+    wait_for_app_run(app)
+    expect_markdown(app, "required standalone: 00:00:00")
+    expect(app.get_by_text("Runs: 4", exact=True)).to_be_visible()
+    expect(standalone_widget.get_by_role("alert")).to_have_count(0)
+
+    hidden_widget = get_element_by_key(app, "required_hidden")
+    hidden_hour = hidden_widget.get_by_role("spinbutton").first
+    hidden_hour.click()
+    hidden_hour.blur()
+    expect(hidden_widget.get_by_role("alert")).to_have_count(0)
+    expect(app.get_by_text("Runs: 4", exact=True)).to_be_visible()
+    expect(hidden_hour).to_have_attribute("aria-required", "true")
+    expect(hidden_widget.get_by_role("group")).not_to_have_attribute("aria-required")
+    expect(hidden_widget.get_by_test_id("stWidgetLabelRequired")).to_have_count(0)
+
+
+def test_time_input_required_marker_and_error_rendering(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+) -> None:
+    """Snapshot the required marker and the required error state."""
+    widget = get_element_by_key(themed_app, "required_standalone")
+    expect(widget.get_by_test_id("stWidgetLabelRequired")).to_be_visible()
+    assert_snapshot(widget, name="st_time_input-required_marker")
+
+    time_display = widget.get_by_test_id("stTimeInputTimeDisplay")
+    type_time(time_display, "09", "30")
+    wait_for_app_run(themed_app)
+
+    _clear_time_segments(time_display)
+    themed_app.get_by_text("Required time inputs:", exact=True).click()
+    expect(widget.get_by_test_id("stTooltipErrorHoverTarget")).to_be_visible()
+    assert_snapshot(widget, name="st_time_input-required_error")
+
+
+def test_time_input_copy_pastes_into_another_time_input(app: Page):
+    """Copying a time yields HH:MM text that pastes into an empty time input."""
+    source_segments = get_time_input(app, "Time input 1 (8:45)").get_by_role(
+        "spinbutton"
+    )
+    copied = copy_from(source_segments.first)
+    assert copied == "08:45"
+    assert copy_from(source_segments.last) == copied
+
+    target = get_time_input(app, "Time input 8 (empty)")
+    target_segments = target.get_by_role("spinbutton")
+    assert copy_from(target_segments.first) is None
+
+    target_segments.first.click()
+    paste_into(target_segments.first, copied)
+    wait_for_app_run(app)
+    expect_markdown(app, "Value 8: 08:45:00")
+
+
+def test_time_input_error_icon_press_keeps_focus_in_field(app: Page):
+    """Pressing the error icon keeps focus in the field, so a rejected paste's
+    error isn't dismissed by a blur.
+    """
+    time_input = get_time_input(app, "Time input 1 (8:45)")
+    hour_segment = time_input.get_by_role("spinbutton").first
+    hour_segment.click()
+    paste_into(hour_segment, "25:00")
+    error_icon = time_input.get_by_test_id("stTimeInputError")
+    expect(error_icon).to_be_visible()
+
+    error_icon.click()
+
+    expect(time_input.get_by_role("spinbutton").last).to_be_focused()
+    expect(error_icon).to_be_visible()

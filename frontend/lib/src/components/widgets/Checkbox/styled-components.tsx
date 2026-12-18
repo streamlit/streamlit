@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import styled, { CSSObject } from "@emotion/styled"
+import styled, { type CSSObject } from "@emotion/styled"
 import {
   CheckboxButton as RACheckboxButton,
   CheckboxField as RACheckboxField,
@@ -27,6 +27,7 @@ import {
   getCheckboxIndicatorLayoutStyles,
   getCheckboxIndicatorSvgStyles,
 } from "~lib/components/shared/Checkbox/checkboxIndicatorStyles"
+import { getToggleTrackColor } from "~lib/components/shared/Checkbox/toggleTrackStyles"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 import { LabelVisibilityOptions } from "~lib/util/utils"
@@ -61,7 +62,7 @@ interface StyledContentProps {
 }
 
 export const StyledContent = styled.div<StyledContentProps>(
-  ({ theme, visibility, $truncate }) => ({
+  ({ theme, visibility, $truncate = false }) => ({
     display: visibility === LabelVisibilityOptions.Collapsed ? "none" : "flex",
     visibility:
       visibility === LabelVisibilityOptions.Hidden ? "hidden" : "visible",
@@ -86,7 +87,7 @@ interface StyledLabelTextProps {
  * box so the markdown can ellipsize; otherwise it stays transparent to layout.
  */
 export const StyledLabelText = styled.div<StyledLabelTextProps>(
-  ({ $truncate }) =>
+  ({ $truncate = false }) =>
     $truncate
       ? { display: "flex", alignItems: "center", minWidth: 0 }
       : { display: "contents" }
@@ -103,7 +104,7 @@ interface StyledButtonProps {
  */
 const buttonStyles = ({
   theme,
-  $truncate,
+  $truncate = false,
 }: { theme: EmotionTheme } & StyledButtonProps): CSSObject => ({
   display: "flex",
   alignItems: "flex-start",
@@ -177,16 +178,6 @@ interface StyledToggleTrackProps {
 
 export const StyledToggleTrack = styled.div<StyledToggleTrackProps>(
   ({ theme, $isSelected, $isHovered, $isDisabled }) => {
-    let backgroundColor: string
-
-    if ($isSelected && !$isDisabled) {
-      backgroundColor = theme.colors.primary
-    } else if ($isHovered && !$isDisabled) {
-      backgroundColor = theme.colors.darkenedBgMix15
-    } else {
-      backgroundColor = theme.colors.borderColor
-    }
-
     return {
       flexShrink: 0,
       // Vertically center the track with the first text line — mirrors the
@@ -197,7 +188,11 @@ export const StyledToggleTrack = styled.div<StyledToggleTrackProps>(
       paddingLeft: theme.spacing.threeXS,
       paddingRight: theme.spacing.threeXS,
       borderRadius: theme.radii.full,
-      backgroundColor,
+      backgroundColor: getToggleTrackColor(theme, {
+        isSelected: $isSelected,
+        isHovered: $isHovered,
+        isDisabled: $isDisabled,
+      }),
       display: "flex",
       alignItems: "center",
       transition: "background-color 150ms ease",

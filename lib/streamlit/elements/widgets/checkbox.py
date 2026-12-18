@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
     Width,
@@ -202,9 +203,10 @@ class CheckboxMixin:
             - ``False``: The checkbox keeps its standard, single-row height. A
               label that is too wide is truncated with an ellipsis.
 
-            When the checkbox keeps a single-row label, hovering the label
-            reveals the full label in a tooltip, including when ``help`` is set.
-            The checkbox indicator and help icon remain visible.
+            When a single-row label is truncated with an ellipsis, hovering
+            the label reveals the full label in a tooltip, including when
+            ``help`` is set. The checkbox indicator and help icon remain
+            visible.
 
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
@@ -418,9 +420,9 @@ class CheckboxMixin:
             - ``False``: The toggle keeps its standard, single-row height. A
               label that is too wide is truncated with an ellipsis.
 
-            When the toggle keeps a single-row label, hovering the label reveals
-            the full label in a tooltip, including when ``help`` is set. The
-            toggle switch and help icon remain visible.
+            When a single-row label is truncated with an ellipsis, hovering
+            the label reveals the full label in a tooltip, including when
+            ``help`` is set. The toggle switch and help icon remain visible.
 
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
@@ -596,6 +598,18 @@ class CheckboxMixin:
             checkbox_proto,
             layout_config=layout_config,
             has_one_shot_effect=checkbox_state.value_changed,
+            agent_props=agent_spec.element(
+                # st.checkbox and st.toggle share this proto.
+                "toggle" if type == CheckboxProto.StyleType.TOGGLE else "checkbox",
+                key=element_id,
+                action="value",
+                value_schema=agent_spec.BOOLEAN,
+                label=label,
+                help=checkbox_proto.help or None,
+                disabled=disabled,
+                label_visibility=label_visibility,
+                on_change="ignore" if on_change == "ignore" else "rerun",
+            ),
         )
         return checkbox_state.value
 

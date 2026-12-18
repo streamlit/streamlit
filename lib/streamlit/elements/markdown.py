@@ -16,11 +16,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import (
+    Gap,
     TextAlignment,
     Width,
     WidthWithoutContent,
     create_layout_config,
+    get_gap_config,
     validate_wrap,
 )
 from streamlit.errors import StreamlitIncompatibleParametersError
@@ -63,12 +66,18 @@ class MarkdownMixin:
         unterminated_parsing: bool = False,
         anchors: bool = True,
         wrap: bool = True,
+        agent_props: str | None = None,
     ) -> DeltaGenerator:
-        """Internal markdown method with extended options."""
+        """Internal markdown method with extended options.
+
+        ``agent_props`` lets a command that renders itself as markdown describe
+        itself under its own name, instead of appearing as `st.markdown`.
+        """
         _validate_markdown_wrap(wrap=wrap, unsafe_allow_html=unsafe_allow_html)
         markdown_proto = MarkdownProto()
 
-        markdown_proto.body = clean_text(body)
+        body_text = clean_text(body)
+        markdown_proto.body = body_text
         markdown_proto.allow_html = unsafe_allow_html
         markdown_proto.element_type = MarkdownProto.Type.NATIVE
         markdown_proto.unterminated_parsing = unterminated_parsing
@@ -86,7 +95,19 @@ class MarkdownMixin:
         else:
             layout_config = create_layout_config(text_alignment=text_alignment)
 
-        return self.dg._enqueue("markdown", markdown_proto, layout_config=layout_config)
+        return self.dg._enqueue(
+            "markdown",
+            markdown_proto,
+            layout_config=layout_config,
+            agent_props=agent_props
+            or agent_spec.element(
+                "markdown",
+                body=body_text,
+                help=markdown_proto.help or None,
+                # Omitted when false, which is the documented default.
+                unsafe_allow_html=unsafe_allow_html or None,
+            ),
+        )
 
     @gather_metrics("markdown")
     def markdown(
@@ -130,7 +151,12 @@ class MarkdownMixin:
 
             - LaTeX expressions, by wrapping them in "$" or "$$" (the "$$"
               must be on their own lines). Supported LaTeX functions are listed
-              at https://katex.org/docs/supported.html.
+              at https://katex.org/docs/supported.html. An expression in "$"
+              can't start or end with a space, and its closing "$" can't be
+              followed by a digit, so text like "$5 and $10" is displayed
+              as-is. One LaTeX expression turns LaTeX parsing on for the
+              whole text, so escape any other dollar signs as ``\$``
+              (``"\\$"`` in a regular Python string).
 
             - Colored text and background colors for text. There are two ways
               to apply colors:
@@ -250,7 +276,8 @@ class MarkdownMixin:
               markers such as ``#`` and ``-`` are shown as literal text
               rather than headings or lists. This cannot be combined with
               ``unsafe_allow_html=True``. Truncation only appears when the
-              element is narrower than its text.
+              element is narrower than its text. Hovering truncated text
+              reveals the full text, including when ``help`` is set.
 
         Examples
         --------
@@ -374,7 +401,8 @@ class MarkdownMixin:
               (the same subset used in widget labels). Leading block
               markers such as ``#`` and ``-`` are shown as literal text
               rather than headings or lists. This cannot be combined with
-              ``unsafe_allow_html=True``.
+              ``unsafe_allow_html=True``. Hovering truncated text reveals
+              the full text, including when ``help`` is set.
 
         Examples
         --------
@@ -386,7 +414,8 @@ class MarkdownMixin:
         """
         _validate_markdown_wrap(wrap=wrap, unsafe_allow_html=unsafe_allow_html)
         caption_proto = MarkdownProto()
-        caption_proto.body = clean_text(body)
+        body_text = clean_text(body)
+        caption_proto.body = body_text
         caption_proto.allow_html = unsafe_allow_html
         caption_proto.element_type = MarkdownProto.Type.CAPTION
         caption_proto.wrap = wrap
@@ -397,7 +426,18 @@ class MarkdownMixin:
             width=width, text_alignment=text_alignment, allow_content_width=True
         )
 
-        return self.dg._enqueue("markdown", caption_proto, layout_config=layout_config)
+        return self.dg._enqueue(
+            "markdown",
+            caption_proto,
+            layout_config=layout_config,
+            agent_props=agent_spec.element(
+                "caption",
+                body=body_text,
+                help=caption_proto.help or None,
+                # Omitted when false, which is the documented default.
+                unsafe_allow_html=unsafe_allow_html or None,
+            ),
+        )
 
     @gather_metrics("latex")
     def latex(
@@ -458,26 +498,60 @@ class MarkdownMixin:
 
             body = sympy.latex(body)
 
+        body_text = clean_text(body)
         latex_proto = MarkdownProto()
-        latex_proto.body = f"$$\n{clean_text(body)}\n$$"
+        latex_proto.body = f"$$\n{body_text}\n$$"
         latex_proto.element_type = MarkdownProto.Type.LATEX
         if help:
             latex_proto.help = to_help_str(help)
 
         layout_config = create_layout_config(width=width, allow_content_width=True)
 
-        return self.dg._enqueue("markdown", latex_proto, layout_config=layout_config)
+        return self.dg._enqueue(
+            "markdown",
+            latex_proto,
+            layout_config=layout_config,
+            # `body` is the dedented LaTeX source, not the `$$`-delimited form
+            # the frontend needs.
+            agent_props=agent_spec.element(
+                "latex", body=body_text, help=latex_proto.help or None
+            ),
+        )
 
     @gather_metrics("divider")
-    def divider(self, *, width: WidthWithoutContent = "stretch") -> DeltaGenerator:
+    def divider(
+        self, *, gap: Gap | None = "medium", width: WidthWithoutContent = "stretch"
+    ) -> DeltaGenerator:
         """Display a horizontal rule.
 
         .. note::
-            You can achieve the same effect with st.write("---") or
-            even just "---" in your script (via magic).
+            ``st.divider(gap=...)`` is the only horizontal rule with
+            configurable spacing. ``st.markdown("---")``,
+            ``st.write("---")``, and ``"---"`` (via magic) keep the default
+            spacing.
 
         Parameters
         ----------
+        gap : "xxsmall", "xsmall", "small", "medium", "large", "xlarge", "xxlarge", int, or None
+            The size of the space above and below the divider. This can be one
+            of the following:
+
+            - ``"xxsmall"``: 0.25rem space above and below the divider.
+            - ``"xsmall"``: 0.5rem space above and below the divider.
+            - ``"small"``: 1rem space above and below the divider.
+            - ``"medium"`` (default): 2rem space above and below the divider.
+            - ``"large"``: 4rem space above and below the divider.
+            - ``"xlarge"``: 6rem space above and below the divider.
+            - ``"xxlarge"``: 8rem space above and below the divider.
+            - A non-negative integer specifying the space in pixels. For
+              example, ``gap=20`` sets 20 pixels of space above and below.
+            - ``None``: No extra space above and below the divider.
+
+            This space is added to the gap of the parent container.
+
+            The rem unit is relative to the ``theme.baseFontSize``
+            configuration option.
+
         width : "stretch" or int
             The width of the divider element. This can be one of the following:
 
@@ -490,19 +564,37 @@ class MarkdownMixin:
 
         Examples
         --------
+        **Example 1: Display a divider**
+
         >>> import streamlit as st
         >>>
         >>> st.divider()
+
+        **Example 2: Tighten the space around a divider**
+
+        >>> import streamlit as st
+        >>>
+        >>> st.write("Tight")
+        >>> st.divider(gap="xsmall")
+        >>> st.write("Spacing")
 
         """
 
         divider_proto = MarkdownProto()
         divider_proto.body = MARKDOWN_HORIZONTAL_RULE_EXPRESSION
         divider_proto.element_type = MarkdownProto.Type.DIVIDER
+        divider_proto.gap_config.CopyFrom(get_gap_config(gap))
 
         layout_config = create_layout_config(width=width)
 
-        return self.dg._enqueue("markdown", divider_proto, layout_config=layout_config)
+        return self.dg._enqueue(
+            "markdown",
+            divider_proto,
+            layout_config=layout_config,
+            # The agent spec omits width, gap, and the body because they only
+            # affect presentation.
+            agent_props=agent_spec.element("divider"),
+        )
 
     @gather_metrics("badge")
     def badge(
@@ -633,7 +725,21 @@ class MarkdownMixin:
 
         layout_config = create_layout_config(width=width, allow_content_width=True)
 
-        return self.dg._enqueue("markdown", badge_proto, layout_config=layout_config)
+        return self.dg._enqueue(
+            "markdown",
+            badge_proto,
+            layout_config=layout_config,
+            # st.badge would be indistinguishable from st.markdown by its
+            # payload: it emits NATIVE markdown with the color and icon
+            # directives already expanded into `body`.
+            agent_props=agent_spec.element(
+                "badge",
+                label=label,
+                icon=icon,
+                color=color,
+                help=badge_proto.help or None,
+            ),
+        )
 
     @property
     def dg(self) -> DeltaGenerator:

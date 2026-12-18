@@ -17,6 +17,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -69,6 +70,24 @@ if TYPE_CHECKING:
 
 URL = "http://not.a.real.url:3001"
 PATH = "not/a/real/path"
+
+
+def test_components_v1_compat_module_reexports_public_symbols() -> None:
+    """Legacy ``components.py`` re-exports keep older custom components working."""
+    from streamlit.components.v1 import components as compat
+    from streamlit.components.v1.component_registry import declare_component
+    from streamlit.runtime.state import register_widget
+
+    assert compat.declare_component is declare_component
+    assert compat.CustomComponent is CustomComponent
+    assert compat.MarshallComponentException is MarshallComponentException
+    assert compat.register_widget is register_widget
+    assert set(compat.__all__) == {
+        "CustomComponent",
+        "MarshallComponentException",
+        "declare_component",
+        "register_widget",
+    }
 
 
 def _serialize_dataframe_arg(key: str, value: Any) -> SpecialArg:
@@ -396,6 +415,26 @@ class InvokeComponentTest(DeltaGeneratorTestCase):
             {"foo": "bar", "key": None, "default": None}, proto.json_args
         )
         assert str(proto.special_args) == "[]"
+
+    def test_scalar_args_work_without_pyarrow(self) -> None:
+        """A component with only scalar args does not import pyarrow.
+
+        Lists and dicts still go through the dataframe check, which imports it.
+        """
+        with patch.dict(sys.modules, {"pyarrow": None}):
+            self.test_component(foo="bar")
+        proto = self.get_delta_from_queue().new_element.component_instance
+        self.assertJSONEqual(
+            {"foo": "bar", "key": None, "default": None}, proto.json_args
+        )
+
+    def test_df_args_raise_the_pyarrow_import_error(self) -> None:
+        """A failed pyarrow import surfaces as itself, not as an install hint."""
+        with (
+            patch.dict(sys.modules, {"pyarrow": None}),
+            pytest.raises(ImportError, match="pyarrow"),
+        ):
+            self.test_component(df=pd.DataFrame({"a": [1]}))
 
     def test_only_df_args(self):
         """Test that component with only dataframe args is marshalled correctly."""

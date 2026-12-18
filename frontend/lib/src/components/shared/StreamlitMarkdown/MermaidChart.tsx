@@ -17,6 +17,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -32,6 +33,9 @@ import {
 import { getLuminance } from "color2k"
 import { getLogger } from "loglevel"
 
+import { isNullOrEmptyString } from "@streamlit/utils"
+
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import ErrorBoundary from "~lib/components/shared/ErrorBoundary/ErrorBoundary"
@@ -132,23 +136,51 @@ function extractAccessibilityInfo(source: string): {
 }
 
 /**
- * Generates accessible alt text for a mermaid diagram.
- * Prefers user-provided accTitle/accDescr directives, falls back to diagram type.
+ * Streamlit-authored accessible name from st.mermaid_chart(alt=...).
+ * Uses a %% comment so every Mermaid grammar ignores it (unlike accTitle).
+ * Value must be on the same line as the marker (do not let whitespace cross
+ * newlines, or an empty %% stAlt: would capture the next source line).
  */
-function getAltText(source: string): string {
+function extractStreamlitAlt(source: string): string | undefined {
+  const match = /^\s*%%\s*stAlt\s*:[^\S\n]*(.+)$/m.exec(source)
+  return match ? match[1].trim() : undefined
+}
+
+/**
+ * Author-provided accessible name for toolbar chrome.
+ * Prefers Streamlit's %% stAlt: marker, then Mermaid accTitle/accDescr.
+ * Omits the type-derived fallback so unlabeled diagrams keep generic
+ * Fullscreen / Download labels.
+ */
+function getAuthorProvidedAltText(source: string): string | undefined {
+  const streamlitAlt = extractStreamlitAlt(source)
+  if (!isNullOrEmptyString(streamlitAlt)) {
+    return streamlitAlt
+  }
+
   const { title, description } = extractAccessibilityInfo(source)
 
-  if (title && description) {
+  if (!isNullOrEmptyString(title) && !isNullOrEmptyString(description)) {
     return `${title}: ${description}`
   }
-  if (title) {
+  if (!isNullOrEmptyString(title)) {
     return title
   }
-  if (description) {
+  if (!isNullOrEmptyString(description)) {
     return description
   }
+  return undefined
+}
 
-  return `Mermaid ${getDiagramTypeFromSource(source)}`
+/**
+ * Accessible alt text for the diagram image: the author-provided name, else a
+ * type-derived fallback.
+ */
+function getAltText(source: string): string {
+  return (
+    getAuthorProvidedAltText(source) ??
+    `Mermaid ${getDiagramTypeFromSource(source)}`
+  )
 }
 
 /**
@@ -216,7 +248,7 @@ function prepareResponsiveSvg(svg: string): string {
   let intrinsicHeight = 0
 
   const viewBox = svgElement.getAttribute("viewBox")
-  if (viewBox) {
+  if (!isNullOrEmptyString(viewBox)) {
     const [, , vbWidth, vbHeight] = viewBox.split(/[\s,]+/).map(Number)
     if (vbWidth > 0 && vbHeight > 0) {
       intrinsicWidth = vbWidth
@@ -281,6 +313,13 @@ function getMermaidThemeConfig(theme: EmotionTheme): Record<string, unknown> {
   return {
     darkMode: !isLightTheme,
     theme: "base",
+    // Mermaid 12 defaults several diagram types to the "neo" look: drop
+    // shadows, heavier strokes, and taller sequence actors. That skin is not
+    // driven by theme variables, so it sits on top of the flat Streamlit
+    // palette this config tunes. Classic keeps the borders and fills we set.
+    // A diagram can still opt into neo or handDrawn with front-matter `look`.
+    // Layout stays on Mermaid's ELK default; this only selects the skin.
+    look: "classic",
     fontFamily: theme.genericFonts.bodyFont,
     // Slightly smaller than the body font size. Because the SVG is displayed in
     // a sandboxed <img> (which can't access the app's web font), the browser
@@ -434,6 +473,7 @@ const MermaidChart = memo(function MermaidChart({
   source,
 }: Readonly<MermaidChartProps>) {
   const theme = useEmotionTheme()
+  const { disableDataExport = false } = useContext(LibConfigContext)
   const uniqueId = useId()
   const [svgBlobUrl, setSvgBlobUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -506,6 +546,7 @@ const MermaidChart = memo(function MermaidChart({
         const diagramId = `mermaid-${uniqueId.replaceAll(":", "")}-${renderNum}`
         const { svg } = await mermaid.render(diagramId, source)
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- cleanup sets isCancelled during the await
         if (isCancelled) return
 
         const finalSvg = prepareResponsiveSvg(svg)
@@ -515,16 +556,11 @@ const MermaidChart = memo(function MermaidChart({
           type: "image/svg+xml;charset=utf-8",
         })
         blobUrl = URL.createObjectURL(blob)
-
-        if (!isCancelled) {
-          setSvgBlobUrl(blobUrl)
-          committedToState = true
-          setIsLoading(false)
-        } else {
-          URL.revokeObjectURL(blobUrl)
-        }
+        setSvgBlobUrl(blobUrl)
+        committedToState = true
+        setIsLoading(false)
       } catch (err) {
-        if (blobUrl && !committedToState) {
+        if (blobUrl !== null && !committedToState) {
           URL.revokeObjectURL(blobUrl)
         }
         if (!isCancelled) {
@@ -550,7 +586,10 @@ const MermaidChart = memo(function MermaidChart({
   useEffect(() => {
     currentSvgBlobUrlRef.current = svgBlobUrl
     return () => {
-      if (svgBlobUrl && svgBlobUrl !== downloadingBlobUrlRef.current) {
+      if (
+        svgBlobUrl !== null &&
+        svgBlobUrl !== downloadingBlobUrlRef.current
+      ) {
         URL.revokeObjectURL(svgBlobUrl)
       }
     }
@@ -565,7 +604,7 @@ const MermaidChart = memo(function MermaidChart({
    * Uses a ref to protect the blob URL from being revoked during async image loading.
    */
   const handleDownloadPng = useCallback((): void => {
-    if (!svgBlobUrl) {
+    if (svgBlobUrl === null) {
       return
     }
 
@@ -577,7 +616,10 @@ const MermaidChart = memo(function MermaidChart({
     const releaseDownloadUrl = (): void => {
       const urlToRevoke = downloadingBlobUrlRef.current
       downloadingBlobUrlRef.current = null
-      if (urlToRevoke && urlToRevoke !== currentSvgBlobUrlRef.current) {
+      if (
+        urlToRevoke !== null &&
+        urlToRevoke !== currentSvgBlobUrlRef.current
+      ) {
         URL.revokeObjectURL(urlToRevoke)
       }
     }
@@ -646,7 +688,7 @@ const MermaidChart = memo(function MermaidChart({
     )
   }
 
-  if (error) {
+  if (!isNullOrEmptyString(error)) {
     return (
       <StyledToolbarElementContainer
         width={containerWidth}
@@ -666,6 +708,8 @@ const MermaidChart = memo(function MermaidChart({
     )
   }
 
+  const labelContext = getAuthorProvidedAltText(source)
+
   // Render the SVG via an <img> tag with blob URL.
   return (
     <ErrorBoundary>
@@ -679,24 +723,35 @@ const MermaidChart = memo(function MermaidChart({
           isFullScreen={isFullScreen}
           onExpand={expand}
           onCollapse={collapse}
+          labelContext={labelContext}
         >
-          <ToolbarAction
-            label="Download as PNG"
-            icon={FileDownload}
-            onClick={handleDownloadPng}
-          />
-          <ToolbarAction
-            label={copyLabel}
-            icon={isCopied ? Check : ContentCopy}
-            onClick={handleCopySource}
-          />
+          {!disableDataExport && (
+            <>
+              <ToolbarAction
+                label="Download as PNG"
+                icon={FileDownload}
+                onClick={handleDownloadPng}
+                labelContext={labelContext}
+              />
+              <ToolbarAction
+                label={copyLabel}
+                icon={isCopied ? Check : ContentCopy}
+                onClick={handleCopySource}
+                // Skip context while on the transient copied label so the name
+                // stays "Copied" rather than "Copied: {context}".
+                labelContext={isCopied ? undefined : labelContext}
+              />
+            </>
+          )}
         </Toolbar>
         <StyledMermaidContainer
           hasError={false}
           isFullScreen={isFullScreen}
           data-testid="stMermaidChart"
         >
-          {svgBlobUrl && <img src={svgBlobUrl} alt={getAltText(source)} />}
+          {svgBlobUrl !== null && (
+            <img src={svgBlobUrl} alt={getAltText(source)} />
+          )}
         </StyledMermaidContainer>
       </StyledToolbarElementContainer>
     </ErrorBoundary>

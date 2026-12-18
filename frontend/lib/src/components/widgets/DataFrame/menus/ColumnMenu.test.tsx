@@ -25,10 +25,10 @@ import {
 import { DataFrameCellType } from "~lib/dataframes/arrowTypeUtils"
 import { Quiver } from "~lib/dataframes/Quiver"
 import { TEN_BY_TEN } from "~lib/mocks/arrow/tenByTen"
-import { render } from "~lib/test_util"
+import { render, renderWithContexts } from "~lib/test_util"
 import { sizes } from "~lib/theme/primitives/sizes"
 
-import ColumnMenu, { ColumnMenuProps } from "./ColumnMenu"
+import ColumnMenu, { type ColumnMenuProps } from "./ColumnMenu"
 import { FORMATTING_MENU_CLASS } from "./FormattingMenu"
 import { STATISTICS_MENU_CLASS } from "./StatisticsMenu"
 
@@ -43,6 +43,7 @@ describe("DataFrame ColumnMenu", () => {
   )
 
   beforeEach(() => {
+    vi.clearAllMocks()
     mockWriteText.mockReset()
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -96,10 +97,6 @@ describe("DataFrame ColumnMenu", () => {
     onChangeFormat: vi.fn(),
     onAutosize: vi.fn(),
   }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
 
   it("renders the column menu at the correct position", () => {
     render(<ColumnMenu {...defaultProps} />)
@@ -334,6 +331,16 @@ describe("DataFrame ColumnMenu", () => {
   })
 
   describe("copy column name functionality (isCopied state)", () => {
+    it("hides the copy column name button when data export is disabled", () => {
+      renderWithContexts(<ColumnMenu {...defaultProps} />, {
+        libConfigContext: { disableDataExport: true },
+      })
+
+      expect(
+        screen.queryByRole("button", { name: "Copy column name" })
+      ).not.toBeInTheDocument()
+    })
+
     it("shows copy icon initially and switches to check icon after copy", async () => {
       mockWriteText.mockResolvedValue(undefined)
 

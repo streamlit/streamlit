@@ -20,17 +20,28 @@ import asyncio
 import errno
 import select
 import socket
+from importlib.metadata import PackageNotFoundError
 from typing import TYPE_CHECKING
 from unittest import mock
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import uvicorn
+import websockets
+from starlette.routing import Mount
+from websockets.typing import Subprotocol
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Iterator
+    from pathlib import Path
     from typing import Any
 
-from streamlit import config
+    from starlette.types import Receive, Scope, Send
+
+import streamlit as st
+from streamlit import config, file_util
+from streamlit.components.v2.component_manager import BidiComponentManager
+from streamlit.config_option import ConfigOption
 from streamlit.runtime import Runtime
 from streamlit.web.server.server import Server
 from streamlit.web.server.starlette.starlette_server import (
@@ -43,7 +54,11 @@ from streamlit.web.server.starlette.starlette_server import (
     _get_uvicorn_config_kwargs,
     _get_websocket_settings,
     _is_port_manually_set,
+    _maybe_warn_uvicorn_websockets_mismatch,
     _server_address_is_unix_socket,
+)
+from streamlit.web.server.starlette.starlette_server_config import (
+    MAX_PORT_SEARCH_RETRIES,
 )
 from tests.testutil import patch_config_options
 
@@ -322,22 +337,6 @@ class TestGetWebsocketSettings:
 class TestGetUvicornConfigKwargs:
     """Tests for _get_uvicorn_config_kwargs function."""
 
-    @pytest.mark.parametrize(
-        ("uvicorn_version", "expected_ws"),
-        [
-            # Versions below threshold should use "auto"
-            ("0.30.0", "auto"),
-            ("0.43.0", "auto"),
-            ("0.43.99", "auto"),
-            ("0.44.0rc1", "auto"),  # Pre-releases are less than final release
-            ("0.44.0.dev0", "auto"),  # Dev releases are less than final release
-            # Versions at or above threshold should use "websockets-sansio"
-            ("0.44.0", "websockets-sansio"),
-            ("0.44.1", "websockets-sansio"),
-            ("0.45.0", "websockets-sansio"),
-            ("1.0.0", "websockets-sansio"),
-        ],
-    )
     @patch_config_options(
         {
             "server.sslCertFile": None,
@@ -346,14 +345,11 @@ class TestGetUvicornConfigKwargs:
             "server.enableWebsocketCompression": True,
         }
     )
-    def test_websocket_protocol_by_uvicorn_version(
-        self, uvicorn_version: str, expected_ws: str
-    ) -> None:
-        """Test that ws protocol is selected correctly based on uvicorn version."""
-        with patch("uvicorn.__version__", uvicorn_version):
-            kwargs = _get_uvicorn_config_kwargs()
+    def test_uses_auto_websocket_protocol(self) -> None:
+        """Streamlit's uvicorn config lets uvicorn pick the WebSocket implementation, matching uvicorn.run(app)."""
+        kwargs = _get_uvicorn_config_kwargs()
 
-        assert kwargs["ws"] == expected_ws
+        assert kwargs["ws"] == "auto"
 
     @patch_config_options(
         {
@@ -370,13 +366,11 @@ class TestGetUvicornConfigKwargs:
         The actual protocol resolution and validation happens lazily in
         uvicorn.Config.load(), not in __init__.
         """
-        import uvicorn
-
         kwargs = _get_uvicorn_config_kwargs()
 
         # Verify uvicorn.Config accepts these kwargs without raising
         uvicorn_config = uvicorn.Config(app="test:app", **kwargs)
-        assert uvicorn_config.ws in {"websockets-sansio", "auto"}
+        assert uvicorn_config.ws == "auto"
 
     @patch_config_options(
         {
@@ -422,6 +416,117 @@ class TestGetUvicornConfigKwargs:
         assert kwargs["ws_per_message_deflate"] is False
         assert kwargs["use_colors"] is False
         assert kwargs["access_log"] is False
+
+
+class TestWarnUvicornWebsocketsMismatch:
+    """Tests for _maybe_warn_uvicorn_websockets_mismatch."""
+
+    @pytest.mark.parametrize(
+        ("websockets_version", "uvicorn_version", "expect_warning"),
+        [
+            ("17.0.0", "0.51.0", True),
+            ("16.1", "0.51.0", True),
+            ("17.0.0", "0.52.0", False),
+            ("16.0.0", "0.51.0", False),
+            ("16.1.1", "0.51.0", False),
+        ],
+    )
+    def test_warns_only_for_affected_version_pairs(
+        self,
+        websockets_version: str,
+        uvicorn_version: str,
+        expect_warning: bool,
+    ) -> None:
+        """Warn only for websockets 16.1 or 17+ with uvicorn < 0.52.0."""
+
+        def fake_version(name: str) -> str:
+            return {"websockets": websockets_version, "uvicorn": uvicorn_version}[name]
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_server._package_version",
+                side_effect=fake_version,
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._LOGGER.warning"
+            ) as mock_warning,
+        ):
+            _maybe_warn_uvicorn_websockets_mismatch()
+
+        if not expect_warning:
+            mock_warning.assert_not_called()
+            return
+
+        mock_warning.assert_called_once()
+        message, logged_websockets, logged_uvicorn = mock_warning.call_args.args
+        assert "abort" in message
+        assert "/_stcore/stream" in message
+        assert "0.52.0" in message
+        assert "16.1.1" in message
+        assert logged_websockets == websockets_version
+        assert logged_uvicorn == uvicorn_version
+
+    def test_does_not_warn_when_metadata_lookup_fails(self) -> None:
+        """Do not warn if either package is missing from metadata."""
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_server._package_version",
+                side_effect=PackageNotFoundError("websockets"),
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._LOGGER.warning"
+            ) as mock_warning,
+        ):
+            _maybe_warn_uvicorn_websockets_mismatch()
+
+        mock_warning.assert_not_called()
+
+    def test_does_not_warn_when_version_string_is_invalid(self) -> None:
+        """Do not warn (or raise) if a package version is not PEP 440."""
+
+        def fake_version(name: str) -> str:
+            return {"websockets": "not-a-version", "uvicorn": "0.51.0"}[name]
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_server._package_version",
+                side_effect=fake_version,
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._LOGGER.warning"
+            ) as mock_warning,
+        ):
+            _maybe_warn_uvicorn_websockets_mismatch()
+
+        mock_warning.assert_not_called()
+
+    @patch_config_options(
+        {
+            "server.sslCertFile": None,
+            "server.sslKeyFile": None,
+            "server.websocketPingInterval": None,
+            "server.enableWebsocketCompression": True,
+        }
+    )
+    def test_uvicorn_config_kwargs_invokes_mismatch_warning(self) -> None:
+        """Warn from _get_uvicorn_config_kwargs when versions are incompatible."""
+
+        def fake_version(name: str) -> str:
+            return {"websockets": "17.0.0", "uvicorn": "0.51.0"}[name]
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_server._package_version",
+                side_effect=fake_version,
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_server._LOGGER.warning"
+            ) as mock_warning,
+        ):
+            _get_uvicorn_config_kwargs()
+
+        mock_warning.assert_called_once()
 
 
 class TestServerPortIsManuallySet:
@@ -1396,3 +1501,228 @@ class TestUvicornRunner:
             runner = UvicornRunner("myapp:app")
             with pytest.raises(RuntimeError, match="Unix sockets are not supported"):
                 runner.run()
+
+
+@pytest.fixture
+def runner_env() -> Iterator[mock.MagicMock]:
+    """Isolate UvicornRunner from URL printing, uvicorn kwargs, and config writes.
+
+    Yields the mock that replaces ``config.set_option`` so tests can assert on
+    port updates without leaking them into other tests.
+    """
+    with (
+        patch("streamlit.web.bootstrap._print_url"),
+        patch(
+            "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
+            return_value={},
+        ),
+        patch.object(config, "set_option") as mock_set_option,
+    ):
+        yield mock_set_option
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 0})
+def test_uvicorn_runner_uses_os_assigned_port_for_port_zero(
+    runner_env: mock.MagicMock,
+) -> None:
+    """With server.port=0, the runner stores the port the OS assigned."""
+    mock_socket = mock.MagicMock(spec=socket.socket)
+    mock_socket.getsockname.return_value = ("127.0.0.1", 54321)
+
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            return_value=mock_socket,
+        ),
+        patch("uvicorn.Server") as uvicorn_server_cls,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    uvicorn_config = uvicorn_server_cls.call_args[0][0]
+    assert uvicorn_config.port == 54321
+    runner_env.assert_called_once_with(
+        "server.port", 54321, ConfigOption.STREAMLIT_DEFINITION
+    )
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 8501})
+def test_uvicorn_runner_exits_when_no_free_port_found(
+    runner_env: mock.MagicMock,
+) -> None:
+    """The runner logs an error and exits once every retry port is busy."""
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._is_port_manually_set",
+            return_value=False,
+        ),
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            side_effect=OSError(errno.EADDRINUSE, "Address already in use"),
+        ) as bind_socket,
+        patch("uvicorn.Config"),
+        patch("streamlit.web.server.starlette.starlette_server._LOGGER") as mock_logger,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    assert exc_info.value.code == 1
+    assert bind_socket.call_count == MAX_PORT_SEARCH_RETRIES + 1
+    mock_logger.error.assert_called_once()
+    assert "unable to find a free port" in mock_logger.error.call_args[0][0]
+
+
+@patch_config_options({"server.address": "127.0.0.1", "server.port": 8501})
+def test_uvicorn_runner_propagates_non_retryable_bind_errors(
+    runner_env: mock.MagicMock,
+) -> None:
+    """Bind errors other than a busy or reserved port are raised without retrying."""
+    with (
+        patch(
+            "streamlit.web.server.starlette.starlette_server._bind_socket",
+            side_effect=OSError(errno.EADDRNOTAVAIL, "Cannot assign address"),
+        ) as bind_socket,
+        pytest.raises(OSError, match="Cannot assign address") as exc_info,
+    ):
+        UvicornRunner("myapp:app").run()
+
+    assert exc_info.value.errno == errno.EADDRNOTAVAIL
+    bind_socket.assert_called_once()
+
+
+class TestServerProperties:
+    """Lightweight Server helpers that do not require a live uvicorn bind."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_runtime(self) -> Iterator[None]:
+        """Reset the Runtime singleton and skip component file watching."""
+        Runtime._instance = None
+        with patch.object(BidiComponentManager, "discover_and_register_components"):
+            yield
+        runtime = Runtime._instance
+        if runtime is not None:
+            runtime.bidi_component_registry.stop_file_watching()
+        Runtime._instance = None
+
+    def test_repr_includes_class_name(self) -> None:
+        """repr() includes the class name."""
+        server = Server("mock/script/path", is_hello=False)
+        assert "Server" in repr(server)
+
+    def test_browser_is_connected_is_false_before_sessions(self) -> None:
+        """No connected sessions means the browser is not connected."""
+        server = Server("mock/script/path", is_hello=False)
+        assert server.browser_is_connected is False
+
+    def test_is_running_hello_when_script_is_hello_app(self) -> None:
+        """Hello detection matches the hello app script path."""
+        from streamlit.hello import streamlit_app
+
+        hello_server = Server(streamlit_app.__file__, is_hello=False)
+        assert hello_server.is_running_hello is True
+
+    def test_is_running_hello_ignores_is_hello_flag(self) -> None:
+        """The is_hello constructor flag does not control is_running_hello."""
+        other_server = Server("mock/script/path", is_hello=True)
+        assert other_server.is_running_hello is False
+
+    def test_stop_without_starlette_server_stops_runtime(self) -> None:
+        """If uvicorn was never started, stop() still shuts down the runtime."""
+        server = Server("mock/script/path", is_hello=False)
+        with patch.object(server._runtime, "stop") as mock_stop:
+            server.stop()
+            mock_stop.assert_called_once()
+
+
+@patch_config_options(
+    {
+        "server.baseUrlPath": "",
+        "global.developmentMode": False,
+        "server.enableXsrfProtection": False,
+        "server.sslCertFile": None,
+        "server.sslKeyFile": None,
+        "server.websocketPingInterval": None,
+        "server.enableWebsocketCompression": True,
+    }
+)
+def test_mounted_asgi_app_receives_separate_websocket_subprotocols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Smoke-test that a mounted ASGI WebSocket app receives split subprotocols.
+
+    Exercises `st.App` served with Streamlit's uvicorn config over a live
+    WebSocket connection.
+    """
+    script = tmp_path / "page.py"
+    script.write_text('import streamlit as st\nst.write("Hello")\n')
+
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html>test</html>")
+    monkeypatch.setattr(file_util, "get_static_dir", lambda: str(static_dir))
+    # Snapshot module-level config state so monkeypatch restores it after st.App mutates it.
+    monkeypatch.setattr(config, "_server_mode", config._server_mode)
+    monkeypatch.setattr(config, "_main_script_path", config._main_script_path)
+    monkeypatch.setattr(
+        BidiComponentManager,
+        "discover_and_register_components",
+        lambda _self: None,
+    )
+
+    received_subprotocols: list[str] = []
+
+    async def subprotocol_recording_asgi(
+        scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] != "websocket":
+            return
+        event = await receive()
+        assert event["type"] == "websocket.connect"
+        received_subprotocols.extend(scope.get("subprotocols", []))
+        await send({"type": "websocket.accept", "subprotocol": "bokeh"})
+        await send({"type": "websocket.close", "code": 1000})
+
+    app = st.App(script, routes=[Mount("/sub", app=subprotocol_recording_asgi)])
+
+    async def run_server_and_connect() -> str | None:
+        sock = _bind_socket("127.0.0.1", 0, 100)
+        port = sock.getsockname()[1]
+        uvicorn_config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            **_get_uvicorn_config_kwargs(),
+        )
+        server = uvicorn.Server(uvicorn_config)
+        started = False
+        try:
+            # Initialize config and lifespan manually since startup() bypasses _serve().
+            if not server.config.loaded:
+                server.config.load()
+            server.lifespan = server.config.lifespan_class(server.config)
+            await server.startup(sockets=[sock])
+            started = True
+            assert not server.should_exit
+
+            async with websockets.connect(
+                f"ws://127.0.0.1:{port}/sub/ws",
+                subprotocols=[Subprotocol("bokeh"), Subprotocol("token123")],
+                open_timeout=5,
+            ) as ws:
+                await asyncio.wait_for(ws.wait_closed(), timeout=5)
+                return ws.subprotocol
+        finally:
+            if started:
+                await server.shutdown(sockets=[sock])
+            if Runtime._instance is not None:
+                Runtime._instance.bidi_component_registry.stop_file_watching()
+                await asyncio.wait_for(Runtime._instance.stopped, timeout=5)
+            sock.close()
+
+    Runtime._instance = None
+    try:
+        negotiated = asyncio.run(run_server_and_connect())
+    finally:
+        Runtime._instance = None
+
+    assert negotiated == "bokeh"
+    assert received_subprotocols == ["bokeh", "token123"]

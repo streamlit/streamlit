@@ -14,15 +14,24 @@
  * limitations under the License.
  */
 
-import { memo, ReactElement, ReactNode, useCallback, useMemo } from "react"
+import {
+  memo,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+} from "react"
 
 import {
   createElement,
   Prism as SyntaxHighlighter,
-  SyntaxHighlighterProps,
+  type SyntaxHighlighterProps,
 } from "react-syntax-highlighter"
 
 import { isNullOrUndefined } from "@streamlit/utils"
+
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 
 import CodeBlockCopyToolbar from "./CodeBlockCopyToolbar"
 import { StyledCode, StyledCodeBlock, StyledPre } from "./styled-components"
@@ -89,6 +98,7 @@ function StreamlitSyntaxHighlighter({
   wrapLines,
   children,
 }: Readonly<StreamlitSyntaxHighlighterProps>): ReactElement {
+  const { disableDataExport = false } = useContext(LibConfigContext)
   const renderer = useCallback(
     ({ rows, stylesheet, useInlineStyles }: RendererProps): ReactNode => {
       return rows.map((row, index) => {
@@ -130,7 +140,7 @@ function StreamlitSyntaxHighlighter({
   }, [children])
 
   const isEmpty = !text || text.trim().length === 0
-  const shouldShowCopyButton = !isEmpty
+  const shouldShowCopyButton = !isEmpty && !disableDataExport
 
   const isTooLongToHighlight = useMemo(
     () => exceedsLineLimit(text, MAX_HIGHLIGHTED_LINES),
@@ -170,7 +180,11 @@ function StreamlitSyntaxHighlighter({
             // using a renderer that wraps individual lines of code in their
             // own spans.
             // https://github.com/react-syntax-highlighter/react-syntax-highlighter/issues/376
-            renderer={showLineNumbers && wrapLines ? renderer : undefined}
+            renderer={
+              showLineNumbers === true && wrapLines === true
+                ? renderer
+                : undefined
+            }
           >
             {text}
           </SyntaxHighlighter>

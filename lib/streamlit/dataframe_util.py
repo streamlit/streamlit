@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import inspect
+import logging
 import re
 import warnings
 from collections import ChainMap, UserDict, UserList, deque
@@ -77,8 +78,11 @@ _DASK_INDEX: Final = "dask.dataframe.dask_expr._collection.Index"
 _DASK_DATAFRAME_LEGACY: Final = "dask.dataframe.core.DataFrame"
 _DASK_SERIES_LEGACY: Final = "dask.dataframe.core.Series"
 _DASK_INDEX_LEGACY: Final = "dask.dataframe.core.Index"
-_DUCKDB_RELATION: Final = "_duckdb.DuckDBPyRelation"
-_DUCKDB_RELATION_LEGACY: Final = "duckdb.duckdb.DuckDBPyRelation"
+# DuckDB moved DuckDBPyRelation across modules. Keep every path so current
+# and older releases are recognized.
+_DUCKDB_RELATION: Final = "duckdb._relation.DuckDBPyRelation"
+_DUCKDB_RELATION_LEGACY: Final = "_duckdb.DuckDBPyRelation"
+_DUCKDB_RELATION_LEGACY_NESTED: Final = "duckdb.duckdb.DuckDBPyRelation"
 _MODIN_DF_TYPE_STR: Final = "modin.pandas.dataframe.DataFrame"
 _MODIN_SERIES_TYPE_STR: Final = "modin.pandas.series.Series"
 _PANDAS_STYLER_TYPE_STR: Final = "pandas.io.formats.style.Styler"
@@ -475,7 +479,11 @@ def is_duckdb_relation(obj: object) -> bool:
     https://duckdb.org/docs/api/python/relational_api
     """
 
-    return is_type(obj, _DUCKDB_RELATION) or is_type(obj, _DUCKDB_RELATION_LEGACY)
+    return (
+        is_type(obj, _DUCKDB_RELATION)
+        or is_type(obj, _DUCKDB_RELATION_LEGACY)
+        or is_type(obj, _DUCKDB_RELATION_LEGACY_NESTED)
+    )
 
 
 def _is_list_of_scalars(data: Iterable[Any]) -> bool:
@@ -882,8 +890,11 @@ def _downcast_large_list_schema(schema: pa.Schema) -> pa.Schema:
     import pyarrow as pa
 
     def _downcast_type(arrow_type: pa.DataType) -> pa.DataType:
-        if isinstance(arrow_type, pa.LargeListType):
-            return pa.list_(_downcast_type(arrow_type.value_type))
+        # Regular lists are rebuilt too, so a large_list nested inside one
+        # (for example, `list<large_list>`) is also downcast.
+        if isinstance(arrow_type, (pa.ListType, pa.LargeListType)):
+            value_field = arrow_type.value_field
+            return pa.list_(value_field.with_type(_downcast_type(value_field.type)))
         return arrow_type
 
     new_fields = [f.with_type(_downcast_type(f.type)) for f in schema]
@@ -904,7 +915,16 @@ def convert_arrow_table_to_arrow_bytes(table: pa.Table) -> bytes:
     writer = pa.RecordBatchStreamWriter(sink, table.schema)
     writer.write_table(table)
     writer.close()
-    return cast("bytes", sink.getvalue().to_pybytes())
+    arrow_bytes = cast("bytes", sink.getvalue().to_pybytes())
+
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        record_arrow_bytes,
+    )
+
+    # Every fresh Arrow serialization passes through here. Elements replayed
+    # by an st.cache_data hit aren't serialized again, so they aren't recorded.
+    record_arrow_bytes(len(arrow_bytes))
+    return arrow_bytes
 
 
 def get_arrow_conversion_errors() -> tuple[type[BaseException], ...]:
@@ -956,11 +976,13 @@ def convert_pandas_df_to_arrow_table(
     try:
         return pa.Table.from_pandas(df, preserve_index=preserve_index)
     except arrow_conversion_errors as ex:
+        # Log the traceback only at debug level because this expected fallback can
+        # run on every rerun.
         _LOGGER.info(
-            "Serialization of dataframe to Arrow table was unsuccessful. "
-            "Applying automatic fixes for column types to make the dataframe "
-            "Arrow-compatible.",
-            exc_info=ex,
+            "Converting Arrow-incompatible dataframe columns to strings or lists. "
+            "Conversion error: %s",
+            ex,
+            exc_info=_LOGGER.isEnabledFor(logging.DEBUG),
         )
         fixed_df = fix_arrow_incompatible_column_types(df)
         try:
@@ -1035,6 +1057,37 @@ def _show_data_information(msg: str) -> None:
     get_dg_singleton_instance().main_dg.caption(msg)
 
 
+def collect_polars_lazyframe(
+    data: Any, max_unevaluated_rows: int = _MAX_UNEVALUATED_DF_ROWS
+) -> Any:
+    """Collect at most ``max_unevaluated_rows`` rows of a Polars LazyFrame.
+
+    Shows a caption in the app when it truncates the LazyFrame.
+
+    Parameters
+    ----------
+    data : polars.LazyFrame
+        The LazyFrame to collect.
+
+    max_unevaluated_rows : int
+        The maximum number of rows to collect, defaults to 10k.
+
+    Returns
+    -------
+    polars.DataFrame
+        The collected (and possibly truncated) DataFrame.
+    """
+    # Collect one extra row to detect truncation accurately.
+    collected = data.limit(max_unevaluated_rows + 1).collect()
+    if collected.height > max_unevaluated_rows:
+        collected = collected.head(max_unevaluated_rows)
+        _show_data_information(
+            f"⚠️ Showing only {string_util.simplify_number(max_unevaluated_rows)} "
+            "rows. Call `collect()` on the dataframe to show more."
+        )
+    return collected
+
+
 def _convert_polars_to_arrow_bytes(data: Any) -> bytes:
     """Convert Polars DataFrame to Arrow IPC bytes via to_arrow().
 
@@ -1098,15 +1151,9 @@ def convert_anything_to_arrow_bytes(
 
     # Fast path: Polars LazyFrame - must collect first with row limit
     if is_polars_lazyframe(data):
-        # Collect one extra row to detect truncation accurately
-        collected = data.limit(max_unevaluated_rows + 1).collect()
-        truncated = collected.height > max_unevaluated_rows
-        if truncated:
-            collected = collected.head(max_unevaluated_rows)
-            _show_data_information(
-                f"⚠️ Showing only {string_util.simplify_number(max_unevaluated_rows)} "
-                "rows. Call `collect()` on the dataframe to show more."
-            )
+        collected = collect_polars_lazyframe(
+            data, max_unevaluated_rows=max_unevaluated_rows
+        )
         try:
             return _convert_polars_to_arrow_bytes(collected)
         except Exception:
@@ -1114,7 +1161,9 @@ def convert_anything_to_arrow_bytes(
                 "Direct Polars LazyFrame→Arrow IPC failed, falling back to Pandas path",
                 exc_info=True,
             )
-            # Fall through to Pandas conversion
+            # Fall through to Pandas conversion with the collected frame, so
+            # the LazyFrame is not collected (and captioned) a second time.
+            data = collected
 
     # Fallback: try to convert to pandas DataFrame
     # and then to Arrow bytes.
@@ -1144,7 +1193,7 @@ def convert_anything_to_list(obj: OptionSequence[V_co]) -> list[V_co]:
 
     if isinstance(obj, (str, int, float, bool)):
         # Wrap basic objects into a list
-        return [obj]  # type: ignore[list-item] # ty: ignore[invalid-return-type]
+        return [obj]  # type: ignore[list-item] # ty: ignore[invalid-explicit-return]
 
     if isinstance(obj, EnumMeta):
         # Support for enum classes. For string enums, we return the string value
@@ -1152,7 +1201,7 @@ def convert_anything_to_list(obj: OptionSequence[V_co]) -> list[V_co]:
         return [member.value if isinstance(member, str) else member for member in obj]  # type: ignore
 
     if isinstance(obj, Mapping):
-        return cast("list[V_co]", list(obj.keys()))
+        return cast("list[V_co]", list(obj.keys()))  # ty: ignore[redundant-cast]
 
     if is_list_like(obj) and not is_snowpark_row_list(obj):
         # This also ensures that the sequence is copied to prevent
@@ -1171,7 +1220,7 @@ def convert_anything_to_list(obj: OptionSequence[V_co]) -> list[V_co]:
         return (
             []
             if data_df.empty
-            else cast("list[V_co]", list(data_df.iloc[:, 0].to_list()))
+            else cast("list[V_co]", list(data_df.iloc[:, 0].to_list()))  # ty: ignore[redundant-cast]
         )
     except errors.StreamlitAPIException:  # pragma: no cover - defensive
         # Defensive fallback: wrap the object into a list if conversion fails
