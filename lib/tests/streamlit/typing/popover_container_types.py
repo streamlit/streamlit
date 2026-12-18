@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     assert_type(popover("Test", size="small"), PopoverContainer)
     assert_type(popover("Test", size="medium"), PopoverContainer)
     assert_type(popover("Test", size="large"), PopoverContainer)
+    popover("Test", size="xsmall")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     # All parameters combined
     assert_type(

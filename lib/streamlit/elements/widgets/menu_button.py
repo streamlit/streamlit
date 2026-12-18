@@ -284,7 +284,8 @@ class MenuButtonMixin:
             following:
 
             - ``None`` (default): The menu button uses the standard height,
-              which looks the same as ``"large"``.
+              which looks the same as ``"large"``, or ``"small"`` inside a
+              card's ``header_extras``.
             - ``"small"``: 1.5rem, matching checkboxes and toggles.
             - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
@@ -292,7 +293,7 @@ class MenuButtonMixin:
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the menu
             button taller. ``size`` doesn't change what ``width`` means, but
-            with ``width="content"`` smaller sizes make the menu button
+            with ``width="content"`` ``"small"`` makes the menu button
             narrower. Use ``"small"`` for dense desktop toolbars, because
             touch screens need larger targets.
 

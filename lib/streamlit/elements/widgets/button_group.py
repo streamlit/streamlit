@@ -659,7 +659,8 @@ class ButtonGroupMixin:
             The height of each option. This can be one of the following:
 
             - ``None`` (default): The options use the standard height, which
-              looks the same as ``"medium"``.
+              looks the same as ``"medium"``, or ``"small"`` inside a card's
+              ``header_extras``.
             - ``"small"``: 1.5rem, matching checkboxes and toggles.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching buttons, text inputs, and select
@@ -1111,7 +1112,8 @@ class ButtonGroupMixin:
             The height of each option. This can be one of the following:
 
             - ``None`` (default): The options use the standard height, which
-              looks the same as ``"medium"``.
+              looks the same as ``"medium"``, or ``"small"`` inside a card's
+              ``header_extras``.
             - ``"small"``: 1.5rem, matching checkboxes and toggles.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching buttons, text inputs, and select

@@ -42,7 +42,7 @@ export const sizes = {
   // Used for checkboxes, radio, and toggles:
   checkbox: "1rem",
   borderWidth,
-  // Used for checkboxes/toggle
+  // Used for checkboxes/toggle and the public "small" button size
   smallElementHeight: "1.5rem",
   // min height used for most input widgets
   minElementHeight,

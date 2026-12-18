@@ -64,9 +64,10 @@ st.menu_button(label, options, *, size=..., ...)
 For `st.popover` and `st.menu_button`, `size` applies to the button that opens the popover or
 menu.
 
-`None` (default) means "not set" and renders as `"large"`, the height buttons have today. A
-future container may derive a different default (see [Container defaults](#container-defaults)).
-An explicit value, including `"large"`, always wins ($3).
+`None` (default) means "not set" and renders as `"large"`, the height buttons have today.
+A container may derive a different default, as `st.card` does for `header_extras` (see
+[Container defaults](#container-defaults)). An explicit value, including `"large"`, always
+wins ($3).
 
 | `size`      | Minimum height | Horizontal padding | Vertical padding | Line height |
 | ----------- | -------------- | ------------------ | ---------------- | ----------- |
@@ -244,7 +245,7 @@ read as spacing.
 the issue proposed (`compact`, `default`, `large`). Each value reuses a height that an existing
 element already has, so a sized button lines up with the checkboxes, pills, or inputs beside it,
 and the steps are evenly 8px apart. An intermediate 1.75rem step was considered and dropped
-because no element has that height. The scale is meant to stay at three values.
+because no element has that height. The scale won't add steps below or between these values.
 
 **No size above the default.** `"large"` is today's height and the largest step. Larger buttons
 are not a use case for dashboards or dense layouts, and design chose not to add a step above
@@ -287,11 +288,10 @@ A larger step such as `"xlarge"` could be added later without changing existing 
 
 - `size` on `st.page_link` (a follow-up), and on `st.feedback`.
 - A theme option for the default button height.
-- Card header actions, which are sized in their own change.
 - Merging the internal button padding presets with the public size. This is an internal
   refactor with no user-visible effect.
-- A container default for `size`, such as the `st.card` compact density. See
-  [Container defaults](#container-defaults).
+- Container defaults for `size` beyond `st.card` `header_extras`, and compact heights for
+  non-button widgets in card headers. See [Container defaults](#container-defaults).
 - Integer or `"content"`/`"stretch"` values.
 - Buttons taller than today's height.
 
