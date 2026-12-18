@@ -535,8 +535,10 @@ def _fix_column_naming(data_df: DataFrame) -> DataFrame:
     if len(data_df.columns) == 1 and cast("Any", data_df.columns[0]) == 0:
         # Pandas automatically names the first column with 0 if it is not named.
         # We rename it to "value" to make it more descriptive if there is only
-        # one column in the dataframe.
-        data_df = data_df.rename(columns={0: "value"})
+        # one column in the dataframe. Assign the name instead of calling
+        # rename(), which copies all data on pandas < 3. Every caller passes a
+        # frame it just built, so changing it in place is safe.
+        data_df.columns = ["value"]
     return data_df
 
 
@@ -623,8 +625,9 @@ def convert_anything_to_pandas_df(
         return cast("pd.DataFrame", data.to_pandas())
 
     if is_polars_series(data):
-        # Copy the pandas result: to_pandas() can return a read-only zero-copy view
-        # of the Arrow buffer, and clone() shares that buffer.
+        # Copy the pandas result instead of cloning the Series as the DataFrame
+        # branch above does: to_pandas() can return a read-only zero-copy view of
+        # the Arrow buffer, and a clone shares that buffer.
         data_df = cast("pd.DataFrame", data.to_pandas().to_frame())
         return data_df.copy() if ensure_copy else data_df
 
