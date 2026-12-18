@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import base64
 import json
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.proto.TextInput_pb2 import TextInput
 from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import view
 from streamlit.runtime.agent.errors import AgentRequestError
@@ -59,20 +59,6 @@ def _decode(encoded: list[str]) -> list[ForwardMsg]:
     return messages
 
 
-def _session(messages: list[ForwardMsg] | None = None) -> Any:
-    return SimpleNamespace(
-        client=SimpleNamespace(messages=messages or []),
-        busy=False,
-        last_used=0.0,
-    )
-
-
-def _app_session(states: list[WidgetState] | None = None) -> Any:
-    app_session = MagicMock()
-    app_session.session_state.get_widget_states.return_value = states or []
-    return app_session
-
-
 def test_tools_split_between_the_model_and_the_view() -> None:
     tools = {tool["name"]: tool for tool in view.build_tools()}
 
@@ -95,7 +81,8 @@ def test_the_view_resource_is_listed_and_readable() -> None:
     assert csp["resourceDomains"][0] == "https://cdn.example"
     # The default basemap's host, for a map, which fetches its tiles.
     assert "https://basemaps.cartocdn.com" in csp["resourceDomains"]
-    assert "https://basemaps.cartocdn.com" in csp["connectDomains"]
+    # Fetched as well: the map's tiles, and the frontend's own files.
+    assert csp["connectDomains"] == csp["resourceDomains"]
 
 
 def test_the_view_loads_from_the_cdn_folder_of_this_release_by_default() -> None:
@@ -135,6 +122,7 @@ def _media(content: bytes, mimetype: str = "audio/wav") -> MagicMock:
         content=content, mimetype=mimetype, kind=MediaFileKind.MEDIA, filename=None
     )
     manager = MagicMock()
+    manager.can_read_files = True
     manager.read_file.side_effect = lambda file_id: (
         stored if file_id == _MEDIA_ID else None
     )
@@ -183,6 +171,17 @@ def test_media_that_is_not_there_or_a_part_it_lacks_is_refused(
     assert raised.value.code == "invalid_request"
 
 
+def test_media_is_refused_when_the_storage_cannot_return_files() -> None:
+    media = _media(b"data")
+    media.can_read_files = False
+
+    with pytest.raises(AgentRequestError) as raised:
+        view.read_media(media, _MEDIA_ID)
+
+    assert raised.value.code == "invalid_request"
+    media.read_file.assert_not_called()
+
+
 def test_a_media_file_over_the_size_limit_is_refused() -> None:
     with (
         patch.object(view, "MAX_MEDIA_BYTES", 3),
@@ -192,9 +191,15 @@ def test_a_media_file_over_the_size_limit_is_refused() -> None:
 
 
 def _load(
-    session: Any, app_session: Any = None, cursor: str | None = None
+    messages: list[ForwardMsg],
+    states: list[WidgetState] | None = None,
+    *,
+    finished_at: float = 1.0,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    return json.loads(view.load_text(session, app_session or _app_session(), cursor))
+    return json.loads(
+        view.load_text(messages, states or [], finished_at=finished_at, cursor=cursor)
+    )
 
 
 def test_a_load_without_a_cursor_returns_the_session_in_browser_order() -> None:
@@ -202,9 +207,7 @@ def test_a_load_without_a_cursor_returns_the_session_in_browser_order() -> None:
     new_session.new_session.SetInParent()
     finished.script_finished = ForwardMsg.FINISHED_SUCCESSFULLY
     # The buffer holds them out of order.
-    session = _session([_delta("a"), finished, new_session, _delta("b")])
-
-    result = _load(session)
+    result = _load([_delta("a"), finished, new_session, _delta("b")])
 
     assert [_kind(msg) for msg in _decode(result["messages"])] == [
         "new_session",
@@ -219,9 +222,7 @@ def test_a_loaded_widget_carries_the_sessions_value() -> None:
     state = WidgetState()
     state.id = "s"
     state.double_array_value.data.append(7.0)
-    session = _session([_slider("s", 1.0)])
-
-    result = _load(session, _app_session([state]))
+    result = _load([_slider("s", 1.0)], [state])
 
     [msg] = _decode(result["messages"])
     slider = msg.delta.new_element.slider
@@ -231,10 +232,10 @@ def test_a_loaded_widget_carries_the_sessions_value() -> None:
 
 
 def test_a_view_does_not_follow_what_the_session_does_later() -> None:
-    session = _session([_delta("first")])
-    loaded = _load(session)
+    messages = [_delta("first")]
+    loaded = _load(messages)
 
-    session.client.messages.append(_delta("second"))
+    messages.append(_delta("second"))
 
     assert [m.delta.new_element.text.body for m in _decode(loaded["messages"])] == [
         "first"
@@ -242,30 +243,80 @@ def test_a_view_does_not_follow_what_the_session_does_later() -> None:
     assert loaded["cursor"] is None
 
 
-def test_loading_keeps_the_session_in_use() -> None:
-    session = _session()
-    assert session.last_used == 0.0
-
-    _load(session)
-
-    assert session.last_used > 0
-
-
 def test_a_large_snapshot_comes_in_batches_and_one_large_message_alone() -> None:
-    session = _session([_delta("x" * 100), _delta("y" * 100), _delta("z" * 100)])
+    messages = [_delta("x" * 100), _delta("y" * 100), _delta("z" * 100)]
 
     with patch.object(view, "MAX_LOAD_CHARACTERS", 150):
-        first = _load(session)
-        second = _load(session, cursor=first["cursor"])
-        third = _load(session, cursor=second["cursor"])
+        first = _load(messages)
+        second = _load(messages, cursor=first["cursor"])
+        third = _load(messages, cursor=second["cursor"])
 
     assert [len(r["messages"]) for r in (first, second, third)] == [1, 1, 1]
-    assert [first["cursor"], second["cursor"], third["cursor"]] == ["1", "2", None]
+    assert third["cursor"] is None
+    assert [_decode(r["messages"])[0] for r in (first, second, third)] == messages
 
 
-@pytest.mark.parametrize("cursor", ["", "abc", "-1", "1.5", "\u0661"])
-def test_a_malformed_cursor_is_an_invalid_request(cursor: str) -> None:
-    with pytest.raises(AgentRequestError) as raised:
-        _load(_session(), cursor=cursor)
+def test_a_cursor_from_before_the_last_run_finished_is_refused() -> None:
+    messages = [_delta("x" * 100), _delta("y" * 100)]
+    with patch.object(view, "MAX_LOAD_CHARACTERS", 150):
+        first = _load(messages, finished_at=1.0)
+
+        with pytest.raises(AgentRequestError, match="changed") as raised:
+            _load(messages, finished_at=2.0, cursor=first["cursor"])
 
     assert raised.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize("cursor", ["", "abc", "1.0:-1", "1.0:1.5", "1.0:\u0661", ":1"])
+def test_a_malformed_cursor_is_an_invalid_request(cursor: str) -> None:
+    with pytest.raises(AgentRequestError) as raised:
+        _load([], cursor=cursor)
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_a_password_is_replayed_without_its_default_or_value() -> None:
+    msg = ForwardMsg()
+    password = msg.delta.new_element.text_input
+    password.id = "pw"
+    password.type = TextInput.PASSWORD
+    password.default = "app-default"
+    state = WidgetState()
+    state.id = "pw"
+    state.string_value = "typed-by-the-agent"
+
+    result = _load([msg], [state])
+
+    [replayed] = _decode(result["messages"])
+    assert not replayed.delta.new_element.text_input.HasField("default")
+    assert not replayed.delta.new_element.text_input.HasField("value")
+    assert "typed-by-the-agent" not in json.dumps(result)
+    assert "app-default" not in json.dumps(result)
+
+
+def test_a_multiselect_carries_the_sessions_choices() -> None:
+    msg = ForwardMsg()
+    msg.delta.new_element.multiselect.id = "m"
+    msg.delta.new_element.multiselect.raw_values.append("a")
+    state = WidgetState()
+    state.id = "m"
+    state.string_array_value.data.extend(["b", "c"])
+
+    result = _load([msg], [state])
+
+    [replayed] = _decode(result["messages"])
+    multiselect = replayed.delta.new_element.multiselect
+    assert list(multiselect.raw_values) == ["b", "c"]
+    assert multiselect.set_value is True
+
+
+def test_a_value_of_another_shape_leaves_the_widget_at_its_default() -> None:
+    msg = ForwardMsg()
+    msg.delta.new_element.multiselect.id = "m"
+    state = WidgetState()
+    state.id = "m"
+    state.string_value = "one"
+
+    [replayed] = _decode(_load([msg], [state])["messages"])
+
+    assert replayed == msg
