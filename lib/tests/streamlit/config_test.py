@@ -842,6 +842,7 @@ class ConfigTest(unittest.TestCase):
                 "server.agentMaxSessions",
                 "server.agentPreviewRows",
                 "server.agentSessionTTL",
+                "server.agentViewAssetsUrl",
                 "server.agentWaitTimeout",
                 "server.allowedHosts",
                 "server.allowRunOnSave",
@@ -851,6 +852,7 @@ class ConfigTest(unittest.TestCase):
                 "server.customComponentBaseUrlPath",
                 "server.disconnectedSessionTTL",
                 "server.enableAgentApi",
+                "server.enableAgentMcpApps",
                 "server.enableCORS",
                 "server.enableExpensiveMemoryStats",
                 "server.enableStaticServing",
@@ -901,6 +903,20 @@ class ConfigTest(unittest.TestCase):
             match=r"server.port does not work when global.developmentMode is true.",
         ):
             config._check_conflicts()
+
+    @parameterized.expand(
+        ["/assets/", "localhost:8600/dev", "ftp://host/x", "https://"]
+    )
+    def test_check_conflicts_agent_view_assets_url_must_be_absolute(self, value):
+        config._set_option("server.agentViewAssetsUrl", value, "test")
+        with pytest.raises(RuntimeError, match=r"server.agentViewAssetsUrl"):
+            config._check_conflicts()
+
+    def test_check_conflicts_agent_view_assets_url_accepts_http_urls(self):
+        config._set_option(
+            "server.agentViewAssetsUrl", "http://localhost:8600/dev", "t"
+        )
+        config._check_conflicts()
 
     @patch("streamlit.logger.get_logger")
     def test_check_conflicts_cors_disabled_does_not_claim_an_override(self, get_logger):
@@ -1259,10 +1275,12 @@ class ConfigTest(unittest.TestCase):
         """The agent API options are public and default to the documented values."""
         expected_defaults = {
             "server.enableAgentApi": False,
+            "server.enableAgentMcpApps": False,
             "server.agentWaitTimeout": 30,
             "server.agentSessionTTL": 900,
             "server.agentMaxSessions": 100,
             "server.agentPreviewRows": 100,
+            "server.agentViewAssetsUrl": "",
             "server.trustedUserHeaders": {},
         }
         for key, default_val in expected_defaults.items():

@@ -1454,6 +1454,45 @@ _create_option(
 )
 
 _create_option(
+    "server.enableAgentMcpApps",
+    description="""
+        Let the MCP endpoint at `/_stcore/agent/mcp` show the app to the user
+        inside chat applications that support MCP Apps.
+
+        When this is on, the endpoint also lists the `show_view` tool, which
+        the model calls to show the app as it is in an agent session, and
+        serves the view that tool renders. The view is read-only and shows the
+        app as it was when the model showed it. Everything the view exchanges
+        with the app travels as MCP tool calls, so it needs no address or
+        credentials beyond the MCP connection. It requires
+        `server.enableAgentApi`.
+
+        Note: This is an experimental feature, part of the experimental agent
+        API. See `server.enableAgentApi`. It and its options are subject to
+        change.
+    """,
+    default_val=False,
+    type_=bool,
+)
+
+_create_option(
+    "server.agentViewAssetsUrl",
+    description="""
+        The URL of the folder that the view of `server.enableAgentMcpApps` loads
+        the app's frontend from. Leave it empty to load it from the folder of
+        this Streamlit release on the CDN that hosts the static files.
+
+        The view runs in a sandbox of the chat application, which allows it to
+        load files from this URL's origin only. The folder must serve the
+        frontend's main files under fixed names, `static/js/index.js` and
+        `static/css/index.css`, and allow cross-origin requests. Set it to
+        use a frontend that is not on the CDN, such as a development build.
+    """,
+    default_val="",
+    type_=str,
+)
+
+_create_option(
     "server.trustedUserHeaders",
     description="""
         HTTP headers to embed in st.user.
@@ -3631,6 +3670,17 @@ WebSocket connection.
             "'server.xsrfCookieSameSite=\"none\"'. Browsers never send a Lax "
             "or Strict cookie in a cross-site context, so a partitioned cookie "
             "would have no effect."
+        )
+
+    # The view declares this URL's origin to the chat host, which lets it load
+    # from nowhere else, so a relative URL would leave the view blank.
+    agent_view_assets_url = get_option("server.agentViewAssetsUrl")
+    if agent_view_assets_url and not re.match(
+        r"https?://[^/?#]+", str(agent_view_assets_url)
+    ):
+        raise RuntimeError(
+            "Invalid value for config option server.agentViewAssetsUrl: "
+            f'"{agent_view_assets_url}". It must be an absolute http or https URL.'
         )
 
     # Warn about combinations where SameSite="none" silently has no effect or
