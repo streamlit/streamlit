@@ -162,6 +162,9 @@ Details for Option A:
 - The first run after the lifetime ends is a full app run, even when a fragment triggered
   it, and it skips the widget callbacks of that interaction. This way the app's top-level
   login check runs before any code that was set up while the user was logged in ($48).
+  Skipping callbacks deliberately departs from $23, which says never to skip a user's
+  callback silently: running it would act on behalf of a login that has already expired.
+  The skip is documented next to `cookie_ttl`, so it isn't silent.
 - Streamlit doesn't rerun the app when the lifetime ends. The app shows the logged-out
   state on its next rerun, whether that comes from an interaction, `st.rerun()`, or
   `run_every`. An app that should hide content soon after the lifetime ends can add
