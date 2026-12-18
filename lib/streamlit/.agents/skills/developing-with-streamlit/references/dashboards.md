@@ -103,13 +103,11 @@ For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal contain
 
 ## Zero deltas
 
-Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`:
+Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string whose digits are all zeros, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because any nonzero digit in the delta string makes it nonzero:
 
 ```python
-st.metric("Orders", "1.4k", 0, delta_description="vs. last month", border=True)
+st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
 ```
-
-Streamlit shows that delta in gray with no arrow.
 
 ## Metrics with sparklines
 

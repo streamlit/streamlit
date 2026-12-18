@@ -158,12 +158,12 @@ class MetricMixin:
               the arrow points down and the delta is red.
             - Otherwise, the arrow points up and the delta is green.
 
-            Streamlit treats numeric zeros and the string ``"0"`` as zero. It
-            does not parse other string deltas as numbers to choose the arrow
-            and color, so they follow the sign rule above: ``"0%"`` is positive
-            and ``"-0.0%"`` is negative. To show a gray zero delta with
-            qualifier text, pass the number ``0`` as ``delta``. Put the
-            qualifier text in ``delta_description``.
+            A delta is zero when it is a number equal to zero or a string whose
+            digits are all zeros, like ``"0%"``, ``"+0.0 pts"``, ``"-0.00"``,
+            or ``"$0"``. Other strings follow the sign rule above, so
+            ``"+0.1%"`` is positive and ``"-0.1%"`` is negative. Digits in
+            qualifier text also count, so ``"+0.0% vs. 2025"`` is positive.
+            Put qualifier text in ``delta_description`` instead.
 
             You can modify the display, color, and orientation of the arrow
             using the ``delta_color`` and ``delta_arrow`` parameters.
@@ -649,9 +649,9 @@ def _is_negative_delta(delta: Delta) -> bool:
 
 
 def _is_zero_delta(delta: Delta) -> bool:
-    # Only the literal string "0" is a zero delta; other numeric-looking strings
-    # (e.g. "0.0", "0%") stay positive. String deltas are dedented first to match
-    # the rendered value (see _parse_delta), so " 0" is treated the same as "0".
     if isinstance(delta, str):
-        return dedent(delta) == "0"
+        # A string delta is zero when all its digits are zeros, like "+0.0 pts",
+        # "-0.00", or "$0". A real change always has a nonzero digit, so this
+        # never grays one out, unlike reading only the leading number ("0h 30m").
+        return "0" in delta and not any(digit in delta for digit in "123456789")
     return bool(delta == 0)
