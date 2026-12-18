@@ -135,9 +135,9 @@ st.write(f"Hello, {st.user.name}!")
 2. **Server:** Streamlit rejects auth cookies that were signed longer ago than
    `cookie_ttl`. A copied cookie, or one kept by a browser that ignores `Max-Age`, stops
    working at the same time ($48). There is no extra grace day.
-3. **Open sessions:** Once `cookie_ttl` has passed since login, `st.user` reports the user
-   as logged out from the next script run of that session, even while the tab stays
-   connected.
+3. **Open sessions:** Once `cookie_ttl` has passed since login, the session ends before
+   its next script run, even while the tab stays connected. The page reloads into a new,
+   logged-out session.
 
 Point 3 changes today's behavior. The options:
 
@@ -147,8 +147,8 @@ Point 3 changes today's behavior. The options:
   `cookie_ttl`. Short lifetimes such as `"1h"` also work for users who keep a tab open
   all day, so apps no longer need the manual `iat` check. The cost is one timestamp
   comparison per run.
-- Cons: A user can be logged out between two interactions, which resets their session
-  state, as logging out and in again does today. Any absolute timeout has this cost.
+- Cons: A user can be logged out between two interactions and loses their session state,
+  as with logging out today. Any absolute timeout has this cost.
 
 **Option B: Enforce the lifetime only when a session connects**
 
@@ -158,26 +158,25 @@ Point 3 changes today's behavior. The options:
 
 Details for Option A:
 
-- Streamlit checks the lifetime at the start of each script run, including fragment runs
-  and runs started by `st.rerun()`, so `st.user` doesn't change partway through a run,
-  including a previous run that is still stopping ($33).
-- The first run after the lifetime ends starts the session over on the server, like the
-  new session that `st.logout()` leads to. Streamlit clears `st.session_state` (including
-  widget callbacks) and the session-scoped caches, drops the session's fragments, and
-  runs the full app, even when a fragment triggered the run. No server-side state from
-  the login outlives it, even when the logged-out run stops early with `st.stop()` ($48).
-  Widgets that render both before and after expiry keep the value shown in the browser,
-  as on any rerun. The interaction's own callback doesn't run, which deliberately departs
-  from $23 (never skip a user's callback silently): running it would act on behalf of a
-  login that has already expired. The reset is documented next to `cookie_ttl`, so it
-  isn't silent.
-- Streamlit doesn't rerun the app when the lifetime ends. The app shows the logged-out
-  state on its next rerun, whether that comes from an interaction, `st.rerun()`, or
-  `run_every`. An app that should hide content soon after the lifetime ends can add
+- Streamlit checks the lifetime before each script run, including fragment runs and runs
+  started by `st.rerun()`. A run that started before the lifetime ended finishes with the
+  user still logged in, so `st.user` never changes partway through a run ($33).
+- When the lifetime has passed, Streamlit ends the session the way `st.logout()` does,
+  without contacting the identity provider. It doesn't start the run or the interaction's
+  callbacks, marks the session so a reconnect can't resume it, and reloads the current
+  page in the browser. The reloaded page starts a new session, which the expired cookie
+  makes a logged-out one. Session state, fragments, session-scoped caches, and widget
+  values all start fresh, so nothing set up during the login outlives it ($48).
+- Skipping the interaction's callback deliberately departs from $23 (never skip a user's
+  callback silently): running it would act on behalf of a login that has already
+  expired. The reload makes the skip visible, and the docs state it next to `cookie_ttl`.
+- Streamlit doesn't watch the clock between runs. The reload happens on the session's next
+  run, whether that comes from an interaction, `st.rerun()`, or `run_every`. An app that
+  should hide content soon after the lifetime ends can add
   `st.set_page_config(run_every=...)`.
 - "Logged out" means the same as having no cookie: `st.user.is_logged_in` is `False`, the
-  identity claims are gone, and `st.user.tokens` is empty. Streamlit doesn't contact the
-  identity provider, so its session is not ended.
+  identity claims are gone, and `st.user.tokens` is empty. The provider's session is not
+  ended.
 
 **Changing the setting:**
 
@@ -218,8 +217,7 @@ to `cookie_ttl`.
   for example after a secrets edit, the server logs an error and treats existing logins as
   expired. The same applies when the `[auth]` section can't be read, for example because
   `secrets.toml` no longer parses: an unreadable section doesn't count as an unset
-  `cookie_ttl`. Users appear logged out: in open sessions, `st.user.is_logged_in` becomes
-  `False` even though `[auth]` can't be read. The next `st.login()` shows the error. The
+  `cookie_ttl`. Users are logged out, and the next `st.login()` shows the error. The
   server never falls back to 30 days, because a mistyped short lifetime would silently
   turn into a long one ($23, $44).
 
@@ -233,7 +231,7 @@ once per change and compares a timestamp once per run ($52).
 
 - When `cookie_ttl` isn't set, existing apps change in two small ways, both worth a
   release note: the server accepts cookies for 30 days instead of 31 days, and a session
-  that stays connected for more than 30 days is logged out on its next run.
+  that stays connected for more than 30 days reloads logged out on its next run.
 - Cookies issued before the upgrade are measured from their signing time, so a shorter
   `cookie_ttl` applies to them too.
 - Sessions that don't come from an `st.login()` cookie are unaffected. This includes
@@ -284,15 +282,12 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 - The websocket handler reads the login time from the identity cookie's signature
   timestamp (itsdangerous `return_timestamp=True`) and stores it with the session's user
   info. It doesn't add it to the claims that `st.user` exposes.
-- `ScriptRunner` checks the login time on the script thread at the start of each
-  iteration of `_run_script`, which also covers `st.rerun()`. Once the lifetime has
-  passed, it replaces the user info on `AppSession` and on the run's `ScriptRunContext`
-  with a new dict in which `is_logged_in = False` replaces the cookie-derived fields. The
-  old dict stays untouched, because a previous run that `runner.fastReruns` is still
-  stopping may read it. It marks the session as not resumable, as `clear_user_info` does,
-  so a reconnect can't resume it as the expired user. It then clears the session state,
-  the session-scoped caches (`clear_session_caches`), and fragment storage, and runs the
-  full app without the interaction's widget states, so no callbacks run.
+- `ScriptRunner` checks the login time before each iteration of `_run_script`, which also
+  covers `st.rerun()`. Once the lifetime has passed, it skips the run, ends the session
+  through the `clear_user_info_for_session` path that `st.logout()` uses, and enqueues the
+  existing `auth_redirect` message with the current page's URL and query string. The new
+  session that the reload opens is an ordinary one, so the feature needs no proto or
+  frontend change and no extra reset logic.
 
 ## Out of Scope (Future Work)
 
@@ -310,8 +305,8 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
   users out every hour. Apps can already read `st.user.exp`. This could become an explicit
   opt-in value if users ask for it.
 - **Different lifetimes per provider.**
-- **A "login expired" state.** The reset clears `st.session_state`, so an app can't tell
-  an expired login from a user who never logged in, for example to show "Your login
+- **A "login expired" state.** The reload starts a new session, so an app can't tell an
+  expired login from a user who never logged in, for example to show "Your login
   expired".
 - **Access token refresh.** This remains a non-goal, as in
   [Expose ID and access tokens](../2025-11-19-auth-oidc-tokens/product-spec.md).
