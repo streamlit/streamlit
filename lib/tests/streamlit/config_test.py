@@ -842,6 +842,7 @@ class ConfigTest(unittest.TestCase):
                 "server.agentMaxSessions",
                 "server.agentPreviewRows",
                 "server.agentSessionTTL",
+                "server.agentViewAssetsUrl",
                 "server.agentWaitTimeout",
                 "server.allowedHosts",
                 "server.allowRunOnSave",
@@ -851,6 +852,7 @@ class ConfigTest(unittest.TestCase):
                 "server.customComponentBaseUrlPath",
                 "server.disconnectedSessionTTL",
                 "server.enableAgentApi",
+                "server.enableAgentMcpApps",
                 "server.enableCORS",
                 "server.enableExpensiveMemoryStats",
                 "server.enableStaticServing",
@@ -1259,10 +1261,12 @@ class ConfigTest(unittest.TestCase):
         """The agent API options are public and default to the documented values."""
         expected_defaults = {
             "server.enableAgentApi": False,
+            "server.enableAgentMcpApps": False,
             "server.agentWaitTimeout": 30,
             "server.agentSessionTTL": 900,
             "server.agentMaxSessions": 100,
             "server.agentPreviewRows": 100,
+            "server.agentViewAssetsUrl": "",
             "server.trustedUserHeaders": {},
         }
         for key, default_val in expected_defaults.items():
