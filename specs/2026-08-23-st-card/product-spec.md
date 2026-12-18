@@ -385,12 +385,14 @@ background in light themes, or a lighter shade in dark themes. The frontend comp
 from the theme:
 
 - **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
-  and the theme's default background color.
+  and the surrounding theme's background color.
 - **Dark themes:** a stronger shadow, `0 0.5px 3px rgba(0, 0, 0, 0.3), 0 1.5px 11px rgba(0, 0, 0, 0.45)`,
   and `lighten(backgroundColor, 0.05)`, so the card reads as raised on a dark page.
-- In dark themes, the card's contents get a theme with the same lightening applied to the
-  background and secondary background, so charts and inputs match the card. Code and
-  dataframe header backgrounds keep their values: lightening them lowers the contrast of
+- In dark themes, the card's contents get a theme with the lightened background, so
+  charts match the card. Input fills (the secondary background) take the surrounding
+  background, so fields look recessed into the raised card; lightening them would drop the
+  focus border below the 3:1 WCAG AA contrast against the fill. Code and dataframe header
+  backgrounds keep their values: lightening them lowers the contrast of
   syntax-highlighted comments below WCAG AA and blends code blocks into the card in the
   sidebar. A nested elevated card lightens again. In light themes, the contents keep the
   surrounding theme.

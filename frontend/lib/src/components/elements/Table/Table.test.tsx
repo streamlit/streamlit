@@ -76,7 +76,7 @@ describe("st.table", () => {
     ).toBeInTheDocument()
   })
 
-  it("colors the empty row with fadedText70 so it stays readable on any surface", () => {
+  it("uses the fadedText70 token for the empty row", () => {
     render(<Table {...getProps(EMPTY)} />)
 
     expect(screen.getByTestId("stTableStyledEmptyTableCell")).toHaveStyle({

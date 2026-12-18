@@ -17,7 +17,7 @@
 import { type ReactElement, useContext } from "react"
 
 import { screen, within } from "@testing-library/react"
-import { lighten } from "color2k"
+import { getContrast, lighten } from "color2k"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
@@ -327,7 +327,7 @@ describe("Card", () => {
         )
       })
 
-      it("lightens the background for the contents of an elevated card in a dark theme", () => {
+      it("lightens the background and recesses input fills in an elevated dark card", () => {
         const dark = darkTheme.emotion.colors
         render(
           <ThemeProvider theme={darkTheme.emotion}>
@@ -341,7 +341,7 @@ describe("Card", () => {
           .getByTestId("probe")
           .textContent.split("|")
         expect(bgColor).toBe(lighten(dark.bgColor, 0.05))
-        expect(secondaryBg).toBe(lighten(dark.secondaryBg, 0.05))
+        expect(secondaryBg).toBe(dark.bgColor)
         // Derived colors follow the lightened surfaces.
         expect(bgMix).not.toBe(dark.bgMix)
         // Lightening the code background would lower the contrast of
@@ -351,7 +351,7 @@ describe("Card", () => {
         expect(dataframeHeader).toBe(dark.dataframeHeaderBackgroundColor)
       })
 
-      it("keeps the contrast of highlighted code in a dark sidebar", () => {
+      it("keeps the sidebar code background in an elevated dark card", () => {
         const sidebarCode = "#1A1917"
         const sidebar = {
           ...darkTheme.emotion,
@@ -374,6 +374,33 @@ describe("Card", () => {
         // stock sidebar code background but drops below 4.5:1 if it is lifted.
         expect(code).toBe(sidebarCode)
       })
+
+      it.each([
+        ["main area", darkTheme.emotion.colors.bgColor],
+        ["sidebar", "#21201D"],
+      ])(
+        "keeps 3:1 contrast between the focus border and input fills in the %s",
+        (_name, bgColor) => {
+          const surroundings = {
+            ...darkTheme.emotion,
+            colors: { ...darkTheme.emotion.colors, bgColor },
+          }
+          render(
+            <ThemeProvider theme={surroundings}>
+              <Card
+                {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+              />
+            </ThemeProvider>
+          )
+
+          const inputFill = screen
+            .getByTestId("probe")
+            .textContent.split("|")[1]
+          expect(
+            getContrast(darkTheme.emotion.colors.primary, inputFill)
+          ).toBeGreaterThanOrEqual(3)
+        }
+      )
 
       it("lightens the background of the surrounding theme context", () => {
         const surroundings = {

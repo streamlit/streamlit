@@ -479,8 +479,8 @@ def validate_bool_arg(
     """Reject non-bool values before they reach protobuf.
 
     A ``bool`` annotation does not stop callers from passing ``None`` or a
-    string, and protobuf then raises a native ``TypeError``. With
-    ``allow_none``, ``None`` is accepted as well.
+    string, and protobuf then raises a native ``TypeError``. Pass
+    ``allow_none=True`` to also accept ``None``.
     """
     if allow_none and value is None:
         return

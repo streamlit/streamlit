@@ -90,13 +90,15 @@ export interface CardProps {
 const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 /**
- * Dark-mode theme for an elevated card and its descendants, with lightened
- * background and secondary background. Wrapping `StyledCard` in this theme lets
- * the card paint its own lifted `bgColor` while charts and inputs inside it
- * adapt. A nested elevated card lightens again.
+ * Dark-mode theme for an elevated card and its descendants. Wrapping
+ * `StyledCard` in this theme lets the card paint its own lightened `bgColor`
+ * while charts inside it adapt. A nested elevated card lightens again.
  *
- * Keep the inherited code and dataframe header backgrounds so that elevation
- * doesn't reduce the contrast of syntax tokens (`gray70` comments).
+ * Input fills (`secondaryBg`) take the surrounding background, so fields look
+ * recessed into the raised card. Lightening them instead drops the stock focus
+ * border (`primary`) below 3:1 against the fill. The code and dataframe header
+ * backgrounds stay as they are so that elevation doesn't reduce the contrast of
+ * syntax tokens (`gray70` comments).
  */
 function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
   const { colors } = theme
@@ -105,7 +107,7 @@ function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
   const surfaceColors = {
     ...colors,
     bgColor: lift(colors.bgColor),
-    secondaryBg: lift(colors.secondaryBg),
+    secondaryBg: colors.bgColor,
   }
   return {
     ...theme,
