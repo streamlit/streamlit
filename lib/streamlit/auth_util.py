@@ -14,13 +14,15 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import warnings
+import zlib
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache
-from typing import TYPE_CHECKING, Any, Final, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, TypedDict, cast
 from urllib.parse import urlencode, urlparse
 
 from streamlit import config
@@ -38,11 +40,10 @@ if TYPE_CHECKING:
 
 
 MAX_COOKIE_BYTES: Final = 4096
-# Safety buffer for signing overhead to account for edge cases, rounding, and potential
-# variations in signing implementations (e.g., longer timestamps after year 2286)
-SIGNING_OVERHEAD_SAFETY_BUFFER: Final = 50
-# Base64 encoding of 1 byte = 4 bytes, so overhead = total - 4
-SINGLE_BYTE_BASE64_SIZE: Final = 4
+# Distinguishes zlib-compressed payloads from JSON, which starts with `{` or `[`.
+_COMPRESSED_COOKIE_PREFIX: Final = "z:"
+# Browsers join the cookies of a Cookie request header with this separator.
+COOKIE_HEADER_SEPARATOR: Final = "; "
 _PROVIDER_TOKEN_ALGORITHM: Final = "HS256"  # noqa: S105
 # joserfc emits SecurityWarning when the symmetric key is shorter than 14 bytes
 # (112 bits). We track the same threshold to surface a one-time Streamlit-level
@@ -128,6 +129,28 @@ def get_expose_tokens_config() -> list[str]:
         )
 
     return res
+
+
+def get_tokens_to_store(token_payload: Mapping[str, Any]) -> dict[str, str]:
+    """Select the OAuth tokens to try storing in the auth cookies.
+
+    Always includes the ID token when available so logout can send an
+    ``id_token_hint`` to providers that support RP-initiated logout. Includes
+    the access token only when ``expose_tokens`` opts in. The callback still
+    drops tokens that would push the auth cookies past the Cookie header limit.
+    """
+    stored_tokens: dict[str, str] = {}
+
+    id_token = token_payload.get("id_token")
+    if isinstance(id_token, str):
+        stored_tokens["id_token"] = id_token
+
+    if "access" in get_expose_tokens_config():
+        access_token = token_payload.get("access_token")
+        if isinstance(access_token, str):
+            stored_tokens["access_token"] = access_token
+
+    return stored_tokens
 
 
 def get_redirect_uri(auth_section: AttrDict) -> str | None:
@@ -431,6 +454,59 @@ def generate_default_provider_section(auth_section: AttrDict) -> dict[str, Any]:
     return default_provider_section
 
 
+class _PlannedCookie(NamedTuple):
+    """A cookie to write, with its ``name=signed_value`` size in the Cookie request header."""
+
+    name: str
+    value: str
+    size: int
+
+
+def _plan_cookie(
+    create_signed_value_fn: Callable[[str, str], bytes],
+    cookie_name: str,
+    value: str,
+) -> _PlannedCookie:
+    """Sign ``value`` to measure the cookie's ``name=signed_value`` size in the Cookie header."""
+    size = len(cookie_name) + 1 + len(create_signed_value_fn(cookie_name, value))
+    return _PlannedCookie(cookie_name, value, size)
+
+
+def _cookie_header_size(cookies: list[_PlannedCookie]) -> int:
+    """Return the Cookie request-header bytes of these cookies."""
+    separators = len(COOKIE_HEADER_SEPARATOR) * (len(cookies) - 1)
+    return sum(cookie.size for cookie in cookies) + separators
+
+
+def _compress_cookie_payload(serialized: str) -> str:
+    """Return a ``z:``-prefixed, zlib-compressed base64 form of ``serialized``.
+
+    Compressing before splitting keeps chunks small: itsdangerous compresses
+    each signed slice on its own, so slicing raw JSON loses the redundancy
+    between slices.
+    """
+    compressed = zlib.compress(serialized.encode("utf-8"))
+    encoded = base64.urlsafe_b64encode(compressed).decode("ascii")
+    return f"{_COMPRESSED_COOKIE_PREFIX}{encoded}"
+
+
+def _decompress_cookie_payload(payload: bytes, cookie_name: str) -> bytes | None:
+    """Return the original bytes, or ``None`` if a ``z:`` payload is corrupt.
+
+    Payloads that do not start with ``z:`` are returned unchanged, so
+    uncompressed JSON cookies keep working.
+    """
+    prefix = _COMPRESSED_COOKIE_PREFIX.encode("ascii")
+    if not payload.startswith(prefix):
+        return payload
+
+    try:
+        return zlib.decompress(base64.urlsafe_b64decode(payload[len(prefix) :]))
+    except (ValueError, zlib.error):
+        _LOGGER.warning("Failed to decompress payload for cookie '%s'", cookie_name)
+        return None
+
+
 def set_cookie_with_chunks(
     set_single_cookie_fn: Callable[[str, str], None],
     create_signed_value_fn: Callable[[str, str], bytes],
@@ -438,128 +514,144 @@ def set_cookie_with_chunks(
     value: dict[str, Any],
     *,
     cookie_attr_size: int,
-) -> None:
-    """Set a cookie, splitting into multiple cookies if necessary.
-
-    Args:
-        set_single_cookie_fn: Function to set a single cookie (cookie_name, value)
-        create_signed_value_fn: Function to create a signed cookie value (cookie_name, value)
-        cookie_name: Name of the cookie
-        value: Dictionary value to serialize and store
-        cookie_attr_size: Number of attribute bytes appended to each cookie.
-    """
-    serialized_cookie_value = json.dumps(value)
-
-    # Calculate actual cookie size using the provided signing function
-    signed_value = create_signed_value_fn(cookie_name, serialized_cookie_value)
-
-    # Cookie format: "name=value" + cookie attributes
-    actual_cookie_size = len(cookie_name) + 1 + len(signed_value) + cookie_attr_size
-
-    # Check if cookie needs to be split
-    if actual_cookie_size > MAX_COOKIE_BYTES:
-        _LOGGER.debug(
-            "Cookie size (%d bytes) exceeds browser limit. Splitting into multiple cookies.",
-            actual_cookie_size,
-        )
-        _set_split_cookie(
-            set_single_cookie_fn,
-            create_signed_value_fn,
-            cookie_name,
-            serialized_cookie_value,
-            cookie_attr_size=cookie_attr_size,
-        )
-    else:
-        set_single_cookie_fn(cookie_name, serialized_cookie_value)
-
-
-def _calculate_signing_overhead(
-    create_signed_value_fn: Callable[[str, str], bytes],
-    cookie_name: str,
+    max_header_bytes: int,
 ) -> int:
-    """Calculate the server's signing overhead by measuring the size difference.
+    """Write a signed cookie within ``max_header_bytes``, compressing and splitting it as needed.
 
-    This empirically measures the overhead added by the signing function (e.g., itsdangerous
-    create_signed_value) by signing a minimal test value and computing the difference.
+    Stores the value as plain JSON when that signed cookie and its attributes
+    fit in ``MAX_COOKIE_BYTES`` and the cookie fits in ``max_header_bytes``.
+    Otherwise zlib-compresses it (``z:`` prefix) into one cookie or, if that
+    is still too large, splits the compressed value into a ``chunks-N`` main
+    cookie plus ``{cookie_name}_1`` … ``{cookie_name}_N``. Writes nothing
+    unless all cookies fit in ``max_header_bytes``.
 
-    Args:
-        create_signed_value_fn: Function to create a signed cookie value
-        cookie_name: Name of the cookie (affects overhead due to length prefix)
+    Parameters
+    ----------
+    set_single_cookie_fn : Callable[[str, str], None]
+        Function that writes one cookie, called with the cookie name and value.
+    create_signed_value_fn : Callable[[str, str], bytes]
+        Function that signs a cookie value, called with the cookie name and
+        value. It is only used to measure cookie sizes.
+    cookie_name : str
+        Name of the main cookie.
+    value : dict[str, Any]
+        Value to serialize as JSON and store.
+    cookie_attr_size : int
+        Number of attribute bytes appended to each cookie.
+    max_header_bytes : int
+        Cookie request-header bytes the cookies may use, including the
+        separators between them.
 
     Returns
     -------
-        The number of bytes added by signing (excluding the base64-encoded value)
+    int
+        The Cookie request-header bytes of the written cookies.
+
+    Raises
+    ------
+    StreamlitAuthError
+        If the cookies do not fit in ``max_header_bytes``. Nothing is written
+        in that case.
     """
-    test_value = "x"  # Minimal test value (1 byte)
-    signed = create_signed_value_fn(cookie_name, test_value)
-    return len(signed) - SINGLE_BYTE_BASE64_SIZE
+    cookies = _plan_cookies(
+        create_signed_value_fn,
+        cookie_name,
+        json.dumps(value),
+        max_cookie_size=MAX_COOKIE_BYTES - cookie_attr_size,
+        max_header_bytes=max_header_bytes,
+    )
+    header_size = _cookie_header_size(cookies)
+    if header_size > max_header_bytes:
+        raise StreamlitAuthError(
+            f"Cookie '{cookie_name}' needs {header_size} bytes of the Cookie "
+            f"request header, but only {max(max_header_bytes, 0)} bytes are "
+            "available."
+        )
+
+    for cookie in cookies:
+        set_single_cookie_fn(cookie.name, cookie.value)
+    if len(cookies) > 1:
+        _LOGGER.debug("Split cookie '%s' into %d chunks", cookie_name, len(cookies) - 1)
+    return header_size
 
 
-def _set_split_cookie(
-    set_single_cookie_fn: Callable[[str, str], None],
+def _plan_cookies(
     create_signed_value_fn: Callable[[str, str], bytes],
     cookie_name: str,
-    value: str,
+    serialized: str,
     *,
-    cookie_attr_size: int,
-) -> None:
-    """Split a large cookie value into multiple smaller cookies.
+    max_cookie_size: int,
+    max_header_bytes: int,
+) -> list[_PlannedCookie]:
+    """Return the first form of ``serialized`` whose cookies each fit ``max_cookie_size``.
 
-    The main cookie always exists and either contains the whole value or the chunk count.
-    Additional chunks are stored as cookie_name_1, cookie_name_2, etc.
-
-    Args:
-        set_single_cookie_fn: Function to set a single cookie (cookie_name, value)
-        create_signed_value_fn: Function to create a signed cookie value
-        cookie_name: Name of the cookie
-        value: Serialized string value to split and store
-        cookie_attr_size: Number of attribute bytes appended to each cookie.
+    Tries plain JSON, which must also fit ``max_header_bytes``, then one
+    compressed cookie, then compressed chunks. The result can exceed
+    ``max_header_bytes``; ``set_cookie_with_chunks`` then rejects it.
     """
-    # Calculate overhead empirically from the actual signing function, plus safety buffer
-    signing_overhead = (
-        _calculate_signing_overhead(create_signed_value_fn, cookie_name)
-        + SIGNING_OVERHEAD_SAFETY_BUFFER
-    )
+    plain = _plan_cookie(create_signed_value_fn, cookie_name, serialized)
+    # A plain cookie within the browser limit can still exceed a tight header
+    # budget that its compressed form fits.
+    if plain.size <= min(max_cookie_size, max_header_bytes):
+        return [plain]
 
-    # Available space for the signed value:
-    # MAX_COOKIE_BYTES - cookie_name - "=" (1 byte) - cookie attributes
-    available_for_signed_value = (
-        MAX_COOKIE_BYTES - len(cookie_name) - 1 - cookie_attr_size
-    )
-
-    # Space available for the base64-encoded value (after subtracting signing overhead)
-    available_for_base64_value = available_for_signed_value - signing_overhead
-
-    # If there is not enough space for the base64-encoded value, raise an error.
-    # We need at least 4 bytes for a minimal base64-encoded value.
-    if (
-        available_for_base64_value < SINGLE_BYTE_BASE64_SIZE
-    ):  # pragma: no cover - defensive
-        raise StreamlitAuthError("Not enough space available for the signed value.")
-
-    # Convert from base64 space to raw value space (base64 has 4/3 expansion ratio)
-    chunk_size = (available_for_base64_value * 3) // 4
-    chunks = []
-    for i in range(0, len(value), chunk_size):
-        chunk = value[i : i + chunk_size]
-        chunks.append(chunk)
-
-    if len(chunks) == 1:
-        set_single_cookie_fn(cookie_name, chunks[0])
-        return
-
-    # Store count in the main cookie
-    set_single_cookie_fn(cookie_name, f"chunks-{len(chunks)}")
-
-    # Store remaining chunks as cookie_name_1, cookie_name_2, etc.
-    for i in range(len(chunks)):
-        chunk_name = f"{cookie_name}_{i + 1}"
-        set_single_cookie_fn(chunk_name, chunks[i])
-
-    _LOGGER.info(
-        "Split cookie '%s' into %d chunks",
+    _LOGGER.debug(
+        "Signed cookie '%s' (%d bytes) exceeds the browser or header limit; "
+        "compressing the payload.",
         cookie_name,
-        len(chunks),
+        plain.size,
+    )
+    compressed = _plan_cookie(
+        create_signed_value_fn, cookie_name, _compress_cookie_payload(serialized)
+    )
+    if plain.size <= max_cookie_size and plain.size <= compressed.size:
+        # Compression doesn't help, so the caller reports the plain cookie's size.
+        return [plain]
+    if compressed.size <= max_cookie_size:
+        return [compressed]
+    if compressed.size > max_header_bytes:
+        # Splitting only adds per-cookie overhead, so chunks could not fit either.
+        return [compressed]
+    return _plan_split_cookies(
+        create_signed_value_fn,
+        cookie_name,
+        compressed.value,
+        max_cookie_size=max_cookie_size,
+        max_header_bytes=max_header_bytes,
+    )
+
+
+def _plan_split_cookies(
+    create_signed_value_fn: Callable[[str, str], bytes],
+    cookie_name: str,
+    payload: str,
+    *,
+    max_cookie_size: int,
+    max_header_bytes: int,
+) -> list[_PlannedCookie]:
+    """Split ``payload`` into the fewest chunks whose cookies fit in ``max_cookie_size``.
+
+    Stops at the first split that exceeds ``max_header_bytes``, because more
+    chunks only add per-cookie overhead.
+    """
+    for chunk_count in range(2, len(payload) + 1):
+        chunk_len = (len(payload) + chunk_count - 1) // chunk_count
+        chunks = [payload[i : i + chunk_len] for i in range(0, len(payload), chunk_len)]
+        cookies = [
+            _plan_cookie(create_signed_value_fn, cookie_name, f"chunks-{len(chunks)}"),
+            *(
+                _plan_cookie(create_signed_value_fn, f"{cookie_name}_{index}", chunk)
+                for index, chunk in enumerate(chunks, start=1)
+            ),
+        ]
+        if (
+            all(cookie.size <= max_cookie_size for cookie in cookies)
+            or _cookie_header_size(cookies) > max_header_bytes
+        ):
+            return cookies
+
+    raise StreamlitAuthError(  # pragma: no cover - defensive
+        f"Cookie '{cookie_name}' cannot be split into browser-sized pieces."
     )
 
 
@@ -570,19 +662,25 @@ def get_cookie_with_chunks(
     get_single_cookie_fn: Callable[[str], bytes | None],
     cookie_name: str,
 ) -> bytes | None:
-    """Get a cookie, reconstructing from chunks if it was split.
+    """Reconstruct a cookie that may be compressed and/or split.
 
-    If a count cookie exists, the main cookie contains the first chunk,
-    and additional chunks are in cookie_name_1, cookie_name_2, etc.
-    If no count cookie exists, the main cookie contains the entire value.
+    - If the main cookie is ``chunks-N``, join ``{name}_1`` … ``{name}_N`` and
+      decompress when the payload starts with ``z:``.
+    - Otherwise return the main cookie, decompressing a ``z:`` payload if present.
 
-    Args:
-        get_single_cookie_fn: Function to get a single cookie (cookie_name) -> bytes | None
-        cookie_name: Name of the cookie
+    Parameters
+    ----------
+    get_single_cookie_fn : Callable[[str], bytes | None]
+        Function that returns one decoded cookie by name, or ``None`` if it
+        is missing.
+    cookie_name : str
+        Name of the main cookie.
 
     Returns
     -------
-        Cookie value as bytes, or None if not found
+    bytes | None
+        The cookie value, or ``None`` if it is missing or can't be
+        reconstructed.
     """
     cookie_value = get_single_cookie_fn(cookie_name)
     if cookie_value is None:
@@ -590,7 +688,7 @@ def get_cookie_with_chunks(
 
     match = _chunks_regex.match(cookie_value)
     if match is None:
-        return cookie_value
+        return _decompress_cookie_payload(cookie_value, cookie_name)
 
     # Parse chunk count
     try:
@@ -611,7 +709,7 @@ def get_cookie_with_chunks(
         chunks.append(chunk_value)
 
     reconstructed_value = b"".join(chunks)
-    return reconstructed_value
+    return _decompress_cookie_payload(reconstructed_value, cookie_name)
 
 
 def validate_auth_credentials(provider: str) -> None:

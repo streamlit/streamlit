@@ -19,10 +19,12 @@
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.auth_util import (
+    COOKIE_HEADER_SEPARATOR,
     build_logout_url,
     decode_provider_token,
     generate_default_provider_section,
@@ -30,6 +32,7 @@ from streamlit.auth_util import (
     get_origin_from_redirect_uri,
     get_redirect_uri,
     get_secrets_auth_section,
+    get_tokens_to_store,
     get_validated_redirect_uri,
     set_cookie_with_chunks,
 )
@@ -60,6 +63,34 @@ _ROUTE_AUTH_LOGOUT: Final = "auth/logout"
 _ROUTE_OAUTH_CALLBACK: Final = "oauth2callback"
 _AUTH_COOKIE_SAMESITE: Final = "lax"
 _AUTH_COOKIE_NAMES: Final = (USER_COOKIE_NAME, TOKENS_COOKIE_NAME)
+# Cookie header bytes left for cookies other than the auth cookies. The
+# WebSocket handshake fails (HTTP 431, or 400 before websockets 17) when the
+# Cookie line exceeds WEBSOCKETS_MAX_LINE_LENGTH (8192 by default; websockets
+# 13+ honors the variable), so the app never connects. The reserve covers:
+# - "Cookie: " and CRLF (10 bytes)
+# - the _streamlit_xsrf cookie (about 70 bytes)
+# - other small cookies on the domain. The OAuth _streamlit_session cookie is
+#   usually gone after the callback; each login still pending in another tab
+#   adds about 1 KB.
+_COOKIE_HEADER_RESERVE_BYTES: Final = 512
+_COOKIE_LIMIT_REMEDY: Final = (
+    "Reduce the claims in the identity provider's tokens (for example, filter "
+    "group claims), or raise the Cookie header limits of your reverse proxy "
+    "and of the WebSocket server (the WEBSOCKETS_MAX_LINE_LENGTH environment "
+    "variable, websockets 13+)."
+)
+# Both warnings take two %s arguments: the StreamlitAuthError message and
+# _COOKIE_LIMIT_REMEDY.
+_ACCESS_NOT_STORED_WARNING: Final = (
+    "The access token isn't stored for this login because the auth cookies "
+    "would exceed the Cookie header limit, so st.user.tokens won't include "
+    '"access". %s %s'
+)
+_NO_TOKENS_STORED_WARNING: Final = (
+    "No tokens are stored for this login because the auth cookies would "
+    "exceed the Cookie header limit. Logout won't send id_token_hint, and "
+    "st.user.tokens won't include any configured tokens. %s %s"
+)
 
 
 def _normalize_nested_config(value: Any) -> Any:
@@ -162,34 +193,85 @@ def _get_cookie_path() -> str:
 
 
 async def _set_auth_cookie(
-    response: Response, user_info: dict[str, Any], tokens: dict[str, Any]
+    response: Response,
+    user_info: dict[str, Any],
+    tokens: dict[str, Any],
+    *,
+    request: Request,
 ) -> None:
-    """Set the auth cookies with signed user info and tokens.
+    """Set signed user and token cookies within the Cookie header limit.
 
-    This cookie uses itsdangerous signing. Cookies may be split into multiple
-    chunks if they exceed browser limits.
+    Cookies use itsdangerous signing and are compressed or split into chunks
+    when they exceed browser limits.
+
+    - Writes the identity cookie first, using up to the full limit from
+      ``_get_cookie_header_limit``.
+    - Gives the tokens cookie the remaining bytes and falls back from all
+      selected tokens to the ID token only, then to no tokens (deleting the
+      tokens cookie).
+    - Deletes numbered chunk cookies left over from a previous login so they
+      don't inflate the Cookie header.
+
+    Raises
+    ------
+    StreamlitAuthError
+        If the identity cookie does not fit in the Cookie header limit.
     """
 
     def set_single_cookie(cookie_name: str, value: str) -> None:
         _set_single_cookie(response, cookie_name, value)
 
     _delete_legacy_root_auth_cookies(response)
+    # Delete leftover chunks before writing: browsers apply Set-Cookie headers
+    # in order, so a chunk name this login rewrites keeps its new value.
+    _clear_cookie_chunk_siblings(response, request, USER_COOKIE_NAME)
+    _clear_cookie_chunk_siblings(response, request, TOKENS_COOKIE_NAME)
 
     cookie_attr_size = _get_auth_cookie_attribute_size()
-    set_cookie_with_chunks(
+    header_limit = _get_cookie_header_limit()
+    user_cookie_bytes = set_cookie_with_chunks(
         set_single_cookie,
         _create_signed_value_wrapper,
         USER_COOKIE_NAME,
         user_info,
         cookie_attr_size=cookie_attr_size,
+        max_header_bytes=header_limit,
     )
-    set_cookie_with_chunks(
-        set_single_cookie,
-        _create_signed_value_wrapper,
-        TOKENS_COOKIE_NAME,
-        tokens,
-        cookie_attr_size=cookie_attr_size,
+    tokens_header_limit = (
+        header_limit - user_cookie_bytes - len(COOKIE_HEADER_SEPARATOR)
     )
+
+    # Each candidate payload is paired with the warning logged if it doesn't fit.
+    token_candidates: list[tuple[dict[str, Any], str]] = []
+    if "access_token" in tokens and "id_token" in tokens:
+        token_candidates = [
+            (tokens, _ACCESS_NOT_STORED_WARNING),
+            ({"id_token": tokens["id_token"]}, _NO_TOKENS_STORED_WARNING),
+        ]
+    elif tokens:
+        token_candidates = [(tokens, _NO_TOKENS_STORED_WARNING)]
+
+    for payload, warning in token_candidates:
+        try:
+            set_cookie_with_chunks(
+                set_single_cookie,
+                _create_signed_value_wrapper,
+                TOKENS_COOKIE_NAME,
+                payload,
+                cookie_attr_size=cookie_attr_size,
+                max_header_bytes=tokens_header_limit,
+            )
+            break
+        except StreamlitAuthError as ex:
+            _LOGGER.warning(warning, ex, _COOKIE_LIMIT_REMEDY)
+    else:  # No payload fit, or there were no tokens to store.
+        _delete_cookie_at_current_and_legacy_paths(response, TOKENS_COOKIE_NAME)
+
+
+def _get_cookie_header_limit() -> int:
+    """Return the Cookie request-header bytes available to the auth cookies."""
+    max_line_length = int(os.environ.get("WEBSOCKETS_MAX_LINE_LENGTH", "8192"))
+    return max_line_length - _COOKIE_HEADER_RESERVE_BYTES
 
 
 def _get_auth_cookie_attribute_size() -> int:
@@ -270,6 +352,20 @@ def _delete_legacy_root_auth_cookies(response: Response) -> None:
         response.delete_cookie(cookie_name, path="/")
 
 
+def _clear_cookie_chunk_siblings(
+    response: Response, request: Request, cookie_name: str
+) -> None:
+    """Delete the numbered ``{cookie_name}_<n>`` chunk cookies sent with the request.
+
+    The ``.isdigit()`` check matches only numeric siblings, so clearing
+    ``_streamlit_user`` does not delete ``_streamlit_user_tokens``.
+    """
+    chunk_prefix = f"{cookie_name}_"
+    for name in request.cookies:
+        if name.startswith(chunk_prefix) and name[len(chunk_prefix) :].isdigit():
+            _delete_cookie_at_current_and_legacy_paths(response, name)
+
+
 def _clear_single_auth_cookie_and_chunks(
     response: Response, request: Request, cookie_name: str
 ) -> None:
@@ -282,15 +378,7 @@ def _clear_single_auth_cookie_and_chunks(
     can no longer be decoded to read its chunk count.
     """
     _delete_cookie_at_current_and_legacy_paths(response, cookie_name)
-
-    # The `.isdigit()` check matches only numeric chunk siblings, so clearing
-    # `_streamlit_user` does not accidentally delete the separate
-    # `_streamlit_user_tokens` cookie (or its `_streamlit_user_tokens_<n>`
-    # chunks), even though the latter shares the `_streamlit_user_` prefix.
-    chunk_prefix = f"{cookie_name}_"
-    for name in request.cookies:
-        if name.startswith(chunk_prefix) and name[len(chunk_prefix) :].isdigit():
-            _delete_cookie_at_current_and_legacy_paths(response, name)
+    _clear_cookie_chunk_siblings(response, request, cookie_name)
 
 
 def _clear_auth_cookie(response: Response, request: Request) -> None:
@@ -614,9 +702,20 @@ async def _auth_callback(request: Request, base_url: str) -> Response:
     response = await _redirect_to_base_clearing_invalid_cookies(request, base_url)
 
     cookie_value = dict(user, origin=origin, is_logged_in=True, provider=provider)
-    tokens = {k: token[k] for k in ["id_token", "access_token"] if k in token}
+    tokens = get_tokens_to_store(token)
     if user:
-        await _set_auth_cookie(response, cookie_value, tokens)
+        try:
+            await _set_auth_cookie(response, cookie_value, tokens, request=request)
+        except StreamlitAuthError as ex:
+            _LOGGER.warning(
+                "Login with provider '%s' failed: %s %s",
+                provider,
+                ex,
+                _COOKIE_LIMIT_REMEDY,
+            )
+            response = await _redirect_to_base(base_url)
+            _clear_auth_cookie(response, request)
+            return response
     else:  # pragma: no cover - error path
         _LOGGER.error(
             "OAuth provider '%s' did not return user information during callback.",
