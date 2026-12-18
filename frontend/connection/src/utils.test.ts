@@ -114,7 +114,7 @@ describe("parseUriIntoBaseParts", () => {
 
       expect(baseUriParts).toMatchObject({
         protocol: "http:",
-        hostname: "localhost",
+        hostname: "streamlit.invalid",
         pathname: "/",
       })
       // The fallback must yield a URL that relative paths can resolve against.

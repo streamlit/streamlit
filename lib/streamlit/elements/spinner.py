@@ -141,10 +141,9 @@ class SpinnerMixin:
                         enqueue_message(create_transient())
 
             if env_util.IS_EMSCRIPTEN:
-                # Emscripten (Pyodide) can't start threads, so the host's event
-                # loop runs the delay. call_later runs set_message on this same
-                # thread, which already carries the ScriptRunContext, so
-                # add_script_run_ctx isn't needed.
+                # Pyodide can't start threads, so the host's running loop runs the
+                # delay. The callback runs on this thread, which already has the
+                # ScriptRunContext.
                 timer = asyncio.get_running_loop().call_later(DELAY_SECS, set_message)
             else:
                 timer = threading.Timer(DELAY_SECS, set_message)

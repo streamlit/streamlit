@@ -1522,7 +1522,7 @@ def test_multi_field_secret_rotation_signals_once(tmp_path: Path) -> None:
         assert changes == ["changed"]
 
 
-@pytest.mark.usefixtures("emscripten_without_threads")
+@pytest.mark.usefixtures("emscripten_without_threads", "restore_os_environ")
 @pytest.mark.anyio
 async def test_secrets_file_loads_without_threads_on_emscripten(
     tmp_path: Path,

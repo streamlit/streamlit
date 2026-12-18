@@ -342,9 +342,8 @@ class InstallSkillsHandler(BackendOperationHandler):
             )
         except Exception as ex:
             _LOGGER.warning("One-click skills install failed", exc_info=ex)
-            # Import the CLI library here: at module scope, every
-            # ``import streamlit`` would load it. ``streamlit.web.skills``
-            # has already imported it.
+            # Imported lazily so ``import streamlit`` doesn't load click.
+            # ``streamlit.web.skills`` has already imported it.
             import click
 
             # Only ``click.ClickException`` messages are safe to show verbatim in

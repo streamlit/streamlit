@@ -831,10 +831,14 @@ def _fragment(
             msg.auto_rerun.fragment_id = fragment_id
             ctx.enqueue(msg)
 
-        # Emscripten (Pyodide) can't start the coordinator's worker threads, so
-        # parallel fragments run inline there.
-        if parallel and not env_util.IS_EMSCRIPTEN and not ctx.fragment_ids_this_run:
-            _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
+        if parallel and not ctx.fragment_ids_this_run:
+            if env_util.IS_EMSCRIPTEN:
+                # Emscripten (Pyodide) can't start the coordinator's worker
+                # threads, so the fragment runs inline. It still returns None,
+                # as a dispatched parallel fragment does.
+                wrapped_fragment()
+            else:
+                _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
             return None
         return wrapped_fragment()
 

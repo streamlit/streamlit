@@ -37,7 +37,7 @@ import streamlit
 _STREAMLIT_DIR: Final = Path(streamlit.__file__).parent
 _PYPROJECT_PATH: Final = Path(__file__).parents[2] / "pyproject.toml"
 
-_THREAD_START_RE: Final = re.compile(r"\b(?:Thread|Timer|ThreadPoolExecutor)\(")
+_THREAD_CONSTRUCTOR_RE: Final = re.compile(r"\b(?:Thread|Timer|ThreadPoolExecutor)\(")
 
 # Every module that calls the Thread, Timer, or ThreadPoolExecutor constructor,
 # and why that is safe on Emscripten. `asyncio.to_thread` and `run_in_executor`
@@ -104,13 +104,13 @@ def test_thread_starting_modules_are_known() -> None:
         for path in _STREAMLIT_DIR.rglob("*.py")
         if "vendor" not in path.parts
         and ".agents" not in path.parts
-        and _THREAD_START_RE.search(path.read_text(encoding="utf-8"))
+        and _THREAD_CONSTRUCTOR_RE.search(path.read_text(encoding="utf-8"))
     )
 
     assert found == sorted(_THREAD_STARTING_MODULES)
 
 
-def test_dependencies_without_emscripten_wheels_are_skipped_only_there() -> None:
+def test_emscripten_markers_skip_dependencies_only_on_emscripten() -> None:
     """Dependencies without an Emscripten wheel aren't required on Emscripten.
 
     They must stay required everywhere else, so the markers don't change what

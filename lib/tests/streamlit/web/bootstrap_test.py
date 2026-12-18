@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 import os.path
 import sys
@@ -669,16 +670,31 @@ def test_prepare_streamlit_environment_rejects_invalid_env_var(
     initialize_mimetypes.assert_not_called()
 
 
-def test_prepare_streamlit_environment_reraises_other_validation_errors() -> None:
-    """An error from env var validation that isn't a Click error propagates as is."""
+@pytest.mark.parametrize("click_loaded", [True, False])
+def test_prepare_streamlit_environment_reraises_other_validation_errors(
+    click_loaded: bool,
+) -> None:
+    """An error from env var validation that isn't a Click error propagates as is.
+
+    Without click loaded, as on hosts that don't install it, the handler
+    doesn't import it either.
+    """
     error = OSError("unexpected")
 
     with (
+        patch.dict(sys.modules),
         patch.object(bootstrap.config, "_validate_env_vars", side_effect=error),
         patch.object(bootstrap, "_initialize_mimetypes") as initialize_mimetypes,
-        pytest.raises(OSError, match="unexpected") as exc_info,
     ):
-        bootstrap.prepare_streamlit_environment("app.py")
+        if click_loaded:
+            importlib.import_module("click")
+        else:
+            sys.modules.pop("click", None)
+
+        with pytest.raises(OSError, match="unexpected") as exc_info:
+            bootstrap.prepare_streamlit_environment("app.py")
+
+        assert ("click" in sys.modules) is click_loaded
 
     assert exc_info.value is error
     initialize_mimetypes.assert_not_called()

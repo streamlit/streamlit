@@ -257,7 +257,10 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     except Exception as exc:
         # Import click only after a failure, so the ASGI lifespan of `st.App`,
         # which calls this function, doesn't need the CLI library. A Click
-        # error means config has already imported it.
+        # error means config has already imported it, so without it loaded the
+        # error can't be one.
+        if "click" not in sys.modules:
+            raise
         import click
 
         if not isinstance(exc, click.ClickException):

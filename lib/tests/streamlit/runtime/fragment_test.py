@@ -2959,7 +2959,10 @@ def test_fragment_identity_different_definitions_diverge() -> None:
 def test_parallel_fragment_runs_inline_on_emscripten(
     patched_get_script_run_ctx: MagicMock,
 ) -> None:
-    """Emscripten (Pyodide) runs a parallel fragment inline instead of on a worker."""
+    """Emscripten (Pyodide) runs a parallel fragment inline instead of on a worker.
+
+    The call still returns None, as a dispatched parallel fragment does.
+    """
     ctx = MagicMock()
     ctx.fragment_storage = MemoryFragmentStorage()
     ctx.fragment_ids_this_run = None
@@ -2970,10 +2973,13 @@ def test_parallel_fragment_runs_inline_on_emscripten(
     patched_get_script_run_ctx.return_value = ctx
 
     ThreadState.initialize()
+    calls: list[str] = []
 
     @fragment(parallel=True)
     def my_parallel_fragment() -> str:
+        calls.append("ran")
         return "result"
 
-    assert my_parallel_fragment() == "result"
+    assert my_parallel_fragment() is None
+    assert calls == ["ran"]
     mock_coordinator.submit.assert_not_called()

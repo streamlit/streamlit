@@ -61,13 +61,15 @@ export function isHostConfigBypassEnabled(): boolean {
 /**
  * Stand-in page URL for an `about:` page, such as an `about:blank` or
  * `about:srcdoc` iframe, which can't serve as a base for resolving paths. It
- * yields an empty base path. The placeholder host is never a real backend, so
- * an app on such a page needs `BACKEND_BASE_URL` or its own connection.
+ * yields an empty base path. The `.invalid` placeholder host never resolves
+ * (RFC 2606), so an app on such a page needs `BACKEND_BASE_URL` or its own
+ * connection.
  */
-const ABOUT_PAGE_URL = "http://localhost/"
+const ABOUT_PAGE_URL = "http://streamlit.invalid/"
 
 /**
- * Return the page URL to resolve backend paths against.
+ * Return the page URL to resolve backend paths against, substituting a
+ * placeholder on `about:` pages, whose URLs can't serve as a base.
  */
 function getPageUrl(): string {
   return window.location.protocol === "about:"
