@@ -110,7 +110,7 @@ this design does not optimize for them.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
   ([#6867](https://github.com/streamlit/streamlit/issues/6867)). Button-like widgets in
-  `header_extras` default to `xsmall`; other widgets use the standard height (`2.5rem`).
+  `header_extras` default to `small`; other widgets use the standard height (`2.5rem`).
   Tighter padding is a [follow-up](#compact-density).
 - A rerun scope on the card. Widgets in a card rerun what they were created in, as in any
   container; `@st.fragment` limits reruns. See
@@ -216,7 +216,7 @@ default minimum column width of `st.grid`.
   icon. Button-like widgets in `header_extras`
   (`st.button`, `st.download_button`, `st.link_button`, `st.form_submit_button`,
   `st.menu_button`, `st.popover`, `st.segmented_control`, and `st.pills`)
-  default to `size="xsmall"` (1.5rem) instead of the standard height, so adding a control
+  default to `size="small"` (1.5rem) instead of the standard height, so adding a control
   doesn't make the header taller than the design. An explicit `size` wins. Other widgets
   keep their standard height (see [Compact density](#compact-density)). A control taller
   than the label extends down beside the caption instead of pushing the caption down.
@@ -548,7 +548,7 @@ container exposes `st.header` as a method, and `status` is taken by `st.status`.
 
 **One right-aligned slot is preferred for v1.** Controls and chips share the right edge.
 The slot wraps and scrolls as a group (see [Header](#header)), and button-like widgets
-in it default to the compact `xsmall` size.
+in it default to the compact `small` size.
 
 - **A second slot beside the title** for status chips and icon buttons, after the label.
   It would keep chips out of the control cluster and let them wrap below the label. It
@@ -703,7 +703,7 @@ Each follow-up is additive, so code written against v1 keeps working.
 
 ### Compact density
 
-Button-like widgets in `header_extras` already default to `size="xsmall"`. This follow-up
+Button-like widgets in `header_extras` already default to `size="small"`. This follow-up
 gives the other header widgets (selectboxes, toggles, inputs) a compact height too, so
 they sit on the title line
 ([#6867](https://github.com/streamlit/streamlit/issues/6867),

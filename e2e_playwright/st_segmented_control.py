@@ -460,12 +460,7 @@ if st.button("Apply ignore segmented control", key="apply_ignore_sc"):
     st.text(f"Applied ignore multi segmented control: {ignore_multi}")
 
 # Render all sizes in one row so a single snapshot compares their dimensions.
-SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-]
+SIZES: list[Literal["small", "medium", "large"]] = ["small", "medium", "large"]
 with st.container(horizontal=True, key="segmented_control_sizes"):
     for size in SIZES:
         st.segmented_control(
@@ -484,14 +479,14 @@ with st.container(horizontal=True, vertical_alignment="center", key="compact_row
     st.segmented_control(
         "Compact text",
         ["Alpha", "Beta"],
-        size="xsmall",
+        size="small",
         label_visibility="collapsed",
         key="compact_text",
     )
     st.segmented_control(
         "Compact icon",
         [":material/star:", ":material/home:"],
-        size="xsmall",
+        size="small",
         label_visibility="collapsed",
         key="compact_icon",
     )
@@ -500,7 +495,7 @@ with st.container(horizontal=True, vertical_alignment="center", key="compact_row
         ["Alpha", "Beta"],
         selection_mode="multi",
         default=["Alpha"],
-        size="xsmall",
+        size="small",
         label_visibility="collapsed",
         key="compact_multi",
     )
@@ -509,7 +504,7 @@ with st.container(horizontal=True, vertical_alignment="center", key="compact_row
 st.segmented_control(
     "Compact long label",
     ["A long option label that is too wide for the available space"],
-    size="xsmall",
+    size="small",
     width=150,
     label_visibility="collapsed",
     key="compact_long_label",

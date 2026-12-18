@@ -139,7 +139,7 @@ def test_header_extras_sizes_and_keyboard_order(app: Page):
     extras = card.get_by_test_id("stCardHeaderExtras")
     expect(extras).to_be_visible()
 
-    # xsmall is 1.5rem (24px) and large is 2.5rem (40px) at the default root
+    # small is 1.5rem (24px) and large is 2.5rem (40px) at the default root
     # size. An explicit size wins, and buttons in the body keep the standard size.
     expect(extras.get_by_role("button", name="Refresh")).to_have_css(
         "min-height", "24px"

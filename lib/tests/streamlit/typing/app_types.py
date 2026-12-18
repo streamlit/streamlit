@@ -19,8 +19,9 @@ from typing import TYPE_CHECKING, assert_type
 # Perform type checking tests for st.App. These are checked by mypy and ty,
 # never executed at runtime.
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Callable, Iterator
     from contextlib import AbstractAsyncContextManager, asynccontextmanager
+    from functools import partial
     from pathlib import Path
     from typing import Any
 
@@ -64,6 +65,14 @@ if TYPE_CHECKING:
 
     def maybe_suppress_error(exc: Exception) -> bool | None: ...
 
+    def main() -> None: ...
+
+    def takes_arg(name: str) -> None: ...
+
+    async def async_main() -> None: ...
+
+    def gen_main() -> Iterator[int]: ...
+
     @asynccontextmanager
     async def lifespan_with_state(app: App) -> AsyncGenerator[dict[str, Any], None]:
         yield {"ready": True}
@@ -79,6 +88,11 @@ if TYPE_CHECKING:
     assert_type(App("main.py"), App)
     assert_type(App(Path("main.py")), App)
     assert_type(st.App("main.py"), App)
+    assert_type(App(main), App)
+    assert_type(st.App(main), App)
+    assert_type(App(lambda: None), App)
+    assert_type(App(partial(takes_arg, "world")), App)
+    assert_type(App(main).script_path, Path)
 
     # =====================================================================
     # secrets
@@ -207,9 +221,12 @@ if TYPE_CHECKING:
     # script_path is required
     App()  # type: ignore[call-arg]  # ty: ignore[missing-argument]
 
-    # script_path must be str or Path
+    # script_path must be str, Path, or Callable[[], None]
     App(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     App(123)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    App(takes_arg)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    App(async_main)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    App(gen_main)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     # Remaining constructor parameters are keyword-only
     App("main.py", None)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]

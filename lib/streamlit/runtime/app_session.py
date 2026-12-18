@@ -235,7 +235,9 @@ class AppSession:
         self._script_cache = script_cache
         self._on_script_error = on_script_error
         self._pages_manager = PagesManager(
-            script_data.main_script_path, self._script_cache
+            script_data.main_script_path,
+            self._script_cache,
+            disable_pages_directory=script_data.script_entrypoint is not None,
         )
 
         # The browser queue contains messages that haven't yet been
@@ -334,6 +336,9 @@ class AppSession:
           - project and user-level config.toml files
           - the project-level secrets.toml files
 
+        Callable entrypoint sessions only register config.toml and secrets.toml
+        listeners (skipping LocalSourcesWatcher).
+
         AppSession calls this on construction, and WebsocketSessionManager calls it
         again when a disconnected session reconnects. Does nothing when
         ``server.fileWatcherType`` is ``"none"``.
@@ -341,12 +346,16 @@ class AppSession:
         if config.get_option("server.fileWatcherType") == "none":
             return
 
-        if self._local_sources_watcher is None:
-            self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+        # Callable entrypoints skip source watching: the session holds the callable
+        # for the process lifetime, so reloading its module on edit would only rerun
+        # the stale function.
+        if self._script_data.script_entrypoint is None:
+            if self._local_sources_watcher is None:
+                self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
 
-        self._local_sources_watcher.register_file_change_callback(
-            self._on_source_file_changed
-        )
+            self._local_sources_watcher.register_file_change_callback(
+                self._on_source_file_changed
+            )
         self._stop_config_listener = config.on_config_parsed(
             self._on_source_file_changed, force_connect=True
         )
@@ -786,6 +795,7 @@ class AppSession:
             on_script_error=self._on_script_error,
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
+            script_entrypoint=self._script_data.script_entrypoint,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:
@@ -1223,7 +1233,10 @@ class AppSession:
         self._populate_app_pages(
             msg.new_session, pages or self._pages_manager.get_pages()
         )
-        _populate_config_msg(msg.new_session.config)
+        _populate_config_msg(
+            msg.new_session.config,
+            is_callable_entrypoint=self._script_data.script_entrypoint is not None,
+        )
 
         # Handles theme sections
         # [theme] configs
@@ -1579,10 +1592,13 @@ def _get_show_error_links() -> Config.ShowErrorLinks.ValueType:
     return value_to_enum[config_value]
 
 
-def _populate_config_msg(msg: Config) -> None:
+def _populate_config_msg(msg: Config, *, is_callable_entrypoint: bool = False) -> None:
     msg.gather_usage_stats = config.get_option("browser.gatherUsageStats")
     msg.max_cached_message_age = config.get_option("global.maxCachedMessageAge")
-    msg.allow_run_on_save = config.get_option("server.allowRunOnSave")
+    # Callable sessions don't watch source files, so hide the Auto rerun toggle.
+    msg.allow_run_on_save = (
+        False if is_callable_entrypoint else config.get_option("server.allowRunOnSave")
+    )
     msg.hide_top_bar = config.get_option("ui.hideTopBar")
     if config.get_option("client.showSidebarNavigation") is False:
         msg.hide_sidebar_nav = True

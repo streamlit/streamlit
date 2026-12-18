@@ -655,23 +655,23 @@ class ButtonGroupMixin:
               wide for the available space, the option group scrolls
               horizontally.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The height of each option. This can be one of the following:
 
             - ``None`` (default): The options use the standard height, which
-              looks the same as ``"medium"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
+              looks the same as ``"medium"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching buttons, text inputs, and select
               boxes.
 
             The label font size doesn't change, and a label that is too wide
-            for its option is truncated with an ellipsis. ``"xsmall"`` and
-            ``"small"`` also use less padding, so with ``width="content"``
-            the options get narrower. ``size`` doesn't change what ``width``
-            means. Use ``"xsmall"`` and ``"small"`` for dense desktop
-            toolbars, because touch screens need larger targets.
+            for its option is truncated with an ellipsis. ``"small"`` also
+            uses less padding, so with ``width="content"`` the options get
+            narrower. ``size`` doesn't change what ``width`` means. Use
+            ``"small"`` for dense desktop toolbars, because touch screens
+            need larger targets.
 
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
@@ -1108,23 +1108,23 @@ class ButtonGroupMixin:
               wide for the available space, the option group scrolls
               horizontally.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The height of each option. This can be one of the following:
 
             - ``None`` (default): The options use the standard height, which
-              looks the same as ``"medium"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
+              looks the same as ``"medium"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
             - ``"medium"``: 2rem.
             - ``"large"``: 2.5rem, matching buttons, text inputs, and select
               boxes.
 
             The label font size doesn't change, and a label that is too wide
-            for its option is truncated with an ellipsis. ``"xsmall"`` and
-            ``"small"`` also use less padding, so with ``width="content"``
-            the options get narrower. ``size`` doesn't change what ``width``
-            means. Use ``"xsmall"`` and ``"small"`` for dense desktop
-            toolbars, because touch screens need larger targets.
+            for its option is truncated with an ellipsis. ``"small"`` also
+            uses less padding, so with ``width="content"`` the options get
+            narrower. ``size`` doesn't change what ``width`` means. Use
+            ``"small"`` for dense desktop toolbars, because touch screens
+            need larger targets.
 
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query

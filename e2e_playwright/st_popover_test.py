@@ -41,7 +41,7 @@ def test_popover_button_rendering(
 ):
     """Test that the popover buttons are correctly rendered via screenshot matching."""
     popover_elements = themed_app.get_by_test_id("stPopover")
-    expect(popover_elements).to_have_count(39)
+    expect(popover_elements).to_have_count(38)
 
     assert_snapshot(
         get_popover(themed_app, "popover 5 (in sidebar)"), name="st_popover-sidebar"
@@ -741,9 +741,9 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
 def test_popover_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """Capture all four presets together so relative-height regressions are visible."""
+    """Capture all size presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "popover_sizes")
-    expect(size_row.get_by_test_id("stPopover")).to_have_count(4)
+    expect(size_row.get_by_test_id("stPopover")).to_have_count(3)
     assert_snapshot(size_row, name="st_popover-sizes")
 
 

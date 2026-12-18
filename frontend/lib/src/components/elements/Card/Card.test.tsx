@@ -161,7 +161,7 @@ describe("Card", () => {
       expect(screen.getByTestId("stCardHeader")).toBeVisible()
     })
 
-    it("defaults button size to xsmall in the header extras only", () => {
+    it("defaults button size to small in the header extras only", () => {
       const SizeProbe = ({ name }: { name: string }): ReactElement => (
         <span data-testid={name}>
           {useContext(DefaultButtonSizeContext) ?? "unset"}
@@ -179,7 +179,7 @@ describe("Card", () => {
         />
       )
 
-      expect(screen.getByTestId("extras-size")).toHaveTextContent("xsmall")
+      expect(screen.getByTestId("extras-size")).toHaveTextContent("small")
       expect(screen.getByTestId("body-size")).toHaveTextContent("unset")
     })
 
@@ -191,7 +191,7 @@ describe("Card", () => {
       )
       // Nested card under another card's header_extras (or any compact parent).
       render(
-        <DefaultButtonSizeContext.Provider value="xsmall">
+        <DefaultButtonSizeContext.Provider value="small">
           <Card
             {...getProps(
               {},
@@ -205,7 +205,7 @@ describe("Card", () => {
       )
 
       expect(screen.getByTestId("nested-extras-size")).toHaveTextContent(
-        "xsmall"
+        "small"
       )
       expect(screen.getByTestId("nested-body-size")).toHaveTextContent("unset")
     })

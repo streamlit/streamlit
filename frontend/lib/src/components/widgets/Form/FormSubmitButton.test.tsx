@@ -289,7 +289,7 @@ describe("FormSubmitButton", () => {
         />
       )
 
-      expect(screen.getByRole("button")).toHaveStyle("min-height: 1.75rem")
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 1.5rem")
     })
   })
 })

@@ -41,7 +41,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 
 ## Card headers and menus
 
-Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 with st.card(
@@ -103,13 +103,11 @@ For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal contain
 
 ## Zero deltas
 
-Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`:
+By default, Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string that contains a `0` and no other digits, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because a nonzero digit anywhere in the delta string, like the 3 in `"Q3"`, gives the delta a color and an arrow:
 
 ```python
-st.metric("Orders", "1.4k", 0, delta_description="vs. last month", border=True)
+st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
 ```
-
-Streamlit shows that delta in gray with no arrow.
 
 ## Metrics with sparklines
 

@@ -36,7 +36,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-DOWNLOAD_BUTTON_ELEMENTS = 24
+DOWNLOAD_BUTTON_ELEMENTS = 23
 
 
 def check_download_button_source_error_count(messages: list[str], expected_count: int):
@@ -364,7 +364,7 @@ def test_wrap_false_truncates_and_sets_native_title(app: Page):
 def test_download_button_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """Capture all four presets together so relative-height regressions are visible."""
+    """Capture all size presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "download_button_sizes")
-    expect(size_row.get_by_test_id("stDownloadButton")).to_have_count(4)
+    expect(size_row.get_by_test_id("stDownloadButton")).to_have_count(3)
     assert_snapshot(size_row, name="st_download_button-sizes")

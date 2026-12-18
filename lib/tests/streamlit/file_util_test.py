@@ -18,11 +18,15 @@ import errno
 import io
 import os
 import unittest
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
 
 from streamlit import errors, file_util
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 FILENAME = "/some/cache/file"
 mock_get_path = MagicMock(return_value=FILENAME)
@@ -143,6 +147,29 @@ class FileUtilTest(unittest.TestCase):
     )
     def test_get_directory_size(self):
         assert file_util.get_directory_size("the_dir") == 42 * 5
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_streamlit_read_relative_path_reads_home_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, binary: bool
+) -> None:
+    """Test that streamlit_read opens the ~/.streamlit file streamlit_write wrote.
+
+    Neither helper touches a same-named file in ./.streamlit.
+    """
+    cwd_config_dir = tmp_path / "cwd" / file_util.CONFIG_FOLDER_NAME
+    cwd_config_dir.mkdir(parents=True)
+    (cwd_config_dir / "foo.txt").write_text("from cwd")
+    monkeypatch.chdir(tmp_path / "cwd")
+    data: str | bytes = b"from home" if binary else "from home"
+
+    with patch("streamlit.file_util.Path.home", return_value=tmp_path / "home"):
+        with file_util.streamlit_write("foo.txt", binary=binary) as output:
+            output.write(data)
+        with file_util.streamlit_read("foo.txt", binary=binary) as file_input:
+            assert file_input.read() == data
+
+    assert (cwd_config_dir / "foo.txt").read_text() == "from cwd"
 
 
 class FileIsInFolderTest(unittest.TestCase):

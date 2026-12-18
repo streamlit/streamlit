@@ -184,7 +184,7 @@ with st.card("Narrow", width=240, key="extras_narrow") as card:
         card.header_extras.button(name, key=f"extras_narrow_{key}")
     st.write("Body")
 
-# Size defaults: xsmall in the slot unless size is set; body stays large.
+# Size defaults: small in the slot unless size is set; body stays large.
 with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
     card.header_extras.button(
         "Refresh", icon=":material/refresh:", key="extras_refresh"

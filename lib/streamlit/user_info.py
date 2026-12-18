@@ -414,6 +414,11 @@ class TokensProxy(Mapping[str, str]):
     single token type as a string or multiple token types as a list. Streamlit
     supports exposing ``"id"`` tokens and ``"access"`` tokens. If
     ``expose_tokens`` isn't configured, ``st.user.tokens`` is an empty dict.
+    If a configured token is too large to store with the user's identity in
+    browser cookies, Streamlit omits it and logs a warning. Check for a token
+    before you use it, for example with ``"access" in st.user.tokens``. If you
+    add ``"access"`` to ``expose_tokens``, users who logged in earlier may
+    need to log in again before the token is available.
 
     .. warning::
         Tokens are sensitive credentials that should be handled securely. Never
@@ -456,7 +461,7 @@ class TokensProxy(Mapping[str, str]):
 
         import streamlit as st
 
-        if st.user.is_logged_in:
+        if "id" in st.user.tokens:
             id_token = st.user.tokens["id"]
             # Use the token for API verification
 
@@ -489,7 +494,7 @@ class TokensProxy(Mapping[str, str]):
 
         import streamlit as st
 
-        if st.user.is_logged_in:
+        if "id" in st.user.tokens and "access" in st.user.tokens:
             id_token = st.user.tokens["id"]
             access_token = st.user.tokens["access"]
             # Use the tokens for API verification
