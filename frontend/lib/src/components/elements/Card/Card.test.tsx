@@ -104,6 +104,16 @@ describe("Card", () => {
     expect(screen.getByRole("button", { name: /help/i })).toBeVisible()
   })
 
+  it("keeps a base-size help trigger with a smaller glyph", () => {
+    render(<Card {...getProps({ help: "More details" })} />)
+
+    const { base, md } = mockTheme.emotion.iconSizes
+    const help = screen.getByRole("button", { name: /help/i })
+    expect(help).toHaveStyle({ width: base, height: base })
+    const glyph = help.querySelector("svg.icon")
+    expect(glyph).toHaveStyle({ width: md, height: md })
+  })
+
   it("hides the icon from assistive technology", () => {
     render(<Card {...getProps({ icon: ":material/payments:" })} />)
 

@@ -47,6 +47,12 @@ _T = TypeVar("_T")
 # "max_entries" and "max_size" for capacity evictions on write.
 TTLCacheEvictionReason: TypeAlias = Literal["ttl", "max_entries", "max_size"]
 OnEvict: TypeAlias = Callable[[TTLCacheEvictionReason, int], None]
+# Called for each entry the cache removes on its own (ttl or capacity), with the
+# key, reason, and the entry's expiry timestamp. Not called for explicit
+# removals (del, pop, popitem, clear, or replacing a key on write). Runs before
+# TTLCleanupCache releases the removed values, so it must not raise: an error
+# would skip those releases.
+OnAutomaticRemoval: TypeAlias = Callable[[K, TTLCacheEvictionReason, float], None]
 
 # Sentinel used to detect whether a default was passed to pop().
 _MISSING: Final = object()
@@ -64,6 +70,7 @@ class TTLCache(MutableMapping[K, V]):
         getsizeof: Callable[[V], int] | None = None,
         on_remove: Callable[[K, V], None] | None = None,
         on_evict: OnEvict | None = None,
+        on_automatic_removal: OnAutomaticRemoval[K] | None = None,
     ) -> None:
         """Create a new TTLCache.
 
@@ -91,6 +98,10 @@ class TTLCache(MutableMapping[K, V]):
             ``maxsize`` or ``max_total_size``. Entries removed explicitly
             (``del``, ``pop``, ``popitem``, ``clear``) are not reported, but
             expired entries reaped during those calls are.
+        on_automatic_removal : OnAutomaticRemoval[K] | None
+            Callback invoked per entry with the key, the reason, and the
+            entry's expiry timestamp for the same automatic removals as
+            ``on_evict``. Explicit removals are not reported.
         """
         if (max_total_size is None) != (getsizeof is None):
             raise ValueError("max_total_size and getsizeof must be provided together")
@@ -99,6 +110,7 @@ class TTLCache(MutableMapping[K, V]):
         self._getsizeof = getsizeof
         self._on_remove = on_remove
         self._on_evict = on_evict
+        self._on_automatic_removal = on_automatic_removal
         self._curr_total_size = 0
         self._sizes: dict[K, int] | None = (
             {} if self._max_total_size is not None else None
@@ -164,6 +176,14 @@ class TTLCache(MutableMapping[K, V]):
                 f"curr_total_size={self._curr_total_size!r}"
             )
         return f"{representation})"
+
+    def expiration(self, key: K) -> float | None:
+        """Return the expiry timestamp of a stored entry.
+
+        Includes an entry that is expired but not yet reaped. Does not reorder
+        or remove entries.
+        """
+        return self._expirations.get(key)
 
     def __contains__(self, key: object) -> bool:
         # Membership never reorders entries and never reaps expired ones, which
@@ -296,12 +316,20 @@ class TTLCache(MutableMapping[K, V]):
 
     def popitem(self) -> tuple[K, V]:
         """Remove and return the least-recently-used non-expired ``(key, value)``."""
+        key, _, value = self._pop_lru()
+        return key, value
+
+    def _pop_lru(self) -> tuple[K, float, V]:
+        """Reap expired entries, then remove the least-recently-used entry and
+        return its key, expiry, and value.
+        """
         self.expire()
         try:
             key = next(iter(self._data))
         except StopIteration:
             raise KeyError(f"{type(self).__name__} is empty") from None
-        return key, self._remove(key)
+        expiry = self._expirations[key]
+        return key, expiry, self._remove(key)
 
     def _evict_lru(self, reason: TTLCacheEvictionReason) -> V:
         """Evict the least-recently-used entry to make room for a write.
@@ -310,9 +338,11 @@ class TTLCache(MutableMapping[K, V]):
         after calling super(), so the eviction is reported even if the release
         raises.
         """
-        # Call the base popitem() directly so a subclass popitem() override
-        # doesn't release the value before the eviction is reported.
-        _, value = TTLCache.popitem(self)
+        # Not popitem(): a subclass popitem() releases the value, which must
+        # happen only after the eviction is reported.
+        key, expiry, value = self._pop_lru()
+        if self._on_automatic_removal is not None:
+            self._on_automatic_removal(key, reason, expiry)
         if self._on_evict is not None:
             self._on_evict(reason, 1)
         return value
@@ -337,8 +367,11 @@ class TTLCache(MutableMapping[K, V]):
             expired_keys.append(key)
         removed: list[tuple[K, V]] = []
         for key in expired_keys:
+            expiry = self._expirations[key]
             value = self._remove(key)
             removed.append((key, value))
+            if self._on_automatic_removal is not None:
+                self._on_automatic_removal(key, "ttl", expiry)
         if removed and self._on_evict is not None:
             self._on_evict("ttl", len(removed))
         return removed

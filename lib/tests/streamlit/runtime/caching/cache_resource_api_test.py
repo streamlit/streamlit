@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import threading
 import unittest
+import weakref
 from unittest.mock import Mock, patch
 
 import pytest
@@ -249,6 +250,22 @@ If you think this is actually a Streamlit bug, please
         # Clear the cache, and validate that `release` was called.
         st.cache_resource.clear()
         assert seen == [1, 2, 3, 4, 5]
+
+    def test_clearing_an_expired_key_releases_it(self) -> None:
+        """Clearing a key that expired but wasn't cleaned up yet releases it."""
+        seen: list[int] = []
+
+        with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer:
+            timer.return_value = 0
+
+            @st.cache_resource(ttl=10, on_release=seen.append)
+            def return_plus_one(value: int) -> int:
+                return value + 1
+
+            return_plus_one(1)
+            timer.return_value = 11
+            return_plus_one.clear(1)
+            assert seen == [2]
 
     def test_on_release_fires_when_cleared_with_exceptions(self):
         """Tests that on_release functions are called.
@@ -1131,3 +1148,22 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         # its resource released rather than repopulating the ended session's cache.
         captured[0]()
         assert released == [1, 2]
+
+
+@patch_config_options({"browser.gatherUsageStats": True})
+def test_removal_callback_does_not_pin_resource_cache() -> None:
+    """The removal callback does not keep the cache alive until cyclic GC."""
+    cache: ResourceCache[int] = ResourceCache(
+        key="pin",
+        max_entries=float("inf"),
+        ttl_seconds=10,
+        validate=None,
+        display_name="pin",
+        on_release=lambda _value: None,
+    )
+    assert cache._mem_cache._on_automatic_removal is not None
+    cache_ref = weakref.ref(cache)
+
+    del cache
+
+    assert cache_ref() is None

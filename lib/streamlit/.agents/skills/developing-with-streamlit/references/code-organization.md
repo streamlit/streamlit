@@ -55,7 +55,7 @@ st.dataframe(data, alt="Sales by day")
 
 ## Omit the `if __name__ == "__main__"` guard
 
-Streamlit executes the app file and each page file with `__name__` set to `"__main__"`, so the guard's body always runs there. Leave it out of those files; it adds nothing and hides the top-level flow.
+Streamlit executes the app file and each page file with `__name__` set to `"__main__"`, so the guard's body always runs there. Leave it out of normal Streamlit script and page files; it adds nothing and hides the top-level flow. (Exception: keep `if __name__ == "__main__": app.run()` in direct `st.App` launchers; see [server-asgi.md](server-asgi.md).)
 
 ```python
 # Unnecessary in streamlit_app.py or pages
