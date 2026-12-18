@@ -159,8 +159,8 @@ Point 3 changes today's behavior. The options:
 Details for Option A:
 
 - Streamlit checks the lifetime before each script run, including fragment runs and runs
-  started by `st.rerun()`, and before serving requests that a page sends without a run,
-  such as rows of a lazily loaded `st.dataframe` or a file that `st.download_button`
+  started by `st.rerun()`, and before serving requests that the session handles without a
+  run, such as rows of a lazily loaded `st.dataframe` or a file that `st.download_button`
   generates on click. A run that started before the lifetime ended finishes with the
   user still logged in, so `st.user` never changes partway through a run ($33).
 - When the lifetime has passed, Streamlit ends the session like `st.logout()`, without
@@ -177,7 +177,9 @@ Details for Option A:
   expired. The reload makes the skip visible, and the docs state it next to `cookie_ttl`.
 - Streamlit doesn't watch the clock between runs. The reload happens on the session's next
   run or request, whether that comes from an interaction, `st.rerun()`, or `run_every`.
-  An app that should hide content soon after the lifetime ends can add
+  Until then, the page keeps what it already received, including media files such as
+  images and precomputed `st.download_button` data, which the browser fetches by URL
+  without a check. An app that should hide content soon after the lifetime ends can add
   `st.set_page_config(run_every=...)`.
 - "Logged out" means the same as having no cookie: `st.user.is_logged_in` is `False`, the
   identity claims are gone, and `st.user.tokens` is empty. The provider's session is not
@@ -203,9 +205,11 @@ doesn't limit the provider's own session. When a login expires and the user call
 `st.login()` again, a provider with an active session may sign them in without asking for
 credentials. With Streamlit's default `prompt="select_account"`, the user only picks their
 account. To require credentials again, configure the provider's session policy, or set
-`prompt = "login"` or `max_age` in `client_kwargs` where the provider supports them. This
-is the most likely surprise in the high-security use case, so the docs must state it next
-to `cookie_ttl`.
+`prompt = "login"` or `max_age` in `client_kwargs` where the provider supports them.
+Streamlit also can't end the provider session after a login has expired: a "Log out"
+click in an open tab only reloads the page, so on a shared device the provider session
+stays active. This is the most likely surprise in the high-security use case, so the docs
+must state it next to `cookie_ttl`.
 
 **Failures:**
 
@@ -227,11 +231,11 @@ to `cookie_ttl`.
   `st.login()`. With an unparseable `secrets.toml`, `st.user` and `st.login()` fail as
   they do today.
 
-**Data exposure:** No new data reaches the browser, `st.user`, or the logs. The login time
-comes from the signature timestamp that each auth cookie already carries.
+**Data exposure:** No new user data reaches the browser, `st.user`, or the logs. The login
+time comes from the signature timestamp that each auth cookie already carries.
 
 **Cost:** Apps without `[auth]` pay nothing. For apps with auth, Streamlit parses the value
-once per change and compares a timestamp once per run ($52).
+once per change and compares a timestamp before each run or data request ($52).
 
 **Compatibility:**
 
@@ -280,8 +284,10 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 - The setting is read and validated in `auth_util.py`: `validate_auth_credentials` checks
   it, and a helper that applies the same checks returns the lifetime in seconds with the
   30-day default. String parsing reuses `time_util.time_to_seconds` and rejects strings
-  that are only a number. The helper treats an `[auth]` section without `cookie_secret`,
-  which is what an unparseable `secrets.toml` yields, as invalid rather than unset.
+  that are only a number. The helper also rejects month and year units (`M`, `Y`, `y`)
+  itself, because pandas 1.x parses `"6M"` as six minutes. An unparseable `secrets.toml`
+  yields an `[auth]` section without `cookie_secret`, so the helper treats that as invalid
+  rather than unset.
 - `starlette_auth_routes.py` uses the lifetime for `Max-Age` and for the cookie-size
   estimate in `_get_auth_cookie_attribute_size`. `decode_signed_value` checks signatures
   against the lifetime instead of `AUTH_COOKIE_MAX_AGE_SECONDS` plus one day.
@@ -332,4 +338,4 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 | No new dependencies          | ✅ Reuses the `ttl` parser and itsdangerous.                                                           |
 | Metrics collected            | When `st.login()` runs: whether `cookie_ttl` is set and whether it's shorter or longer than 30 days. The value itself is never recorded. |
 | Any security/legal impact?   | Short lifetimes are enforced on the server and in open sessions. Lifetimes up to 400 days give a stolen cookie more time, so the docs must say so. |
-| Any docs changes needed?     | `st.login` (shared settings, 30-day note), `st.logout` (open sessions can expire), `st.user` (`iat`/`exp` note), and the authentication guide (provider sessions, `prompt="login"`). |
+| Any docs changes needed?     | `st.login` (shared settings, 30-day note), `st.logout` (open sessions can expire), `st.user` (`iat`/`exp` note), the authentication guide (provider sessions, `prompt="login"`), and the shared `[auth]` keys in the bundled `developing-with-streamlit` skill's authentication reference. |
