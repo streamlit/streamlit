@@ -72,16 +72,16 @@ opens a new one. Set the server default via `.streamlit/config.toml` or
 
 ## Replace get_active_session for queries
 
-In Streamlit in Snowflake, `get_active_session().sql(...).to_pandas()` runs the query again on every rerun, and `get_active_session()` doesn't work in container runtimes.
+In Streamlit in Snowflake, `get_active_session().sql(...).to_pandas()` is uncached, so it runs the query again on every rerun. Use `st.connection("snowflake")` instead; it works in every runtime.
 
 ```python
-# BAD: Uncached, and warehouse runtimes only
+# BAD: Uncached
 from snowflake.snowpark.context import get_active_session
 
 session = get_active_session()
 df = session.sql("SELECT * FROM metrics").to_pandas()
 
-# GOOD: Cached, and works in warehouse and container runtimes
+# GOOD: Cached
 from datetime import timedelta
 
 conn = st.connection("snowflake")
