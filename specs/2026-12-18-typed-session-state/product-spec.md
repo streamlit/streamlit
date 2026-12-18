@@ -1,0 +1,503 @@
+---
+author: lukasmasuch
+created: 2026-12-18
+---
+
+# Typed Session State
+
+## Summary
+
+Add `st.session_state.bind(cls)`, which takes a dataclass and returns a typed handle to
+Session State. Each dataclass field declares a Session State key with its name, its type,
+and its default. Streamlit seeds missing keys with the defaults on every run, and the
+handle's attributes read and write the same keys as `st.session_state`. Apps get IDE
+autocompletion and type checking without the per-key initialization boilerplate. Widgets,
+callbacks, and existing `st.session_state` code keep working unchanged.
+
+## Problem
+
+Every Streamlit app that keeps state starts with the same boilerplate, and none of it is
+typed:
+
+```python
+import streamlit as st
+
+st.session_state.setdefault("count", 0)
+st.session_state.setdefault("messages", [])
+st.session_state.setdefault("theme", "light")
+
+st.session_state.count += 1  # Any: no autocompletion, no type checking
+st.session_state.cuont += 1  # Typo: AttributeError at runtime only
+```
+
+- **No types.** `st.session_state` is a `MutableMapping[str, Any]`, so every read is `Any`.
+  IDEs can't autocomplete keys or the methods of stored objects, and type checkers can't
+  catch a wrong value or a misspelled key.
+  [#9455](https://github.com/streamlit/streamlit/issues/9455) ("Type-hint values in
+  session_state", 34 👍) asks for this.
+- **Initialization boilerplate.** Each key needs its own `setdefault` or
+  `if "key" not in st.session_state` block, usually repeated at the top of every page.
+  [#10089](https://github.com/streamlit/streamlit/issues/10089) asks for a bulk
+  initializer and points out that one guard key isn't enough: when a widget stops
+  rendering, Streamlit cleans up its key, so a "check one key, set all keys" guard leaves
+  the others missing.
+- **Missing keys raise.** Reading a key before it's initialized raises `KeyError` or
+  `AttributeError`. [#16242](https://github.com/streamlit/streamlit/issues/16242) asks for
+  missing keys to return `None` instead, which would break existing apps and hide typos.
+- **State is scattered.** Keys are initialized wherever they're first needed, so there is
+  no single place that lists what an app stores and in what shape.
+
+### Current workarounds
+
+1. **`TypedDict` plus `cast`.** `state = cast(AppState, st.session_state)` gives typed
+   bracket access but no defaults, no attribute access, and a type that hides
+   `st.session_state`'s own methods. A `TypedDict` can't describe a mapping that isn't a
+   `dict`, and no current typing PEP changes that.
+2. **Hand-written wrapper classes** with one property per key that reads and writes
+   `st.session_state`. They work but repeat each key name three times.
+3. **Storing one object under one key** (`st.session_state.setdefault("app", AppState())`).
+   This types the object, but widgets can't bind to its fields with `key`, and a class
+   defined in the main script is recreated on every rerun, so the stored instance keeps the
+   class from the first run: `isinstance` fails and edits to the class don't apply until a
+   new session starts ([#8180](https://github.com/streamlit/streamlit/issues/8180)).
+
+### Earlier exploration
+
+An earlier spec and prototype proposed `@st.session_state` as a class decorator with
+class-level and instance-level access. Prototyping showed problems that shaped this
+proposal:
+
+- The decorator initialized state when the class was defined. A class in a shared module
+  is defined once per process, so sessions after the first one weren't initialized.
+- Turning `st.session_state` into a decorator overloads one object as both a mapping and a
+  class decorator, and makes `AppState.count` (a class attribute) mean "this session's
+  value", which no other Python class does.
+- `AppState()` returned a shared proxy instead of a new object, against what every Python
+  developer expects from a constructor.
+- Keys were prefixed with the class name (`"Counter.count"`), which isn't usable with
+  attribute syntax and silently merges same-named classes from different modules.
+- The decorator reimplemented mutable-default handling that `dataclasses` already defines.
+
+## Prior art
+
+| Framework | Per-session state | Typing |
+| --- | --- | --- |
+| [Mesop](https://mesop-dev.github.io/mesop/guides/state-management/) | `@me.stateclass` dataclass, read with `me.state(State)` | `state(cls: type[T]) -> T` |
+| [Reflex](https://reflex.dev/docs/state/overview/) | Subclass of `rx.State`; Reflex creates one instance per user | Metaclass with `dataclass_transform` |
+| [NiceGUI](https://nicegui.io/documentation/storage) | `app.storage.user["count"]` dict; `@binding.bindable_dataclass` binds fields to UI | Storage untyped; bindable dataclasses use `dataclass_transform` |
+| [Solara](https://solara.dev/documentation/api/utilities/reactive) | `count = solara.reactive(0)` at module level, one value per session | `Reactive[T]`, read through `.value` |
+| [Shiny](https://shiny.posit.co/py/api/core/reactive.value.html), [Marimo](https://docs.marimo.io/api/state/) | `reactive.value(0)`, `mo.state(0)` value boxes | Generic `T` per value |
+| [Gradio](https://www.gradio.app/guides/state-in-blocks) | `gr.State([])` passed into and out of event handlers; values are deep-copied | None between state and handler parameters |
+| [Taipy](https://docs.taipy.io/en/latest/userman/gui/binding/) | Module variables, accessed as `state.x` in callbacks | None (`Any`) |
+| [Dash](https://dash.plotly.com/dash-core-components/store) | `dcc.Store` holds JSON in the browser | None |
+| Streamlit community packages | Classes stored under a hidden nested key, such as `st.session_state["_state_model"][class][field]` | Per package; widgets need sync helpers |
+
+What this proposal takes from them:
+
+- **A typed accessor instead of a typed base class.** Mesop's `me.state(State)` shows that
+  `type[T] -> T` types a session's state with no type-checker plugin. An early Streamlit
+  forum pattern did the same with a typed `get_state()` that returned a dataclass.
+- **Per-session copies of defaults.** Reflex copies mutable defaults per user and Gradio
+  deep-copies `gr.State` values. Mesop's docs warn that a hashable custom-object default
+  is shared by every session.
+- **Module-level declarations with per-session values.** Solara declares `reactive`
+  values once at module level, and each session sees its own value. A `bind` handle works
+  the same way.
+- **Flat keys.** The community packages nest values under a hidden key, so widgets can't
+  bind to fields with `key` and need sync helpers. Using the field name as the key keeps
+  widget binding as it is today.
+
+What it doesn't take:
+
+- **Implicit defaults from types.** Mesop fills a missing default with `0`, `""`, or an
+  empty list based on the annotation. Requiring an explicit default follows $6.
+- **State in the browser.** Mesop and Dash serialize state to JSON for the client.
+  Session State stays on the server ($39, $48) and holds any Python object.
+- **Per-value boxes.** Solara, Shiny, and Marimo add `.value` or `.get()` to every read and
+  don't group related values in one declaration.
+
+## Proposal
+
+### API
+
+Add one method to `st.session_state`:
+
+```python
+class SessionStateProxy(MutableMapping[Key, Any]):
+    def bind(self, cls: type[T], /) -> T: ...
+```
+
+- `cls : type`
+  A dataclass type. Each field declares one Session State key: the field's name is the
+  key, its annotation is the value's type, and its `default` or `default_factory` is the
+  initial value.
+- **Returns** an instance of `cls` whose fields read and write the current session's
+  Session State. Methods and properties defined on `cls` work as usual.
+
+Plain generics are enough for full static typing: type checkers infer `T` from the class
+argument, so the handle has the class's attribute types, methods, and properties
+($12, $14). No type-checker plugin or `dataclass_transform` is needed.
+
+### Examples
+
+#### A typed counter
+
+```python
+from dataclasses import dataclass
+
+import streamlit as st
+
+
+@dataclass
+class State:
+    count: int = 0
+
+
+state = st.session_state.bind(State)
+
+if st.button("Increment"):
+    state.count += 1
+
+st.metric("Count", state.count)
+```
+
+#### Methods as callbacks and mutable defaults
+
+```python
+from dataclasses import dataclass, field
+
+import streamlit as st
+
+
+@dataclass
+class Chat:
+    messages: list[dict[str, str]] = field(default_factory=list)
+
+    def clear(self) -> None:
+        self.messages = []
+
+
+chat = st.session_state.bind(Chat)
+
+for message in chat.messages:
+    st.chat_message(message["role"]).write(message["content"])
+
+if prompt := st.chat_input("Say something"):
+    chat.messages.append({"role": "user", "content": prompt})
+
+st.button("Clear chat", on_click=chat.clear)
+```
+
+#### Typed widget values
+
+Fields and widgets share keys, so a keyed widget starts from the field's default and the
+field reads the widget's value:
+
+```python
+from dataclasses import dataclass
+from typing import Literal
+
+import streamlit as st
+
+
+@dataclass
+class Filters:
+    region: Literal["EMEA", "AMER", "APAC"] = "EMEA"
+    min_revenue: int = 0
+
+
+filters = st.session_state.bind(Filters)
+
+st.selectbox("Region", ["EMEA", "AMER", "APAC"], key="region")
+st.number_input("Minimum revenue", min_value=0, key="min_revenue")
+
+st.dataframe(load_sales(filters.region, filters.min_revenue))  # Typed, never missing
+filters.region = "LATAM"  # Type checker error: not a valid Literal value
+```
+
+#### One state class for a multipage app
+
+```python
+# state.py
+from dataclasses import dataclass, field
+
+import streamlit as st
+
+
+@dataclass
+class AppState:
+    user_name: str = "Anonymous"
+    cart: list[str] = field(default_factory=list)
+    # Factories run in the session's script run, so they can read per-session context.
+    tab: str = field(default_factory=lambda: st.query_params.get("tab", "overview"))
+```
+
+```python
+# streamlit_app.py
+import streamlit as st
+from state import AppState
+
+state = st.session_state.bind(AppState)  # Seeds the keys before any page runs
+st.sidebar.write(f"Signed in as {state.user_name}")
+st.navigation(["shop.py", "checkout.py"]).run()
+```
+
+```python
+# shop.py
+import streamlit as st
+from state import AppState
+
+state = st.session_state.bind(AppState)
+if st.button("Add a book"):
+    state.cart.append("book")
+```
+
+#### Incremental adoption
+
+A class can describe keys an app already uses. Existing `st.session_state` code keeps
+working, so an app can migrate one call site at a time ($26):
+
+```python
+@dataclass
+class Legacy:
+    messages: list[dict[str, str]] = field(default_factory=list)
+
+
+state = st.session_state.bind(Legacy)
+st.session_state.messages.append({"role": "user", "content": "hi"})  # Still works
+st.write(len(state.messages))  # Same list, now typed
+```
+
+### Behavior
+
+#### Fields are Session State keys
+
+- Each field maps to the Session State key with the same name, with no prefix.
+  `state.count` and `st.session_state.count` are the same value. Reading, assigning, or
+  deleting one reads, assigns, or deletes the other. The class adds types and defaults,
+  not separate storage.
+- Fields follow `dataclasses.fields()`: inherited fields are included, and `ClassVar`
+  attributes are ordinary class attributes, not keys.
+- Two classes that declare the same field name share that key, like two parts of an app
+  that use the same key today. Whichever default seeds the key first wins.
+- Annotations are for type checkers. Streamlit doesn't validate values at runtime, so a
+  value written through `st.session_state[...]` or a widget can differ from the annotation.
+
+#### Defaults
+
+- `bind` seeds every field whose key is missing in the current session, the same as calling
+  `st.session_state.setdefault(name, default)` for each field. It never overwrites an
+  existing value.
+- `default_factory` runs once per seeding, inside the session's script run, so factories
+  can read `st.query_params`, `st.context`, or `st.user`.
+- Plain defaults are deep-copied per session. A class in an imported module is created once
+  per process, and `dataclasses` only rejects unhashable defaults such as lists, dicts, and
+  DataFrames. An instance of an ordinary class is hashable, so a default like
+  `cart: Cart = Cart()` would otherwise be one object shared by every session, and an
+  in-place edit in one session would show up in all of them ($41). Immutable defaults,
+  such as numbers, strings, tuples, and `None`, cost nothing to copy.
+- A field is never missing. Reading a field whose key is absent, because the key was
+  deleted, cleared, or removed by widget cleanup, seeds the default again and returns it.
+  So `del state.count` resets a field to its default.
+
+#### The handle
+
+- The handle is an instance of `cls`: `isinstance(state, cls)` is `True`, methods and
+  properties work, and `self.count` inside a method reads and writes Session State. The
+  dataclass `__repr__`, `__eq__`, and `dataclasses.asdict()` see the current values. Use
+  `dataclasses.asdict(state)` for a snapshot.
+- The handle is a live view, not a copy. Like `st.session_state` itself, it looks up the
+  current session on every access, so a handle kept in a module global or passed to a
+  callback always reads the session that is running, never the session that created it.
+  Calling `bind` again is cheap and returns an equivalent handle.
+- Assigning an attribute that isn't a field raises `AttributeError`, so a typo can't create
+  an attribute that silently disappears on the next rerun. A frozen dataclass gives a
+  read-only handle: assigning a field raises `FrozenInstanceError`.
+- Streamlit never calls `__init__` or `__post_init__`; defaults are the only initial
+  values.
+
+#### Widgets
+
+- **Keyed widgets.** A widget whose `key` matches a field starts from the field's default
+  and the field returns the widget's value, as with `setdefault` today. Assigning the field
+  after the widget is created in the same run raises
+  `StreamlitWidgetAlreadyInstantiatedError`; assign it from a callback instead. If the
+  widget also passes a `value`, `index`, or `default`, the field's default wins and
+  Streamlit logs its existing duplicate-default warning, so declare the default in one
+  place.
+- **Read-only widgets** (buttons and other triggers, file and media inputs,
+  `st.data_editor`, forms, chart and `ButtonColumn` selections) can't take a value from
+  Session State, so a seeded `setdefault` value makes them raise
+  `StreamlitValueAssignmentNotAllowedError`. Seeding by `bind` doesn't count as an
+  assignment: the widget discards the seeded default, and the field returns the default
+  until the widget renders and the widget's value after. Assigning the field yourself still
+  raises as today.
+- **Hidden widgets and page switches.** Widget cleanup doesn't change. When a keyed widget
+  stops rendering, Streamlit cleans up its value as today, and the field reads its default
+  again. To keep the value while the widget is hidden or across pages, set
+  `persist_state="session"` or `"page"` on the widget ($19).
+- **`bind="query-params"`.** A URL value on initial page load wins over the field's
+  default, as it wins over a `setdefault` value today.
+
+#### Reruns and placement
+
+- `bind` doesn't trigger a rerun and sends nothing to the browser.
+- Call `bind` in every run before the widgets that share its keys, for example at the top
+  of the entrypoint or the page. Only `bind` seeds widget defaults. A handle created once
+  and reused still reads and writes correctly, but in a later session a widget rendered
+  before its field is first read starts from the widget's own default.
+- Callbacks, fragments, forms, dialogs, and threads behave as they do for the
+  corresponding Session State keys. Methods work as `on_click` and `on_change` callbacks,
+  and callbacks run before the script body, so they can update widget-bound fields.
+- Without `streamlit run`, `bind` uses the same fallback state as `st.session_state`.
+
+#### Reruns redefine classes
+
+Streamlit re-executes the main script on every rerun, so a class defined there is a new
+class object each time. `bind` uses the class passed on the current run, and values live
+under field names rather than in a stored instance:
+
+- A field added while the app is running is seeded on the next rerun, and edited methods
+  take effect immediately.
+- Values survive edits to the class. A renamed or removed field leaves its old key in
+  Session State, and changing a field's type doesn't convert the stored value.
+
+#### Errors
+
+All of these raise from the `bind` call and fail the same way on every run ($23):
+
+| Mistake | Error |
+| --- | --- |
+| `cls` isn't a dataclass type, or is a dataclass instance | `StreamlitInvalidParameterTypeError` (`parameter="cls"`); for an instance, the message says to pass the class |
+| A field has neither `default` nor `default_factory` | `StreamlitAPIException` (`error_id="session-state-bind-missing-default"`) naming the field |
+| The class defines `__post_init__` | `StreamlitAPIException` (`error_id="session-state-bind-post-init"`), asking to move the logic into a `default_factory` or a method |
+| A plain default can't be deep-copied | `StreamlitAPIException` (`error_id="session-state-bind-uncopyable-default"`), asking for a `default_factory` |
+
+Starting strict follows $4: accepting `__post_init__` or other schema types later is
+backward compatible.
+
+#### Data exposure, cost, and compatibility
+
+- **Data exposure ($48):** Nothing new reaches the browser or the logs. Usage telemetry
+  records that `bind` was called, never class names, field names, or values.
+- **Cost ($52):** Apps that don't call `bind` pay nothing. A call checks each field's key
+  once, and a field access is one Session State lookup, the same as
+  `st.session_state.count`. The generated handle class is created once per class.
+- **Compatibility ($42):** The method is additive, and every value stays an ordinary
+  Session State key. One change: an app that reads a key named `bind` with attribute
+  syntax (`st.session_state.bind`) now gets the method. Bracket access and attribute
+  assignment are unaffected, as for the existing `get`, `items`, and `update` methods. In a
+  GitHub code search sample, `bind` appeared as a key only a few times, against dozens of
+  times each for `init` and `view`.
+- **Other clients ($54):** AppTest runs scripts that call `bind` unchanged, and tests read
+  the values as ordinary keys (`at.session_state["count"]`). The agent API doesn't expose
+  Session State, and widget values flow as before. With
+  `runner.enforceSerializableSessionState`, field values are checked like any other value;
+  the handle itself is never stored.
+
+### How it works
+
+`bind` validates `cls` and creates a subclass of it once per class. The subclass replaces
+each field with a data descriptor that reads, writes, and deletes
+`st.session_state[field_name]`, and its `__setattr__` rejects undeclared attributes. The
+handle is created with `object.__new__`, so no constructor runs. Session State records
+which keys `bind` seeded during the current run, so registering a read-only widget
+discards a seeded default instead of raising.
+
+A throwaway prototype checked these behaviors with AppTest: keyed widgets start from the
+default, methods work as callbacks, a module-level default isn't shared between two
+sessions, `del` resets a field, a URL value wins over the default, and cleanup of a hidden
+widget matches `setdefault` (with `persist_state="session"` keeping the value). It also
+showed why the read-only-widget rule is needed: without it, a field that shares a
+`st.button` key raises on the first run and works on the second. mypy and ty both infer
+the handle's class and flag invalid `Literal` values, wrong types, and unknown fields.
+
+### Options considered
+
+**Option 1: `st.session_state.bind(cls)` with a dataclass** ✅ PREFERRED
+
+- Pros: One new method on the existing object ($18). Standard dataclasses ($27) bring
+  `default_factory`, inheritance, and mutable-default checks that Python developers
+  already know. Plain generics give full typing ($12). Fields are ordinary keys, so
+  widgets, callbacks, AppTest, and existing code keep working, and adoption can be
+  incremental ($26). Seeding happens per run, so it works for classes in shared modules.
+- Cons: Two concepts to learn (a dataclass and `bind`) and two lines instead of one.
+  Widget keys are still strings that type checkers don't verify.
+
+**Option 2: `@st.session_state` class decorator** (the earlier exploration)
+
+- Pros: Declaration and binding in one decorator.
+- Cons: See [Earlier exploration](#earlier-exploration): initialization tied to class
+  definition, a mapping that is also a decorator ($46), class attributes and constructors
+  with non-Python semantics ($35), and prefixed keys.
+
+**Option 3: Store one instance under one key** (as in Mesop's `me.state(State)`)
+
+- Pros: The state is a real object with plain Python semantics.
+- Cons: Widgets can't bind to its fields with `key`, AppTest sees one opaque value, and a
+  class defined in the main script goes stale after the first rerun (see
+  [Current workarounds](#current-workarounds)).
+
+**Option 4: A base class, such as `class AppState(st.SessionState)`** (as in Reflex's
+`rx.State`)
+
+- Pros: No separate `@dataclass` decorator.
+- Cons: A new top-level class next to `st.session_state` ($46), metaclass machinery,
+  mutable-default rules to reinvent, and an ambiguous constructor: does `AppState()`
+  create an object or return this session's state?
+
+**Option 5: A bulk initializer, such as `st.session_state.setdefault({...})`**
+
+- Pros: Smallest change. Addresses [#10089](https://github.com/streamlit/streamlit/issues/10089).
+- Cons: No types, so [#9455](https://github.com/streamlit/streamlit/issues/9455) stays
+  open. A dict argument changes the meaning of a standard `MutableMapping` method ($10),
+  and a loop over `setdefault` already does the same in two lines. With `bind`, the
+  dataclass is the bulk initializer.
+
+**Option 6: Missing keys return `None`** ([#16242](https://github.com/streamlit/streamlit/issues/16242))
+
+- Pros: No initialization needed for `None`-tolerant code.
+- Cons: Breaks apps that rely on `KeyError` and `in` checks ($42), turns typos into silent
+  `None` values ($43), and adds no types. `st.session_state.get("key")` already returns
+  `None` for a missing key, and bound fields are never missing.
+
+### Naming
+
+`bind` matches Streamlit's existing vocabulary: `bind="query-params"` binds a widget's
+value to the URL, and `st.session_state.bind(cls)` binds a class's fields to Session State
+keys. Returning a bound object also matches Python precedent such as `structlog`'s
+`logger.bind()`. Alternatives:
+
+- `init`: matches "initialize", but it's a common Session State key name. Attribute reads
+  such as `if st.session_state.init:` would start returning the always-truthy method, a
+  silent change in existing apps. It also suggests a one-time call, while `bind` runs on
+  every run.
+- `view`: very common as a key name (`st.session_state.view = "home"`).
+- `typed`: names the technique rather than what the call does ($8) and is a common key
+  prefix.
+- `declare` or `use`: `declare` doesn't say a value is returned, and `use` borrows a React
+  idiom.
+
+## Out of scope (future work)
+
+- **Key prefix:** a `prefix` parameter to bind one class to several key namespaces, for
+  example one per instance of a reusable component.
+- **Typed widget keys:** passing a field reference as a widget's `key`, so type checkers
+  catch renamed fields and typos.
+- **Runtime validation:** validating assigned values, for example by accepting Pydantic
+  models or attrs classes.
+- **Typed AppTest access:** a typed handle for test code, such as
+  `at.session_state.bind(cls)`.
+- **Bulk reset:** resetting every field of a class in one call. `del state.field` resets one
+  field today.
+
+## Checklist
+
+| Item                       | ✅ or comment |
+| -------------------------- | ------------- |
+| Works on SiS, Cloud, etc?  | ✅ Pure Python on top of the existing Session State. |
+| No breaking API changes    | ✅ Additive. Attribute reads of a key named `bind` return the method (see [Compatibility](#data-exposure-cost-and-compatibility)). |
+| No new dependencies        | ✅ Standard library `dataclasses` and `copy` only. |
+| Metrics collected          | ✅ `gather_metrics("session_state.bind")`, a usage count only. |
+| Any security/legal impact? | ✅ Defaults are copied per session, and handles always read the running session, so sessions never share state through this API. |
+| Any docs changes needed?   | ✅ `st.session_state` API reference and docstring, the Session State concept guide, and the embedded `developing-with-streamlit` skill (`references/session-state.md`). |
