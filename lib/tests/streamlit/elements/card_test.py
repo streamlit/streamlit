@@ -289,14 +289,17 @@ class CardTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            ("border", {"border": "yes"}),
-            ("elevated", {"elevated": None}),
+            ("border", {"border": "yes"}, "bool, None"),
+            ("elevated", {"elevated": None}, "bool"),
         ]
     )
-    def test_non_bool_surface_raises(self, _name: str, kwargs: dict[str, Any]) -> None:
+    def test_non_bool_surface_raises(
+        self, _name: str, kwargs: dict[str, Any], expected_types: str
+    ) -> None:
         """Surface options must be booleans; only ``border`` also accepts ``None``."""
-        with pytest.raises(StreamlitInvalidParameterTypeError):
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
             st.card("Revenue", **kwargs)
+        assert f"Expected one of: {expected_types}" in str(exc_info.value)
 
     def test_invalid_width_raises(self) -> None:
         """Width follows ``st.container``."""

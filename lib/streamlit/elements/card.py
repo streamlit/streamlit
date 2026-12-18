@@ -209,13 +209,12 @@ class CardMixin:
         elevated : bool
             Whether to raise the card off the page. If this is ``False``
             (default), the card is flat. If this is ``True``, the card gets a
-            drop shadow and an opaque background: the theme's background
-            color in light themes, where only the shadow sets the card apart,
-            or a slightly lighter shade in dark themes, where elements inside
-            the card adapt to the lighter surface. An elevated card has no
-            border unless you set ``border=True``. A container that scrolls,
-            such as ``st.container(height=...)``, clips the shadow, so use
-            ``border=True`` there.
+            drop shadow and an opaque background. In dark themes, the
+            background is slightly lighter than the page, and elements inside
+            the card adapt to it. An elevated card has no border unless you
+            set ``border=True``. A container that scrolls, such as
+            ``st.container(height=...)``, clips the shadow, so use an
+            outlined card (``elevated=False``) there.
 
         width : "stretch", "content", or int
             The width of the card. This can be one of the following:
@@ -361,8 +360,7 @@ class CardMixin:
                 error_id="card-icon-spinner-not-supported",
             )
 
-        if border is not None:
-            validate_bool_arg("border", border)
+        validate_bool_arg("border", border, allow_none=True)
         validate_bool_arg("elevated", elevated)
         validate_width(width, allow_content=True)
         validate_height(height, allow_content=True)

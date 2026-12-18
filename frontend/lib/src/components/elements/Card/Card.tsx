@@ -95,9 +95,8 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
  * the card paint its own lifted `bgColor` while charts and inputs inside it
  * adapt. A nested elevated card lightens again.
  *
- * The code and dataframe header backgrounds stay as they are: lightening them
- * lowers the contrast of syntax-highlighted comments (`gray70`) below 4.5:1 and
- * makes a code block almost match the card in the dark sidebar.
+ * Keep the inherited code and dataframe header backgrounds so that elevation
+ * doesn't reduce the contrast of syntax tokens (`gray70` comments).
  */
 function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
   const { colors } = theme

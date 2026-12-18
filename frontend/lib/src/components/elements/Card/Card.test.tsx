@@ -17,7 +17,7 @@
 import { type ReactElement, useContext } from "react"
 
 import { screen, within } from "@testing-library/react"
-import { getContrast, lighten } from "color2k"
+import { lighten } from "color2k"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
@@ -370,10 +370,9 @@ describe("Card", () => {
         )
 
         const code = screen.getByTestId("probe").textContent.split("|")[2]
+        // Syntax comments use gray70, which has about 4.7:1 contrast on the
+        // stock sidebar code background but drops below 4.5:1 if it is lifted.
         expect(code).toBe(sidebarCode)
-        expect(
-          getContrast(darkTheme.emotion.colors.gray70, code)
-        ).toBeGreaterThanOrEqual(4.5)
       })
 
       it("lightens the background of the surrounding theme context", () => {

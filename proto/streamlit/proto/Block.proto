@@ -170,7 +170,7 @@ message Block {
     // Tooltip text for the help icon beside the label.
     string help = 4;
     // Whether to draw an outline. The backend resolves an unset `border` to
-    // `!elevated`, so this is always the final value.
+    // the opposite of `elevated`, so this is always the final value.
     bool border = 5;
     // Whether to draw a drop shadow and an opaque background. The frontend
     // lightens the background in dark themes.

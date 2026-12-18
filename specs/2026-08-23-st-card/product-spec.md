@@ -380,8 +380,9 @@ without a second frame. The backend resolves `None` and sends the final value.
 The docstring recommends `border=False` for cards inside `st.grid(border=True)` or nested
 inside another card, which would otherwise show a double frame.
 
-`elevated=True` draws a drop shadow and a background that stands out from the page. The
-frontend computes both from the theme:
+`elevated=True` draws a drop shadow and an opaque background: the surrounding theme's
+background in light themes, or a lighter shade in dark themes. The frontend computes both
+from the theme:
 
 - **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
   and the theme's default background color.
@@ -393,7 +394,8 @@ frontend computes both from the theme:
   syntax-highlighted comments below WCAG AA and blends code blocks into the card in the
   sidebar. A nested elevated card lightens again. In light themes, the contents keep the
   surrounding theme.
-- In the sidebar, the card uses the sidebar's own background color.
+- In the sidebar, the card starts from the sidebar theme's colors, so a dark sidebar card
+  lightens the sidebar background.
 
 The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and
 `sidebar`.

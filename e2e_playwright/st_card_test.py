@@ -249,6 +249,8 @@ def test_surfaces(app: Page):
     }
     assert styles["outlined"]["shadow"] == "none"
     assert styles["frameless"]["shadow"] == "none"
+    assert styles["outlined"]["background"] == "rgba(0, 0, 0, 0)"
+    assert styles["frameless"]["background"] == "rgba(0, 0, 0, 0)"
     assert styles["elevated"]["shadow"] != "none"
     assert styles["outlined_and_elevated"]["shadow"] == styles["elevated"]["shadow"]
     assert (
