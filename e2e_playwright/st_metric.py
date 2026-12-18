@@ -214,5 +214,5 @@ st.metric(
     chart_type="bar",
 )
 
-# A string delta whose digits are all zeros is neutral (#17835).
+# A string delta that contains a 0 and no other digits is neutral.
 st.metric("Zero string delta", "1.2%", "+0.0 pts", delta_color="inverse")

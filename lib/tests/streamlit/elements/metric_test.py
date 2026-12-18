@@ -276,6 +276,14 @@ class MetricTest(DeltaGeneratorTestCase):
         assert c.color == MetricProto.MetricColor.GRAY
         assert c.direction == expected_direction
 
+    def test_zero_string_delta_with_named_color_and_arrow(self):
+        """A named delta_color plus delta_arrow restores the arrow for "0%"."""
+        st.metric("label_test", "123", "0%", delta_color="green", delta_arrow="up")
+
+        c = self.get_delta_from_queue().new_element.metric
+        assert c.color == MetricProto.MetricColor.GREEN
+        assert c.direction == MetricProto.MetricDirection.UP
+
     @parameterized.expand(
         [
             ("+0.1 pts", MetricProto.MetricColor.GREEN, MetricProto.MetricDirection.UP),
@@ -297,7 +305,7 @@ class MetricTest(DeltaGeneratorTestCase):
             ),
         ]
     )
-    def test_other_string_deltas_follow_sign_rule(
+    def test_nonzero_string_deltas_follow_sign_rule(
         self, delta, expected_color, expected_direction
     ):
         """String deltas with a nonzero digit or no digits follow the sign rule."""

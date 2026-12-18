@@ -158,12 +158,13 @@ class MetricMixin:
               the arrow points down and the delta is red.
             - Otherwise, the arrow points up and the delta is green.
 
-            A delta is zero when it is a number equal to zero or a string whose
-            digits are all zeros, like ``"0%"``, ``"+0.0 pts"``, ``"-0.00"``,
-            or ``"$0"``. Other strings follow the sign rule above, so
-            ``"+0.1%"`` is positive and ``"-0.1%"`` is negative. Digits in
-            qualifier text also count, so ``"+0.0% vs. 2025"`` is positive.
-            Put qualifier text in ``delta_description`` instead.
+            A delta is zero when it is a number equal to zero or a string that
+            contains a ``0`` and no other digits, like ``"0%"``, ``"+0.0 pts"``,
+            ``"-0.00"``, or ``"$0"``. Other strings follow the sign rule above, so
+            ``"+0.1%"`` is positive and ``"-0.1%"`` is negative. Digits anywhere
+            in the string count, including in qualifier text, so
+            ``"+0.0% vs. 2025"`` is positive. Put qualifier text in
+            ``delta_description`` instead.
 
             You can modify the display, color, and orientation of the arrow
             using the ``delta_color`` and ``delta_arrow`` parameters.
@@ -650,8 +651,8 @@ def _is_negative_delta(delta: Delta) -> bool:
 
 def _is_zero_delta(delta: Delta) -> bool:
     if isinstance(delta, str):
-        # A string delta is zero when all its digits are zeros, like "+0.0 pts",
-        # "-0.00", or "$0". A real change always has a nonzero digit, so this
-        # never grays one out, unlike reading only the leading number ("0h 30m").
+        # A string delta is zero when it contains a 0 and no other digit, like
+        # "+0.0 pts", "-0.00", or "$0". Scanning the whole string prevents a
+        # leading zero from hiding a nonzero delta like "0h 30m".
         return "0" in delta and not any(digit in delta for digit in "123456789")
     return bool(delta == 0)

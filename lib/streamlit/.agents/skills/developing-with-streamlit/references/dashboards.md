@@ -103,7 +103,7 @@ For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal contain
 
 ## Zero deltas
 
-Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string whose digits are all zeros, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because any nonzero digit in the delta string makes it nonzero:
+By default, Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string that contains a `0` and no other digits, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because a nonzero digit anywhere in the delta string, like the 3 in `"Q3"`, gives the delta a color and an arrow:
 
 ```python
 st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
