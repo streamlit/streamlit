@@ -59,10 +59,27 @@ export function isHostConfigBypassEnabled(): boolean {
 }
 
 /**
+ * Stand-in page URL for an `about:` page, such as an `about:blank` or
+ * `about:srcdoc` iframe, which can't serve as a base for resolving paths. It
+ * yields an empty base path. The placeholder host is never a real backend, so
+ * an app on such a page needs `BACKEND_BASE_URL` or its own connection.
+ */
+const ABOUT_PAGE_URL = "http://localhost/"
+
+/**
+ * Return the page URL to resolve backend paths against.
+ */
+function getPageUrl(): string {
+  return window.location.protocol === "about:"
+    ? ABOUT_PAGE_URL
+    : window.location.href
+}
+
+/**
  * Return the BaseUriParts for either the given url or the global window
  */
 export function parseUriIntoBaseParts(url?: string): URL {
-  const currentUrl = new URL(url ?? window.location.href)
+  const currentUrl = new URL(url ?? getPageUrl())
 
   currentUrl.pathname = currentUrl.pathname
     .replace(FINAL_SLASH_RE, "")

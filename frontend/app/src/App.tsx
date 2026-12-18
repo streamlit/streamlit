@@ -298,6 +298,13 @@ export const LOG = getLogger("App")
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /**
+ * Matches a base path that ends in an HTML file, such as a page served at
+ * `/app.html` by a host that embeds the app. The main page then stays at that
+ * path instead of `/app.html/`.
+ */
+const HTML_FILE_PATH_RE = /\.html?$/i
+
+/**
  * Returns a new_session's run identity, or a placeholder full-app run when the
  * message has none (an old recorded stream, or a backend from another build).
  * The placeholder is a fresh ID, never INITIAL_SCRIPT_RUN_ID, because that ID
@@ -1688,6 +1695,11 @@ export class App extends PureComponent<Props, State> {
     newPageName: string,
     isViewingMainPage: boolean
   ): void => {
+    // Browsers reject path changes on file: pages with a SecurityError.
+    if (window.location.protocol === "file:") {
+      return
+    }
+
     const baseUriParts = this.getBaseUriParts()
 
     if (baseUriParts) {
@@ -1717,8 +1729,10 @@ export class App extends PureComponent<Props, State> {
         const qs = queryString ? `?${queryString}` : ""
 
         const basePathPrefix = pathname === "/" ? "" : pathname
+        const pageSeparator =
+          pagePath === "" && HTML_FILE_PATH_RE.test(basePathPrefix) ? "" : "/"
 
-        const pageUrl = `${basePathPrefix}/${pagePath}${qs}`
+        const pageUrl = `${basePathPrefix}${pageSeparator}${pagePath}${qs}`
 
         window.history.pushState({}, "", pageUrl)
       }

@@ -25,7 +25,7 @@ from enum import Enum
 from timeit import default_timer as timer
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from streamlit import config, runtime, util
+from streamlit import config, env_util, runtime, util
 from streamlit.connections import query_telemetry
 from streamlit.errors import FragmentStorageKeyError, StreamlitAPIException
 from streamlit.logger import get_logger
@@ -492,7 +492,11 @@ class ScriptRunner:
                 try:
                     # Detach the loop before notifying AppSession, which may
                     # later close its session-owned loop when handling SHUTDOWN.
-                    asyncio.set_event_loop(None)
+                    # On Emscripten, clearing would make Pyodide build a new loop
+                    # on the next get_event_loop(), which takes over from the
+                    # host's running loop.
+                    if not env_util.IS_EMSCRIPTEN:
+                        asyncio.set_event_loop(None)
                 finally:
                     self._event_loop = None
             finally:
@@ -545,6 +549,10 @@ class ScriptRunner:
             raise RuntimeError("ScriptRunner event loop is no longer available")
         if loop.is_closed():
             raise RuntimeError("ScriptRunner event loop is closed")
+        if env_util.IS_EMSCRIPTEN:
+            # On Emscripten, the session loop is already the host's default
+            # loop (see AppSession), so there is nothing to install.
+            return
         asyncio.set_event_loop(loop)
 
     def _enqueue_forward_msg(self, msg: ForwardMsg) -> None:

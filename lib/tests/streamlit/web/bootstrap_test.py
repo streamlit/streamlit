@@ -669,6 +669,21 @@ def test_prepare_streamlit_environment_rejects_invalid_env_var(
     initialize_mimetypes.assert_not_called()
 
 
+def test_prepare_streamlit_environment_reraises_other_validation_errors() -> None:
+    """An error from env var validation that isn't a Click error propagates as is."""
+    error = OSError("unexpected")
+
+    with (
+        patch.object(bootstrap.config, "_validate_env_vars", side_effect=error),
+        patch.object(bootstrap, "_initialize_mimetypes") as initialize_mimetypes,
+        pytest.raises(OSError, match="unexpected") as exc_info,
+    ):
+        bootstrap.prepare_streamlit_environment("app.py")
+
+    assert exc_info.value is error
+    initialize_mimetypes.assert_not_called()
+
+
 class BootstrapRunTest(IsolatedAsyncioTestCase):
     def tearDown(self):
         #  Reset the Runtime._instance for subsequent test runs. Otherwise we will get

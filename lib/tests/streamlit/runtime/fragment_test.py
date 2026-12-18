@@ -2952,3 +2952,28 @@ def test_fragment_identity_different_definitions_diverge() -> None:
     )
     assert first.definition_id != second.definition_id
     assert first.fragment_id != second.fragment_id
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@patch("streamlit.runtime.fragment.get_script_run_ctx")
+def test_parallel_fragment_runs_inline_on_emscripten(
+    patched_get_script_run_ctx: MagicMock,
+) -> None:
+    """Emscripten (Pyodide) runs a parallel fragment inline instead of on a worker."""
+    ctx = MagicMock()
+    ctx.fragment_storage = MemoryFragmentStorage()
+    ctx.fragment_ids_this_run = None
+    ctx.shared = SharedRunState()
+    ctx.cursors = {}
+    mock_coordinator = MagicMock()
+    ctx.parallel_coordinator = mock_coordinator
+    patched_get_script_run_ctx.return_value = ctx
+
+    ThreadState.initialize()
+
+    @fragment(parallel=True)
+    def my_parallel_fragment() -> str:
+        return "result"
+
+    assert my_parallel_fragment() == "result"
+    mock_coordinator.submit.assert_not_called()

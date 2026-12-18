@@ -2413,6 +2413,25 @@ class ScriptRunnerTest(unittest.TestCase):
             "ScriptRunner event loop is no longer available"
         )
 
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_event_loop_is_neither_installed_nor_cleared_on_emscripten(self) -> None:
+        """On Emscripten (Pyodide), the runner leaves the host's loop policy alone.
+
+        Pyodide's loop policy treats ``set_event_loop`` as replacing its default
+        loop, so neither the install nor the shutdown detach may call it.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        with patch(
+            "streamlit.runtime.scriptrunner.script_runner.asyncio.set_event_loop"
+        ) as mock_set_event_loop:
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in scriptrunner.events
+        mock_set_event_loop.assert_not_called()
+
     def test_event_loop_persists_across_reruns(self):
         """The same loop object is current on every rerun of a session."""
         scriptrunner = TestScriptRunner("asyncio_event_loop.py")

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src/**/*"],
+  // Declaration emit only needs shipped sources. A type error in a test file
+  // would otherwise make vite-plugin-dts emit an empty index.d.ts.
+  "exclude": ["src/**/*.test.*"]
+}

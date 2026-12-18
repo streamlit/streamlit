@@ -4386,7 +4386,7 @@ requires-dist = [
     { name = "authlib", marker = "extra == 'auth'", specifier = ">=1.3.2" },
     { name = "click", specifier = ">=7.0,<9" },
     { name = "graphviz", marker = "extra == 'charts'", specifier = ">=0.19.0" },
-    { name = "httptools", marker = "extra == 'performance'", specifier = ">=0.6.3" },
+    { name = "httptools", marker = "sys_platform != 'emscripten' and extra == 'performance'", specifier = ">=0.6.3" },
     { name = "httpx", marker = "extra == 'auth'", specifier = ">=0.24.1" },
     { name = "itsdangerous", specifier = ">=2.1.2,<3" },
     { name = "matplotlib", marker = "extra == 'charts'", specifier = ">=3.0.0" },
@@ -4409,8 +4409,8 @@ requires-dist = [
     { name = "streamlit-pdf", marker = "extra == 'pdf'", specifier = ">=2.1.0" },
     { name = "typing-extensions", specifier = ">=4.10.0,<5" },
     { name = "uvicorn", specifier = ">=0.30.0,<1" },
-    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32' and extra == 'performance'", specifier = ">=0.15.2" },
-    { name = "watchdog", specifier = ">=2.2.0,<8" },
+    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'performance'", specifier = ">=0.15.2" },
+    { name = "watchdog", marker = "sys_platform != 'emscripten'", specifier = ">=2.2.0,<8" },
     { name = "websockets", specifier = ">=12.0.0,<18" },
 ]
 provides-extras = ["snowflake", "pdf", "auth", "charts", "sql", "performance", "all"]

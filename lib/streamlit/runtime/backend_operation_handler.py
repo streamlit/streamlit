@@ -24,8 +24,6 @@ import asyncio
 from ipaddress import ip_address
 from typing import TYPE_CHECKING, Final, Protocol
 
-import click
-
 from streamlit.logger import get_logger
 from streamlit.proto.ForwardMsg_pb2 import (
     BackendOperationResponse,
@@ -344,6 +342,11 @@ class InstallSkillsHandler(BackendOperationHandler):
             )
         except Exception as ex:
             _LOGGER.warning("One-click skills install failed", exc_info=ex)
+            # Import the CLI library here: at module scope, every
+            # ``import streamlit`` would load it. ``streamlit.web.skills``
+            # has already imported it.
+            import click
+
             # Only ``click.ClickException`` messages are safe to show verbatim in
             # the browser toast — they are developer-authored, never a raw OS
             # string. For any other exception (e.g. an unexpected OSError whose

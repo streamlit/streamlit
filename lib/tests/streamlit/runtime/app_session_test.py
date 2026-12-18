@@ -3772,6 +3772,36 @@ def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
     assert script_loop.is_closed()
 
 
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_close_script_event_loop_leaves_the_host_loop_alone_on_emscripten() -> None:
+    """On Emscripten (Pyodide), session teardown neither drains nor closes the loop.
+
+    The session reuses the host's loop there, so it is not the session's to close.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.return_value = False
+
+    _close_script_event_loop(script_loop)
+
+    script_loop.run_until_complete.assert_not_called()
+    script_loop.close.assert_not_called()
+
+
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_session_reuses_the_running_loop_on_emscripten() -> None:
+    """On Emscripten (Pyodide), the session runs scripts on the host's running loop."""
+    running_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+
+    with patch(
+        "streamlit.runtime.app_session.asyncio.new_event_loop"
+    ) as mock_new_event_loop:
+        session = _create_test_session(event_loop=running_loop)
+
+    assert session._script_event_loop is running_loop
+    mock_new_event_loop.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("is_running_results", "close_error"),
     [

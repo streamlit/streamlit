@@ -14,10 +14,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import threading
 from typing import TYPE_CHECKING, Final, cast
 
+from streamlit import env_util
 from streamlit.elements.lib.layout_utils import create_layout_config
 from streamlit.errors import NoSessionContext
 from streamlit.proto.Element_pb2 import Element as ElementProto
@@ -129,7 +131,7 @@ class SpinnerMixin:
 
         display_message = True
         display_message_lock = threading.Lock()
-        timer: threading.Timer | None = None
+        timer: threading.Timer | asyncio.Handle | None = None
         try:
 
             def set_message() -> None:
@@ -138,9 +140,16 @@ class SpinnerMixin:
                         # Ignore the DeltaGenerator conveniences because Transients are special
                         enqueue_message(create_transient())
 
-            timer = threading.Timer(DELAY_SECS, set_message)
-            add_script_run_ctx(timer)
-            timer.start()
+            if env_util.IS_EMSCRIPTEN:
+                # Emscripten (Pyodide) can't start threads, so the host's event
+                # loop runs the delay. call_later runs set_message on this same
+                # thread, which already carries the ScriptRunContext, so
+                # add_script_run_ctx isn't needed.
+                timer = asyncio.get_running_loop().call_later(DELAY_SECS, set_message)
+            else:
+                timer = threading.Timer(DELAY_SECS, set_message)
+                add_script_run_ctx(timer)
+                timer.start()
             # Yield control back to the context.
             yield
         finally:

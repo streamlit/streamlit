@@ -25,6 +25,7 @@ from enum import Enum, auto
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, TypeVar, overload
 
+from streamlit import env_util
 from streamlit.error_util import handle_user_script_exception
 from streamlit.errors import (
     FragmentHandledException,
@@ -830,7 +831,9 @@ def _fragment(
             msg.auto_rerun.fragment_id = fragment_id
             ctx.enqueue(msg)
 
-        if parallel and not ctx.fragment_ids_this_run:
+        # Emscripten (Pyodide) can't start the coordinator's worker threads, so
+        # parallel fragments run inline there.
+        if parallel and not env_util.IS_EMSCRIPTEN and not ctx.fragment_ids_this_run:
             _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
             return None
         return wrapped_fragment()

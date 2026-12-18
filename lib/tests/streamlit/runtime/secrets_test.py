@@ -1520,3 +1520,26 @@ def test_multi_field_secret_rotation_signals_once(tmp_path: Path) -> None:
         run_poll_tasks()
         assert secrets["db"] == {"username": "username2", "password": "password2"}
         assert changes == ["changed"]
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@pytest.mark.anyio
+async def test_secrets_file_loads_without_threads_on_emscripten(
+    tmp_path: Path,
+) -> None:
+    """On Emscripten (Pyodide), loading secrets.toml installs its polling watcher.
+
+    The secrets watcher always polls, so a polling watcher that needs a thread
+    would make every app with a secrets.toml fail.
+    """
+    secrets_file = tmp_path / "secrets.toml"
+    secrets_file.write_text('api_key = "value"\n')
+    mock_get_option = testutil.build_mock_config_get_option(
+        {"secrets.files": [str(secrets_file)]}
+    )
+
+    with patch("streamlit.config.get_option", new=mock_get_option):
+        secrets = Secrets()
+
+        assert secrets.load_if_toml_exists()
+        assert secrets["api_key"] == "value"
