@@ -335,13 +335,15 @@ st.write(len(state.messages))  # Same list, now typed
   Streamlit logs its existing duplicate-default warning, so declare the default in one
   place.
 - **Read-only widgets** (buttons and other triggers, file and media inputs,
-  `st.data_editor`, forms, chart and `ButtonColumn` selections) can't take a value from
-  Session State, so a seeded `setdefault` value makes them raise
+  `st.data_editor`, chart and `ButtonColumn` selections) can't take a value from Session
+  State, so a seeded `setdefault` value makes them raise
   `StreamlitValueAssignmentNotAllowedError`. Seeding by `bind` doesn't count as an
   assignment: the widget discards the seeded default, also when it first renders in a later
   run, and the field returns the default until the widget renders and the widget's value
-  after. A form holds no value, so a field that shares a form's `key` always returns its
-  default without storing it. Assigning the field yourself still raises as today.
+  after. Assigning the field yourself still raises as today.
+- **Forms** hold no value, so a field can't share a form's `key`. `st.form` raises
+  `StreamlitValueAssignmentNotAllowedError`, which asks for a different key, whenever its
+  key holds a value that `bind` seeded, so the error appears on every run.
 - **Hidden widgets and page switches.** Widget cleanup doesn't change. When a keyed widget
   stops rendering, Streamlit cleans up its value as today, and the field reads its default
   again. To keep the value while the widget is hidden or across pages, set
@@ -421,8 +423,8 @@ subclass. The subclass replaces each field with a data descriptor that reads, wr
 deletes `st.session_state[field_name]`, and its `__setattr__` rejects undeclared
 attributes. The handle is created with `object.__new__`, so no constructor runs. Session
 State remembers which keys still hold a value that `bind` seeded, until something else
-assigns them, so a read-only widget discards a seeded default instead of raising, in
-whichever run it first renders.
+assigns them, so a read-only widget discards a seeded default instead of raising, and a
+form with that key raises, in whichever run it first renders.
 
 A throwaway prototype checked these behaviors with AppTest: keyed widgets start from the
 default, methods work as callbacks, a module-level default isn't shared between two
