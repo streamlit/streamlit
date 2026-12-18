@@ -64,10 +64,11 @@ cookie_ttl = "1d"
 `cookie_ttl : str`: how long a login lasts, counted from the moment the user logs in.
 If it isn't set (default), logins last 30 days, as they do today.
 
-- **Accepted values:** a duration string with a unit, in the same string format as `ttl`
-  in `st.cache_data`, such as `"30d"`, `"12h"`, `"90m"`, or `"1h30m"`. `m` means minutes;
-  month and year units raise.
-- **Range:** from `"1s"` to `"400d"`.
+- **Accepted values:** a duration string in the same format as `ttl` in `st.cache_data`,
+  such as `"30d"`, `"12h"`, `"90m"`, or `"1h30m"`. A string that is only a number, such
+  as `"30"`, raises (see [Values](#values)). `m` means minutes; month and year units
+  raise.
+- **Range:** from `"1s"` to `"400d"`, in whole seconds.
 - **Shared setting:** like `redirect_uri` and `cookie_secret`, it's read from `[auth]` and
   applies to every provider. It works the same in `secrets.toml` and in
   `st.App(secrets=...)`.
@@ -122,8 +123,8 @@ st.write(f"Hello, {st.user.name}!")
   since 2022, as RFC 6265bis recommends, and Safari can drop cookies sooner. A value above
   `"400d"` raises and names `"400d"` as the longest supported lifetime, instead of
   promising something the browser won't keep ($43).
-- **Durations under `"1s"` raise**, including zero and negative ones, because cookie
-  lifetimes count whole seconds.
+- **Durations under `"1s"` raise**, including zero and negative ones, and so do
+  fractions of a second such as `"1.5s"`, because cookie lifetimes count whole seconds.
 
 ### Behavior
 
@@ -145,8 +146,8 @@ Point 3 changes today's behavior. The options:
 - Pros: The setting means what it says: nobody stays logged in longer than `cookie_ttl`.
   Short lifetimes such as `"1h"` also work for users who keep a tab open all day, so apps
   no longer need the manual `iat` check. The cost is one timestamp comparison per run.
-- Cons: A user can be logged out between two interactions. Logging in again starts a new
-  session, so their widget state is lost. Any absolute timeout has this cost.
+- Cons: A user can be logged out between two interactions, which resets their session
+  state, as logging out and in again does today. Any absolute timeout has this cost.
 
 **Option B: Enforce the lifetime only when a session connects**
 
@@ -157,14 +158,16 @@ Point 3 changes today's behavior. The options:
 Details for Option A:
 
 - Streamlit checks the lifetime at the start of each script run, including fragment runs
-  and runs started by `st.rerun()`, so `st.user` doesn't change partway through a run
-  ($33).
-- The first run after the lifetime ends is a full app run, even when a fragment triggered
-  it, and it skips the widget callbacks of that interaction. This way the app's top-level
-  login check runs before any code that was set up while the user was logged in ($48).
-  Skipping callbacks deliberately departs from $23, which says never to skip a user's
-  callback silently: running it would act on behalf of a login that has already expired.
-  The skip is documented next to `cookie_ttl`, so it isn't silent.
+  and runs started by `st.rerun()`, so `st.user` doesn't change partway through a run,
+  including a previous run that is still stopping ($33).
+- The first run after the lifetime ends starts the session over, like the new session
+  that `st.logout()` leads to. Streamlit clears `st.session_state`, including widget
+  callbacks, drops the session's fragments, and runs the full app, even when a fragment
+  triggered the run. Nothing set up while the user was logged in outlives the login, even
+  when the logged-out run stops early with `st.stop()` ($48). The interaction's own
+  callback doesn't run, which deliberately departs from $23 (never skip a user's callback
+  silently): running it would act on behalf of a login that has already expired. The
+  reset is documented next to `cookie_ttl`, so it isn't silent.
 - Streamlit doesn't rerun the app when the lifetime ends. The app shows the logged-out
   state on its next rerun, whether that comes from an interaction, `st.rerun()`, or
   `run_every`. An app that should hide content soon after the lifetime ends can add
@@ -177,14 +180,16 @@ Details for Option A:
 
 - Streamlit reads `cookie_ttl` each time it sets a cookie or checks a login, so edits to
   `secrets.toml` apply without a restart.
-- Lowering the value applies at once to existing logins, including open sessions, because
-  Streamlit measures each login against the current value.
+- Lowering the value applies to existing logins, including open sessions, from their next
+  connection or script run, because Streamlit measures each login against the current
+  value.
 - Raising the value extends existing logins on the server and in open sessions for the
   same reason, but browsers still drop existing cookies at the `Max-Age` they received.
   Raising a lifetime deliberately loosens it, so Streamlit doesn't store each login's
   original deadline.
-- Rotating `cookie_secret` ends every login the next time its tab connects, as today.
-  Tabs that stay connected keep their user until `cookie_ttl` passes.
+- Rotating `cookie_secret` ends each login the next time one of its tabs connects or
+  reconnects, as today. Tabs that stay connected keep their user until `cookie_ttl`
+  passes.
 
 **Identity provider sessions:** `cookie_ttl` limits how long Streamlit trusts a login. It
 doesn't limit the provider's own session. When a login expires and the user calls
@@ -198,19 +203,21 @@ to `cookie_ttl`.
 **Failures:**
 
 - `st.login()` raises `StreamlitAuthError` for an invalid value, such as a missing unit, an
-  unparseable string, or a value under `"1s"` or above `"400d"`. The message names
-  `cookie_ttl`, the problem, and an example such as `"1d"`. A missing `redirect_uri` is
-  reported the same way. The value is fixed for a deployment, so the developer sees the
-  error the first time they log in ($23).
-- `st.login()` also raises when `cookie_ttl` is set in a provider section such as
-  `[auth.google]`, and points to `[auth]`. Otherwise the setting would be silently ignored
-  and a short lifetime would quietly become 30 days ($23).
+  unparseable string, a fraction of a second, or a value under `"1s"` or above `"400d"`.
+  The message names `cookie_ttl`, the problem, and an example such as `"1d"`. A missing
+  `redirect_uri` is reported the same way. The value is fixed for a deployment, so the
+  developer sees the error the first time they log in ($23).
+- `st.login()` also raises when `cookie_ttl` is set in any provider section such as
+  `[auth.google]`, including one the call doesn't use, and points to `[auth]`. Otherwise
+  the setting would be silently ignored and a short lifetime would quietly become 30 days
+  ($23).
 - If the value becomes invalid after login, for example through a secrets edit, the server
   logs an error and treats existing logins as expired. The same applies when the `[auth]`
   section can't be read, for example because `secrets.toml` no longer parses: an
-  unreadable section doesn't count as an unset `cookie_ttl`. Users appear logged out, and
-  the next `st.login()` shows the error. The server never falls back to 30 days, because a
-  mistyped short lifetime would silently turn into a long one ($23, $44).
+  unreadable section doesn't count as an unset `cookie_ttl`. Users appear logged out: in
+  open sessions, `st.user.is_logged_in` becomes `False` even though `[auth]` can't be
+  read. The next `st.login()` shows the error. The server never falls back to 30 days,
+  because a mistyped short lifetime would silently turn into a long one ($23, $44).
 
 **Data exposure:** No new data reaches the browser, `st.user`, or the logs. The login time
 comes from the signature timestamp that each auth cookie already carries.
@@ -264,9 +271,9 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 
 - The setting is read and validated in `auth_util.py`: `validate_auth_credentials` checks
   it, and a helper returns the lifetime in seconds with the 30-day default. String
-  parsing reuses `time_util.time_to_seconds` and rejects strings without a unit. The
-  helper treats an `[auth]` section without `cookie_secret`, which is what an unparseable
-  `secrets.toml` yields, as invalid rather than unset.
+  parsing reuses `time_util.time_to_seconds` and rejects strings that are only a number.
+  The helper treats an `[auth]` section without `cookie_secret`, which is what an
+  unparseable `secrets.toml` yields, as invalid rather than unset.
 - `starlette_auth_routes.py` uses the lifetime for `Max-Age` and for the cookie-size
   estimate in `_get_auth_cookie_attribute_size`. `decode_signed_value` checks signatures
   against the lifetime instead of `AUTH_COOKIE_MAX_AGE_SECONDS` plus one day.
@@ -275,10 +282,12 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
   info. It doesn't add it to the claims that `st.user` exposes.
 - `ScriptRunner` checks the login time on the script thread at the start of each
   iteration of `_run_script`, which also covers `st.rerun()`. Once the lifetime has
-  passed, it removes the cookie-derived fields from the session's user info and marks the
-  session as not resumable, as `clear_user_info` does, so a reconnect can't resume it as
-  the expired user. It then runs the full app without the interaction's widget states,
-  so no callbacks run.
+  passed, it gives the session a new user-info dict in which `is_logged_in = False`
+  replaces the cookie-derived fields. It doesn't edit the shared dict, which a run that
+  `runner.fastReruns` is still stopping may read. It marks the session as not resumable,
+  as `clear_user_info` does, so a reconnect can't resume it as the expired user. It then
+  clears the session state and fragment storage, and runs the full app without the
+  interaction's widget states, so no callbacks run.
 
 ## Out of Scope (Future Work)
 
