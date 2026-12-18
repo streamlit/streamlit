@@ -19,12 +19,19 @@
 // basemaps from Carto's raster tiles, which load as images.
 const TILES = "https://basemaps.cartocdn.com"
 
+// Carto's vector styles, which `st.map` and pydeck's named styles use.
+const CARTO_STYLE =
+  /^https:\/\/basemaps\.cartocdn\.com\/gl\/([a-z-]+)\/style\.json$/
+
 // The raster tiles of each vector style the app can ask for.
-const RASTER_LAYERS: readonly [styleName: string, layer: string][] = [
-  ["dark-matter", "dark_all"],
-  ["positron", "light_all"],
-  ["voyager", "rastertiles/voyager"],
-]
+const RASTER_LAYERS: Readonly<Record<string, string>> = {
+  "dark-matter-gl-style": "dark_all",
+  "dark-matter-nolabels-gl-style": "dark_nolabels",
+  "positron-gl-style": "light_all",
+  "positron-nolabels-gl-style": "light_nolabels",
+  "voyager-gl-style": "rastertiles/voyager",
+  "voyager-nolabels-gl-style": "rastertiles/voyager_nolabels",
+}
 
 /**
  * The style for the basemap that `style` names, as raster tiles that
@@ -34,11 +41,12 @@ export function rasterBasemap(
   style: string | undefined,
   cartoKey: string | undefined
 ): string | object | undefined {
-  if (style?.includes("cartocdn") !== true) {
+  const styleName =
+    style === undefined ? undefined : CARTO_STYLE.exec(style)?.[1]
+  const layer = styleName === undefined ? undefined : RASTER_LAYERS[styleName]
+  if (layer === undefined) {
     return style
   }
-  const [, layer = "light_all"] =
-    RASTER_LAYERS.find(([name]) => style.includes(name)) ?? []
   return {
     version: 8,
     sources: {
