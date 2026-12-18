@@ -206,8 +206,8 @@ import streamlit as st
 
 
 @st.cache_resource
-def get_database():
-    return connect_to_database()
+def get_client():
+    return create_client()
 
 
 @st.cache_data
@@ -225,10 +225,10 @@ import streamlit as st
 @asynccontextmanager
 async def lifespan(app):
     # Import cached functions after st.App has started the Streamlit runtime.
-    from resources import get_database, load_reference_data
+    from resources import get_client, load_reference_data
 
     print("Starting Streamlit ASGI app...")
-    get_database()  # Warm st.cache_resource.
+    get_client()  # Warm st.cache_resource.
     load_reference_data()  # Warm st.cache_data.
     yield {"ready": True}
     print("Shutting down Streamlit ASGI app...")

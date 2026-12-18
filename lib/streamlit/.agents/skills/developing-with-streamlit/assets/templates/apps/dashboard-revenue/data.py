@@ -1,9 +1,10 @@
 """Synthetic data, cached loaders, and filters for the revenue dashboard.
 
 Replace ``_generate_book`` with your own query (for example
-``st.connection("snowflake").query(...)``). Keep the cached loader returning
-the unfiltered source data, and apply the cheap interactive filters outside
-the cache.
+``st.connection("snowflake").query(..., ttl=0)``; the loader's cache replaces
+the query cache, and a query cache without a ``ttl`` would never refresh).
+Keep the cached loader returning the unfiltered source data, and apply the
+cheap interactive filters outside the cache.
 """
 
 from __future__ import annotations

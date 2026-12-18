@@ -28,7 +28,7 @@ Use `@st.cache_resource` for API clients and ML models—objects that can't be s
 
 ```python
 conn = st.connection("snowflake")
-df = conn.query("SELECT * FROM orders", ttl="10m")  # Cached for up to 10 minutes
+df = conn.query("SELECT * FROM orders", ttl=600)  # Cached for up to 10 minutes
 
 
 @st.cache_resource
