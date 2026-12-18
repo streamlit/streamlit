@@ -76,7 +76,8 @@ def streamlit_read(path: str, binary: bool = False) -> Generator[IO[Any], None, 
 
     opens the file `~/.streamlit/foo.txt`
 
-    path   - the path to read from (within the streamlit directory)
+    path   - the path to read from, relative to ~/.streamlit. Absolute
+             paths are used as-is.
     binary - set to True for binary IO
     """
     filename = get_streamlit_file_path(path)
@@ -103,7 +104,8 @@ def streamlit_write(path: str, binary: bool = False) -> Generator[IO[Any], None,
     opens the file ~/.streamlit/foo/bar.txt for writing,
     creating any necessary directories along the way.
 
-    path   - the path to write to (within the streamlit directory)
+    path   - the path to write to, relative to ~/.streamlit. Absolute
+             paths are used as-is.
     binary - set to True for binary IO
     """
     mode = "w"

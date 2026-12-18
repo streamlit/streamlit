@@ -155,7 +155,7 @@ def test_streamlit_read_relative_path_reads_home_file(
 ) -> None:
     """Test that streamlit_read opens the ~/.streamlit file streamlit_write wrote.
 
-    A same-named file in ./.streamlit must not be read instead.
+    Neither helper touches a same-named file in ./.streamlit.
     """
     cwd_config_dir = tmp_path / "cwd" / file_util.CONFIG_FOLDER_NAME
     cwd_config_dir.mkdir(parents=True)
@@ -168,6 +168,8 @@ def test_streamlit_read_relative_path_reads_home_file(
             output.write(data)
         with file_util.streamlit_read("foo.txt", binary=binary) as file_input:
             assert file_input.read() == data
+
+    assert (cwd_config_dir / "foo.txt").read_text() == "from cwd"
 
 
 class FileIsInFolderTest(unittest.TestCase):
