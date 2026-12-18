@@ -54,8 +54,9 @@ if TYPE_CHECKING:
     assert_type(card("Revenue", key="revenue"), CardContainer)
     assert_type(card("Revenue", key=1), CardContainer)
 
-    # Surface parameters accept bool
-    assert_type(card("Revenue", border=False, background=True), CardContainer)
+    # border accepts bool or None; elevated accepts bool
+    assert_type(card("Revenue", border=False, elevated=True), CardContainer)
+    assert_type(card("Revenue", border=None), CardContainer)
 
     # width and height accept "stretch", "content", or int
     assert_type(card("Revenue", width="stretch", height="stretch"), CardContainer)

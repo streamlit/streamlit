@@ -27,6 +27,9 @@ const lightThemeColors = mockTheme.emotion.colors
 // Use darkTheme colors for dark theme tests
 const darkThemeColors = darkTheme.emotion.colors
 
+const CARD_SHADOW =
+  "0px 0.5px 3px rgba(15, 15, 15, 0.07), 0px 1.5px 11px rgba(15, 15, 15, 0.1)"
+
 describe("createShadows", () => {
   describe("with light background (mockTheme)", () => {
     let shadows: ThemeShadows
@@ -36,10 +39,12 @@ describe("createShadows", () => {
     })
 
     it("returns light elevation shadows", () => {
-      // Light theme uses lower opacity values (0.08-0.16)
+      // Light theme uses lower opacity values (0.08-0.16); the card shadow is
+      // shared with dark
       expect(shadows.tooltip).toBe("0px 1px 4px rgba(0, 0, 0, 0.16)")
       expect(shadows.popover).toBe("0px 4px 16px rgba(0, 0, 0, 0.16)")
       expect(shadows.toolbar).toBe("1px 2px 8px rgba(0, 0, 0, 0.08)")
+      expect(shadows.card).toBe(CARD_SHADOW)
       expect(shadows.sidebar).toBe("-2rem 0 2rem 2rem rgba(0, 0, 0, 0.16)")
     })
 
@@ -67,10 +72,12 @@ describe("createShadows", () => {
     })
 
     it("returns dark elevation shadows", () => {
-      // Dark theme uses higher opacity values (0.2-0.7)
+      // Dark theme uses higher opacity values (0.2-0.7), except the card shadow
+      // shared with light
       expect(shadows.tooltip).toBe("0px 1px 4px rgba(0, 0, 0, 0.4)")
       expect(shadows.popover).toBe("0px 4px 16px rgba(0, 0, 0, 0.7)")
       expect(shadows.toolbar).toBe("1px 2px 8px rgba(0, 0, 0, 0.2)")
+      expect(shadows.card).toBe(CARD_SHADOW)
       expect(shadows.sidebar).toBe("-2rem 0 2rem 2rem rgba(0, 0, 0, 0.4)")
     })
 
@@ -182,6 +189,7 @@ describe("createShadows", () => {
         "tooltip",
         "popover",
         "toolbar",
+        "card",
         "sidebar",
         "focusRing",
         "focusRingSubtle",

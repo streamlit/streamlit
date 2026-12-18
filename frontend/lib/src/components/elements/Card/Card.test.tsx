@@ -17,6 +17,7 @@
 import { type ReactElement, useContext } from "react"
 
 import { screen, within } from "@testing-library/react"
+import { lighten } from "color2k"
 
 import { Block as BlockProto } from "@streamlit/protobuf"
 
@@ -24,12 +25,14 @@ import {
   FlexContext,
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
+import { darkTheme } from "~lib/theme/themeConfigs"
 
 import Card, { type CardProps } from "./Card"
 
@@ -40,7 +43,7 @@ const getProps = (
   element: BlockProto.Card.create({
     label: "Revenue",
     border: true,
-    background: false,
+    elevated: false,
     ...elementProps,
   }),
   hasFixedHeight: false,
@@ -52,6 +55,10 @@ const getProps = (
   body: <div>body</div>,
   ...props,
 })
+
+/** jsdom drops the space between the layers of a multi-layer shadow. */
+const normalizeShadow = (shadow: string): string =>
+  shadow.replaceAll(/,\s*/g, ",")
 
 describe("Card", () => {
   it("is a group named by its label and described by its caption", () => {
@@ -206,10 +213,10 @@ describe("Card", () => {
   describe("surface", () => {
     it.each([
       ["outlined", true, false],
-      ["filled with outline", true, true],
-      ["filled without outline", false, true],
-    ])("draws a frame for a %s card", (_name, border, background) => {
-      render(<Card {...getProps({ border, background })} />)
+      ["outlined and elevated", true, true],
+      ["elevated without outline", false, true],
+    ])("draws a frame for a %s card", (_name, border, elevated) => {
+      render(<Card {...getProps({ border, elevated })} />)
 
       expect(screen.getByTestId("stCard")).toHaveStyle({
         borderRadius: mockTheme.emotion.radii.default,
@@ -218,21 +225,21 @@ describe("Card", () => {
 
     it("draws the outline in the border color only with a border", () => {
       const { unmount } = render(
-        <Card {...getProps({ border: true, background: false })} />
+        <Card {...getProps({ border: true, elevated: false })} />
       )
       expect(screen.getByTestId("stCard")).toHaveStyle({
         borderColor: mockTheme.emotion.colors.borderColor,
       })
       unmount()
 
-      render(<Card {...getProps({ border: false, background: true })} />)
+      render(<Card {...getProps({ border: false, elevated: true })} />)
       expect(screen.getByTestId("stCard")).toHaveStyle({
         borderColor: "transparent",
       })
     })
 
-    it("has no frame or padding without border and background", () => {
-      render(<Card {...getProps({ border: false, background: false })} />)
+    it("has no frame or padding without border and elevation", () => {
+      render(<Card {...getProps({ border: false, elevated: false })} />)
 
       const card = screen.getByTestId("stCard")
       expect(card).not.toHaveStyle({
@@ -240,36 +247,51 @@ describe("Card", () => {
       })
       expect(getComputedStyle(card).padding).toBe("")
       expect(getComputedStyle(card).borderStyle).toBe("")
+      expect(getComputedStyle(card).boxShadow).toBe("")
     })
 
-    it("paints the secondary background and swaps it for the contents", () => {
-      const ThemeProbe = (): React.ReactElement => {
-        const theme = useEmotionTheme()
-        return (
-          <div data-testid="probe">
-            {theme.colors.bgColor}|{theme.colors.secondaryBg}|
-            {theme.colors.dataframeHeaderBackgroundColor}|
-            {theme.colors.codeBackgroundColor}
-          </div>
-        )
-      }
-      const { bgColor, secondaryBg } = mockTheme.emotion.colors
+    it("has no shadow or fill unless elevated", () => {
+      render(<Card {...getProps({ border: true, elevated: false })} />)
 
-      render(
-        <Card {...getProps({ background: true }, { body: <ThemeProbe /> })} />
-      )
-
-      expect(screen.getByTestId("stCard")).toHaveStyle({
-        backgroundColor: secondaryBg,
+      const card = screen.getByTestId("stCard")
+      expect(getComputedStyle(card).boxShadow).toBe("")
+      expect(card).not.toHaveStyle({
+        backgroundColor: mockTheme.emotion.colors.bgColor,
       })
-      // The table header and code backgrounds take the swapped secondary
-      // background, so they differ from the card fill.
-      expect(screen.getByTestId("probe")).toHaveTextContent(
-        `${secondaryBg}|${bgColor}|${bgColor}|${bgColor}`
-      )
     })
 
-    it("swaps the backgrounds back for a nested filled card", () => {
+    it("draws the card shadow and the theme background when elevated in a light theme", () => {
+      render(<Card {...getProps({ elevated: true })} />)
+
+      const card = screen.getByTestId("stCard")
+      expect(normalizeShadow(getComputedStyle(card).boxShadow)).toBe(
+        normalizeShadow(mockTheme.emotion.shadows.card)
+      )
+      expect(card).toHaveStyle({
+        backgroundColor: mockTheme.emotion.colors.bgColor,
+      })
+    })
+
+    it("lightens the background when elevated in a dark theme", () => {
+      render(
+        <ThemeProvider theme={darkTheme.emotion}>
+          <Card {...getProps({ elevated: true })} />
+        </ThemeProvider>
+      )
+
+      const card = screen.getByTestId("stCard")
+      expect(normalizeShadow(getComputedStyle(card).boxShadow)).toBe(
+        normalizeShadow(darkTheme.emotion.shadows.card)
+      )
+      expect(card).toHaveStyle({
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+      })
+      expect(card).not.toHaveStyle({
+        backgroundColor: darkTheme.emotion.colors.bgColor,
+      })
+    })
+
+    it("keeps the theme for the contents of an elevated card", () => {
       const ThemeProbe = (): React.ReactElement => {
         const theme = useEmotionTheme()
         return (
@@ -279,11 +301,10 @@ describe("Card", () => {
         )
       }
       const { bgColor, secondaryBg } = mockTheme.emotion.colors
-      const inner = (
-        <Card {...getProps({ background: true }, { body: <ThemeProbe /> })} />
-      )
 
-      render(<Card {...getProps({ background: true }, { body: inner })} />)
+      render(
+        <Card {...getProps({ elevated: true }, { body: <ThemeProbe /> })} />
+      )
 
       expect(screen.getByTestId("probe")).toHaveTextContent(
         `${bgColor}|${secondaryBg}`
@@ -325,19 +346,6 @@ describe("Card", () => {
         />
       )
       expect(screen.getByTestId("probe")).toHaveTextContent("undefined|true")
-    })
-
-    it("keeps the theme for the contents without a background", () => {
-      const ThemeProbe = (): React.ReactElement => {
-        const theme = useEmotionTheme()
-        return <div data-testid="probe">{theme.colors.bgColor}</div>
-      }
-
-      render(<Card {...getProps({}, { body: <ThemeProbe /> })} />)
-
-      expect(screen.getByTestId("probe")).toHaveTextContent(
-        mockTheme.emotion.colors.bgColor
-      )
     })
   })
 
@@ -479,10 +487,10 @@ describe("Card", () => {
     })
   })
 
-  it("keeps a filled card without an outline borderless when stale", () => {
+  it("keeps an elevated card without an outline borderless when stale", () => {
     render(
       <Card
-        {...getProps({ border: false, background: true }, { isStale: true })}
+        {...getProps({ border: false, elevated: true }, { isStale: true })}
       />
     )
 

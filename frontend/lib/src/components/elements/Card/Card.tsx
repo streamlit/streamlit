@@ -20,7 +20,6 @@ import {
   type ReactNode,
   useContext,
   useId,
-  useMemo,
   useState,
 } from "react"
 
@@ -32,7 +31,6 @@ import {
   FlexContextProvider,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
-import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
@@ -42,10 +40,7 @@ import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
 } from "~lib/components/shared/TooltipIcon/TooltipIcon"
-import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
-import { computeDerivedColors } from "~lib/theme/getColors"
-import type { EmotionTheme } from "~lib/theme/types"
 
 import {
   StyledCard,
@@ -81,35 +76,6 @@ export interface CardProps {
   body: ReactNode
 }
 
-/**
- * Theme for the contents of a filled card.
- *
- * The card paints the secondary background of its immediate theme context.
- * Its children swap the background and secondary background, so elements that
- * normally sit on the background stay distinguishable on the card. A nested
- * filled card swaps again.
- *
- * The dataframe header and code block backgrounds are close to the secondary
- * background, which is the card's fill. They use the swapped secondary
- * background so they stay visible on the card, even when a theme sets them.
- */
-function createCardBackgroundTheme(theme: EmotionTheme): EmotionTheme {
-  const colors = {
-    ...theme.colors,
-    bgColor: theme.colors.secondaryBg,
-    secondaryBg: theme.colors.bgColor,
-  }
-  return {
-    ...theme,
-    colors: {
-      ...colors,
-      ...computeDerivedColors(colors),
-      dataframeHeaderBackgroundColor: colors.secondaryBg,
-      codeBackgroundColor: colors.secondaryBg,
-    },
-  }
-}
-
 const Card = ({
   element,
   hasFixedHeight,
@@ -121,8 +87,7 @@ const Card = ({
   headerExtras,
   body,
 }: CardProps): ReactElement => {
-  const { label, icon, caption, help, border, background } = element
-  const theme = useEmotionTheme()
+  const { label, icon, caption, help, border, elevated } = element
   const parentContext = useContext(FlexContext)
   const baseId = useId()
   const labelId = `${baseId}-label`
@@ -135,11 +100,6 @@ const Card = ({
   )
   const { titleRef: captionRef, labelTextRef: captionTextRef } =
     useLabelTitleTooltip(hasCaption, caption)
-
-  const contentTheme = useMemo(
-    () => (background ? createCardBackgroundTheme(theme) : theme),
-    [background, theme]
-  )
 
   // Body toolbars sit beside their element so they can't cover the header. A
   // fixed-height card limits them to its scroll body, so a bar hides once its
@@ -249,22 +209,20 @@ const Card = ({
       className="stCard"
       data-testid="stCard"
       hasBorder={border}
-      hasBackground={background}
+      isElevated={elevated}
       isStale={isStale}
     >
-      <ThemeProvider theme={contentTheme}>
-        {headerContent}
-        {hasFixedHeight ? (
-          <StyledCardScrollBody
-            ref={setScrollBoundary}
-            data-testid="stCardScrollBody"
-          >
-            {bodyContent}
-          </StyledCardScrollBody>
-        ) : (
-          bodyContent
-        )}
-      </ThemeProvider>
+      {headerContent}
+      {hasFixedHeight ? (
+        <StyledCardScrollBody
+          ref={setScrollBoundary}
+          data-testid="stCardScrollBody"
+        >
+          {bodyContent}
+        </StyledCardScrollBody>
+      ) : (
+        bodyContent
+      )}
     </StyledCard>
   )
 }

@@ -60,8 +60,8 @@ class CardTest(DeltaGeneratorTestCase):
             icon=":material/payments:",
             caption="Last 12 months",
             help="Monthly recurring revenue",
-            border=False,
-            background=True,
+            border=True,
+            elevated=True,
             width=400,
             height=300,
         )
@@ -71,24 +71,43 @@ class CardTest(DeltaGeneratorTestCase):
         assert block.card.icon == ":material/payments:"
         assert block.card.caption == "Last 12 months"
         assert block.card.help == "Monthly recurring revenue"
-        assert block.card.border is False
-        assert block.card.background is True
+        assert block.card.border is True
+        assert block.card.elevated is True
         assert block.width_config.pixel_width == 400
         assert block.height_config.pixel_height == 300
         assert block.allow_empty is True
 
     def test_defaults(self) -> None:
-        """A card is outlined, unfilled, full width, and fills its row."""
+        """A card is outlined, flat, full width, and fills its row."""
         st.card("Revenue")
         block = self._card_block()
 
         assert block.card.border is True
-        assert block.card.background is False
+        assert block.card.elevated is False
         assert block.card.icon == ""
         assert block.card.caption == ""
         assert block.card.help == ""
         assert block.width_config.use_stretch is True
         assert block.height_config.use_stretch is True
+
+    @parameterized.expand(
+        [
+            ("unset_flat", None, False, True),
+            ("unset_elevated", None, True, False),
+            ("outlined_elevated", True, True, True),
+            ("frameless", False, False, False),
+            ("explicit_outline_flat", True, False, True),
+        ]
+    )
+    def test_border_defaults_to_not_elevated(
+        self, _name: str, border: bool | None, elevated: bool, expected_border: bool
+    ) -> None:
+        """An unset ``border`` follows ``elevated``; an explicit one wins."""
+        st.card("Revenue", border=border, elevated=elevated)
+        block = self._card_block()
+
+        assert block.card.border is expected_border
+        assert block.card.elevated is elevated
 
     def test_content_width_and_height(self) -> None:
         """``"content"`` sizes are sent as content configs."""
@@ -270,7 +289,7 @@ class CardTest(DeltaGeneratorTestCase):
     @parameterized.expand(
         [
             ("border", {"border": "yes"}),
-            ("background", {"background": None}),
+            ("elevated", {"elevated": None}),
         ]
     )
     def test_non_bool_surface_raises(self, _name: str, kwargs: dict[str, Any]) -> None:

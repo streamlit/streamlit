@@ -169,11 +169,11 @@ message Block {
     string caption = 3;
     // Tooltip text for the help icon beside the label.
     string help = 4;
-    // Whether to draw an outline.
+    // Whether to draw an outline. The backend resolves an unset `border` to
+    // `!elevated`, so this is always the final value.
     bool border = 5;
-    // Whether to fill the card with the theme's secondary background and
-    // swap the colors of its children.
-    bool background = 6;
+    // Whether to draw the card with a drop shadow and an elevated background.
+    bool elevated = 6;
   }
 
   message Dialog {

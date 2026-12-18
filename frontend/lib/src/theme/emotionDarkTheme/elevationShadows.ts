@@ -22,6 +22,9 @@ const elevationShadows = {
   tooltip: "0px 1px 4px rgba(0, 0, 0, 0.4)",
   popover: "0px 4px 16px rgba(0, 0, 0, 0.7)",
   toolbar: "1px 2px 8px rgba(0, 0, 0, 0.2)",
+  // Same as the light card shadow: elevated dark cards stand out by their
+  // lighter fill.
+  card: "0px 0.5px 3px rgba(15, 15, 15, 0.07), 0px 1.5px 11px rgba(15, 15, 15, 0.1)",
   sidebar: "-2rem 0 2rem 2rem rgba(0, 0, 0, 0.4)",
   none: "none",
 }
