@@ -128,6 +128,10 @@ export class McpBridgeConnection {
           ...(cursor === null ? {} : { cursor }),
         })) as LoadResult
       } catch (error) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- disconnect() sets this during the await
+        if (this.stopped) {
+          return
+        }
         if (error instanceof McpToolError) {
           // The view tells the user that the session ended, which the host
           // notices from this very call, so no error is reported for it.
@@ -144,6 +148,10 @@ export class McpBridgeConnection {
         this.setState(ConnectionState.CONNECTING)
         await sleep(retryDelay(failures))
         continue
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- disconnect() sets this during the await
+      if (this.stopped) {
+        return
       }
       failures = 0
 

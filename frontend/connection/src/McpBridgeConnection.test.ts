@@ -211,6 +211,37 @@ describe("McpBridgeConnection", () => {
 
       expect(calls).toHaveLength(1)
     })
+
+    it.each([
+      [
+        "a result",
+        (polls: ReturnType<typeof pollQueue>) =>
+          polls.answer(loaded(null, [new ForwardMsg({ newSession: {} })])),
+      ],
+      [
+        "a tool error",
+        (polls: ReturnType<typeof pollQueue>) =>
+          polls.fail(new McpToolError("invalid_request", "changed")),
+      ],
+      [
+        "a failed call",
+        (polls: ReturnType<typeof pollQueue>) =>
+          polls.fail(new Error("network")),
+      ],
+    ])("ignores %s that arrives after disconnect", async (_, settle) => {
+      const polls = pollQueue()
+      const { connection, onMessage, states, onConnectionError } = setup(
+        polls.handler
+      )
+      await flush()
+      connection.disconnect()
+      settle(polls)
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(onMessage).not.toHaveBeenCalled()
+      expect(onConnectionError).not.toHaveBeenCalled()
+      expect(states).toEqual([ConnectionState.CONNECTING])
+    })
   })
 
   describe("sending", () => {
