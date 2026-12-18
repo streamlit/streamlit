@@ -67,7 +67,7 @@ def get_encoded_file_data(
 
 @contextlib.contextmanager
 def streamlit_read(path: str, binary: bool = False) -> Generator[IO[Any], None, None]:
-    """Opens a context to read this file relative to the streamlit path.
+    """Open a file for reading, resolving relative paths against ~/.streamlit.
 
     For example:
 
@@ -93,8 +93,7 @@ def streamlit_read(path: str, binary: bool = False) -> Generator[IO[Any], None, 
 
 @contextlib.contextmanager
 def streamlit_write(path: str, binary: bool = False) -> Generator[IO[Any], None, None]:
-    """Opens a file for writing within the streamlit path, and
-    ensuring that the path exists.
+    """Open a file for writing, resolving relative paths against ~/.streamlit.
 
     For example:
 
