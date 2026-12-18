@@ -383,10 +383,12 @@ frontend computes both from the theme:
 
 - **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
   and the theme's default background color.
-- **Dark themes:** the same shadow and `lighten(backgroundColor, 0.05)`, so the card reads
-  as raised even though a shadow is faint on a dark page.
-- The card doesn't swap its children's colors. Elements inside keep the surrounding
-  theme.
+- **Dark themes:** a stronger shadow, `0 0.5px 3px rgba(0, 0, 0, 0.3), 0 1.5px 11px rgba(0, 0, 0, 0.45)`,
+  and `lighten(backgroundColor, 0.03)`, so the card reads as raised on a dark page.
+- In dark themes, the card's contents get a theme with the same lightening applied to the
+  background, secondary background, code background, and dataframe header colors, so
+  charts, inputs, dataframes, and code blocks match the card. A nested elevated card
+  lightens again. In light themes, the contents keep the surrounding theme.
 - In the sidebar, the card uses the sidebar's own background color.
 
 The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and

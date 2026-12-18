@@ -211,8 +211,8 @@ class CardMixin:
             (default), the card is flat. If this is ``True``, the card gets a
             drop shadow and a background that stands out from the page: the
             theme's background color in light themes and a slightly lighter
-            shade of it in dark themes. Elements inside the card keep the
-            page's colors.
+            shade of it in dark themes. In dark themes, elements inside the
+            card adapt to the lighter background.
 
         width : "stretch", "content", or int
             The width of the card. This can be one of the following:

@@ -15,16 +15,11 @@
  */
 
 import styled from "@emotion/styled"
-import { lighten } from "color2k"
 
 import { MARKDOWN_ELLIPSIS_CLASS } from "~lib/hooks/useLabelTitleTooltip"
 import { STALE_TRANSITION_PARAMS } from "~lib/theme/consts"
-import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
 const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
-
-/** How much lighter an elevated card is than the background in dark themes. */
-const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 interface StyledCardProps {
   hasBorder: boolean
@@ -58,13 +53,11 @@ export const StyledCard = styled.div<StyledCardProps>(
           hasBorder ? theme.colors.borderColor : "transparent"
         }`,
       }),
-      // An elevated card keeps the theme background in light themes. Dark
-      // themes lighten it so the card stands out from the page.
+      // In dark themes, the card's theme lightens the background so the card
+      // stands out from the page.
       ...(isElevated && {
         boxShadow: theme.shadows.card,
-        backgroundColor: hasLightBackgroundColor(theme)
-          ? theme.colors.bgColor
-          : lighten(theme.colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
+        backgroundColor: theme.colors.bgColor,
       }),
       ...(isStale && {
         ...(hasBorder && { borderColor: theme.colors.borderColorLight }),

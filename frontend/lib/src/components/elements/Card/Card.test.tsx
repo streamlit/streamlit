@@ -33,6 +33,7 @@ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { darkTheme } from "~lib/theme/themeConfigs"
+import type { EmotionThemeColors } from "~lib/theme/types"
 
 import Card, { type CardProps } from "./Card"
 
@@ -284,31 +285,143 @@ describe("Card", () => {
         normalizeShadow(darkTheme.emotion.shadows.card)
       )
       expect(card).toHaveStyle({
-        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.03),
       })
       expect(card).not.toHaveStyle({
         backgroundColor: darkTheme.emotion.colors.bgColor,
       })
     })
 
-    it("keeps the theme for the contents of an elevated card", () => {
-      const ThemeProbe = (): React.ReactElement => {
-        const theme = useEmotionTheme()
-        return (
-          <div data-testid="probe">
-            {theme.colors.bgColor}|{theme.colors.secondaryBg}
-          </div>
+    describe("contents theme", () => {
+      const surfaces = (colors: EmotionThemeColors): string =>
+        [
+          colors.bgColor,
+          colors.secondaryBg,
+          colors.codeBackgroundColor,
+          colors.dataframeHeaderBackgroundColor,
+          colors.bgMix,
+        ].join("|")
+      const ThemeProbe = ({ id = "probe" }: { id?: string }): ReactElement => (
+        <div data-testid={id}>{surfaces(useEmotionTheme().colors)}</div>
+      )
+
+      it("keeps the theme for the contents of an elevated card in a light theme", () => {
+        render(
+          <Card {...getProps({ elevated: true }, { body: <ThemeProbe /> })} />
         )
-      }
-      const { bgColor, secondaryBg } = mockTheme.emotion.colors
 
-      render(
-        <Card {...getProps({ elevated: true }, { body: <ThemeProbe /> })} />
-      )
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          surfaces(mockTheme.emotion.colors)
+        )
+      })
 
-      expect(screen.getByTestId("probe")).toHaveTextContent(
-        `${bgColor}|${secondaryBg}`
-      )
+      it("keeps the theme for the contents of a flat card in a dark theme", () => {
+        render(
+          <ThemeProvider theme={darkTheme.emotion}>
+            <Card {...getProps({}, { body: <ThemeProbe /> })} />
+          </ThemeProvider>
+        )
+
+        expect(screen.getByTestId("probe")).toHaveTextContent(
+          surfaces(darkTheme.emotion.colors)
+        )
+      })
+
+      it("lightens the surfaces for the contents of an elevated card in a dark theme", () => {
+        const dark = darkTheme.emotion.colors
+        render(
+          <ThemeProvider theme={darkTheme.emotion}>
+            <Card
+              {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+            />
+          </ThemeProvider>
+        )
+
+        const [bgColor, secondaryBg, code, dataframeHeader, bgMix] = screen
+          .getByTestId("probe")
+          .textContent.split("|")
+        expect(bgColor).toBe(lighten(dark.bgColor, 0.03))
+        expect(secondaryBg).toBe(lighten(dark.secondaryBg, 0.03))
+        expect(code).toBe(lighten(dark.codeBackgroundColor, 0.03))
+        expect(dataframeHeader).toBe(
+          lighten(dark.dataframeHeaderBackgroundColor, 0.03)
+        )
+        // Derived colors follow the lightened surfaces.
+        expect(bgMix).not.toBe(dark.bgMix)
+      })
+
+      it("lightens the background of the surrounding theme context", () => {
+        const surroundings = {
+          ...darkTheme.emotion,
+          colors: { ...darkTheme.emotion.colors, bgColor: "#102030" },
+        }
+        render(
+          <ThemeProvider theme={surroundings}>
+            <Card
+              {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+            />
+          </ThemeProvider>
+        )
+
+        expect(screen.getByTestId("stCard")).toHaveStyle({
+          backgroundColor: lighten("#102030", 0.03),
+        })
+        expect(screen.getByTestId("probe").textContent.split("|")[0]).toBe(
+          lighten("#102030", 0.03)
+        )
+      })
+
+      it("keeps the surrounding background in a custom light theme", () => {
+        const surroundings = {
+          ...mockTheme.emotion,
+          colors: { ...mockTheme.emotion.colors, bgColor: "#f0f4ff" },
+        }
+        render(
+          <ThemeProvider theme={surroundings}>
+            <Card
+              {...getProps({ elevated: true }, { body: <ThemeProbe /> })}
+            />
+          </ThemeProvider>
+        )
+
+        expect(screen.getByTestId("stCard")).toHaveStyle({
+          backgroundColor: "#f0f4ff",
+        })
+        expect(screen.getByTestId("probe").textContent.split("|")[0]).toBe(
+          "#f0f4ff"
+        )
+      })
+
+      it("lightens again for a nested elevated card in a dark theme", () => {
+        const dark = darkTheme.emotion.colors
+        render(
+          <ThemeProvider theme={darkTheme.emotion}>
+            <Card
+              {...getProps(
+                { elevated: true },
+                {
+                  body: (
+                    <Card
+                      {...getProps(
+                        { label: "Inner", elevated: true },
+                        { body: <ThemeProbe id="inner" /> }
+                      )}
+                    />
+                  ),
+                }
+              )}
+            />
+          </ThemeProvider>
+        )
+
+        const [inner] = screen.getAllByTestId("stCard").slice(1)
+        expect(inner).toHaveStyle({
+          backgroundColor: lighten(lighten(dark.bgColor, 0.03), 0.03),
+        })
+        expect(screen.getByTestId("inner").textContent.split("|")[0]).toBe(
+          lighten(lighten(dark.bgColor, 0.03), 0.03)
+        )
+      })
     })
 
     it("sets the width context for its contents", () => {

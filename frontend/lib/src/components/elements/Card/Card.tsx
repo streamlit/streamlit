@@ -20,8 +20,11 @@ import {
   type ReactNode,
   useContext,
   useId,
+  useMemo,
   useState,
 } from "react"
+
+import { lighten } from "color2k"
 
 import type { Block as BlockProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
@@ -31,6 +34,7 @@ import {
   FlexContextProvider,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
@@ -40,7 +44,13 @@ import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
 } from "~lib/components/shared/TooltipIcon/TooltipIcon"
+import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
+import {
+  computeDerivedColors,
+  hasLightBackgroundColor,
+} from "~lib/theme/getColors"
+import type { EmotionTheme } from "~lib/theme/types"
 
 import {
   StyledCard,
@@ -76,6 +86,39 @@ export interface CardProps {
   body: ReactNode
 }
 
+/** How much lighter an elevated card is than its surroundings in dark themes. */
+const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.03
+
+/**
+ * Theme for an elevated card in a dark theme, which also paints the card.
+ *
+ * The card lightens the surface colors of its theme context so it stands out
+ * from the page. Its children use the lightened colors, so charts, inputs,
+ * dataframes, and code blocks keep their contrast on the card. A nested
+ * elevated card lightens again.
+ */
+function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
+  const { colors } = theme
+  const lift = (color: string): string =>
+    lighten(color, ELEVATED_DARK_LIGHTEN_AMOUNT)
+  const surfaceColors = {
+    ...colors,
+    bgColor: lift(colors.bgColor),
+    secondaryBg: lift(colors.secondaryBg),
+  }
+  return {
+    ...theme,
+    colors: {
+      ...surfaceColors,
+      ...computeDerivedColors(surfaceColors),
+      codeBackgroundColor: lift(colors.codeBackgroundColor),
+      dataframeHeaderBackgroundColor: lift(
+        colors.dataframeHeaderBackgroundColor
+      ),
+    },
+  }
+}
+
 const Card = ({
   element,
   hasFixedHeight,
@@ -88,6 +131,14 @@ const Card = ({
   body,
 }: CardProps): ReactElement => {
   const { label, icon, caption, help, border, elevated } = element
+  const theme = useEmotionTheme()
+  const cardTheme = useMemo(
+    () =>
+      elevated && !hasLightBackgroundColor(theme)
+        ? createElevatedDarkCardTheme(theme)
+        : theme,
+    [elevated, theme]
+  )
   const parentContext = useContext(FlexContext)
   const baseId = useId()
   const labelId = `${baseId}-label`
@@ -202,28 +253,30 @@ const Card = ({
   )
 
   return (
-    <StyledCard
-      role="group"
-      aria-labelledby={labelId}
-      aria-describedby={hasCaption ? captionId : undefined}
-      className="stCard"
-      data-testid="stCard"
-      hasBorder={border}
-      isElevated={elevated}
-      isStale={isStale}
-    >
-      {headerContent}
-      {hasFixedHeight ? (
-        <StyledCardScrollBody
-          ref={setScrollBoundary}
-          data-testid="stCardScrollBody"
-        >
-          {bodyContent}
-        </StyledCardScrollBody>
-      ) : (
-        bodyContent
-      )}
-    </StyledCard>
+    <ThemeProvider theme={cardTheme}>
+      <StyledCard
+        role="group"
+        aria-labelledby={labelId}
+        aria-describedby={hasCaption ? captionId : undefined}
+        className="stCard"
+        data-testid="stCard"
+        hasBorder={border}
+        isElevated={elevated}
+        isStale={isStale}
+      >
+        {headerContent}
+        {hasFixedHeight ? (
+          <StyledCardScrollBody
+            ref={setScrollBoundary}
+            data-testid="stCardScrollBody"
+          >
+            {bodyContent}
+          </StyledCardScrollBody>
+        ) : (
+          bodyContent
+        )}
+      </StyledCard>
+    </ThemeProvider>
   )
 }
 
