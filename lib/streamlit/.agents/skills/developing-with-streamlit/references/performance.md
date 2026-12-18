@@ -22,7 +22,7 @@ def load_data(path):
 
 ### conn.query for databases, @st.cache_resource for clients and models
 
-For databases, use `st.connection` and `conn.query` instead of a raw connector. `st.connection` is already cached, so don't wrap it in `@st.cache_resource`. `conn.query` caches results by SQL and parameters, like `@st.cache_data`. Without `ttl`, results never expire, so set `ttl` for data that changes (`ttl=0` disables caching).
+For SQL databases and Snowflake, use `st.connection` and `conn.query` instead of a raw connector. `st.connection` is already cached, so don't wrap it in `@st.cache_resource`. `conn.query` caches results by SQL and parameters, like `@st.cache_data`. Without `ttl`, results never expire; for changing data, pass `ttl` as seconds or a `timedelta` (`0` disables caching).
 
 Use `@st.cache_resource` for API clients and ML models—objects that can't be serialized and that `st.connection` doesn't cover.
 

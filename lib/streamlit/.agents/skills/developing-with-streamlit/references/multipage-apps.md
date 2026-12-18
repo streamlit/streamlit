@@ -190,7 +190,7 @@ if "settings" not in st.session_state:
 - Ensures state is initialized
 - Single source of truth
 
-**Use `@st.cache_resource` for shared resources** (API clients, ML models; use `st.connection` for databases). Use `st.session_state` only for per-user data (selections, form inputs, preferences).
+**Use `@st.cache_resource` for shared resources** (API clients, ML models; use `st.connection` for SQL databases and Snowflake). Use `st.session_state` only for per-user data (selections, form inputs, preferences).
 
 ## Page-specific state
 
