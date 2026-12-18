@@ -33,12 +33,12 @@ from streamlit.errors import (
 from streamlit.file_util import get_main_script_directory, normalize_path_join
 from streamlit.navigation.page import (
     Page,
+    _raise_if_page_created_outside_run,
     _raise_if_unsafe_page_path,
     _validate_registered_page,
 )
 from streamlit.runtime.fragment import _check_not_parallel_worker
 from streamlit.runtime.metrics_util import gather_metrics
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.runtime_util import MESSAGE_FLUSH_INTERVAL_SECS
 from streamlit.runtime.scriptrunner import (
     RerunData,
@@ -481,6 +481,7 @@ def switch_page(  # type: ignore[misc]
 
     page_script_hash = ""
     if isinstance(page, Page):
+        _raise_if_page_created_outside_run(page)
         if page.is_external:
             raise StreamlitAPIException(
                 "Cannot use st.switch_page with external URL pages. "
@@ -508,7 +509,7 @@ def switch_page(  # type: ignore[misc]
             raise StreamlitPageNotFoundError(
                 page=page,
                 main_script_directory=main_script_directory,
-                uses_pages_directory=bool(PagesManager.uses_pages_directory),
+                uses_pages_directory=ctx.pages_manager.is_pages_directory_enabled,
             )
 
         page_script_hash = matched_pages[0]["page_script_hash"]
