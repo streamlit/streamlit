@@ -50,6 +50,8 @@ Add a logo to the sidebar/header:
 st.logo("logo.png")
 ```
 
+`st.logo` has no `width`. Use `size=` to set its maximum height: `"small"`, `"medium"` (default), `"large"`, or an integer in pixels.
+
 ## Icons over emojis
 
 Use Material Symbols for a cleaner, more professional look. Streamlit uses the [Material Symbols](https://fonts.google.com/icons) icon set (not the older Material Icons).
@@ -109,7 +111,7 @@ st.markdown(":orange-background[:orange[Pending]]")
 - **Page / sidebar chrome:** `paddingTop` (gap under the header, or before the first sidebar widget) and `paddingBottom` (bottom inset) in `.streamlit/config.toml` — see Content padding in `theme.md`. Do not inject CSS for `.block-container`.
 - **Between widgets or sections:** see below (and `layouts.md` for container `gap`).
 
-Dividers (`st.divider()` or `---`) look heavy. Just remove them—Streamlit's default spacing is usually enough.
+Dividers (`st.divider()` or `---`) look heavy. Just remove them—Streamlit's default spacing is usually enough. If you do need one, use `st.divider(gap="small")` or `gap="xsmall"` to tighten the space around it; `---` always keeps the default spacing.
 
 ```python
 # BAD
@@ -201,7 +203,7 @@ with st.expander("Settings", icon=":material/settings:"):
     st.write("Configure your preferences")
 ```
 
-Other elements like `st.button` and `st.tabs` also support icons—worth considering when it adds clarity.
+Many other commands take `icon=` too, including `st.button`, `st.popover`, `st.text_input`, `st.number_input`, and `st.selectbox`. Pass the icon there instead of typing it into the label. `st.tabs` has no `icon=`, so put the icon in the tab label: `st.tabs([":material/home: Home", ":material/settings: Settings"])`.
 
 ## References
 

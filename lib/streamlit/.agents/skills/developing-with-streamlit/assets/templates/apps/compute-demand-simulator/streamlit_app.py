@@ -1,17 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 """Demand simulator: a what-if forecast that recomputes on every lever change.
 
 A forecasting app: the value is the computation, and it runs in Python
@@ -26,9 +12,9 @@ Notes on this template:
   it keys ``st.cache_data``: a repeated scenario is instant. The simulation uses
   common random numbers, so scenarios differ by their levers alone, not by
   sampling noise.
-- Layout-first loading: the main script draws each card's frame and title, and
-  ``st.skeleton`` holds its slot while ``@st.fragment(parallel=True)`` cards
-  compute concurrently.
+- Layout-first loading: the main script draws each ``st.card`` with its title
+  and caption, and ``st.skeleton`` holds its slot while
+  ``@st.fragment(parallel=True)`` cards compute concurrently.
 - ``st.metric`` cards compare the scenario with the plan, an ECharts fan chart
   shows the 50% and 80% ranges, and a tornado chart shows what moves profit.
 - Scenarios are saved from an ``@st.dialog`` form into Session State, and a
@@ -269,12 +255,6 @@ def save_dialog(levers: model.Levers) -> None:
         st.error("Enter a name for the scenario.", icon=":material/error:")
 
 
-def card_header(title: str, caption: str) -> None:
-    with st.container(gap=None):
-        st.markdown(f"**{title}**")
-        st.caption(caption)
-
-
 # (Label, Summary field, icon, sparkline type) of each KPI card.
 KPIS: list[tuple[str, str, str, Literal["bar", "area"]]] = [
     ("Units sold", "units", ":material/shopping_bag:", "area"),
@@ -429,18 +409,16 @@ with st.skeleton(height=KPI_HEIGHT):
     kpi_row(levers)
 
 fan_col, tornado_col = st.columns([3, 2])
-with fan_col.container(border=True, height="stretch"):
-    card_header(
-        "Weekly demand",
-        f"Median and 50% / 80% ranges of {model.SIMULATIONS:,} simulated seasons",
-    )
+with fan_col.card(
+    "Weekly demand",
+    caption=f"Median and 50% / 80% ranges of {model.SIMULATIONS:,} simulated seasons",
+):
     with st.skeleton(height=CHART_HEIGHT):
         fan_card(levers)
-with tornado_col.container(border=True, height="stretch"):
-    card_header(
-        "What moves profit",
-        "Median season profit change when each lever moves one step",
-    )
+with tornado_col.card(
+    "What moves profit",
+    caption="Median season profit change when each lever moves one step",
+):
     with st.skeleton(height=CHART_HEIGHT):
         tornado_card(levers)
 
@@ -461,12 +439,11 @@ for name, saved in saved_scenarios(product):
             "weekly_units": forecast.weekly["units"].round().tolist(),
         }
     )
-with st.container(border=True):
-    card_header(
-        "Saved scenarios",
-        f"Median outcomes of {model.SIMULATIONS:,} simulated seasons each. "
-        "Load one to edit its levers.",
-    )
+with st.card(
+    "Saved scenarios",
+    caption=f"Median outcomes of {model.SIMULATIONS:,} simulated seasons each. "
+    "Load one to edit its levers.",
+):
     if not rows:
         st.caption("Set the levers and select **Save scenario** to compare them here.")
     else:

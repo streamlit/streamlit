@@ -81,7 +81,8 @@ _OBJECT_NAME_MAPPING: Final = {
     "streamlit.connections.sql_connection.SQLConnection": "SQLConnection",
 }
 
-# A list of dependencies to check for attribution
+# Import names (``sys.modules`` keys, not PyPI distribution names) reported as
+# attributions when the app's process has imported them. Dotted submodules work.
 _ATTRIBUTIONS_TO_CHECK: Final = [
     # DB Clients:
     "pymysql",
@@ -91,7 +92,7 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "ibis",
     "boto3",
     "psycopg2",
-    "psycopg3",
+    "psycopg",
     "sqlalchemy",
     "elasticsearch",
     "pyodbc",
@@ -105,6 +106,24 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "opensearchpy",
     "supabase",
     "databricks",
+    # Data Warehouses & Query Engines:
+    "google.cloud.bigquery",
+    "pandas_gbq",
+    "sqlalchemy_bigquery",
+    "redshift_connector",
+    "pyathena",
+    "awswrangler",
+    "clickhouse_connect",
+    "clickhouse_driver",
+    "trino",
+    "pyhive",
+    "oracledb",
+    "cx_Oracle",
+    "teradatasql",
+    "vertica_python",
+    "singlestoredb",
+    "firebolt",
+    "ibm_db",
     # Dataframe Libraries:
     "polars",
     "dask",
@@ -170,7 +189,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "langgraph",
     "dspy",
     "ultralytics",
-    "instructor",
     "ragas",
     "swarm",
     "faster_whisper",
@@ -230,7 +248,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "fastapi",
     "playwright",
     "folium",
-    "geopandas",
     "httpx",
     "pyecharts",
     "fastplotlib",
@@ -272,8 +289,24 @@ _UNEXPECTED_KWARG_RE: Final = re.compile(
 _MISSING_ARG_RE: Final = re.compile(
     r"missing \d+ required (?:positional |keyword-only )?arguments?: '(\w+)'"
 )
+# The ``co_qualname`` of the ``wrapped_func`` that ``gather_metrics`` puts
+# around each command. Renaming that wrapper drops the ``TypeError:<param>``
+# labels.
+_COMMAND_WRAPPER_QUALNAME: Final = "gather_metrics.<locals>.wrapped_func"
 _NO_MODULE_RE: Final = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _CANNOT_IMPORT_FROM_RE: Final = re.compile(r"cannot import name '[^']+' from '([^']+)'")
+# pandas 1.x and 2.x raise these without a module ``name`` or a chained cause:
+# ``import_optional_dependency`` failures, and Styler methods such as
+# ``background_gradient``. Newer pandas chains the original error instead.
+_MISSING_OPTIONAL_DEPENDENCY_RE: Final = re.compile(
+    r"Missing optional dependency '([^']+)'"
+)
+_STYLER_REQUIRES_MODULE_RE: Final = re.compile(r"\w+ requires ([\w.]+)\.")
+# NumPy's C-API import failure, usually from an extension module built against
+# a different NumPy major version.
+_NUMPY_C_API_IMPORT_RE: Final = re.compile(
+    r"(numpy\.(?:_core|core)\.\w+) failed to import"
+)
 _STREAMLIT_ATTRIBUTE_RE: Final = re.compile(
     r"module 'streamlit' has no attribute '([^']+)'"
 )
@@ -587,16 +620,59 @@ def _is_streamlit_import_module(module: str) -> bool:
     )
 
 
+def _is_command_argument_error(exc: TypeError) -> bool:
+    """Return whether Python raised ``exc`` binding a tracked command's arguments.
+
+    Python raises argument-binding failures in the caller's frame. When the
+    innermost frame is the ``gather_metrics`` wrapper, the call targeted a
+    Streamlit command, not an app or third-party function whose parameter
+    names must stay out of telemetry.
+    """
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_qualname == _COMMAND_WRAPPER_QUALNAME
+
+
+def _import_error_module(exc: ImportError) -> str | None:
+    """Return the module name that failed to import, or ``None`` if unknown."""
+    module = getattr(exc, "name", None)
+    if isinstance(module, str) and module:
+        return module
+    msg = str(exc)
+    match = (
+        _NO_MODULE_RE.search(msg)
+        or _CANNOT_IMPORT_FROM_RE.search(msg)
+        or _MISSING_OPTIONAL_DEPENDENCY_RE.search(msg)
+        or _NUMPY_C_API_IMPORT_RE.search(msg)
+        or _STYLER_REQUIRES_MODULE_RE.fullmatch(msg)
+    )
+    if match:
+        return match.group(1)
+    # Code that re-raises a failed import as a new ``ImportError`` without a
+    # name (``raise ImportError(...) from err``) keeps the module on the cause.
+    cause = exc.__cause__
+    if isinstance(cause, ImportError) and isinstance(cause.name, str) and cause.name:
+        return cause.name
+    return None
+
+
 def format_uncaught_exception(exc: BaseException) -> str:
     """Return a page-profile label for an uncaught exception.
 
     Uses the exception type name, appending a short suffix when a stable
     category is known:
 
-    - unexpected-keyword ``TypeError`` → ``"TypeError:<param>"``
-    - missing required argument ``TypeError`` → ``"TypeError:missing:<param>"``
+    - ``TypeError`` from calling a Streamlit command with an unexpected keyword
+      argument → ``"TypeError:<param>"``, or without a required argument
+      → ``"TypeError:missing:<param>"``. Argument errors of other functions
+      stay unsuffixed because app and third-party code define those names.
     - allowlisted ``ImportError`` / ``ModuleNotFoundError``
-      → ``"<Type>:<module>"``
+      → ``"<Type>:<module>"``. The module comes from the exception's ``name``,
+      its message (including pandas optional-dependency and NumPy C-API
+      errors), or the ``name`` of the ``ImportError`` it was raised from.
     - missing top-level ``streamlit`` attributes → ``"AttributeError:<attribute>"``
     - ``LocalizableStreamlitException`` with a ``parameter`` kwarg
       → ``"<Type>:<parameter>"``
@@ -610,24 +686,17 @@ def format_uncaught_exception(exc: BaseException) -> str:
     name = type(exc).__name__
     with contextlib.suppress(Exception):
         if isinstance(exc, TypeError):
-            msg = str(exc)
-            match = _UNEXPECTED_KWARG_RE.search(msg)
-            if match:
-                return f"{name}:{match.group(1)}"
-            match = _MISSING_ARG_RE.search(msg)
-            if match:
-                return f"{name}:missing:{match.group(1)}"
-        elif isinstance(exc, ImportError):
-            module = getattr(exc, "name", None)
-            if not isinstance(module, str) or not module:
+            if _is_command_argument_error(exc):
                 msg = str(exc)
-                match = _NO_MODULE_RE.search(msg) or _CANNOT_IMPORT_FROM_RE.search(msg)
-                module = match.group(1) if match else None
-            if (
-                isinstance(module, str)
-                and module
-                and _is_streamlit_import_module(module)
-            ):
+                match = _UNEXPECTED_KWARG_RE.search(msg)
+                if match:
+                    return f"{name}:{match.group(1)}"
+                match = _MISSING_ARG_RE.search(msg)
+                if match:
+                    return f"{name}:missing:{match.group(1)}"
+        elif isinstance(exc, ImportError):
+            module = _import_error_module(exc)
+            if module and _is_streamlit_import_module(module):
                 return f"{name}:{module}"
         elif isinstance(exc, AttributeError):
             attribute = getattr(exc, "name", None)
@@ -865,9 +934,19 @@ def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> N
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
+        usage.expired_misses = totals.expired_misses
+        usage.evicted_misses = totals.evicted_misses
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
+        usage.evicted_miss_compute_time = to_microseconds(
+            totals.evicted_miss_compute_time
+        )
+        if totals.expired_misses:
+            usage.expired_miss_compute_time_by_staleness.extend(
+                to_microseconds(seconds)
+                for seconds in totals.expired_miss_compute_time_by_staleness
+            )
         usage.longest_compute_time = to_microseconds(totals.longest_compute_time)
     if recorded:
         cache_usage.time = to_microseconds(run_totals.time)

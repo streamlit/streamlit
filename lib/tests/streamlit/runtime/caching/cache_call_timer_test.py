@@ -228,6 +228,12 @@ def test_miss_then_hit(
         1,
         0,
     )
+    # The first call had never been cached. The hit adds no miss reason.
+    assert (totals.misses, totals.expired_misses, totals.evicted_misses) == (
+        1,
+        0,
+        0,
+    )
     assert totals.compute_time == pytest.approx(2.0)
     assert totals.longest_compute_time == pytest.approx(2.0)
     assert totals.wait_time == pytest.approx(0.0)

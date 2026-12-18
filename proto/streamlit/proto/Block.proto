@@ -150,14 +150,15 @@ message Block {
     optional bool default_expanded = 8;
   }
 
-  // A titled panel with a header and a body. Its children are always three
-  // blocks: the body, then two header slots. Width, height, and the key (`id`)
-  // are on the parent Block.
+  // A titled panel with a header and a body. Its children are always two
+  // blocks: the body, then the right-aligned header extras slot. Width,
+  // height, and the key (`id`) are on the parent Block.
   message Card {
     // Index of a child block that the frontend and backend both rely on. The
     // body comes first so that other children can be added after it.
     enum Child {
       BODY = 0;
+      HEADER_EXTRAS = 1;
     }
 
     // The card title. Inline Markdown.

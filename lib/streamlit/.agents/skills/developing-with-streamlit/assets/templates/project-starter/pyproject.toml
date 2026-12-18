@@ -1,0 +1,67 @@
+[project]
+name = "streamlit-project-starter"
+version = "0.1.0"
+description = "Production-ready Streamlit project starter with uv, Ruff, ty, pytest, and AGENTS.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "pandas>=2.2.3",
+    "streamlit[performance]",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.17.0",
+    "ty>=1.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff.lint]
+# Builds on Ruff's curated default rule set (introduced in 0.17).
+extend-select = [
+    "F403",    # Disallow `from module import *`
+    "F405",    # Names possibly undefined due to star imports
+    "ICN",     # Enforce conventional aliases (`import streamlit as st`, etc.)
+    "NPY",     # Avoid global np.random state (cross-session leak) & NumPy 2 deprecations
+    "PD002",   # Avoid `inplace=True` on DataFrames (unsafe on cached data)
+    "PGH",     # Require specific codes on `# type: ignore[...]` and `# noqa: ...`
+    "PLW0603", # Avoid `global` statement (leaks state across Streamlit user sessions)
+    "PT009",   # Prefer plain `assert` over unittest-style assertions in pytest
+    "PT027",   # Prefer `pytest.raises` over unittest-style `assertRaises`
+    "RUF102",  # Catch unknown rule codes in suppression comments
+    "RUF103",  # Catch invalid suppression comments
+    "S",       # Security checks (SQL injection, hardcoded secrets, missing timeouts)
+    "T20",     # Stray print()/pprint() calls in app code
+    "TID",     # Ban relative imports and deprecated Streamlit v1 component APIs
+]
+ignore = [
+    "SIM117",  # Nested `with` blocks mirror Streamlit's visual layout hierarchy
+    "S311",    # Standard `random` is fine for mock data, sampling, and UI demos
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "T20"]
+
+[tool.ruff.lint.flake8-import-conventions]
+banned-from = ["streamlit"]
+
+[tool.ruff.lint.flake8-import-conventions.extend-aliases]
+streamlit = "st"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"streamlit.components.v1.html".msg = "Use st.html or st.iframe instead."
+"streamlit.components.v1.iframe".msg = "Use st.iframe instead."
+"streamlit.components.v1.declare_component".msg = "Use st.components.v2.component instead."
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

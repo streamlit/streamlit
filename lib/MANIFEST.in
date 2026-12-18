@@ -4,5 +4,14 @@ include streamlit/py.typed
 prune streamlit/.agents
 recursive-include streamlit/.agents/meta-skill/developing-with-streamlit *
 recursive-include streamlit/.agents/skills/developing-with-streamlit *
+# Exclude local tool caches, lockfiles, and secrets that running tools in-repo
+# can create inside templates (e.g. project-starter/ or apps/*/).
+prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/**/.ruff_cache
+prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/**/.pytest_cache
+prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/**/.mypy_cache
+prune streamlit/.agents/skills/developing-with-streamlit/assets/templates/**/.venv
+recursive-exclude streamlit/.agents/skills/developing-with-streamlit/assets/templates .env .env.* secrets.toml uv.lock
 recursive-include streamlit/hello *
 recursive-include streamlit/static *
+# Keep last: MANIFEST.in commands run in order, so later includes would re-add these files.
+global-exclude *.py[cod] .DS_Store

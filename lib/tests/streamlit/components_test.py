@@ -17,6 +17,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -414,6 +415,26 @@ class InvokeComponentTest(DeltaGeneratorTestCase):
             {"foo": "bar", "key": None, "default": None}, proto.json_args
         )
         assert str(proto.special_args) == "[]"
+
+    def test_scalar_args_work_without_pyarrow(self) -> None:
+        """A component with only scalar args does not import pyarrow.
+
+        Lists and dicts still go through the dataframe check, which imports it.
+        """
+        with patch.dict(sys.modules, {"pyarrow": None}):
+            self.test_component(foo="bar")
+        proto = self.get_delta_from_queue().new_element.component_instance
+        self.assertJSONEqual(
+            {"foo": "bar", "key": None, "default": None}, proto.json_args
+        )
+
+    def test_df_args_raise_the_pyarrow_import_error(self) -> None:
+        """A failed pyarrow import surfaces as itself, not as an install hint."""
+        with (
+            patch.dict(sys.modules, {"pyarrow": None}),
+            pytest.raises(ImportError, match="pyarrow"),
+        ):
+            self.test_component(df=pd.DataFrame({"a": [1]}))
 
     def test_only_df_args(self):
         """Test that component with only dataframe args is marshalled correctly."""

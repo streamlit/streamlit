@@ -858,6 +858,7 @@ class ButtonTest(DeltaGeneratorTestCase):
         # Create a Page manually without going through the constructor
         # that checks for file existence
         page = MagicMock(spec=Page)
+        page._created_outside_run = False
         page._page = Path("/app/page.py")
         page._title = "Test Page"
         page._icon = "🏠"

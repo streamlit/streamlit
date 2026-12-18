@@ -340,6 +340,11 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  gap: theme.spacing.md,
+  // Zero intrinsic width so a long preset label can't widen the calendar; the
+  // row stretches to the calendar's width instead.
+  width: 0,
+  minWidth: "100%",
   paddingTop: theme.spacing.twoXS,
   marginTop: theme.spacing.sm,
   borderTop: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
@@ -348,12 +353,23 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
 export const StyledQuickSelectLabel = styled.div(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  flexShrink: 0,
+  whiteSpace: "nowrap",
 }))
+
+/** Selected preset label inside the trigger; truncated when it doesn't fit. */
+export const StyledQuickSelectTriggerText = styled.span({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+})
 
 export const StyledQuickSelectTrigger = styled(Button, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
 })<{ $isPlaceholder?: boolean }>(({ theme, $isPlaceholder = false }) => ({
   appearance: "none",
+  minWidth: 0,
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.threeXS,
@@ -384,6 +400,9 @@ export const StyledQuickSelectTrigger = styled(Button, {
 /** Popover shell shared by quick-select and calendar header pickers. */
 export const StyledDropdownPopover = styled(Popover)(({ theme }) => ({
   ...getPopoverContainerStyle(theme),
+  // Never wider than the viewport minus React Aria's 12px container padding,
+  // so a long quick-select label can't overflow the page.
+  maxWidth: `calc(100vw - 2 * ${theme.spacing.md})`,
   // Same as StyledCalendarPopover: sidebar overlays use the widget surface.
   backgroundColor: theme.inSidebar
     ? theme.colors.secondaryBg
@@ -411,6 +430,7 @@ export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
   cursor: "pointer",
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  overflowWrap: "anywhere",
   outline: "none",
   // Interactive fills exclude disabled items rather than relying on the rule
   // below coming last, matching how BaseButton gates its own states.
@@ -460,6 +480,7 @@ export const StyledCalendarHeaderSelectTrigger = styled(Button)(
 
 export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
   display: "flex",
+  flexShrink: 0,
   color: theme.colors.fadedText60,
 }))
 

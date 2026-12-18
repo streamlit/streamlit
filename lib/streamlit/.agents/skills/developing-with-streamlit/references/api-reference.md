@@ -33,7 +33,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | API | Summary |
 |-----|---------|
 | **Top-level commands** | |
-| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration, including custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, and programmatic secrets. |
+| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration (custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, programmatic secrets) and for single-file executable apps (`App.run()`). |
 | `st.Page` | Configure a page for `st.navigation` in a multipage app. It creates a page object from a Python file or callable with optional title, icon, URL path, default status, and visibility. |
 | `st.altair_chart` | Display a chart using the Vega-Altair library. Use it for Vega-Lite features that ECharts lacks, such as faceting, or for an existing Altair chart. |
 | `st.area_chart` | Display an area chart. Use it for a quick area chart from a dataframe without customization. |
@@ -47,7 +47,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.cache_resource` | Cache a shared resource returned by a function. Use it for global objects such as database connections, ML models, or clients that should be reused across reruns and sessions. |
 | `st.camera_input` | Display a widget that returns pictures from the user's webcam. It returns an `UploadedFile` with the captured image when the user takes a picture, and `None` before then. |
 | `st.caption` | Display text in small font. Use it for secondary text, notes, or metadata beneath primary content. |
-| `st.card` | Insert a container with a built-in header of label, icon, caption, and help. Use it for dashboard cards and other titled, framed groups of elements. |
+| `st.card` | Insert a container with a built-in header of label, icon, caption, and help, plus a right-aligned `header_extras` slot. Use it for dashboard cards and other titled, framed groups of elements. |
 | `st.chat_input` | Display a chat input widget. It is designed for conversational apps and returns the submitted message or uploaded files depending on configuration. |
 | `st.chat_message` | Insert a chat message container. Use it to render messages from users, assistants, or named speakers. |
 | `st.checkbox` | Display a checkbox widget. It returns a boolean value. |
@@ -113,7 +113,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.segmented_control` | Display a segmented control widget. Use it for compact mutually exclusive choices, especially mode or view switching. |
 | `st.select_slider` | Display a slider widget to select items from a list. Use it when options are ordered but not necessarily numeric. |
 | `st.selectbox` | Display a select widget. Use it for selecting one item from a medium or large set. |
-| `st.set_option` | Set a configuration option. Use sparingly because not all options are safe or meaningful to change after startup. |
+| `st.set_option` | Set a configuration option. Only a few `client.*` options (such as `client.toolbarMode` and `client.showErrorDetails`) can be set from a script; any other option raises `StreamlitAPIException`. Set other options in `.streamlit/config.toml`, command-line flags, or environment variables. |
 | `st.set_page_config` | Configure the default settings of the page. Prefer calling it near the top of the script; repeated calls are additive and override only the parameters you specify. |
 | `st.skeleton` | Display a skeleton loading placeholder. Use it standalone (like `st.empty`) to reserve space and replace it with content later, or as a context manager whose content fills the skeleton's slot. |
 | `st.slider` | Display a slider widget. Use it for numeric ranges, dates, times, or other ordered values. |
@@ -149,14 +149,14 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.user` | Read-only dict-like object for current user information. Values depend on the hosting and authentication configuration. |
 | **`st.column_config` helpers** | |
 | `st.column_config.AreaChartColumn` | Configure an area chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row trends where filled areas are clearer than plain numbers. |
-| `st.column_config.AudioColumn` | Configure an audio column in `st.dataframe` or `st.data_editor`. Use it for audio URLs, paths, or media values that users should be able to play inline. |
+| `st.column_config.AudioColumn` | Configure an audio column in `st.dataframe` or `st.data_editor`. Use it for audio URLs or Base64 data URLs that users should be able to play inline. |
 | `st.column_config.BarChartColumn` | Configure a bar chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row comparisons or small sequences of numeric values. |
 | `st.column_config.ButtonColumn` | Configure a button column in `st.dataframe` or `st.data_editor`. Use it when each row needs an action trigger. |
 | `st.column_config.CheckboxColumn` | Configure a checkbox column in `st.dataframe` or `st.data_editor`. Use it for boolean values, especially editable true/false fields. |
-| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for label, width, help text, visibility, disabled state, pinned state, and other shared column metadata. |
+| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for shared column settings such as label, width, help text, and pinning. To hide a column, set its `column_config` entry to `None`. |
 | `st.column_config.DateColumn` | Configure a date column in `st.dataframe` or `st.data_editor`. Use it for date-only display or editing with optional formatting and bounds. |
 | `st.column_config.DatetimeColumn` | Configure a datetime column in `st.dataframe` or `st.data_editor`. Use it for timestamp display or editing with optional formatting, timezone-aware values, and bounds. |
-| `st.column_config.ImageColumn` | Configure an image column in `st.dataframe` or `st.data_editor`. Use it for image URLs, paths, or image-like values that should display visually instead of as text. |
+| `st.column_config.ImageColumn` | Configure an image column in `st.dataframe` or `st.data_editor`. Use it for image URLs or data URLs (SVG or Base64) that should display visually instead of as text. |
 | `st.column_config.JsonColumn` | Configure a JSON column in `st.dataframe` or `st.data_editor`. Use it for dictionaries, lists, or JSON strings that need structured display. |
 | `st.column_config.LineChartColumn` | Configure a line chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row trends without the filled area of an area chart. |
 | `st.column_config.LinkColumn` | Configure a link column in `st.dataframe` or `st.data_editor`. Use it for URLs, optionally with validation and display text behavior. |
@@ -168,10 +168,10 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.column_config.SelectboxColumn` | Configure a selectbox column in `st.dataframe` or `st.data_editor`. Use it when each row should choose exactly one option from a known set. |
 | `st.column_config.TextColumn` | Configure a text column in `st.dataframe` or `st.data_editor`. Use it for strings with optional validation, length bounds, and text-specific display or editing behavior. |
 | `st.column_config.TimeColumn` | Configure a time column in `st.dataframe` or `st.data_editor`. Use it for time-of-day display or editing with optional formatting and bounds. |
-| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for video URLs, paths, or media values that users should be able to play inline. |
+| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for direct video file URLs or Base64 data URLs (not YouTube links) that users should be able to play inline. |
 | **Public namespaces** | |
 | `st.column_config` | Namespace of column configuration helpers for `st.dataframe` and `st.data_editor`. See the `st.column_config` helper rows above and inspect helpers such as `st.column_config.NumberColumn` for exact parameters. |
-| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1` is deprecated for new work. |
+| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`. |
 | `st.typing` | Curated namespace of public Streamlit-owned types for annotations. Prefer imports from `streamlit.typing` over internal implementation modules. |
 
 ## Public annotation types

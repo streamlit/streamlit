@@ -124,7 +124,7 @@ def test_st_audio_player_and_video_player(app: Page):
 
     expect(audio).to_be_visible()
     expect(audio).to_have_attribute("controls", "")
-    expect(audio).to_have_attribute("src", re.compile(r"^.*\.wav$", re.IGNORECASE))
+    expect(audio).to_have_attribute("src", re.compile(r"^.*\.mp3$", re.IGNORECASE))
     audio_src = audio.get_attribute("src")
 
     video_player = app.get_by_test_id("stVideo")

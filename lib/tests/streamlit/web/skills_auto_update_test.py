@@ -398,6 +398,53 @@ def test_unresolvable_home_directory_is_a_silent_no_op(
     assert capsys.readouterr().out == ""
 
 
+def test_bundled_meta_skill_without_skill_md_is_a_silent_no_op(
+    bundled: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bundled meta-skill missing its SKILL.md router updates no copy."""
+    (bundled / "SKILL.md").unlink()
+    copy = _write_skill_folder(home, ".claude/skills", _OLD_FILES)
+
+    skills.update_global_skills()
+
+    assert _files(copy) == _OLD_FILES
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.usefixtures("bundled")
+def test_copy_with_a_folder_where_a_bundled_file_goes_is_left_untouched(
+    home: Path,
+) -> None:
+    """A folder in place of a bundled file blocks the update, so it is never
+    replaced by a file.
+    """
+    copy = _write_skill_folder(home, ".claude/skills", {"SKILL.md": _OLD_SKILL_MD})
+    (copy / "scripts" / "discover.py").mkdir(parents=True)
+
+    skills.update_global_skills()
+
+    assert (copy / "scripts" / "discover.py").is_dir()
+    assert _files(copy) == {"SKILL.md": _OLD_SKILL_MD}
+
+
+@pytest.mark.usefixtures("bundled")
+def test_failure_to_report_the_update_does_not_raise(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An error while printing the update line is swallowed, and the update
+    it reports still stands.
+    """
+    copy = _write_skill_folder(home, ".claude/skills", _OLD_FILES)
+
+    with patch.object(
+        skills, "_get_display_path", side_effect=RuntimeError("cannot format")
+    ):
+        skills.update_global_skills()
+
+    assert _files(copy) == _NEW_FILES
+    assert capsys.readouterr().out == ""
+
+
 _SHIPPED_META_SKILL = skills._get_meta_skill_dir() / "developing-with-streamlit"
 _SHIPPED_SKILL = skills._get_source_skills_dir() / "developing-with-streamlit"
 
@@ -430,6 +477,40 @@ def test_shipped_skills_declare_license_and_author(skill_file: Path) -> None:
     assert re.search(r"^license: Apache-2\.0$", frontmatter, flags=re.MULTILINE)
     assert re.search(
         r"^metadata:\n  author: streamlit$", frontmatter, flags=re.MULTILINE
+    )
+
+
+def _extract_skill_description(skill_file: Path) -> str:
+    _, frontmatter, _ = skill_file.read_text(encoding="utf-8").split("---\n", 2)
+    match = re.search(r'^description: "(.*)"$', frontmatter, flags=re.MULTILINE)
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    "skill_file",
+    [_SHIPPED_META_SKILL / "SKILL.md", _SHIPPED_SKILL / "SKILL.md"],
+    ids=["meta-skill", "bundled-skill"],
+)
+def test_shipped_skill_descriptions_fit_agent_skills_limits(
+    skill_file: Path,
+) -> None:
+    """Both shipped skill descriptions stay within the 1,024-character Agent
+    Skills limit and contain no angle brackets, which some agent harnesses
+    reject in frontmatter.
+    """
+    description = _extract_skill_description(skill_file)
+    assert 1 <= len(description) <= 1024
+    assert "<" not in description
+    assert ">" not in description
+
+
+def test_shipped_skill_descriptions_are_identical() -> None:
+    """Both shipped skills share one frontmatter description so agents activate
+    the skill consistently whichever copy a harness loads.
+    """
+    assert _extract_skill_description(_SHIPPED_META_SKILL / "SKILL.md") == (
+        _extract_skill_description(_SHIPPED_SKILL / "SKILL.md")
     )
 
 

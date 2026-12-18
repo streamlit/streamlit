@@ -15,7 +15,7 @@ A typical loop: edit the app, check it with the agent API, then keep the checks 
 
 The agent API runs the real app without a browser. You send widget values as JSON and get back the finished page as a tree of elements named after the `st.*` commands that produced them, with their parameters as `props`. Use it after an edit to confirm the app runs, the changed widgets work, and the output is right before you report the change as done.
 
-Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, so the deployed app's configuration doesn't change. An `st.App` script works the same way; start it with `streamlit run` for the check, not uvicorn:
+Start the app headless in the background, bound to localhost. Pass the flag on the command line instead of adding it to `.streamlit/config.toml`, so the deployed app's configuration doesn't change. An `st.App` script works the same way; start it with `streamlit run` for the check, not uvicorn (for a callable `st.App(main)`, source file auto-reload is disabled, so restart the server after edits):
 
 ```bash
 streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8765 --server.enableAgentApi=true
@@ -155,6 +155,21 @@ at = AppTest.from_function(script, args=("Ada",)).run()
 assert at.markdown[0].value == "Ada"
 ```
 
+`from_file` runs the file as `__main__`, so for a single-file `st.App(main)` app it reaches `app.run()` and `at.exception` reports that a server is already running. Test it through a small wrapper script next to `app.py` that calls the entrypoint, so relative `st.Page` paths still resolve next to the app. Also import `app` at the top of the test file so it loads outside a script run, as it does under a server; otherwise a module-level `st.Page` passes the test but fails in production:
+
+```python
+# app_test_entry.py, next to app.py
+from app import main
+
+main()
+
+
+# test_app.py
+import app  # noqa: F401
+
+at = AppTest.from_file("app_test_entry.py").run()
+```
+
 ### Multipage apps
 
 `AppTest` renders one page at a time. Initialize from the app's **entrypoint** script — the same file you would pass to `streamlit run` — whether the app uses `st.navigation` or a `pages/` directory:
@@ -213,6 +228,8 @@ at.get_by_key("filters")  # unique key, any type
 Pills and segmented-control `.options` keep a leading icon (`":material/map: Map"`). `set_value` takes a raw option or a label from `.options` and raises `AppTestError` for anything else.
 
 `st.tabs(..., key=)` stores that key on the tab container, not on the panels in `at.tabs`. Use `at.get_by_key("sections")`. `at.tabs("sections")` raises `KeyError`.
+
+`at.card` nodes expose `label`, `icon`, `caption_text`, and `help_text` for the card header. `caption` and `help` are the collections of `st.caption` and `st.help` elements inside the card.
 
 `at.get()` accepts public command names (`datetime_input`, `help`, `pills`, `segmented_control`, `columns`) as well as stored node types (`date_time_input`, `help_info`).
 
@@ -348,7 +365,7 @@ def test_counter_increments():
 
 ### Mocking app code
 
-To mock app code, patch a helper module that the script imports, not the script itself. `AppTest` runs the script from its source on every run; it does not import it. `unittest.mock.patch("app.fetch_data")` imports `app.py` as a regular module. That import runs the script's top-level code outside `AppTest`, and `.run()` never uses the patched module. If that code opens an `st.dialog`, the import raises `StreamlitAPIException`. Keep every `.run()` that should see the mock inside the `with` block:
+To mock app code, patch a helper module that the script imports, not the script itself. `AppTest` runs the script from its source on every run; it does not import it. `unittest.mock.patch("app.fetch_data")` imports `app.py` as a regular module. That import runs the script's top-level code outside `AppTest`, and `.run()` never uses the patched module. Keep every `.run()` that should see the mock inside the `with` block:
 
 ```python
 # data_source.py
@@ -378,7 +395,7 @@ def test_with_mocked_data():
 
 `patch` imports `data_source` when the `with` block starts, before `.run()` adds the script's directory to `sys.path`. The app's directory must already be on the test's `sys.path` (for example, through pytest's `pythonpath` option when tests live in another directory).
 
-Test `@st.fragment` and `@st.dialog` functions through `AppTest`. Called directly from test code, outside a running script, a fragment returns `None` without running its body, and a dialog raises `StreamlitAPIException`.
+Test `@st.fragment` and `@st.dialog` functions through `AppTest`. Called directly from test code, outside a running script, a fragment or dialog returns `None` without running its body.
 
 ## Worked example: a filtered dataframe
 

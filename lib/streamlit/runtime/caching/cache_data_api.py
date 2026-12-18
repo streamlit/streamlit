@@ -37,6 +37,7 @@ from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValu
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -65,6 +66,9 @@ from streamlit.runtime.caching.storage.cache_storage_protocol import (
 )
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
+)
+from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
+    InMemoryCacheStorageWrapper,
 )
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.stats import (
@@ -595,7 +599,7 @@ class CacheDataAPI:
             The function to cache. Streamlit hashes the function's source code.
 
         ttl : float, timedelta, str, or None
-            The maximum time to keep an entry in the cache. Can be one of:
+            The maximum age of a returned entry from the cache. Can be one of:
 
             - ``None`` if cache entries should never expire (default).
             - A number specifying the time in seconds.
@@ -605,6 +609,12 @@ class CacheDataAPI:
             - A ``timedelta`` object from `Python's built-in datetime library
               <https://docs.python.org/3/library/datetime.html#timedelta-objects>`_,
               e.g. ``timedelta(days=1)``.
+
+            Streamlit evicts expired entries lazily on subsequent writes to this
+            function's cache rather than on a timer. To limit cache growth, pair
+            ``ttl`` with ``max_entries`` to cap entry count, or with ``max_size``
+            or the ``server.maxCacheDataSize`` configuration option to budget
+            serialized cache size.
 
             Note that ``ttl`` will be ignored if ``persist="disk"`` or ``persist=True``.
 
@@ -951,6 +961,18 @@ class DataCache(Cache[R]):
             return entry
         except pickle.UnpicklingError as exc:
             raise CacheError(f"Failed to unpickle {value_key}") from exc
+
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the in-memory storage's removal log. Hits do not
+        call this.
+
+        Disk persistence and custom storages keep no removal log, so their
+        misses are new.
+        """
+        storage = self.storage
+        if not isinstance(storage, InMemoryCacheStorageWrapper):
+            return CacheMissClassification("new")
+        return storage.classify_miss(value_key, fresh_ttl=self.fresh_ttl_seconds)
 
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.

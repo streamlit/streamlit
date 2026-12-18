@@ -1238,6 +1238,13 @@ class DateInput(Widget):
     form_id: str
     enabled_dates: list[str] | None
     disabled_dates: list[str] | None
+    quick_select_options: dict[str, str | list[str]] | Literal[False] | None
+    """The quick-select presets.
+
+    ``None`` for the default behavior, ``False`` when the row is hidden, or a
+    dict from label to one ISO date string (single date input) or a list of
+    two (date range input).
+    """
 
     def __init__(self, proto: DateInputProto, root: ElementTree) -> None:
         super().__init__(proto, root)
@@ -1258,6 +1265,17 @@ class DateInput(Widget):
         else:
             self.enabled_dates = None
             self.disabled_dates = None
+        if proto.quick_select_mode == DateInputProto.QuickSelectMode.HIDDEN:
+            self.quick_select_options = False
+        elif proto.quick_select_mode == DateInputProto.QuickSelectMode.CUSTOM:
+            self.quick_select_options = {
+                option.label: (
+                    list(option.dates) if proto.is_range else option.dates[0]
+                )
+                for option in proto.quick_select_options
+            }
+        else:
+            self.quick_select_options = None
 
     def set_value(self, v: DateValue) -> DateInput:
         """Set the value of the widget."""
@@ -4076,8 +4094,9 @@ class Grid(Block):
 class Card(Block):
     """A representation of ``st.card``.
 
-    The card's children are its header slots and its body. Query the card to
-    find the elements inside it, for example ``at.card[0].markdown``.
+    The card's children are its body and its ``header_extras`` slot. Query the
+    card to find the elements inside it, for example ``at.card[0].markdown``.
+    Use ``header_extras`` to query only the right-aligned header slot.
 
     The card's own caption and help text are ``caption_text`` and
     ``help_text``, because ``caption`` and ``help`` are the collections of
@@ -4114,6 +4133,14 @@ class Card(Block):
         # Width and height live on the parent block, same as the block id.
         self.width = _public_width(None if block is None else block.width_config)
         self.height = _public_height(None if block is None else block.height_config)
+
+    @property
+    def header_extras(self) -> Block:
+        """The right-aligned ``header_extras`` slot of this card."""
+        child = self.children.get(self.proto.Child.HEADER_EXTRAS)
+        if not isinstance(child, Block):
+            raise TypeError("Card header_extras is missing.")
+        return child
 
 
 @dataclass(repr=False)

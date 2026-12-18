@@ -71,7 +71,7 @@ import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined } from "~lib/util/utils"
+import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -125,6 +125,30 @@ import "@glideapps/glide-data-grid-cells/dist/index.css"
 // a scrollbar size of ~8px to prevent clicks on the scrollbar to be applied
 // in the data grid.
 const SCROLLBAR_FALLBACK_SIZE_REM = "0.5rem"
+
+/**
+ * True when `target` is inside the toolbar that belongs to `container`.
+ * A beside toolbar is portaled outside the container, so `contains()` cannot
+ * see it. The container's in-tree toolbar anchor and the toolbar's buttons
+ * share a `data-st-toolbar-id`, which this matches. Other elements' toolbars
+ * have different ids.
+ */
+function isInOwnToolbar(
+  container: Element,
+  target: EventTarget | null
+): boolean {
+  if (!(target instanceof Element)) {
+    return false
+  }
+  const ownToolbarId = container
+    .querySelector("[data-st-toolbar-id]")
+    ?.getAttribute("data-st-toolbar-id")
+  return (
+    notNullOrUndefined(ownToolbarId) &&
+    target.closest(`[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`) !==
+      null
+  )
+}
 
 export interface DataFrameProps {
   element: DataframeProto
@@ -267,8 +291,6 @@ function DataFrame({
   const editingMode =
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- legacy messages omit editingMode
     element.editingMode ?? DataframeProto.EditingMode.READ_ONLY
-  const isReadOnly = editingMode === DataframeProto.EditingMode.READ_ONLY
-  const isClipboardCopyDisabled = disableDataExport && isReadOnly
 
   // Number of rows of the table minus 1 for the header row. For lazy
   // dataframes the total row count comes from the lazy metadata, not from the
@@ -1066,14 +1088,18 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // We also don't want to clear the selection if the user clicks on
-        // on the toolbar by checking that relatedTarget is not a children of
-        // this element. Unfortunately, this check isn't working reliably in Safari.
+        // Keep the selection when focus moves to this dataframe's own toolbar,
+        // which a beside toolbar portals outside the container. Safari can
+        // report a null `relatedTarget`, and neither check can see where focus
+        // went in that case. The toolbar lookup runs last, only once the
+        // cheaper checks say the selection would be cleared.
+        const relatedTarget = event.relatedTarget
         if (
           !isFocused &&
           !isTouchDevice &&
-          !event.currentTarget.contains(event.relatedTarget) &&
-          !isCellSelectionActivated
+          !event.currentTarget.contains(relatedTarget) &&
+          !isCellSelectionActivated &&
+          !isInOwnToolbar(event.currentTarget, relatedTarget)
         ) {
           // Clear cell selections, but keep row & column selections.
           clearSelection(true, true)
@@ -1221,7 +1247,15 @@ function DataFrame({
         }}
         grid={[1, rowHeight]}
         snapGap={rowHeight / 3}
-        onResizeStart={() => {
+        onResizeStart={event => {
+          // Stop the mousedown from starting a text selection or a native drag
+          // of selected text: re-resizable adds its page-covering drag overlay
+          // only after the first mouse move, and during a native drag WebKit
+          // stops sending the mousemove and mouseup events the resize needs.
+          // Touch is skipped because React registers touchstart as passive.
+          if (event.type === "mousedown") {
+            event.preventDefault()
+          }
           // Start the drag in pixels. re-resizable resizes in the unit of the
           // size prop, and a percentage height ("100%" for stretch) can't grow
           // the parent, so the table would overflow it during the drag.
@@ -1299,7 +1333,11 @@ function DataFrame({
           // Activate keybindings:
           keybindings={{
             downFill: true,
-            copy: !isClipboardCopyDisabled,
+            copy: !disableDataExport,
+            // Disable cut together with copy: otherwise Ctrl/Cmd+X clears the
+            // cells without putting anything on the clipboard, and the editor
+            // has no undo.
+            cut: !disableDataExport,
             ...(isCellSelectionActivated || isLargeTable || isLazy
               ? {
                   // Deactivate select all to prevent potential performance issues

@@ -1761,9 +1761,11 @@ def nudge_suppression_reason(app_dir: str | None = None) -> _NudgeSuppressionRea
 # - a copy from a newer release, so an older Streamlit never downgrades it
 # When you change a meta-skill file, add its new digest and keep the old ones;
 # test_shipped_meta_skill_files_are_listed_as_official fails and prints the
-# digest to add. When you remove a file, keep its path and digests here: the
-# update never deletes files, so existing copies keep it and would otherwise stop
-# counting as official. Never revert a file to an earlier release's exact
+# digest to add. Label new digests on `develop` with the next unreleased minor
+# version (`lib/pyproject.toml` stays on the latest released version until the
+# next release is cut). When you remove a file, keep its path and digests here:
+# the update never deletes files, so existing copies keep it and would otherwise
+# stop counting as official. Never revert a file to an earlier release's exact
 # content, or an older Streamlit could take the newer copy for an outdated one
 # and replace it.
 _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
@@ -1775,6 +1777,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "af871722576bc982344b9515dfddb337ce272fad0b84ad8f5919c6dae64b8e84",
             # Streamlit 1.68.
             "e6a7880da2778ac4f86cea79c333fd5b0798fa8a03cf6a9939cd1945c6d7b5e2",
+            # Streamlit 1.69.
+            "e92ac0972d71fed2cef47a12c7074ae95764373c7d5c3efa04de26a93ee87028",
         }
     ),
     "scripts/discover.py": frozenset(
@@ -1787,6 +1791,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "63f5c1079f3540dd636536244058726d76f6528bbc6e3dfd3cdb18fd1fe56d3d",
             # Streamlit 1.67-1.68.
             "a6959d8d38e30ab5cbf7f3582a2b56e46504abe9505f685db77f2cc3d73d252f",
+            # Streamlit 1.69.
+            "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
         }
     ),
 }

@@ -37,6 +37,7 @@ import {
 } from "~lib/AppNode"
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { STEP_BLOCK_ATTRIBUTE } from "~lib/components/core/Layout/stepConnector"
+import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import {
   forwardMsgMetadata,
@@ -559,6 +560,59 @@ describe("FlexBoxContainer layout props", () => {
         },
       })
 
+    it.each([
+      [
+        "pixel-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { pixelHeight: 400 },
+        true,
+      ],
+      [
+        "rem-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { remHeight: 20 },
+        true,
+      ],
+      [
+        "content-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { useContent: true },
+        false,
+      ],
+      [
+        "stretch-height vertical",
+        BlockProto.FlexContainer.Direction.VERTICAL,
+        { useStretch: true },
+        false,
+      ],
+      [
+        "fixed-height horizontal",
+        BlockProto.FlexContainer.Direction.HORIZONTAL,
+        { pixelHeight: 400 },
+        false,
+      ],
+    ])(
+      "sets the fixed-height print attribute only on pixel- or rem-height vertical containers: %s",
+      (_label, direction, heightConfig, expected) => {
+        renderWithContexts(
+          makeVerticalBlockComponent(
+            makeVerticalBlock([], {
+              heightConfig,
+              flexContainer: { direction },
+            })
+          )
+        )
+
+        const testId =
+          direction === BlockProto.FlexContainer.Direction.VERTICAL
+            ? "stVerticalBlock"
+            : "stHorizontalBlock"
+        expect(
+          screen.getByTestId(testId).hasAttribute(PRINT_FIXED_HEIGHT_ATTRIBUTE)
+        ).toBe(expected)
+      }
+    )
+
     it("keeps flex for a stretch-height container in a fixed-height parent", () => {
       renderWithContexts(
         makeVerticalBlockComponent(
@@ -869,7 +923,7 @@ describe("BlockNodeRenderer card blocks", () => {
   }
 
   function makeCard(
-    slots: { extras?: AppNode[]; actions?: AppNode[]; body?: AppNode[] },
+    slots: { extras?: AppNode[]; body?: AppNode[] },
     cardProps: Partial<BlockProto.Card.$Properties> = {},
     blockProps: Partial<BlockProto.$Properties> = {}
   ): BlockNode {
@@ -879,7 +933,6 @@ describe("BlockNodeRenderer card blocks", () => {
       [
         makeSlot(slots.body ?? [], Direction.VERTICAL),
         makeSlot(slots.extras ?? [], Direction.HORIZONTAL),
-        makeSlot(slots.actions ?? [], Direction.HORIZONTAL),
       ],
       new BlockProto({
         allowEmpty: true,
@@ -895,7 +948,7 @@ describe("BlockNodeRenderer card blocks", () => {
     renderWithContexts(makeBlockNodeComponent(makeCard({})))
 
     expect(screen.getByRole("group", { name: "Revenue" })).toBeVisible()
-    expect(screen.queryByTestId("stCardActions")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("stCardHeaderExtras")).not.toBeInTheDocument()
   })
 
   it("renders each slot's children in its own place", () => {
@@ -903,7 +956,6 @@ describe("BlockNodeRenderer card blocks", () => {
       makeBlockNodeComponent(
         makeCard({
           extras: [text("extras child")],
-          actions: [text("actions child")],
           body: [text("body child")],
         })
       )
@@ -912,10 +964,10 @@ describe("BlockNodeRenderer card blocks", () => {
     const card = screen.getByTestId("stCard")
     const header = screen.getByTestId("stCardHeader")
     expect(card).toContainElement(screen.getByText("body child"))
-    expect(header).toContainElement(screen.getByText("extras child"))
-    expect(screen.getByTestId("stCardActions")).toContainElement(
-      screen.getByText("actions child")
+    expect(screen.getByTestId("stCardHeaderExtras")).toContainElement(
+      screen.getByText("extras child")
     )
+    expect(header).toContainElement(screen.getByTestId("stCardHeaderExtras"))
     expect(header).not.toContainElement(screen.getByText("body child"))
   })
 

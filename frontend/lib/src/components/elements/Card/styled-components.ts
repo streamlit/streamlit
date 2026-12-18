@@ -62,21 +62,23 @@ export const StyledCard = styled.div<StyledCardProps>(
   }
 )
 
-/** Title cluster on the left, `actions` on the right. */
+/** Title cluster on the left, `header_extras` on the right. */
 export const StyledCardHeader = styled.div(({ theme }) => ({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "flex-start",
-  justifyContent: "space-between",
-  gap: theme.spacing.sm,
+  // Pack the title to the left; `header_extras` uses margin-left: auto.
+  justifyContent: "flex-start",
+  columnGap: theme.spacing.sm,
+  rowGap: theme.spacing.sm,
   // The header keeps its height when the card has a fixed height.
   flexShrink: 0,
   minWidth: 0,
 }))
 
 /**
- * Icon, label, help icon, `header_extras`, and caption. The label row keeps a
- * minimum width, and the extras wrap below it when the card is narrow. Rows
- * pack at the top so the label sits at the same place with or without a
+ * Icon, label, help icon, and caption. The label row keeps a minimum width.
+ * Rows pack at the top so the label sits at the same place with or without a
  * caption.
  */
 export const StyledCardTitleCluster = styled.div(({ theme }) => ({
@@ -85,9 +87,11 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   alignItems: "center",
   alignContent: "flex-start",
   columnGap: theme.spacing.sm,
-  // The caption sits directly under the label row, with no gap.
-  rowGap: theme.spacing.none,
-  flex: "1 1 0",
+  // Space between the label row and the caption (4px at the default root size).
+  rowGap: theme.spacing.twoXS,
+  // Keeps the label row's minimum width. A wide `header_extras` wraps under the
+  // title instead of squeezing the label.
+  flex: "1 1 min(8rem, 100%)",
   minWidth: 0,
 }))
 
@@ -95,7 +99,10 @@ export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.twoXS,
-  // Shrinks with the card down to a minimum width, then the extras wrap.
+  // Reserve the icon's height so the 16px label sits at the same offset with or
+  // without an icon.
+  minHeight: theme.iconSizes.lg,
+  // Shrinks with the card down to a minimum width.
   flex: "0 1 auto",
   minWidth: "min(8rem, 100%)",
   maxWidth: "100%",
@@ -107,9 +114,9 @@ export const StyledCardIcon = styled.span({
   flexShrink: 0,
 })
 
-/** Card title from the card design: 20px and weight 700, not the 14px label size. */
+/** Card title from the card design: 16px and weight 700, not the 14px label size. */
 export const StyledCardLabel = styled.div(({ theme }) => ({
-  fontSize: theme.fontSizes.lg,
+  fontSize: theme.fontSizes.md,
   fontWeight: theme.fontWeights.extrabold,
   lineHeight: theme.lineHeights.none,
   color: theme.colors.bodyText,
@@ -132,17 +139,31 @@ export const StyledCardTextWrapper = styled.span({
   display: "contents",
 })
 
-export const StyledCardHelp = styled.span({
+/**
+ * Help trigger beside the title. The shared TooltipIcon draws its glyph at
+ * `iconSizes.base`; here the glyph is `iconSizes.md` while the button keeps the
+ * `iconSizes.base` hit target. These overrides depend on TooltipIcon's button
+ * and `svg.icon` markup.
+ */
+export const StyledCardHelp = styled.span(({ theme }) => ({
   display: "inline-flex",
   alignItems: "center",
   flexShrink: 0,
-})
+  "& button": {
+    width: theme.iconSizes.base,
+    height: theme.iconSizes.base,
+  },
+  "& svg.icon": {
+    width: theme.iconSizes.md,
+    height: theme.iconSizes.md,
+  },
+}))
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
- * cluster, below the label and any wrapped extras. It has the secondary
- * opacity of `st.caption`, set here rather than on the text so the ellipsis of
- * a clipped caption is muted too.
+ * cluster, below the label. It has the secondary opacity of `st.caption`, set
+ * here rather than on the text so the ellipsis of a clipped caption is muted
+ * too.
  */
 export const StyledCardCaption = styled.div(({ theme }) => ({
   flexBasis: "100%",
@@ -150,6 +171,7 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   lineHeight: theme.lineHeights.headings,
   minWidth: 0,
   display: "-webkit-box",
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
   WebkitBoxOrient: "vertical",
   WebkitLineClamp: 2,
   overflow: "hidden",
@@ -161,26 +183,45 @@ export const StyledCardCaption = styled.div(({ theme }) => ({
   },
 }))
 
-/** Right column that holds `actions`. It scrolls instead of widening the page. */
-export const StyledCardActions = styled.div({
+/**
+ * Right-aligned `header_extras` slot. It keeps its content width (`margin-left:
+ * auto`), so when the title and slot don't fit on one row, the whole slot wraps
+ * to its own row below the title and stays right-aligned, instead of squeezing
+ * its controls into a column beside a short label.
+ *
+ * Horizontal scrolling lives on the inner `wrap=False` flex container (see
+ * FlexBoxContainer). A second scroll container here would nest scrollers and
+ * double the focus-ring padding, so this wrapper only positions and clamps the
+ * slot.
+ */
+export const StyledCardHeaderExtras = styled.div({
   display: "flex",
-  flex: "0 1 auto",
+  flex: "0 0 auto",
+  marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
-  overflowX: "auto",
-  "@media print": {
-    overflowX: "visible",
+  // Center a lone `st.badge` vertically in the slot without changing the text
+  // flow around it (`vertical-align: middle` on Markdown badges sits ~1px low).
+  // The `p` ancestor outranks `StyledStreamlitMarkdown`'s `span.stMarkdownBadge`
+  // rule, and `.stMarkdown` keeps badges in button or widget labels unchanged.
+  "& .stMarkdown p span.stMarkdownBadge": {
+    verticalAlign: "text-top",
   },
 })
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body.
+ * wrapper scrolls the body. Body toolbars sit beside their element, limited to
+ * this wrapper's height, so this wrapper reserves no space for them. The
+ * focus-ring padding keeps a focus ring on the first or last widget from being
+ * clipped by the scroll box; the negative margin keeps the body spacing intact.
  */
-export const StyledCardScrollBody = styled.div({
+export const StyledCardScrollBody = styled.div(({ theme }) => ({
   display: "flex",
   flexDirection: "column",
   flex: "1 1 0",
   minHeight: 0,
   overflowY: "auto",
-})
+  paddingBlock: theme.sizes.focusRingWidth,
+  marginBlock: `-${theme.sizes.focusRingWidth}`,
+}))

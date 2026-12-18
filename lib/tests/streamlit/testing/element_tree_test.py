@@ -4836,6 +4836,25 @@ def test_card_exposes_header_fields() -> None:
     assert list(at.get("card")) == list(at.card)
 
 
+def test_card_header_extras() -> None:
+    """``card.header_extras`` queries only the header slot."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card("Accounts", key="accounts") as card:
+            card.header_extras.button("Refresh")
+            st.text("body")
+
+    at = AppTest.from_function(script).run()
+
+    card = at.card[0]
+    assert [b.label for b in card.header_extras.button] == ["Refresh"]
+    assert len(card.header_extras.text) == 0
+    assert card.text[0].value == "body"
+    assert [b.label for b in card.button] == ["Refresh"]
+
+
 def test_card_defaults_and_nesting() -> None:
     """Card defaults match the proto, and cards can be nested."""
 

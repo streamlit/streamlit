@@ -8,7 +8,7 @@ Most community components are not maintained by Streamlit. They can break on Str
 
 | Instead of | Use |
 | --- | --- |
-| `streamlit-autorefresh` (`st_autorefresh`) | `@st.fragment(run_every=...)` on the section that should refresh. That reruns only the fragment, not the whole app. Do not loop the script. |
+| `streamlit-autorefresh` (`st_autorefresh`) | `@st.fragment(run_every=...)` on the section that should refresh, or `st.set_page_config(run_every=...)` (minimum 1 second) when the whole page needs to refresh. Do not loop the script. |
 | `streamlit-aggrid` | `st.dataframe` for sorting, search, and formatting, or `st.data_editor` for editing. `column_config` sets formats and editors. See [data-display.md](data-display.md). |
 | `streamlit-folium` (`st_folium`) | `st.map` for latitude/longitude points, or `st.pydeck_chart` for deck.gl maps. |
 | `streamlit-option-menu` | `st.navigation` when the menu switches app sections; `st.segmented_control` when it switches views within one page. |

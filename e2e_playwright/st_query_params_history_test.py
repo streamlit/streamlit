@@ -200,3 +200,76 @@ def test_switch_page_with_bound_widget_values_in_url(
     app.reload()
     wait_for_app_loaded(app)
     expect(get_radio_option(app, "EU").get_by_role("radio")).to_be_checked()
+
+
+def _click_page_link(app: Page, label: str) -> None:
+    app.get_by_role("link", name=label).click()
+    wait_for_app_run(app)
+
+
+def test_same_page_link_updates_url_and_query_params(
+    app: Page, app_base_url: str
+) -> None:
+    """A link to the current page applies its query params to the URL.
+
+    Regression test for https://github.com/streamlit/streamlit/issues/18316
+    """
+    goto_app(app, build_app_url(app_base_url, path="/query-params"))
+
+    _click_page_link(app, "Show A")
+
+    expect(app).to_have_url(re.compile(r"[?&]view=a$"))
+    expect_prefixed_markdown(app, "Query params:", "{'view': 'a'}", exact_match=True)
+
+    # An unrelated rerun keeps the params the link applied.
+    click_button(app, "Increment Query Param")
+
+    expect(app).to_have_url(re.compile(r"[?&]view=a(?:&|$)"))
+    expect_prefixed_markdown(
+        app, "Query params:", "{'view': 'a', 'value': '1'}", exact_match=True
+    )
+
+    _click_page_link(app, "Show B")
+
+    expect(app).to_have_url(re.compile(r"[?&]view=b$"))
+    expect(app).not_to_have_url(re.compile(r"[?&]value="))
+    expect_prefixed_markdown(app, "Query params:", "{'view': 'b'}", exact_match=True)
+
+    # Browser back returns to the previous link's params.
+    app.go_back()
+    wait_for_app_run(app)
+
+    expect(app).to_have_url(re.compile(r"[?&]view=a(?:&|$)"))
+    expect_prefixed_markdown(
+        app, "Query params:", "{'view': 'a', 'value': '1'}", exact_match=True
+    )
+
+
+def test_same_page_link_keeps_bound_params_and_clears_others(
+    app: Page, app_base_url: str
+) -> None:
+    """A link to the current page keeps widget-bound params and clears the rest."""
+    goto_app(
+        app,
+        build_app_url(
+            app_base_url,
+            path="/query-params",
+            query={"number": "3", "region": "EU", "foo": "bar"},
+        ),
+    )
+    expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
+
+    _click_page_link(app, "Clear params")
+
+    expect(app).to_have_url(re.compile(r"[?&]number=3(?:&|$)"))
+    expect(app).to_have_url(re.compile(r"[?&]region=EU(?:&|$)"))
+    expect(app).not_to_have_url(re.compile(r"[?&]foo="))
+    expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
+
+    _click_page_link(app, "Show A")
+
+    expect(app).to_have_url(re.compile(r"[?&]number=3(?:&|$)"))
+    expect(app).to_have_url(re.compile(r"[?&]region=EU(?:&|$)"))
+    expect(app).to_have_url(re.compile(r"[?&]view=a(?:&|$)"))
+    expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
+    expect_no_exception(app)
