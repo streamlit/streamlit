@@ -23,7 +23,7 @@ import {
 } from "@streamlit/protobuf"
 
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
-import { render, renderWithContexts } from "~lib/test_util"
+import { fireCopyEvent, render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import TimeInput, { type Props } from "./TimeInput"
@@ -3043,5 +3043,172 @@ describe("required", () => {
     )
     expect(hourSegment).toHaveTextContent("HH")
     expect(minuteSegment).toHaveTextContent("mm")
+  })
+})
+
+describe("TimeInput no-op interactions", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // Wait for WidgetStateManager's macrotask flush so a missed rerun would still be observed.
+  async function flushScheduledRerun(): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+
+  function renderWithRerunSpy(): {
+    sendRerunBackMsg: ReturnType<typeof vi.fn>
+    setStringValueSpy: ReturnType<typeof vi.spyOn>
+  } {
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({ default: "12:45" }, { widgetMgr })
+    const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
+    render(<TimeInput {...props} />)
+    setStringValueSpy.mockClear()
+    sendRerunBackMsg.mockClear()
+    return { sendRerunBackMsg, setStringValueSpy }
+  }
+
+  it.each([
+    { segment: "hour", paste: "12:45" },
+    { segment: "hour", paste: "12" },
+    { segment: "minute", paste: "45" },
+  ])(
+    "does not commit or rerun when pasting $paste into the $segment segment",
+    async ({ segment, paste }) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, setStringValueSpy } = renderWithRerunSpy()
+
+      const [hourSegment, minuteSegment] = screen.getAllByRole("spinbutton")
+      await user.click(segment === "hour" ? hourSegment : minuteSegment)
+      await user.paste(paste)
+      await user.tab()
+      await flushScheduledRerun()
+
+      expect(hourSegment).toHaveTextContent("12")
+      expect(minuteSegment).toHaveTextContent("45")
+      expect(setStringValueSpy).not.toHaveBeenCalled()
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    }
+  )
+
+  it("still commits and reruns when pasting a different time", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringValueSpy } = renderWithRerunSpy()
+
+    const [hourSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.paste("08:30")
+    await flushScheduledRerun()
+
+    expect(setStringValueSpy).toHaveBeenCalledExactlyOnceWith(
+      "123",
+      "08:30",
+      expect.objectContaining({ fromUser: true })
+    )
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+  })
+})
+
+describe("TimeInput copy handling", () => {
+  it.each([
+    { desc: "HH:MM", props: { default: "12:45" }, expected: "12:45" },
+    {
+      desc: "HH:MM:SS with a seconds step",
+      props: { default: "12:44:15", step: 30 },
+      expected: "12:44:15",
+    },
+    {
+      desc: "24-hour text when the field shows AM/PM",
+      props: { default: "14:30", format: "12h" },
+      expected: "14:30",
+    },
+  ])("copies the displayed time as $desc", ({ props, expected }) => {
+    render(<TimeInput {...getProps(props)} />)
+
+    const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+    expect(copied.text).toBe(expected)
+    expect(copied.defaultPrevented).toBe(true)
+  })
+
+  it("leaves the default copy alone when the field is empty", () => {
+    render(<TimeInput {...getProps({ default: undefined })} />)
+
+    const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it("leaves the default copy alone when a segment is cleared", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment, minuteSegment] = screen.getAllByRole("spinbutton")
+    await user.click(minuteSegment)
+    await user.keyboard("{Backspace}{Backspace}")
+    const copied = fireCopyEvent(hourSegment)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+
+  it("leaves the default copy alone while a rejected paste is shown", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.paste("25:00")
+    expect(hourSegment).toHaveTextContent("25")
+    const copied = fireCopyEvent(hourSegment)
+
+    expect(copied.text).toBeNull()
+    expect(copied.defaultPrevented).toBe(false)
+  })
+})
+
+describe("TimeInput focus from field wrapper", () => {
+  it("focuses a segment when the field wrapper is pressed", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps()} />)
+    const display = screen.getByTestId("stTimeInputTimeDisplay")
+    expect(document.body).toHaveFocus()
+
+    await user.click(display)
+
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    expect(display).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it("keeps focus in the field when the error icon is pressed", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({ default: "12:45" })} />)
+
+    const [hourSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.paste("25:00")
+    await user.click(screen.getByTestId("stTimeInputError"))
+
+    expect(screen.getByTestId("stTimeInputError")).toBeVisible()
+    expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+  })
+
+  it("does not focus a segment when the field is disabled", async () => {
+    const user = userEvent.setup()
+    render(<TimeInput {...getProps({}, { disabled: true })} />)
+
+    await user.click(screen.getByTestId("stTimeInputTimeDisplay"))
+
+    expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
   })
 })

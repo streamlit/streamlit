@@ -25,7 +25,7 @@ from streamlit.errors import (
     StreamlitMissingRequiredParameterError,
     StreamlitValueError,
 )
-from streamlit.navigation.page import Page
+from streamlit.navigation.page import Page, _raise_if_page_created_outside_run
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.Navigation_pb2 import Navigation as NavigationProto
 from streamlit.runtime.metrics_util import gather_metrics
@@ -49,6 +49,7 @@ def convert_to_streamlit_page(
 ) -> Page:
     """Convert various input types to Page objects."""
     if isinstance(page_input, Page):
+        _raise_if_page_created_outside_run(page_input, raise_only_in_script_run=True)
         return page_input
 
     if isinstance(page_input, str):
@@ -478,6 +479,7 @@ def _navigation(
                 "icon": page.icon,
                 "script_path": script_path,
                 "url_pathname": page.url_path,
+                "help": page.help,
             }
 
     msg = ForwardMsg()
@@ -535,6 +537,7 @@ def _navigation(
             p.section_header = section_header
             p.url_pathname = page.url_path
             p.is_hidden = page._visibility == "hidden"
+            p.help = page.help
             _set_external_url(p, page)
 
     # Inform our page manager about the set of pages we have and resolve the page

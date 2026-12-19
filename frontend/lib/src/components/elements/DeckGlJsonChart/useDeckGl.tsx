@@ -26,6 +26,7 @@ import JSON5 from "json5"
 import { isEqual } from "lodash-es"
 
 import type { DeckGlJsonChart as DeckGlJsonChartProto } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { shouldWidthStretch } from "~lib/components/core/Layout/utils"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
@@ -47,6 +48,7 @@ import type {
   ParsedDeckGlConfig,
 } from "./types"
 import {
+  applyMissingPydeckPrimaryColors,
   type FillFunction,
   getContextualFillColor,
   LAYER_TYPE_TO_FILL_FUNCTION,
@@ -223,9 +225,9 @@ function getStateFromWidgetMgr(
   }
 
   const stringValue = widgetMgr.getStringValue(element)
-  const currState: DeckGlElementState | null = stringValue
-    ? JSON5.parse(stringValue)
-    : null
+  const currState = isNullOrEmptyString(stringValue)
+    ? null
+    : JSON5.parse<DeckGlElementState>(stringValue)
 
   return currState ?? EMPTY_STATE
 }
@@ -482,27 +484,33 @@ export const useDeckGl = (props: UseDeckGlProps): UseDeckGlShape => {
       jsonCopy.mapProvider === "carto" ||
       jsonCopy.mapStyle?.includes("cartocdn") === true
 
-    if (isUsingCarto && !jsonCopy.cartoKey) {
+    if (isUsingCarto && isNullOrEmptyString(jsonCopy.cartoKey)) {
       jsonCopy.cartoKey = CARTO_STREAMLIT_API_KEY
     }
 
     if (jsonCopy.layers) {
-      // Resolve st.map's "primary" fill placeholder before selection styling
-      // or Deck.gl conversion so default markers use the active theme primary.
+      // Fill omitted pydeck layer colors with the theme primary, then resolve
+      // st.map's "primary" placeholder, before selection styling or Deck.gl
+      // conversion.
       jsonCopy.layers = jsonCopy.layers.map(layer => {
         if (!layer || Array.isArray(layer)) {
           return layer
         }
 
-        const resolvedFillColor = resolveMapPrimaryFillColor(
-          layer.getFillColor,
+        const withPydeckDefaults = applyMissingPydeckPrimaryColors(
+          layer,
           theme.colors.primary
         )
-        if (resolvedFillColor === layer.getFillColor) {
-          return layer
+
+        const resolvedFillColor = resolveMapPrimaryFillColor(
+          withPydeckDefaults.getFillColor,
+          theme.colors.primary
+        )
+        if (resolvedFillColor === withPydeckDefaults.getFillColor) {
+          return withPydeckDefaults
         }
 
-        return { ...layer, getFillColor: resolvedFillColor }
+        return { ...withPydeckDefaults, getFillColor: resolvedFillColor }
       })
 
       // Build a map of layer IDs to data lengths for validation
@@ -559,14 +567,19 @@ export const useDeckGl = (props: UseDeckGlProps): UseDeckGlShape => {
 
         const clonedLayer = { ...layer }
         fillFunctions.forEach(fillFunction => {
+          // Merge per accessor so earlier fill triggers (and unrelated keys)
+          // aren't dropped when a layer has multiple fill functions.
           clonedLayer.updateTriggers = {
-            // Tell Deck.gl to recompute the fill color when the selection changes.
-            // Without this, objects in layers will have stale colors when selection changes.
+            ...clonedLayer.updateTriggers,
+            // Deck.gl reruns this accessor only when its trigger changes, so
+            // include the selection and the theme primary to avoid stale fill
+            // colors.
             // @see https://deck.gl/docs/api-reference/core/layer#updatetriggers
             [fillFunction]: [
               ...toUpdateTriggerList(layer.updateTriggers?.[fillFunction]),
               selectedIndices,
               anyLayersHaveSelection,
+              theme.colors.primary,
             ],
           }
 
@@ -637,7 +650,7 @@ export const useDeckGl = (props: UseDeckGlProps): UseDeckGlShape => {
     }
 
     if (
-      !cartoKey &&
+      isNullOrEmptyString(cartoKey) &&
       typeof mapStyle === "string" &&
       mapStyle.includes("cartocdn")
     ) {
@@ -703,9 +716,9 @@ export const useDeckGl = (props: UseDeckGlProps): UseDeckGlShape => {
         tooltip
       )
 
-      if (parsedTooltip.html) {
+      if (!isNullOrEmptyString(parsedTooltip.html)) {
         parsedTooltip.html = interpolate(info, parsedTooltip.html, true)
-      } else if (parsedTooltip.text) {
+      } else if (!isNullOrEmptyString(parsedTooltip.text)) {
         parsedTooltip.text = interpolate(info, parsedTooltip.text)
       } else {
         // A tooltip with neither html nor text has nothing to render; returning

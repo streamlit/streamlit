@@ -25,6 +25,7 @@ import {
 } from "react"
 
 import type { DownloadButton as DownloadButtonProto } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { BackendOperationContext } from "~lib/components/core/BackendOperationContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
@@ -35,6 +36,7 @@ import BaseButton, {
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { mapProtoIconPosition } from "~lib/components/shared/BaseButton/iconPosition"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import useTimeout from "~lib/hooks/useTimeout"
@@ -60,6 +62,7 @@ function DownloadButton(props: Props): ReactElement {
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
   const addTitleTooltip = !wrap && !help
+  const controlSize = useButtonControlSize(element.size)
 
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,7 +95,7 @@ function DownloadButton(props: Props): ReactElement {
   }, [downloadUrl, endpoints, deferredFileId, url])
 
   const handleDeferredDownload = useCallback(async (): Promise<void> => {
-    if (!backendOperationClient || !deferredFileId) {
+    if (!backendOperationClient || isNullOrEmptyString(deferredFileId)) {
       setError("Deferred download not properly configured")
       return
     }
@@ -190,7 +193,7 @@ function DownloadButton(props: Props): ReactElement {
 
   // Clear error after 5 seconds
   useEffect(() => {
-    if (error) {
+    if (!isNullOrEmptyString(error)) {
       restartErrorTimeout()
     } else {
       clearErrorTimeout()
@@ -203,6 +206,7 @@ function DownloadButton(props: Props): ReactElement {
         <BaseButton
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           disabled={disabled || isLoading}
           onClick={handleDownloadClick}
           containerWidth={true}
@@ -217,7 +221,7 @@ function DownloadButton(props: Props): ReactElement {
           />
         </BaseButton>
       </BaseButtonTooltip>
-      {error && (
+      {!isNullOrEmptyString(error) && (
         <StyledErrorMessage data-testid="stDownloadButtonError">
           {error}
         </StyledErrorMessage>

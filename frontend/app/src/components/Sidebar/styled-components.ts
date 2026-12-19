@@ -90,10 +90,20 @@ export const StyledSidebar = styled.section<StyledSidebarProps>(
 
       [`@media print`]: {
         display: isCollapsed ? "none" : "initial",
-        // set to auto, otherwise the sidebar does not take up the whole page
+        // Stay a side column as tall as the printed main content, so its
+        // background does not end partway down the page. A max-height of
+        // one page would clip a sidebar that is longer than the page.
+        alignSelf: "stretch",
         height: "auto !important",
-        // set maxHeight to little bit less than 100%, otherwise the sidebar might start a mostly blank page
-        maxHeight: "99%",
+        maxHeight: "none !important",
+        // Override the inline width from re-resizable (set by
+        // `st.set_page_config(initial_sidebar_state=<int>)` or by dragging)
+        // with `minSidebarWidth`, so a wide sidebar does not crowd out the
+        // main column when printed.
+        width: `${theme.sizes.minSidebarWidth} !important`,
+        minWidth: `${theme.sizes.minSidebarWidth} !important`,
+        maxWidth: `${theme.sizes.minSidebarWidth} !important`,
+        flex: `0 0 ${theme.sizes.minSidebarWidth}`,
         // on Chrome, sth. adds a box-shadow in printing mode which looks weird
         boxShadow: "none",
       },
@@ -146,6 +156,14 @@ export const StyledSidebarContent = styled.div<StyledSidebarContentProps>(
     scrollbarGutter: "stable both-edges",
     paddingLeft: getSidebarHorizontalSpacing(theme, scrollbarGutterSize),
     paddingRight: getSidebarHorizontalSpacing(theme, scrollbarGutterSize),
+
+    "@media print": {
+      // The on-screen scroller clips anything past one page. Let the column
+      // print through to the next page instead.
+      height: "auto",
+      maxHeight: "none",
+      overflow: "visible",
+    },
   })
 )
 
@@ -209,7 +227,31 @@ export const StyledSidebarHeaderContainer =
     }
   )
 
+/** Logo wrappers set minWidth: 0 so a wide image can shrink below its
+ * intrinsic width instead of crowding the collapse button. */
+export const StyledSidebarLogoSlot = styled.div({
+  display: "flex",
+  alignItems: "center",
+  flex: "1 1 auto",
+  minWidth: 0,
+  maxWidth: "100%",
+})
+
+export const StyledLogoInnerWrap = styled.div({
+  maxWidth: "100%",
+  minWidth: 0,
+  display: "flex",
+})
+
+// Keeps logos inside the header row. The sidebar header and app header share
+// theme.sizes.headerHeight.
+const logoMaxHeight = (theme: EmotionTheme): string =>
+  `calc(${theme.sizes.headerHeight} - 2 * ${theme.spacing.twoXS})`
+
 export const StyledLogoLink = styled.a({
+  maxWidth: "100%",
+  minWidth: 0,
+  display: "flex",
   "&:hover": {
     opacity: "0.7",
   },
@@ -221,6 +263,9 @@ export const StyledLogoButton = styled.button({
   border: "none",
   padding: 0,
   cursor: "pointer",
+  maxWidth: "100%",
+  minWidth: 0,
+  display: "flex",
   "&:hover": {
     opacity: "0.7",
   },
@@ -228,10 +273,18 @@ export const StyledLogoButton = styled.button({
 
 interface StyledLogoProps {
   size: string
+  sizePx?: number
   sidebarWidth?: string
 }
 
-function translateLogoHeight(theme: EmotionTheme, size: string): string {
+function translateLogoHeight(
+  theme: EmotionTheme,
+  size: string,
+  sizePx?: number
+): string {
+  if (sizePx && sizePx > 0) {
+    return `${sizePx}px`
+  }
   if (size === "small") {
     return theme.sizes.smallLogoHeight
   } else if (size === "large") {
@@ -241,33 +294,69 @@ function translateLogoHeight(theme: EmotionTheme, size: string): string {
   return theme.sizes.defaultLogoHeight
 }
 
-export const StyledLogo = styled.img<StyledLogoProps>(({ theme, size }) => ({
-  height: translateLogoHeight(theme, size),
-  // Extra margin to align small logo with sidebar collapse arrow
-  marginTop: size === "small" ? theme.spacing.xs : theme.spacing.twoXS,
-  marginBottom: size === "small" ? theme.spacing.xs : theme.spacing.twoXS,
-  marginLeft: theme.spacing.none,
-  zIndex: theme.zIndices.header,
-  objectFit: "contain",
-  objectPosition: "left",
-  verticalAlign: "middle",
-  maxWidth: `100%`,
-}))
+function logoVerticalMargin(
+  theme: EmotionTheme,
+  size: string,
+  sizePx?: number
+): string {
+  // Extra margin to align the small preset with the sidebar collapse arrow.
+  // Pixel sizes use the default (non-small) margin.
+  if (!sizePx && size === "small") {
+    return theme.spacing.xs
+  }
+  return theme.spacing.twoXS
+}
+
+const logoBoxStyles = ({
+  theme,
+  size,
+  sizePx,
+}: {
+  theme: EmotionTheme
+  size: string
+  sizePx?: number
+}): Record<string, string> => {
+  const requestedHeight = translateLogoHeight(theme, size, sizePx)
+  // Presets always fit the header row; only author-supplied pixel heights
+  // need the cap.
+  const height =
+    sizePx && sizePx > 0
+      ? `min(${requestedHeight}, ${logoMaxHeight(theme)})`
+      : requestedHeight
+  const verticalMargin = logoVerticalMargin(theme, size, sizePx)
+  return {
+    height,
+    marginTop: verticalMargin,
+    marginBottom: verticalMargin,
+    marginLeft: theme.spacing.none,
+    maxWidth: "100%",
+  }
+}
+
+export const StyledLogo = styled.img<StyledLogoProps>(
+  ({ theme, size, sizePx }) => ({
+    ...logoBoxStyles({ theme, size, sizePx }),
+    zIndex: theme.zIndices.header,
+    objectFit: "contain",
+    objectPosition: "left",
+    verticalAlign: "middle",
+  })
+)
 
 export const StyledIconLogo = styled.div<StyledLogoProps>(
-  ({ theme, size }) => ({
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "flex-start",
-    height: translateLogoHeight(theme, size),
-    marginTop: size === "small" ? theme.spacing.xs : theme.spacing.twoXS,
-    marginBottom: size === "small" ? theme.spacing.xs : theme.spacing.twoXS,
-    marginLeft: theme.spacing.none,
-    zIndex: theme.zIndices.header,
-    fontSize: translateLogoHeight(theme, size),
-    lineHeight: theme.lineHeights.none,
-    color: theme.colors.bodyText,
-  })
+  ({ theme, size, sizePx }) => {
+    const boxStyles = logoBoxStyles({ theme, size, sizePx })
+    return {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "flex-start",
+      ...boxStyles,
+      zIndex: theme.zIndices.header,
+      fontSize: boxStyles.height,
+      lineHeight: theme.lineHeights.none,
+      color: theme.colors.bodyText,
+    }
+  }
 )
 
 export const StyledNoLogoSpacer = styled.div(({ theme }) => ({
@@ -283,6 +372,7 @@ export const StyledCollapseSidebarButton =
     ({ showSidebarCollapse, theme }) => {
       return {
         display: "inline",
+        flexShrink: 0,
         visibility: showSidebarCollapse ? "visible" : "hidden",
         marginLeft: theme.spacing.sm,
         transition: "left 300ms",

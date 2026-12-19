@@ -16,11 +16,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from streamlit import env_util
 from streamlit.errors import StreamlitMaxRetriesError
 from streamlit.logger import get_logger
 from streamlit.util import repr_
@@ -60,8 +62,9 @@ class PollingPathWatcher:
         """Constructor.
 
         You do not need to retain a reference to a PollingPathWatcher to
-        prevent it from being garbage collected. (The global _executor object
-        retains references to all active instances.)
+        prevent it from being garbage collected. (The executor's queued task,
+        or on Emscripten the event loop's timer, keeps a reference to every
+        active instance.)
         """
         # TODO(vdonato): Modernize this by switching to pathlib.
         self._path = Path(path)  # Changed to pathlib.Path
@@ -86,6 +89,14 @@ class PollingPathWatcher:
         return repr_(self)
 
     def _schedule(self) -> None:
+        if env_util.IS_EMSCRIPTEN:
+            # Emscripten (Pyodide) can't start the executor's threads, so the
+            # next check runs on the host's event loop instead.
+            asyncio.get_running_loop().call_later(
+                _POLLING_PERIOD_SECS, self._check_if_path_changed
+            )
+            return
+
         def task() -> None:
             time.sleep(_POLLING_PERIOD_SECS)
             self._check_if_path_changed()

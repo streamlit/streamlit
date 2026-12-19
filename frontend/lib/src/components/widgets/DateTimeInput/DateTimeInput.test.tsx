@@ -31,7 +31,7 @@ import {
   LabelVisibility as LabelVisibilityProto,
 } from "@streamlit/protobuf"
 
-import { render } from "~lib/test_util"
+import { fireCopyEvent, render } from "~lib/test_util"
 import { type FormsData, WidgetStateManager } from "~lib/WidgetStateManager"
 
 import DateTimeInput, { type Props } from "./DateTimeInput"
@@ -489,6 +489,56 @@ describe("DateTimeInput widget", () => {
       render(<DateTimeInput {...props} />)
       expect(screen.getByTestId("stDateTimeInput")).toBeVisible()
     })
+
+    it("shows a seconds segment when step is not divisible by 60", () => {
+      const props = getProps({
+        default: ["2025-11-19T16:45:30"],
+        step: 30,
+      })
+      render(<DateTimeInput {...props} />)
+
+      const segments = screen.getAllByRole("spinbutton")
+      // year, month, day, hour, minute, second
+      expect(segments).toHaveLength(6)
+      expect(segments[5]).toHaveAttribute("aria-valuenow", "30")
+    })
+
+    it("snaps second ArrowUp to the next step boundary (step=30)", async () => {
+      const user = userEvent.setup()
+      const props = getProps({
+        default: ["2025-11-19T16:45:00"],
+        step: 30,
+        min: "2025-11-01T00:00:00",
+        max: "2025-11-30T23:59:59",
+      })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(
+        <div>
+          <DateTimeInput {...props} />
+          <button data-testid="outside">outside</button>
+        </div>
+      )
+      spy.mockClear()
+
+      const secondSegment = screen
+        .getAllByRole("spinbutton")
+        .find(s => s.getAttribute("data-type") === "second")
+      await user.click(secondSegment as HTMLElement)
+      await user.keyboard("{ArrowUp}")
+      await user.click(screen.getByTestId("outside"))
+
+      await waitFor(() => {
+        expect(spy).toHaveBeenCalledWith(
+          props.element.id,
+          ["2025-11-19T16:45:30"],
+          {
+            formId: props.element.formId,
+            fragmentId: undefined,
+            fromUser: true,
+          }
+        )
+      })
+    })
   })
 
   describe("Clearable behavior", () => {
@@ -572,6 +622,78 @@ describe("DateTimeInput widget", () => {
         ).not.toBeInTheDocument()
       })
       expect(yearSegment).toHaveTextContent("2025")
+    })
+  })
+
+  describe("Focus from field wrapper", () => {
+    it("focuses a segment when the field wrapper is pressed", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps()} />)
+      expect(document.body).toHaveFocus()
+
+      await user.click(screen.getByTestId("stDateTimeInputField"))
+
+      expect(document.activeElement).toHaveAttribute("role", "spinbutton")
+    })
+
+    it("does not focus a segment when the disabled field is pressed", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps({}, true)} />)
+
+      await user.click(screen.getByTestId("stDateTimeInputField"))
+
+      expect(document.activeElement).not.toHaveAttribute("role", "spinbutton")
+    })
+  })
+
+  describe("Copy handling", () => {
+    it("copies the datetime in the widget format", () => {
+      const props = getProps({
+        default: ["2025-11-19T16:45"],
+        format: "DD.MM.YYYY",
+      })
+      render(<DateTimeInput {...props} />)
+
+      const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+      expect(copied.text).toBe("19.11.2025, 16:45")
+      expect(copied.defaultPrevented).toBe(true)
+    })
+
+    it("includes seconds when the step is below one minute", () => {
+      const props = getProps({
+        default: ["2025-11-19T16:45:30"],
+        step: 1,
+      })
+      render(<DateTimeInput {...props} />)
+
+      expect(fireCopyEvent(screen.getAllByRole("spinbutton")[0]).text).toBe(
+        "2025/11/19, 16:45:30"
+      )
+    })
+
+    it("leaves the default copy alone when a segment is cleared", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: ["2025-11-19T16:45"] })
+      render(<DateTimeInput {...props} />)
+
+      // Segments: year, month, day, hour, minute.
+      const segments = screen.getAllByRole("spinbutton")
+      await clearSegment(user, segments[4])
+      const copied = fireCopyEvent(segments[0])
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
+    })
+
+    it("leaves the default copy alone when the field is empty", () => {
+      const props = getProps({ default: [] })
+      render(<DateTimeInput {...props} />)
+
+      const copied = fireCopyEvent(screen.getAllByRole("spinbutton")[0])
+
+      expect(copied.text).toBeNull()
+      expect(copied.defaultPrevented).toBe(false)
     })
   })
 
@@ -2415,8 +2537,8 @@ describe("DateTimeInput widget", () => {
 
       // Doubles as the guard for getTypedTimeFromDom's assumptions: exactly two
       // segments in the whole popover means no dayPeriod segment (hourCycle 24)
-      // and no seconds segment, and that no other control there reports an
-      // hour/minute the resolver could pick up by mistake.
+      // under the default minute-granular step, and that no other control there
+      // reports an hour/minute the resolver could pick up by mistake.
       const popoverSegments = within(
         screen.getByTestId("stDateTimeInputCalendar")
       ).getAllByRole("spinbutton")

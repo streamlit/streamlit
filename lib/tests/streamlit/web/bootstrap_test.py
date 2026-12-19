@@ -15,12 +15,15 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 import os.path
 import sys
+import threading
 import types
 from contextlib import contextmanager
 from io import StringIO
+from typing import Any
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import Mock, mock_open, patch
 
@@ -376,6 +379,7 @@ class BootstrapPrintTest(IsolatedAsyncioTestCase):
     @patch("streamlit.web.bootstrap.asyncio.get_running_loop", Mock())
     @patch.object(Secrets, "_parse", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+    @patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_static_folder_warning")
     def test_maybe_print_static_folder_warning_called_once_on_server_start(
         self, mock_maybe_print_static_folder_warning
@@ -499,6 +503,7 @@ class BootstrapPrintTest(IsolatedAsyncioTestCase):
     @patch("streamlit.web.bootstrap.asyncio.get_running_loop", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_static_folder_warning", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+    @patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
     @patch.object(Secrets, "_parse")
     def test_load_secrets(self, mock_load_secrets):
         """We should load secrets.toml on startup."""
@@ -508,6 +513,7 @@ class BootstrapPrintTest(IsolatedAsyncioTestCase):
     @patch("streamlit.web.bootstrap.asyncio.get_running_loop", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_static_folder_warning", Mock())
     @patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+    @patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
     @patch("streamlit.web.bootstrap._LOGGER.exception")
     @patch.object(Secrets, "_parse")
     def test_log_secret_load_error(self, mock_load_secrets, mock_log_exception):
@@ -640,6 +646,58 @@ class BootstrapSecretsLoadTest(TestCase):
         mock_log.assert_not_called()
         assert os.environ["SMTP_PASSWORD"] == "synthetic-secret-value"
         assert os.environ["SMTP_PORT"] == "587"
+
+
+def test_prepare_streamlit_environment_rejects_invalid_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup fails with the `streamlit run` message for an invalid env var."""
+    monkeypatch.setenv("STREAMLIT_SERVER_MAX_UPLOAD_SIZE", "abc")
+
+    with (
+        patch.object(bootstrap, "_initialize_mimetypes") as initialize_mimetypes,
+        pytest.raises(
+            RuntimeError,
+            match=(
+                r"Invalid value for '--server\.maxUploadSize' "
+                r"\(env var: 'STREAMLIT_SERVER_MAX_UPLOAD_SIZE'\): "
+                r".*not a valid integer"
+            ),
+        ),
+    ):
+        bootstrap.prepare_streamlit_environment("app.py")
+
+    initialize_mimetypes.assert_not_called()
+
+
+@pytest.mark.parametrize("click_loaded", [True, False])
+def test_prepare_streamlit_environment_reraises_other_validation_errors(
+    click_loaded: bool,
+) -> None:
+    """An error from env var validation that isn't a Click error propagates as is.
+
+    Without click loaded, as on hosts that don't install it, the handler
+    doesn't import it either.
+    """
+    error = OSError("unexpected")
+
+    with (
+        patch.dict(sys.modules),
+        patch.object(bootstrap.config, "_validate_env_vars", side_effect=error),
+        patch.object(bootstrap, "_initialize_mimetypes") as initialize_mimetypes,
+    ):
+        if click_loaded:
+            importlib.import_module("click")
+        else:
+            sys.modules.pop("click", None)
+
+        with pytest.raises(OSError, match="unexpected") as exc_info:
+            bootstrap.prepare_streamlit_environment("app.py")
+
+        assert ("click" in sys.modules) is click_loaded
+
+    assert exc_info.value is error
+    initialize_mimetypes.assert_not_called()
 
 
 class BootstrapRunTest(IsolatedAsyncioTestCase):
@@ -802,6 +860,7 @@ class BootstrapUvloopTest(TestCase):
 class BootstrapAsgiTest(IsolatedAsyncioTestCase):
     """Test bootstrap functions for ASGI app mode."""
 
+    @patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
     @patch("streamlit.web.bootstrap.report_watchdog_availability")
     @patch("streamlit.web.bootstrap._install_config_watchers")
     @patch("streamlit.web.bootstrap._fix_sys_argv")
@@ -957,6 +1016,7 @@ class BootstrapPydeckMapboxTest(TestCase):
 @patch("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
 @patch("streamlit.web.bootstrap._print_url", Mock())
 @patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+@patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
 @patch("streamlit.web.bootstrap.cli_util.open_browser")
 class BootstrapOnServerStartBrowserTest(IsolatedAsyncioTestCase):
     """Tests for the maybe_open_browser path inside _on_server_start."""
@@ -1079,3 +1139,334 @@ class BootstrapPrintUrlSpecificAddressTest(IsolatedAsyncioTestCase):
         # Should not also show the localhost/network URLs.
         assert "Local URL" not in out
         assert "Network URL" not in out
+
+
+@patch("streamlit.web.bootstrap.asyncio.get_running_loop", Mock())
+@patch("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
+@patch("streamlit.web.bootstrap._print_url", Mock())
+@patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+@patch("streamlit.web.bootstrap._update_global_skills_in_background")
+def test_on_server_start_updates_global_skills(mock_update: Mock) -> None:
+    """Starting the server kicks off the background global skills update."""
+    bootstrap._on_server_start(Mock())
+
+    mock_update.assert_called_once_with()
+
+
+@patch("streamlit.web.bootstrap.report_watchdog_availability", Mock())
+@patch("streamlit.web.bootstrap._install_config_watchers", Mock())
+@patch("streamlit.web.bootstrap._fix_sys_argv", Mock())
+@patch("streamlit.web.bootstrap._fix_sys_path", Mock())
+@patch("streamlit.web.bootstrap._update_global_skills_in_background")
+def test_asgi_app_run_context_updates_global_skills(mock_update: Mock) -> None:
+    """Launching an st.App from the CLI also kicks off the global skills update."""
+    with patch.object(config, "_server_mode", None):
+        bootstrap._prepare_asgi_app_run_context("/path/to/main.py", [], {})
+
+    mock_update.assert_called_once_with()
+
+
+@patch_config_options({"server.headless": False})
+def test_global_skills_update_runs_in_a_daemon_thread() -> None:
+    """The update runs in a daemon thread, so it neither delays startup nor
+    blocks the process from exiting.
+    """
+    threads: list[threading.Thread] = []
+    real_thread = threading.Thread
+
+    def make_thread(*args: Any, **kwargs: Any) -> threading.Thread:
+        thread = real_thread(*args, **kwargs)
+        threads.append(thread)
+        return thread
+
+    with (
+        patch("streamlit.web.skills.update_global_skills") as mock_update,
+        patch.object(bootstrap.threading, "Thread", side_effect=make_thread),
+    ):
+        bootstrap._update_global_skills_in_background()
+        assert len(threads) == 1
+        threads[0].join(timeout=10)
+
+    assert threads[0].daemon
+    mock_update.assert_called_once_with()
+
+
+@patch_config_options({"server.headless": True})
+def test_headless_start_skips_global_skills_update() -> None:
+    """Headless starts, such as deployments and CI, never start the update."""
+    with patch.object(bootstrap.threading, "Thread") as mock_thread:
+        bootstrap._update_global_skills_in_background()
+
+    mock_thread.assert_not_called()
+
+
+@patch_config_options({"server.headless": False})
+def test_global_skills_update_errors_never_escape() -> None:
+    """Neither a failing update nor a thread that cannot start reaches the caller
+    or the thread exception hook.
+    """
+    with (
+        patch(
+            "streamlit.web.skills.update_global_skills",
+            side_effect=RuntimeError("boom"),
+        ),
+        patch.object(threading, "excepthook") as mock_excepthook,
+    ):
+        bootstrap._update_global_skills_in_background()
+        for thread in threading.enumerate():
+            if thread.name == "GlobalSkillsUpdate":
+                thread.join(timeout=10)
+
+    mock_excepthook.assert_not_called()
+
+    with (
+        patch.object(
+            bootstrap.threading, "Thread", side_effect=RuntimeError("can't start")
+        ),
+        patch.object(bootstrap, "_LOGGER") as mock_logger,
+    ):
+        bootstrap._update_global_skills_in_background()
+
+    mock_logger.debug.assert_called_once_with(
+        "Could not start the global skills update", exc_info=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("is_windows", "uvloop_installed"),
+    [(True, True), (False, False)],
+    ids=["windows", "uvloop_missing"],
+)
+def test_try_install_uvloop_skips_install(
+    is_windows: bool, uvloop_installed: bool
+) -> None:
+    """uvloop is not installed on Windows or when the package is missing."""
+    fake_install = Mock(name="install")
+    fake_uvloop = types.ModuleType("uvloop")
+    fake_uvloop.install = fake_install
+
+    with (
+        patch.object(bootstrap.env_util, "IS_WINDOWS", is_windows),
+        patch.dict(
+            "sys.modules", {"uvloop": fake_uvloop if uvloop_installed else None}
+        ),
+        patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+    ):
+        bootstrap._try_install_uvloop()
+
+    fake_install.assert_not_called()
+    mock_warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("install_side_effect", "expect_warning"),
+    [(None, False), (RuntimeError("boom"), True)],
+    ids=["success", "install_fails"],
+)
+def test_try_install_uvloop_calls_install(
+    install_side_effect: Exception | None, expect_warning: bool
+) -> None:
+    """uvloop.install() is called, and a failure falls back with a warning."""
+    fake_uvloop = types.ModuleType("uvloop")
+    fake_uvloop.install = Mock(name="install", side_effect=install_side_effect)
+
+    with (
+        patch.object(bootstrap.env_util, "IS_WINDOWS", False),
+        patch.dict("sys.modules", {"uvloop": fake_uvloop}),
+        patch.object(bootstrap._LOGGER, "warning") as mock_warning,
+    ):
+        bootstrap._try_install_uvloop()
+
+    fake_uvloop.install.assert_called_once_with()
+    assert mock_warning.called is expect_warning
+
+
+@patch("streamlit.web.bootstrap.prepare_streamlit_environment", Mock())
+@patch("streamlit.web.bootstrap._print_url", Mock())
+@patch("streamlit.web.bootstrap._maybe_print_skills_recommendation", Mock())
+@patch("streamlit.web.bootstrap._update_global_skills_in_background", Mock())
+@patch("streamlit.web.bootstrap.report_watchdog_availability", Mock())
+@patch("streamlit.web.bootstrap.cli_util.open_browser")
+@patch("streamlit.web.bootstrap.asyncio.get_running_loop")
+def test_on_server_start_opens_browser_at_browser_server_address(
+    mock_get_running_loop: Mock, mock_open_browser: Mock
+) -> None:
+    """A manually set browser.serverAddress takes precedence over server.address."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(
+        {"browser.serverAddress": True, "server.address": True}
+    )
+    mock_get_option = testutil.build_mock_config_get_option(
+        {
+            "server.headless": False,
+            "browser.serverAddress": "my-app.example.com",
+            "server.address": "10.0.0.5",
+            "browser.serverPort": 8501,
+            "server.baseUrlPath": "",
+            "server.sslCertFile": None,
+            "global.developmentMode": False,
+        }
+    )
+
+    with (
+        patch.object(config, "get_option", new=mock_get_option),
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+    ):
+        bootstrap._on_server_start(Mock(is_running_hello=False))
+        maybe_open_browser = mock_get_running_loop.return_value.call_soon.call_args[0][
+            0
+        ]
+        maybe_open_browser()
+
+    mock_open_browser.assert_called_once_with("http://my-app.example.com:8501")
+
+
+def test_print_url_omits_agent_api_when_disabled(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When server.enableAgentApi is False, startup output omits agent endpoints."""
+    with (
+        patch("streamlit.net_util.get_internal_ip", return_value="internal-ip"),
+        patch_config_options(
+            {
+                "server.enableAgentApi": False,
+                "server.headless": False,
+                "server.port": 8501,
+                "global.developmentMode": False,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert "Local URL: http://localhost:8501" in out
+    assert "Agent API:" not in out
+    assert "MCP Server:" not in out
+    assert "_stcore/agent/" not in out
+
+
+@pytest.mark.parametrize(
+    ("config_options", "manually_set", "expected_base"),
+    [
+        pytest.param(
+            {"server.headless": False, "server.port": 8501},
+            {"browser.serverAddress": False, "server.address": False},
+            "http://localhost:8501",
+            id="default-local",
+        ),
+        pytest.param(
+            {"server.headless": True, "server.port": 8501},
+            {"browser.serverAddress": False, "server.address": False},
+            "http://localhost:8501",
+            id="default-headless",
+        ),
+        pytest.param(
+            {
+                "server.headless": True,
+                "server.address": "127.0.0.1",
+                "server.port": 8766,
+            },
+            {"browser.serverAddress": False, "server.address": True},
+            "http://127.0.0.1:8766",
+            id="specific-address-headless",
+        ),
+        pytest.param(
+            {
+                "server.headless": False,
+                "server.baseUrlPath": "myapp",
+                "server.port": 9988,
+                "server.sslCertFile": "/tmp/cert.pem",
+                "server.sslKeyFile": "/tmp/key.pem",
+            },
+            {"browser.serverAddress": False, "server.address": False},
+            "https://localhost:9988/myapp",
+            id="base-url-path-and-ssl",
+        ),
+        pytest.param(
+            {"browser.serverAddress": "app.example.com", "server.port": 8501},
+            {"browser.serverAddress": True, "server.address": False},
+            "http://app.example.com:8501",
+            id="configured-browser-server-address",
+        ),
+    ],
+)
+def test_print_url_includes_agent_api_when_enabled(
+    capsys: pytest.CaptureFixture[str],
+    config_options: dict[str, Any],
+    manually_set: dict[str, bool],
+    expected_base: str,
+) -> None:
+    """When server.enableAgentApi is True, startup output prints OpenAPI and MCP URLs."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(manually_set)
+
+    with (
+        patch("streamlit.net_util.get_internal_ip", return_value="internal-ip"),
+        patch("streamlit.net_util.get_external_ip", return_value="external-ip"),
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+        patch_config_options(
+            {
+                "server.enableAgentApi": True,
+                "global.developmentMode": False,
+                **config_options,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert f"Agent API: {expected_base}/_stcore/agent/openapi.json" in out
+    assert f"MCP Server: {expected_base}/_stcore/agent/mcp" in out
+    # Agent endpoints print once for the primary URL, not for each Network or External URL.
+    assert out.count("_stcore/agent/openapi.json") == 1
+    assert out.count("_stcore/agent/mcp") == 1
+
+
+@pytest.mark.parametrize(
+    ("base_url_path", "expected_prefix"),
+    [
+        pytest.param("", "", id="no-base-path"),
+        pytest.param("myapp", "/myapp", id="with-base-path"),
+    ],
+)
+def test_print_url_uses_relative_agent_api_paths_for_unix_socket(
+    capsys: pytest.CaptureFixture[str],
+    base_url_path: str,
+    expected_prefix: str,
+) -> None:
+    """Print root-relative agent API paths for a Unix socket without a configured browser address."""
+    mock_is_manually_set = testutil.build_mock_config_is_manually_set(
+        {"browser.serverAddress": False, "server.address": True}
+    )
+
+    with (
+        patch.object(config, "is_manually_set", new=mock_is_manually_set),
+        patch_config_options(
+            {
+                "server.enableAgentApi": True,
+                "server.address": "unix://mysocket.sock",
+                "server.baseUrlPath": base_url_path,
+                "global.developmentMode": False,
+            }
+        ),
+    ):
+        bootstrap._print_url(False)
+
+    out = capsys.readouterr().out
+    assert "Unix Socket: unix://mysocket.sock" in out
+    assert f"Agent API: {expected_prefix}/_stcore/agent/openapi.json" in out
+    assert f"MCP Server: {expected_prefix}/_stcore/agent/mcp" in out
+    assert "unix://mysocket.sock/_stcore/agent/" not in out
+
+
+def test_print_url_omits_agent_api_when_welcome_message_hidden(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """logger.hideWelcomeMessage suppresses agent API lines along with the banner."""
+    with patch_config_options(
+        {
+            "logger.hideWelcomeMessage": True,
+            "server.enableAgentApi": True,
+        }
+    ):
+        bootstrap._print_url(False)
+
+    assert capsys.readouterr().out == ""

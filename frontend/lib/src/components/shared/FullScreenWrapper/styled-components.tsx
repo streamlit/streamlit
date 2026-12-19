@@ -43,3 +43,9 @@ export const StyledFullScreenFrame = styled.div<StyledFullScreenFrameProps>(
       : {}),
   })
 )
+
+/**
+ * Set on an expanded fullscreen frame so portaled UI, such as beside toolbars,
+ * can detect it and stack above the frame.
+ */
+export const FULL_SCREEN_EXPANDED_ATTR = "data-st-expanded"

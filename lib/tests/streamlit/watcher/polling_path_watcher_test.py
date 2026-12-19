@@ -14,10 +14,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 import unittest
+from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 from streamlit.watcher import polling_path_watcher
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class PollingPathWatcherTest(unittest.TestCase):
@@ -327,3 +335,35 @@ class PollingPathWatcherTest(unittest.TestCase):
         assert callback.call_count == 2
 
         watcher.close()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@pytest.mark.anyio
+async def test_polls_on_the_event_loop_on_emscripten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Emscripten (Pyodide), polling runs on the event loop, not a thread."""
+    monkeypatch.setattr(polling_path_watcher, "_POLLING_PERIOD_SECS", 0.01)
+    watched_file = tmp_path / "app.py"
+    watched_file.write_text("a")
+    changed_paths: list[str] = []
+
+    # The fixture makes any thread start raise, so the executor would fail here.
+    watcher = polling_path_watcher.PollingPathWatcher(
+        str(watched_file), changed_paths.append
+    )
+    await asyncio.sleep(0.05)
+    assert changed_paths == []
+
+    watched_file.write_text("b")
+    modification_time = watched_file.stat().st_mtime + 10
+    os.utime(watched_file, (modification_time, modification_time))
+    await asyncio.sleep(0.05)
+    assert changed_paths == [str(watched_file)]
+
+    watcher.close()
+    watched_file.write_text("c")
+    os.utime(watched_file, (modification_time + 10, modification_time + 10))
+    await asyncio.sleep(0.05)
+    # Anti-regression: a closed watcher stops polling.
+    assert changed_paths == [str(watched_file)]

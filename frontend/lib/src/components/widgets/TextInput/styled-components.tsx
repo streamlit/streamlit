@@ -35,7 +35,7 @@ export const StyledVisuallyHidden = styled.span({
   padding: 0,
   margin: "-1px",
   overflow: "hidden",
-  clip: "rect(0, 0, 0, 0)",
+  clipPath: "inset(50%)",
   whiteSpace: "nowrap",
   border: 0,
 })
@@ -91,7 +91,7 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
   paddingBottom: theme.spacing.sm,
   paddingLeft: theme.spacing.md,
   paddingRight: theme.spacing.sm,
-  "::placeholder": { color: theme.colors.fadedText60 },
+  "::placeholder": { color: theme.colors.fadedText70 },
   // `type="search"` inputs otherwise render a browser-native clear (×) control
   // that clashes with Streamlit's styling. Hide it so we can show our own
   // consistent clear button (see StyledClearButton) instead.
@@ -104,6 +104,7 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
     WebkitTextFillColor: theme.colors.fadedText40,
     // Prevent browsers from applying a gray background to disabled inputs
     backgroundColor: "transparent",
+    "::placeholder": { color: theme.colors.fadedText40 },
   },
 }))
 

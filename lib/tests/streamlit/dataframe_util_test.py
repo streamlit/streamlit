@@ -18,7 +18,7 @@ import enum
 import os
 import sqlite3
 import unittest
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import date
 from decimal import Decimal
@@ -112,6 +112,41 @@ class DataframeUtilTest(unittest.TestCase):
 
         table = dataframe_util.convert_pandas_df_to_arrow_table(df)
         assert isinstance(table, pa.Table)
+
+    def test_convert_pandas_df_to_arrow_table_placeholder_in_numeric_column(
+        self,
+    ) -> None:
+        """The fallback stringifies a placeholder string in a numeric column."""
+        df = pd.DataFrame({"price": [1.5, "—", 3.0], "qty": [1, 2, 3]})
+
+        table = dataframe_util.convert_pandas_df_to_arrow_table(df)
+
+        price_type = table.schema.field("price").type
+        assert pa.types.is_string(price_type) or pa.types.is_large_string(price_type)
+        assert table.schema.field("qty").type == pa.int64()
+        assert table.column("price").to_pylist() == ["1.5", "—", "3.0"]
+        assert table.column("qty").to_pylist() == [1, 2, 3]
+
+    @parameterized.expand([("INFO", False), ("DEBUG", True)])
+    def test_convert_pandas_df_to_arrow_table_fallback_logs_traceback_only_at_debug(
+        self, level: str, expect_traceback: bool
+    ) -> None:
+        """The fallback logs the conversion error in one INFO line and attaches the
+        traceback only at debug level."""
+        df = pd.DataFrame({"price": [1.5, "—", 3.0]})
+
+        with self.assertLogs(logger="streamlit.dataframe_util", level=level) as cm:
+            dataframe_util.convert_pandas_df_to_arrow_table(df)
+
+        assert len(cm.records) == 1
+        record = cm.records[0]
+        assert record.levelname == "INFO"
+        assert "Conversion failed for column price" in record.getMessage()
+        if expect_traceback:
+            assert record.exc_info
+            assert isinstance(record.exc_info[1], pa.ArrowInvalid)
+        else:
+            assert not record.exc_info
 
     def test_convert_pandas_df_to_arrow_table_retry_failure_raises(self):
         """A second from_pandas failure raises StreamlitDataframeConversionError."""
@@ -1247,6 +1282,56 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
     assert out.empty
 
 
+@pytest.mark.parametrize(
+    ("factory", "read_values"),
+    [
+        (lambda: pd.Series([1, 2, 3]), list),
+        (lambda: pd.Index([1, 2, 3]), list),
+        (lambda: pd.array([1, 2, 3], dtype="Int64"), list),
+        (lambda: np.array([1, 2, 3]), lambda a: a.tolist()),
+        (lambda: np.array([[1, 2], [3, 4], [5, 6]]), lambda a: a.tolist()),
+        (lambda: pa.array([1, 2, 3]), lambda a: a.to_pylist()),
+        (
+            lambda: {0: pd.Series([1, 2, 3], dtype="Int64")},
+            lambda d: list(d[0]),
+        ),
+    ],
+    ids=[
+        "series",
+        "index",
+        "extension_array",
+        "ndarray_1d",
+        "ndarray_2d",
+        "pyarrow_array",
+        "dict_of_unnamed_extension_series",
+    ],
+)
+def test_convert_anything_to_pandas_df_ensure_copy_does_not_share_data(
+    factory: Callable[[], Any], read_values: Callable[[Any], Any]
+) -> None:
+    """With ``ensure_copy=True``, the result is writable and independent of the
+    input data."""
+    original = factory()
+    before = read_values(original)
+
+    df = dataframe_util.convert_anything_to_pandas_df(original, ensure_copy=True)
+    # Mirror the cell write st.data_editor uses to apply edits.
+    df.iat[0, 0] = 99
+
+    assert read_values(original) == before
+
+
+def test_convert_series_to_pandas_df_ensure_copy_does_not_share_index() -> None:
+    """With ``ensure_copy=True``, renaming the result's index does not rename the
+    input Series' index."""
+    series = pd.Series([1, 2, 3])
+
+    df = dataframe_util.convert_anything_to_pandas_df(series, ensure_copy=True)
+    df.index.name = "renamed"
+
+    assert series.index.name is None
+
+
 def test_determine_arrow_column_fix_geometry_str_dtype() -> None:
     """Treat columns whose string dtype is 'geometry' as needing string conversion."""
     # Mimic a GeoPandas-style dtype without pulling in optional geospatial deps.
@@ -1445,6 +1530,9 @@ def test_convert_polars_with_ensure_copy_and_lazyframe_limit_message() -> None:
     out2 = dataframe_util.convert_anything_to_pandas_df(ser, ensure_copy=True)
     assert isinstance(out2, pd.DataFrame)
     assert out2.shape == (2, 1)
+    # The copy is writable and independent of the Polars buffer.
+    out2.iat[0, 0] = 99
+    assert ser.to_list() == [10, 20]
 
     lf = pl.LazyFrame({"x": range(50)})
     with patch.object(dataframe_util, "_show_data_information") as mock_info:
@@ -1676,6 +1764,51 @@ def test_direct_polars_to_arrow_bytes_lazyframe_exact_row_count_no_warning() -> 
 
 
 @pytest.mark.require_integration
+@pytest.mark.parametrize(
+    ("num_rows", "expected_rows", "shows_caption"),
+    [(51, 50, True), (50, 50, False), (30, 30, False)],
+    ids=["over_limit", "at_limit", "under_limit"],
+)
+def test_collect_polars_lazyframe(
+    num_rows: int, expected_rows: int, shows_caption: bool
+) -> None:
+    """A LazyFrame is collected up to the limit, with a caption only if truncated."""
+    import polars as pl
+
+    lf = pl.LazyFrame({"x": range(num_rows)})
+
+    with patch.object(dataframe_util, "_show_data_information") as mock_info:
+        collected = dataframe_util.collect_polars_lazyframe(lf, max_unevaluated_rows=50)
+
+    assert isinstance(collected, pl.DataFrame)
+    assert collected["x"].to_list() == list(range(expected_rows))
+    assert mock_info.called is shows_caption
+
+
+@pytest.mark.require_integration
+def test_direct_polars_lazyframe_fallback_does_not_collect_twice() -> None:
+    """The pandas fallback reuses the collected LazyFrame and its single caption."""
+    import polars as pl
+
+    lf = pl.LazyFrame({"x": range(100)})
+
+    with (
+        patch.object(
+            dataframe_util,
+            "_convert_polars_to_arrow_bytes",
+            side_effect=RuntimeError("boom"),
+        ),
+        patch.object(dataframe_util, "_show_data_information") as mock_info,
+    ):
+        result = dataframe_util.convert_anything_to_arrow_bytes(
+            lf, max_unevaluated_rows=50
+        )
+
+    mock_info.assert_called_once()
+    assert pa.RecordBatchStreamReader(result).read_all().num_rows == 50
+
+
+@pytest.mark.require_integration
 def test_direct_polars_to_arrow_bytes_fallback_on_error() -> None:
     """Polars fast path falls back to Pandas path when conversion fails."""
     import polars as pl
@@ -1748,6 +1881,35 @@ def test_downcast_large_list_schema_replaces_large_list() -> None:
     assert result.field("nums").type == pa.list_(pa.int32())
 
 
+@pytest.mark.parametrize(
+    ("input_type", "expected", "values"),
+    [
+        (
+            pa.list_(pa.large_list(pa.int64())),
+            pa.list_(pa.list_(pa.int64())),
+            [[[1, 2], None], None, [[3]]],
+        ),
+        (
+            pa.large_list(pa.list_(pa.large_list(pa.int64()))),
+            pa.list_(pa.list_(pa.list_(pa.int64()))),
+            [[[[1, 2], None]], None, [[[3]]]],
+        ),
+    ],
+    ids=["list_of_large_list", "large_list_list_large_list"],
+)
+def test_convert_arrow_table_to_arrow_bytes_downcasts_nested_large_list(
+    input_type: pa.DataType, expected: pa.DataType, values: list[Any]
+) -> None:
+    """A large_list nested inside a regular list is downcast and keeps its values."""
+    table = pa.table({"nested": pa.array(values, type=input_type)})
+
+    result_bytes = dataframe_util.convert_arrow_table_to_arrow_bytes(table)
+    result_table = pa.ipc.open_stream(result_bytes).read_all()
+
+    assert result_table.schema.field("nested").type == expected
+    assert result_table.column("nested").to_pylist() == values
+
+
 def test_pandas_df_to_series_raises_on_multi_column() -> None:
     """``_pandas_df_to_series`` raises StreamlitDataframeConversionError on multi-column inputs."""
     df = pd.DataFrame({"a": [1], "b": [2]})
@@ -1797,30 +1959,33 @@ class _FakePolarsDataFrame:
 class _FakePolarsSeries:
     """Stand-in for a Polars Series (pandas conversion uses ``to_pandas``)."""
 
-    def __init__(self, values: list[int]) -> None:
+    def __init__(self, values: list[int], *, fail_arrow: bool = False) -> None:
         self._values = values
-
-    def clone(self) -> _FakePolarsSeries:
-        return _FakePolarsSeries(list(self._values))
+        self._fail_arrow = fail_arrow
 
     def to_pandas(self) -> pd.Series:
         return pd.Series(self._values, name="s")
 
     def to_frame(self) -> _FakePolarsDataFrame:
-        return _FakePolarsDataFrame(pd.DataFrame({"s": self._values}))
+        return _FakePolarsDataFrame(
+            pd.DataFrame({"s": self._values}), fail_arrow=self._fail_arrow
+        )
 
 
 class _FakePolarsLazyFrame:
     """Stand-in for a Polars LazyFrame: only ``limit`` / ``collect`` exist."""
 
-    def __init__(self, n: int) -> None:
+    def __init__(self, n: int, *, fail_arrow: bool = False) -> None:
         self._n = n
+        self._fail_arrow = fail_arrow
 
     def limit(self, n: int) -> _FakePolarsLazyFrame:
-        return _FakePolarsLazyFrame(min(self._n, n))
+        return _FakePolarsLazyFrame(min(self._n, n), fail_arrow=self._fail_arrow)
 
     def collect(self) -> _FakePolarsDataFrame:
-        return _FakePolarsDataFrame(pd.DataFrame({"a": list(range(self._n))}))
+        return _FakePolarsDataFrame(
+            pd.DataFrame({"a": list(range(self._n))}), fail_arrow=self._fail_arrow
+        )
 
 
 class _FakeXarrayDataset:
@@ -1922,6 +2087,7 @@ def test_convert_xarray_to_pandas(
         ("is_polars_lazyframe", dataframe_util.DataFormat.POLARS_LAZYFRAME),
         ("is_xarray_dataset", dataframe_util.DataFormat.XARRAY_DATASET),
         ("is_xarray_data_array", dataframe_util.DataFormat.XARRAY_DATA_ARRAY),
+        ("is_duckdb_relation", dataframe_util.DataFormat.DUCKDB_RELATION),
     ],
     ids=[
         "polars_series",
@@ -1929,6 +2095,7 @@ def test_convert_xarray_to_pandas(
         "polars_lazyframe",
         "xarray_dataset",
         "xarray_data_array",
+        "duckdb_relation",
     ],
 )
 def test_determine_data_format_optional_dataframe_types(
@@ -1957,13 +2124,81 @@ def test_convert_anything_to_arrow_bytes_falls_back_when_polars_arrow_fails() ->
     assert table.column("a").to_pylist() == [3, 4]
 
 
-def test_convert_anything_to_arrow_bytes_uses_polars_series_fast_path() -> None:
-    """Polars Series Arrow conversion uses ``to_frame`` then ``to_arrow``."""
-    series = _FakePolarsSeries([1])
-    with _as_polars(series=True):
+@pytest.mark.parametrize(
+    "fail_arrow", [False, True], ids=["fast_path", "pandas_fallback"]
+)
+def test_convert_anything_to_arrow_bytes_polars_series(fail_arrow: bool) -> None:
+    """Polars Series Arrow conversion uses ``to_frame`` then ``to_arrow``, and
+    falls back to pandas conversion when ``to_arrow`` fails."""
+    series = _FakePolarsSeries([7, 8], fail_arrow=fail_arrow)
+    with (
+        _as_polars(series=True),
+        patch.object(
+            _FakePolarsSeries,
+            "to_pandas",
+            autospec=True,
+            wraps=_FakePolarsSeries.to_pandas,
+        ) as to_pandas,
+    ):
         series_bytes = dataframe_util.convert_anything_to_arrow_bytes(series)
     series_table = pa.RecordBatchStreamReader(series_bytes).read_all()
-    assert series_table.column("s").to_pylist() == [1]
+    assert series_table.column("s").to_pylist() == [7, 8]
+    assert to_pandas.called is fail_arrow
+
+
+def test_convert_anything_to_arrow_bytes_lazyframe_fallback_collects_once() -> None:
+    """A failing LazyFrame fast path converts the already collected frame."""
+    lazy = _FakePolarsLazyFrame(n=6, fail_arrow=True)
+    with (
+        patch.object(
+            dataframe_util,
+            "is_polars_dataframe",
+            side_effect=lambda obj: isinstance(obj, _FakePolarsDataFrame),
+        ),
+        patch.object(dataframe_util, "is_polars_series", return_value=False),
+        patch.object(
+            dataframe_util, "is_polars_lazyframe", side_effect=lambda obj: obj is lazy
+        ),
+        patch.object(lazy, "limit", wraps=lazy.limit) as mock_limit,
+        patch.object(dataframe_util, "_show_data_information") as mock_info,
+    ):
+        lazy_bytes = dataframe_util.convert_anything_to_arrow_bytes(
+            lazy, max_unevaluated_rows=3
+        )
+    lazy_table = pa.RecordBatchStreamReader(lazy_bytes).read_all()
+    assert lazy_table.column("a").to_pylist() == [0, 1, 2]
+    mock_limit.assert_called_once()
+    mock_info.assert_called_once()
+
+
+def test_show_data_information_writes_caption_to_main_container() -> None:
+    """Data information is shown as a caption in the main container."""
+    with patch(
+        "streamlit.delta_generator_singletons.get_dg_singleton_instance"
+    ) as mock_get_instance:
+        dataframe_util._show_data_information("Showing only 10k rows.")
+
+    mock_get_instance.return_value.main_dg.caption.assert_called_once_with(
+        "Showing only 10k rows."
+    )
+
+
+@pytest.mark.parametrize(
+    ("pandas_below_3", "expected_dtype"),
+    [(True, np.dtype("int64")), (False, np.dtype(object))],
+    ids=["pandas_below_3", "pandas_3_or_newer"],
+)
+def test_unify_missing_values_infers_objects_only_below_pandas_3(
+    pandas_below_3: bool, expected_dtype: np.dtype
+) -> None:
+    """Object columns are narrowed by ``infer_objects`` only for pandas < 3."""
+    df = pd.DataFrame({"a": pd.Series([1, 2], dtype=object)})
+    with patch.object(
+        dataframe_util, "is_pandas_version_less_than", return_value=pandas_below_3
+    ):
+        result = dataframe_util._unify_missing_values(df)
+    assert result["a"].dtype == expected_dtype
+    assert result["a"].tolist() == [1, 2]
 
 
 def test_convert_anything_to_arrow_bytes_truncates_polars_lazyframe() -> None:

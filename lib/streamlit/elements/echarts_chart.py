@@ -15,9 +15,12 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -49,6 +52,7 @@ from streamlit.elements.lib.utils import (
 )
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDataframeConversionError,
     StreamlitInvalidParameterTypeError,
     StreamlitValueError,
 )
@@ -61,11 +65,9 @@ from streamlit.runtime.state import (
     register_widget,
     validate_on_change_mode,
 )
-from streamlit.util import ReadOnlyAttributeDictionary
+from streamlit.util import ReadOnlyAttributeDictionary, calc_hash
 
 if TYPE_CHECKING:
-    import pandas as pd
-
     from streamlit.delta_generator import DeltaGenerator
 
 
@@ -115,7 +117,9 @@ _GL_SERIES_TYPES: Final = frozenset(
 
 # Components from the same ECharts GL extension. Unlike the series types above
 # these are top-level option keys, so they are matched per option variant.
-_GL_COMPONENT_KEYS: Final = frozenset({"geo3D", "globe", "grid3D"})
+_GL_COMPONENT_KEYS: Final = frozenset(
+    {"geo3D", "globe", "grid3D", "mapbox3D", "maptalks3D"}
+)
 
 # Series types from other ECharts extensions that Streamlit doesn't bundle,
 # mapped to the package that provides them. This list is best-effort: any other
@@ -134,10 +138,22 @@ _BARE_JS_FUNCTION: Final = re.compile(r"\bfunction\s*\(")
 # ``dump_options_with_quotes`` emits that encoding as a JSON string value.
 _PYECHARTS_JSCODE_SENTINEL: Final = "--x_x--"
 
-# The named formats a tooltip ``valueFormatter`` string accepts (the same set as
-# ``st.metric``). Mirrors ``NAMED_NUMBER_FORMATS`` in the frontend's
-# ``util/formatNumber.ts``.
+# The named formats a tooltip ``valueFormatter`` or label ``formatter`` string
+# accepts (the same set as ``st.metric``). Mirrors ``NAMED_NUMBER_FORMATS`` in the
+# frontend's ``util/formatNumber.ts``.
 _NAMED_NUMBER_FORMATS: Final = frozenset(get_args(column_types.NumberFormat))
+
+# The axis components whose ``axisLabel`` and ``axisPointer.label`` formatters
+# accept number formats. Mirrors ``NUMBER_FORMAT_AXIS_KEYS`` in the frontend's
+# ``EChartsChart/tooltipFormatters.ts``.
+_NUMBER_FORMAT_AXIS_KEYS: Final = (
+    "xAxis",
+    "yAxis",
+    "radiusAxis",
+    "angleAxis",
+    "singleAxis",
+    "parallelAxis",
+)
 
 # One token of a printf-style format string: literal text, an escaped ``%%``, or
 # a placeholder. The alternatives and their order mirror the parser of the
@@ -195,9 +211,11 @@ class EChartsSelectionState(ReadOnlyAttributeDictionary):
         ``"node"``, or ``"edge"``.
 
         ``data_indices`` is sorted and series-local. For a dataset without
-        transforms, it addresses ``dataset.source`` rows. For inline series,
-        it addresses ``series.data``. For graph series, ``data_type="node"``
-        addresses ``data`` and ``data_type="edge"`` addresses ``links``.
+        transforms, it addresses ``dataset.source`` rows. With a ``filter``
+        transform, it gives positions among the filtered rows, which keep their
+        source order. For inline series, it addresses ``series.data``. For
+        graph series, ``data_type="node"`` addresses ``data`` and
+        ``data_type="edge"`` addresses ``links``.
 
     areas : list[dict[str, Any]]
         The active brush regions. Each entry contains ``brush_index``,
@@ -433,63 +451,41 @@ def _loads_json_option(raw: str) -> Any:
     return option
 
 
-def _dataframe_to_records(df: pd.DataFrame) -> list[dict[str, Any]]:
-    """Convert a dataframe to JSON-native records (array of objects).
+def _convert_single_dataset(
+    dataset: dict[str, Any], arrow_datasets: dict[str, bytes]
+) -> None:
+    """Replace a single ``dataset`` dict's dataframe-like ``source`` in place.
 
-    Uses pandas' JSON serialization to normalize datetimes (to ISO strings),
-    NaN/NaT/infinities (to ``null``), and numpy scalar types into JSON-native
-    values so the result can be strictly serialized without a ``default``
-    fallback. ``double_precision=15`` keeps float values that the default of
-    10 would round, matching an equivalent dict spec more closely.
-
-    ``DataFrame.to_json`` on older pandas emits invalid JSON (``Infinity``)
-    for infinities, which would surface as a raw ``JSONDecodeError``. Replacing
-    them with NaN first makes every supported pandas version emit ``null``.
-    The copy is skipped when no numeric column contains an infinity.
-    Numeric columns are coerced to ``float64`` first because nullable or
-    mixed extension dtypes can yield an object array that ``np.isinf``
-    cannot scan.
+    The serialized table is added to ``arrow_datasets`` under its content
+    hash, and ``source`` becomes a ``{"name": <hash>}`` reference to it, so
+    identical frames share one entry.
     """
-    try:
-        numeric = df.select_dtypes(include="number")
-        if not numeric.empty:
-            import numpy as np
-
-            if np.isinf(numeric.to_numpy(dtype=float, na_value=np.nan)).any():
-                df = df.replace([float("inf"), float("-inf")], float("nan"))
-        records = json.loads(
-            df.to_json(orient="records", date_format="iso", double_precision=15)
-        )
-    except (TypeError, ValueError, OverflowError) as ex:
-        raise StreamlitAPIException(
-            "The provided ECharts `dataset.source` is not JSON-serializable. "
-            "`st.echarts_chart` only supports JSON-compatible values inside "
-            "`dataset.source`. Convert or drop columns that cannot be "
-            "serialized to JSON.",
-            error_id="echarts-dataset-not-json-serializable",
-        ) from ex
-    return cast("list[dict[str, Any]]", records)
-
-
-def _convert_single_dataset(dataset: dict[str, Any]) -> None:
-    """Convert a single ``dataset`` dict's dataframe-like ``source`` in place."""
     source = dataset.get("source")
     if source is None or not dataframe_util.is_dataframe_like(source):
         return
 
-    df = dataframe_util.convert_anything_to_pandas_df(source)
-    labels = [str(column) for column in df.columns]
-    if len(labels) != len(set(labels)):
-        raise StreamlitAPIException(
-            "The provided ECharts dataset has duplicate column labels after "
-            'converting them to strings (for example both `1` and `"1"`). '
-            "Rename the columns so each label is unique.",
-            error_id="echarts-dataset-duplicate-columns",
-        )
-    dataset["source"] = _dataframe_to_records(df)
-    # Preserve column order via ``dimensions`` unless the user set it explicitly.
-    if "dimensions" not in dataset:
-        dataset["dimensions"] = labels
+    # Dataframe and PyArrow conversions raise plain TypeError and ValueError
+    # for unsupported values, such as duplicate pandas column names.
+    conversion_errors: tuple[type[BaseException], ...] = (
+        StreamlitDataframeConversionError,
+        *dataframe_util.get_arrow_conversion_errors(),
+        TypeError,
+        ValueError,
+    )
+    try:
+        data_bytes = dataframe_util.convert_anything_to_arrow_bytes(source)
+    except conversion_errors as ex:
+        raise StreamlitDataframeConversionError(
+            "The provided ECharts `dataset.source` could not be converted for "
+            "display. Convert or drop the columns that cannot be serialized "
+            "(for example, cast object columns to strings, or call "
+            f"`.sparse.to_dense()` on sparse columns).\n\n{ex}",
+            error_id="echarts-dataset-not-arrow-serializable",
+        ) from ex
+
+    name = calc_hash(data_bytes)
+    arrow_datasets.setdefault(name, data_bytes)
+    dataset["source"] = {"name": name}
 
 
 def _iter_sequence_entries(value: Any, key: str) -> Iterator[Any]:
@@ -715,28 +711,82 @@ def _warn_on_unsupported_value_formatters(option: dict[str, Any]) -> None:
         _LOGGER.warning("%s", message, stack_info=True)
 
 
-def _convert_datasets_in_variant(option: dict[str, Any]) -> None:
+def _iter_label_formatters(option: dict[str, Any]) -> Iterator[Any]:
+    """Yield the formatters of the labels that take number formats.
+
+    Covers ``axisLabel`` and ``axisPointer.label`` of each axis and ``label``
+    and ``endLabel`` of each series across option variants, the same locations
+    the frontend converts.
+    """
+    for variant in _iter_option_variants(option):
+        labels: list[Any] = []
+        for axis_key in _NUMBER_FORMAT_AXIS_KEYS:
+            for axis in _iter_config_entries(variant.get(axis_key)):
+                labels.append(axis.get("axisLabel"))
+                axis_pointer = axis.get("axisPointer")
+                if isinstance(axis_pointer, dict):
+                    labels.append(axis_pointer.get("label"))
+        for series in _iter_config_entries(variant.get("series")):
+            labels.extend((series.get("label"), series.get("endLabel")))
+        for label in labels:
+            if isinstance(label, dict):
+                yield label.get("formatter")
+
+
+def _warn_on_malformed_label_number_formats(option: dict[str, Any]) -> None:
+    """Log label formatters with an unescaped ``%`` that aren't number formats.
+
+    This covers formatters that are neither a number format nor an ECharts
+    template. ECharts prints such a string literally on every tick or label,
+    so it is likely a mistyped number format.
+    """
+    for formatter in _iter_label_formatters(option):
+        if (
+            not isinstance(formatter, str)
+            or "{" in formatter
+            or "%" not in formatter.replace("%%", "")
+            or _is_number_format(formatter)
+        ):
+            continue
+        message = (
+            "The provided ECharts spec sets an axis or series label `formatter` "
+            f"of {formatter!r}, which is neither a number format nor an ECharts "
+            "template, so ECharts shows it as literal text. Use a named format "
+            'such as "percent", a printf-style string such as "%.1f%%", or a '
+            'template such as "{value}%".'
+        )
+        _LOGGER.warning("%s", message, stack_info=True)
+
+
+def _convert_datasets_in_variant(
+    option: dict[str, Any], arrow_datasets: dict[str, bytes]
+) -> None:
     """Convert dataframe-like ``dataset.source`` values on a single option variant."""
     dataset = option.get("dataset")
     if isinstance(dataset, dict):
-        _convert_single_dataset(dataset)
+        _convert_single_dataset(dataset, arrow_datasets)
     elif isinstance(dataset, (list, tuple)):
         for entry in dataset:
             if isinstance(entry, dict):
-                _convert_single_dataset(entry)
+                _convert_single_dataset(entry, arrow_datasets)
 
 
-def _convert_dataset_sources(option: dict[str, Any]) -> None:
-    """Convert dataframe-like ``dataset.source`` values into JSON records.
+def _convert_dataset_sources(option: dict[str, Any]) -> dict[str, bytes]:
+    """Replace dataframe-like ``dataset.source`` values with named Arrow datasets.
 
     ECharts' ``dataset`` can be a single object or a list/tuple of objects;
     both are supported here (mirroring how ``st.vega_lite_chart`` ingests
     dataframes). Timeline specs nest datasets under ``baseOption`` and per-tick
     ``options``, and responsive specs nest them under ``media[*].option``, so
     those variants are converted too.
+
+    Returns the Arrow IPC bytes of each distinct frame keyed by the name left
+    in its ``source``, in the order the frames were first found.
     """
+    arrow_datasets: dict[str, bytes] = {}
     for variant in _iter_option_variants(option):
-        _convert_datasets_in_variant(variant)
+        _convert_datasets_in_variant(variant, arrow_datasets)
+    return arrow_datasets
 
 
 def _copy_option_for_normalization(value: Any) -> Any:
@@ -763,12 +813,13 @@ def _copy_option_for_normalization(value: Any) -> Any:
     return value
 
 
-def _normalize_spec(spec: EChartsSpec) -> dict[str, Any]:
+def _normalize_spec(spec: EChartsSpec) -> tuple[dict[str, Any], dict[str, bytes]]:
     """Normalize the ``spec`` input into a JSON-compatible ECharts option dict.
 
     Accepts a Python ``Mapping``, a JSON string, or a duck-typed ``pyecharts``
     chart (an object with a callable ``dump_options`` method). Dataframe-like
-    ``dataset.source`` values are converted to JSON records.
+    ``dataset.source`` values are replaced with named Arrow datasets, which are
+    returned next to the option (see ``_convert_dataset_sources``).
     """
     if isinstance(spec, str):
         option = _loads_json_option(spec)
@@ -796,27 +847,163 @@ def _normalize_spec(spec: EChartsSpec) -> dict[str, Any]:
 
     _validate_supported_features(option)
     _warn_on_unsupported_value_formatters(option)
-    _convert_dataset_sources(option)
-    return option
+    _warn_on_malformed_label_number_formats(option)
+    arrow_datasets = _convert_dataset_sources(option)
+    return option, arrow_datasets
+
+
+def _to_json_value(value: object) -> object:
+    """Convert a non-JSON scalar using the same rules as ``dataset.source``.
+
+    ``json.dumps`` calls this as its ``default`` hook, so it only sees values
+    that are not already JSON types. The rules match the frontend's Arrow
+    dataset conversion:
+
+    - NumPy scalars become their Python value.
+    - Naive datetimes keep their wall-clock time. Timezone-aware ones become
+      UTC with a trailing ``Z``.
+    - Dates become ``YYYY-MM-DD``.
+    - Times become ``HH:mm:ss[.sss]``. Their tzinfo is dropped because a time
+      has no date to shift to UTC.
+    - Durations become milliseconds.
+    - ``Decimal`` becomes a float.
+
+    Missing values, arrays, and other objects raise.
+    """
+    import numpy as np
+    import pandas as pd
+
+    # pd.NaT subclasses datetime, and its isoformat() returns "NaT".
+    if value is pd.NaT or (
+        isinstance(value, (np.datetime64, np.timedelta64)) and np.isnat(value)
+    ):
+        raise ValueError("NaT is not JSON-serializable.")
+    if isinstance(value, np.datetime64):
+        return np.datetime_as_string(value, unit="ms")
+    if isinstance(value, np.timedelta64):
+        return float(value / np.timedelta64(1, "ms"))
+    if isinstance(value, np.generic):
+        item = value.item()
+        # np.longdouble.item() returns another np.longdouble, which would make
+        # json call this hook forever.
+        if isinstance(item, np.generic):
+            raise TypeError(f"{type(value).__name__} is not JSON-serializable.")
+        return item
+    if isinstance(value, datetime):
+        if value.utcoffset() is None:
+            return value.isoformat(timespec="milliseconds")
+        utc_value = value.astimezone(UTC).replace(tzinfo=None)
+        return f"{utc_value.isoformat(timespec='milliseconds')}Z"
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, time):
+        text = value.replace(tzinfo=None).isoformat(timespec="milliseconds")
+        return text.removesuffix(".000")
+    if isinstance(value, timedelta):
+        return value / timedelta(milliseconds=1)
+    if isinstance(value, Decimal):
+        return float(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON-serializable.")
+
+
+def _find_unserializable_value(value: Any, path: str) -> tuple[str, Any] | None:
+    """Return the option path and value of the first value JSON rejects.
+
+    ``None`` if no single value is to blame, for example a non-string dict key.
+    """
+    if isinstance(value, float):
+        return None if math.isfinite(value) else (path, value)
+    if value is None or isinstance(value, (str, int)):
+        return None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = _find_unserializable_value(
+                item, f"{path}.{key}" if path else str(key)
+            )
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = _find_unserializable_value(item, f"{path}[{index}]")
+            if found is not None:
+                return found
+        return None
+    try:
+        converted = _to_json_value(value)
+    except (TypeError, ValueError):
+        return path, value
+    # A converted value can still be NaN, for example ``np.float32("nan")``.
+    return _find_unserializable_value(converted, path)
+
+
+def _describe_unserializable_value(value: Any) -> str:
+    """Name an unserializable value and suggest the fix."""
+    import numpy as np
+    import pandas as pd
+
+    if isinstance(value, float):
+        name = "NaN" if math.isnan(value) else repr(value)
+        return f"`{name}`. Use `None` for missing or non-finite numbers"
+    value_type = type(value)
+    module = value_type.__module__.split(".")[0]
+    type_name = (
+        value_type.__qualname__
+        if module == "builtins"
+        else f"{module}.{value_type.__qualname__}"
+    )
+    description = f"a `{type_name}`"
+    if (
+        value is pd.NaT
+        or value is pd.NA
+        or (isinstance(value, (np.datetime64, np.timedelta64)) and np.isnat(value))
+    ):
+        return f"{description}. Use `None` for missing values"
+    if dataframe_util.is_dataframe_like(value):
+        return (
+            f"{description}. Only `dataset.source` accepts dataframes and "
+            "arrays, so pass the data there"
+        )
+    if callable(value):
+        return (
+            f"{description}. Use an ECharts string template such as "
+            '`"{b}: {c}"` instead of a callback'
+        )
+    return f"{description}. Convert it to a plain Python value"
 
 
 def _serialize_option(option: dict[str, Any]) -> str:
     """Strictly serialize the option dict to JSON for ``proto.spec``.
 
-    ``allow_nan=False`` and the absence of a ``default`` fallback ensure that JS
-    callbacks, arbitrary Python objects, and non-finite numbers surface a helpful
-    error instead of being silently stringified.
+    NumPy and pandas scalars, datetimes, durations, and ``Decimal`` values are
+    converted (see ``_to_json_value``). Everything else the hook rejects (JS
+    callbacks, arbitrary objects, arrays, missing values) and non-finite
+    numbers, including converted ones, raise a helpful error instead of being
+    silently stringified.
     """
     try:
-        return json.dumps(option, allow_nan=False, separators=(",", ":"))
+        return json.dumps(
+            option, allow_nan=False, separators=(",", ":"), default=_to_json_value
+        )
     except (TypeError, ValueError) as ex:
+        try:
+            unserializable = _find_unserializable_value(option, "")
+        except RecursionError:
+            # A circular reference has no single offending value to name.
+            unserializable = None
+        detail = ""
+        if unserializable is not None:
+            path, value = unserializable
+            detail = f" `{path}` is {_describe_unserializable_value(value)}."
         raise StreamlitAPIException(
-            "The provided ECharts spec is not JSON-serializable. "
-            "`st.echarts_chart` only supports JSON-compatible option objects: "
-            "JavaScript callbacks, arbitrary Python objects, and non-finite "
-            "numbers (NaN/Infinity) are not supported. Dataframes are converted "
-            "automatically only inside `dataset.source`; anywhere else (for "
-            "example `series.data`) convert them to plain lists first.",
+            f"The provided ECharts spec is not JSON-serializable.{detail} "
+            "`st.echarts_chart` only supports JSON-compatible option objects. "
+            "NumPy and pandas scalars, datetimes, durations, and `Decimal` "
+            "values are converted anywhere in the option. Pass chart data, "
+            "including arrays and Series, as a dataframe in `dataset.source`, "
+            "which turns missing values into `null`. "
+            "Elsewhere (for example `series.data`), use plain Python lists and "
+            "`None` for missing values.",
             error_id="echarts-spec-not-json-serializable",
         ) from ex
 
@@ -904,6 +1091,38 @@ def _resolve_content_height(height: Height, spec: Any) -> Height:
     return _DEFAULT_CONTENT_HEIGHT
 
 
+def _echarts_data(
+    proto: EChartsChartProto, *, coordinates: str
+) -> dict[str, Any] | None:
+    """Build the agent ``data`` block for an ECharts chart.
+
+    - No Arrow dataset: the option holds all values, so it is reported as
+      complete.
+    - One dataset: the table is summarized and served like a dataframe, with
+      the option (holding its ``{"name": <hash>}`` placeholder) under ``spec``.
+    - Several datasets: no single table describes the chart, so none is served.
+    """
+    datasets = proto.datasets
+    if not datasets:
+        return agent_data.raw_spec(proto.spec)
+
+    data: dict[str, Any]
+    if len(datasets) > 1:
+        data = agent_data.unavailable("multiple_datasets")
+    else:
+        # agent_data.arrow returns None for empty bytes and for bytes that can
+        # neither be summarized nor served. A converted dataset is never
+        # empty, and in a recording session only server.maxMessageSize
+        # prevents serving.
+        data = agent_data.arrow(
+            datasets[0].data.data, coordinates=coordinates
+        ) or agent_data.unavailable("too_large_to_serve")
+    spec = agent_data.parse_spec(proto.spec)
+    if spec is not None:
+        data["spec"] = spec
+    return data
+
+
 class EChartsMixin:
     @overload
     def echarts_chart(
@@ -952,24 +1171,41 @@ class EChartsMixin:
         `Apache ECharts <https://echarts.apache.org/>`_ is a powerful, open-source
         charting library with a large catalog of chart types (including gauges,
         sunbursts, sankey, graph/network, candlestick, radar, and more).
+        Streamlit ships with Apache ECharts 6.1.
+
+        ``st.echarts_chart`` is the recommended command for new charts,
+        including dashboards. It follows the app's theme, animates when the
+        data changes, and stays fast with large datasets. Add a ``dataZoom``
+        component for a zoom slider, and use ``on_select`` with
+        ``selectedMode`` or a brush for selections. For a quick chart without
+        customization, the built-in chart commands (``st.line_chart``,
+        ``st.bar_chart``, ``st.area_chart``, and ``st.scatter_chart``) are a
+        shorter alternative.
 
         To show an ECharts chart in Streamlit, pass an ECharts
         `option object <https://echarts.apache.org/en/option.html>`_ as a Python
         dictionary (the same JSON you would pass to ``setOption`` in JavaScript),
         a JSON string, or a ``pyecharts`` chart instance.
 
+        To chart a dataframe, pass it as ``dataset.source`` instead of
+        converting it to lists. Always do this for more than about 1,000 rows.
+        For the advantages, see the ``spec`` parameter.
+
         .. note::
             ``st.echarts_chart`` supports only JSON-compatible option objects.
             Embedding JavaScript callbacks (e.g. ``formatter`` functions or
             ``renderItem``) is not supported. Use ECharts' string templates
-            instead (e.g. ``"formatter": "{b}: {c}"``). To format tooltip
-            values, see the tooltip note below.
+            instead (e.g. ``"formatter": "{b}: {c}"``). To format numbers in
+            tooltips and labels, see the formatting note below.
 
             Consequently, three families of ECharts charts are unavailable and
             raise an error: ``custom`` series (which require a ``renderItem``
             callback), map and geo charts (which require registering GeoJSON map
             data), and 3D or WebGL charts from the ECharts GL extension
-            (``bar3D``, ``scatter3D``, ``globe``, and similar).
+            (``bar3D``, ``scatter3D``, ``globe``, and similar). For range bars
+            such as Gantt charts, use a ``lines`` series with
+            ``"coordinateSystem": "cartesian2d"`` and set ``xAxis.min`` and
+            ``xAxis.max`` instead of a ``custom`` series.
 
         .. note::
             Strings in the option object (``title.text``, legend names, labels)
@@ -981,33 +1217,74 @@ class EChartsMixin:
             .. _st.markdown: https://docs.streamlit.io/develop/api-reference/text/st.markdown
 
         .. note::
-            Streamlit extends two tooltip options so you can format tooltips
-            without JavaScript. Both work in ``tooltip`` and
-            ``series[i].tooltip``. Per-item tooltips inside ``series[i].data``
-            support neither, so set these options on the series instead:
+            Streamlit extends some ECharts formatter options so you can
+            format tooltips and labels without JavaScript. None of them apply
+            to per-item tooltips or labels inside ``series[i].data``:
 
-            - ``valueFormatter`` accepts a number format string, which formats
-              each value in the default tooltip. Use a named format
-              (``"plain"``, ``"localized"``, ``"dollar"``, ``"euro"``,
-              ``"yen"``, ``"percent"``, ``"compact"``, ``"scientific"``,
+            - ``valueFormatter`` in ``tooltip`` or ``series[i].tooltip``
+              accepts a number format, which formats each value in the
+              default tooltip: a named format (``"plain"``,
+              ``"localized"``, ``"dollar"``, ``"euro"``, ``"yen"``,
+              ``"percent"``, ``"compact"``, ``"scientific"``,
               ``"engineering"``, ``"accounting"``, or ``"bytes"``) or a
-              printf-style format string (e.g. ``"%,d sessions"``). These are
-              the same formats as in |st.metric|_. ``"percent"`` multiplies
-              values by 100. One format applies to every value of a series, so
-              use ``encode.tooltip`` to choose which dimensions the tooltip
-              shows. Streamlit ignores any other value, including a malformed
-              printf-style string, and the tooltip keeps its default
-              formatting.
+              printf-style string (e.g. ``"%,d sessions"``), as in
+              |st.metric|_. ``"percent"`` multiplies values by 100. One format
+              applies to every value of a series, so use ``encode.tooltip`` to
+              choose which dimensions the tooltip shows. For a dataframe
+              source, the tooltip shows each of those dimensions on its own
+              line, labeled with its column name. Any other value, including
+              a malformed printf-style string, is ignored, and the tooltip
+              keeps its default formatting.
             - String ``formatter`` templates in tooltips expand the
               ``{@dimension}`` and ``{@[index]}`` placeholders, which ECharts
               otherwise supports only in series labels (e.g.
               ``"{b}: {@[2]} sessions"``). In an axis tooltip, they read the
-              first series. Template values are inserted as escaped text,
-              without a number format. The template itself is HTML, as in any
+              first series. Values are inserted as escaped text without a
+              number format, while the template itself is HTML, as in any
               other ECharts tooltip string.
+            - A string ``axisLabel.formatter`` or ``axisPointer.label.formatter``
+              on an axis, and ``label.formatter`` or ``endLabel.formatter`` on
+              a series, also accept these number formats (e.g.
+              ``{"axisLabel": {"formatter": "percent"}}`` shows ``0.05`` as
+              ``5%``). Axis labels format numeric ticks and keep non-numeric
+              category names. Series labels format the series value, such as
+              the y value of a vertical bar. On pie and funnel series, that's
+              the item's value, not its share; use the ``"{d}%"`` template to
+              show shares. A string that contains ``{`` stays an ECharts
+              template, and ``markPoint`` or ``markLine`` labels aren't
+              converted. Any other string that isn't a number format is drawn
+              as literal text, and one with an unescaped ``%`` logs a warning.
 
             .. |st.metric| replace:: ``st.metric``
             .. _st.metric: https://docs.streamlit.io/develop/api-reference/data/st.metric
+
+        .. note::
+            To keep large charts fast, Streamlit fills in two ECharts options
+            that your ``spec`` doesn't set, counting the items in each series'
+            ``data`` or its dataset's ``source``:
+
+            - ``"large": True`` on ``scatter`` series with more than 20,000
+              points and ``bar`` series with more than 2,000 bars. ECharts
+              then draws each series as a few batched paths, which loads much
+              faster. Tooltips still work, but hovering doesn't highlight an
+              item and labels aren't drawn. ECharts skips animations at these
+              sizes anyway.
+            - ``"showSymbol": False`` on ``line`` series with more than 2,000
+              points on a value or time axis, where symbols would merge into a
+              solid band. An axis tooltip (``"trigger": "axis"``) still marks
+              the hovered point.
+
+            Neither applies to charts with selections (``on_select``,
+            ``selectedMode``, or a ``brush``) or to series whose ``data`` items
+            are objects with their own settings. Large mode also skips charts
+            with a ``visualMap`` and series with ``"colorBy": "data"``, and
+            ``line`` series keep their symbols with an item tooltip or empty
+            values. To opt out, set the option yourself, for example
+            ``"large": False``. pyecharts charts always set both, so pass
+            ``is_large=True`` or ``is_symbol_show=False`` yourself. For even
+            denser lines, ``"sampling": "lttb"`` draws a subset of points that
+            keeps the line's shape. Streamlit doesn't set it because it changes
+            which points are drawn and shown in tooltips.
 
         Parameters
         ----------
@@ -1021,10 +1298,36 @@ class EChartsMixin:
               typing (the presence of a ``dump_options`` method) and converted
               automatically. ``pyecharts`` is not a Streamlit dependency.
 
-            If your option object includes a ``dataset`` with a dataframe-like
-            ``source`` (pandas, Polars, PyArrow, and others), Streamlit converts
-            it to JSON records and preserves the column order through
-            ``dataset.dimensions`` when you haven't set it.
+            Put chart data in ``dataset.source`` as a dataframe-like object
+            (pandas, Polars, PyArrow, and others) rather than as lists in
+            ``series.data`` or ``xAxis.data``. Always do this for more than
+            about 1,000 rows. Graph, sankey, tree, treemap, sunburst, and other
+            series that don't read ``dataset`` take their data in
+            ``series.data`` instead. A dataframe source has these advantages:
+
+            - Performance: Streamlit sends the dataframe to the browser as
+              Arrow, which is smaller and faster than inline values.
+            - Value types: Datetimes become ISO-8601 strings (in UTC if
+              timezone-aware), durations become milliseconds, and missing
+              values become ``null``. Other non-numeric values use the text
+              ``st.dataframe`` shows. Elsewhere in the option, such as in
+              ``series.data``, NumPy and pandas scalars, datetimes, durations,
+              and ``Decimal`` values are converted the same way (a ``Decimal``
+              becomes a float). Arrays and missing values such as ``NaN``,
+              ``pd.NaT``, and ``pd.NA`` raise an error instead of becoming
+              ``null``.
+            - Show data: When the option uses one dataframe, the chart's hover
+              toolbar has a **Show data** button that displays it as a table.
+              With several dataframes, the button is hidden.
+
+            Streamlit keeps the dataframe's column order through
+            ``dataset.dimensions`` when you haven't set it. The dataframe index
+            isn't included, so use ``df.reset_index()`` to plot it.
+
+            On a category axis, ECharts reads numbers as 0-based category
+            positions, so a marker at ``{"xAxis": 2023}`` doesn't mark the 2023
+            category. Pass the label as a string, and cast numeric category
+            columns, such as years, with ``.astype(str)``.
 
         width : "stretch", "content", or int
             The width of the chart element. This can be one of the following:
@@ -1063,24 +1366,35 @@ class EChartsMixin:
             The theme of the chart. If ``theme`` is ``"streamlit"`` (default),
             Streamlit applies its own colors, fonts, and plot layout. If
             ``theme`` is ``None``, Streamlit leaves your ``spec``'s styling
-            untouched and uses ECharts' built-in default theme.
-
-            Two defaults still apply when ``theme`` is ``None``:
-
-            - Accessibility: ``aria.enabled`` stays on so the chart keeps a
-              screen-reader description unless you set ``aria`` yourself.
-            - Display-only cursor: for charts with ``on_select="ignore"``, a
-              missing ``series.cursor`` is set to ``"default"`` so the chart
-              does not look clickable. Set ``series.cursor`` yourself to
-              override it.
+            untouched and uses ECharts' built-in default theme. Two defaults
+            still apply: ``aria.enabled`` stays on unless you set ``aria``, so
+            the chart keeps a screen-reader description, and a display-only
+            chart (``on_select="ignore"``) with no ``series.cursor`` gets the
+            ``"default"`` cursor so it doesn't look clickable.
 
             The ``"streamlit"`` theme can be partially customized through the
             configuration options ``theme.chartCategoricalColors`` and
             ``theme.chartSequentialColors``. Font configuration options are
-            also applied, and long tooltip numbers are shortened. Set
-            ``tooltip.valueFormatter`` to a number format (for example
-            ``"dollar"``) or ``tooltip.formatter`` to a string template (for
-            example ``"{b}: {c}"``) to use your own formatting.
+            also applied, and long tooltip numbers are shortened unless you set
+            ``tooltip.valueFormatter`` or ``tooltip.formatter`` (see the
+            formatting note above). Time, value, and log axes hide tick labels
+            that would overlap. To show every label on an axis, add
+            ``"hideOverlap": False`` to its ``axisLabel``. Unstacked bars
+            without negative values get rounded outer corners that scale with
+            the ``theme.baseRadius`` configuration option. To keep square bars,
+            add ``"borderRadius": 0`` to the series' ``itemStyle``.
+
+            On a time ``xAxis`` or ``yAxis``, the axis tooltip header and axis
+            pointer label show a midnight value as a date (for example
+            ``2026-08-18``) and any other value as a date and time to the
+            second, so an hourly point at midnight shows only its date. An
+            ``axisPointer.label.formatter`` replaces this, whether it's set on
+            the axis, ``tooltip``, ``grid.tooltip``, the top-level
+            ``axisPointer``, a timeline tick, or a ``media`` override.
+            ``"{value}"`` restores ECharts' default label. Tooltip values
+            show the datetimes of a dataframe source the same way, in the
+            browser's local time even with ``"useUTC": True``, so a tooltip
+            datetime can differ from its axis label.
 
         key : str, int, or None
             An optional key that gives this element a stable identity. If this
@@ -1094,9 +1408,18 @@ class EChartsMixin:
             If selections are activated and ``key`` is provided, Streamlit
             will register the key in Session State to store the selection
             state, and the selection survives changes to your ``spec``,
-            ``theme``, and ``renderer``. Indices are not revalidated against
-            the new data, so check them before indexing. The selection state
-            is read-only. For more details, see `Widget behavior
+            ``theme``, and ``renderer``. When the data changes, a brush
+            selection updates to the points now inside its region. Streamlit
+            then reruns the app (or the chart's fragment) once to report them
+            and calls ``on_select`` if it's a callable. The run this starts
+            does not rerun again. Data that changes on every run still adds
+            one extra rerun each time something else triggers a run, such as
+            each ``run_every`` tick of the chart's fragment. Inside a form,
+            the update waits for submit.
+            Clicked points (``selectedMode``) keep their indices even if
+            different rows now sit at those positions, so check them before
+            indexing. The selection state is read-only. For more details, see
+            `Widget behavior
             <https://docs.streamlit.io/develop/concepts/architecture/widget-behavior>`_.
 
             If ``key`` is provided, it will be used as a CSS class name
@@ -1198,8 +1521,10 @@ class EChartsMixin:
 
         **Example 2: Chart from a dataframe**
 
-        Pass a dataframe as ``dataset.source``. Streamlit converts it to JSON
-        records and preserves column order through ``dataset.dimensions``.
+        Pass a dataframe as ``dataset.source``. Streamlit preserves its column
+        order through ``dataset.dimensions``, so ECharts maps the first column
+        to the category axis and each remaining column to a series. Hover the
+        chart and choose **Show data** to view the dataframe in a table.
 
         .. code-block:: python
            :filename: streamlit_app.py
@@ -1229,26 +1554,36 @@ class EChartsMixin:
         **Example 3: Zoom slider, toolbox, and legend**
 
         In-chart controls such as ``dataZoom`` and ``toolbox`` are configured
-        in the spec. Streamlit's hover toolbar (download, fullscreen) is
-        separate from ECharts' ``toolbox``: omit ``saveAsImage`` if you only
-        want Streamlit's download, or set ``toolbox.left`` so the two don't
-        stack in the top-right corner. Place ``legend`` at the top so it
-        doesn't share the footer with a bottom ``dataZoom`` slider.
+        in the spec. ECharts' ``toolbox`` is separate from Streamlit's hover
+        toolbar (Show data, download, and fullscreen), so set ``toolbox.left``
+        to keep the two from stacking in the top-right corner, and omit
+        ``saveAsImage`` if Streamlit's download is enough. Place ``legend`` at
+        the top so it doesn't share the footer with a bottom ``dataZoom``
+        slider. Each series takes its legend name from its dataframe column.
 
-        With an inside ``dataZoom``, the wheel scrolls the page until the
-        pointer has rested on the chart, then it zooms or pans. Pinch, or the
-        modifier set in ``zoomOnMouseWheel`` or ``moveOnMouseWheel``, does that
-        on the first wheel of a new flick. A flick that already started as a
-        page scroll keeps scrolling.
+        With an inside ``dataZoom`` or wheel ``roam`` (on by default for
+        treemaps), the wheel scrolls the page until the pointer rests on the
+        chart, then zooms or pans. A pinch, or the ``dataZoom`` modifier set in
+        ``zoomOnMouseWheel`` or ``moveOnMouseWheel``, acts on the first wheel
+        of a new flick, unless that flick started as a page scroll.
 
         .. code-block:: python
            :filename: streamlit_app.py
 
+           import pandas as pd
            import streamlit as st
+
+           df = pd.DataFrame(
+               {
+                   "quarter": ["Q1", "Q2", "Q3", "Q4"],
+                   "Revenue": [820, 932, 901, 934],
+                   "Cost": [500, 610, 550, 700],
+               }
+           )
 
            st.echarts_chart(
                {
-                   "legend": {"data": ["Revenue", "Cost"], "top": 28},
+                   "legend": {"top": 28},
                    "tooltip": {"trigger": "axis"},
                    "toolbox": {
                        "left": 0,
@@ -1257,27 +1592,11 @@ class EChartsMixin:
                            "restore": {},
                        },
                    },
-                   "dataZoom": [
-                       {"type": "inside"},
-                       {"type": "slider"},
-                   ],
-                   "xAxis": {
-                       "type": "category",
-                       "data": ["Q1", "Q2", "Q3", "Q4"],
-                   },
+                   "dataZoom": [{"type": "inside"}, {"type": "slider"}],
+                   "dataset": {"source": df},
+                   "xAxis": {"type": "category"},
                    "yAxis": {"type": "value"},
-                   "series": [
-                       {
-                           "name": "Revenue",
-                           "type": "line",
-                           "data": [820, 932, 901, 934],
-                       },
-                       {
-                           "name": "Cost",
-                           "type": "bar",
-                           "data": [500, 610, 550, 700],
-                       },
-                   ],
+                   "series": [{"type": "line"}, {"type": "bar"}],
                }
            )
 
@@ -1290,36 +1609,37 @@ class EChartsMixin:
         Set ``on_select="rerun"`` to make the chart behave like an input widget,
         and enable point selection in your ``spec`` by setting
         ``selectedMode`` on the series. Streamlit returns selected indices grouped
-        by series and data type.
+        by series and data type. For a dataset without transforms, the indices
+        address the dataframe's rows.
 
         .. code-block:: python
            :filename: streamlit_app.py
 
+           import pandas as pd
            import streamlit as st
 
-           spec = {
-               "xAxis": {
-                   "type": "category",
-                   "data": ["Mon", "Tue", "Wed", "Thu", "Fri"],
-               },
-               "yAxis": {"type": "value"},
-               "series": [
-                   {
-                       "type": "bar",
-                       "selectedMode": "multiple",
-                       "data": [120, 200, 150, 80, 70],
-                   }
-               ],
-           }
-
-           event = st.echarts_chart(spec, key="sales", on_select="rerun")
-
-           rows = (
-               event.selection.selected[0]["data_indices"]
-               if event.selection.selected
-               else []
+           df = pd.DataFrame(
+               {
+                   "day": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+                   "sales": [120, 200, 150, 80, 70],
+               }
            )
-           st.write("You selected:", [spec["series"][0]["data"][i] for i in rows])
+
+           event = st.echarts_chart(
+               {
+                   "dataset": {"source": df},
+                   "xAxis": {"type": "category"},
+                   "yAxis": {"type": "value"},
+                   "series": [{"type": "bar", "selectedMode": "multiple"}],
+               },
+               key="sales",
+               on_select="rerun",
+           )
+
+           rows = [
+               i for group in event.selection.selected for i in group["data_indices"]
+           ]
+           st.dataframe(df.iloc[rows])
 
         .. output::
            https://doc-echarts-chart-selection.streamlit.app/
@@ -1357,7 +1677,7 @@ class EChartsMixin:
                 enable_check_callback_rules=is_callback,
             )
 
-        normalized_option = _normalize_spec(spec)
+        normalized_option, arrow_datasets = _normalize_spec(spec)
         normalized_alt = normalize_alt(alt)
 
         # Only walk option variants when alt is present; the common path skips it.
@@ -1402,6 +1722,14 @@ class EChartsMixin:
             # wire spec JSON (applied on the frontend as aria.label.description).
             echarts_chart_proto.alt = normalized_alt
 
+        # The spec references each dataset by name; the frontend swaps the
+        # rows back in before rendering.
+        for name, data_bytes in arrow_datasets.items():
+            dataset_proto = echarts_chart_proto.datasets.add()
+            dataset_proto.name = name
+            dataset_proto.has_name = True
+            dataset_proto.data.data = data_bytes
+
         # The backend only resolves the "content" default; the frontend handles
         # the actual layout.
         final_width = _resolve_content_width(width, spec)
@@ -1431,7 +1759,8 @@ class EChartsMixin:
                 #   on_select gets a fresh ID and drops stale frontend
                 #   selection state.
                 # - Unkeyed widget: all params, so any spec/theme/renderer/size
-                #   change resets the selection.
+                #   change resets the selection. The spec carries each Arrow
+                #   dataset's content hash, so a data change counts too.
                 key_as_main_identity=(
                     {"is_selection_activated"} if is_selection_activated else True
                 ),
@@ -1457,7 +1786,9 @@ class EChartsMixin:
             # it is "rerun".
             on_select="rerun" if is_selection_activated else None,
             alt=echarts_chart_proto.alt or None,
-            data_builder=lambda: agent_data.raw_spec(echarts_chart_proto.spec),
+            data_builder=lambda: _echarts_data(
+                echarts_chart_proto, coordinates=self.dg._get_write_delta_path_str()
+            ),
         )
 
         if not is_selection_activated:

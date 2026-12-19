@@ -158,12 +158,13 @@ class MetricMixin:
               the arrow points down and the delta is red.
             - Otherwise, the arrow points up and the delta is green.
 
-            Streamlit treats numeric zeros and the string ``"0"`` as zero. It
-            does not parse other string deltas as numbers to choose the arrow
-            and color, so they follow the sign rule above: ``"0%"`` is positive
-            and ``"-0.0%"`` is negative. To show a gray zero delta with
-            qualifier text, pass the number ``0`` as ``delta``. Put the
-            qualifier text in ``delta_description``.
+            A delta is zero when it is a number equal to zero or a string that
+            contains a ``0`` and no other digits, like ``"0%"``, ``"+0.0 pts"``,
+            ``"-0.00"``, or ``"$0"``. Other strings follow the sign rule above, so
+            ``"+0.1%"`` is positive and ``"-0.1%"`` is negative. Digits anywhere
+            in the string count, including in qualifier text, so
+            ``"+0.0% vs. 2025"`` is positive. Put qualifier text in
+            ``delta_description`` instead.
 
             You can modify the display, color, and orientation of the arrow
             using the ``delta_color`` and ``delta_arrow`` parameters.
@@ -300,7 +301,7 @@ class MetricMixin:
             - ``"dollar"``: Show the number as a dollar amount (e.g. "$1,234.57").
             - ``"euro"``: Show the number as a euro amount (e.g. "€1,234.57").
             - ``"yen"``: Show the number as a yen amount (e.g. "¥1,235").
-            - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.00").
+            - ``"accounting"``: Show the number in an accounting format (e.g. "1,234.57").
             - ``"bytes"``: Show the number in a byte format (e.g. "1.2KB").
             - ``"compact"``: Show the number in a compact format (e.g. "1.2K").
             - ``"scientific"``: Show the number in scientific notation (e.g. "1.235E3").
@@ -309,6 +310,12 @@ class MetricMixin:
               specifier, like ``"%d"`` to show a signed integer (e.g. "1234") or
               ``"%.2f"`` to show a float with 2 decimal places. Use ``,`` for
               thousand separators (e.g. ``"%,d"`` yields ``"1,234"``).
+
+            The ``"dollar"``, ``"euro"``, and ``"accounting"`` formats show
+            whole amounts without decimals (e.g. "$1,234" instead of
+            "$1,234.00") and keep cents otherwise (e.g. "$12.50"). To always
+            show two decimals, use a printf-style format string such as
+            ``"$%,.2f"`` or ``"€%,.2f"``.
 
         delta_description : str or None
             A short description displayed next to the delta value, such as
@@ -643,9 +650,9 @@ def _is_negative_delta(delta: Delta) -> bool:
 
 
 def _is_zero_delta(delta: Delta) -> bool:
-    # Only the literal string "0" is a zero delta; other numeric-looking strings
-    # (e.g. "0.0", "0%") stay positive. String deltas are dedented first to match
-    # the rendered value (see _parse_delta), so " 0" is treated the same as "0".
     if isinstance(delta, str):
-        return dedent(delta) == "0"
+        # A string delta is zero when it contains a 0 and no other digit, like
+        # "+0.0 pts", "-0.00", or "$0". Scanning the whole string prevents a
+        # leading zero from hiding a nonzero delta like "0h 30m".
+        return "0" in delta and not any(digit in delta for digit in "123456789")
     return bool(delta == 0)

@@ -18,7 +18,7 @@ import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { vi } from "vitest"
 
-import { LinkButton as LinkButtonProto } from "@streamlit/protobuf"
+import { LinkButton as LinkButtonProto, streamlit } from "@streamlit/protobuf"
 
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import { render } from "~lib/test_util"
@@ -28,10 +28,11 @@ import LinkButton, { type Props } from "./LinkButton"
 
 vi.mock("~lib/hooks/useRegisterShortcut", () => ({
   useRegisterShortcut: vi.fn(),
-  formatShortcutForDisplay: vi.fn(
-    (shortcut: string | null | undefined) =>
-      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- empty shortcut is omitted
-      shortcut?.replaceAll("+", " + ") || undefined
+  formatShortcutForDisplay: vi.fn((shortcut: string | null | undefined) =>
+    // The mock omits an empty shortcut.
+    shortcut === null || shortcut === undefined || shortcut === ""
+      ? undefined
+      : shortcut.replaceAll("+", " + ")
   ),
 }))
 
@@ -57,6 +58,26 @@ const getProps = (
 }
 
 describe("LinkButton widget", () => {
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(<LinkButton {...getProps()} />)
+
+      expect(screen.getByRole("link")).toHaveStyle("min-height: 2.5rem")
+    })
+
+    it("applies the height of the size from the proto", () => {
+      render(
+        <LinkButton
+          {...getProps({
+            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+          })}
+        />
+      )
+
+      expect(screen.getByRole("link")).toHaveStyle("min-height: 1.5rem")
+    })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })

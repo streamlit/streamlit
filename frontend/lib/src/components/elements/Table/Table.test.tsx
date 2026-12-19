@@ -76,6 +76,14 @@ describe("st.table", () => {
     ).toBeInTheDocument()
   })
 
+  it("uses the fadedText70 token for the empty row", () => {
+    render(<Table {...getProps(EMPTY)} />)
+
+    expect(screen.getByTestId("stTableStyledEmptyTableCell")).toHaveStyle({
+      color: mockTheme.emotion.colors.fadedText70,
+    })
+  })
+
   it("renders with all borders when border=true", () => {
     const modifiedProps: TableProps = {
       element: TableProto.create({
@@ -237,6 +245,23 @@ describe("st.table", () => {
     expect(scrollableWrapper).toHaveAttribute("role", "region")
     expect(scrollableWrapper).toHaveAttribute("tabindex", "0")
     expect(scrollableWrapper).toHaveAttribute("aria-label", "Scrollable table")
+  })
+
+  it("does not treat a stretch-height table as an on-screen scroll box", () => {
+    const props: TableProps = {
+      ...getProps(UNICODE),
+      heightConfig: {
+        useStretch: true,
+      },
+    }
+
+    const { container } = render(<Table {...props} />)
+
+    const borderWrapper = container.querySelector(
+      '[data-testid="stTable"] > div'
+    ) as HTMLElement
+    expect(borderWrapper).not.toHaveAttribute("role")
+    expect(borderWrapper).not.toHaveAttribute("aria-label")
   })
 
   describe("alt (accessible name)", () => {

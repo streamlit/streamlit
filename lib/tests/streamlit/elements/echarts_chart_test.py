@@ -14,15 +14,22 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import decimal
 import json
+import re
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from parameterized import parameterized
 
 import streamlit as st
+from streamlit import dataframe_util
 from streamlit.elements import echarts_chart as echarts_chart_module
 from streamlit.elements.echarts_chart import (
     EChartsChartSelectionSerde,
@@ -36,6 +43,7 @@ from streamlit.elements.echarts_chart import (
 )
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDataframeConversionError,
     StreamlitDuplicateElementKey,
     StreamlitInvalidHeightError,
     StreamlitInvalidParameterTypeError,
@@ -43,14 +51,26 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.EChartsChart_pb2 import EChartsChart as EChartsChartProto
+from streamlit.util import calc_hash
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
 _ECHARTS_LOGGER = echarts_chart_module._LOGGER.name
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_CHARTS_SKILL_PATH = (
+    _REPO_ROOT
+    / "lib/streamlit/.agents/skills/developing-with-streamlit/references/charts.md"
+)
 
 _BASIC_SPEC: dict[str, Any] = {
     "xAxis": {"type": "category", "data": ["A", "B", "C"]},
     "yAxis": {"type": "value"},
     "series": [{"type": "bar", "data": [5, 20, 36]}],
+}
+
+# A ``dataset.source`` that is already JSON (an ECharts 2D array).
+_INLINE_DATASET_SPEC: dict[str, Any] = {
+    "dataset": {"source": [["x", "y"], ["a", 1]]},
+    "series": [{"type": "bar"}],
 }
 
 
@@ -97,20 +117,26 @@ class EChartsChartTest(DeltaGeneratorTestCase):
         assert json.loads(el.spec) == {"series": [{"type": "pie", "data": [1, 2, 3]}]}
 
     def test_dataset_source_dataframe(self):
-        """A dataframe ``dataset.source`` is converted to records + dimensions."""
+        """A dataframe ``dataset.source`` ships as a named Arrow dataset."""
         df = pd.DataFrame({"product": ["a", "b"], "2015": [43.3, 85.8]})
         st.echarts_chart({"dataset": {"source": df}, "series": [{"type": "bar"}]})
 
         el = self.get_delta_from_queue().new_element.echarts_chart
-        spec = json.loads(el.spec)
-        assert spec["dataset"]["source"] == [
-            {"product": "a", "2015": 43.3},
-            {"product": "b", "2015": 85.8},
-        ]
-        assert spec["dataset"]["dimensions"] == ["product", "2015"]
+        assert len(el.datasets) == 1
+        dataset = el.datasets[0]
+        assert dataset.has_name
+        assert dataset.name == calc_hash(dataset.data.data)
+        assert not dataset.data.HasField("styler")
+        # The browser sets the default ``dimensions`` from the Arrow fields.
+        assert json.loads(el.spec)["dataset"] == {"source": {"name": dataset.name}}
+        pd.testing.assert_frame_equal(
+            dataframe_util.convert_arrow_bytes_to_pandas_df(dataset.data.data), df
+        )
+        # The rows travel only as Arrow, not as inline JSON records.
+        assert "43.3" not in el.spec
 
     def test_dataset_source_dataframe_preserves_user_dimensions(self):
-        """A user-provided ``dimensions`` is not overwritten by column order."""
+        """A user-provided ``dimensions`` is sent unchanged."""
         df = pd.DataFrame({"product": ["a"], "2015": [43.3]})
         st.echarts_chart(
             {
@@ -123,158 +149,147 @@ class EChartsChartTest(DeltaGeneratorTestCase):
         spec = json.loads(el.spec)
         assert spec["dataset"]["dimensions"] == ["product"]
 
-    def test_dataset_source_duplicate_stringified_columns_raises(self):
-        """Column labels that collide after ``str()`` are rejected."""
-        df = pd.DataFrame([[1, 2]], columns=[1, "1"])
-        with pytest.raises(StreamlitAPIException) as exc:
-            st.echarts_chart({"dataset": {"source": df}, "series": [{"type": "bar"}]})
-
-        assert exc.value.error_id == "echarts-dataset-duplicate-columns"
-
-    def test_dataset_source_list_of_datasets(self):
-        """A list of datasets converts each dataframe ``source``."""
-        df = pd.DataFrame({"x": [1], "y": [2]})
-        st.echarts_chart({"dataset": [{"source": df}], "series": [{"type": "bar"}]})
-
-        el = self.get_delta_from_queue().new_element.echarts_chart
-        spec = json.loads(el.spec)
-        assert spec["dataset"][0]["source"] == [{"x": 1, "y": 2}]
-        assert spec["dataset"][0]["dimensions"] == ["x", "y"]
-
-    def test_dataset_source_dataframe_inside_timeline_base_option(self):
-        """A dataframe ``dataset.source`` nested under ``baseOption`` is converted."""
-        df = pd.DataFrame({"product": ["a"], "2015": [43.3]})
+    def test_dataset_sources_in_every_option_variant(self):
+        """Frames in every option variant ship in the order they are walked."""
+        frames = [pd.DataFrame({"v": [i]}) for i in range(6)]
         st.echarts_chart(
             {
-                "baseOption": {
-                    "timeline": {"data": ["2015"]},
-                    "dataset": {"source": df},
-                    "series": [{"type": "bar"}],
-                },
-                "options": [{"title": {"text": "2015"}}],
-            }
-        )
-
-        spec = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)
-        assert spec["baseOption"]["dataset"]["source"] == [
-            {"product": "a", "2015": 43.3}
-        ]
-        assert spec["baseOption"]["dataset"]["dimensions"] == ["product", "2015"]
-
-    def test_dataset_source_dataframe_inside_timeline_options(self):
-        """A dataframe ``dataset.source`` in a timeline tick is converted."""
-        df = pd.DataFrame({"x": [1], "y": [2]})
-        st.echarts_chart(
-            {
-                "baseOption": {
-                    "timeline": {"data": ["2015"]},
-                    "series": [{"type": "bar"}],
-                },
-                "options": [{"dataset": {"source": df}}],
-            }
-        )
-
-        spec = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)
-        assert spec["options"][0]["dataset"]["source"] == [{"x": 1, "y": 2}]
-        assert spec["options"][0]["dataset"]["dimensions"] == ["x", "y"]
-
-    def test_dataset_source_dataframe_inside_media_option(self):
-        """A dataframe ``dataset.source`` in a media override is converted."""
-        df = pd.DataFrame({"x": [1], "y": [2]})
-        st.echarts_chart(
-            {
-                "series": [{"type": "bar"}],
+                "dataset": {"source": frames[0]},
                 "media": [
                     {
                         "query": {"maxWidth": 500},
-                        "option": {"dataset": {"source": df}},
+                        "option": {"dataset": {"source": frames[1]}},
+                    }
+                ],
+                "baseOption": {
+                    "timeline": {"data": ["2015"]},
+                    "dataset": [{"source": frames[2]}],
+                    "media": [{"option": {"dataset": {"source": frames[3]}}}],
+                },
+                "options": [
+                    {
+                        "dataset": {"source": frames[4]},
+                        "media": [{"option": {"dataset": {"source": frames[5]}}}],
                     }
                 ],
             }
         )
 
-        spec = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)
-        assert spec["media"][0]["option"]["dataset"]["source"] == [{"x": 1, "y": 2}]
-        assert spec["media"][0]["option"]["dataset"]["dimensions"] == ["x", "y"]
+        el = self.get_delta_from_queue().new_element.echarts_chart
+        spec = json.loads(el.spec)
+        placeholders = [
+            spec["dataset"]["source"],
+            spec["media"][0]["option"]["dataset"]["source"],
+            spec["baseOption"]["dataset"][0]["source"],
+            spec["baseOption"]["media"][0]["option"]["dataset"]["source"],
+            spec["options"][0]["dataset"]["source"],
+            spec["options"][0]["media"][0]["option"]["dataset"]["source"],
+        ]
+        assert placeholders == [{"name": dataset.name} for dataset in el.datasets]
+        assert [
+            dataframe_util.convert_arrow_bytes_to_pandas_df(dataset.data.data)[
+                "v"
+            ].tolist()
+            for dataset in el.datasets
+        ] == [[i] for i in range(6)]
 
-    def test_dataset_source_datetime_and_nan_normalized(self):
-        """Datetimes become ISO strings and missing values become ``null``."""
-        df = pd.DataFrame(
-            {"t": [pd.Timestamp("2020-01-01")], "v": [None]}, dtype="object"
+    def test_identical_dataset_sources_share_one_entry(self):
+        """Equal frames are content-addressed into a single proto dataset."""
+        df = pd.DataFrame({"x": [1, 2]})
+        other = pd.DataFrame({"x": [3, 4]})
+        st.echarts_chart(
+            {"dataset": [{"source": df}, {"source": df.copy()}, {"source": other}]}
         )
-        df["t"] = pd.to_datetime(df["t"])
-        st.echarts_chart({"dataset": {"source": df}})
 
         el = self.get_delta_from_queue().new_element.echarts_chart
-        record = json.loads(el.spec)["dataset"]["source"][0]
-        assert record["t"].startswith("2020-01-01")
-        assert record["v"] is None
+        sources = [entry["source"] for entry in json.loads(el.spec)["dataset"]]
+        assert sources[0] == sources[1]
+        assert sources[2] != sources[0]
+        assert [{"name": dataset.name} for dataset in el.datasets] == [
+            sources[0],
+            sources[2],
+        ]
 
-    def test_dataset_source_infinities_become_null(self):
-        """Infinities in a dataframe source become ``null``, like NaN/NaT."""
-        df = pd.DataFrame({"x": [1.0, float("inf"), float("-inf")]})
-        st.echarts_chart({"dataset": {"source": df}})
-
-        source = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)[
-            "dataset"
-        ]["source"]
-        assert source[0]["x"] == 1.0
-        assert source[1]["x"] is None
-        assert source[2]["x"] is None
-
-    def test_dataset_source_nullable_numeric_dtypes(self):
-        """Nullable and mixed numeric dtypes convert without crashing the inf check."""
-        df = pd.DataFrame(
-            {
-                "i": pd.Series([1, None], dtype="Int64"),
-                "f": pd.Series([2.5, 3.5], dtype="Float64"),
-            }
+    def test_dataset_source_styler_ships_data_only(self):
+        """A Styler ``dataset.source`` ships its data without any styling."""
+        df = pd.DataFrame({"x": [1, 2]})
+        st.echarts_chart(
+            {"dataset": [{"source": df.style.highlight_max()}, {"source": df}]}
         )
-        st.echarts_chart({"dataset": {"source": df}})
 
-        source = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)[
-            "dataset"
-        ]["source"]
-        assert source == [{"i": 1, "f": 2.5}, {"i": None, "f": 3.5}]
+        el = self.get_delta_from_queue().new_element.echarts_chart
+        # The Styler serializes to the same bytes as its plain dataframe.
+        assert len(el.datasets) == 1
+        assert not el.datasets[0].data.HasField("styler")
 
-    def test_dataset_source_nullable_float_infinities_become_null(self):
-        """Infinities in a nullable float column become ``null``."""
-        df = pd.DataFrame({"x": pd.Series([1.0, float("inf"), None], dtype="Float64")})
-        st.echarts_chart({"dataset": {"source": df}})
+    @parameterized.expand(
+        [
+            ("records", {"dataset": {"source": [{"x": "a", "y": 1}]}}),
+            ("array_2d", _INLINE_DATASET_SPEC),
+            ("keyed_columns", {"dataset": {"source": {"x": ["a"], "y": [1]}}}),
+        ]
+    )
+    def test_inline_dataset_sources_add_no_arrow_datasets(self, _name, spec):
+        """Sources that are already JSON stay inline, with no Arrow datasets."""
+        st.echarts_chart(spec)
 
-        source = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)[
-            "dataset"
-        ]["source"]
-        assert source[0]["x"] == 1.0
-        assert source[1]["x"] is None
-        assert source[2]["x"] is None
+        el = self.get_delta_from_queue().new_element.echarts_chart
+        assert json.loads(el.spec) == spec
+        assert len(el.datasets) == 0
 
-    def test_dataset_source_preserves_high_precision_floats(self):
-        """Dataframe floats keep more than pandas' default 10 significant digits."""
-        value = 1.23456789012345
-        df = pd.DataFrame({"x": [value]})
-        st.echarts_chart({"dataset": {"source": df}})
+    @parameterized.expand(
+        [
+            ("json_string", json.dumps(_INLINE_DATASET_SPEC)),
+            ("pyecharts", _FakeEChart(_INLINE_DATASET_SPEC)),
+        ]
+    )
+    def test_json_inputs_add_no_arrow_datasets(self, _name, spec):
+        """JSON string and pyecharts inputs cannot hold frames, so stay as is."""
+        st.echarts_chart(spec)
 
-        record = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)[
-            "dataset"
-        ]["source"][0]
-        assert record["x"] == pytest.approx(value, rel=1e-15)
+        el = self.get_delta_from_queue().new_element.echarts_chart
+        assert json.loads(el.spec) == _INLINE_DATASET_SPEC
+        assert len(el.datasets) == 0
 
-    def test_dataset_source_to_json_failure_is_targeted(self):
-        """A ``to_json`` TypeError is re-raised with the dataset error_id.
-
-        Pandas serialization of unusual dtypes varies by version, so this
-        patches ``to_json`` rather than relying on a specific dtype to fail.
-        """
+    @parameterized.expand(
+        [
+            (
+                "dataframe_conversion",
+                "convert_pandas_df_to_arrow_table",
+                StreamlitDataframeConversionError("boom"),
+            ),
+            (
+                "arrow_serialization",
+                "convert_arrow_table_to_arrow_bytes",
+                pa.ArrowInvalid("boom"),
+            ),
+        ]
+    )
+    def test_dataset_source_conversion_failure_is_targeted(self, _name, target, error):
+        """A failed conversion names ``dataset.source`` and has its own error_id."""
         df = pd.DataFrame({"x": [1]})
         with (
-            patch.object(pd.DataFrame, "to_json", side_effect=TypeError("boom")),
-            pytest.raises(StreamlitAPIException) as exc,
+            patch.object(
+                echarts_chart_module.dataframe_util, target, side_effect=error
+            ),
+            pytest.raises(StreamlitDataframeConversionError) as exc,
         ):
             st.echarts_chart({"dataset": {"source": df}})
 
+        assert exc.value.error_id == "echarts-dataset-not-arrow-serializable"
         assert "dataset.source" in str(exc.value)
-        assert exc.value.error_id == "echarts-dataset-not-json-serializable"
+        assert "boom" in str(exc.value)
+
+    def test_dataset_source_real_arrow_failure_is_targeted(self) -> None:
+        """An integer too large for Arrow raises the dataset conversion error."""
+        df = pd.DataFrame({"x": [2**70]})
+
+        with pytest.raises(StreamlitDataframeConversionError) as exc:
+            st.echarts_chart({"dataset": {"source": df}})
+
+        assert exc.value.error_id == "echarts-dataset-not-arrow-serializable"
+        assert "dataset.source" in str(exc.value)
+        assert self.get_all_deltas_from_queue() == []
 
     @parameterized.expand(
         [
@@ -397,13 +412,17 @@ class EChartsChartTest(DeltaGeneratorTestCase):
         """A dataframe in ``series.data`` is rejected with an actionable hint.
 
         Only ``dataset.source`` is converted, so the error has to say where
-        dataframes actually work.
+        dataframes actually work and what inline values must be.
         """
         df = pd.DataFrame({"x": [1, 2]})
         with pytest.raises(StreamlitAPIException) as exc:
             st.echarts_chart({"series": [{"type": "bar", "data": df}]})
 
-        assert "dataset.source" in str(exc.value)
+        message = str(exc.value)
+        assert "dataset.source" in message
+        assert "plain Python lists" in message
+        # Must not steer users to converting dataframes into inline lists.
+        assert "convert them to plain lists" not in message
         assert exc.value.error_id == "echarts-spec-not-json-serializable"
 
     def test_js_callback_string_raises(self):
@@ -518,12 +537,15 @@ class EChartsChartTest(DeltaGeneratorTestCase):
         assert "3D or WebGL charts" in str(exc.value)
         assert exc.value.error_id == "echarts-gl-series-not-supported"
 
-    @parameterized.expand([("grid3D",), ("geo3D",), ("globe",)])
+    @parameterized.expand(
+        [("grid3D",), ("geo3D",), ("globe",), ("mapbox3D",), ("maptalks3D",)]
+    )
     def test_gl_components_raise(self, component):
         """ECharts GL components are rejected like their series counterparts."""
         with pytest.raises(StreamlitAPIException) as exc:
             st.echarts_chart({component: {}, "series": [{"type": "bar"}]})
 
+        assert f"`{component}`" in str(exc.value)
         assert "3D or WebGL charts" in str(exc.value)
         assert exc.value.error_id == "echarts-gl-series-not-supported"
 
@@ -609,6 +631,47 @@ class EChartsChartTest(DeltaGeneratorTestCase):
         """NaN/Infinity values are rejected (allow_nan=False)."""
         with pytest.raises(StreamlitAPIException):
             st.echarts_chart({"series": [{"data": [value]}]})
+
+    def test_scalars_outside_dataset_are_converted(self):
+        """NumPy and pandas scalars convert in nested option locations."""
+        gauge_value = np.int64(42)
+        option = {
+            "baseOption": {
+                "xAxis": {
+                    "type": "time",
+                    "data": [pd.Timestamp("2024-01-01"), dt.date(2024, 1, 2)],
+                },
+                "tooltip": {"show": np.bool_(True)},
+                "series": [
+                    {
+                        "type": "line",
+                        "markLine": {
+                            "data": [
+                                {"yAxis": np.float32(1.5)},
+                                {"xAxis": pd.Timestamp("2024-01-01 12:00", tz="UTC")},
+                            ]
+                        },
+                    },
+                    {"type": "gauge", "data": [{"value": gauge_value}]},
+                ],
+            },
+            "options": [{"series": [{"markLine": {"data": [{"yAxis": np.int8(3)}]}}]}],
+        }
+
+        st.echarts_chart(option)
+
+        spec = json.loads(self.get_delta_from_queue().new_element.echarts_chart.spec)
+        base = spec["baseOption"]
+        assert base["xAxis"]["data"] == ["2024-01-01T00:00:00.000", "2024-01-02"]
+        assert base["tooltip"]["show"] is True
+        assert base["series"][0]["markLine"]["data"] == [
+            {"yAxis": 1.5},
+            {"xAxis": "2024-01-01T12:00:00.000Z"},
+        ]
+        assert base["series"][1]["data"] == [{"value": 42}]
+        assert spec["options"][0]["series"][0]["markLine"]["data"] == [{"yAxis": 3}]
+        # The user's option keeps its original values.
+        assert option["baseOption"]["series"][1]["data"][0]["value"] is gauge_value
 
     def test_no_id_for_display_only(self):
         """Display-only charts without a key have no element ID."""
@@ -1002,6 +1065,89 @@ class EChartsChartTest(DeltaGeneratorTestCase):
 
         mock_warning.assert_not_called()
 
+    @parameterized.expand(
+        [
+            ("axis_label", {"yAxis": {"axisLabel": {"formatter": "%q"}}}, "%q"),
+            (
+                "axis_list",
+                {"xAxis": [{}, {"axisLabel": {"formatter": "100%"}}]},
+                "100%",
+            ),
+            (
+                "axis_pointer_label",
+                {"xAxis": {"axisPointer": {"label": {"formatter": "%q"}}}},
+                "%q",
+            ),
+            (
+                "series_label",
+                {"series": [{"type": "bar", "label": {"formatter": "%.2q"}}]},
+                "%.2q",
+            ),
+            (
+                "series_end_label",
+                {"series": {"type": "line", "endLabel": {"formatter": "%q"}}},
+                "%q",
+            ),
+            (
+                "timeline",
+                {"baseOption": {"radiusAxis": {"axisLabel": {"formatter": "%q"}}}},
+                "%q",
+            ),
+            (
+                "media",
+                {"media": [{"option": {"yAxis": {"axisLabel": {"formatter": "%q"}}}}]},
+                "%q",
+            ),
+        ]
+    )
+    def test_warns_on_malformed_label_number_format(
+        self, _name: str, spec: dict[str, Any], formatter: str
+    ) -> None:
+        """A label formatter that looks like a broken printf format is logged."""
+        with self.assertLogs(_ECHARTS_LOGGER, level="WARNING") as logs:
+            st.echarts_chart(spec)
+
+        assert len(logs.output) == 1
+        assert f"label `formatter` of {formatter!r}" in logs.output[0]
+        assert "neither a number format nor an ECharts template" in logs.output[0]
+        # The chart still renders, and the spec reaches the frontend unchanged.
+        sent_spec = json.loads(
+            self.get_delta_from_queue().new_element.echarts_chart.spec
+        )
+        assert sent_spec == spec
+
+    @parameterized.expand(
+        [
+            ("named_format", "percent"),
+            ("printf_format", "%,.0f"),
+            ("printf_with_escaped_percent", "%.1f%%"),
+            ("template", "{value}%"),
+            ("template_with_space", "{value} %"),
+            ("empty_string", ""),
+            ("null", None),
+            ("non_string", 42),
+            ("literal_text", "km"),
+        ]
+    )
+    def test_no_warning_for_label_formatters(self, _name: str, formatter: Any) -> None:
+        """Number formats, templates, and other literal text don't log."""
+        spec = {
+            "xAxis": {"type": "category", "axisLabel": {"formatter": formatter}},
+            "yAxis": {"type": "value", "axisLabel": {"formatter": formatter}},
+            "series": [
+                {
+                    "type": "bar",
+                    "label": {"formatter": formatter},
+                    # Per-data-item labels are not walked, matching the frontend.
+                    "data": [{"value": 1, "label": {"formatter": "%q"}}],
+                }
+            ],
+        }
+        with patch.object(echarts_chart_module._LOGGER, "warning") as mock_warning:
+            st.echarts_chart(spec)
+
+        mock_warning.assert_not_called()
+
     @parameterized.expand([("invalid",), (0,), (-100,)])
     def test_width_validation_errors(self, invalid_value):
         """Invalid width values raise StreamlitInvalidWidthError."""
@@ -1015,28 +1161,217 @@ class EChartsChartTest(DeltaGeneratorTestCase):
             st.echarts_chart(_BASIC_SPEC, height=invalid_value)
 
 
-@pytest.mark.require_integration
-def test_dataset_source_pyarrow_table() -> None:
-    """A PyArrow table ``dataset.source`` is converted to records + dimensions."""
-    import pyarrow as pa
+def _convert_source(source: Any) -> tuple[dict[str, Any], pa.Table]:
+    """Normalize a spec with one ``dataset.source`` and read back its Arrow table."""
+    option, arrow_datasets = _normalize_spec({"dataset": {"source": source}})
+    (data_bytes,) = arrow_datasets.values()
+    return option["dataset"], pa.ipc.open_stream(data_bytes).read_all()
 
-    option = _normalize_spec(
-        {"dataset": {"source": pa.table({"a": [1, 2], "b": [3, 4]})}}
+
+def test_dataset_source_dtypes_round_trip_through_arrow() -> None:
+    """Typed columns travel as Arrow values instead of JSON-normalized strings."""
+    precise = 1.23456789012345
+    df = pd.DataFrame(
+        {
+            "naive": pd.to_datetime(["2020-01-01", None]),
+            "aware": pd.to_datetime(["2020-01-01", None]).tz_localize("UTC"),
+            "date": [dt.date(2020, 1, 1), None],
+            "duration": pd.to_timedelta(["1.5ms", None]),
+            "int": pd.Series([1, None], dtype="Int64"),
+            "float": pd.Series([2.5, None], dtype="Float64"),
+            "bool": [True, False],
+            "category": pd.Categorical(["a", "b"]),
+            "decimal": [decimal.Decimal("1.5"), None],
+            "non_finite": [float("inf"), float("nan")],
+            "precise": [precise, -precise],
+        }
     )
-    assert option["dataset"]["source"] == [{"a": 1, "b": 3}, {"a": 2, "b": 4}]
-    assert option["dataset"]["dimensions"] == ["a", "b"]
+
+    dataset, table = _convert_source(df)
+
+    assert table.column_names == list(df.columns)
+    # No value is pre-formatted into the spec JSON.
+    assert "2020" not in json.dumps(dataset)
+    types = {field.name: field.type for field in table.schema}
+    assert pa.types.is_timestamp(types["naive"])
+    assert types["naive"].tz is None
+    assert types["aware"].tz == "UTC"
+    assert pa.types.is_date32(types["date"])
+    assert pa.types.is_duration(types["duration"])
+    assert pa.types.is_dictionary(types["category"])
+    assert pa.types.is_decimal(types["decimal"])
+    assert table.column("int").to_pylist() == [1, None]
+    assert table.column("float").to_pylist() == [2.5, None]
+    assert table.column("bool").to_pylist() == [True, False]
+    # Infinity is kept for the browser; NaN becomes a null.
+    assert table.column("non_finite").to_pylist() == [float("inf"), None]
+    assert table.column("precise").to_pylist() == [precise, -precise]
+
+
+_INDEXED_DF = pd.DataFrame({"v": [1, 2]}, index=pd.Index(["r1", "r2"], name="row"))
+_MULTI_INDEXED_DF = pd.DataFrame(
+    {"v": [1, 2]},
+    index=pd.MultiIndex.from_tuples([("a", 1), ("a", 2)], names=["g", "n"]),
+)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _INDEXED_DF,
+        pd.DataFrame({"v": [1, 2]}, index=[10, 20]),
+        _MULTI_INDEXED_DF,
+    ],
+    ids=["named_index", "unnamed_int_index", "multi_index"],
+)
+def test_dataset_source_sends_pandas_index_named_in_metadata(
+    source: pd.DataFrame,
+) -> None:
+    """A pandas index is sent like in ``st.dataframe``; the browser skips it.
+
+    The browser recognizes index fields by the pandas metadata's
+    ``index_columns``, so every index field must be listed there.
+    """
+    _, table = _convert_source(source)
+
+    index_columns = table.schema.pandas_metadata["index_columns"]
+    assert table.column_names == ["v", *index_columns]
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        pa.table({"a": [1, 2], "b": [3, 4]}),
+        pa.Table.from_pandas(_INDEXED_DF),
+        pa.Table.from_pandas(_MULTI_INDEXED_DF),
+        # ``select`` keeps the pandas metadata naming the dropped index field.
+        pa.Table.from_pandas(_INDEXED_DF).select(["v"]),
+    ],
+    ids=["plain", "pandas_index", "pandas_multi_index", "pandas_stale_index"],
+)
+def test_pyarrow_table_source_is_sent_as_is(table: pa.Table) -> None:
+    """A PyArrow table is serialized unchanged; the browser skips its index."""
+    option, arrow_datasets = _normalize_spec({"dataset": {"source": table}})
+
+    assert list(arrow_datasets.values()) == [
+        dataframe_util.convert_arrow_table_to_arrow_bytes(table)
+    ]
+    assert "dimensions" not in option["dataset"]
+
+
+def test_dataset_source_exact_duplicate_pandas_columns_raise() -> None:
+    """PyArrow rejects exact duplicate pandas column names."""
+    with pytest.raises(StreamlitDataframeConversionError, match="Duplicate column"):
+        _normalize_spec(
+            {"dataset": {"source": pd.DataFrame([[1, 2]], columns=["a", "a"])}}
+        )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            pd.DataFrame([[1, 2]], columns=[1, "1"]),
+            id="stringified_collision",
+            marks=pytest.mark.filterwarnings(
+                "ignore:The DataFrame has column names of mixed type:UserWarning"
+            ),
+        ),
+        pytest.param(
+            pa.Table.from_arrays([pa.array([1]), pa.array([2])], names=["a", "a"]),
+            id="pyarrow_table",
+        ),
+    ],
+)
+def test_dataset_source_duplicate_field_names_are_sent(source: Any) -> None:
+    """Labels that only collide as Arrow field names are left to the browser.
+
+    The browser rejects a dataset whose data columns share a name.
+    """
+    _, table = _convert_source(source)
+
+    assert len(set(table.column_names)) < len(table.column_names)
+
+
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        pytest.param(
+            pd.MultiIndex.from_tuples([(1, 2), (1, 3)]),
+            ["('1', '2')", "('1', '3')"],
+            id="multiindex",
+        ),
+        pytest.param(pd.Index([b"a", b"b"]), ["a", "b"], id="bytes"),
+    ],
+)
+def test_dataset_source_tuple_and_bytes_columns_use_pyarrow_names(
+    columns: pd.Index, expected: list[str]
+) -> None:
+    """Tuple and bytes labels get PyArrow's field names, as in ``st.dataframe``."""
+    _, table = _convert_source(pd.DataFrame([[1, 2]], columns=columns))
+
+    assert table.column_names == expected
+
+
+def test_dataset_source_mixed_object_column_is_stringified() -> None:
+    """A mixed-type object column is converted to strings, like ``st.dataframe``."""
+    _, table = _convert_source(pd.DataFrame({"mixed": [1, "a"]}))
+
+    assert table.column("mixed").to_pylist() == ["1", "a"]
+
+
+def test_dataset_source_polars_arrow_failure_falls_back_to_pandas() -> None:
+    """A Polars frame whose ``to_arrow`` fails is converted through pandas."""
+
+    class _FailingPolarsFrame:
+        def to_arrow(self) -> pa.Table:
+            raise RuntimeError("arrow conversion failed")
+
+        def to_pandas(self) -> pd.DataFrame:
+            return pd.DataFrame({"a": [1, 2]})
+
+    with patch.object(
+        echarts_chart_module.dataframe_util, "is_polars_dataframe", return_value=True
+    ):
+        _, table = _convert_source(_FailingPolarsFrame())
+
+    assert table.to_pydict() == {"a": [1, 2]}
 
 
 @pytest.mark.require_integration
 def test_dataset_source_polars_dataframe() -> None:
-    """A Polars dataframe ``dataset.source`` is converted to records + dimensions."""
+    """A Polars dataframe ``dataset.source`` is sent through its own Arrow table."""
     import polars as pl
 
-    option = _normalize_spec(
-        {"dataset": {"source": pl.DataFrame({"a": [1, 2], "b": [3, 4]})}}
-    )
-    assert option["dataset"]["source"] == [{"a": 1, "b": 3}, {"a": 2, "b": 4}]
-    assert option["dataset"]["dimensions"] == ["a", "b"]
+    df = pl.DataFrame({"a": [1, 2], "b": [3, 4]})
+
+    _, table = _convert_source(df)
+
+    assert table.to_pydict() == {"a": [1, 2], "b": [3, 4]}
+
+
+@pytest.mark.require_integration
+def test_dataset_source_polars_series() -> None:
+    """A Polars Series ``dataset.source`` becomes a single named column."""
+    import polars as pl
+
+    _, table = _convert_source(pl.Series("sales", [1, 2]))
+
+    assert table.to_pydict() == {"sales": [1, 2]}
+
+
+@pytest.mark.require_integration
+def test_dataset_source_polars_lazyframe_is_truncated() -> None:
+    """A Polars LazyFrame is collected up to the row limit with a caption."""
+    import polars as pl
+
+    with patch.object(
+        echarts_chart_module.dataframe_util, "_show_data_information"
+    ) as mock_info:
+        _, table = _convert_source(pl.LazyFrame({"x": range(10_001)}))
+
+    assert table.num_rows == 10_000
+    mock_info.assert_called_once()
 
 
 def test_normalize_spec_does_not_mutate_user_mapping() -> None:
@@ -1046,7 +1381,7 @@ def test_normalize_spec_does_not_mutate_user_mapping() -> None:
         "dataset": {"source": df},
         "series": [{"data": [1, 2, 3]}],
     }
-    option = _normalize_spec(original)
+    option, _ = _normalize_spec(original)
 
     assert original["dataset"]["source"] is df
     assert original["series"][0]["data"] == [1, 2, 3]
@@ -1060,12 +1395,11 @@ def test_normalize_spec_does_not_mutate_dataset_list_with_leading_non_dict() -> 
     dataset_entry = {"source": df}
     original = {"dataset": [None, dataset_entry]}
 
-    option = _normalize_spec(original)
+    option, arrow_datasets = _normalize_spec(original)
 
     assert original["dataset"][1] is dataset_entry
     assert original["dataset"][1]["source"] is df
-    assert option["dataset"][1]["source"] == [{"a": 1}]
-    assert option["dataset"][1]["dimensions"] == ["a"]
+    assert option["dataset"][1]["source"] == {"name": next(iter(arrow_datasets))}
 
 
 def test_normalize_spec_converts_tuple_dataset() -> None:
@@ -1073,11 +1407,10 @@ def test_normalize_spec_converts_tuple_dataset() -> None:
     df = pd.DataFrame({"a": [1]})
     original = {"dataset": ({"source": df},)}
 
-    option = _normalize_spec(original)
+    option, arrow_datasets = _normalize_spec(original)
 
     assert original["dataset"][0]["source"] is df
-    assert option["dataset"][0]["source"] == [{"a": 1}]
-    assert option["dataset"][0]["dimensions"] == ["a"]
+    assert option["dataset"][0]["source"] == {"name": next(iter(arrow_datasets))}
 
 
 def test_normalize_spec_accepts_source_that_cannot_be_deepcopied() -> None:
@@ -1100,13 +1433,14 @@ def test_normalize_spec_accepts_source_that_cannot_be_deepcopied() -> None:
         patch.object(
             echarts_chart_module.dataframe_util,
             "convert_anything_to_pandas_df",
-            lambda _value: df,
+            lambda *_args: df,
         ),
     ):
-        option = _normalize_spec(original)
+        option, arrow_datasets = _normalize_spec(original)
 
     assert original["dataset"]["source"] is source
-    assert option["dataset"]["source"] == [{"a": 1}]
+    assert option["dataset"]["source"] == {"name": next(iter(arrow_datasets))}
+    assert len(arrow_datasets) == 1
 
 
 def test_normalize_spec_invalid_type_raises() -> None:
@@ -1140,9 +1474,172 @@ def test_serialize_option_rejects_arbitrary_object() -> None:
     assert exc.value.error_id == "echarts-spec-not-json-serializable"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(3), 3),
+        (np.uint32(7), 7),
+        (np.float32(1.5), 1.5),
+        (np.bool_(False), False),
+        # np.str_ subclasses str, so json encodes it without the conversion hook.
+        (np.str_("a"), "a"),
+        (decimal.Decimal("1.25"), 1.25),
+        # Naive datetimes keep their wall-clock time without an offset.
+        (dt.datetime(2024, 1, 2, 3, 4, 5, 678901), "2024-01-02T03:04:05.678"),
+        (pd.Timestamp("2024-01-02 03:04:05.123456789"), "2024-01-02T03:04:05.123"),
+        (np.datetime64("2024-01-02T03:04:05.123456"), "2024-01-02T03:04:05.123"),
+        (np.datetime64("2024-01-02"), "2024-01-02T00:00:00.000"),
+        # Timezone-aware datetimes convert to UTC.
+        (
+            pd.Timestamp("2024-01-02 03:04:05", tz="Europe/Berlin"),
+            "2024-01-02T02:04:05.000Z",
+        ),
+        (
+            dt.datetime(2024, 1, 2, 3, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
+            "2024-01-02T08:00:00.000Z",
+        ),
+        (dt.date(2024, 1, 2), "2024-01-02"),
+        (dt.time(3, 4, 5), "03:04:05"),
+        (dt.time(3, 4, 5, 250000), "03:04:05.250"),
+        # A timezone-aware time drops its tzinfo; a time has no date to shift.
+        (dt.time(3, 4, 5, tzinfo=dt.UTC), "03:04:05"),
+        # Durations become milliseconds.
+        (dt.timedelta(seconds=1.5), 1500.0),
+        (pd.Timedelta(minutes=1), 60000.0),
+        (np.timedelta64(250, "ms"), 250.0),
+    ],
+)
+def test_serialize_option_converts_scalars(value: Any, expected: Any) -> None:
+    """Scalars outside ``dataset.source`` convert like dataset values."""
+    converted = json.loads(_serialize_option({"value": value}))["value"]
+
+    assert converted == expected
+    assert type(converted) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        np.float64("nan"),
+        np.float32("nan"),
+        decimal.Decimal("NaN"),
+        pd.NaT,
+        pd.NA,
+        np.datetime64("NaT", "ms"),
+        np.timedelta64("NaT", "ms"),
+        np.longdouble(1.5),
+        np.array([1, 2]),
+        pd.Series([1, 2]),
+        pd.Index([1, 2]),
+        pd.DataFrame({"x": [1, 2]}),
+    ],
+)
+def test_serialize_option_rejects_missing_values_and_arrays(value: Any) -> None:
+    """Missing values and array-likes outside ``dataset.source`` still raise."""
+    with pytest.raises(StreamlitAPIException) as exc:
+        _serialize_option({"series": [{"markLine": {"data": [{"yAxis": value}]}}]})
+
+    assert exc.value.error_id == "echarts-spec-not-json-serializable"
+
+
 def test_serialize_option_uses_compact_separators() -> None:
     """The wire payload omits insignificant JSON whitespace."""
     assert _serialize_option({"a": 1, "b": [2]}) == '{"a":1,"b":[2]}'
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        pytest.param(
+            {"xAxis": {"data": np.array([1, 2])}},
+            ["`xAxis.data` is a `numpy.ndarray`", "Only `dataset.source` accepts"],
+            id="numpy_array",
+        ),
+        pytest.param(
+            {"series": [{"data": [1]}, {"data": pd.Series([1, 2])}]},
+            ["`series[1].data` is a `pandas.Series`", "Only `dataset.source` accepts"],
+            id="pandas_series",
+        ),
+        pytest.param(
+            {"xAxis": {"data": [pd.Timestamp("2024-01-01"), pd.NaT]}},
+            ["`xAxis.data[1]` is a `pandas.NaTType`", "Use `None` for missing"],
+            id="nat_after_converted_timestamp",
+        ),
+        pytest.param(
+            {"series": [{"data": [np.int64(1), np.float32("nan")]}]},
+            ["`series[0].data[1]` is `NaN`", "Use `None`"],
+            id="numpy_float32_nan_after_converted_int",
+        ),
+        pytest.param(
+            {"series": [{"data": [np.datetime64("NaT", "ms")]}]},
+            ["`series[0].data[0]` is a `numpy.datetime64`", "Use `None` for missing"],
+            id="numpy_nat",
+        ),
+        pytest.param(
+            {"series": [{"markLine": {"data": [{"yAxis": float("nan")}]}}]},
+            ["`series[0].markLine.data[0].yAxis` is `NaN`", "Use `None`"],
+            id="nan_in_mark_line",
+        ),
+        pytest.param(
+            {"series": [{"data": [np.float64("nan")]}]},
+            ["`series[0].data[0]` is `NaN`"],
+            id="numpy_nan",
+        ),
+        pytest.param(
+            {"series": [{"data": [float("inf")]}]},
+            ["`series[0].data[0]` is `inf`", "non-finite numbers"],
+            id="infinity",
+        ),
+        pytest.param(
+            {"series": [{"data": [pd.NaT]}]},
+            ["`series[0].data[0]` is a `pandas.NaTType`. Use `None` for missing"],
+            id="pandas_nat",
+        ),
+        pytest.param(
+            {"series": ({"data": (decimal.Decimal("2.5"), {1, 2})},)},
+            ["`series[0].data[1]` is a `set`", "plain Python value"],
+            id="set_in_tuples",
+        ),
+        pytest.param(
+            {"tooltip": {"formatter": lambda params: params}},
+            ["`tooltip.formatter` is a `function`", "string template"],
+            id="python_callback",
+        ),
+    ],
+)
+def test_serialize_option_error_names_the_offending_value(
+    option: dict[str, Any], expected: list[str]
+) -> None:
+    """The error names the option path and type of the value and how to fix it."""
+    with pytest.raises(StreamlitAPIException) as exc:
+        _serialize_option(option)
+
+    message = str(exc.value)
+    for snippet in expected:
+        assert snippet in message
+    assert "dataset.source" in message
+    assert exc.value.error_id == "echarts-spec-not-json-serializable"
+
+
+def test_serialize_option_circular_reference_raises_generic_error() -> None:
+    """A circular option has no single offending value, so the error stays generic."""
+    option: dict[str, Any] = {"series": [{"type": "bar"}]}
+    option["series"][0]["self"] = option
+
+    with pytest.raises(StreamlitAPIException) as exc:
+        _serialize_option(option)
+
+    assert str(exc.value).startswith(
+        "The provided ECharts spec is not JSON-serializable. `st.echarts_chart`"
+    )
+    assert exc.value.error_id == "echarts-spec-not-json-serializable"
+
+
+def test_serialize_option_accepts_finite_numpy_floats() -> None:
+    """``numpy.float64`` subclasses ``float``, so finite values serialize as-is."""
+    assert _serialize_option({"v": np.float64(1.5)}) == '{"v":1.5}'
 
 
 def test_serde_deserialize_none_returns_empty_selection() -> None:
@@ -1309,3 +1806,33 @@ def test_echarts_mixin_dg_returns_self() -> None:
 
     echarts_mixin = _OnlyECharts()
     assert echarts_mixin.dg is echarts_mixin
+
+
+def _bundled_echarts_major_minor_version() -> str:
+    """Return the major.minor ECharts version resolved in ``frontend/yarn.lock``."""
+    yarn_lock = (_REPO_ROOT / "frontend/yarn.lock").read_text(encoding="utf-8")
+    # Matches the `"echarts@npm:<range>":` entry, not packages like echarts-for-react.
+    match = re.search(
+        r'^"echarts@npm:[^"\n]*":\n  version: (\d+)\.(\d+)\.', yarn_lock, re.MULTILINE
+    )
+    assert match, "No resolved echarts entry found in frontend/yarn.lock."
+    return f"{match[1]}.{match[2]}"
+
+
+def test_echarts_version_mentions_match_bundled_version() -> None:
+    """The docstring and agent skill both mention the bundled ECharts version."""
+    expected = f"ECharts {_bundled_echarts_major_minor_version()}"
+    sources = {
+        "lib/streamlit/elements/echarts_chart.py (EChartsMixin.echarts_chart docstring)": (
+            EChartsMixin.echarts_chart.__doc__ or ""
+        ),
+        str(_CHARTS_SKILL_PATH.relative_to(_REPO_ROOT)): _CHARTS_SKILL_PATH.read_text(
+            encoding="utf-8"
+        ),
+    }
+    for source, text in sources.items():
+        assert expected in text, (
+            f"frontend/yarn.lock bundles {expected}, but {source} doesn't mention it. "
+            "Update the version there, and check the ECharts release notes for "
+            "features worth adding to the developing-with-streamlit skill."
+        )

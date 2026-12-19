@@ -84,6 +84,9 @@ import { AppSkeleton } from "~lib/components/elements/Skeleton/AppSkeleton"
 import { Skeleton } from "~lib/components/elements/Skeleton/Skeleton"
 import TextElement from "~lib/components/elements/TextElement/TextElement"
 import Heading from "~lib/components/shared/StreamlitMarkdown/Heading"
+// Imported statically: the wrapper lazy-loads the DataFrame chunk itself and
+// renders a pixel-height fallback while it loads.
+import { LazyDataFrame } from "~lib/components/widgets/DataFrame/LazyDataFrame"
 import { FormSubmitContent } from "~lib/components/widgets/Form/FormSubmitContent"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 
@@ -91,7 +94,9 @@ import { ElementContainer } from "./ElementContainer"
 import {
   ElementContainerConfig,
   MinStretchWidth,
+  PrintLayout,
 } from "./ElementContainerConfig"
+import { RetainedElementContext } from "./RetainedElementContext"
 import { StyledSpace } from "./styled-components"
 import {
   type BaseBlockProps,
@@ -148,9 +153,6 @@ const Video = lazy(() => import("~lib/components/elements/Video/Video"))
 // Lazy-load widgets.
 const AudioInput = lazy(
   () => import("~lib/components/widgets/AudioInput/AudioInput")
-)
-const ArrowDataFrame = lazy(
-  () => import("~lib/components/widgets/DataFrame/DataFrame")
 )
 const Button = lazy(() => import("~lib/components/widgets/Button/Button"))
 const ButtonGroup = lazy(
@@ -217,8 +219,17 @@ const BidiComponent = lazy(
   () => import("~lib/components/widgets/BidiComponent/BidiComponent")
 )
 
+const CHART_CONFIG = ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
+  printLayout: PrintLayout.GRAPHIC,
+})
+
 export interface ElementNodeRendererProps extends BaseBlockProps {
   node: ElementNode
+  /**
+   * Whether this renders a retained copy of a displaced prior-run element.
+   * Retained elements are hidden unless they hold focus.
+   */
+  isRetained?: boolean
 }
 
 interface RawElementNodeRendererProps extends ElementNodeRendererProps {
@@ -278,7 +289,9 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.LARGE_ELEMENT}
+          config={ElementContainerConfig.LARGE_ELEMENT.with({
+            printLayout: PrintLayout.FIXED_WIDTH,
+          })}
           isStale={isStale}
         >
           <Table
@@ -342,11 +355,7 @@ const RawElementNodeRenderer = (
     case "deckGlJsonChart": {
       const deckGlProto = node.element.deckGlJsonChart as DeckGlJsonChartProto
       return (
-        <ElementContainer
-          node={node}
-          config={ElementContainerConfig.LARGE_OVERFLOW_VISIBLE}
-          isStale={isStale}
-        >
+        <ElementContainer node={node} config={CHART_CONFIG} isStale={isStale}>
           <DeckGlJsonChart
             element={deckGlProto}
             // DeckGL chart can be used as a widget (when selections are activated) or
@@ -401,11 +410,7 @@ const RawElementNodeRenderer = (
 
     case "graphvizChart":
       return (
-        <ElementContainer
-          node={node}
-          config={ElementContainerConfig.LARGE_OVERFLOW_VISIBLE}
-          isStale={isStale}
-        >
+        <ElementContainer node={node} config={CHART_CONFIG} isStale={isStale}>
           <GraphVizChart
             element={node.element.graphvizChart as GraphVizChartProto}
             {...elementProps}
@@ -706,16 +711,32 @@ const RawElementNodeRenderer = (
       // Only needed in root where resize is enabled; disabled in nested containers.
       const needsFullWidth =
         node.element.widthConfig?.useContent === true && isInRoot
+      // Size the container to a pixel-height grid so a drag moves elements
+      // below it instead of painting over them or leaving a gap. LazyDataFrame
+      // holds the pixel height while its chunk loads. Horizontal layouts keep
+      // the pixel height because the drag handle is disabled there.
+      const followGridHeightOverrides =
+        node.element.heightConfig?.pixelHeight && !isInHorizontalLayout
+          ? { height: "auto", flex: "" }
+          : undefined
       const config = needsFullWidth
         ? new ElementContainerConfig({
             minStretchWidth: MinStretchWidth.LARGE,
-            styleOverrides: { overflow: "visible", width: "100%" },
+            styleOverrides: {
+              overflow: "visible",
+              width: "100%",
+              ...followGridHeightOverrides,
+            },
+            printLayout: PrintLayout.FIXED_WIDTH,
           })
-        : ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+        : ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
+            printLayout: PrintLayout.FIXED_WIDTH,
+            styleOverrides: followGridHeightOverrides,
+          })
 
       return (
         <ElementContainer node={node} config={config} isStale={isStale}>
-          <ArrowDataFrame
+          <LazyDataFrame
             // Arrow dataframe can be used as a widget (data_editor) or
             // an element (dataframe). We only want to set the key in case of
             // it being used as a widget. For the non-widget usage, the id will
@@ -748,8 +769,9 @@ const RawElementNodeRenderer = (
                 ...(needsFullWidth && { width: "100%" }),
                 ...(needsFlex && { flex: "1 1 14rem" }),
               },
+              printLayout: PrintLayout.GRAPHIC,
             })
-          : ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+          : CHART_CONFIG
 
       return (
         <ElementContainer node={node} config={config} isStale={isStale}>
@@ -1110,7 +1132,7 @@ const RawElementNodeRenderer = (
           // Use overflow-visible (like other charts) so the hover toolbar, which
           // floats above the chart, and tooltips aren't clipped by the
           // overflow:auto that a pixel `height` otherwise applies.
-          config={ElementContainerConfig.LARGE_OVERFLOW_VISIBLE}
+          config={CHART_CONFIG}
           isStale={isStale}
         >
           <EChartsChart
@@ -1130,7 +1152,9 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.LARGE_ELEMENT}
+          config={ElementContainerConfig.LARGE_ELEMENT.with({
+            printLayout: PrintLayout.GRAPHIC,
+          })}
           isStale={isStale}
         >
           <PlotlyChart
@@ -1327,9 +1351,11 @@ const ElementNodeRenderer = (
   // DOM clean. But this would require the keys passed to ElementNodeRenderer at Block.tsx to be a
   // stable hash of some sort.
   return (
-    <Maybe enable={enable}>
-      <RawElementNodeRenderer {...props} isStale={isStale} />
-    </Maybe>
+    <RetainedElementContext.Provider value={props.isRetained === true}>
+      <Maybe enable={enable}>
+        <RawElementNodeRenderer {...props} isStale={isStale} />
+      </Maybe>
+    </RetainedElementContext.Provider>
   )
 }
 

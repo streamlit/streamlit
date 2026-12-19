@@ -41,6 +41,7 @@ from streamlit.testing.v1.element_tree import (
     BlockList,
     CameraInput,
     DateTimeInput,
+    EChartsChart,
     ElementList,
     ElementTree,
     FileUploader,
@@ -266,6 +267,35 @@ def test_columns():
     assert at.columns[1].radio[0].value == "a"
 
     repr(at.columns[0])
+    assert not at.columns[0].show_divider
+
+
+def test_columns_divider() -> None:
+    """``Column.show_divider`` reflects ``st.columns(..., divider=True)``."""
+
+    def script():
+        import streamlit as st
+
+        st.columns(2, divider=True)
+
+    at = AppTest.from_function(script).run()
+    assert [column.show_divider for column in at.columns] == [True, True]
+
+
+def test_loading_blocks_parse_as_containers() -> None:
+    """Skeleton slots parse as plain containers."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.skeleton(height=100):
+            st.markdown("Loaded")
+
+    at = AppTest.from_function(script).run()
+    assert not at.exception
+    assert at.container.len == 1
+    assert at.container[0].markdown[0].value == "Loaded"
+    assert len(at.get("skeleton")) == 0
 
 
 def test_space() -> None:
@@ -916,6 +946,104 @@ def test_heading_elements_by_type():
     assert len(sr.subheader) == 2
 
 
+def test_echarts_chart_spec_and_parameters() -> None:
+    """``st.echarts_chart`` is a typed node with a parsed spec and parameters."""
+
+    def script():
+        import streamlit as st
+
+        st.echarts_chart(
+            {"xAxis": {"type": "category"}, "series": [{"type": "bar", "data": [1]}]},
+            theme=None,
+            renderer="svg",
+            alt="Weekly sales",
+        )
+        st.sidebar.echarts_chart(
+            {"series": [{"type": "line", "data": [2]}]}, key="sales"
+        )
+
+    at = AppTest.from_function(script).run()
+    chart = at.echarts_chart[0]
+    assert isinstance(chart, EChartsChart)
+    assert chart.spec == {
+        "xAxis": {"type": "category"},
+        "series": [{"type": "bar", "data": [1]}],
+    }
+    assert chart.value == chart.spec
+    assert chart.theme is None
+    assert chart.renderer == "svg"
+    assert chart.alt == "Weekly sales"
+    assert chart.key is None
+    assert not chart.selection_activated
+    assert chart.datasets == {}
+
+    # Mutating a returned spec does not change later reads.
+    chart.spec["series"].clear()
+    assert chart.spec["series"] == [{"type": "bar", "data": [1]}]
+
+    # Block queries scope charts; the sidebar chart uses the defaults.
+    assert len(at.main.echarts_chart) == 1
+    sidebar_chart = at.sidebar.echarts_chart[0]
+    assert sidebar_chart.key == "sales"
+    assert at.echarts_chart(key="sales").spec == sidebar_chart.spec
+    assert not sidebar_chart.selection_activated
+    assert sidebar_chart.theme == "streamlit"
+    assert sidebar_chart.renderer == "canvas"
+    assert sidebar_chart.alt is None
+
+    assert repr(chart).startswith("EChartsChart(")
+
+
+def test_echarts_chart_selection() -> None:
+    """A keyed selection chart keeps the spec as ``.value``."""
+
+    def script():
+        import streamlit as st
+
+        st.echarts_chart(
+            {"series": [{"type": "bar", "selectedMode": "single", "data": [1, 2]}]},
+            key="pick",
+            on_select="rerun",
+        )
+
+    at = AppTest.from_function(script).run()
+    chart = at.echarts_chart(key="pick")
+    assert chart.selection_activated
+    assert chart.value == {
+        "series": [{"type": "bar", "selectedMode": "single", "data": [1, 2]}]
+    }
+    # The selection stays reachable through session state.
+    assert at.session_state["pick"].selection.selected == []
+    assert at.session_state["pick"].selection.areas == []
+    with pytest.raises(AppTestError, match=r"set_value\(\) is not supported"):
+        chart.set_value({"selection": {"selected": [], "areas": []}})
+
+
+def test_echarts_chart_datasets() -> None:
+    """A ``dataset.source`` frame is a spec placeholder resolved by ``.datasets``."""
+
+    def script():
+        import pandas as pd
+
+        import streamlit as st
+
+        st.echarts_chart(
+            {
+                "dataset": {"source": pd.DataFrame({"x": ["a", "b"], "y": [1, 2]})},
+                "series": [{"type": "bar"}],
+            }
+        )
+
+    at = AppTest.from_function(script, default_timeout=30).run()
+    chart = at.echarts_chart[0]
+    source = chart.spec["dataset"]["source"]
+    assert set(source) == {"name"}
+    assert list(chart.datasets) == [source["name"]]
+    pd.testing.assert_frame_equal(
+        chart.datasets[source["name"]], pd.DataFrame({"x": ["a", "b"], "y": [1, 2]})
+    )
+
+
 def test_json():
     def script():
         import streamlit as st
@@ -1023,6 +1151,9 @@ def test_divider():
         import streamlit as st
 
         st.divider()
+        st.divider(gap=None)
+        st.divider(gap=12)
+        st.divider(gap="large")
         """,
     )
     sr = script.run()
@@ -1030,6 +1161,10 @@ def test_divider():
     assert sr.divider
     assert sr.divider[0].type == "divider"
     assert sr.divider[0].value == MARKDOWN_HORIZONTAL_RULE_EXPRESSION
+    assert sr.divider[0].gap == "medium"
+    assert sr.divider[1].gap is None
+    assert sr.divider[2].gap == 12
+    assert sr.divider[3].gap == "large"
 
     repr(sr.divider[0])
 
@@ -2701,6 +2836,132 @@ def test_pills_and_segmented_control_filtering():
     assert at.pills[0].value == "B"  # Pills value should be unchanged
 
 
+def test_bottom_container_query() -> None:
+    """``at.bottom`` scopes queries to ``st.bottom``, like ``at.sidebar``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills("Main", ["a", "b"], key="main")
+        st.bottom.pills("Bottom", ["x", "y"], key="bottom")
+        st.chat_input("Ask", key="chat")
+
+    at = AppTest.from_function(script).run()
+
+    assert [p.key for p in at.bottom.pills] == ["bottom"]
+    assert [p.key for p in at.main.pills] == ["main"]
+    assert len(at.pills) == 2
+    assert at.bottom.chat_input(key="chat") is not None
+    assert len(at.main.chat_input) == 0
+
+    at.bottom.pills(key="bottom").select("y").run()
+    assert at.bottom.pills(key="bottom").value == "y"
+
+
+def test_bottom_container_empty() -> None:
+    """``at.bottom`` is an empty block when the app writes nothing to ``st.bottom``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills("Main", ["a", "b"])
+
+    at = AppTest.from_function(script).run()
+
+    assert len(at.bottom.pills) == 0
+
+
+@pytest.mark.parametrize("command", ["pills", "segmented_control"])
+def test_button_group_options_keep_leading_icon(command: str) -> None:
+    """Options list the full labels, including a leading icon, and set_value accepts them."""
+
+    def script(command: str) -> None:
+        import streamlit as st
+
+        choice = getattr(st, command)(
+            "View",
+            [":material/leaderboard: Compare regions", "🔥 Hot", ":material/map:"],
+            key="view",
+        )
+        st.text(repr(choice))
+
+    at = AppTest.from_function(script, args=(command,)).run()
+    widget = getattr(at, command)(key="view")
+
+    assert widget.options == [
+        ":material/leaderboard: Compare regions",
+        "🔥 Hot",
+        ":material/map:",
+    ]
+
+    widget.set_value(widget.options[0]).run()
+    assert at.text[0].value == "':material/leaderboard: Compare regions'"
+    assert getattr(at, command)(key="view").indices == [0]
+
+
+def test_button_group_set_value_rejects_unknown_option() -> None:
+    """set_value rejects a value whose formatted label is not in ``options``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills(
+            "View",
+            [":material/leaderboard: Compare regions", "Plain"],
+            selection_mode="multi",
+            key="view",
+        )
+
+    at = AppTest.from_function(script).run()
+    pills = at.pills(key="view")
+
+    with pytest.raises(AppTestError, match="'Compare regions'"):
+        pills.set_value(["Plain", "Compare regions"])
+    assert pills.value == []
+
+    with pytest.raises(AppTestError, match="'Missing'"):
+        pills.select("Missing")
+
+
+def test_segmented_control_single_set_value_rejects_unknown_option() -> None:
+    """Single-select set_value names the command and keeps the value unchanged."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.segmented_control(
+            "View", [":material/map: Map", "Plain"], default="Plain", key="view"
+        )
+
+    at = AppTest.from_function(script).run()
+    seg = at.segmented_control(key="view")
+
+    with pytest.raises(
+        AppTestError, match=r"Cannot set segmented_control \(key='view'\)"
+    ):
+        seg.set_value("Map")
+    assert seg.value == "Plain"
+
+
+def test_button_group_set_value_accepts_raw_option_and_label() -> None:
+    """set_value accepts both the raw option and its formatted label."""
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {0: ":material/zoom_in: Zoom in", 1: ":material/zoom_out: Zoom out"}
+        choice = st.pills("Zoom", [0, 1], format_func=labels.__getitem__, key="z")
+        st.text(repr(choice))
+
+    at = AppTest.from_function(script).run()
+
+    at.pills(key="z").set_value(1).run()
+    assert at.text[0].value == "1"
+
+    at.pills(key="z").set_value(":material/zoom_in: Zoom in").run()
+    assert at.text[0].value == "0"
+
+
 def test_dataframe_key():
     """Test st.dataframe key is accessible for interactive dataframes. (Issue #12199)"""
 
@@ -4048,6 +4309,25 @@ def test_get_by_key_rejects_ambiguous_key() -> None:
         at.get_by_key("shared")
 
 
+def test_container_excludes_grid_cells() -> None:
+    """``grid.cell()`` is a flex container and must not appear in ``at.container``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        grid = st.grid(2, key="cards")
+        with grid.cell():
+            st.text("grouped")
+        grid.container(key="panel").text("panel")
+        with st.container(key="filters"):
+            st.text("inside")
+
+    at = AppTest.from_function(script).run()
+    assert {node.key for node in at.container} == {"panel", "filters"}
+    assert len(at.grid) == 1
+    assert at.grid[0].text[0].value == "grouped"
+
+
 def test_container_excludes_columns_row() -> None:
     """st.columns emits a flex_container row that must not appear in at.container."""
 
@@ -4122,6 +4402,57 @@ def test_get_accepts_public_attribute_names() -> None:
     assert list(at.get("tab")) == list(at.tabs)
     assert len(at.get("tabs")) == 2
     assert list(at.get("not_an_element")) == []
+
+
+def test_get_grid_accepts_public_name() -> None:
+    """``AppTest.get("grid")`` is the public name for a grid_container node."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.grid(
+            2,
+            min_column_width=180,
+            wrap=False,
+            gap=(None, 12),
+            vertical_alignment="center",
+            border=True,
+            row_height=120,
+            width=400,
+            height=300,
+            dense=True,
+            key="cards",
+        )
+        st.grid(key="auto")
+
+    at = AppTest.from_function(script).run()
+    assert len(at.grid) == 2
+    assert list(at.grid) == list(at.get("grid"))
+    assert list(at.get("grid")) == list(at.get("grid_container"))
+    cards = at.grid[0]
+    assert cards.key == "cards"
+    assert cards.column_count == 2
+    assert cards.min_column_width == 180
+    assert cards.wrap is False
+    assert cards.gap == (None, 12)
+    assert cards.vertical_alignment == "center"
+    assert cards.border is True
+    assert cards.row_height == 120
+    assert cards.width == 400
+    assert cards.height == 300
+    assert cards.dense is True
+    assert len(cards.grid) == 0
+    auto = at.grid(key="auto")
+    assert auto.column_count == "auto"
+    assert auto.min_column_width == "auto"
+    assert auto.wrap is True
+    assert auto.gap == "small"
+    assert auto.vertical_alignment == "top"
+    assert auto.border is False
+    assert auto.row_height == "content"
+    assert auto.width == "stretch"
+    assert auto.height == "content"
+    assert auto.dense is False
 
 
 def test_expander_key_and_get_by_key() -> None:
@@ -4388,10 +4719,10 @@ def test_datetime_input_widget_state_accepts_legacy_min_max_format() -> None:
 
 
 def test_datetime_input_widget_state_rejects_unknown_min_format() -> None:
-    """A ``min`` in neither supported format raises when serializing."""
+    """A ``min`` in no supported wire format raises when serializing."""
     widget = _datetime_input_with_bounds("June 1st", "2024/12/31, 23:59")
 
-    with pytest.raises(ValueError, match="does not match format"):
+    with pytest.raises(ValueError, match="Unrecognized datetime wire format"):
         _ = widget._widget_state
 
 
@@ -4463,3 +4794,100 @@ def test_checkbox_reports_pending_value_and_display_element_has_no_widget_state(
     assert _has_pending_value(checkbox)
     assert get_widget_state(checkbox).bool_value is True
     assert get_widget_state(at.text[0]) is None
+
+
+def test_card_exposes_header_fields() -> None:
+    """``at.card`` exposes the card's own fields without shadowing queries."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card(
+            "Revenue",
+            icon=":material/payments:",
+            caption="Last 12 months",
+            help="Monthly recurring revenue",
+            border=False,
+            elevated=True,
+            width=400,
+            height="content",
+            key="revenue",
+        ):
+            st.caption("Inside the card")
+            st.text("body")
+
+    at = AppTest.from_function(script).run()
+
+    assert len(at.card) == 1
+    card = at.card[0]
+    assert card.key == "revenue"
+    assert card.label == "Revenue"
+    assert card.icon == ":material/payments:"
+    assert card.caption_text == "Last 12 months"
+    assert card.help_text == "Monthly recurring revenue"
+    assert card.border is False
+    assert card.elevated is True
+    assert card.width == 400
+    assert card.height == "content"
+    # `caption` is still the collection of `st.caption` elements in the card.
+    assert [c.value for c in card.caption] == ["Inside the card"]
+    assert card.text[0].value == "body"
+    assert at.card(key="revenue") == card
+    assert list(at.get("card")) == list(at.card)
+
+
+def test_card_header_extras() -> None:
+    """``card.header_extras`` queries only the header slot."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card("Accounts", key="accounts") as card:
+            card.header_extras.button("Refresh")
+            st.text("body")
+
+    at = AppTest.from_function(script).run()
+
+    card = at.card[0]
+    assert [b.label for b in card.header_extras.button] == ["Refresh"]
+    assert len(card.header_extras.text) == 0
+    assert card.text[0].value == "body"
+    assert [b.label for b in card.button] == ["Refresh"]
+
+
+def test_card_defaults_and_nesting() -> None:
+    """Card defaults match the proto, and cards can be nested."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card("Outer", key="outer"):
+            st.card("Inner", border=False, key="inner")
+
+    at = AppTest.from_function(script).run()
+
+    assert [c.label for c in at.card] == ["Outer", "Inner"]
+    assert at.card[0].border is True
+    assert at.card[0].elevated is False
+    assert at.card[0].width == "stretch"
+    assert at.card[0].height == "stretch"
+    assert len(at.card[0].card) == 1
+    assert at.card[0].card[0].key == "inner"
+
+
+def test_container_excludes_card_internals() -> None:
+    """The card's slot and body blocks must not appear in ``at.container``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card("Panel", key="panel"):
+            st.text("inside")
+            with st.container(key="nested"):
+                st.text("nested")
+
+    at = AppTest.from_function(script).run()
+
+    assert {node.key for node in at.container} == {"nested"}
+    assert len(at.card) == 1
+    assert [t.value for t in at.card[0].text] == ["inside", "nested"]

@@ -1,8 +1,8 @@
 # Advanced server configuration with st.App
 
-Use `st.App` when a normal Streamlit script needs ASGI-level composition: custom HTTP routes, middleware, startup/shutdown hooks, programmatic secrets, custom exception handling, or mounting with another ASGI framework.
+Use `st.App` when a Streamlit app needs ASGI-level composition: custom HTTP routes, middleware, startup/shutdown hooks, programmatic secrets, custom exception handling, or mounting with another ASGI framework. It also lets a single-file app start with `python app.py` / `uv run app.py` via `App.run()`.
 
-Do not create an ASGI wrapper for a simple app that only needs Streamlit UI and ordinary Streamlit configuration. When the app does need advanced server features, keep the UI in a normal Streamlit script and launch the `st.App` wrapper with `streamlit run asgi_app.py` when possible.
+Do not use `st.App` for a simple app that only needs Streamlit UI and is launched with `streamlit run`. Use it when the app needs ASGI features, or must start with `python app.py` / `uv run app.py`—in that case, keep the UI in a separate Streamlit script (`st.App("streamlit_app.py")`) or a zero-argument callable (`st.App(main)`).
 
 ## Contents
 
@@ -30,8 +30,11 @@ Use `st.App` for:
 - Mounting Streamlit inside a parent ASGI app
 - Programmatically supplying secrets to `st.secrets`
 - Custom script-error or network exception handling
+- Single-file Python-executable apps (`python app.py` / `uv run app.py`, including PEP 723 inline dependencies) via `st.App(main)` and `app.run()`
 
 Do not use it just to set ports, headless mode, theme options, or regular Streamlit config. Use `.streamlit/config.toml` or `streamlit run` flags for those.
+
+To let an MCP client, such as an AI assistant or coding agent, use the app, don't build an MCP route with `st.App`. Enable `server.enableAgentApi` on the deployment the MCP client will reach (the API is then served wherever that app runs), and add `<app URL>/_stcore/agent/mcp` as a remote MCP server. The API is experimental, and callers get no more access than the app gives a browser. If the app trusts identity headers (`server.trustedUserHeaders`), the proxy must strip client-supplied copies on `/_stcore/agent/` too, not only on the WebSocket.
 
 ## Basic ASGI wrapper
 
@@ -68,31 +71,9 @@ uvicorn asgi_app:app --host 0.0.0.0 --port 8501
 
 ## Direct Python launchers with `App.run()`
 
-For shareable ASGI launchers that should run with `python app.py`, `uv run app.py`,
-or `uvx --with streamlit python app.py`, call `App.run()` under a main guard in
-the wrapper:
-
-```python
-# app.py
-import streamlit as st
-
-app = st.App("streamlit_app.py")
-
-if __name__ == "__main__":
-    app.run()
-```
-
-Use `app.run(config={...})` for programmatic config overrides that would otherwise be
-passed as `streamlit run` flags:
-
-```python
-if __name__ == "__main__":
-    app.run(config={"server.port": 8502, "server.address": "0.0.0.0"})
-```
-
-This pairs well with inline script dependencies when launched with `uv run app.py`:
-the wrapper can declare `streamlit` and any launcher-only dependencies in a PEP 723
-`script` metadata block at the top of the file.
+For single-file executable apps or shareable launchers that run with `python app.py`,
+`uv run app.py`, or `uvx --with streamlit python app.py`, pass a zero-argument
+synchronous callable to `st.App(main)` and call `app.run()` under a main guard:
 
 ```python
 # /// script
@@ -100,32 +81,62 @@ the wrapper can declare `streamlit` and any launcher-only dependencies in a PEP 
 #   "streamlit",
 # ]
 # ///
-
 import streamlit as st
 
-app = st.App("streamlit_app.py")
+
+def main() -> None:
+    st.title("Hello from a single file")
+
+
+app = st.App(main)
 
 if __name__ == "__main__":
-    app.run()
+    app.run(config={"server.port": 8502})
 ```
 
-Use this pattern only for launcher modules such as `app = st.App("streamlit_app.py")`.
-Avoid same-file launchers like `app = st.App(__file__)`: Streamlit executes app scripts
-in a fake `__main__` module, so an `if __name__ == "__main__": app.run()` block inside
-the Streamlit script can run again during app execution.
+Like `streamlit run`, `App.run()` and an `st.App` served by an ASGI server read
+`.streamlit/config.toml` and `STREAMLIT_*` environment variables, and environment
+variables override `config.toml`. `app.run(config={...})` accepts programmatic config
+overrides keyed by dotted config name when launching via `python app.py` or
+`uv run app.py` (`streamlit run` and Uvicorn configure server options through their own
+flags and config files). These values win over both `config.toml` and environment
+variables. `app.run(config=...)` rejects unknown and sensitive keys; set sensitive
+options such as `server.cookieSecret` in `config.toml` or a `STREAMLIT_*` environment
+variable instead. All four launch modes work on the same file: `python app.py`,
+`uv run app.py`, `streamlit run app.py`, and `uvicorn app:app`.
+
+You can also pass a separate script path (`app = st.App("streamlit_app.py")`), but
+avoid same-file `app = st.App(__file__)`: file-based scripts execute in a fake
+`__main__` module, which re-enters `if __name__ == "__main__": app.run()`.
+
+**Callable entrypoint caveats:**
+- Local source file auto-reload is disabled; restart the process after edits or use
+  `uvicorn app:app --reload` during development. `streamlit run` and `App.run()` still
+  apply `config.toml` edits.
+- Legacy `pages/` directories are ignored; use `st.navigation` and create `st.Page`
+  objects inside the callable rather than at module import time. File-backed `st.Page`
+  scripts use normal Python imports rather than implicitly adding the callable's
+  directory to `sys.path`.
+- Async functions, generators, callables requiring arguments (bind them with
+  `functools.partial`), and non-file-backed callables (REPL, `python -c`, `exec()`)
+  are rejected.
+- Streamlit magic does not rewrite bare expressions inside the callable; call
+  `st.write(...)` explicitly.
+- Module globals and closure cells are shared across reruns and sessions; store
+  per-session state in `st.session_state`.
+- The module is imported before the runtime starts, so each module-scope
+  `@st.cache_data` logs a harmless `No runtime found` warning at startup; calls from
+  the callable still use the real cache.
 
 ## Script paths
 
-The `script_path` argument points to the Streamlit UI script, not the ASGI wrapper.
+`script_path` accepts a path (`str | Path`) or a callable defined in a `.py` file on
+disk (which anchors `app.script_path`, `/app/static/`, and relative `st.Page` paths to
+the callable's source file). Relative path resolution depends on how the app starts:
+- `streamlit run asgi_app.py` and `App.run()` resolve relative paths from the launcher.
+- `uvicorn asgi_app:app` resolves relative paths from the current working directory.
 
-Relative paths are resolved differently depending on how the app starts:
-- With `streamlit run asgi_app.py`, relative paths resolve from the script passed to `streamlit run`.
-- With `App.run()` direct launchers (`python asgi_app.py`, `uv run asgi_app.py`,
-  or `uvx --with streamlit python asgi_app.py`), relative paths resolve from the
-  launcher module.
-- With `uvicorn asgi_app:app`, relative paths resolve from the current working directory.
-
-Use an absolute path if the wrapper may be imported from different working directories.
+Use an absolute path if a path-based wrapper may be imported from different directories.
 
 ## Custom routes
 
@@ -204,8 +215,8 @@ import streamlit as st
 
 
 @st.cache_resource
-def get_database():
-    return connect_to_database()
+def get_client():
+    return create_client()
 
 
 @st.cache_data
@@ -223,10 +234,10 @@ import streamlit as st
 @asynccontextmanager
 async def lifespan(app):
     # Import cached functions after st.App has started the Streamlit runtime.
-    from resources import get_database, load_reference_data
+    from resources import get_client, load_reference_data
 
     print("Starting Streamlit ASGI app...")
-    get_database()  # Warm st.cache_resource.
+    get_client()  # Warm st.cache_resource.
     load_reference_data()  # Warm st.cache_data.
     yield {"ready": True}
     print("Shutting down Streamlit ASGI app...")
@@ -458,7 +469,7 @@ Return `True` from `on_script_error` only when the handler shows its own user-fa
 
 - Hosting multiple `App` instances with different `script_path` values in the same process is not supported.
 - Lifespan hooks run once per process, not once per browser session.
-- Custom routes and middleware run in the ASGI server context; Streamlit widget APIs belong in the Streamlit script.
+- Custom routes and middleware run in the ASGI server context; Streamlit widget APIs belong in the Streamlit script or callable entrypoint.
 
 ## References
 

@@ -21,12 +21,22 @@ import userEvent from "@testing-library/user-event"
 
 import { VegaLiteChart as VegaLiteChartProto } from "@streamlit/protobuf"
 
-const vegaEmbedMock = vi.hoisted(() => ({
-  exportToPng: vi.fn(),
-  isViewReady: false,
-  lastSpec: undefined as { height?: number } | undefined,
-  createdHeights: [] as Array<number | undefined>,
-}))
+const vegaEmbedMock = vi.hoisted(() => {
+  const createdHeights: Array<number | undefined> = []
+  return {
+    exportToPng: vi.fn(),
+    isViewReady: false,
+    lastSpec: undefined as { height?: number } | undefined,
+    createdHeights,
+    // Keep these callbacks stable, like the real hook's, so the chart's
+    // effects don't rerun and createdHeights counts only real view rebuilds.
+    createView: (_container: unknown, spec: { height?: number }) => {
+      createdHeights.push(spec?.height)
+      return Promise.resolve(null)
+    },
+    finalizeView: () => {},
+  }
+})
 const mockWriteText = vi.fn()
 
 // Avoid real Vega embedding side-effects in tests
@@ -36,12 +46,9 @@ vi.mock("./useVegaEmbed", () => ({
     // Satisfy hooks rule by calling a React hook in this mock
     const _memo = useMemo(() => null, [])
     return {
-      createView: (_container: unknown, spec: { height?: number }) => {
-        vegaEmbedMock.createdHeights.push(spec?.height)
-        return Promise.resolve(null)
-      },
+      createView: vegaEmbedMock.createView,
       updateView: () => Promise.resolve(null),
-      finalizeView: () => {},
+      finalizeView: vegaEmbedMock.finalizeView,
       resizeView: () => Promise.resolve(false),
       exportToPng: vegaEmbedMock.exportToPng,
       isViewReady: vegaEmbedMock.isViewReady,
@@ -54,6 +61,7 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { UNICODE } from "~lib/mocks/arrow/types/unicode"
 import { mockWindowLocation, render, renderWithContexts } from "~lib/test_util"
@@ -111,11 +119,17 @@ const getProps = (
 })
 
 describe("ArrowVegaLiteChart", () => {
+  // Load the grid's DataFrame module up front, so the first "Show data"
+  // click doesn't spend the `findBy*` timeout on importing it.
+  beforeAll(async () => {
+    await import("~lib/components/widgets/DataFrame/ReadOnlyGrid")
+  })
+
   beforeEach(() => {
     mockWindowLocation("localhost")
     vegaEmbedMock.exportToPng.mockResolvedValue("data:image/png;base64,mock")
     vegaEmbedMock.isViewReady = false
-    vegaEmbedMock.createdHeights = []
+    vegaEmbedMock.createdHeights.length = 0
     mockWriteText.mockReset()
     mockWriteText.mockResolvedValue(undefined)
     Object.defineProperty(navigator, "clipboard", {
@@ -157,6 +171,7 @@ describe("ArrowVegaLiteChart", () => {
 
     // Initially, the chart container should be present
     expect(screen.getByTestId("stVegaLiteChart")).toBeVisible()
+    expect(screen.queryByTestId("stDataFrame")).not.toBeInTheDocument()
 
     // The toolbar action should be present when data exists
     const showDataButton = screen.getByRole("button", { name: "Show data" })
@@ -165,6 +180,7 @@ describe("ArrowVegaLiteChart", () => {
     await user.click(showDataButton)
 
     // Should switch to grid view (Show chart action appears) and chart container hidden
+    expect(await screen.findByTestId("stDataFrame")).toBeVisible()
     await screen.findByRole("button", { name: "Show chart" })
     expect(screen.queryByTestId("stVegaLiteChart")).toBeNull()
 
@@ -204,6 +220,35 @@ describe("ArrowVegaLiteChart", () => {
     ).toBeInTheDocument()
   })
 
+  it("keeps the view when new data only renames the datasets", () => {
+    vi.spyOn(UseResizeObserver, "useResizeObserver").mockReturnValue({
+      elementRef: { current: document.createElement("div") },
+      values: [250],
+    })
+    // Altair names each dataset by a hash of its contents.
+    const altairProps = (name: string, mark = "bar"): Props =>
+      getProps({
+        spec: JSON.stringify({
+          data: { name },
+          mark,
+          encoding: { x: { field: "c1" } },
+        }),
+        datasets: [{ name, hasName: true, data: { data: UNICODE } }],
+      })
+
+    const { rerender } = render(
+      <ArrowVegaLiteChart {...altairProps("3f2a")} />
+    )
+    expect(vegaEmbedMock.createdHeights).toHaveLength(1)
+
+    rerender(<ArrowVegaLiteChart {...altairProps("7d4e")} />)
+    expect(vegaEmbedMock.createdHeights).toHaveLength(1)
+
+    // A spec change along with the data still rebuilds the view.
+    rerender(<ArrowVegaLiteChart {...altairProps("9c1b", "point")} />)
+    expect(vegaEmbedMock.createdHeights).toHaveLength(2)
+  })
+
   describe("stretch height sizing", () => {
     const stretchConfigs = {
       widthConfig: { useStretch: true },
@@ -222,6 +267,7 @@ describe("ArrowVegaLiteChart", () => {
       render(<ArrowVegaLiteChart {...getProps({}, stretchConfigs)} />)
 
       const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).not.toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
       expect(chart).toHaveStyle("contain: size;")
       expect(chart).toHaveStyle("contain-intrinsic-height: 21.875rem;")
       expect(chart).not.toHaveStyle("contain-intrinsic-height: none;")
@@ -253,6 +299,7 @@ describe("ArrowVegaLiteChart", () => {
       render(<ArrowVegaLiteChart {...getProps({}, contentWidthConfigs)} />)
 
       const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
       expect(chart).toHaveStyle("contain: size;")
       expect(chart).toHaveStyle("contain-intrinsic-width: 25rem;")
       expect(chart).toHaveStyle("contain-intrinsic-height: 21.875rem;")
@@ -384,6 +431,21 @@ describe("ArrowVegaLiteChart", () => {
       expect(screen.getByTestId("stVegaLiteChart")).not.toHaveStyle(
         "contain-intrinsic-width: 25rem;"
       )
+    })
+
+    it("marks a stretch-width, content-height chart as intrinsic-width for print", () => {
+      render(
+        <ArrowVegaLiteChart
+          {...getProps(
+            {},
+            { widthConfig: { useStretch: true }, heightConfig: null }
+          )}
+        />
+      )
+
+      const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).not.toHaveStyle("contain: size;")
+      expect(chart).toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
     })
 
     describe("with parameter bindings", () => {
@@ -606,7 +668,7 @@ describe("ArrowVegaLiteChart", () => {
     ).toBeTruthy()
   })
 
-  it("hides CSV export in table view when data export is disabled, but keeps PNG download", async () => {
+  it("hides CSV export in table view and PNG download when data export is disabled", async () => {
     const user = userEvent.setup()
     vegaEmbedMock.isViewReady = true
 
@@ -622,7 +684,10 @@ describe("ArrowVegaLiteChart", () => {
     // The toolbar is only shown (opacity > 0) on hover, so assert presence in
     // the DOM rather than visibility here.
     expect(
-      screen.getByRole("button", { name: "Download as PNG" })
+      screen.queryByRole("button", { name: "Download as PNG" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Show data" })
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Show data" }))
@@ -688,6 +753,16 @@ describe("ArrowVegaLiteChart", () => {
 
     await waitFor(() => expect(vegaEmbedMock.exportToPng).toHaveBeenCalled())
     expect(downloadFilename).toBe("2026-07-02T16-01_chart.png")
+  })
+
+  it("hides the copy spec toolbar action when data export is disabled", () => {
+    renderWithContexts(<ArrowVegaLiteChart {...getProps()} />, {
+      libConfigContext: { disableDataExport: true },
+    })
+
+    expect(
+      screen.queryByRole("button", { name: "Copy Vega-Lite spec" })
+    ).not.toBeInTheDocument()
   })
 
   it("shows the copy spec toolbar action on localhost", () => {

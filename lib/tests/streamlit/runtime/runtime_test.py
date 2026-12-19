@@ -60,6 +60,7 @@ from tests.streamlit.runtime.runtime_test_case import RuntimeTestCase
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 
@@ -152,6 +153,17 @@ class RuntimeTest(RuntimeTestCase):
 
         await self.runtime.stopped
         assert self.runtime.state == RuntimeState.STOPPED
+
+    async def test_uptime_seconds_is_none_until_start_then_counts_whole_seconds(self):
+        """Uptime is unknown until the Runtime starts, then counts whole seconds."""
+        assert self.runtime.uptime_seconds is None
+
+        await self.runtime.start()
+        assert self.runtime.uptime_seconds is not None
+
+        self.runtime._started_at = 100.0
+        with patch("streamlit.runtime.runtime.time.monotonic", return_value=161.9):
+            assert self.runtime.uptime_seconds == 61
 
     async def test_connect_session(self):
         """We can create and remove a single session."""
@@ -1105,7 +1117,11 @@ class ScriptCheckTest(RuntimeTestCase):
         self._old_home = os.environ["HOME"]
         os.environ["HOME"] = self._home
 
-        self._fd, self._path = tempfile.mkstemp()
+        # The session watches the script's folder recursively. Watching the shared
+        # system temp dir makes watchdog warn about unreadable subfolders, so give
+        # the script its own private directory.
+        self._script_dir = tempfile.mkdtemp()
+        self._fd, self._path = tempfile.mkstemp(dir=self._script_dir)
 
         super().setUp()
 
@@ -1132,7 +1148,7 @@ class ScriptCheckTest(RuntimeTestCase):
             event_based_path_watcher._MultiPathWatcher._singleton = None
 
         os.environ["HOME"] = self._old_home
-        os.remove(self._path)
+        shutil.rmtree(self._script_dir)
         shutil.rmtree(self._home)
 
         super().tearDown()
@@ -1327,3 +1343,79 @@ def test_loop_coroutine_fails_stopped_future_on_bad_start_state(
     patched_print_exc.assert_called_once_with()
     patched_logger.info.assert_called_once()
     assert "report this bug" in patched_logger.info.call_args.args[0]
+
+
+@pytest.mark.anyio
+async def test_runtime_propagates_script_entrypoint_to_session_and_health_check(
+    tmp_path: Path,
+) -> None:
+    """Runtime forwards script_entrypoint into connect_session and health checks."""
+    # Point script_path at a file with invalid syntax to prove health check
+    # invokes the callable instead of compiling the file.
+    unparseable_script = tmp_path / "broken.py"
+    unparseable_script.write_text("def invalid syntax(:\n")
+
+    calls: list[str] = []
+
+    def healthy_main() -> None:
+        calls.append("ran")
+
+    Runtime._instance = None
+    runtime_instance = Runtime(
+        RuntimeConfig(
+            script_path=str(unparseable_script),
+            media_file_storage=MemoryMediaFileStorage("/mock/media"),
+            uploaded_file_manager=MemoryUploadedFileManager("/mock/upload"),
+            cache_storage_manager=MemoryCacheStorageManager(),
+            script_entrypoint=healthy_main,
+        )
+    )
+    try:
+        await runtime_instance.start()
+        client = MockSessionClient()
+        session_id = runtime_instance.connect_session(
+            client=client,
+            user_info={"email": "test@example.com"},
+        )
+        session_info = runtime_instance._session_mgr.get_active_session_info(session_id)
+        assert session_info is not None
+        assert session_info.session._script_data.script_entrypoint is healthy_main
+
+        ok, msg = await runtime_instance.does_script_run_without_error()
+        assert (ok, msg) == (True, "ok")
+        assert calls == ["ran"]
+    finally:
+        runtime_instance.stop()
+        await runtime_instance.stopped
+        Runtime._instance = None
+
+
+@pytest.mark.anyio
+async def test_runtime_health_check_reports_error_for_failing_callable(
+    tmp_path: Path,
+) -> None:
+    """does_script_run_without_error returns (False, 'error') when callable raises."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+
+    def failing_main() -> None:
+        raise ValueError("callable boom")
+
+    Runtime._instance = None
+    runtime_instance = Runtime(
+        RuntimeConfig(
+            script_path=str(script_file),
+            media_file_storage=MemoryMediaFileStorage("/mock/media"),
+            uploaded_file_manager=MemoryUploadedFileManager("/mock/upload"),
+            cache_storage_manager=MemoryCacheStorageManager(),
+            script_entrypoint=failing_main,
+        )
+    )
+    try:
+        await runtime_instance.start()
+        ok, msg = await runtime_instance.does_script_run_without_error()
+        assert (ok, msg) == (False, "error")
+    finally:
+        runtime_instance.stop()
+        await runtime_instance.stopped
+        Runtime._instance = None

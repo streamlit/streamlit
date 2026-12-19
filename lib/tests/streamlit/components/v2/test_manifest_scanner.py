@@ -1252,3 +1252,34 @@ def test_scan_component_manifests_returns_empty_when_no_candidates() -> None:
     assert result == []
     # Anti-regression: no per-package work should have been triggered.
     mock_process.assert_not_called()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+def test_scan_component_manifests_runs_sequentially_on_emscripten() -> None:
+    """Emscripten (Pyodide) scans every candidate without a thread pool."""
+    dists = []
+    for name in ("streamlit-package-a", "streamlit-package-b"):
+        dist = Mock()
+        dist.name = name
+        dists.append(dist)
+    manifest = (Mock(spec=ComponentManifest), Path("/fake/package-b"))
+
+    with (
+        patch(
+            "streamlit.components.v2.manifest_scanner.importlib.metadata.distributions",
+            return_value=dists,
+        ),
+        patch(
+            "streamlit.components.v2.manifest_scanner._is_likely_streamlit_component_package",
+            return_value=True,
+        ),
+        patch(
+            "streamlit.components.v2.manifest_scanner._process_single_package",
+            side_effect=[None, manifest],
+        ) as mock_process,
+    ):
+        # The fixture makes any thread start raise, so a thread pool would fail.
+        result = scan_component_manifests()
+
+    assert result == [manifest]
+    assert [call.args[0] for call in mock_process.call_args_list] == dists

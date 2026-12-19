@@ -22,7 +22,12 @@ from typing import TypeVar
 from typing_extensions import override
 
 from streamlit.runtime.caching.cache_utils import OnRelease
-from streamlit.runtime.caching.ttl_cache import TTLCache
+from streamlit.runtime.caching.ttl_cache import (
+    OnAutomaticRemoval,
+    OnEvict,
+    TTLCache,
+    TTLCacheEvictionReason,
+)
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -42,6 +47,8 @@ class TTLCleanupCache(TTLCache[K, V]):
         ttl: float,
         timer: Callable[[], float],
         on_release: OnRelease,
+        on_evict: OnEvict | None = None,
+        on_automatic_removal: OnAutomaticRemoval[K] | None = None,
     ) -> None:
         """Create a cache with the given size, TTL, and release hook.
 
@@ -56,8 +63,19 @@ class TTLCleanupCache(TTLCache[K, V]):
         on_release : OnRelease
             The function to call with cache entries when they are removed from the
             cache.
+        on_evict : OnEvict | None
+            The function to call with a reason and an entry count when the cache
+            evicts entries on its own. See ``TTLCache``.
+        on_automatic_removal : OnAutomaticRemoval[K] | None
+            The function to call per automatically removed entry. See ``TTLCache``.
         """
-        super().__init__(maxsize=maxsize, ttl=ttl, timer=timer)
+        super().__init__(
+            maxsize=maxsize,
+            ttl=ttl,
+            timer=timer,
+            on_evict=on_evict,
+            on_automatic_removal=on_automatic_removal,
+        )
         self._on_release = on_release
 
     @override
@@ -65,6 +83,12 @@ class TTLCleanupCache(TTLCache[K, V]):
         key, value = super().popitem()
         self._on_release(value)
         return key, value
+
+    @override
+    def _evict_lru(self, reason: TTLCacheEvictionReason) -> V:
+        value = super()._evict_lru(reason)
+        self._on_release(value)
+        return value
 
     @override
     def expire(self, at_time: float | None = None) -> list[tuple[K, V]]:
@@ -85,10 +109,8 @@ class TTLCleanupCache(TTLCache[K, V]):
                 break
 
     def safe_del(self, key: K) -> None:
-        """Delete that calls _on_release."""
-        has_value = key in self
-        old_value = self.get(key)
-        del self[key]
-        # Check has_value, not None, to allow for None values.
-        if has_value:
-            self._on_release(old_value)
+        """Delete ``key`` and release its value, including an expired entry
+        that has not been reaped yet. Does nothing for a key that isn't stored.
+        """
+        if self.expiration(key) is not None:
+            self._on_release(self._remove(key))

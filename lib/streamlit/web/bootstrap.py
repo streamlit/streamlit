@@ -19,9 +19,18 @@ import mimetypes
 import os
 import signal
 import sys
+import threading
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from streamlit import cli_util, config, env_util, file_util, net_util, secrets
+from streamlit import (
+    cli_util,
+    config,
+    env_util,
+    file_util,
+    net_util,
+    secrets,
+    url_util,
+)
 from streamlit.errors import StreamlitSecretNotFoundError
 from streamlit.logger import get_logger
 from streamlit.watcher import report_watchdog_availability, watch_file
@@ -170,6 +179,7 @@ def _on_server_start(server: Server) -> None:
     _print_url(server.is_running_hello)
     _maybe_print_skills_recommendation()
     report_watchdog_availability()
+    _update_global_skills_in_background()
 
     def maybe_open_browser() -> None:
         if config.get_option("server.headless"):
@@ -222,6 +232,7 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     (`streamlit run`) or an ASGI server (`uvicorn myapp:app`).
 
     This function:
+    - Validates config environment variables and raises on invalid values
     - Ensures common MIME types are correctly registered
     - Sets the MAPBOX_API_KEY environment variable for PyDeck
     - Loads secrets from secrets.toml if it exists
@@ -238,6 +249,24 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     ``st.App`` with uvicorn directly, this is called during the ASGI lifespan
     startup phase.
     """
+    # Fail startup on an invalid env var, as `streamlit run` does. Use
+    # format_message() because str() of a Click error omits the option and
+    # variable names.
+    try:
+        config._validate_env_vars()
+    except Exception as exc:
+        # Import click only after a failure: the ASGI lifespan of `st.App` calls
+        # this function and must not need the CLI library. Config imports click
+        # before it raises a Click error, so if click isn't loaded, `exc` isn't
+        # a Click error and is re-raised unchanged.
+        if "click" not in sys.modules:
+            raise
+        import click
+
+        if not isinstance(exc, click.ClickException):
+            raise
+        raise RuntimeError(exc.format_message()) from None
+
     _initialize_mimetypes()
     _fix_pydeck_mapbox_api_warning()
 
@@ -291,12 +320,12 @@ def _print_url(is_running_hello: bool) -> None:
     else:
         title_message = "You can now view your Streamlit app in your browser."
 
-    named_urls = []
+    named_urls: list[tuple[str, str]]
+    primary_url: str | None = None
 
     if config.is_manually_set("browser.serverAddress"):
-        named_urls = [
-            ("URL", server_util.get_url(config.get_option("browser.serverAddress")))
-        ]
+        primary_url = server_util.get_url(config.get_option("browser.serverAddress"))
+        named_urls = [("URL", primary_url)]
 
     elif (
         config.is_manually_set("server.address")
@@ -304,9 +333,8 @@ def _print_url(is_running_hello: bool) -> None:
         and config.get_option("server.address") not in {"0.0.0.0", "::"}  # noqa: S104
     ):
         # Non-wildcard specific address - show single URL
-        named_urls = [
-            ("URL", server_util.get_url(config.get_option("server.address"))),
-        ]
+        primary_url = server_util.get_url(config.get_option("server.address"))
+        named_urls = [("URL", primary_url)]
 
     elif server_address_is_unix_socket():
         named_urls = [
@@ -314,9 +342,8 @@ def _print_url(is_running_hello: bool) -> None:
         ]
 
     else:
-        named_urls = [
-            ("Local URL", server_util.get_url("localhost")),
-        ]
+        primary_url = server_util.get_url("localhost")
+        named_urls = [("Local URL", primary_url)]
 
         internal_ip = net_util.get_internal_ip()
         if internal_ip:
@@ -336,6 +363,34 @@ def _print_url(is_running_hello: bool) -> None:
         cli_util.print_to_cli(url, bold=True)
 
     cli_util.print_to_cli("")
+
+    if config.get_option("server.enableAgentApi"):
+        from streamlit.web.server.starlette import starlette_agent_routes
+
+        # Link to the schema so users can open it to learn how to call the API.
+        agent_endpoints = (
+            ("Agent API", starlette_agent_routes.ROUTE_AGENT_SCHEMA),
+            ("MCP Server", starlette_agent_routes.ROUTE_AGENT_MCP),
+        )
+        if primary_url is not None:
+            agent_base = primary_url.rstrip("/")
+            agent_urls = [
+                (label, f"{agent_base}/{path}") for label, path in agent_endpoints
+            ]
+        else:
+            # Unix socket servers have no HTTP origin, so print root-relative
+            # paths under `server.baseUrlPath`.
+            base_url_path = config.get_option("server.baseUrlPath")
+            agent_urls = [
+                (label, url_util.make_url_path(base_url_path, path))
+                for label, path in agent_endpoints
+            ]
+
+        for label, url in agent_urls:
+            cli_util.print_to_cli(f"  {label}: ", nl=False, fg="blue")
+            cli_util.print_to_cli(url, bold=True)
+
+        cli_util.print_to_cli("")
 
     if is_running_hello:
         cli_util.print_to_cli("  Ready to create your own Python apps super quickly?")
@@ -374,6 +429,33 @@ def _maybe_print_skills_recommendation() -> None:
         "in your terminal."
     )
     cli_util.print_to_cli("")
+
+
+def _update_global_skills_in_background() -> None:
+    """Update outdated global Streamlit agent skills without delaying startup.
+
+    Skipped for headless starts, such as deployments and CI. Runs the update in
+    a daemon thread. Logs any failure, including failing to start the thread, at
+    debug level instead of letting it reach the app.
+    """
+
+    def update() -> None:
+        try:
+            # Import and run the update here so hashing and writing stay off
+            # the server thread.
+            from streamlit.web import skills
+
+            skills.update_global_skills()
+        except Exception:
+            _LOGGER.debug("Could not update global Streamlit skills", exc_info=True)
+
+    try:
+        if config.get_option("server.headless"):
+            return
+        threading.Thread(target=update, name="GlobalSkillsUpdate", daemon=True).start()
+    except Exception:
+        # The process can run out of threads; the next start tries again.
+        _LOGGER.debug("Could not start the global skills update", exc_info=True)
 
 
 def load_config_options(flag_options: dict[str, Any]) -> None:
@@ -438,6 +520,7 @@ def _prepare_asgi_app_run_context(
     config._server_mode = server_mode
 
     report_watchdog_availability()
+    _update_global_skills_in_background()
 
 
 def run_asgi_app(

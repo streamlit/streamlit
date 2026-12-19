@@ -656,11 +656,8 @@ describe("NumberInput widget", () => {
         props.widgetMgr.submitForm("form", undefined)
       })
 
-      // The displayed value should reset to the default value.
-      // Note: The formatValue function correctly applies "%0.3f" to produce "5.500",
-      // but HTML <input type="number"> automatically normalizes values by removing
-      // trailing zeros, so "5.500" is displayed as "5.5". This is standard browser behavior.
-      expect(numberInput).toHaveDisplayValue("5.5")
+      // The displayed value should reset to the formatted default value.
+      expect(numberInput).toHaveDisplayValue("5.500")
     })
 
     it("resets dirty state and formatted value via onFormCleared callback", async () => {
@@ -699,9 +696,7 @@ describe("NumberInput widget", () => {
 
       // After form clear:
       // 1. Formatted value should reset to default.
-      // Note: formatValue correctly applies "%0.2f" format, but HTML <input type="number">
-      // normalizes "10.00" to "10" by removing trailing zeros. This is standard browser behavior.
-      expect(numberInput).toHaveDisplayValue("10")
+      expect(numberInput).toHaveDisplayValue("10.00")
 
       // 2. Verify that the default value was set in widgetMgr (dirty state was reset)
       expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
@@ -715,8 +710,8 @@ describe("NumberInput widget", () => {
       await user.type(numberInput, "15.5")
       await user.tab()
 
-      // New value should be committed successfully. The browser normalizes "15.50" to "15.5".
-      expect(numberInput).toHaveDisplayValue("15.5")
+      // New value should be committed successfully and formatted with "%0.2f".
+      expect(numberInput).toHaveDisplayValue("15.50")
       expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
         props.element.id,
         15.5,
@@ -1181,7 +1176,7 @@ describe("NumberInput widget", () => {
         await user.type(input, "25.1")
         await user.keyboard("{enter}")
 
-        expect(input).toHaveDisplayValue("25.1")
+        expect(input).toHaveDisplayValue("25.100")
       })
 
       it("formats null value after clearing", async () => {
@@ -1563,9 +1558,9 @@ describe("NumberInput widget", () => {
         },
         {
           description: "handles scientific notation input",
-          propsFactory: () => getFloatProps({ default: 10.0 }),
+          propsFactory: () => getFloatProps({ default: 10.0, max: 10000 }),
           inputValue: "1.5e3",
-          expected: "1500",
+          expected: "1500.00",
         },
       ])("$description", async ({ propsFactory, inputValue, expected }) => {
         const user = userEvent.setup()
@@ -2166,11 +2161,8 @@ describe("NumberInput widget", () => {
 
       expect(input).toHaveDisplayValue("10")
       expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-      expect(setIntValueSpy).toHaveBeenCalledWith(
-        props.element.id,
-        10,
-        expect.anything()
-      )
+      // The default fallback equals the committed value, so nothing is written.
+      expect(setIntValueSpy).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -2256,10 +2248,11 @@ describe("NumberInput widget", () => {
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
+      await user.click(document.body)
       await user.clear(input)
       await user.click(document.body)
 
-      expect(setIntValueSpy).toHaveBeenCalledWith(
+      expect(setIntValueSpy).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         expect.anything()
@@ -2423,13 +2416,15 @@ describe("NumberInput widget", () => {
       expect(input).not.toHaveAttribute("aria-required")
 
       await user.type(input, "3")
+      await user.click(document.body)
       await user.clear(input)
       await user.click(document.body)
-      expect(setIntValueSpy).toHaveBeenCalledWith(
+      expect(setIntValueSpy).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         expect.anything()
       )
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     })
 
     it("does not resurrect a leftover required error when required is turned back on", async () => {
@@ -2935,6 +2930,8 @@ describe("on_change='ignore' mode", () => {
     const input = screen.getByTestId("stNumberInputField")
     await user.type(input, "42")
     expect(setIntValueSpy).not.toHaveBeenCalled()
+    // Commit 42 first: clearing an uncommitted edit over null is not a change.
+    await user.keyboard("{Enter}")
 
     await user.click(screen.getByTestId("stNumberInputClearButton"))
 
@@ -2979,5 +2976,128 @@ describe("on_change='ignore' mode", () => {
     )
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+})
+
+describe("NumberInput no-op interactions", () => {
+  beforeEach(() => {
+    vi.spyOn(UseResizeObserver, "useResizeObserver").mockReturnValue({
+      elementRef: { current: null },
+      values: [250],
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function flushScheduledRerun(): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+
+  it.each([
+    ["Tab", "5"],
+    ["Enter", "5"],
+    ["Tab", "05"],
+  ])(
+    "does not commit or rerun when %s commits a retyped %s over 5",
+    async (key, typed) => {
+      const user = userEvent.setup()
+      const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+      const props = getIntProps({ default: 5 }, { widgetMgr })
+      const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+      render(<NumberInput {...props} />)
+      setIntValueSpy.mockClear()
+
+      const input = screen.getByTestId("stNumberInputField")
+      await user.clear(input)
+      await user.type(input, typed)
+      await user.keyboard(`{${key}}`)
+
+      expect(input).toHaveValue(5)
+      expect(setIntValueSpy).not.toHaveBeenCalled()
+      await flushScheduledRerun()
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    }
+  )
+
+  it("does not commit or rerun a float edit that parses to the committed number", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getFloatProps({ default: 5 }, { widgetMgr })
+    const setDoubleValueSpy = vi.spyOn(widgetMgr, "setDoubleValue")
+    render(<NumberInput {...props} />)
+    setDoubleValueSpy.mockClear()
+
+    const input = screen.getByTestId("stNumberInputField")
+    await user.clear(input)
+    await user.type(input, "5.0")
+    await user.keyboard("{Enter}")
+
+    expect(setDoubleValueSpy).not.toHaveBeenCalled()
+    await flushScheduledRerun()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("does not commit or rerun Escape on an empty clearable field", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getIntProps({ default: null }, { widgetMgr })
+    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+    render(<NumberInput {...props} />)
+    setIntValueSpy.mockClear()
+
+    const input = screen.getByTestId("stNumberInputField")
+    await user.click(input)
+    await user.keyboard("{Escape}")
+
+    expect(input).toHaveDisplayValue("")
+    expect(setIntValueSpy).not.toHaveBeenCalled()
+    await flushScheduledRerun()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("commits and reruns an edit that changes the number", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getIntProps({ default: 5 }, { widgetMgr })
+    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+    render(<NumberInput {...props} />)
+    setIntValueSpy.mockClear()
+
+    const input = screen.getByTestId("stNumberInputField")
+    await user.clear(input)
+    await user.type(input, "6")
+    await user.tab()
+
+    expect(setIntValueSpy).toHaveBeenCalledWith(props.element.id, 6, {
+      formId: props.element.formId,
+      fragmentId: undefined,
+      fromUser: true,
+    })
+    await flushScheduledRerun()
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
+  it("still submits the form on Enter when the number is unchanged", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    vi.spyOn(widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
+    const submitFormSpy = vi.spyOn(widgetMgr, "submitForm")
+    const props = getIntProps({ default: 5, formId: "form" }, { widgetMgr })
+    render(<NumberInput {...props} />)
+
+    const input = screen.getByTestId("stNumberInputField")
+    await user.clear(input)
+    await user.type(input, "5")
+    await user.keyboard("{Enter}")
+
+    expect(submitFormSpy).toHaveBeenCalledWith("form", undefined)
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+    expect(widgetMgr.getIntValue(props.element)).toBe(5)
   })
 })

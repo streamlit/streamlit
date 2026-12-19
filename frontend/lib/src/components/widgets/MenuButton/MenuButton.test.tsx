@@ -18,7 +18,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { vi } from "vitest"
 
-import { MenuButton as MenuButtonProto } from "@streamlit/protobuf"
+import { MenuButton as MenuButtonProto, streamlit } from "@streamlit/protobuf"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import { BaseButtonKind } from "~lib/components/shared/BaseButton/styled-components"
@@ -280,12 +280,81 @@ describe("MenuButton widget", () => {
     expect(button).not.toHaveTextContent("expand_more")
   })
 
+  it.each([
+    ":material/menu:",
+    ":material/more_vert:",
+    ":material/more_horiz:",
+  ])("hides chevron when icon is %s and label is empty", icon => {
+    const props = getProps({ label: "", icon })
+    render(<MenuButton {...props} />)
+
+    const button = screen.getByTestId("stMenuButtonButton")
+    expect(button).toHaveTextContent(icon.slice(":material/".length, -1))
+    expect(button).not.toHaveTextContent("expand_more")
+  })
+
   it("shows chevron for regular labels", () => {
     const props = getProps({ label: "Actions" })
     render(<MenuButton {...props} />)
 
     const button = screen.getByTestId("stMenuButtonButton")
     expect(button).toHaveTextContent("expand_more")
+  })
+
+  it("shows chevron when icon is menu-style but label has text", () => {
+    const props = getProps({ label: "Actions", icon: ":material/more_vert:" })
+    render(<MenuButton {...props} />)
+
+    const button = screen.getByTestId("stMenuButtonButton")
+    expect(button).toHaveTextContent("expand_more")
+    expect(button).not.toHaveAttribute("aria-label")
+  })
+
+  it.each([
+    [":material/more_vert:", "", "More options"],
+    [":material/more_horiz:", "", "More options"],
+    [":material/menu:", "", "Menu"],
+    [undefined, ":material/more_vert:", "More options"],
+  ])(
+    "names the trigger and menu by purpose when icon is %s and label is %s",
+    async (icon, label, expectedName) => {
+      const user = userEvent.setup()
+      const props = getProps({ label, icon })
+      render(<MenuButton {...props} />)
+
+      const button = screen.getByRole("button", { name: expectedName })
+      expect(button).toBeVisible()
+      expect(
+        screen.queryByRole("button", {
+          name: /more_vert|more_horiz|menu icon/,
+        })
+      ).not.toBeInTheDocument()
+
+      await user.click(button)
+      expect(screen.getByRole("menu", { name: expectedName })).toBeVisible()
+    }
+  )
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(<MenuButton {...getProps()} />)
+
+      expect(screen.getByTestId("stMenuButtonButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.5rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_name, size, minHeight) => {
+      render(<MenuButton {...getProps({ size })} />)
+
+      expect(screen.getByTestId("stMenuButtonButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
   })
 
   describe("wrap=false", () => {

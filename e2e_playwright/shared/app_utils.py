@@ -24,7 +24,7 @@ from playwright.sync_api import Frame, FrameLocator, Locator, Page, expect
 from e2e_playwright.conftest import wait_for_app_loaded, wait_for_app_run, wait_until
 
 # Meta = Apple's Command Key; for complete list see https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values#special_values
-COMMAND_KEY = "Meta" if platform.system() == "Darwin" else "Control"  # ty: ignore[unresolved-attribute]
+COMMAND_KEY = "Meta" if platform.system() == "Darwin" else "Control"  # ty: ignore[missing-attribute]
 
 
 class LocatorContext(Protocol):
@@ -486,6 +486,39 @@ def paste_into(locator: Locator, text: str) -> None:
         }""",
         text,
     )
+
+
+def copy_from(locator: Locator) -> str | None:
+    """Dispatch a synthetic ``copy`` event and return the text the app copied.
+
+    Counterpart of ``paste_into`` for widgets with an ``onCopy`` handler. It
+    avoids the real clipboard, so it works in every browser without
+    permissions.
+
+    Parameters
+    ----------
+    locator : Locator
+        The element to dispatch the copy event on.
+
+    Returns
+    -------
+    str or None
+        The ``text/plain`` data the app put on the clipboard, or ``None`` if
+        the app left the default copy behavior alone.
+    """
+    copied: str | None = locator.evaluate(
+        """el => {
+            const dt = new DataTransfer();
+            const event = new ClipboardEvent('copy', {
+                bubbles: true,
+                cancelable: true,
+            });
+            Object.defineProperty(event, 'clipboardData', { value: dt });
+            el.dispatchEvent(event);
+            return event.defaultPrevented ? dt.getData('text/plain') : null;
+        }"""
+    )
+    return copied
 
 
 def get_slider(locator: Locator | Page, label: str | re.Pattern[str]) -> Locator:
@@ -1760,6 +1793,49 @@ def goto_app(page: Page, url: str) -> None:
     """
     page.goto(url)
     wait_for_app_loaded(page)
+
+
+def flush_print_media_change(page: Page) -> None:
+    """Yield one task after ``emulate_media`` changes the media.
+
+    Playwright queues media-query ``change`` events for the next task. Yielding
+    delivers them before assertions read the printed layout.
+
+    Parameters
+    ----------
+    page : Page
+        The page that emulates print media.
+    """
+    page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
+
+
+def start_browser_print(page: Page) -> None:
+    """Enter print the way a browser does: ``beforeprint``, then print media.
+
+    A browser fires ``beforeprint`` while screen media is still active and
+    switches to print afterwards. Print colors are forced, as in a PDF.
+
+    Parameters
+    ----------
+    page : Page
+        The page to print.
+    """
+    page.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
+    page.emulate_media(media="print", forced_colors="active")
+    flush_print_media_change(page)
+
+
+def end_browser_print(page: Page) -> None:
+    """Fire ``afterprint`` and restore screen media.
+
+    Parameters
+    ----------
+    page : Page
+        The page that was printed.
+    """
+    page.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+    page.emulate_media(media="screen", forced_colors="none")
+    flush_print_media_change(page)
 
 
 def get_metric(locator: Locator | Page, label: str | re.Pattern[str]) -> Locator:

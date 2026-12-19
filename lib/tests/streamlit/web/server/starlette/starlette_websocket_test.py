@@ -735,6 +735,62 @@ class TestWebsocketHandlerTokenExposure:
             "server.enableCORS": False,
         }
     )
+    def test_tokens_claim_does_not_replace_missing_tokens_cookie(self) -> None:
+        """A "tokens" identity claim isn't exposed when the tokens cookie is absent.
+
+        Logins whose tokens don't fit the Cookie header store no tokens cookie,
+        so ``st.user.tokens`` must stay empty instead of showing the claim.
+        """
+        mock_websocket = self._make_authenticated_websocket()
+        mock_websocket.cookies["_streamlit_user"] = (
+            starlette_app_utils.create_signed_value(
+                "test-secret",
+                "_streamlit_user",
+                json.dumps(
+                    {
+                        "origin": "http://localhost",
+                        "is_logged_in": True,
+                        "email": "user@example.com",
+                        "tokens": {"access": "claim-value"},
+                    }
+                ),
+            ).decode("utf-8")
+        )
+        del mock_websocket.cookies["_streamlit_user_tokens"]
+        mock_runtime = self._make_runtime()
+
+        handler = create_websocket_handler(mock_runtime)
+
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_websocket.get_expose_tokens_config",
+                return_value=["id", "access"],
+            ),
+            patch(
+                "streamlit.web.server.starlette.starlette_websocket.StarletteSessionClient"
+            ) as mock_client_class,
+            patch(
+                "streamlit.web.server.starlette.starlette_app_utils.validate_xsrf_token",
+                return_value=True,
+            ),
+        ):
+            mock_client = MagicMock()
+            mock_client.aclose = AsyncMock()
+            mock_client_class.return_value = mock_client
+
+            asyncio.run(handler(mock_websocket))
+
+        user_info = mock_runtime.connect_session.call_args.kwargs["user_info"]
+        assert user_info["email"] == "user@example.com"
+        assert user_info["tokens"] == {}
+
+    @patch_config_options(
+        {
+            "server.enableXsrfProtection": True,
+            "server.cookieSecret": "test-secret",
+            "server.enableCORS": False,
+        }
+    )
     def test_invalid_expose_tokens_config_surfaces(self) -> None:
         """An invalid ``expose_tokens`` config surfaces instead of being swallowed.
 

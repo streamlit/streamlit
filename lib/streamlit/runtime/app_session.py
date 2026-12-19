@@ -53,6 +53,7 @@ from streamlit.runtime.metrics_util import Installation
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import (
     RerunData,
+    RunDescriptor,
     ScriptRunContext,
     ScriptRunner,
     ScriptRunnerEvent,
@@ -109,6 +110,11 @@ def _close_script_event_loop(loop: asyncio.AbstractEventLoop) -> None:
     pending tasks, async generators, and the default executor are drained when
     Python permits the loop to be driven on this thread.
     """
+    if env_util.IS_EMSCRIPTEN:
+        # On Emscripten, the session reuses the host's event loop (see
+        # AppSession), which it doesn't own. Pyodide's loop also ignores
+        # close() and always reports itself as running.
+        return
     if loop.is_closed():
         return
     if loop.is_running():
@@ -155,11 +161,6 @@ class AppSessionState(Enum):
     APP_NOT_RUNNING = "APP_NOT_RUNNING"
     APP_IS_RUNNING = "APP_IS_RUNNING"
     SHUTDOWN_REQUESTED = "SHUTDOWN_REQUESTED"
-
-
-def _generate_scriptrun_id() -> str:
-    """Randomly generate a unique ID for a script execution."""
-    return str(uuid.uuid4())
 
 
 class AppSession:
@@ -233,13 +234,20 @@ class AppSession:
         # Streamlit installs the loop but does not run it continuously. The
         # loop outlives individual ScriptRunners so loop-bound session and
         # cache resources remain valid when a runner is replaced.
-        self._script_event_loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        # On Emscripten (Pyodide), the session reuses the host's loop instead: a
+        # new loop would become the running loop and strand every task already
+        # scheduled on the host's loop.
+        self._script_event_loop: asyncio.AbstractEventLoop = (
+            self._event_loop if env_util.IS_EMSCRIPTEN else asyncio.new_event_loop()
+        )
         self._script_data = script_data
         self._uploaded_file_mgr = uploaded_file_manager
         self._script_cache = script_cache
         self._on_script_error = on_script_error
         self._pages_manager = PagesManager(
-            script_data.main_script_path, self._script_cache
+            script_data.main_script_path,
+            self._script_cache,
+            disable_pages_directory=script_data.script_entrypoint is not None,
         )
 
         # The browser queue contains messages that haven't yet been
@@ -258,8 +266,7 @@ class AppSession:
         self._stop_config_listener: Callable[[], None] | None = None
         self._stop_pages_listener: Callable[[], None] | None = None
 
-        if config.get_option("server.fileWatcherType") != "none":
-            self.register_file_watchers()
+        self.register_file_watchers()
 
         self._run_on_save = config.get_option("server.runOnSave")
 
@@ -339,16 +346,26 @@ class AppSession:
           - project and user-level config.toml files
           - the project-level secrets.toml files
 
-        This method is called automatically on AppSession construction, but it may be
-        called again in the case when a session is disconnected and is being reconnect
-        to.
-        """
-        if self._local_sources_watcher is None:
-            self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+        Callable entrypoint sessions only register config.toml and secrets.toml
+        listeners (skipping LocalSourcesWatcher).
 
-        self._local_sources_watcher.register_file_change_callback(
-            self._on_source_file_changed
-        )
+        AppSession calls this on construction, and WebsocketSessionManager calls it
+        again when a disconnected session reconnects. Does nothing when
+        ``server.fileWatcherType`` is ``"none"``.
+        """
+        if config.get_option("server.fileWatcherType") == "none":
+            return
+
+        # Callable entrypoints skip source watching: the session holds the callable
+        # for the process lifetime, so reloading its module on edit would only rerun
+        # the stale function.
+        if self._script_data.script_entrypoint is None:
+            if self._local_sources_watcher is None:
+                self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+
+            self._local_sources_watcher.register_file_change_callback(
+                self._on_source_file_changed
+            )
         self._stop_config_listener = config.on_config_parsed(
             self._on_source_file_changed, force_connect=True
         )
@@ -547,8 +564,10 @@ class AppSession:
     def _enqueue_forward_msg(self, msg: ForwardMsg) -> None:
         """Enqueue a new ForwardMsg to our browser queue.
 
-        This can be called on both the main thread and a ScriptRunner
-        run thread.
+        Call this only on this session's event loop (``self._event_loop``).
+        ForwardMsgQueue is not thread-safe, so callers on other threads, such
+        as ScriptRunner or file-watcher threads, must schedule the call with
+        ``_call_soon_on_event_loop``.
 
         Parameters
         ----------
@@ -604,16 +623,22 @@ class AppSession:
         # 3) HACK: Resets any script params that may have been broken (e.g. the
         # command-line when rerunning with wrong argv[0])
 
+        # Ends whatever run was in progress. Only that run's ScriptRunner knows
+        # its descriptor, so this script_finished carries no run identity.
         self._on_scriptrunner_event(
             self._scriptrunner, ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS
         )
+        error_run_descriptor = RunDescriptor.create()
         self._on_scriptrunner_event(
             self._scriptrunner,
             ScriptRunnerEvent.SCRIPT_STARTED,
             page_script_hash="",
+            run_descriptor=error_run_descriptor,
         )
         self._on_scriptrunner_event(
-            self._scriptrunner, ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS
+            self._scriptrunner,
+            ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+            run_descriptor=error_run_descriptor,
         )
 
         # Send an Exception message to the frontend.
@@ -780,6 +805,7 @@ class AppSession:
             on_script_error=self._on_script_error,
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
+            script_entrypoint=self._script_data.script_entrypoint,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:
@@ -943,6 +969,7 @@ class AppSession:
         page_script_hash: str | None = None,
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
+        run_descriptor: RunDescriptor | None = None,
     ) -> None:
         """Called when our ScriptRunner emits an event.
 
@@ -960,6 +987,7 @@ class AppSession:
                 page_script_hash,
                 fragment_ids_this_run,
                 pages,
+                run_descriptor,
             )
         )
 
@@ -987,6 +1015,7 @@ class AppSession:
         page_script_hash: str | None = None,
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
+        run_descriptor: RunDescriptor | None = None,
     ) -> None:
         """Handle a ScriptRunner event.
 
@@ -1023,6 +1052,28 @@ class AppSession:
             The fragment IDs of the fragments being executed in this script run. Only
             set for the SCRIPT_STARTED event. If this value is falsy, this script run
             must be for the full script.
+
+        pages : dict[PageHash, PageInfo] | None
+            The app's pages at the start of the run. Set only for the
+            SCRIPT_STARTED event.
+
+        run_descriptor : RunDescriptor | None
+            The run that the event starts or finishes, which AppSession copies
+            into the new_session or script_finished metadata.
+
+            - ScriptRunner always sends it, on SCRIPT_STARTED and on that
+              run's finish event.
+            - It is None only when the server fails to handle a request from
+              the browser, for example a rerun or "Clear caches" request that
+              raises. The app then replaces its content with the error, and
+              handle_backmsg_exception first ends whatever run was in progress
+              with a SCRIPT_STOPPED_WITH_SUCCESS. Only that run's ScriptRunner
+              holds its descriptor.
+
+            A script_finished without it has no metadata.run, so nothing can
+            tell which run it ended. Neither the frontend nor the agent client
+            reads run identity from script_finished, so they handle it like
+            any other finish.
         """
 
         if (
@@ -1051,6 +1102,10 @@ class AppSession:
                 raise RuntimeError(
                     "page_script_hash must be set for the SCRIPT_STARTED event. This should never happen."
                 )
+            if run_descriptor is None:  # pragma: no cover - defensive
+                raise RuntimeError(
+                    "run_descriptor must be set for the SCRIPT_STARTED event. This should never happen."
+                )
 
             # Update the client state with the new page_script_hash if
             # necessary. This handles an edge case where a script is never
@@ -1062,7 +1117,7 @@ class AppSession:
             self._clear_queue(fragment_ids_this_run)
 
             msg = self._create_new_session_message(
-                page_script_hash, fragment_ids_this_run, pages
+                page_script_hash, run_descriptor, pages
             )
 
             self._enqueue_forward_msg(msg)
@@ -1082,7 +1137,9 @@ class AppSession:
             else:
                 status = ForwardMsg.FINISHED_WITH_COMPILE_ERROR
 
-            self._enqueue_forward_msg(self._create_script_finished_message(status))
+            self._enqueue_forward_msg(
+                self._create_script_finished_message(status, run_descriptor)
+            )
 
             if event in {
                 ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
@@ -1112,7 +1169,7 @@ class AppSession:
             self._state = AppSessionState.APP_NOT_RUNNING
             self._enqueue_forward_msg(
                 self._create_script_finished_message(
-                    ForwardMsg.FINISHED_EARLY_FOR_RERUN
+                    ForwardMsg.FINISHED_EARLY_FOR_RERUN, run_descriptor
                 )
             )
             if self._local_sources_watcher:
@@ -1171,25 +1228,25 @@ class AppSession:
     def _create_new_session_message(
         self,
         page_script_hash: str,
-        fragment_ids_this_run: list[str] | None = None,
+        run_descriptor: RunDescriptor,
         pages: dict[PageHash, PageInfo] | None = None,
     ) -> ForwardMsg:
         """Create and return a new_session ForwardMsg."""
         msg = ForwardMsg()
+        _set_run_identity(msg, run_descriptor)
 
-        msg.new_session.script_run_id = _generate_scriptrun_id()
         msg.new_session.name = self._script_data.name
         msg.new_session.main_script_path = self._pages_manager.main_script_path
         msg.new_session.main_script_hash = self._pages_manager.main_script_hash
         msg.new_session.page_script_hash = page_script_hash
 
-        if fragment_ids_this_run:
-            msg.new_session.fragment_ids_this_run.extend(fragment_ids_this_run)
-
         self._populate_app_pages(
             msg.new_session, pages or self._pages_manager.get_pages()
         )
-        _populate_config_msg(msg.new_session.config)
+        _populate_config_msg(
+            msg.new_session.config,
+            is_callable_entrypoint=self._script_data.script_entrypoint is not None,
+        )
 
         # Handles theme sections
         # [theme] configs
@@ -1308,10 +1365,14 @@ class AppSession:
             return False, ""
 
     def _create_script_finished_message(
-        self, status: ForwardMsg.ScriptFinishedStatus.ValueType
+        self,
+        status: ForwardMsg.ScriptFinishedStatus.ValueType,
+        run_descriptor: RunDescriptor | None = None,
     ) -> ForwardMsg:
-        """Create and return a script_finished ForwardMsg."""
+        """Create a script_finished ForwardMsg, tagged with run_descriptor's run when given."""
         msg = ForwardMsg()
+        if run_descriptor is not None:
+            _set_run_identity(msg, run_descriptor)
         msg.script_finished = status
         return msg
 
@@ -1488,6 +1549,12 @@ class AppSession:
             page_proto.icon = page_info["icon"]
 
 
+def _set_run_identity(msg: ForwardMsg, run_descriptor: RunDescriptor) -> None:
+    """Tag a lifecycle message (new_session or script_finished) with its run."""
+    msg.metadata.run.script_run_id = run_descriptor.script_run_id
+    msg.metadata.run.fragment_ids.extend(run_descriptor.fragment_ids)
+
+
 # Config.ToolbarMode.ValueType does not exist at runtime (only in the pyi stubs), so
 # we need to use quotes.
 # This field will be available at runtime as of protobuf 3.20.1, but
@@ -1535,10 +1602,13 @@ def _get_show_error_links() -> Config.ShowErrorLinks.ValueType:
     return value_to_enum[config_value]
 
 
-def _populate_config_msg(msg: Config) -> None:
+def _populate_config_msg(msg: Config, *, is_callable_entrypoint: bool = False) -> None:
     msg.gather_usage_stats = config.get_option("browser.gatherUsageStats")
     msg.max_cached_message_age = config.get_option("global.maxCachedMessageAge")
-    msg.allow_run_on_save = config.get_option("server.allowRunOnSave")
+    # Callable sessions don't watch source files, so hide the Auto rerun toggle.
+    msg.allow_run_on_save = (
+        False if is_callable_entrypoint else config.get_option("server.allowRunOnSave")
+    )
     msg.hide_top_bar = config.get_option("ui.hideTopBar")
     if config.get_option("client.showSidebarNavigation") is False:
         msg.hide_sidebar_nav = True

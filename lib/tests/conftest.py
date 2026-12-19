@@ -22,6 +22,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Final
 from unittest.mock import mock_open, patch
 
@@ -155,6 +157,26 @@ def anyio_backend() -> str:
     # parametrizes tests over undeclared backends (like trio), which causes
     # errors in the minimum-dependency test environment.
     return "asyncio"
+
+
+@pytest.fixture
+def emscripten_without_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate Emscripten (Pyodide): the platform flag is on, threads can't start.
+
+    ``Thread.start()``, which also covers ``threading.Timer``, raises
+    ``RuntimeError("can't start new thread")``, as on Pyodide.
+    ``ThreadPoolExecutor.submit()`` raises it too, because a pool that an
+    earlier test started would otherwise reuse its idle worker without starting
+    a thread.
+    """
+    from streamlit import env_util
+
+    def refuse_to_start(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(env_util, "IS_EMSCRIPTEN", True)
+    monkeypatch.setattr(threading.Thread, "start", refuse_to_start)
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", refuse_to_start)
 
 
 @pytest.fixture

@@ -18,7 +18,7 @@ import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { vi } from "vitest"
 
-import { Button as ButtonProto } from "@streamlit/protobuf"
+import { Button as ButtonProto, streamlit } from "@streamlit/protobuf"
 
 import {
   FlexContext,
@@ -33,10 +33,11 @@ import Button, { type Props } from "./Button"
 
 vi.mock("~lib/hooks/useRegisterShortcut", () => ({
   useRegisterShortcut: vi.fn(),
-  formatShortcutForDisplay: vi.fn(
-    (shortcut: string | null | undefined) =>
-      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- empty shortcut displays as nothing
-      shortcut?.replaceAll("+", " + ") || undefined
+  formatShortcutForDisplay: vi.fn((shortcut: string | null | undefined) =>
+    // An empty shortcut displays as nothing.
+    shortcut === null || shortcut === undefined || shortcut === ""
+      ? undefined
+      : shortcut.replaceAll("+", " + ")
   ),
 }))
 vi.mock("~lib/WidgetStateManager")
@@ -59,6 +60,26 @@ const getProps = (
 })
 
 describe("Button widget", () => {
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(<Button {...getProps()} />)
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 2.5rem")
+    })
+
+    it("applies the height of the size from the proto", () => {
+      render(
+        <Button
+          {...getProps({
+            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+          })}
+        />
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("min-height: 1.5rem")
+    })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })

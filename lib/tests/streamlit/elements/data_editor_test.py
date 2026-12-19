@@ -22,7 +22,7 @@ import unittest
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -55,6 +55,7 @@ from streamlit.elements.widgets.data_editor import (
 )
 from streamlit.errors import StreamlitAPIException, StreamlitDataframeConversionError
 from streamlit.proto.Dataframe_pb2 import Dataframe as DataframeProto
+from streamlit.runtime.state.common import RegisterWidgetResult
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.data_test_cases import SHARED_TEST_CASES, CaseMetadata
 from tests.streamlit.elements.layout_test_utils import (
@@ -63,7 +64,7 @@ from tests.streamlit.elements.layout_test_utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 
 def _get_arrow_schema(df: pd.DataFrame) -> pa.Schema:
@@ -439,6 +440,8 @@ class DataEditorUtilTest(unittest.TestCase):
         # cleared or truncated one.
         assert df.iat[0, 0] in {pd.Timedelta(seconds=90), pd.Timedelta(seconds=90.5)}
 
+    # Pandas 3.1 warns when the 90.5s row widens the timedelta64[s] column.
+    @pytest.mark.filterwarnings("ignore:Setting an item of incompatible dtype")
     def test_apply_row_additions_incompatible_timedelta_does_not_raise(self):
         """A finer-than-dtype duration row add must not crash the app."""
         df = pd.DataFrame(
@@ -514,6 +517,19 @@ class DataEditorUtilTest(unittest.TestCase):
         # Other edits in the same row still apply.
         assert df.iat[0, 0] == 10
 
+    def test_apply_cell_edits_index_edit_changes_only_edited_row(self):
+        """An index edit relabels only the edited row, even if labels repeat."""
+        df = pd.DataFrame(
+            {"col": [1, 2, 3]}, index=pd.Index(["a", "b", "a"], name="key")
+        )
+        dataframe_schema = determine_dataframe_schema(df, _get_arrow_schema(df))
+
+        _apply_cell_edits(df, {2: {INDEX_IDENTIFIER: "c"}}, dataframe_schema)
+
+        assert df.index.tolist() == ["a", "b", "c"]
+        assert df.index.name == "key"
+        assert df["col"].tolist() == [1, 2, 3]
+
     def test_apply_row_additions_out_of_range_timedelta_skips_row(self):
         """An added row with an out-of-range duration is skipped, later rows are kept."""
         df = pd.DataFrame({"duration": [pd.Timedelta(seconds=5)]})
@@ -579,7 +595,7 @@ class DataEditorUtilTest(unittest.TestCase):
 
         deleted_rows: list[int] = [0, 2]
 
-        _apply_row_deletions(df, deleted_rows)
+        df = _apply_row_deletions(df, deleted_rows)
 
         assert len(df) == 1, f"Only one row should be left, but has {len(df)}."
         assert df.iloc[0].to_list() == [2, "b", False]
@@ -606,7 +622,7 @@ class DataEditorUtilTest(unittest.TestCase):
             }
         }
 
-        _apply_dataframe_edits(
+        df = _apply_dataframe_edits(
             df,
             DataEditorState(
                 {
@@ -640,7 +656,7 @@ class DataEditorUtilTest(unittest.TestCase):
         added_rows: list[dict[str, Any]] = [{"_index": 5, "B": 123}]
         edited_rows: dict[int, Any] = {}
 
-        _apply_dataframe_edits(
+        df = _apply_dataframe_edits(
             df,
             DataEditorState(
                 {
@@ -819,7 +835,7 @@ class DataEditorUtilTest(unittest.TestCase):
         # Delete the first row and re-add a row reusing its index value in the
         # same batch. Deletions run before additions, so the re-added label is
         # no longer present and the addition must not be rejected as a duplicate.
-        _apply_dataframe_edits(
+        df = _apply_dataframe_edits(
             df,
             DataEditorState(
                 {
@@ -883,7 +899,7 @@ class DataEditorUtilTest(unittest.TestCase):
             {"col1": [1, 3, 4, 10]}, index=pd.Index([0, 2, 3, 4], dtype="int64")
         )
 
-        _apply_dataframe_edits(
+        df = _apply_dataframe_edits(
             df,
             DataEditorState(
                 {
@@ -920,7 +936,7 @@ class DataEditorUtilTest(unittest.TestCase):
         # No row additions for this test
         added_rows: list[dict[str, Any]] = []
 
-        _apply_dataframe_edits(
+        df = _apply_dataframe_edits(
             df,
             DataEditorState(
                 {
@@ -1617,6 +1633,29 @@ class DataEditorTest(DeltaGeneratorTestCase):
         assert reconstructed_df["col1"].tolist() == expected_values
         assert return_df["col1"].tolist() == expected_values
 
+    @parameterized.expand([("INFO", False), ("DEBUG", True)])
+    def test_arrow_retry_logs_traceback_only_at_debug(
+        self, level: str, expect_traceback: bool
+    ) -> None:
+        """Test that the Arrow retry logs the conversion error in one line and only
+        includes the traceback at debug level."""
+        data_df = pd.DataFrame({"col1": pd.Series([[2**70], [1]])})
+
+        with self.assertLogs(
+            logger="streamlit.elements.widgets.data_editor", level=level
+        ) as cm:
+            st.data_editor(data_df)
+
+        retry_records = [
+            record
+            for record in cm.records
+            if "is not Arrow-compatible" in record.getMessage()
+        ]
+        assert len(retry_records) == 1
+        assert retry_records[0].levelname == "INFO"
+        assert "too large to convert" in retry_records[0].getMessage()
+        assert bool(retry_records[0].exc_info) is expect_traceback
+
     def test_disables_incompatible_columns_under_flattened_multiindex_name(
         self,
     ) -> None:
@@ -1670,7 +1709,7 @@ class DataEditorTest(DeltaGeneratorTestCase):
                 "col3": [True, False, True],
             }
         )
-        df.set_index(index, inplace=True)
+        df = df.set_index(index)
 
         with pytest.raises(StreamlitAPIException):
             st.data_editor(df)
@@ -1695,7 +1734,7 @@ class DataEditorTest(DeltaGeneratorTestCase):
                 "col3": [True, False, True],
             }
         )
-        df.set_index(index, inplace=True)
+        df = df.set_index(index)
         # This should run without an issue and return a valid dataframe
         return_df = st.data_editor(df)
         assert isinstance(return_df, pd.DataFrame)
@@ -1763,7 +1802,7 @@ class DataEditorTest(DeltaGeneratorTestCase):
                     "col3": [True, False, True],
                 }
             )
-            df.set_index(index, inplace=True)
+            df = df.set_index(index)
             # This should run without an issue and return a valid dataframe
             return_df = st.data_editor(df)
             assert isinstance(return_df, pd.DataFrame)
@@ -1822,7 +1861,7 @@ class DataEditorTest(DeltaGeneratorTestCase):
         """Test that duplicate column names raise an exception."""
         # create a dataframe with duplicate columns
         df = pd.DataFrame({"duplicated": [1, 2, 3], "col2": [4, 5, 6]})
-        df.rename(columns={"col2": "duplicated"}, inplace=True)
+        df.columns = ["duplicated", "duplicated"]
 
         # StreamlitAPIException should be raised
         with pytest.raises(StreamlitAPIException):
@@ -1831,10 +1870,68 @@ class DataEditorTest(DeltaGeneratorTestCase):
     def test_non_string_column_names_are_converted_to_string(self):
         """Test that non-string column names are converted to string."""
         # create a dataframe with non-string columns
-        df = pd.DataFrame(0, ["John", "Sarah", "Jane"], list(range(1, 4)))
+        df = pd.DataFrame(
+            0, ["John", "Sarah", "Jane"], pd.Index(range(1, 4), name="year")
+        )
         assert pd.api.types.infer_dtype(df.columns) != "string"
         return_df = st.data_editor(df)
         assert pd.api.types.infer_dtype(return_df.columns) == "string"
+        # The column axis name (for example, from a pivot) is kept.
+        assert return_df.columns.name == "year"
+
+    @patch(
+        "streamlit.elements.widgets.data_editor.register_widget",
+        MagicMock(
+            return_value=RegisterWidgetResult(
+                {"edited_rows": {}, "added_rows": [], "deleted_rows": [0, 2]},
+                False,
+            )
+        ),
+    )
+    def test_returns_dataframe_without_deleted_rows(self):
+        """Test that the returned dataframe excludes rows deleted in the editor."""
+        df = pd.DataFrame({"col": [1, 2, 3]})
+
+        return_df = st.data_editor(df, num_rows="dynamic")
+
+        assert return_df["col"].tolist() == [2]
+        # The input dataframe is not modified.
+        assert df["col"].tolist() == [1, 2, 3]
+
+    @parameterized.expand(
+        [
+            ("series", lambda: pd.Series([1, 2, 3]), list),
+            (
+                "ndarray_2d",
+                lambda: np.array([[1, 2], [3, 4]]),
+                lambda a: a[:, 0].tolist(),
+            ),
+            ("pyarrow_array", lambda: pa.array([1, 2, 3]), lambda a: a.to_pylist()),
+        ]
+    )
+    @patch(
+        "streamlit.elements.widgets.data_editor.register_widget",
+        MagicMock(
+            return_value=RegisterWidgetResult(
+                {"edited_rows": {0: {"0": 99}}, "added_rows": [], "deleted_rows": []},
+                False,
+            )
+        ),
+    )
+    def test_returns_edits_without_modifying_input(
+        self,
+        _name: str,
+        factory: Callable[[], Any],
+        first_column: Callable[[Any], list[Any]],
+    ) -> None:
+        """Test that cell edits change the returned data, not the input data."""
+        data = factory()
+        before = first_column(data)
+
+        return_data = st.data_editor(data)
+
+        assert first_column(return_data)[0] == 99
+        assert first_column(data) == before
 
     def test_index_column_name_raises_exception(self):
         """Test that an index column name raises an exception."""
@@ -2007,3 +2104,34 @@ class DataEditorOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.dataframe
         assert c.ignore_rerun is True
+
+
+@pytest.mark.parametrize("error_type", [TypeError, ValueError, OverflowError])
+def test_apply_row_additions_skips_row_rejected_on_assignment(
+    error_type: type[Exception],
+) -> None:
+    """A row pandas rejects on assignment is skipped and does not consume an index."""
+    df = pd.DataFrame({"col": [1, 2, 3]})
+    dataframe_schema = determine_dataframe_schema(df, _get_arrow_schema(df))
+    loc_indexer_type = type(df.loc)
+    original_setitem = loc_indexer_type.__setitem__
+    rejected_rows: list[Any] = []
+
+    def reject_first_row(indexer: Any, key: Any, value: Any) -> None:
+        if not rejected_rows:
+            rejected_rows.append(value)
+            raise error_type("rejected")
+        original_setitem(indexer, key, value)
+
+    with (
+        patch.object(loc_indexer_type, "__setitem__", reject_first_row),
+        patch("streamlit.elements.widgets.data_editor._LOGGER") as mock_logger,
+    ):
+        _apply_row_additions(df, [{"col": 4}, {"col": 5}], dataframe_schema)
+
+    assert rejected_rows == [{"col": 4}]
+    assert df.index.tolist() == [0, 1, 2, 3]
+    assert df["col"].tolist() == [1, 2, 3, 5]
+    mock_logger.warning.assert_called_once_with(
+        "Failed to add row. Row addition skipped.", exc_info=ANY
+    )

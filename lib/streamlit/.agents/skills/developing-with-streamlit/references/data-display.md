@@ -1,14 +1,10 @@
-# Streamlit charts & data
+# Streamlit data display
 
-Present data clearly.
+Present tabular data clearly. For charts, maps, and diagrams, see [charts.md](charts.md).
 
 ## Contents
 
 - [Accessible names (alt)](#accessible-names-alt)
-- [Native charts first](#native-charts-first)
-- [Human-readable labels](#human-readable-labels)
-- [Altair for complex charts](#altair-for-complex-charts)
-- [Apache ECharts](#apache-echarts)
 - [Deprecated: use_container_width](#deprecated-use_container_width)
 - [Dataframe column configuration](#dataframe-column-configuration)
 - [Markdown in dataframe cells](#markdown-in-dataframe-cells)
@@ -26,96 +22,14 @@ Present data clearly.
 
 ## Accessible names (`alt`)
 
-Pass keyword-only `alt=` on charts, maps, tables, and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence); Markdown syntax is announced literally. Prefer the chart's takeaway, the map's subject, or the table's purpose — not a data dump and not a paste of the dataframe.
+Pass keyword-only `alt=` on tables and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence) that states the table's purpose; Markdown syntax is announced literally. Do not paste cell values into `alt`. For charts and maps, see [charts.md](charts.md#accessible-names-alt). Broader author/agent accessibility defaults are in [accessibility.md](accessibility.md).
 
 ```python
-st.bar_chart(
-    df, x="category", y="revenue", alt="Revenue by product line, highest for Enterprise"
-)
 st.dataframe(df, alt="Top 20 customers by revenue")
 st.table(summary, alt="Quarterly KPI summary")
 ```
 
-- Charts and maps (`st.line_chart`, `st.bar_chart`, `st.area_chart`, `st.scatter_chart`, `st.altair_chart`, `st.vega_lite_chart`, `st.plotly_chart`, `st.graphviz_chart`, `st.map`, `st.pydeck_chart`, `st.mermaid_chart`): describe the chart's takeaway or the map's subject, not the chart type or a data dump.
-- **`st.echarts_chart`:** `alt` replaces the description ECharts generates from the data, so a vague name is worse than passing none.
-- **`st.dataframe` / `st.data_editor` / `st.table`:** name the grid or table; do not paste cell values into `alt`.
-- A whitespace-only `alt` is ignored (same as not passing `alt`) and logged on every command. Empty `alt=""` is decorative only on `st.image` / `st.pyplot` (see [media-display.md](media-display.md)).
-
-## Native charts first
-
-Prefer Streamlit's native charts for simple cases.
-
-```python
-st.line_chart(df, x="date", y="revenue", alt="Monthly revenue trend")
-st.bar_chart(df, x="category", y="count", alt="Order count by category")
-st.scatter_chart(df, x="age", y="salary", alt="Salary versus age")
-st.area_chart(df, x="date", y="value", alt="Value over time")
-```
-
-Native charts support additional parameters: `color` for series grouping, `stack` for bar/area stacking, `size` for scatter point sizing, `horizontal` for horizontal bars. See the [chart API reference](https://docs.streamlit.io/develop/api-reference/charts) for full options.
-
-## Human-readable labels
-
-Use clear labels—not column names or abbreviations. Skip `x_label`/`y_label` if the column names are already readable.
-
-```python
-# BAD: cryptic column names without labels
-st.line_chart(df, x="dt", y="rev")
-
-# GOOD: readable columns, no labels needed
-st.line_chart(df, x="date", y="revenue", alt="Monthly revenue trend")
-
-# GOOD: cryptic columns, add labels
-st.line_chart(
-    df, x="dt", y="rev", x_label="Date", y_label="Revenue", alt="Monthly revenue trend"
-)
-```
-
-## Altair for complex charts
-
-Use Altair when you need more control. Altair is bundled with Streamlit (no extra install), while Plotly requires an additional package. Pick one and stay consistent throughout your app.
-
-```python
-import altair as alt
-
-chart = (
-    alt.Chart(df)
-    .mark_line()
-    .encode(
-        x=alt.X("date:T", title="Date"),
-        y=alt.Y("revenue:Q", title="Revenue ($)"),
-        color="region:N",
-    )
-)
-st.altair_chart(chart, alt="Revenue by region over time")
-```
-
-**When to use Altair:**
-
-- Custom axis formatting
-- Multiple series with legends
-- Interactive tooltips
-- Layered visualizations
-
-## Apache ECharts
-
-Use `st.echarts_chart` when you already have an Apache ECharts option dict, a JSON string, or a `pyecharts` chart. Don't add a third-party ECharts component for this. Prefer Vega-based charts unless the spec is already ECharts-native.
-
-Pass JSON-compatible options only. JavaScript callbacks (`formatter` functions, `JsCode`, `custom` series), GeoJSON map registration, and ECharts GL / 3D charts are not supported.
-
-To format tooltip values without JavaScript, set `tooltip.valueFormatter` (or `series[i].tooltip.valueFormatter`) to an `st.metric` number format, such as `"dollar"`, `"compact"`, or `"%,d visits"`. Tooltip `formatter` templates also expand `{@dimension}` and `{@[index]}`, and insert those values as plain text (no number format).
-
-```python
-st.echarts_chart(
-    {
-        "tooltip": {"trigger": "axis", "valueFormatter": "%,d visits"},
-        "xAxis": {"type": "category", "data": ["Mon", "Tue", "Wed"]},
-        "yAxis": {"type": "value"},
-        "series": [{"type": "bar", "data": [1200, 2000, 1500]}],
-    },
-    alt="Weekday traffic, peak on Tuesday",
-)
-```
+A whitespace-only `alt` is ignored (same as not passing `alt`) and logged on every command.
 
 ## Deprecated: `use_container_width`
 
@@ -124,11 +38,11 @@ st.echarts_chart(
 ```python
 # BAD: deprecated parameter
 st.dataframe(df, use_container_width=True)
-st.altair_chart(chart, use_container_width=True)
+st.altair_chart(chart, use_container_width=True, alt="Revenue trend")
 
 # GOOD: just omit it — stretch is the default
 st.dataframe(df)
-st.altair_chart(chart)
+st.altair_chart(chart, alt="Revenue trend")
 
 # GOOD: explicitly set width when you need content-sized (non-stretching)
 st.dataframe(df, width="content")
@@ -224,7 +138,9 @@ st.dataframe(
 
 Use `ButtonColumn` for clickable, per-row actions in `st.dataframe` or `st.data_editor`. The cell value is the button label (supports `:material/...:` icons). A cell holding a **list** renders a dropdown menu of multiple actions.
 
-Prefer `ButtonColumn` over `st.dataframe` row selection when a click should trigger a one-off action for a specific row, such as opening a dialog, showing details, or running an operation. Button clicks are transient and reset after the click-triggered rerun. Row selection represents ongoing state and persists across reruns until the selection is changed or cleared, so reserve it for cases where the app needs to keep track of selected rows.
+Prefer `ButtonColumn` over `st.dataframe` row or cell selections when a click should trigger a one-off action for a specific row, such as opening a `st.dialog` with its details or running an operation. Button clicks are transient and reset after the click-triggered rerun. Selections are ongoing state and persist across reruns until they change or are cleared. If the script opens a dialog whenever a selection is set, the dialog opens again on every later rerun while the item stays selected. Reserve selections for results that should last as long as the item stays selected, such as a details panel for the selected row on the same page.
+
+Give every row the same label, or the same set of labels, naming the action (for example, `:material/visibility: View`), not the row's item such as its name. The other columns already identify the row.
 
 ```python
 df = pd.DataFrame(
@@ -232,7 +148,7 @@ df = pd.DataFrame(
         "name": ["Alice", "Bob"],
         "actions": [
             [":material/edit: Edit", ":material/delete: Delete"],
-            [":material/edit: Edit"],
+            [":material/edit: Edit", ":material/delete: Delete"],
         ],
     }
 )
@@ -258,6 +174,7 @@ st.dataframe(
 - **`key` is required** to enable clicks/callbacks. Click info lives in `st.session_state[key]` as a dict-like object with `row` and `label` attributes (also supports key access) — only during the click rerun, then resets to `None`.
 - Import `ButtonColumnClickState` from `streamlit.typing` when annotating this click value.
 - Use `on_click` (with optional `args`/`kwargs`) for the action; read the clicked row/label inside the callback.
+- To open a dialog, call the dialog function after `st.dataframe` when `st.session_state[key]` is not `None`, and pass the clicked row into it. The click value exists only on this rerun, so the dialog body cannot read it later.
 - Always **read-only** — even in `st.data_editor`, the cell values can't be edited, but clicks still fire.
 - Style with `type="primary" | "secondary" | "tertiary"` and `alignment`.
 
@@ -313,7 +230,7 @@ st.dataframe(
 )
 
 # GOOD: Styler for colors only + column_config for formatting
-styled = df.style.background_gradient(subset=["revenue"], cmap="Greens")
+styled = df.style.highlight_max(subset=["revenue"])
 st.dataframe(
     styled,
     column_config={
@@ -368,7 +285,9 @@ selected_data = df.iloc[selected_indices]
 
 Selection modes: `"single-row"`, `"multi-row"`, `"single-column"`, `"multi-column"`, `"single-cell"`, `"multi-cell"`.
 
-Import `DataframeState` from `streamlit.typing` when annotating the returned event. The same public namespace exposes `PlotlyState`, `VegaLiteState`, `PydeckState`, and `EChartsState` for selection events from `st.plotly_chart`, `st.altair_chart`/`st.vega_lite_chart`, `st.pydeck_chart`, and `st.echarts_chart`, respectively. Do not import these types from Streamlit's internal modules.
+Use selections for results that last while the item stays selected, such as showing the selected row's details below the table. To trigger a one-off row action, such as opening a dialog, use a [ButtonColumn](#row-actions-with-buttoncolumn) instead.
+
+Import `DataframeState` from `streamlit.typing` when annotating the returned event; do not import it from Streamlit's internal modules. For chart selections, see [charts.md](charts.md#chart-selections).
 
 ## Empty DataFrames
 
@@ -416,8 +335,6 @@ st.metric(
 )
 ```
 
-**Zero deltas:** Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`.
-
 **Note:** Sparklines only show y-values and ignore x-axis spacing. Use them for evenly-spaced data (like daily or weekly snapshots). For irregularly-spaced time series, use a proper chart instead.
 
 See `dashboards.md` for composing metrics into dashboard layouts.
@@ -428,7 +345,3 @@ See `dashboards.md` for composing metrics into dashboard layouts.
 - [st.table](https://docs.streamlit.io/develop/api-reference/data/st.table)
 - [st.column_config](https://docs.streamlit.io/develop/api-reference/data/st.column_config)
 - [st.metric](https://docs.streamlit.io/develop/api-reference/data/st.metric)
-- [st.line_chart](https://docs.streamlit.io/develop/api-reference/charts/st.line_chart)
-- [st.bar_chart](https://docs.streamlit.io/develop/api-reference/charts/st.bar_chart)
-- [st.altair_chart](https://docs.streamlit.io/develop/api-reference/charts/st.altair_chart)
-- [st.echarts_chart](https://docs.streamlit.io/develop/api-reference/charts/st.echarts_chart)

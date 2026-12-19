@@ -117,7 +117,7 @@ def _compute_hide_index(
     # For Styler objects, check the underlying data
     if dataframe_util.is_pandas_styler(data):
         # Styler.data is the underlying DataFrame
-        return dataframe_util.has_range_index(data.data)  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+        return dataframe_util.has_range_index(data.data)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
     # If data is already a pandas DataFrame, check directly without conversion
     if isinstance(data, pd.DataFrame):
@@ -428,6 +428,8 @@ class TableMixin:
                 # stay because they change which data is presented.
                 hide_index=proto.hide_index,
                 hide_header=proto.hide_header,
+                # A Styler's `set_caption` text, shown below the table.
+                caption=proto.arrow_data.styler.caption or None,
                 alt=normalized_alt,
             )
             if agent_spec.is_recording()

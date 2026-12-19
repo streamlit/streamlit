@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import patch
 
@@ -140,3 +141,38 @@ def test_spinner_without_session_context_is_a_noop() -> None:
         with st.spinner("text"):
             pass
     mock_transient.assert_called_once()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+class SpinnerOnEmscriptenTest(DeltaGeneratorTestCase):
+    """On Emscripten (Pyodide), the spinner delay runs on the event loop."""
+
+    @patch("streamlit.elements.spinner.DELAY_SECS", 0.01)
+    def test_spinner_shows_its_message_without_a_thread(self) -> None:
+        """The running event loop enqueues the delayed spinner message."""
+
+        async def run_spinner() -> None:
+            with st.spinner("some text"):
+                await asyncio.sleep(0.05)
+                el = self.get_delta_from_queue().new_transient.elements[0]
+                assert el.spinner.text == "some text"
+
+        asyncio.run(run_spinner())
+
+        last_delta = self.get_delta_from_queue()
+        assert len(last_delta.new_transient.elements) == 0
+
+    @patch("streamlit.elements.spinner.DELAY_SECS", 0.01)
+    def test_spinner_skips_its_message_for_a_fast_block(self) -> None:
+        """A block that ends before the delay never shows the spinner message."""
+
+        async def run_spinner() -> None:
+            with st.spinner("some text"):
+                pass
+            # Give a scheduled message the chance to run if it wasn't cancelled.
+            await asyncio.sleep(0.05)
+
+        asyncio.run(run_spinner())
+
+        last_delta = self.get_delta_from_queue()
+        assert len(last_delta.new_transient.elements) == 0
