@@ -96,6 +96,24 @@ export function clampPopoverSize({
   }
 }
 
+/**
+ * Hide the body while its trigger is not rendered (e.g. its tab was switched
+ * away). Otherwise `shift` pins the body to the viewport corner. Uses
+ * `display` because widget labels set `visibility: visible` explicitly.
+ */
+const hideWhileTriggerHidden: Middleware = {
+  name: "hideWhileTriggerHidden",
+  fn({ elements }) {
+    const { reference } = elements
+    const isTriggerHidden =
+      reference instanceof Element &&
+      typeof reference.checkVisibility === "function" &&
+      !reference.checkVisibility()
+    elements.floating.style.display = isTriggerHidden ? "none" : ""
+    return {}
+  },
+}
+
 export interface PopoverProps {
   element: BlockProto.Popover
   empty: boolean
@@ -306,13 +324,16 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     if (!isInSidebar) {
       // Still apply `size` for narrow embeds, but skip the flip/shift boundary
       // override — defaults already use the viewport for `position: fixed`.
-      return { ...base, extraMiddleware: [sizeMiddleware] }
+      return {
+        ...base,
+        extraMiddleware: [sizeMiddleware, hideWhileTriggerHidden],
+      }
     }
     return {
       ...base,
       flipOptions: { boundary },
       shiftOptions: { padding: SHIFT_VIEWPORT_PADDING, boundary },
-      extraMiddleware: [sizeMiddleware],
+      extraMiddleware: [sizeMiddleware, hideWhileTriggerHidden],
     }
   }, [
     open,
@@ -345,7 +366,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // so a bubble-phase listener would never see those clicks. The close itself
   // waits until the click finishes dispatching, so the clicked widget's own
   // update stays first in the rerun batch; a dialog opened from this popover
-  // then keeps its fragment-scoped rerun.
+  // then keeps its fragment-scoped rerun. If an earlier event already queued a
+  // flush (e.g. a slider commits on pointerup), the close runs immediately so
+  // it joins that batch instead of sending a second rerun.
   useEffect(() => {
     if (!open) return
 
@@ -386,7 +409,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         isInsidePopoverOrOverlay(e.target as Node)
       interactionInsideRef.current = false
       if (skip) return
-      scheduleClose()
+      if (widgetMgr.hasPendingFlush()) {
+        handleClose()
+      } else {
+        scheduleClose()
+      }
     }
 
     const handleKeyDown = (e: KeyboardEvent): void => {
@@ -431,7 +458,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
       document.removeEventListener("click", handleClick, true)
       document.removeEventListener("keydown", handleKeyDown, true)
     }
-  }, [open, handleClose, scheduleClose])
+  }, [open, handleClose, scheduleClose, widgetMgr])
 
   // Widgets in the body can portal their dropdowns and calendars outside it
   // (React Aria portals to document.body without an overlay root). React

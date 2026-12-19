@@ -303,6 +303,46 @@ describe("Popover container", () => {
     })
   })
 
+  it("hides the body while its trigger is not rendered", async () => {
+    // A tab switch hides the trigger before the click closes the popover;
+    // the body must not jump to the viewport corner in between.
+    const user = userEvent.setup()
+    render(
+      <Popover {...getProps()}>
+        <div>test</div>
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    const body = screen.getByTestId("stPopoverBody")
+    expect(body).toBeVisible()
+
+    // jsdom has no checkVisibility, so stub it on the positioning reference
+    // (the trigger wrapper) and reposition via a scroll event.
+    const reference = screen.getByTestId("stPopover").firstElementChild
+    let isTriggerRendered = false
+    Object.defineProperty(reference, "checkVisibility", {
+      configurable: true,
+      value: () => isTriggerRendered,
+    })
+    window.dispatchEvent(new Event("scroll"))
+    await waitFor(() => {
+      expect(body).not.toBeVisible()
+    })
+    // Hidden, not closed: the popover stays open until a click dismisses it.
+    expect(screen.getByTestId("stPopoverBody")).toBe(body)
+    expect(screen.getByTestId("stPopoverButton")).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    )
+
+    isTriggerRendered = true
+    window.dispatchEvent(new Event("scroll"))
+    await waitFor(() => {
+      expect(body).toBeVisible()
+    })
+  })
+
   it("stays open when clicking content its children portal outside any overlay root", async () => {
     // React Aria portals widget dropdowns (e.g. selectbox options) to
     // document.body without an overlay root, and stops the click's
@@ -743,6 +783,62 @@ describe("Dynamic popover (widget mode)", () => {
       expect(screen.queryByText("content")).not.toBeInTheDocument()
     })
     expect(order).toEqual(["outside", "popover"])
+  })
+
+  it("joins a flush queued before the outside click into one rerun", async () => {
+    // A slider commits on pointerup, so its flush is already queued when the
+    // click arrives. The close must land in that batch, not a second rerun.
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({ id: "popover-widget-id" }, { widgetMgr })
+
+    render(
+      <div>
+        <button
+          type="button"
+          onPointerUp={() => {
+            widgetMgr.setStringValue("slider-widget-id", "5", {
+              formId: undefined,
+              fragmentId: undefined,
+              fromUser: true,
+            })
+          }}
+        >
+          outside
+        </button>
+        <Popover {...props}>
+          <div>content</div>
+        </Popover>
+      </div>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("content")).toBeVisible()
+    await waitPastOpenGuard()
+    sendRerunBackMsg.mockClear()
+
+    await user.click(screen.getByText("outside"))
+    await waitFor(() => {
+      expect(screen.queryByText("content")).not.toBeInTheDocument()
+    })
+    await waitPastOpenGuard()
+
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+    const widgets = sendRerunBackMsg.mock.calls[0][0].widgets as {
+      id: string
+      boolValue?: boolean
+      stringValue?: string
+    }[]
+    expect(widgets.find(w => w.id === "slider-widget-id")?.stringValue).toBe(
+      "5"
+    )
+    expect(widgets.find(w => w.id === "popover-widget-id")?.boolValue).toBe(
+      false
+    )
   })
 
   it("does NOT sync element.open for non-widget popovers", () => {
@@ -1217,7 +1313,10 @@ describe("Popover floating overlay options", () => {
       padding: UseFloatingOverlay.SHIFT_VIEWPORT_PADDING,
     })
     // Size middleware still applies for narrow embeds.
-    expect(options.extraMiddleware).toHaveLength(1)
+    expect(options.extraMiddleware?.map(m => m.name)).toEqual([
+      "size",
+      "hideWhileTriggerHidden",
+    ])
   })
 
   it("omits flip/shift boundaries outside the sidebar", () => {
@@ -1234,6 +1333,9 @@ describe("Popover floating overlay options", () => {
     expect(options.flipOptions).toBeUndefined()
     expect(options.shiftOptions).toBeUndefined()
     // Size middleware still applies for narrow embeds.
-    expect(options.extraMiddleware).toHaveLength(1)
+    expect(options.extraMiddleware?.map(m => m.name)).toEqual([
+      "size",
+      "hideWhileTriggerHidden",
+    ])
   })
 })
