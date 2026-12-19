@@ -1175,12 +1175,20 @@ class ScriptRunnerTest(unittest.TestCase):
     @patch("streamlit.runtime.scriptrunner.script_runner._LOGGER.exception")
     def test_compile_error(self, patched_logger_exception):
         """Tests that we get an exception event when a script can't compile."""
+        mock_runtime = Runtime._instance
+        assert mock_runtime is not None
+        mock_runtime.media_file_mgr.release_held_refs = MagicMock()
         scriptrunner = TestScriptRunner("compile_error.py.txt")
         scriptrunner.request_rerun(RerunData())
         scriptrunner.start()
         scriptrunner.join()
 
         self._assert_no_exceptions(scriptrunner)
+        # The page keeps its elements, so the held refs come back instead of
+        # staying held after the runner exits.
+        mock_runtime.media_file_mgr.release_held_refs.assert_called_once_with(
+            holder=scriptrunner._ref_holder, restore=True
+        )
         self._assert_events(
             scriptrunner,
             [

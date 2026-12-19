@@ -852,6 +852,11 @@ class ScriptRunner:
                 self._session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY] = False
                 with self._join_wake_lock:
                     self._join_wake_coordinator = None
+                # The page keeps the elements the earlier runs drew.
+                media_file_mgr.release_held_refs(holder=self._ref_holder, restore=True)
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=True
+                )
                 self.on_event.send(
                     self,
                     event=ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
