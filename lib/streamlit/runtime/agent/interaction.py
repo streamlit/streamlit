@@ -247,7 +247,7 @@ class AgentSessionClient(SessionClient):
             msg_type == "script_finished"
             and msg.script_finished == ForwardMsg.FINISHED_IN_CALLBACKS
         ):
-            # Nothing reran, so every earlier delta stays, as in the browser.
+            self._drop_deltas_redrawn_in_callbacks()
             self.finished_at = time.monotonic()
 
     def _add_delta(self, msg: ForwardMsg) -> None:
@@ -318,24 +318,54 @@ class AgentSessionClient(SessionClient):
         replaced = containers_of(running)
         preserved = containers_of(dropped_fragment_ids)
 
-        def is_under(path: tuple[int, ...], containers: set[tuple[int, ...]]) -> bool:
-            return any(path[:depth] in containers for depth in range(1, len(path) + 1))
-
         def is_stale(run_id: str, msg: ForwardMsg) -> bool:
             if run_id == self._run_id:
                 return False
             path = tuple(msg.metadata.delta_path)
-            if msg.delta.fragment_id in dropped_fragment_ids or is_under(
+            if msg.delta.fragment_id in dropped_fragment_ids or _is_under(
                 path, preserved
             ):
                 return False
             if msg.delta.fragment_id in running:
                 return True
-            return is_under(path, replaced)
+            return _is_under(path, replaced)
 
         self._deltas = [
             (run_id, msg) for run_id, msg in self._deltas if not is_stale(run_id, msg)
         ]
+
+    def _drop_deltas_redrawn_in_callbacks(self) -> None:
+        """Drop older deltas under the fragment containers that a run's widget
+        callbacks wrote before the run stopped in them.
+
+        Nothing reran, so the rest of the page stays. A fragment the callbacks
+        drew, such as the content of a dialog they opened, replaces its old
+        content, so a reopened dialog doesn't keep elements from its previous
+        open. Keep in sync with ``cleanUpFragmentsWrittenInCallbacks`` in
+        frontend/app/src/App.tsx.
+        """
+        replaced = {
+            tuple(msg.metadata.delta_path)
+            for run_id, msg in self._deltas
+            if run_id == self._run_id
+            and msg.delta.fragment_id
+            and msg.delta.WhichOneof("type") == "add_block"
+        }
+        if not replaced:
+            return
+        # Its indexes point into the list being replaced.
+        self._element_at = {}
+        self._deltas = [
+            (run_id, msg)
+            for run_id, msg in self._deltas
+            if run_id == self._run_id
+            or not _is_under(tuple(msg.metadata.delta_path), replaced)
+        ]
+
+
+def _is_under(path: tuple[int, ...], containers: set[tuple[int, ...]]) -> bool:
+    """Whether ``path`` is one of ``containers`` or lies inside one."""
+    return any(path[:depth] in containers for depth in range(1, len(path) + 1))
 
 
 # The request fields that say what an interaction does. Two requests whose

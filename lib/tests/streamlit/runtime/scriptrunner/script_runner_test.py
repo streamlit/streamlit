@@ -133,7 +133,7 @@ class ScriptRunnerTest(unittest.TestCase):
         mock_runtime.media_file_mgr = MediaFileManager(
             MemoryMediaFileStorage("/mock/media")
         )
-        mock_runtime.media_file_mgr.clear_session_refs = MagicMock()
+        mock_runtime.media_file_mgr.hold_session_refs = MagicMock()
         Runtime._instance = mock_runtime
 
     def tearDown(self) -> None:
@@ -503,7 +503,7 @@ class ScriptRunnerTest(unittest.TestCase):
             sys.modules["__main__"].__file__
         ), " ScriptRunner should set the __main__.__file__ attribute correctly"
 
-        Runtime._instance.media_file_mgr.clear_session_refs.assert_called_once()
+        Runtime._instance.media_file_mgr.hold_session_refs.assert_called_once()
 
     def test_run_one_fragment(self):
         """Tests that we can run one fragment."""
@@ -572,7 +572,7 @@ class ScriptRunnerTest(unittest.TestCase):
         )
 
         fragment.assert_has_calls([call(), call(), call()])
-        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
+        Runtime._instance.media_file_mgr.hold_session_refs.assert_not_called()
 
     def test_run_multiple_fragments_even_if_one_raised_an_exception(self):
         """Tests that fragments continue to run when previous fragment raised an error."""
@@ -611,7 +611,7 @@ class ScriptRunnerTest(unittest.TestCase):
 
         assert raised_exception["called"]
         fragment.assert_has_calls([call(), call()])
-        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
+        Runtime._instance.media_file_mgr.hold_session_refs.assert_not_called()
 
     def test_run_descriptor_uses_ordered_fragment_ids(self):
         """SCRIPT_STARTED's run descriptor lists fragments in execution order."""
@@ -1397,18 +1397,12 @@ class ScriptRunnerTest(unittest.TestCase):
     def test_stop_in_widget_callbacks_skips_the_script(self, patched_call_callbacks):
         """A StopException from a widget callback, as st.stop() raises, ends
         the run before the script body with SCRIPT_STOPPED_IN_CALLBACKS and
-        restores the file references the run dropped.
+        restores the file references the run held.
         """
         patched_call_callbacks.side_effect = StopException()
         mock_runtime = Runtime._instance
         assert mock_runtime is not None
-        mock_runtime.media_file_mgr.restore_session_refs = MagicMock()
-        media_refs = {"1.0": "file_id"}
-        mock_runtime.media_file_mgr.clear_session_refs.return_value = media_refs
-        dataframe_refs = {"1.1": "source_id"}
-        mock_runtime.dataframe_source_mgr.clear_session_refs.return_value = (
-            dataframe_refs
-        )
+        mock_runtime.media_file_mgr.release_held_refs = MagicMock()
 
         # The interaction's run is the first one this runner starts, as for a
         # click after the previous runner finished the page.
@@ -1418,11 +1412,12 @@ class ScriptRunnerTest(unittest.TestCase):
         scriptrunner.join()
 
         patched_call_callbacks.assert_called_once()
-        mock_runtime.media_file_mgr.restore_session_refs.assert_called_once_with(
-            media_refs
+        mock_runtime.media_file_mgr.hold_session_refs.assert_called_once_with()
+        mock_runtime.media_file_mgr.release_held_refs.assert_called_once_with(
+            restore=True
         )
-        mock_runtime.dataframe_source_mgr.restore_session_refs.assert_called_once_with(
-            dataframe_refs
+        mock_runtime.dataframe_source_mgr.release_held_refs.assert_called_once_with(
+            restore=True
         )
         self._assert_control_events(
             scriptrunner,
@@ -1445,7 +1440,7 @@ class ScriptRunnerTest(unittest.TestCase):
         patched_call_callbacks.side_effect = StopException()
         mock_runtime = Runtime._instance
         assert mock_runtime is not None
-        mock_runtime.media_file_mgr.restore_session_refs = MagicMock()
+        mock_runtime.media_file_mgr.release_held_refs = MagicMock()
 
         # widgets_script.py loops forever, so the interaction's rerun request
         # cuts the first run short.
@@ -1464,7 +1459,10 @@ class ScriptRunnerTest(unittest.TestCase):
         scriptrunner.join()
 
         patched_call_callbacks.assert_called_once()
-        mock_runtime.media_file_mgr.restore_session_refs.assert_not_called()
+        assert mock_runtime.media_file_mgr.release_held_refs.call_args_list == [
+            call(restore=False),
+            call(restore=False),
+        ]
         self._assert_control_events(
             scriptrunner,
             [
@@ -1478,6 +1476,26 @@ class ScriptRunnerTest(unittest.TestCase):
         self._assert_text_deltas(
             scriptrunner, ["False", "ahoy!", "0", "True", "loop_forever"]
         )
+
+    def test_completed_full_run_clears_page_is_incomplete(self):
+        """A full run that completes clears the runner's flag, so a later
+        _run_script call on the same runner honors a callback's st.stop().
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        # As for a runner that replaced one still drawing the page.
+        scriptrunner._page_is_incomplete = True
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        assert scriptrunner._page_is_incomplete is False
 
     def test_missing_script(self):
         """Tests that we get an exception event when a script doesn't exist."""

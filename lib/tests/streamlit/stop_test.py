@@ -14,8 +14,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 import streamlit as st
+from streamlit.runtime.scriptrunner import StopException
 from streamlit.runtime.scriptrunner_utils.script_requests import ScriptRequestType
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    RunLocation,
+    ThreadState,
+)
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
 
@@ -23,3 +30,15 @@ class StopTest(DeltaGeneratorTestCase):
     def test_stop(self):
         st.stop()
         assert self.script_run_ctx.script_requests._state == ScriptRequestType.STOP
+
+    def test_stop_in_callback_raises_without_stop_request(self) -> None:
+        """In a widget callback, st.stop() raises StopException directly and
+        queues no stop request, so the script runner can still run the script.
+        """
+        with (
+            ThreadState.scoped(run_location=RunLocation.CALLBACK),
+            pytest.raises(StopException),
+        ):
+            st.stop()
+
+        assert self.script_run_ctx.script_requests._state == ScriptRequestType.CONTINUE

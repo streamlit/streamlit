@@ -4704,10 +4704,11 @@ def parse_tree_from_messages(messages: list[ForwardMsg]) -> ElementTree:
             assert isinstance(child, Block)
             current_node = child
 
-        # Handle a block when we already have a placeholder for that location
+        # Handle a block when we already have a placeholder for that location.
+        # A block that replaces an element starts empty, as in the browser.
         if isinstance(new_node, Block):
             placeholder_block = current_node.children.get(delta_path[-1])
-            if placeholder_block is not None:
+            if isinstance(placeholder_block, Block):
                 new_node.children = placeholder_block.children
 
         current_node.children[delta_path[-1]] = new_node

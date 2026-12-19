@@ -102,12 +102,15 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     app keeps showing its current elements. This lets a callback update
     Session State, open a dialog, or show a toast without rerunning the app.
     The rest of the app reflects the new Session State values the next time it
-    reruns. Any other elements that the callback displays go to the top of the
-    app and replace the elements there. Don't change a widget's value through
-    its key in such a callback: the widget keeps showing its old value and
-    sends it back on the next rerun. If the app was still running when the
-    user triggered the callback, Streamlit reruns the app anyway so that the
-    page isn't left half drawn.
+    reruns. Keep the following in mind:
+
+    - Other elements that the callback displays start at the top of their
+      container, such as the main area or the sidebar, and replace the
+      elements there, including a whole container at that position.
+    - Don't change a widget's value through its key in such a callback. The
+      widget keeps showing its old value and sends it back on the next rerun.
+    - If the app was still running when the user triggered the callback,
+      Streamlit reruns the app anyway so that the page isn't left half drawn.
 
     Examples
     --------

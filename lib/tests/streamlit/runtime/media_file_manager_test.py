@@ -25,6 +25,7 @@ from unittest import TestCase, mock
 from unittest.mock import MagicMock, call, mock_open
 
 import pytest
+from parameterized import parameterized
 
 from streamlit.runtime.media_file_manager import (
     MediaFileManager,
@@ -246,40 +247,73 @@ class MediaFileManagerTest(TestCase):
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
-    def test_restore_session_refs_keeps_restored_files(self):
-        """Restored refs survive orphan cleanup, and a file added at the same
-        coordinates since the clear keeps its ref.
+    def test_held_refs_survive_cleanup_and_restore(self):
+        """Held refs survive another session's orphan cleanup while a run's
+        callbacks run. Restored, they stay, and a file added at the same
+        coordinates since the hold keeps its ref.
         """
         first, second, third = list(ALL_FIXTURES.values())[:3]
         self.media_file_manager.add(first["content"], first["mimetype"], "kept")
         self.media_file_manager.add(second["content"], second["mimetype"], "replaced")
+        deferred_id = self.media_file_manager.add_deferred(
+            lambda: b"data", "text/plain", "download"
+        )
+        refs_before = dict(
+            self.media_file_manager._files_by_session_and_coord["mock_session_id"]
+        )
 
-        removed = self.media_file_manager.clear_session_refs()
+        self.media_file_manager.hold_session_refs()
         self.media_file_manager.add(third["content"], third["mimetype"], "replaced")
-        self.media_file_manager.restore_session_refs(removed)
+        # Another session's run finishes while this run's callbacks run.
+        self.media_file_manager.remove_orphaned_files()
+        assert set(self.media_file_manager._file_metadata) == {
+            refs_before["kept"],
+            refs_before["replaced"],
+            self.media_file_manager._files_by_session_and_coord["mock_session_id"][
+                "replaced"
+            ],
+        }
+        assert deferred_id in self.media_file_manager._deferred_callables
+
+        self.media_file_manager.release_held_refs(restore=True)
         self.media_file_manager.remove_orphaned_files()
 
         refs = self.media_file_manager._files_by_session_and_coord["mock_session_id"]
-        assert refs["kept"] == removed["kept"]
-        assert refs["replaced"] != removed["replaced"]
+        assert refs["kept"] == refs_before["kept"]
+        assert refs["download"] == deferred_id
+        assert refs["replaced"] != refs_before["replaced"]
         # The replaced file lost its only ref, so cleanup deleted it.
-        assert set(self.media_file_manager._file_metadata) == set(refs.values())
+        assert set(self.media_file_manager._file_metadata) == {
+            refs["kept"],
+            refs["replaced"],
+        }
+        assert deferred_id in self.media_file_manager._deferred_callables
 
+    @parameterized.expand(["release", "shutdown"])
     @mock.patch(
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
-    def test_restore_session_refs_keeps_deferred_downloads(self):
-        """A restored deferred download keeps its callable through cleanup."""
-        file_id = self.media_file_manager.add_deferred(
+    def test_held_refs_stop_protecting_files(self, end_of_hold: str):
+        """Releasing held refs without restoring them, or ending the session,
+        lets cleanup delete their files and deferred downloads.
+        """
+        sample = next(iter(ALL_FIXTURES.values()))
+        self.media_file_manager.add(sample["content"], sample["mimetype"], "image")
+        deferred_id = self.media_file_manager.add_deferred(
             lambda: b"data", "text/plain", "download"
         )
 
-        removed = self.media_file_manager.clear_session_refs()
-        self.media_file_manager.restore_session_refs(removed)
+        self.media_file_manager.hold_session_refs()
+        if end_of_hold == "release":
+            self.media_file_manager.release_held_refs(restore=False)
+        else:
+            self.media_file_manager.clear_session_refs()
         self.media_file_manager.remove_orphaned_files()
 
-        assert file_id in self.media_file_manager._deferred_callables
+        assert self.media_file_manager._file_metadata == {}
+        assert deferred_id not in self.media_file_manager._deferred_callables
+        assert self.media_file_manager._held_files_by_session == {}
 
     @mock.patch(
         "streamlit.runtime.media_file_manager._get_session_id",

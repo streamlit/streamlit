@@ -347,7 +347,7 @@ class AppSessionTest(unittest.TestCase):
         state: AppSessionState,
         running_full_run: bool,
         expected_incomplete: bool,
-    ):
+    ) -> None:
         """Replacing a runner mid full run hands the next runner an incomplete page."""
         session = _create_test_session()
         session._scriptrunner = MagicMock(spec=ScriptRunner)
@@ -1612,7 +1612,7 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
     )
     async def test_completed_full_run_clears_incomplete_page(
         self, _name: str, event: ScriptRunnerEvent, expected_incomplete: bool
-    ):
+    ) -> None:
         """Only a full run that ends clears the cut-short flag."""
         session = _create_test_session(asyncio.get_running_loop())
         mock_scriptrunner = MagicMock(spec=ScriptRunner)

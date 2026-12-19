@@ -1755,6 +1755,60 @@ def test_stop_in_callback_shows_dialog_over_kept_page() -> None:
     assert at.text.values == ["main_runs=1", "dialog body"]
 
 
+def _stop_in_callback_redraw_script() -> None:
+    import streamlit as st
+
+    @st.dialog("Row")
+    def row_details(row: int) -> None:
+        st.text(f"row {row}")
+        if row == 1:
+            st.button("Delete", key="delete")
+
+    def open_row(row: int) -> None:
+        row_details(row)
+        st.stop()
+
+    def show_container_and_stop() -> None:
+        with st.container():
+            st.text("from the callback")
+        st.stop()
+
+    st.title("Main")
+    st.button("Row 1", key="row_1", on_click=open_row, args=(1,))
+    st.button("Row 2", key="row_2", on_click=open_row, args=(2,))
+    st.button("Container", key="container", on_click=show_container_and_stop)
+
+
+def test_stop_in_callback_reopened_dialog_drops_previous_content() -> None:
+    """A dialog that a stopping callback reopens with fewer elements doesn't
+    keep the elements of its previous open.
+    """
+    at = AppTest.from_function(_stop_in_callback_redraw_script).run()
+    at.button(key="row_1").click().run()
+
+    assert at.text.values == ["row 1"]
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container", "delete"]
+
+    at.button(key="row_2").click().run()
+
+    assert at.text.values == ["row 2"]
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container"]
+    assert at.title[0].value == "Main"
+
+
+def test_stop_in_callback_container_replaces_element() -> None:
+    """A container that a stopping callback writes over an element replaces
+    it instead of failing to parse.
+    """
+    at = AppTest.from_function(_stop_in_callback_redraw_script).run()
+    at.button(key="container").click().run()
+
+    assert not at.exception
+    assert at.text.values == ["from the callback"]
+    assert len(at.title) == 0
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container"]
+
+
 def test_session_state_get_returns_script_value() -> None:
     """``AppTest.session_state.get`` returns a key the script set."""
 

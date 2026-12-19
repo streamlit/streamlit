@@ -380,6 +380,32 @@ export class AppRoot {
     )
   }
 
+  /**
+   * Return the IDs of the fragments whose containers the given run wrote,
+   * such as the content of a dialog that a widget callback opened.
+   *
+   * A write restamps every block on its path with the run's ID, so only
+   * blocks with that ID can contain the run's blocks.
+   */
+  public getFragmentIdsWrittenInRun(scriptRunId: string): string[] {
+    const fragmentIds = new Set<string>()
+    const visit = (node: BlockNode): void => {
+      if (node.scriptRunId !== scriptRunId) {
+        return
+      }
+      if (node.fragmentId) {
+        fragmentIds.add(node.fragmentId)
+      }
+      for (const child of node.children) {
+        if (child instanceof BlockNode) {
+          visit(child)
+        }
+      }
+    }
+    visit(this.root)
+    return Array.from(fragmentIds)
+  }
+
   public clearTransientNodes(fragmentIdsThisRun?: Array<string>): AppRoot {
     const visitor = new ClearTransientNodesVisitor(fragmentIdsThisRun)
     const newChildren = this.root.children.map(node =>

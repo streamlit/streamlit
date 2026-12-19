@@ -5255,6 +5255,71 @@ describe("App", () => {
       ).not.toHaveBeenCalled()
     })
 
+    it("drops a fragment's old content when stopping callbacks redraw it", async () => {
+      renderApp(getProps())
+      const sendFragmentText = (body: string, deltaPath: number[]): void =>
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body, help: "" } },
+            fragmentId: "dialog_content",
+          },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+      // A stopping callback opens a dialog: its content is a fragment.
+      const openDialog = (scriptRunId: string, ...rows: string[]): void => {
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId })
+        sendForwardMessage(
+          "delta",
+          {
+            type: "addBlock",
+            addBlock: { vertical: {}, allowEmpty: true },
+            fragmentId: "dialog_content",
+          },
+          { deltaPath: [0, 1], activeScriptHash: "page_script_hash" }
+        )
+        rows.forEach((row, index) => sendFragmentText(row, [0, 1, index]))
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+          { scriptRunId }
+        )
+      }
+
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: { type: "text", text: { body: "page", help: "" } },
+        },
+        { deltaPath: [0, 0], activeScriptHash: "page_script_hash" }
+      )
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+      openDialog("run_b", "row 1", "delete row 1")
+      await waitFor(() => {
+        expect(screen.getByText("delete row 1")).toBeVisible()
+      })
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.incrementMessageCacheRunCount).mockClear()
+
+      openDialog("run_c", "row 2")
+
+      await waitFor(() => {
+        expect(screen.queryByText("delete row 1")).not.toBeInTheDocument()
+      })
+      expect(screen.getByText("row 2")).toBeVisible()
+      expect(screen.getByText("page")).toBeVisible()
+      // Only the redrawn fragment's cached messages age.
+      expect(
+        connectionManager.incrementMessageCacheRunCount
+      ).toHaveBeenCalledWith(0, ["dialog_content"])
+    })
+
     it("skips cleanup, cache aging, and widget completion for a finish without run identity", async () => {
       let appInstance: App | null = null
       render(

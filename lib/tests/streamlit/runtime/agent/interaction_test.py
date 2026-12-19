@@ -224,6 +224,38 @@ def test_client_keeps_the_page_when_a_run_stops_in_its_callbacks(
     assert _bodies(client) == ["app", "fragment", "written by the callback"]
 
 
+def test_client_replaces_fragments_that_a_stopping_callback_redrew() -> None:
+    """A dialog a stopping callback reopens drops its previous open's content,
+    as in the browser, while the rest of the page stays.
+    """
+    client = interaction.AgentSessionClient()
+
+    def open_dialog(run_id: str, *rows: str) -> list[ForwardMsg]:
+        return [
+            _new_session(run_id),
+            _block([2, 0]),
+            _block([2, 0, 0], fragment_id="dialog"),
+            *(
+                _markdown([2, 0, 0, index], row, fragment_id="dialog")
+                for index, row in enumerate(rows)
+            ),
+            _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+        ]
+
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        *open_dialog("r2", "row 1", "delete row 1"),
+        *open_dialog("r3", "row 2"),
+    )
+
+    # The buffer itself drops the previous open's deltas, so repeated opens
+    # don't grow it with their content.
+    assert _bodies(client) == ["app", "row 2"]
+
+
 def _nested_fragment_run(*inner_rows: str) -> list[ForwardMsg]:
     """An outer fragment's container at [0, 1] holding an inner fragment's."""
     return [

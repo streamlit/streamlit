@@ -114,6 +114,11 @@ class MediaFileManager:
             collections.defaultdict(dict)
         )
 
+        # The references that each session's current full run dropped at its
+        # start, until `release_held_refs`. The page still shows those files,
+        # so they count as in use.
+        self._held_files_by_session: dict[str, dict[str, str]] = {}
+
         # Dict of [file_id -> deferred callable metadata]
         # Used for deferred download button execution
         self._deferred_callables: dict[str, DeferredCallableEntry] = {}
@@ -167,14 +172,21 @@ class MediaFileManager:
 
         Thread safety: callers must hold `self._lock`.
         """
-        # Get the set of all our file IDs.
-        file_ids = set(self._file_metadata.keys())
+        return set(self._file_metadata.keys()) - self._get_referenced_file_ids()
 
-        # Subtract all IDs that are in use by each session
-        for session_file_ids_by_coord in self._files_by_session_and_coord.values():
-            file_ids.difference_update(session_file_ids_by_coord.values())
+    def _get_referenced_file_ids(self) -> set[str]:
+        """Return the IDs of the files and deferred callables that any session
+        references, including the references a session's run holds.
 
-        return file_ids
+        Thread safety: callers must hold `self._lock`.
+        """
+        referenced = set[str]()
+        for refs in (
+            *self._files_by_session_and_coord.values(),
+            *self._held_files_by_session.values(),
+        ):
+            referenced.update(refs.values())
+        return referenced
 
     def remove_orphaned_files(self) -> None:
         """Remove all files that are no longer referenced by any active session.
@@ -204,10 +216,7 @@ class MediaFileManager:
         """
         _LOGGER.debug("Removing orphaned deferred callables...")
 
-        # Get all file_ids currently referenced by any session
-        active_file_ids = set[str]()
-        for session_file_ids_by_coord in self._files_by_session_and_coord.values():
-            active_file_ids.update(session_file_ids_by_coord.values())
+        active_file_ids = self._get_referenced_file_ids()
 
         # Remove deferred callables that are no longer referenced
         deferred_ids_to_remove = [
@@ -229,15 +238,13 @@ class MediaFileManager:
         self._storage.delete_file(file_id)
         del self._file_metadata[file_id]
 
-    def clear_session_refs(self, session_id: str | None = None) -> dict[str, str]:
-        """Remove the given session's file references.
+    def clear_session_refs(self, session_id: str | None = None) -> None:
+        """Remove the given session's file references, including held ones.
 
         (This does not remove any files from the manager - you must call
         `remove_orphaned_files` for that.)
 
-        Call this when a full run starts and when a session ends. Returns the
-        removed references, by coordinates, so that `restore_session_refs` can
-        put them back.
+        Should be called when a session ends.
 
         Safe to call from any thread.
         """
@@ -247,7 +254,8 @@ class MediaFileManager:
         _LOGGER.debug("Disconnecting files for session with ID %s", session_id)
 
         with self._lock:
-            removed_refs = self._files_by_session_and_coord.pop(session_id, {})
+            self._files_by_session_and_coord.pop(session_id, None)
+            self._held_files_by_session.pop(session_id, None)
 
             # Don't immediately delete deferred callables here to avoid race conditions.
             # They will be cleaned up by remove_orphaned_deferred_callables() which
@@ -262,29 +270,52 @@ class MediaFileManager:
             len(self._file_metadata),
             len(self._files_by_session_and_coord),
         )
-        return removed_refs
 
-    def restore_session_refs(
-        self, refs: dict[str, str], session_id: str | None = None
-    ) -> None:
-        """Put back references that `clear_session_refs` removed.
+    def hold_session_refs(self, session_id: str | None = None) -> None:
+        """Move the session's file references aside when a full run starts.
 
-        Call this when the run that cleared them displayed nothing in their
-        place, so the app still shows those files. A file added at the same
-        coordinates since then keeps its reference.
+        The run then registers the files it displays from scratch. Until
+        `release_held_refs`, the held references still count as in use, because
+        the page keeps showing those files while the run's callbacks run.
 
         Safe to call from any thread.
         """
-        if not refs:
-            return
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
+            refs = self._files_by_session_and_coord.pop(session_id, {})
+            # References an earlier hold kept, because a rerun replaced its run
+            # before the script started, are older than these.
+            self._held_files_by_session[session_id] = {
+                **self._held_files_by_session.get(session_id, {}),
+                **refs,
+            }
+
+    def release_held_refs(
+        self, *, restore: bool, session_id: str | None = None
+    ) -> None:
+        """Release the references that `hold_session_refs` moved aside.
+
+        With ``restore``, they become the session's references again, because
+        the run stopped in its callbacks and the page still shows those files.
+        A file added at the same coordinates since then keeps its reference.
+        Otherwise, `remove_orphaned_files` can delete the files they used.
+
+        Safe to call from any thread.
+        """
+        if session_id is None:
+            session_id = _get_session_id()
+
+        with self._lock:
+            held_refs = self._held_files_by_session.pop(session_id, {})
+            if not restore or not held_refs:
+                return
             session_refs = self._files_by_session_and_coord[session_id]
-            for coordinates, file_id in refs.items():
+            for coordinates, file_id in held_refs.items():
                 # A deferred download keeps its callable, not a stored file,
-                # until the user clicks it.
+                # until the user clicks it. `remove_deferred` may have revoked
+                # the callable since.
                 if (
                     file_id in self._file_metadata
                     or file_id in self._deferred_callables
@@ -422,7 +453,7 @@ class MediaFileManager:
         Drops entries at ``coordinates`` and, when ``element_id`` is set, every
         entry with that id. The id stays stable across a move. A user ``key``
         also keeps it stable when the label changes. Also drops entries that
-        ``clear_session_refs`` already unmapped. Does nothing when nothing matches.
+        ``hold_session_refs`` already unmapped. Does nothing when nothing matches.
 
         Parameters
         ----------

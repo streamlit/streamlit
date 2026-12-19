@@ -119,9 +119,9 @@ class LocalScriptRunner(ScriptRunner):
         # Accumulates all ScriptRunnerEvents emitted by us.
         self.events: list[ScriptRunnerEvent] = []
         self.event_data: list[Any] = []
-        # The queue before the latest run's start cleared it, and the ids of the
-        # messages that clear kept. A run that stops in its callbacks uses both
-        # to restore the deltas the clear dropped.
+        # Saved at each run's start: the queue before the start-of-run clear,
+        # and the ids of the messages that clear kept. If the run stops in its
+        # callbacks, they restore the deltas the clear dropped.
         self._msgs_before_run: list[ForwardMsg] = []
         self._msg_ids_kept_at_start: set[int] = set()
 
@@ -178,8 +178,20 @@ class LocalScriptRunner(ScriptRunner):
                     for msg in self.forward_msg_queue._queue
                     if id(msg) not in self._msg_ids_kept_at_start
                 ]
+                # A fragment the callbacks drew, such as a dialog's content,
+                # replaces its old content, as in the browser.
+                replaced = {
+                    tuple(msg.metadata.delta_path)
+                    for msg in written_by_callbacks
+                    if msg.delta.fragment_id
+                    and msg.delta.WhichOneof("type") == "add_block"
+                }
                 self.forward_msg_queue._queue = [
-                    *self._msgs_before_run,
+                    *(
+                        msg
+                        for msg in self._msgs_before_run
+                        if not _is_under(tuple(msg.metadata.delta_path), replaced)
+                    ),
                     *written_by_callbacks,
                 ]
 
@@ -345,3 +357,8 @@ def require_widgets_deltas(runner: LocalScriptRunner, timeout: float = 3) -> Non
     runner.join()
 
     raise RuntimeError(err_string)
+
+
+def _is_under(path: tuple[int, ...], containers: set[tuple[int, ...]]) -> bool:
+    """Whether ``path`` is one of ``containers`` or lies inside one."""
+    return any(path[:depth] in containers for depth in range(1, len(path) + 1))

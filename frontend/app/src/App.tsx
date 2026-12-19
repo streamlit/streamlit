@@ -433,10 +433,10 @@ export class App extends PureComponent<Props, State> {
   > = new Map()
 
   /**
-   * Fragment `run_every` intervals in seconds, by fragment id, that a full-app
-   * `NewSession` cleared, kept until that run finishes. A run that stops in
-   * its widget callbacks reruns no fragment that could re-register them, so
-   * its finish restores them.
+   * Fragment `run_every` intervals (seconds, keyed by fragment id) saved when
+   * a full-app `NewSession` clears them, including across interrupted runs.
+   * Restored if the run stops in its widget callbacks, since no fragment
+   * reruns to re-register them.
    */
   private autoRerunIntervalsBeforeFullRun: Map<string, number> | null = null
 
@@ -2477,6 +2477,13 @@ export class App extends PureComponent<Props, State> {
         )
       }
 
+      if (
+        finishedRun &&
+        status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
+      ) {
+        this.cleanUpFragmentsWrittenInCallbacks(finishedRun.scriptRunId)
+      }
+
       // Tell the ConnectionManager to increment the message cache run
       // count. This will result in expired ForwardMsgs being removed from
       // the cache. We expect the sessionInfo to be populated at this point,
@@ -2487,8 +2494,8 @@ export class App extends PureComponent<Props, State> {
         cleanupFragmentIds &&
         this.connectionManager !== null &&
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN &&
-        // A run that stopped in its callbacks resent nothing the page shows,
-        // so it doesn't age the cached messages.
+        // A run that stopped in its callbacks ages only the fragments it
+        // drew; see cleanUpFragmentsWrittenInCallbacks.
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS &&
         this.sessionInfo.isSet &&
         // We only increment the message cache run count if we have received
@@ -2554,6 +2561,57 @@ export class App extends PureComponent<Props, State> {
       ...blockIds,
     ])
     this.widgetMgr.removeInactive(activeIds)
+  }
+
+  /**
+   * Clean up after a run that stopped in its widget callbacks. Nothing
+   * reran, so the page keeps its elements, but the callbacks may have drawn
+   * fragments, such as the content of a dialog they opened. As after a
+   * fragment run, those fragments drop the elements they didn't draw again,
+   * so a reopened dialog doesn't keep controls from its previous open, and
+   * their cached messages age.
+   *
+   * Keep in sync with `AgentSessionClient` in
+   * `lib/streamlit/runtime/agent/interaction.py` and `LocalScriptRunner` in
+   * `lib/streamlit/testing/v1/local_script_runner.py`.
+   */
+  private cleanUpFragmentsWrittenInCallbacks(scriptRunId: string): void {
+    // Read these now: a later NewSession can set them before React commits.
+    const canAgeMessageCache =
+      this.connectionManager !== null &&
+      this.sessionInfo.isSet &&
+      this.hasReceivedNewSession
+    this.setState(
+      ({ elements }) => {
+        const fragmentIds = elements.getFragmentIdsWrittenInRun(scriptRunId)
+        if (fragmentIds.length === 0) {
+          return null
+        }
+        return { elements: elements.clearStaleNodes(scriptRunId, fragmentIds) }
+      },
+      () => {
+        this.removeInactiveWidgetState()
+        if (canAgeMessageCache) {
+          this.ageCachedMessagesOfFragmentsWrittenInRun(scriptRunId)
+        }
+      }
+    )
+  }
+
+  /**
+   * Age the cached messages of the fragments that a run wrote, as a fragment
+   * run of those fragments would. Called from a setState callback, after the
+   * run's nodes are committed.
+   */
+  private ageCachedMessagesOfFragmentsWrittenInRun(scriptRunId: string): void {
+    const fragmentIds =
+      this.state.elements.getFragmentIdsWrittenInRun(scriptRunId)
+    if (fragmentIds.length > 0) {
+      this.connectionManager?.incrementMessageCacheRunCount(
+        this.sessionInfo.current.maxCachedMessageAge,
+        fragmentIds
+      )
+    }
   }
 
   /**

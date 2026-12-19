@@ -271,7 +271,8 @@ class AppSession:
         self._run_on_save = config.get_option("server.runOnSave")
 
         self._scriptrunner: ScriptRunner | None = None
-        # Whether the current ScriptRunner's latest run is a full-app run.
+        # Whether the latest run that started is a full-app run. request_rerun
+        # reads it to tell whether replacing the runner cuts a page short.
         self._running_full_run = False
         # Whether a full run was cut short before it drew the whole page, and
         # no full run has completed since. A callback's st.stop() then still
