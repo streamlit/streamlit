@@ -552,20 +552,19 @@ def _watch_active_snowpark_session() -> None:
     try:
         if _snowpark_query_listener() is None:
             return
-        # Read Snowpark's in-memory session list directly instead of calling
-        # the public get_active_session(), which hosting runtimes can replace.
+        # Session.get_active_session() only reads Snowpark's in-memory session
+        # list. Don't use snowflake.snowpark.context.get_active_session():
         # Streamlit in Snowflake containers replace it with one that checks the
         # session over the network and logs in again when there are no sessions
         # or several.
-        from snowflake.snowpark.session import (  # type: ignore[import]
-            _get_active_session,
-        )
+        from snowflake.snowpark.session import Session  # type: ignore[import]
 
-        session = _get_active_session()
+        session = Session.get_active_session()
     except Exception:
-        # No active session, more than one, or a Snowpark without this helper.
+        # More than one active session.
         return
-    watch_snowpark_session(session)
+    if session is not None:
+        watch_snowpark_session(session)
 
 
 def install_hooks_for_run() -> None:
