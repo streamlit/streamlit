@@ -310,8 +310,8 @@ option:
 
 - A correct client never sends a violating value.
 - In the sync races, the outcome is no worse than today: the widget was about to be
-  removed or reset anyway. From item 7 on, a refused form submit is the exception: its
-  edits are lost (see [Behavior changes](#behavior-changes)).
+  removed or reset anyway. A form submit that item 7 refuses is the exception: its edits
+  are lost (see [Behavior changes](#behavior-changes)).
 - The real risk is an implementation bug that silently drops legitimate input. A switch
   can only be flipped once someone has noticed the bug, so the plan mitigates the bug
   directly:
@@ -323,9 +323,13 @@ option:
   - **Accepted wire fields.** Item 1 derives each widget's accepted wire fields from what
     the frontend actually sends, audited per widget, not from the registered
     `value_type` (see the tech spec's *The boundary check* section).
-  - **Separate releases.** Items 1, 3, and 7 land in different releases, so a regression
-    bisects to one item, and a patch release can revert it. Platforms that pin a
-    version, such as SiS, get that revert later.
+  - **One release, with dedicated QA.** Phases 1 and 2 ship together in one release.
+    This gives up isolation: a regression can't be bisected to one item, a patch release
+    can't revert one item on its own, and platforms that pin a version, such as SiS, keep
+    the regression until they upgrade. So the release needs a dedicated QA pass before it
+    ships, beyond the parity gate: every widget in the
+    [inventory](constraint-inventory.md), forms, fragments, the sync races, and the agent
+    API.
 
 ### Agent interaction API
 
@@ -396,8 +400,8 @@ Each change follows from the contract. A correct browser sees only nine of them,
 listed below: the self-disabling button; the URL parameter of a disabled bound widget;
 values from app code, a default, or a link that break a constraint; a float slider's
 click at a bound; a form's staged values when it remounts; a color picker's typed
-`transparent`; a pill whose label has an icon and edge whitespace; the sync races; and,
-from item 7 on, a form with an empty required pill. App code also sees one: the
+`transparent`; a pill whose label has an icon and edge whitespace; the sync races; and a
+form with an empty required pill (item 7). App code also sees one: the
 Components v2 trigger key. A browser that reconnects to a new session behaves as today,
 apart from one case in the last bullet. The other changes affect only forged values,
 `AppTest`, and the agent API.
@@ -453,7 +457,7 @@ apart from one case in the last bullet. The other changes affect only forged val
   sends, so today the click changes nothing. Links and the agent API use the trimmed
   label too, so a link saved with the untrimmed label no longer selects the option.
 - **A form with an empty required `st.pills` or `st.segmented_control` cannot be
-  submitted,** from item 7 on. The browser blocks the submit, as it does for other empty
+  submitted** (item 7). The browser blocks the submit, as it does for other empty
   required fields. Today it submits, and the widget returns `None`.
 - **The agent API accepts a shared label that is unchanged on the wire,** such as the
   reported value sent back, and it changes nothing: the widget keeps the option it
@@ -477,8 +481,8 @@ apart from one case in the last bullet. The other changes affect only forged val
   to remove or reset that widget anyway. The same holds for a user's own rerun: a second
   click on a button in a dialog its first click closed is dropped. The message that
   changes the page is still checked against the previous page, so a change it carries
-  for that page's widgets still lands. From item 7 on, a form submit can lose such a
-  race as a whole, for example when the rerun disabled its submit button. The browser
+  for that page's widgets still lands. With item 7, a form submit can lose such a race
+  as a whole, for example when the rerun disabled its submit button. The browser
   has already sent the form's edits, so its fields return to the values the server
   holds, and those edits are lost. These races are a deliberate exception to `$51`
   (*Preserve the User's Context*): the server cannot tell a stale change from a forged
