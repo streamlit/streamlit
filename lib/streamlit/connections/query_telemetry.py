@@ -552,17 +552,18 @@ def _watch_active_snowpark_session() -> None:
     try:
         if _snowpark_query_listener() is None:
             return
-        # Not the public get_active_session(), which a hosting runtime can
-        # replace: SiS containers replace it with one that checks the session
-        # over the network and logs in again when there are no sessions or
-        # several. This one only reads Snowpark's list of sessions.
+        # Read Snowpark's in-memory session list directly instead of calling
+        # the public get_active_session(), which hosting runtimes can replace.
+        # Streamlit in Snowflake containers replace it with one that checks the
+        # session over the network and logs in again when there are no sessions
+        # or several.
         from snowflake.snowpark.session import (  # type: ignore[import]
             _get_active_session,
         )
 
         session = _get_active_session()
     except Exception:
-        # No active session, or more than one.
+        # No active session, more than one, or a Snowpark without this helper.
         return
     watch_snowpark_session(session)
 
@@ -570,11 +571,11 @@ def _watch_active_snowpark_session() -> None:
 def install_hooks_for_run() -> None:
     """Watch the active Snowpark session, if the app has imported Snowpark.
 
-    Call this at the start of each script run that gathers usage stats. It runs
-    before the script, so it never creates, checks or queries a session. A
-    session the script creates or first gets with Snowpark directly, rather
-    than through ``SnowflakeConnection.session()``, is watched only from the
-    next run start.
+    Call this at the start of each script run that gathers usage stats. It
+    never creates, validates or queries a session, so it adds no network round
+    trips. Because it runs before the script, a session the script creates or
+    first gets with Snowpark directly, rather than through
+    ``SnowflakeConnection.session()``, is watched only from the next run start.
     """
     try:
         if "snowflake.snowpark" in sys.modules:

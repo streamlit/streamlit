@@ -1389,7 +1389,6 @@ def test_real_snowpark_run_start_doesnt_call_a_replaced_get_active_session(
     there are no sessions or several, which would delay every run start.
     """
     from snowflake.snowpark import Session, context
-    from snowflake.snowpark.session import _remove_session
 
     monkeypatch.setattr(
         query_telemetry, "_watched_snowpark_connections", weakref.WeakSet()
@@ -1401,7 +1400,7 @@ def test_real_snowpark_run_start_doesnt_call_a_replaced_get_active_session(
     try:
         query_telemetry.install_hooks_for_run()
     finally:
-        _remove_session(session)
+        session.close()
         query_telemetry._snowpark_query_listener.cache_clear()
 
     replaced_get_active_session.assert_not_called()
