@@ -53,6 +53,7 @@ import {
   SHIFT_VIEWPORT_PADDING,
   useFloatingOverlay,
 } from "~lib/hooks/useFloatingOverlay"
+import useTimeout from "~lib/hooks/useTimeout"
 import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementState"
 import { convertRemToPx } from "~lib/theme/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
@@ -208,6 +209,10 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
   }, [widgetMgr, widgetId, fragmentId, isPassivelyKeyed, setStoredOpen])
 
+  const { restart: scheduleClose } = useTimeout(handleClose, 0, {
+    autoStart: false,
+  })
+
   let kind = BaseButtonKind.SECONDARY
   if (element.type === "primary") {
     kind = BaseButtonKind.PRIMARY
@@ -334,6 +339,13 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // We use `click` (not `pointerdown`) so that a focused input inside the
   // popover fires its blur/change handlers before we close, ensuring its
   // value is committed to Streamlit's widget state before the rerun.
+  //
+  // The click listener runs in the capture phase because React Aria's
+  // `usePress` (tabs, checkboxes, radios, RAC buttons) stops click propagation,
+  // so a bubble-phase listener would never see those clicks. The close itself
+  // waits until the click finishes dispatching, so the clicked widget's own
+  // update stays first in the rerun batch; a dialog opened from this popover
+  // then keeps its fragment-scoped rerun.
   useEffect(() => {
     if (!open) return
 
@@ -374,7 +386,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         isInsidePopoverOrOverlay(e.target as Node)
       interactionInsideRef.current = false
       if (skip) return
-      handleClose()
+      scheduleClose()
     }
 
     const handleKeyDown = (e: KeyboardEvent): void => {
@@ -412,14 +424,23 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     // Capture phase so we record the target before an overlay's own handler
     // can select-and-close (which detaches the node).
     document.addEventListener("pointerdown", handlePointerDown, true)
-    document.addEventListener("click", handleClick)
+    document.addEventListener("click", handleClick, true)
     document.addEventListener("keydown", handleKeyDown, true)
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown, true)
-      document.removeEventListener("click", handleClick)
+      document.removeEventListener("click", handleClick, true)
       document.removeEventListener("keydown", handleKeyDown, true)
     }
-  }, [open, handleClose])
+  }, [open, handleClose, scheduleClose])
+
+  // Widgets in the body can portal their dropdowns and calendars outside it
+  // (React Aria portals to document.body without an overlay root). React
+  // events follow the React tree through portals, so this handler marks those
+  // presses as inside. It runs after the document capture listener above and
+  // overrides its DOM-based result.
+  const handleBodyPointerDownCapture = useCallback((): void => {
+    interactionInsideRef.current = true
+  }, [])
 
   // Merge the floating ref with our local popoverBodyRef for dismissal logic.
   const setFloatingRef = useCallback(
@@ -495,6 +516,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             // widget overlays inside it) doesn't dismiss an enclosing popover
             // whose dismissal logic checks this attribute.
             data-st-overlay-root="true"
+            onPointerDownCapture={handleBodyPointerDownCapture}
             role="dialog"
             aria-label={menuTriggerName ?? element.label}
             style={floatingStyles}

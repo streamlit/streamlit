@@ -14,10 +14,18 @@
  * limitations under the License.
  */
 
-import { type ReactElement, useContext } from "react"
+import { type MouseEvent, type ReactElement, useContext } from "react"
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import {
+  Button as RACButton,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+} from "react-aria-components"
+import { createPortal } from "react-dom"
 
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
@@ -51,6 +59,12 @@ const getProps = (
   widgetMgr: createWidgetMgr(),
   ...props,
 })
+
+/** Waits past the "just opened" guard that ignores the opening click. */
+const waitPastOpenGuard = (): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, 60)
+  })
 
 describe("Popover container", () => {
   it("renders without crashing", () => {
@@ -227,6 +241,97 @@ describe("Popover container", () => {
 
     await user.click(screen.getByText("outside"))
     expect(screen.queryByText("test")).not.toBeInTheDocument()
+  })
+
+  it("closes when an outside React Aria press target is clicked", async () => {
+    // React Aria's usePress stops click propagation, so the click never
+    // bubbles to the document. Regression test for
+    // https://github.com/streamlit/streamlit/issues/17901.
+    const user = userEvent.setup()
+    const handlePress = vi.fn()
+    render(
+      <div>
+        <RACButton onPress={handlePress}>outside</RACButton>
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      </div>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitPastOpenGuard()
+
+    await user.click(screen.getByRole("button", { name: "outside" }))
+    expect(handlePress).toHaveBeenCalledOnce()
+    await waitFor(() => {
+      expect(screen.queryByText("test")).not.toBeInTheDocument()
+    })
+  })
+
+  it("closes when another tab is pressed", async () => {
+    // Regression test for https://github.com/streamlit/streamlit/issues/17901.
+    const user = userEvent.setup()
+    render(
+      <Tabs>
+        <TabList aria-label="tabs">
+          <Tab id="a">A</Tab>
+          <Tab id="b">B</Tab>
+        </TabList>
+        <TabPanel id="a" shouldForceMount>
+          <Popover {...getProps()}>
+            <div>test</div>
+          </Popover>
+        </TabPanel>
+        <TabPanel id="b" shouldForceMount>
+          b content
+        </TabPanel>
+      </Tabs>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitPastOpenGuard()
+
+    await user.click(screen.getByRole("tab", { name: "B" }))
+    expect(screen.getByRole("tab", { name: "B" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await waitFor(() => {
+      expect(screen.queryByText("test")).not.toBeInTheDocument()
+    })
+  })
+
+  it("stays open when clicking content its children portal outside any overlay root", async () => {
+    // React Aria portals widget dropdowns (e.g. selectbox options) to
+    // document.body without an overlay root, and stops the click's
+    // propagation. The popover counts presses in its React subtree as inside.
+    const user = userEvent.setup()
+    const handleOptionClick = vi.fn((e: MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation()
+    })
+    render(
+      <Popover {...getProps()}>
+        <div>test</div>
+        {createPortal(
+          <button type="button" onClick={handleOptionClick}>
+            portaled option
+          </button>,
+          document.body
+        )}
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitPastOpenGuard()
+
+    await user.click(screen.getByRole("button", { name: "portaled option" }))
+    expect(handleOptionClick).toHaveBeenCalledOnce()
+    // Give a deferred close the chance to run before asserting.
+    await waitPastOpenGuard()
+    expect(screen.getByText("test")).toBeVisible()
   })
 
   it("stays open when interacting with a Streamlit overlay root", async () => {
@@ -604,6 +709,41 @@ describe("Dynamic popover (widget mode)", () => {
       })
     }
   )
+
+  it("sends the close after the clicked outside element's own handler", async () => {
+    // Widget updates from one click share a rerun whose fragment scope comes
+    // from the first update. The clicked widget must stay first, e.g. so a
+    // dialog opened from this popover keeps its fragment-scoped rerun.
+    const user = userEvent.setup()
+    const widgetMgr = createWidgetMgr()
+    const order: string[] = []
+    vi.spyOn(widgetMgr, "setBoolValue").mockImplementation(() => {
+      order.push("popover")
+    })
+    const props = getProps({ id: "popover-widget-id" }, { widgetMgr })
+
+    render(
+      <div>
+        <button type="button" onClick={() => order.push("outside")}>
+          outside
+        </button>
+        <Popover {...props}>
+          <div>content</div>
+        </Popover>
+      </div>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("content")).toBeVisible()
+    await waitPastOpenGuard()
+    order.length = 0
+
+    await user.click(screen.getByText("outside"))
+    await waitFor(() => {
+      expect(screen.queryByText("content")).not.toBeInTheDocument()
+    })
+    expect(order).toEqual(["outside", "popover"])
+  })
 
   it("does NOT sync element.open for non-widget popovers", () => {
     const widgetMgr = createWidgetMgr()
