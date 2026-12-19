@@ -32,7 +32,7 @@ browser enforces, what the server does with a client value that violates it as o
 | --- | --- | --- |
 | Wire field matches the registered type | pass or raises (stuck). `WStates.__getitem__` overwrites `value_type` with whatever arrived. | 1 |
 | Deserializer can read the value | raises (stuck): `_compact_state` and `__contains__` only catch `KeyError` | 1 |
-| `disabled` | done (#16209), with three holes: a wrong field still crashes, a flip within a run splits the callback from the return value, and a bound widget's URL parameter still sets it *(code)* | 1 |
+| `disabled` | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)), with three holes: a wrong field still crashes, a flip within a run splits the callback from the return value, and a bound widget's URL parameter still sets it *(code)* | 1 |
 | Widget registered by the latest run that covered it | pass: metadata is never pruned, so callbacks of hidden, closed-dialog, or other-page widgets fire | 3 |
 | Size of the message | done: `server.maxWidgetStateSize`, 25 MB total, no per-widget limit | — |
 
@@ -72,11 +72,11 @@ browser enforces, what the server does with a client value that violates it as o
 | `selectbox`, `multiselect` | `accept_new_options` | Any non-empty text | Any string, by design | 2: non-empty text stays legal |
 | `multiselect` | `options` | Closed list | late reset: filtered after the callback | 2 |
 | `multiselect` | `max_selections` | Refuses more | raises after the callback, with a message blaming `default` | 2 |
-| `multiselect`, multi `pills` | No duplicates | Impossible in the UI, beyond a label several options share, which the browser sends once per selected option (the multiselect's "Select all" does), and the repeats a held value has, which a multiselect keeps when options are added | pass | 2: a shared label may repeat as often as options share it, and a multiselect accepts the held value's repeats |
+| `multiselect`, multi `pills` and `segmented_control` | No duplicates | Impossible in the UI, beyond a label several options share, which the browser sends once per selected option (the multiselect's "Select all" does), the repeats a `default` has, which a form with `clear_on_submit` restores, and the repeats a held value has, which a multiselect keeps when options are added | pass | 2: a shared label may repeat as often as options share it, a `default`'s repeats are accepted, and a multiselect accepts the held value's repeats |
 | `select_slider` | `options`, range | Index mapped to a label | deser: an unknown label falls back to the default; a reversed range is sorted | 2, 4 |
 | `pills`, `segmented_control` | `options` | Closed list | deser in single mode; unknown values dropped in multi mode | 2 |
 | `pills`, `segmented_control` | `required` in single mode | Cannot deselect. Does not block the form submit while empty, so a form with `clear_on_submit` submits the empty default it restores. | pass: the callback fires with `None` | 5; 7 needs a browser submit gate first |
-| `selectbox` | `required` (added on 2026-10-29, #17676) | Cannot clear; blocks the form submit while empty | pass: AppTest can set `None` | 5, 7 |
+| `selectbox` | `required` (added on 2026-10-29, [#17676](https://github.com/streamlit/streamlit/pull/17676)) | Cannot clear; blocks the form submit while empty | pass: AppTest can set `None` | 5, 7 |
 | `feedback` | Index range, or `""` to clear | Fixed icons; clicking the selected face again sends `""` | deser: reset; a non-numeric value raises | 1, 2 |
 | `menu_button` | `options` | Closed list | done: an unknown option is no click | — |
 | `tabs` | Tab labels | Closed list | late reset: an unknown label reaches `on_change`, then the widget code replaces it with the default | 2 |
@@ -100,7 +100,7 @@ browser enforces, what the server does with a client value that violates it as o
 
 | Constraint | Browser | Server today | Item |
 | --- | --- | --- | --- |
-| Whole editor `disabled=True` | Read-only | done (#16209) | — |
+| Whole editor `disabled=True` | Read-only | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)) | — |
 | `disabled=[cols]`, auto-disabled columns, types that cannot be edited | Edits dropped | pass | 6 |
 | `num_rows` (`fixed`, `dynamic`, `add`, `delete`) | Gates adding and deleting | pass | 6 |
 | Row and column existence | — | Negative rows pass; out-of-range rows and unknown columns raise | 6 |

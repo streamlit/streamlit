@@ -129,10 +129,10 @@ own, provided each reports the violation and lets the caller decide."
      naming the constraint.
    - `AppTest` drops the value, exactly as a browser session does. A follow-up makes
      `set_value` raise instead (see [Out of scope](#out-of-scope)).
-4. **Only client input is refused.** A bound widget's URL parameter is client input too.
-   It already gets value checks, and those move onto the same per-widget definition. It
-   keeps its own repair-and-correct policy. Of the structural rules it gets only
-   `disabled`: a disabled widget accepts no client input from any channel, so it ignores
+4. **Only a client's widget messages are refused.** A bound widget's URL parameter is
+   client input too. It already gets value checks, and those move onto the same
+   per-widget definition. It keeps its own repair-and-correct policy. Of the structural
+   rules it gets only `disabled`: a disabled widget accepts no client input from any channel, so it ignores
    its URL parameter. A URL can still set a form field without a submit, because an
    author who binds a widget accepts that a link can set it. Programmatic
    `st.session_state` writes and widget defaults keep their current rules, apart from
@@ -144,6 +144,12 @@ There is no new parameter and no config option, not even a hidden kill switch (s
 [Rollout](#rollout)). The check refuses only what the shipped frontend never sends, so a
 correct client never notices it, apart from the cases in
 [Behavior changes](#behavior-changes).
+
+The check runs on every rerun of every app, so it has to stay cheap. An unchanged value,
+which is most of a browser's message, costs one extra lookup, and only a changed value
+runs its widget's checks. Phase 1's benchmarks show no slowdown: a rerun with 1,000
+widgets gets about twice as fast, because reading a client value no longer rebuilds the
+widget's metadata (see the tech spec's *Performance* section).
 
 #### How to handle a violation in a browser session
 
@@ -166,8 +172,11 @@ correct client never notices it, apart from the cases in
 - Pros: atomic, like the agent API.
 - Cons: the browser sends its whole widget map on every rerun. One stale widget would
   discard the user's legitimate change to another, and the browser has no channel to
-  explain why. Forms are the exception: a submit is atomic, so the form-submit rule (item
-  7 in the [plan](#ranked-delivery-plan)) rejects a form's submit as a whole.
+  explain why. Forms are the exception: the form-submit rule (item 7 in the
+  [plan](#ranked-delivery-plan)) rejects a form's submit as a whole when a rendered
+  required field is empty or its submit button is disabled. A field whose own value is
+  refused still keeps its previous value while the rest of the submit lands, as for any
+  widget. Until item 7, a form's fields get only these per-field checks.
 
 **Option 4: Raise in the app, or close the connection** (as for a malformed `BackMsg`,
 [#16392](https://github.com/streamlit/streamlit/pull/16392))
@@ -186,22 +195,23 @@ value from a client satisfies all of the following:
   `disabled` in that run. This includes a widget the app removed later in that run, for example with
   `placeholder.empty()`, because the app emitted it.
 - It is one of the widget's options, or any non-empty text for a widget that accepts new
-  options. It is within `max_selections` and lists no option twice. A label several
-  options share may appear as often as they share it, as the multiselect's "Select all"
-  sends it, and it resolves as before: to the first such option in `st.multiselect`, and
-  to the last elsewhere. A multi-select widget may also repeat an option as often as its
-  `default` does, such as `default=["a", "a"]`, which a form that clears on submit
-  restores. A multiselect may repeat one as often as the value it holds does too, which
-  the browser keeps when the user adds options.
+  options, and it is within `max_selections`. It lists no option twice, except:
+  - A label several options share may appear as often as they share it, as the
+    multiselect's "Select all" sends it. It resolves as before: to the first such option
+    in `st.multiselect`, and to the last elsewhere.
+  - A multi-select widget may repeat an option as often as its `default` does, such as
+    `default=["a", "a"]`, which a form that clears on submit restores.
+  - `st.multiselect` may repeat an option as often as the value it holds does, which the
+    browser keeps when the user adds options.
 - It is within `min_value`/`max_value` and `max_chars`, and is a well-formed date, time,
-  color, or range. Text past `max_chars` is cut before the browser shows it, whatever
-  its source (see [Behavior changes](#behavior-changes)). Otherwise the author's own
-  default passes as written, such as a color with a trailing newline, because the
-  browser shows it and sends it back. A float `st.slider` also accepts a bound as the
-  browser rounds it to the step's precision (`min_value=0.123` with `step=0.1` sends
-  `0.12`), and reads it as the bound, so the app never sees a value past `min_value` or
-  `max_value`. The agent API gets no such allowance, so it never moves a request's
-  value: `0.12` is refused there.
+  color, or range. Text past `max_chars` is cut before the browser shows it, whatever its
+  source (see [Behavior changes](#behavior-changes)). There are two exceptions:
+  - The author's own default passes as written, such as a color with a trailing
+    newline, because the browser shows it and sends it back.
+  - A float `st.slider` accepts a bound as the browser rounds it to the step's precision
+    (`min_value=0.123` with `step=0.1` sends `0.12`), and reads it as the bound, so the
+    app never sees a value past `min_value` or `max_value`. The agent API gets no such
+    allowance, so it never moves a request's value: `0.12` is refused there.
 - It does not empty a `required` widget. `required` limits what a user can submit, not
   what the widget holds: an untouched required widget still reads as empty (`None`, `""`,
   or `[]`), exactly as in the browser, so an app still has to handle that case. Neither
@@ -300,7 +310,8 @@ option:
 
 - A correct client never sends a violating value.
 - In the sync races, the outcome is no worse than today: the widget was about to be
-  removed or reset anyway.
+  removed or reset anyway. From item 7 on, a refused form submit is the exception: its
+  edits are lost (see [Behavior changes](#behavior-changes)).
 - The real risk is an implementation bug that silently drops legitimate input. A switch
   can only be flipped once someone has noticed the bug, so the plan mitigates the bug
   directly:
@@ -358,7 +369,9 @@ own "is rendered" fact, which the agent's `not_on_page` can sit on top of.
   does not support" and makes conformance tests against a browser session meaningful.
 - **A truthful schema.** The agent spec's follow-up of stating `minimum`, `maximum`,
   `maxLength`, and `maxItems` in `value_schema` was deferred until "the server refuses
-  what the schema rules out". After items 2 and 4 it does.
+  what the schema rules out". After items 2 and 4 it does. Only `maxLength` stays looser
+  than the server for text with emoji, because JSON Schema counts code points and
+  `max_chars` counts UTF-16 code units. The refusal names the real limit.
 - **A foundation for new interactions.** Data editor edits and dataframe selections (agent
   follow-up #8) need validation on the server before an agent may send them. Items 6 and
   8 provide it, so those features do not each grow their own validator.
@@ -379,19 +392,15 @@ The agent spec needs these edits once the relevant items land:
 
 ### Behavior changes
 
-Each change follows from the contract. A correct browser sees only eight of them, all
-listed below: the self-disabling button, the URL parameter of a disabled bound widget,
-values from app code, a default, or a link that break a constraint, a float slider's
-click at a bound, a form's staged values when it remounts, a color picker's typed
-`transparent`, a pill whose label has an icon and edge whitespace, and the sync races.
-App code also sees one: the Components v2 trigger key. A browser that reconnects to a
-new session, after a server restart or an expired `server.disconnectedSessionTTL`,
-keeps its values as today, apart from a value that app code wrote and that breaks a
-constraint, such as an empty value for a required widget whose default is not empty.
-Its first interaction counts as today too, even when it is a click, a form submit, or a
-chat message: the widget returns it. No callback fires for these values and triggers,
-also as today, and each is checked when its widget registers. The other changes affect
-only forged values, `AppTest`, and the agent API.
+Each change follows from the contract. A correct browser sees only nine of them, all
+listed below: the self-disabling button; the URL parameter of a disabled bound widget;
+values from app code, a default, or a link that break a constraint; a float slider's
+click at a bound; a form's staged values when it remounts; a color picker's typed
+`transparent`; a pill whose label has an icon and edge whitespace; the sync races; and,
+from item 7 on, a form with an empty required pill. App code also sees one: the
+Components v2 trigger key. A browser that reconnects to a new session behaves as today,
+apart from one case in the last bullet. The other changes affect only forged values,
+`AppTest`, and the agent API.
 
 - **Callbacks no longer fire for rejected values:** forged, stale, hidden, or disabled.
   This is the point of the spec.
@@ -406,23 +415,25 @@ only forged values, `AppTest`, and the agent API.
 - **A self-disabling button returns `True`** in the run its click caused, because the
   click was legal when it was made. Today it returns `False` after firing `on_click`.
 - **A disabled bound widget ignores its URL parameter.** Today a link can set a widget
-  the app shows as disabled, because #16209 exempted URL seeding. The widget now keeps
-  its default or previous value, on the first load, on back and forward, and after a
-  page change that brings it back, and the server corrects or removes the parameter. This
+  the app shows as disabled, because
+  [#16209](https://github.com/streamlit/streamlit/pull/16209) exempted URL seeding. The
+  widget now keeps its default or previous value, on the first load, on back and
+  forward, and after a page change that brings it back, and the server corrects or removes the parameter. This
   needs a changelog entry, but it is rare, because `bind="query-params"` is new. A link
   that presets a filter shown as locked still works if the app reads `st.query_params`
   and passes the value to the widget itself.
 - **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
   browser counts, whatever its source: app code, a default, or a link. Today the app
-  already gets the cut text, but the browser shows the full text, and the echo fires
-  `on_change` although nobody changed the widget. Now both show the cut text and no
+  gets the cut text from a default or a link at once, but text from app code only on a
+  later rerun, once the browser echoes it. The browser shows the full text, and the echo
+  fires `on_change` although nobody changed the widget. Now both show the cut text and no
   callback fires. A chat input's text from app code is cut the same way, so its field
   shows the message that lands. Text with astral characters, such as emoji, keeps fewer
   characters than today's cut, which counts code points. This needs a changelog entry.
 - **Other links that break a constraint** are repaired or cleared by the widget's own
   rules. A reversed range is now sorted (`st.slider`, `st.date_input`). A three-date
   range, a color with a trailing newline, an empty parameter for a required widget, and
-  a start-only range for a required range now clear the parameter.
+  a start-only range for a required `st.date_input` now clear the parameter.
 - **A float `st.slider` click at a bound selects the bound.** For some bounds and steps,
   the browser commits a value just past a bound, because it rounds to the step's
   precision. Today the server silently resets the slider to its default. It now reads
@@ -441,6 +452,9 @@ only forged values, `AppTest`, and the agent API.
   whitespace,** such as `"🔥 Fire "`, can be selected. The browser trims the label it
   sends, so today the click changes nothing. Links and the agent API use the trimmed
   label too, so a link saved with the untrimmed label no longer selects the option.
+- **A form with an empty required `st.pills` or `st.segmented_control` cannot be
+  submitted,** from item 7 on. The browser blocks the submit, as it does for other empty
+  required fields. Today it submits, and the widget returns `None`.
 - **The agent API accepts a shared label that is unchanged on the wire,** such as the
   reported value sent back, and it changes nothing: the widget keeps the option it
   holds, and no `on_change` runs. Any other label several options share is still
@@ -463,9 +477,21 @@ only forged values, `AppTest`, and the agent API.
   to remove or reset that widget anyway. The same holds for a user's own rerun: a second
   click on a button in a dialog its first click closed is dropped. The message that
   changes the page is still checked against the previous page, so a change it carries
-  for that page's widgets still lands. Rejections a correct browser can cause are logged
-  at debug level; the rest are logged at warning level, without the value, which may be
-  a password.
+  for that page's widgets still lands. From item 7 on, a form submit can lose such a
+  race as a whole, for example when the rerun disabled its submit button. The browser
+  has already sent the form's edits, so its fields return to the values the server
+  holds, and those edits are lost. These races are a deliberate exception to `$51`
+  (*Preserve the User's Context*): the server cannot tell a stale change from a forged
+  one, and a race needs a rerun to land just before the user's message. Rejections a
+  correct browser can cause are logged at debug level; the rest are logged at warning
+  level, without the value, which may be a password.
+- **A browser that reconnects to a new session,** after a server restart or an expired
+  `server.disconnectedSessionTTL`, keeps its values as today, apart from a value that
+  app code wrote and that breaks a constraint, such as an empty value for a required
+  widget whose default is not empty. Its first interaction counts as today too, even
+  when it is a click, a form submit, or a chat message: the widget returns it. No
+  callback fires for these values and triggers, also as today, and each is checked when
+  its widget registers.
 
 ## Out of scope
 
@@ -474,9 +500,10 @@ only forged values, `AppTest`, and the agent API.
   ASCII versus Unicode `\w`, and syntax that only one side accepts. Worse, running an
   author's pattern against attacker-controlled text on the server invites catastrophic
   backtracking on the script thread, and Python's `re` has no timeout. The right tool for
-  security-relevant validation is the server-side callable `validate` deferred in
-  [the validation spec](../2025-12-03-text-input-validation/product-spec.md). This also
-  covers the default email and URL patterns of `type=`.
+  security-relevant validation is the server-side callable `validate` that
+  [the validation spec](../2025-12-03-text-input-validation/product-spec.md) proposes and
+  that has not shipped yet. This also covers the default email and URL patterns of
+  `type=`.
 - **`step`.** The browser does not snap a typed `number_input`, `time_input`, or
   `datetime_input` value to `step`, so there is no browser constraint to mirror. The
   slider does snap, but checking float multiples needs a tolerance and protects nothing.
@@ -506,8 +533,8 @@ only forged values, `AppTest`, and the agent API.
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`) and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, keeps its values as today, apart from a value that app code wrote and that breaks a constraint, such as an empty value for a required widget whose default is not empty, and its first click still counts. |
-| No breaking API changes | ⚠️ No API change. The behavior changes for rejected client values are listed above. The ones a correct browser can see are limited to the self-disabling button, the URL parameter of a disabled bound widget, values from app code, a default, or a link that break a constraint, a float slider's click at a bound, a form's staged values when it remounts, a color picker's typed `transparent`, a pill whose label has an icon and edge whitespace, and the sync races described there. App code can no longer assign a Components v2 trigger key after the component renders. `AppTest` values that violate constraints are now dropped. |
+| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, keeps its values as today, apart from a value that app code wrote and that breaks a constraint, such as an empty value for a required widget whose default is not empty, and its first click still counts. |
+| No breaking API changes | ⚠️ No API change. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
 | No new dependencies | ✅ |
 | Metrics collected | No. Phase 1 only logs rejections. A rejection counter is a possible follow-up, alongside the agent spec's operations follow-up (see [Out of scope](#out-of-scope)). |
 | Any security/legal impact? | ✅ Positive: declared constraints hold for every client. Authorization stays the app's job, and the docs must say exactly what is and is not guaranteed. |
