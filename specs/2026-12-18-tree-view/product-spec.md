@@ -95,7 +95,7 @@ row. Grouping chats by date or nesting folders needs expanders on top.
 ```python
 st.tree(
     label: str,
-    items: Sequence[str | TreeItem],
+    items: list | dict,
     *,
     key: Key | None = None,
     help: str | None = None,
@@ -118,7 +118,7 @@ the return type, as they do for `st.dataframe` ($12, $13).
 | Parameter | Description |
 | --- | --- |
 | `label` | Accessible name, shown above the tree like a widget label. Inline Markdown. Required even when hidden ($49). |
-| `items` | The items, in display order. See [Items](#items). |
+| `items` | The items, in display order, as lists and dicts. See [Items](#items). |
 | `key` | Identity and the `st.session_state` key for the tree's state. Use one when `items` change between reruns. |
 | `help` | Tooltip next to the label. |
 | `on_select` | `"ignore"` (default): nothing can be selected. `"rerun"`: viewers can select items, and each change reruns the app. A callable: reruns the app and runs the callback before the script. |
@@ -133,39 +133,80 @@ the return type, as they do for `st.dataframe` ($12, $13).
 
 ### Items
 
-An item is a string or a dict. A string is a leaf whose label and ID are that string. A
-dict accepts these keys:
+`items` uses lists for order and dicts for nesting, the way `st.navigation` groups pages
+into sections with a dict:
 
-| Key | Description |
-| --- | --- |
-| `label` | Required. Inline Markdown on one line, without links, truncated with an ellipsis. Hovering a truncated label shows it in full. |
-| `id` | A `str` or `int`, returned with its original type in the selection and action events. Defaults to `label`. |
-| `children` | Items nested under this one. An item with at least one child is a branch. |
-| `icon` | An emoji or a Material icon ($45). |
-| `selectable` | `False` keeps the item out of selection, for section headers such as "Today". Defaults to `True`. |
-| `actions` | Labels for the item's action menu, in the `st.menu_button` option grammar, so a leading Material icon is allowed. |
+- In a list, each entry is a leaf, or a dict of branches.
+- In a dict, each key is a branch, and its value holds the branch's children: a list, a
+  dict, or `None` for a leaf. Dicts keep their insertion order.
+- Each item is a string or an `st.TreeItem`. A key whose value is `None` or empty
+  renders as a leaf.
 
 ```python
-items = [
+st.tree(
+    "Project files",
     {
-        "label": "sales",
-        "icon": ":material/database:",
-        "children": [
-            {"id": "sales.orders", "label": "orders", "icon": ":material/table:"},
-            {"id": "sales.customers", "label": "customers", "icon": ":material/table:"},
-        ],
+        ":material/folder: src": ["app.py", "utils.py"],
+        "README.md": None,
     },
-    "README.md",
-]
+)
+```
+
+**Labels:**
+- Labels are inline Markdown on one line, without links.
+- A long label is truncated with an ellipsis, and hovering it shows it in full.
+- A leading emoji or Material icon renders in the icon slot before the label. This is
+  the same rule `st.pills`, `st.segmented_control`, and `st.menu_button` apply to their
+  options ($45).
+
+A string's ID is the string itself, icon included, just as `st.pills` returns its options
+unchanged.
+
+`st.TreeItem` stands in for a string, including as a dict key, when an item needs more
+than a label:
+
+```python
+st.TreeItem(
+    label: str,
+    *,
+    id: str | int | None = None,
+    selectable: bool = True,
+    actions: Sequence[str] | None = None,
+)
+```
+
+| Parameter | Description |
+| --- | --- |
+| `label` | Same grammar as a string item. |
+| `id` | Returned with its original type in the selection and action events. Defaults to `label`. |
+| `selectable` | `False` keeps the item out of selection, for section headers such as "Today". |
+| `actions` | Labels for the item's action menu, in the `st.menu_button` option grammar. Shown only while `on_action` isn't `"ignore"`. |
+
+`st.TreeItem` is immutable, so it works as a dict key. It has no `children`, so dicts are
+the only way to nest ($46). It's a top-level class, like `st.Page`, which `st.navigation`
+accepts wherever it accepts a page path.
+
+```python
+catalog = {
+    ":material/database: sales": [
+        st.TreeItem(":material/table: orders", id="sales.orders"),
+        st.TreeItem(":material/table: customers", id="sales.customers"),
+    ],
+}
+
+regions = {}  # Continent → country → city
+for row in cities.itertuples():
+    country = regions.setdefault(row.continent, {}).setdefault(row.country, [])
+    country.append(st.TreeItem(row.city, id=row.city_code))
 ```
 
 When `on_select` or `on_action` isn't `"ignore"`, IDs must be unique across the whole
-tree, not only among siblings. `1` and `"1"` count as the same ID. A read-only tree accepts duplicates,
-because it returns nothing they could mix up.
+tree, not only among siblings. `1` and `"1"` count as the same ID. A read-only tree
+accepts duplicates, because it returns nothing they could mix up.
 
 Labels repeat in many real trees, such as `__init__.py` in a file tree or Luxembourg in
-both the country and city levels. Trees built from data should therefore set `id`, and
-the docstring says so. Duplicates depend on the data, so raising on them is a deliberate
+both the country and city levels. Trees built from data should therefore use
+`st.TreeItem` with an `id`, and the docstring says so. Duplicates depend on the data, so raising on them is a deliberate
 exception to $23. Two items sharing an ID would share one selection state and return
 wrong results.
 
@@ -177,8 +218,9 @@ event.action  # None, or {"id": "c3", "label": ":material/edit: Rename"}
 ```
 
 `TreeState` is a read-only attribute dictionary, like `DataframeState`, and so are its
-`selection` and `action`, so `event["selection"]["ids"]` works too. `TreeItem`,
-`TreeState`, and `TreeStateInput` are importable from `streamlit.typing`. With a `key`, `st.session_state[key]` holds the same value.
+`selection` and `action`, so `event["selection"]["ids"]` works too. `TreeState` and
+`TreeStateInput` are importable from `streamlit.typing`. With a `key`,
+`st.session_state[key]` holds the same value.
 
 - `selection.ids` is a list in both modes, as `st.dataframe` rows are in `"single-row"`
   mode. It's always empty while `on_select="ignore"`.
@@ -211,7 +253,7 @@ During an `on_select` callback, it's `None`. A callable without a `key` is allow
 - A branch is selectable like a leaf, such as a table in a schema browser or a folder in
   a file tree. The chevron toggles expansion without selecting, and selecting doesn't
   expand, so each click has one effect, as in React Aria. Clicking a branch with
-  `selectable: False` toggles its expansion.
+  `selectable=False` toggles its expansion.
 
 **Multi (`selection_mode="multi"`):**
 
@@ -225,10 +267,10 @@ During an `on_select` callback, it's `None`. A callable without a `key` is allow
   checks like a leaf.
 - `selection.ids` lists every item that shows as checked: leaves, and branches whose
   selectable descendants are all checked. Partly checked branches and items with
-  `selectable: False` are never listed. Because IDs are unique, a filter such as
+  `selectable=False` are never listed. Because IDs are unique, a filter such as
   `df[df["city_code"].isin(event.selection.ids)]` works without removing the branch IDs
   first.
-- An item with `selectable: False` has no checkbox. Checking its parent still cascades
+- An item with `selectable=False` has no checkbox. Checking its parent still cascades
   through it to its selectable descendants.
 - Branches follow their descendants. On every run, Streamlit reconciles the stored
   selection with the current items, and a branch with selectable descendants is checked
@@ -280,8 +322,11 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
   In multi mode, branches then follow their descendants.
 - Changing `selection_mode` resets the selection, because the modes read a selected
   branch differently: in multi mode it includes its subtree.
-- `help`, `width`, `height`, `expanded`, `disabled`, `label_visibility`, and item labels
-  and icons are presentation, so changing them never resets a keyed tree.
+- `help`, `width`, `height`, `expanded`, `disabled`, and `label_visibility` are
+  presentation, so changing them never resets a keyed tree. The same holds for the labels
+  of items that have an `id`.
+- A string item's label is its ID, so renaming it drops it from the selection. Items that
+  viewers can rename, such as chats, need an `st.TreeItem` with an `id`.
 
 ### Placement
 
@@ -303,6 +348,8 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
 ($23):
 
 - an invalid `selection_mode`, `expanded`, `width`, or `height`
+- an `st.TreeItem` whose `id` isn't a `str` or `int`, or whose `actions` isn't a list of
+  strings (raised when the item is created)
 - `selection_default` with `on_select="ignore"`
 - a callable `on_select`, or `on_action` other than `"ignore"`, inside a form
 - an `action` other than `None` in `selection_default` or an assignment through
@@ -311,10 +358,9 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
 **Raise even though they depend on the data.** Each of these would otherwise give wrong
 results or silently change meaning ($23):
 
-- an item that isn't a string or a dict
-- a dict without `label`, or with an unknown key (a typo like `"childern"` would quietly
-  make a leaf). The error names the key and lists the supported ones.
-- an `id` that isn't a `str` or `int`, or `actions` that isn't a list of strings
+- an item that isn't a string or an `st.TreeItem`
+- a list entry that isn't an item or a dict
+- a dict value that isn't a list, a dict, or `None`
 - duplicate IDs in a tree with `on_select` or `on_action` on
 - duplicate action labels within one item, as in `st.menu_button`
 
@@ -407,14 +453,13 @@ Project files             Catalog                    Regions
 ```python
 st.tree(
     "Project files",
-    [
-        {
-            "label": "src",
-            "icon": ":material/folder:",
-            "children": ["app.py", "utils.py"],
+    {
+        ":material/folder: src": {
+            ":material/folder: pages": ["home.py", "settings.py"],
+            "app.py": None,
         },
-        "README.md",
-    ],
+        "README.md": None,
+    },
     expanded=True,
 )
 ```
@@ -424,7 +469,7 @@ st.tree(
 ```python
 event = st.tree(
     "Regions",
-    regions,  # Continent → country → city, with each city's code as its ID
+    regions,  # Built from data in the Items section, with city codes as IDs
     on_select="rerun",
     selection_mode="multi",
     expanded=1,
@@ -439,7 +484,7 @@ CHAT_ACTIONS = [":material/edit: Rename", ":material/delete: Delete"]
 
 
 def chat_items(chats):
-    return [{"id": c.id, "label": c.title, "actions": CHAT_ACTIONS} for c in chats]
+    return [st.TreeItem(c.title, id=c.id, actions=CHAT_ACTIONS) for c in chats]
 
 
 with st.sidebar:
@@ -450,10 +495,10 @@ with st.sidebar:
     today, earlier = group_chats(load_chats())
     event = st.tree(
         "Recent chats",
-        [
-            {"label": "Today", "selectable": False, "children": chat_items(today)},
-            {"label": "Earlier", "selectable": False, "children": chat_items(earlier)},
-        ],
+        {
+            st.TreeItem("Today", selectable=False): chat_items(today),
+            st.TreeItem("Earlier", selectable=False): chat_items(earlier),
+        },
         on_select="rerun",
         on_action="rerun",
         expanded=True,
@@ -532,6 +577,27 @@ hierarchy that expands in place. For a short flat list, `st.radio` or `st.pills`
 simpler. `st.tree` fits lists that need IDs apart from labels, actions on each item, or
 grouping later.
 
+### Item format
+
+- **Lists and dicts, with `st.TreeItem` for settings (preferred):**
+  - Pros:
+    - Static trees stay as short as the data. This is the `st.navigation` pattern of a
+      section dict plus `st.Page`, and the icon rule from `st.pills`.
+    - Settings sit next to the item they belong to.
+    - There are no keys to mistype.
+  - Cons: a new top-level class, and a string's ID includes its icon prefix.
+- **Item dicts with `label`, `id`, `children`, and `icon` keys** (Ant, NiceGUI, MUI):
+  - Pros: one grammar for every tree.
+  - Cons:
+    - Static trees are verbose.
+    - A mistyped key such as `"childern"` silently changes meaning.
+    - Item dicts can't be combined with the dict shorthand, because `{"label": "x"}`
+      could be either a branch named "label" or an item.
+- **Any values plus `format_func`**, like `st.selectbox`:
+  - Pros: selections return the original objects ($14), and there's no new class.
+  - Cons: per-item actions and section headers become tree-level callables full of
+    `isinstance` checks.
+
 ### Multi-select results
 
 | Returned items | Used by | Trade-off |
@@ -553,8 +619,8 @@ Checkboxes that don't cascade are a [follow-up](#follow-ups).
 
 ### How actions are reported
 
-- **Item data plus `on_action` (preferred):** actions vary per item, and the event
-  arrives in the same state object as the selection.
+- **`actions` on `st.TreeItem` plus `on_action` (preferred):** actions vary per item,
+  and the event arrives in the same state object as the selection.
 - **A tree-level `actions` list:** simpler for uniform menus, but section headers and
   folders need per-item exceptions anyway, which would be a second spelling.
 - **A callback that receives the item and action:** novel in Streamlit, where callbacks
