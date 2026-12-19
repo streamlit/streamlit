@@ -3192,8 +3192,6 @@ def _update_config_with_env_vars(
     reload, an option keeps the value it previously loaded from the same
     variable, if any. Otherwise it keeps its config file or default value.
     """
-    import click
-
     for opt_name, opt_val in config_options.items():
         env_var_value = os.environ.get(opt_val.env_var)
         if opt_val.sensitive:
@@ -3203,6 +3201,10 @@ def _update_config_with_env_vars(
 
         if not env_var_value or opt_name in overridden_keys:
             continue
+        # Import click only once a value needs converting, so a config parse
+        # without STREAMLIT_* variables does not depend on the CLI library.
+        import click
+
         try:
             converted_value = _convert_env_var_value(opt_val, env_var_value)
         except click.BadParameter as exc:

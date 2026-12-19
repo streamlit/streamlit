@@ -110,6 +110,11 @@ def _close_script_event_loop(loop: asyncio.AbstractEventLoop) -> None:
     pending tasks, async generators, and the default executor are drained when
     Python permits the loop to be driven on this thread.
     """
+    if env_util.IS_EMSCRIPTEN:
+        # On Emscripten, the session reuses the host's event loop (see
+        # AppSession), which it doesn't own. Pyodide's loop also ignores
+        # close() and always reports itself as running.
+        return
     if loop.is_closed():
         return
     if loop.is_running():
@@ -229,7 +234,12 @@ class AppSession:
         # Streamlit installs the loop but does not run it continuously. The
         # loop outlives individual ScriptRunners so loop-bound session and
         # cache resources remain valid when a runner is replaced.
-        self._script_event_loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        # On Emscripten (Pyodide), the session reuses the host's loop instead: a
+        # new loop would become the running loop and strand every task already
+        # scheduled on the host's loop.
+        self._script_event_loop: asyncio.AbstractEventLoop = (
+            self._event_loop if env_util.IS_EMSCRIPTEN else asyncio.new_event_loop()
+        )
         self._script_data = script_data
         self._uploaded_file_mgr = uploaded_file_manager
         self._script_cache = script_cache

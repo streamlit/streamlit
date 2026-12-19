@@ -10,6 +10,12 @@ not applicable to scripts and e2e tests.
 - FIPS-approved constructors (e.g. `hashlib.sha256`) remain allowed for genuine security needs, and for digests that a tool outside Streamlit must reproduce, because the helpers' algorithm varies by platform.
 - Update `lib/tests/streamlit/fips_test.py` when changing hashing behavior.
 
+## Emscripten Compatibility
+
+- Browser hosts such as stlite run Streamlit on Emscripten builds of CPython (Pyodide), which can't start threads. `env_util.IS_EMSCRIPTEN` is true there. Some hosts also install Streamlit without `click`.
+- Code that starts a thread (`threading.Thread`, `threading.Timer`, `ThreadPoolExecutor`) needs a fallback gated on `env_util.IS_EMSCRIPTEN`, such as `call_later` on the running event loop or running the work inline, unless it never runs there (for example, CLI-only code). List the module and its reason in `_THREAD_STARTING_MODULES` in `lib/tests/streamlit/emscripten_test.py`, and test the fallback with the `emscripten_without_threads` fixture.
+- `import streamlit`, loading the config, and `prepare_streamlit_environment` must not import `click`, unless a `STREAMLIT_*` environment variable needs converting. Outside CLI modules such as `web/cli.py`, import it inside the function that needs it. `test_runtime_does_not_import_click` checks this.
+
 ## Logging
 
 Use our logger (a standard Python logger) with an appropriate level:

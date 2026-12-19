@@ -103,6 +103,38 @@ describe("parseUriIntoBaseParts", () => {
       pathname: "/foo/bar",
     })
   })
+
+  it.each(["about:blank", "about:srcdoc"])(
+    "falls back to an empty base path on an %s page",
+    href => {
+      window.location.href = href
+      window.location.protocol = "about:"
+
+      const baseUriParts = parseUriIntoBaseParts()
+
+      expect(baseUriParts).toMatchObject({
+        protocol: "http:",
+        hostname: "streamlit.invalid",
+        pathname: "/",
+      })
+      // The fallback must yield a URL that relative paths can resolve against.
+      expect(new URL("_stcore/health", baseUriParts).pathname).toBe(
+        "/_stcore/health"
+      )
+    }
+  )
+
+  it("uses a provided URL on an about:blank page", () => {
+    window.location.href = "about:blank"
+    window.location.protocol = "about:"
+
+    expect(
+      parseUriIntoBaseParts("https://the_other_host:9999/foo")
+    ).toMatchObject({
+      hostname: "the_other_host",
+      pathname: "/foo",
+    })
+  })
 })
 
 it("Uses provided URL instead of window.location.href to get URI parts if provided", () => {
