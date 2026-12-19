@@ -76,6 +76,14 @@ describe("st.table", () => {
     ).toBeInTheDocument()
   })
 
+  it("uses the fadedText70 token for the empty row", () => {
+    render(<Table {...getProps(EMPTY)} />)
+
+    expect(screen.getByTestId("stTableStyledEmptyTableCell")).toHaveStyle({
+      color: mockTheme.emotion.colors.fadedText70,
+    })
+  })
+
   it("renders with all borders when border=true", () => {
     const modifiedProps: TableProps = {
       element: TableProto.create({

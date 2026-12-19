@@ -101,8 +101,8 @@ class CardMixin:
         caption: str | None = None,
         help: str | None = None,
         key: Key | None = None,
-        border: bool = True,
-        background: bool = False,
+        border: bool | None = None,
+        elevated: bool = False,
         width: Width = "stretch",
         height: Height = "stretch",
     ) -> CardContainer:
@@ -197,20 +197,26 @@ class CardMixin:
             class name prefixed with ``st-key-``. The card isn't a widget, so
             its key registers no widget state.
 
-        border : bool
-            Whether to draw an outline around the card. This defaults to
-            ``True``. With ``border=False`` and ``background=False``, the card
-            is a titled section with no frame and no padding, for use inside
+        border : bool or None
+            Whether to show a border around the card. If this is ``None``
+            (default), the card has a border unless ``elevated`` is ``True``.
+            With ``border=False`` and ``elevated=False``, the card is a
+            titled section with no frame and no padding, for use inside
             something that is already framed. Set ``border=False`` for a card
             nested inside another card or inside ``st.grid(border=True)``, so
             the frames don't stack.
 
-        background : bool
-            Whether to fill the card with the theme's secondary background
-            color. This defaults to ``False``. When this is ``True``, elements
-            inside the card swap the colors they normally take from the
-            background and secondary background, the way elements in the
-            sidebar do.
+        elevated : bool
+            Whether to raise the card with a drop shadow. If this is
+            ``False`` (default), the card has no shadow. If this is ``True``,
+            the card also paints the surrounding theme's background color. In
+            dark themes, it lightens that color and adapts the surface colors
+            used by elements inside the card. An elevated card has no border
+            unless you set ``border=True``.
+
+            A container that scrolls, such as ``st.container(height=...)``,
+            clips the shadow, so use an outlined card (``elevated=False``)
+            there.
 
         width : "stretch", "content", or int
             The width of the card. This can be one of the following:
@@ -297,17 +303,17 @@ class CardMixin:
             https://doc-card2.streamlit.app/
             height: 420px
 
-        **Example 3: A filled card without an outline**
+        **Example 3: An elevated card**
 
-        Set ``background=True`` for a card that is filled with the theme's
-        secondary background color.
+        Set ``elevated=True`` for a card with a drop shadow instead of an
+        outline. Pass ``border=True`` to keep the outline too.
 
         .. code-block:: python
             :filename: streamlit_app.py
 
             import streamlit as st
 
-            with st.card("Summary", background=True, border=False):
+            with st.card("Summary", elevated=True):
                 st.metric("Active users", "1,204", "+8%")
 
         .. output::
@@ -356,8 +362,8 @@ class CardMixin:
                 error_id="card-icon-spinner-not-supported",
             )
 
-        validate_bool_arg("border", border)
-        validate_bool_arg("background", background)
+        validate_bool_arg("border", border, allow_none=True)
+        validate_bool_arg("elevated", elevated)
         validate_width(width, allow_content=True)
         validate_height(height, allow_content=True)
 
@@ -375,8 +381,9 @@ class CardMixin:
         block_proto.card.icon = validated_icon
         block_proto.card.caption = caption_text
         block_proto.card.help = help_text
-        block_proto.card.border = border
-        block_proto.card.background = background
+        # An unset border follows elevation: elevated cards rely on the shadow.
+        block_proto.card.border = (not elevated) if border is None else border
+        block_proto.card.elevated = elevated
         block_proto.width_config.CopyFrom(get_width_config(width))
         block_proto.height_config.CopyFrom(get_height_config(height))
 

@@ -41,8 +41,8 @@ LONG_CAPTION = (
 )
 SURFACES = [
     "outlined",
-    "filled_with_outline",
-    "filled_without_outline",
+    "elevated",
+    "outlined_and_elevated",
     "frameless",
 ]
 # Header variants are drawn on the main page and in the sidebar.
@@ -227,40 +227,53 @@ def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
     assert extras_box["y"] >= label["y"] + label["height"] - 2
 
 
-def test_surfaces_and_nested_background(app: Page):
+def test_surfaces(app: Page):
     for surface in SURFACES:
         expect(_card(app, f"surface_{surface}")).to_be_visible()
         expect(_card(app, f"sidebar_{surface}")).to_be_visible()
 
-    # Only the filled cards differ from the sidebar background.
-    colors = {
+    # Only the elevated cards draw a shadow and paint a background; the others
+    # are transparent.
+    styles = {
         surface: _card(app, f"sidebar_{surface}").evaluate(
-            "el => getComputedStyle(el).backgroundColor"
+            """el => {
+                const style = getComputedStyle(el)
+                return {
+                    shadow: style.boxShadow,
+                    background: style.backgroundColor,
+                    border: style.borderTopColor,
+                }
+            }"""
         )
         for surface in SURFACES
     }
-    assert colors["outlined"] == colors["frameless"]
-    assert colors["filled_with_outline"] == colors["filled_without_outline"]
-    assert colors["outlined"] != colors["filled_with_outline"]
+    assert styles["outlined"]["shadow"] == "none"
+    assert styles["frameless"]["shadow"] == "none"
+    assert styles["outlined"]["background"] == "rgba(0, 0, 0, 0)"
+    assert styles["frameless"]["background"] == "rgba(0, 0, 0, 0)"
+    assert styles["elevated"]["shadow"] != "none"
+    assert styles["outlined_and_elevated"]["shadow"] == styles["elevated"]["shadow"]
+    assert (
+        styles["elevated"]["background"]
+        == styles["outlined_and_elevated"]["background"]
+    )
+    # In a light theme, the elevated fill is the sidebar's own background.
     sidebar_background = app.get_by_test_id("stSidebar").evaluate(
         "el => getComputedStyle(el).backgroundColor"
     )
-    assert colors["filled_with_outline"] != sidebar_background
-    assert colors["filled_without_outline"] != sidebar_background
+    assert styles["elevated"]["background"] == sidebar_background
+
+    # An unset border follows elevation: elevated cards have no visible outline
+    # unless the caller passes border=True.
+    assert styles["elevated"]["border"] == "rgba(0, 0, 0, 0)"
+    assert styles["outlined"]["border"] != "rgba(0, 0, 0, 0)"
+    assert styles["outlined_and_elevated"]["border"] != "rgba(0, 0, 0, 0)"
 
     # Only the frameless card has no frame, so it is the shortest.
     heights = {s: _box(_card(app, f"sidebar_{s}"))["height"] for s in SURFACES}
     assert heights["frameless"] < heights["outlined"]
-    # The transparent border of a card without an outline keeps its size.
-    assert abs(heights["outlined"] - heights["filled_without_outline"]) < 1
-
-    # A filled card inside another card swaps the background again.
-    outer = _card(app, "nested_outer")
-    inner = _card(app, "nested_inner")
-    expect(inner).to_be_visible()
-    outer_background = outer.evaluate("el => getComputedStyle(el).backgroundColor")
-    inner_background = inner.evaluate("el => getComputedStyle(el).backgroundColor")
-    assert outer_background != inner_background
+    # The transparent border of an elevated card keeps its size.
+    assert abs(heights["outlined"] - heights["elevated"]) < 1
 
 
 def test_card_sizing(app: Page):
@@ -527,8 +540,8 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
         get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
     )
 
-    # The table header and code block stay distinguishable on the card fill.
-    filled = _card(themed_app, "filled_contents")
-    expect_canvas_to_be_visible(filled.get_by_test_id("stDataFrame"))
-    expect(filled.get_by_test_id("stCode")).to_be_visible()
-    assert_snapshot(filled, name="st_card-filled_contents")
+    # The table header and code block stay readable on the elevated fill.
+    elevated = _card(themed_app, "elevated_contents")
+    expect_canvas_to_be_visible(elevated.get_by_test_id("stDataFrame"))
+    expect(elevated.get_by_test_id("stCode")).to_be_visible()
+    assert_snapshot(elevated, name="st_card-elevated_contents")

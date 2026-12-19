@@ -51,7 +51,7 @@ export type ThemeShadows = ElevationShadows & DerivedShadows
  *   - `gray10`: Used for muted focus ring shadow on dark backgrounds
  *   - `gray90`: Used for muted focus ring shadow on light backgrounds
  * @returns Complete theme shadows object including elevation shadows (tooltip, popover,
- *   toolbar, sidebar, none) and focus ring shadows (focusRing, focusRingSubtle,
+ *   toolbar, card, sidebar, none) and focus ring shadows (focusRing, focusRingSubtle,
  *   focusRingOutline, focusRingMuted)
  */
 export const createShadows = (

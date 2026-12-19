@@ -4808,7 +4808,7 @@ def test_card_exposes_header_fields() -> None:
             caption="Last 12 months",
             help="Monthly recurring revenue",
             border=False,
-            background=True,
+            elevated=True,
             width=400,
             height="content",
             key="revenue",
@@ -4826,7 +4826,7 @@ def test_card_exposes_header_fields() -> None:
     assert card.caption_text == "Last 12 months"
     assert card.help_text == "Monthly recurring revenue"
     assert card.border is False
-    assert card.background is True
+    assert card.elevated is True
     assert card.width == 400
     assert card.height == "content"
     # `caption` is still the collection of `st.caption` elements in the card.
@@ -4868,7 +4868,7 @@ def test_card_defaults_and_nesting() -> None:
 
     assert [c.label for c in at.card] == ["Outer", "Inner"]
     assert at.card[0].border is True
-    assert at.card[0].background is False
+    assert at.card[0].elevated is False
     assert at.card[0].width == "stretch"
     assert at.card[0].height == "stretch"
     assert len(at.card[0].card) == 1

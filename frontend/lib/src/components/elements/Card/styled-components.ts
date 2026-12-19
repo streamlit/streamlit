@@ -23,7 +23,7 @@ const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
 
 interface StyledCardProps {
   hasBorder: boolean
-  hasBackground: boolean
+  isElevated: boolean
   isStale: boolean
 }
 
@@ -33,8 +33,8 @@ interface StyledCardProps {
  * fullscreen view of the elements inside the card.
  */
 export const StyledCard = styled.div<StyledCardProps>(
-  ({ theme, hasBorder, hasBackground, isStale }) => {
-    const hasSurface = hasBorder || hasBackground
+  ({ theme, hasBorder, isElevated, isStale }) => {
+    const hasSurface = hasBorder || isElevated
     return {
       boxSizing: "border-box",
       display: "flex",
@@ -53,7 +53,12 @@ export const StyledCard = styled.div<StyledCardProps>(
           hasBorder ? theme.colors.borderColor : "transparent"
         }`,
       }),
-      ...(hasBackground && { backgroundColor: theme.colors.secondaryBg }),
+      // Paints the raised surface: in dark themes, Card provides a theme with a
+      // lightened bgColor.
+      ...(isElevated && {
+        boxShadow: theme.shadows.card,
+        backgroundColor: theme.colors.bgColor,
+      }),
       ...(isStale && {
         ...(hasBorder && { borderColor: theme.colors.borderColorLight }),
         transition: `border ${STALE_TRANSITION_PARAMS}`,

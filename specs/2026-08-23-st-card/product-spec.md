@@ -69,16 +69,18 @@ The helper works, but:
 - The panel has no name for assistive technology or the agent API.
 - Loading is hand-built: slow cards are wrapped in `st.skeleton(height=...)` with a height
   kept in sync by hand, and some apps hide the title too.
-- The filled "cards on a tinted canvas" look needs custom CSS on private selectors.
+- The raised-card look, a shadow instead of an outline, needs custom CSS on private selectors.
 
 ### User requests
 
 - [#16379](https://github.com/streamlit/streamlit/issues/16379): an `st.card` container
   with a title, help, and any body content.
 - [#12418](https://github.com/streamlit/streamlit/issues/12418),
-  [#10531](https://github.com/streamlit/streamlit/issues/10531): filled cards on a tinted
-  page. [#12301](https://github.com/streamlit/streamlit/issues/12301) asks for shadows;
-  those are a follow-up.
+  [#10531](https://github.com/streamlit/streamlit/issues/10531): cards on a tinted
+  page, which needs a fill that differs from the page (a follow-up, see
+  [Surface follow-ups](#surface-follow-ups)).
+  [#12301](https://github.com/streamlit/streamlit/issues/12301) asks for shadows,
+  which `elevated=True` provides.
 - [#12322](https://github.com/streamlit/streamlit/issues/12322),
   [#9370](https://github.com/streamlit/streamlit/issues/9370): actions on `st.metric`,
   which should look like card actions.
@@ -105,7 +107,7 @@ this design does not optimize for them.
 
 ### Non-goals
 
-- A styling API (custom colors, shadows, outline styles). Theming is a follow-up.
+- Custom fill colors, shadow settings, and outline styles. Theming is a follow-up.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
@@ -130,8 +132,8 @@ st.card(
     caption: str | None = None,
     help: str | None = None,
     key: Key | None = None,
-    border: bool = True,
-    background: bool = False,
+    border: bool | None = None,
+    elevated: bool = False,
     width: "stretch" | "content" | int = "stretch",
     height: "stretch" | "content" | int = "stretch",
 ) -> CardContainer
@@ -151,7 +153,7 @@ bordered group, use `st.container(border=True)`.
 | `caption` | Short line under the label. Inline Markdown, like other labels. |
 | `help` | A help icon beside the label that shows a tooltip, as in `st.metric` and widget labels. |
 | `key` | Same as `st.container`: a stable identity and the `st-key-<key>` CSS class. The card is not a widget, so the key registers no widget state and writes nothing to session state. |
-| `border`, `background` | Choose the surface. See [Surface](#surface). |
+| `border`, `elevated` | Choose the surface. See [Surface](#surface). |
 | `width`, `height` | Same values as `st.container`, except `height` defaults to `"stretch"`. |
 
 The card is the body, so `with card:` and `card.line_chart(...)` write to it. `with`
@@ -363,39 +365,51 @@ radius and padding of `st.container(border=True)` and `st.metric(border=True)`. 
 `st.expander` it takes only the icon placement: no chevron, hover state, or pointer
 cursor. Exact spacing is finalized in the design system.
 
-| `border` | `background` | Result |
+| `border` | `elevated` | Result |
 | --- | --- | --- |
-| `True` (default) | `False` (default) | Outlined card |
-| `True` | `True` | Filled card with an outline |
-| `False` | `True` | Filled card without an outline, the look requested in [#12418](https://github.com/streamlit/streamlit/issues/12418) |
+| `None` (default) | `False` (default) | Outlined card |
+| `None` | `True` | Elevated card: drop shadow and raised background, no outline |
+| `True` | `True` | Elevated card with an outline |
 | `False` | `False` | Titled section with no frame and no padding, like `st.form(border=False)`, for use inside something already framed |
+| `True` | `False` | Same as the default |
+| `False` | `True` | Same as `border=None, elevated=True` |
+
+`border=None` means "outlined unless elevated", so `elevated=True` alone gives the shadow
+without a second frame. The backend resolves `None` and sends the final value.
 
 The docstring recommends `border=False` for cards inside `st.grid(border=True)` or nested
 inside another card, which would otherwise show a double frame.
 
-`background=True` uses the theme-aware color swap from the
-[container background spec (#14683)](https://github.com/streamlit/streamlit/pull/14683),
-the same technique as the sidebar:
+`elevated=True` draws a drop shadow and paints the surrounding theme's background, using a
+lighter shade in dark themes. The frontend computes both from the theme:
 
-- The card uses the secondary background of its immediate theme context.
-- Children that normally use the background use the secondary background, and the reverse.
-- Nested filled cards swap again.
-- In the sidebar, the swap uses the sidebar's theme colors.
+- **Light themes:** the shadow `0 0.5px 3px rgba(15, 15, 15, 0.07), 0 1.5px 11px rgba(15, 15, 15, 0.10)`
+  and the surrounding theme's background color.
+- **Dark themes:** a stronger shadow, `0 0.5px 3px rgba(0, 0, 0, 0.3), 0 1.5px 11px rgba(0, 0, 0, 0.45)`,
+  and `lighten(backgroundColor, 0.05)`, so the card reads as raised on a dark page.
+- In dark themes, the card's contents get a theme with the lightened background, so
+  charts match the card. Input fills (the secondary background) take the surrounding
+  background, so fields look recessed into the raised card; lightening them would drop the
+  focus border below the 3:1 WCAG AA contrast against the fill. Code blocks use the darker
+  of their own background and the surrounding background: in the main area the stock code
+  fill is almost the card's color, which would hide the block, and lightening it lowers the
+  contrast of syntax-highlighted comments below WCAG AA. A code background that is lighter
+  than its surroundings stays if substituting the surrounding color would drop
+  `codeTextColor` below 4.5:1. The dataframe header background keeps its value. A nested elevated card lightens again. In light themes, the contents keep the
+  surrounding theme.
+- In the sidebar, the card starts from the sidebar theme's colors, so a dark sidebar card
+  lightens the sidebar background.
 
-`st.card(background=...)` and a future `st.container(background=...)` must mean the same
-thing. Whichever lands second follows the first.
+The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and
+`sidebar`.
 
-White cards on a gray page come from theme options:
+There is no `background` parameter. A light-theme elevated card paints the theme's
+background color, so a fill that differs from the page, such as white cards on a gray
+page, is not supported yet. It comes from a scoped container theme, a follow-up.
 
-```toml
-[theme]
-backgroundColor = "#f0f2f6"
-secondaryBackgroundColor = "#ffffff"
-```
-
-`border` and `background` are booleans. A single color value wouldn't work in both light
-and dark mode, so per-card colors come with scoped themes, a follow-up. Third-party
-components that don't use Streamlit's theme may not adapt.
+`border` is an optional boolean and `elevated` is a boolean. A single color value
+wouldn't work in both light and dark mode, so per-card colors come with scoped themes.
+Third-party components that don't use Streamlit's theme may not adapt.
 
 ### Sizing
 
@@ -461,7 +475,7 @@ that chart a pixel height.
   exposes the caption and help strings as `caption_text` and `help_text`, because
   `caption` and `help` already name the collections of caption and help elements inside
   a block. `at.card[0]` exposes `label`, `icon`, `caption_text`, `help_text`, `key`,
-  `border`, and `background`, plus the `header_extras` slot as a block.
+  `border`, and `elevated`, plus the `header_extras` slot as a block.
   The agent API reports `label`, `icon`,
   `caption`, `help`, `key`, and reports elements written to `header_extras` or the body
   as the card's children. Like other block
@@ -474,9 +488,9 @@ Dashboard row:
 
 ```python
 grid = st.grid(3, row_height=360)
-with grid.cell(column_span=2).card("Revenue trend", background=True):
+with grid.cell(column_span=2).card("Revenue trend", elevated=True):
     st.line_chart(revenue, height="stretch")
-with grid.card("Revenue by region", background=True):
+with grid.card("Revenue by region", elevated=True):
     st.bar_chart(revenue_by_region, horizontal=True, height="stretch")
 ```
 
@@ -554,20 +568,25 @@ in it default to the compact `small` size.
   loads, and can't hold an icon button such as a favorite. That covers some static
   chips, not the slot's use cases.
 
-### Surface: outline by default vs. adaptive fill
+### Surface: outline by default, elevation opt-in
 
-**An outlined card with opt-in `background=True` is preferred.** It matches the outlines
-of `st.metric(border=True)` and `st.container(border=True)` in both modes, and it needs
-no third state. All four hand-built dashboard cards reviewed for this spec rely on an
-outline, in light and dark mode.
-
-An adaptive default (transparent in light mode, filled in dark mode) gives a nicer dark
-mode out of the box. But cards would then look different from bordered metrics and
-containers on the same page. It would also add a third state to spell, either
-`bool | None` as on `st.container(border=...)` or `"auto"`. A fixed, designed surface
-with no parameter would be smaller, but the filled-canvas look is the main request in
+**An outlined card with opt-in `elevated=True` is preferred.** The default matches the
+outlines of `st.metric(border=True)` and `st.container(border=True)` in both modes. All
+four hand-built dashboard cards reviewed for this spec rely on an outline, in light and
+dark mode. `elevated=True` swaps the outline for a shadow and, in dark themes, a raised
+background, which is the look requested in
+[#12301](https://github.com/streamlit/streamlit/issues/12301). The tinted-page fill in
 [#10531](https://github.com/streamlit/streamlit/issues/10531) and
-[#12418](https://github.com/streamlit/streamlit/issues/12418). Shadows are a follow-up.
+[#12418](https://github.com/streamlit/streamlit/issues/12418) needs a scoped container
+theme.
+
+A `background` parameter next to `border` and `elevated` is not in v1. The three together
+are confusing, and an elevated card in dark mode needs a lighter fill than the page
+anyway. A different fill comes from a scoped container theme.
+
+An adaptive default (transparent in light mode, raised in dark mode) would make cards
+differ from bordered metrics and containers on the same page. It would also need a third
+state in the default itself.
 
 ### Height default: `"stretch"` vs. `"content"`
 
@@ -710,22 +729,19 @@ block, so nothing needs reserving now.
 
 ### Surface follow-ups
 
-- **Shadow.** `shadow: bool = False` adds subtle elevation that stays visible in dark
-  mode, for example with the adaptive shadow described in
-  [#14683](https://github.com/streamlit/streamlit/pull/14683).
-- **Adaptive fill.** A third `background` value fills cards only in dark mode. `True` and
-  `False` keep their meaning. `background` is a `bool` in v1 to match
+- **Background color.** A scoped container theme sets a different card fill, such as
+  white cards on a gray page. A
+  `background` parameter, if added, must mean the same thing as
   `st.container(background=...)` in
-  [#14683](https://github.com/streamlit/streamlit/pull/14683). This follow-up widens the
-  type, for example to `bool | Literal["dark"]`, and picks the final spelling then.
-- **Theme default.** A theme option makes filled cards the default, so a dashboard
-  doesn't repeat `background=True` on every card. An explicit argument still wins.
+  [#14683](https://github.com/streamlit/streamlit/pull/14683).
+- **Theme default.** A theme option makes cards elevated by default, so a dashboard
+  doesn't repeat `elevated=True` on every card. An explicit argument still wins.
 - **Card theme.** `st.card(theme=...)` takes the same mapping as
   `st.container(theme=...)` in
   [#16290](https://github.com/streamlit/streamlit/pull/16290), for brand or status colors such as a red
   `border_color` on an alerting panel. Until then, wrap the card in a themed container.
-- **Filled metric tiles.** `st.metric(border=True, background=True)` uses the card fill,
-  so KPI tiles match filled cards.
+- **Elevated metric tiles.** `st.metric` takes the same elevation, so KPI tiles match
+  elevated cards.
 
 ### Interaction
 
