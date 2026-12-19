@@ -98,8 +98,8 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
  *   surrounding background, so the focus border keeps 3:1 against inputs.
  * - Code blocks take the darker of their own and the surrounding background,
  *   so they stay visible and syntax comments keep 4.5:1. A code background
- *   that is lighter than the page stays if the surrounding background would
- *   leave the code text below 4.5:1.
+ *   that is lighter than its surroundings stays if the surrounding background
+ *   would leave the code text below 4.5:1.
  * - The dataframe header background is unchanged.
  */
 function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {

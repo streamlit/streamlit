@@ -393,8 +393,9 @@ lighter shade in dark themes. The frontend computes both from the theme:
   focus border below the 3:1 WCAG AA contrast against the fill. Code blocks use the darker
   of their own background and the surrounding background: in the main area the stock code
   fill is almost the card's color, which would hide the block, and lightening it lowers the
-  contrast of syntax-highlighted comments below WCAG AA. The dataframe header background
-  keeps its value. A nested elevated card lightens again. In light themes, the contents keep the
+  contrast of syntax-highlighted comments below WCAG AA. A code background that is lighter
+  than its surroundings stays if substituting the surrounding color would drop
+  `codeTextColor` below 4.5:1. The dataframe header background keeps its value. A nested elevated card lightens again. In light themes, the contents keep the
   surrounding theme.
 - In the sidebar, the card starts from the sidebar theme's colors, so a dark sidebar card
   lightens the sidebar background.

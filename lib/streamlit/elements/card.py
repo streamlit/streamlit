@@ -207,12 +207,12 @@ class CardMixin:
             the frames don't stack.
 
         elevated : bool
-            Whether to draw a drop shadow. By default, the card has no
-            shadow. If this is ``True``, the card draws a drop shadow and
-            paints the surrounding theme's background color. In dark themes,
-            it lightens that color and adapts the surface colors used by
-            elements inside the card. An elevated card has no border unless
-            you set ``border=True``.
+            Whether to raise the card with a drop shadow. If this is
+            ``False`` (default), the card has no shadow. If this is ``True``,
+            the card also paints the surrounding theme's background color. In
+            dark themes, it lightens that color and adapts the surface colors
+            used by elements inside the card. An elevated card has no border
+            unless you set ``border=True``.
 
             A container that scrolls, such as ``st.container(height=...)``,
             clips the shadow, so use an outlined card (``elevated=False``)

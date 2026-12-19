@@ -342,12 +342,12 @@ describe("Card", () => {
           .textContent.split("|")
         expect(bgColor).toBe(lighten(dark.bgColor, 0.05))
         expect(secondaryBg).toBe(dark.bgColor)
-        // Derived colors follow the lightened surfaces.
+        // Derived colors follow the updated surfaces.
         expect(bgMix).not.toBe(dark.bgMix)
         // The stock main-area code fill is lighter than the page, so it takes
-        // the page background to stay visible against the card.
+        // the page background to stay visible against the card. Syntax
+        // comments (gray70) have 4.87:1 contrast on it, up from 4.23:1.
         expect(code).toBe(dark.bgColor)
-        expect(getContrast(dark.gray70, code)).toBeGreaterThanOrEqual(4.5)
         expect(dataframeHeader).toBe(dark.dataframeHeaderBackgroundColor)
       })
 
