@@ -1443,3 +1443,44 @@ def test_dialog_opened_from_main_reopens_from_fragment(app: Page):
     click_button(app, "Open shared dialog from fragment")
     expect(dialog.get_by_text("Shared dialog content")).to_be_visible()
     expect(dialog).to_have_count(1)
+
+
+def test_dialog_opened_from_callback(app: Page):
+    """A widget callback opens a dialog, and a fragment trigger skips the full rerun."""
+    app_runs = app.get_by_text(re.compile(r"^Callback dialog app runs: \d+$"))
+    expect(app_runs).to_have_text("Callback dialog app runs: 1")
+
+    click_button(app, "Open dialog from callback")
+    dialog = app.get_by_role("dialog")
+    expect(dialog.get_by_text("Opened from main", exact=True)).to_be_visible()
+    expect(app_runs).to_have_text("Callback dialog app runs: 2")
+
+    # Widgets in the dialog rerun only the dialog.
+    get_button(dialog, "Rerun callback dialog").click()
+    expect(dialog.get_by_text("Callback dialog runs: 2", exact=True)).to_be_visible()
+    wait_for_app_run(app)
+    expect(app_runs).to_have_text("Callback dialog app runs: 2")
+
+    get_button(dialog, "Close callback dialog").click()
+    expect(dialog).not_to_be_attached()
+    expect(app_runs).to_have_text("Callback dialog app runs: 3")
+
+    # The trigger in a fragment opens the dialog without a full-app rerun.
+    click_button(app, "Open dialog from fragment callback")
+    expect(dialog.get_by_text("Opened from fragment", exact=True)).to_be_visible()
+    expect(app_runs).to_have_text("Callback dialog app runs: 3")
+
+    # A dialog opened from the fragment also reruns on its own.
+    get_button(dialog, "Rerun callback dialog").click()
+    expect(dialog.get_by_text("Callback dialog runs: 5", exact=True)).to_be_visible()
+    wait_for_app_run(app)
+    expect(app_runs).to_have_text("Callback dialog app runs: 3")
+
+    app.keyboard.press("Escape")
+    expect(dialog).not_to_be_attached()
+
+    # Reopening with other arguments shows the new content, not the old dialog.
+    click_button(app, "Open dialog from callback")
+    expect(dialog.get_by_text("Opened from main", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Opened from fragment", exact=True)).not_to_be_attached()
+    expect(dialog).to_have_count(1)

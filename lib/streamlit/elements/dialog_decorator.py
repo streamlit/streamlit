@@ -197,6 +197,16 @@ def dialog_decorator(
     When a user interacts with an input widget created inside a dialog function,
     Streamlit only reruns the dialog function instead of the full script.
 
+    You can call a dialog function from a widget callback, such as the
+    ``on_click`` callback of ``st.button``. Callbacks run before the rest of
+    the script, so the dialog opens before the app finishes rerunning. Pass
+    the values the dialog needs as arguments or through Session State,
+    because the rest of the script hasn't run yet. Callback arguments are set
+    when the script creates the widget, so read the widget's new value from
+    Session State with its key. If the widget is inside a fragment, the
+    interaction only reruns that fragment, so the dialog opens without a
+    full-app rerun.
+
     Calling ``st.sidebar`` in a dialog function is not supported.
 
     Dialog code can interact with Session State, imported modules, and other
@@ -332,6 +342,37 @@ def dialog_decorator(
     .. output::
         https://doc-modal-dialog.streamlit.app/
         height: 350px
+
+    To open a dialog from a widget callback, pass the dialog function as the
+    callback. In this app, each button's ``on_click`` callback opens a dialog
+    to rename its task. The buttons are inside a fragment, so clicking one
+    only reruns the fragment. Clicking "**Save**" stores the new name and
+    reruns the full app, which closes the dialog.
+
+    >>> import streamlit as st
+    >>>
+    >>> if "tasks" not in st.session_state:
+    >>>     st.session_state.tasks = ["Write report", "Review PR"]
+    >>>
+    >>> @st.dialog("Rename task")
+    >>> def rename(index):
+    >>>     name = st.text_input("Name", st.session_state.tasks[index])
+    >>>     if st.button("Save"):
+    >>>         st.session_state.tasks[index] = name
+    >>>         st.rerun()
+    >>>
+    >>> @st.fragment
+    >>> def task_list():
+    >>>     for index, task in enumerate(st.session_state.tasks):
+    >>>         st.button(
+    >>>             f"Rename {task}", key=f"task_{index}", on_click=rename, args=(index,)
+    >>>         )
+    >>>
+    >>> task_list()
+
+    .. output::
+        https://doc-modal-dialog-callback.streamlit.app/
+        height: 300px
 
     You can also show the dialog as a side drawer. Set ``position`` to
     ``"right"`` (or ``"left"``) to attach a user-resizable, full-height
