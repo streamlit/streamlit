@@ -23,8 +23,12 @@ Lifecycle:
   element's delta-path coordinates. Re-registering at the same coordinates
   replaces the previous source with a new ``source_id`` so stale in-flight
   chunk responses are ignored by the frontend.
-- ``clear_session_refs`` drops a session's coordinate references at the start of
-  a full rerun (skipped for fragment reruns, like media files).
+- ``hold_session_refs`` moves a session's coordinate references aside at the
+  start of a full rerun, or only the rerunning fragments' references at the
+  start of a fragment rerun. Held references still count as in use.
+- ``release_held_refs`` drops them when the run finishes, or puts them back
+  when the run stops in its widget callbacks, because the app keeps showing
+  those dataframes.
 - ``remove_orphaned_sources`` prunes sources no longer referenced by any session
   after a script finishes.
 - ``clear_all_for_session`` removes everything for a session on shutdown.
@@ -107,6 +111,10 @@ class DataframeSourceManager:
         self._sources_by_session_and_coord: dict[str, dict[str, str]] = (
             collections.defaultdict(dict)
         )
+        # session_id -> holder -> {coordinates -> source_id} that a session's
+        # runs moved aside at their start, until ``release_held_refs``. The
+        # page still shows those dataframes, so they count as in use.
+        self._held_sources_by_session: dict[str, dict[str, dict[str, str]]] = {}
         # Re-entrant-free lock guarding the maps above. Source loading happens
         # outside the lock to avoid blocking registration/cleanup.
         self._lock = threading.Lock()
@@ -202,35 +210,104 @@ class DataframeSourceManager:
     ) -> None:
         """Drop coordinate references for a session (does not delete sources).
 
-        Call without ``fragment_ids`` at the start of a full rerun and on
-        session shutdown. For fragment reruns, pass the fragment ids that are
-        about to run so refs owned by those fragments are dropped while refs in
-        the app body and untouched fragments stay active. Sources are actually
-        removed by ``remove_orphaned_sources``.
+        Call without ``fragment_ids`` on session shutdown, which also drops
+        the references a run holds. With ``fragment_ids``, only refs owned by
+        those fragments are dropped, while refs in the app body and other
+        fragments stay active. Sources are actually removed by
+        ``remove_orphaned_sources``.
         """
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
+            self._pop_session_refs(session_id, fragment_ids)
             if fragment_ids is None:
-                self._sources_by_session_and_coord.pop(session_id, None)
+                self._held_sources_by_session.pop(session_id, None)
+
+    def hold_session_refs(
+        self,
+        session_id: str | None = None,
+        *,
+        holder: str,
+        fragment_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> None:
+        """Move a run's coordinate references aside when it starts.
+
+        Call without ``fragment_ids`` at the start of a full rerun. For
+        fragment reruns, pass the fragment ids that are about to run, so only
+        the refs those fragments own move, while refs in the app body and
+        untouched fragments stay active. Until ``release_held_refs``, the held
+        refs still count as in use, because the page keeps showing those
+        dataframes while the run's callbacks run. ``holder`` identifies the
+        script runner that holds them: a runner that another one replaced can
+        still be running, and it only releases its own hold.
+        """
+        if session_id is None:
+            session_id = _get_session_id()
+
+        with self._lock:
+            refs = self._pop_session_refs(session_id, fragment_ids)
+            holds = self._held_sources_by_session.setdefault(session_id, {})
+            # Refs this holder kept, because a rerun replaced its run before
+            # the script started, are older than these.
+            holds[holder] = {**holds.get(holder, {}), **refs}
+
+    def release_held_refs(
+        self, *, holder: str, restore: bool, session_id: str | None = None
+    ) -> None:
+        """Release the refs that ``hold_session_refs`` moved aside for
+        ``holder``.
+
+        With ``restore``, they become the session's refs again, because the
+        run stopped in its callbacks and the page still shows those
+        dataframes. A source registered at the same coordinates since then
+        keeps its reference. Otherwise, ``remove_orphaned_sources`` can delete
+        the sources they used.
+        """
+        if session_id is None:
+            session_id = _get_session_id()
+
+        with self._lock:
+            holds = self._held_sources_by_session.get(session_id, {})
+            held_refs = holds.pop(holder, {})
+            if not holds:
+                self._held_sources_by_session.pop(session_id, None)
+            if not restore or not held_refs:
                 return
-
-            fragment_id_set = set(fragment_ids)
-            if not fragment_id_set:
-                return
-
-            coord_map = self._sources_by_session_and_coord.get(session_id)
-            if coord_map is None:
-                return
-
-            for coordinates, source_id in list(coord_map.items()):
-                entry = self._sources.get(source_id)
-                if entry is not None and entry.fragment_id in fragment_id_set:
-                    del coord_map[coordinates]
-
+            coord_map = self._sources_by_session_and_coord[session_id]
+            for coordinates, source_id in held_refs.items():
+                if source_id in self._sources:
+                    coord_map.setdefault(coordinates, source_id)
             if not coord_map:
                 self._sources_by_session_and_coord.pop(session_id, None)
+
+    def _pop_session_refs(
+        self,
+        session_id: str,
+        fragment_ids: set[str] | list[str] | tuple[str, ...] | None,
+    ) -> dict[str, str]:
+        """Remove and return a session's refs, or only those that the given
+        fragments own.
+
+        Thread safety: callers must hold ``self._lock``.
+        """
+        if fragment_ids is None:
+            return self._sources_by_session_and_coord.pop(session_id, {})
+
+        fragment_id_set = set(fragment_ids)
+        coord_map = self._sources_by_session_and_coord.get(session_id)
+        if not fragment_id_set or coord_map is None:
+            return {}
+
+        removed_refs: dict[str, str] = {}
+        for coordinates, source_id in list(coord_map.items()):
+            entry = self._sources.get(source_id)
+            if entry is not None and entry.fragment_id in fragment_id_set:
+                removed_refs[coordinates] = coord_map.pop(coordinates)
+
+        if not coord_map:
+            self._sources_by_session_and_coord.pop(session_id, None)
+        return removed_refs
 
     def remove_orphaned_sources(self) -> None:
         """Delete sources no longer referenced by any session."""
@@ -238,6 +315,9 @@ class DataframeSourceManager:
             referenced: set[str] = set()
             for coord_map in self._sources_by_session_and_coord.values():
                 referenced.update(coord_map.values())
+            for holds in self._held_sources_by_session.values():
+                for held_refs in holds.values():
+                    referenced.update(held_refs.values())
 
             orphaned = [
                 source_id for source_id in self._sources if source_id not in referenced

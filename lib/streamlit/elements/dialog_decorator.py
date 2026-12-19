@@ -205,7 +205,9 @@ def dialog_decorator(
     when the script creates the widget, so read the widget's new value from
     Session State with its key. If the widget is inside a fragment, the
     interaction only reruns that fragment, so the dialog opens without a
-    full-app rerun.
+    full-app rerun. To skip the rerun, call ``st.stop()`` in the callback
+    after calling the dialog function. Streamlit still reruns the app if it
+    was still running when the user triggered the callback.
 
     Calling ``st.sidebar`` in a dialog function is not supported.
 

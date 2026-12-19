@@ -15,6 +15,31 @@
 import streamlit as st
 from streamlit import runtime
 
+# st.stop() in a widget callback skips the rerun, so the page stays as it is.
+st.session_state.app_runs = st.session_state.get("app_runs", 0) + 1
+st.write(f"App runs: {st.session_state.app_runs}")
+st.write(f"Clicks: {st.session_state.get('clicks', 0)}")
+
+
+def count_and_stop() -> None:
+    st.session_state.clicks = st.session_state.get("clicks", 0) + 1
+    st.stop()
+
+
+@st.dialog("Dialog without rerun")
+def stop_dialog() -> None:
+    st.write("Opened without a rerun")
+
+
+def open_dialog_and_stop() -> None:
+    stop_dialog()
+    st.stop()
+
+
+st.button("Count without rerun", on_click=count_and_stop)
+st.button("Open dialog without rerun", on_click=open_dialog_and_stop)
+st.button("Refresh")
+
 st.text("Text before stop")
 
 # Since st.stop() throws an intentional exception, we want this to run

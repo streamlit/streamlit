@@ -1693,6 +1693,122 @@ def test_interactions_in_two_fragments_rerun_whole_app() -> None:
     assert [c.value for c in at.checkbox] == [True, True]
 
 
+def _stop_in_callback_script() -> None:
+    import streamlit as st
+
+    st.session_state.setdefault("main_runs", 0)
+    st.session_state.main_runs += 1
+
+    @st.dialog("Details")
+    def details() -> None:
+        st.text("dialog body")
+        st.button("Ping", key="ping")
+
+    def count_and_stop() -> None:
+        st.session_state.clicks = st.session_state.get("clicks", 0) + 1
+        st.stop()
+
+    def open_and_stop() -> None:
+        details()
+        st.stop()
+
+    st.title("Main")
+    st.button("Count", key="count", on_click=count_and_stop)
+    st.button("Open", key="open", on_click=open_and_stop)
+
+    @st.fragment
+    def counter() -> None:
+        st.text(f"main_runs={st.session_state.main_runs}")
+        st.button("Fragment count", key="fragment_count", on_click=count_and_stop)
+
+    counter()
+
+
+def test_stop_in_callback_keeps_page_without_rerun() -> None:
+    """st.stop() in a callback runs it without rerunning the script or a fragment."""
+    at = AppTest.from_function(_stop_in_callback_script).run()
+
+    at.button(key="count").click().run()
+
+    assert at.session_state.clicks == 1
+    assert at.session_state.main_runs == 1
+    assert at.title[0].value == "Main"
+    assert [b.label for b in at.button] == ["Count", "Open", "Fragment count"]
+
+    at.button(key="fragment_count").click().run()
+
+    assert at.session_state.clicks == 2
+    assert at.text.values == ["main_runs=1"]
+
+
+def test_stop_in_callback_shows_dialog_over_kept_page() -> None:
+    """A dialog that a stopping callback opens shows over the kept page."""
+    at = AppTest.from_function(_stop_in_callback_script).run()
+    at.button(key="open").click().run()
+
+    assert at.text.values == ["main_runs=1", "dialog body"]
+
+    at.button(key="ping").click().run()
+
+    assert at.session_state.main_runs == 1
+    assert at.title[0].value == "Main"
+    assert at.text.values == ["main_runs=1", "dialog body"]
+
+
+def _stop_in_callback_redraw_script() -> None:
+    import streamlit as st
+
+    @st.dialog("Row")
+    def row_details(row: int) -> None:
+        st.text(f"row {row}")
+        if row == 1:
+            st.button("Delete", key="delete")
+
+    def open_row(row: int) -> None:
+        row_details(row)
+        st.stop()
+
+    def show_container_and_stop() -> None:
+        with st.container():
+            st.text("from the callback")
+        st.stop()
+
+    st.title("Main")
+    st.button("Row 1", key="row_1", on_click=open_row, args=(1,))
+    st.button("Row 2", key="row_2", on_click=open_row, args=(2,))
+    st.button("Container", key="container", on_click=show_container_and_stop)
+
+
+def test_stop_in_callback_reopened_dialog_drops_previous_content() -> None:
+    """A dialog that a stopping callback reopens with fewer elements doesn't
+    keep the elements of its previous open.
+    """
+    at = AppTest.from_function(_stop_in_callback_redraw_script).run()
+    at.button(key="row_1").click().run()
+
+    assert at.text.values == ["row 1"]
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container", "delete"]
+
+    at.button(key="row_2").click().run()
+
+    assert at.text.values == ["row 2"]
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container"]
+    assert at.title[0].value == "Main"
+
+
+def test_stop_in_callback_container_replaces_element() -> None:
+    """A container that a stopping callback writes over an element replaces
+    it instead of failing to parse.
+    """
+    at = AppTest.from_function(_stop_in_callback_redraw_script).run()
+    at.button(key="container").click().run()
+
+    assert not at.exception
+    assert at.text.values == ["from the callback"]
+    assert len(at.title) == 0
+    assert [b.key for b in at.button] == ["row_1", "row_2", "container"]
+
+
 def test_session_state_get_returns_script_value() -> None:
     """``AppTest.session_state.get`` returns a key the script set."""
 
