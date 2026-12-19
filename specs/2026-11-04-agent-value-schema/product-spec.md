@@ -88,8 +88,9 @@ A value that passes can still be refused, for things no schema here states:
 - text whose UTF-16 length exceeds `max_chars`;
 - a range or a list of rows out of order.
 
-v1's two shorthands still apply on top of the schema: `null` resets or clears a widget, and
-a one-item list stands for the single value the schema names.
+v1's shorthands still apply on top of the schema: `null` resets or clears a widget, a
+one-item list stands for the single value the schema names, and on a widget with a closed
+list of options, a number stands for the option it spells, such as `2` for `"2"`.
 
 Five rules follow:
 
@@ -172,8 +173,8 @@ Left unchanged, and why:
 - **`uniqueItems` on `st.multiselect`.** A correct browser can repeat a label: "Select
   all" over options that share a label, or a `default` that repeats one.
 
-`maxLength` counts code points, while `max_chars` counts UTF-16 code units, as the browser
-does. So text with emoji can pass `maxLength` and still be refused, which is the
+`max_chars` counts UTF-16 code units, as the browser does, while `maxLength` counts code
+points. So text with emoji can pass `maxLength` and still be refused, which is the
 "necessary, not sufficient" rule at work.
 
 #### Where the keywords come from
@@ -305,19 +306,19 @@ A request selects rows 0 and 2:
 - **A request replaces the whole selection**, as a browser's message does. A list left
   out is empty, so leaving out `columns` clears the selected columns.
 - **Every list is declared.** A list for a mode that is not enabled is
-  `{"type": "array", "maxItems": 0}`, so the reported value, which always carries all
-  three lists, matches the schema.
+  `{"type": "array", "maxItems": 0}`, and so is every list of a table with no rows, where
+  the browser turns selection off. So the reported value, which always carries all three
+  lists, matches the schema.
 - **Rows** are integer positions in the data the app passed, the same order
   `data.preview` lists them in, from `minimum: 0` to `maximum: row_count - 1`.
   - `single-row` and `single-row-required` add `maxItems: 1`.
-  - `single-row-required` also adds `minItems: 1` when the table has rows, because the
-    browser always keeps one row selected.
+  - `single-row-required` also adds `minItems: 1` when the table has rows, and lists
+    `rows` in the selection's `required`, because the browser always keeps one row
+    selected.
   - Rows go in ascending order, as the browser sends them. Another order is refused
     rather than sorted, like a reversed range, because #17782 stops adjusting sent
     values. The schema cannot state the order, so the error asks for ascending rows.
   - `uniqueItems` holds, because a row is a position.
-  - A table with no rows gets `{"type": "array", "maxItems": 0}` for rows and cells, like
-    a mode that is not enabled, rather than `maximum: -1`.
   - A lazily loaded table of unknown size states no `maximum`.
 - **Columns** are names as `data.columns` spells them.
   - `data.columns` also lists index columns, an unnamed one as `__index_level_0__`.
@@ -352,7 +353,7 @@ than refusing them. A client's selection reaches the app unchecked. Item 8 names
 `selection_mode` and bounds, so it has to grow to refuse everything the schema rules out:
 
 - an unknown key;
-- a list for a mode that is not enabled;
+- a list for a mode that is not enabled, or a column of a table with no rows;
 - a row out of range;
 - an unknown column, or an index column;
 - too many items, or a repeated row;
@@ -360,9 +361,9 @@ than refusing them. A client's selection reaches the app unchecked. Item 8 names
 - rows out of order.
 
 It also has to compare column names as text, and keep a `multi-cell` list as sent, which
-today's check of programmatic selections empties. A browser session drops a value from
-the list above, as #17717 does with every refused value, and the agent API refuses it
-with `invalid_value`.
+today's check of programmatic selections empties. A browser session ignores a selection
+that breaks one of these rules, as #17717 does with every refused value, and the agent API
+refuses it with `invalid_value`.
 
 Chart selections follow the same pattern with #17717 item 12. They are harder, because a
 selected point is identified by library-specific data values rather than by position; see
@@ -372,21 +373,32 @@ selected point is identified by library-specific data values rather than by posi
 
 #### On the server: the schema first, then the widget
 
-Each `widget_state` value, and each trigger's `value`, is first normalized by v1's rules:
-`null`, a one-item list for a single value, and a whole float such as `1.0` read as an
-integer wherever the schema says `integer`, at any depth, so a selected row of `1.0`
-is row 1. It is then checked against its element's `value_schema`, before it is encoded.
+Each `widget_state` value, and each trigger's `value`, is first normalized by v1's rules,
+at any depth:
+
+- `null` is not checked: it resets or clears.
+- A one-item list stands for a single value.
+- A number is read as text wherever the schema says `string` on a widget with a closed
+  list of options, so `2` selects the option `"2"`. Free text, including a widget that
+  accepts new options, still refuses a number.
+- A whole float such as `1.0` is read as an integer wherever the schema says `integer`,
+  so a selected row of `1.0` is row 1.
+
+The value is then checked against its element's `value_schema`, before it is encoded.
 
 - **This replaces `_check_json_type`.** Nested selections get checked, and so do trigger
   payloads such as `st.chat_input` text against `maxLength`.
 - **The widget's own check from #17782 runs next.** It decides everything a schema cannot:
   options, `required`, UTF-16 length, order, and labels shared by several options.
 - **An unchanged value skips both checks.** A value that equals the element's reported
-  `value` after normalization is left out of the request, as #17782 leaves out a value
-  whose wire form equals the stored one. The two are compared as canonical JSON, with
-  sorted keys, as retry matching compares requests. That needs no encoding, a selection
-  whose keys come in another order still counts as unchanged, and `true` never equals
-  `1`. So sending back an unreconciled reported value is accepted and changes nothing.
+  `value` after normalization is left out of the encoded widget states, as #17782 leaves
+  out a value whose wire form equals the stored one. It still counts for the form and
+  fragment rules, so an unchanged form field still needs its form's submit trigger. The
+  two are compared as canonical JSON, with sorted keys, as retry matching compares
+  requests. That needs no encoding, a selection whose keys come in another order still
+  counts as unchanged, and `true` never equals `1`. So sending back an unreconciled
+  reported value is accepted and changes nothing. A trigger reports no value, so its
+  payload is always checked.
 - **The validator supports only the keywords the snapshot emits:** `type`, `format`,
   `minimum`, `maximum`, `maxLength`, `pattern`, `items`, `prefixItems`, `minItems`,
   `maxItems`, `uniqueItems`, `properties`, `required`, `additionalProperties`, and
@@ -409,16 +421,16 @@ The `jsonschema` package is not used at runtime, for three reasons:
 
 - It reaches Streamlit only through Altair, whose `jsonschema>=3.0` floor admits versions
   without Draft 2020-12.
-- Its messages quote the value ("'hunter2' is too long"), while agent errors never quote
-  a sent value, because it may be a password.
+- Its messages quote the value ("'hunter2' is too long"), while agent errors quote a sent
+  value only where it should name an option, never free text, which may be a password.
 - A closed vocabulary does not need a general validator.
 
 #### In the response: every invalid value at once
 
 When a request is refused with `invalid_value`, `error.violations` lists each value that
-fails, in request order. Each entry carries the element's `key`, a
-[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) `path` into the value (`""` for the
-whole value), and a `message`:
+fails, once, in request order. Each entry carries the element's `key`, a
+[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) `path` to where the value first
+fails (`""` for the whole value), and a `message`:
 
 ```json
 {
@@ -444,9 +456,10 @@ whole value), and a `message`:
 `error.message` stays the first violation's message, so v1 clients read the same text as
 before.
 
-Addressing errors such as `unknown_key`, `not_on_page`, and `disabled_widget` still answer
-on their own, and the first one wins. They mean the client is working from a stale
-snapshot, and listing value errors from that snapshot would not help.
+Errors about the element a request names, such as `unknown_key`, `not_on_page`, and
+`disabled_widget`, still refuse the request on their own: the first one is the whole
+response, with no `violations`. They mean the client is working from a stale snapshot, and
+listing value errors from that snapshot would not help.
 
 No check changes state, so checking past the first invalid value is safe: nothing runs
 until every value passes.
@@ -457,8 +470,9 @@ The OpenAPI document describes `value_schema` as a `ValueSchema` component. It l
 supported keywords and allows others, because later versions may add them. The protocol
 description tells clients how to use it:
 
-- Validate a value against its `value_schema` before sending it, and skip the check for
-  `null`.
+- Validate a value against its `value_schema` before sending it, in the form `value` is
+  reported: a single value bare rather than in a one-item list, and an option as the
+  snapshot spells it. Skip the check for `null`.
 - A changed value that fails is always refused.
 - A value that passes may still be refused, for the reasons the `widget_state` field
   lists.
@@ -485,8 +499,8 @@ can pass them through.
   assertion, and a test sends each one back and expects it accepted.
 - **Edges.** For each keyword a widget emits, the test sends the widget's own check a
   value just inside the bound, which must be accepted, and one just outside, which must
-  be refused. Run at both edges, this catches a schema that is looser or stricter than the
-  server at that edge, such as `maximum: row_count` where `row_count - 1` is meant.
+  be refused. Testing both sides of each bound catches a schema that is looser or stricter
+  than the server's check, such as `maximum: row_count` where `row_count - 1` is meant.
 - **Vocabulary.** The coverage test fails on any keyword outside the vocabulary above,
   and the snapshot-validation test checks every emitted schema against the `ValueSchema`
   component.
@@ -499,7 +513,7 @@ can pass them through.
 | 2 | The keywords in [Keywords per widget](#keywords-per-widget), through new `agent_spec` builder parameters. | #17782, so the widgets refuse what the keywords rule out |
 | 3 | Dataframe selections: the description, the codec (the value travels as JSON text in `string_value`), and the snapshot changes. The schema needs the row count, so it is built only for agent sessions, like `data`. | #17717 item 8, in the same PR or before it |
 
-When these land, the agent spec needs these edits:
+When these land, the agent spec and the MCP endpoint spec need these edits:
 
 - [Actions in v1](../2026-08-28-agent-app-interface/product-spec.md#actions-in-v1):
   - "Legal values stay in `props`. No `enum` and no bounds" keeps "no `enum`" and adds the
@@ -513,8 +527,10 @@ When these land, the agent spec needs these edits:
   dataframe selections leave the selections row, while chart selections, data editor
   edits, and button columns stay.
 - Follow-up #8 starts with chart selections. The smaller follow-up "Values" item drops
-  the `value_schema` keywords and keeps the per-key note and the large integers.
+  the `value_schema` keywords.
 - The success criterion on reported values gains the exception for unreconciled values.
+- The essentials the [MCP endpoint spec](../2026-10-15-agent-app-mcp-endpoint/product-spec.md)
+  lists for the tool text: `value_schema` also states limits.
 
 ## Alternatives considered
 
@@ -568,9 +584,9 @@ When these land, the agent spec needs these edits:
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Server-side only, and it changes nothing for browser sessions beyond what #17717 already does. |
+| Works on SiS, Cloud, etc? | ✅ Server-side only. Browser sessions change only where this spec widens #17717 item 8: a browser session ignores a selection that breaks one of its rules, as it ignores every value #17717 refuses. |
 | No breaking API changes | ✅ No `st.*` signature changes. The changes are additive within `schema_version: 1`: new keywords in `value_schema`, `error.violations`, and a selectable dataframe that gains `action`, `value`, and `value_schema` and loses `support`. The agent spec anticipated that last one: "a later revision can accept the action and drop the field." A request v1 accepted and this spec refuses is either already refused by #17782 or out of shape for a selection, which v1 could not set. |
 | No new dependencies | ✅ The validator is in-house. `jsonschema` stays test-only, where it is already used. |
 | Metrics collected | No. The agent API's request counts are unchanged. |
-| Any security/legal impact? | ✅ Positive. Client selections are checked on the server for the first time, through #17717 item 8. Errors never quote a sent value. A selection exposes nothing new: the browser can select any row the app shows. |
-| Any docs changes needed? | The served protocol description (the `value_schema`, `widget_state`, and `invalid_value` text, plus the `ValueSchema` component), and the agent API section of the embedded skill's `references/testing.md`. |
+| Any security/legal impact? | ✅ Positive. Client selections are checked on the server for the first time, through #17717 item 8. Errors never quote sent free text. A selection exposes nothing new: the browser can select any row the app shows. |
+| Any docs changes needed? | The served protocol description (the `value_schema`, `widget_state`, and `invalid_value` text, plus the `ValueSchema` component); the hand-written overview and MCP `interact` tool text in `protocol.py`, which name `props` as the place for bounds and give selecting a table row as the `action_unsupported` example; and the embedded skill's `references/agent-api.md`. |
