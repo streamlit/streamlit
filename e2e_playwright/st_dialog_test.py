@@ -1470,6 +1470,12 @@ def test_dialog_opened_from_callback(app: Page):
     expect(dialog.get_by_text("Opened from fragment", exact=True)).to_be_visible()
     expect(app_runs).to_have_text("Callback dialog app runs: 3")
 
+    # A dialog opened from the fragment also reruns on its own.
+    get_button(dialog, "Rerun callback dialog").click()
+    expect(dialog.get_by_text("Callback dialog runs: 5", exact=True)).to_be_visible()
+    wait_for_app_run(app)
+    expect(app_runs).to_have_text("Callback dialog app runs: 3")
+
     app.keyboard.press("Escape")
     expect(dialog).not_to_be_attached()
 
