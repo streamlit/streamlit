@@ -97,19 +97,19 @@ export function clampPopoverSize({
 }
 
 /**
- * Hide the body while its trigger is not rendered (e.g. its tab was switched
- * away). Otherwise `shift` pins the body to the viewport corner. Uses
- * `display` because widget labels set `visibility: visible` explicitly.
+ * Hides the popover body while its trigger is hidden (e.g. in an inactive
+ * tab), where `shift` would pin it to the viewport corner. Uses `display`
+ * because widget labels set `visibility: visible`, which beats an inherited
+ * `visibility: hidden`.
  */
 const hideWhileTriggerHidden: Middleware = {
   name: "hideWhileTriggerHidden",
-  fn({ elements }) {
-    const { reference } = elements
+  fn({ elements: { reference, floating } }) {
     const isTriggerHidden =
       reference instanceof Element &&
       typeof reference.checkVisibility === "function" &&
       !reference.checkVisibility()
-    elements.floating.style.display = isTriggerHidden ? "none" : ""
+    floating.style.display = isTriggerHidden ? "none" : ""
     return {}
   },
 }
@@ -321,19 +321,17 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         })
       },
     })
+    const extraMiddleware = [sizeMiddleware, hideWhileTriggerHidden]
     if (!isInSidebar) {
       // Still apply `size` for narrow embeds, but skip the flip/shift boundary
       // override — defaults already use the viewport for `position: fixed`.
-      return {
-        ...base,
-        extraMiddleware: [sizeMiddleware, hideWhileTriggerHidden],
-      }
+      return { ...base, extraMiddleware }
     }
     return {
       ...base,
       flipOptions: { boundary },
       shiftOptions: { padding: SHIFT_VIEWPORT_PADDING, boundary },
-      extraMiddleware: [sizeMiddleware, hideWhileTriggerHidden],
+      extraMiddleware,
     }
   }, [
     open,
@@ -361,14 +359,8 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // popover fires its blur/change handlers before we close, ensuring its
   // value is committed to Streamlit's widget state before the rerun.
   //
-  // The click listener runs in the capture phase because React Aria's
-  // `usePress` (tabs, checkboxes, radios, RAC buttons) stops click propagation,
-  // so a bubble-phase listener would never see those clicks. The close itself
-  // waits until the click finishes dispatching, so the clicked widget's own
-  // update stays first in the rerun batch; a dialog opened from this popover
-  // then keeps its fragment-scoped rerun. If an earlier event already queued a
-  // flush (e.g. a slider commits on pointerup), the close runs immediately so
-  // it joins that batch instead of sending a second rerun.
+  // The click listener uses the capture phase because React Aria's `usePress`
+  // (tabs, checkboxes, radios, RAC buttons) stops click propagation.
   useEffect(() => {
     if (!open) return
 
@@ -409,6 +401,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         isInsidePopoverOrOverlay(e.target as Node)
       interactionInsideRef.current = false
       if (skip) return
+      // Close after the click finishes dispatching, so the clicked widget's
+      // update comes first and sets the rerun's fragment scope (a dialog
+      // opened from this popover keeps its fragment-scoped rerun). If a flush
+      // is already queued (e.g. a slider commits on pointerup), close now to
+      // join that batch instead of sending a second rerun.
       if (widgetMgr.hasPendingFlush()) {
         handleClose()
       } else {
@@ -460,11 +457,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
   }, [open, handleClose, scheduleClose, widgetMgr])
 
-  // Widgets in the body can portal their dropdowns and calendars outside it
-  // (React Aria portals to document.body without an overlay root). React
-  // events follow the React tree through portals, so this handler marks those
-  // presses as inside. It runs after the document capture listener above and
-  // overrides its DOM-based result.
+  // Marks presses from the body's React subtree as inside, since React events
+  // follow the React tree through portals. This covers widget dropdowns and
+  // calendars that React Aria portals to document.body without an overlay
+  // root. It runs after the document capture listener and overrides its
+  // DOM-based result.
   const handleBodyPointerDownCapture = useCallback((): void => {
     interactionInsideRef.current = true
   }, [])

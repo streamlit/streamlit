@@ -687,8 +687,8 @@ def test_popover_in_tab_closes_on_tab_switch(app: Page):
     commits a pending text input value from inside it.
 
     Regression test for https://github.com/streamlit/streamlit/issues/17901:
-    React Aria stops the tab click's propagation, so the popover stayed open
-    and pinned to the page corner once its trigger was hidden.
+    React Aria stops the tab click's propagation, which must not leave the
+    popover open and pinned to the page corner once its trigger is hidden.
     """
     popover_container = open_popover(app, "popover in tab")
     # Type without pressing Enter, so the value commits only on blur.

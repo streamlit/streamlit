@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { type MouseEvent, type ReactElement, useContext } from "react"
+import { type ReactElement, useContext } from "react"
 
 import { screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
@@ -293,17 +293,15 @@ describe("Popover container", () => {
     expect(screen.getByText("test")).toBeVisible()
     await waitPastOpenGuard()
 
-    await user.click(screen.getByRole("tab", { name: "B" }))
-    expect(screen.getByRole("tab", { name: "B" })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    )
+    const tabB = screen.getByRole("tab", { name: "B" })
+    await user.click(tabB)
+    expect(tabB).toHaveAttribute("aria-selected", "true")
     await waitFor(() => {
       expect(screen.queryByText("test")).not.toBeInTheDocument()
     })
   })
 
-  it("hides the body while its trigger is not rendered", async () => {
+  it("hides the body while its trigger is hidden", async () => {
     // A tab switch hides the trigger before the click closes the popover;
     // the body must not jump to the viewport corner in between.
     const user = userEvent.setup()
@@ -317,40 +315,38 @@ describe("Popover container", () => {
     const body = screen.getByTestId("stPopoverBody")
     expect(body).toBeVisible()
 
-    // jsdom has no checkVisibility, so stub it on the positioning reference
-    // (the trigger wrapper) and reposition via a scroll event.
-    const reference = screen.getByTestId("stPopover").firstElementChild
-    let isTriggerRendered = false
-    Object.defineProperty(reference, "checkVisibility", {
+    // jsdom has no checkVisibility, so stub it on the trigger wrapper (the
+    // positioning reference). A scroll event reruns the middleware.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    let isTriggerVisible = false
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
       configurable: true,
-      value: () => isTriggerRendered,
+      value: () => isTriggerVisible,
     })
     window.dispatchEvent(new Event("scroll"))
     await waitFor(() => {
       expect(body).not.toBeVisible()
     })
     // Hidden, not closed: the popover stays open until a click dismisses it.
-    expect(screen.getByTestId("stPopoverBody")).toBe(body)
+    expect(body).toBeInTheDocument()
     expect(screen.getByTestId("stPopoverButton")).toHaveAttribute(
       "aria-expanded",
       "true"
     )
 
-    isTriggerRendered = true
+    isTriggerVisible = true
     window.dispatchEvent(new Event("scroll"))
     await waitFor(() => {
       expect(body).toBeVisible()
     })
   })
 
-  it("stays open when clicking content its children portal outside any overlay root", async () => {
+  it("stays open when clicking a child portaled outside any overlay root", async () => {
     // React Aria portals widget dropdowns (e.g. selectbox options) to
-    // document.body without an overlay root, and stops the click's
-    // propagation. The popover counts presses in its React subtree as inside.
+    // document.body without an overlay root. The popover counts presses in
+    // its React subtree as inside.
     const user = userEvent.setup()
-    const handleOptionClick = vi.fn((e: MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation()
-    })
+    const handleOptionClick = vi.fn()
     render(
       <Popover {...getProps()}>
         <div>test</div>
@@ -369,7 +365,7 @@ describe("Popover container", () => {
 
     await user.click(screen.getByRole("button", { name: "portaled option" }))
     expect(handleOptionClick).toHaveBeenCalledOnce()
-    // Give a deferred close the chance to run before asserting.
+    // Wait so a deferred close, if any, would have run.
     await waitPastOpenGuard()
     expect(screen.getByText("test")).toBeVisible()
   })
@@ -825,6 +821,7 @@ describe("Dynamic popover (widget mode)", () => {
     await waitFor(() => {
       expect(screen.queryByText("content")).not.toBeInTheDocument()
     })
+    // Wait so a second rerun, if any, would have been sent.
     await waitPastOpenGuard()
 
     expect(sendRerunBackMsg).toHaveBeenCalledOnce()
