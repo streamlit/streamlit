@@ -1403,24 +1403,18 @@ class ScriptRunnerTest(unittest.TestCase):
         mock_runtime = Runtime._instance
         assert mock_runtime is not None
         mock_runtime.media_file_mgr.restore_session_refs = MagicMock()
-
-        scriptrunner = TestScriptRunner("widgets_script.py")
-        scriptrunner.request_rerun(RerunData())
-        scriptrunner.start()
-        require_widgets_deltas([scriptrunner])
-        mock_runtime.media_file_mgr.restore_session_refs.assert_not_called()
-
         media_refs = {"1.0": "file_id"}
         mock_runtime.media_file_mgr.clear_session_refs.return_value = media_refs
         dataframe_refs = {"1.1": "source_id"}
         mock_runtime.dataframe_source_mgr.clear_session_refs.return_value = (
             dataframe_refs
         )
-        states = WidgetStates()
-        button_id = scriptrunner.get_widget_id("button", "button")
-        _create_widget(button_id, states).trigger_value = True
-        scriptrunner.clear_forward_msgs()
-        scriptrunner.request_rerun(RerunData(widget_states=states))
+
+        # The interaction's run is the first one this runner starts, as for a
+        # click after the previous runner finished the page.
+        scriptrunner = TestScriptRunner("widgets_script.py")
+        scriptrunner.request_rerun(RerunData(widget_states=WidgetStates()))
+        scriptrunner.start()
         scriptrunner.join()
 
         patched_call_callbacks.assert_called_once()
@@ -1434,14 +1428,56 @@ class ScriptRunnerTest(unittest.TestCase):
             scriptrunner,
             [
                 ScriptRunnerEvent.SCRIPT_STARTED,
-                ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
-                ScriptRunnerEvent.SCRIPT_STARTED,
                 ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
                 ScriptRunnerEvent.SHUTDOWN,
             ],
         )
         # The script body never ran, so it wrote nothing.
         self._assert_text_deltas(scriptrunner, [])
+
+    @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
+    def test_stop_in_widget_callbacks_runs_script_after_cut_short_run(
+        self, patched_call_callbacks
+    ):
+        """A callback's st.stop() still runs the script when a rerun cut the
+        last full run short, so the page isn't left partly drawn.
+        """
+        patched_call_callbacks.side_effect = StopException()
+        mock_runtime = Runtime._instance
+        assert mock_runtime is not None
+        mock_runtime.media_file_mgr.restore_session_refs = MagicMock()
+
+        # widgets_script.py loops forever, so the interaction's rerun request
+        # cuts the first run short.
+        scriptrunner = TestScriptRunner("widgets_script.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        require_widgets_deltas([scriptrunner])
+
+        states = WidgetStates()
+        button_id = scriptrunner.get_widget_id("button", "button")
+        _create_widget(button_id, states).trigger_value = True
+        scriptrunner.clear_forward_msgs()
+        scriptrunner.request_rerun(RerunData(widget_states=states))
+        require_widgets_deltas([scriptrunner])
+        scriptrunner.request_stop()
+        scriptrunner.join()
+
+        patched_call_callbacks.assert_called_once()
+        mock_runtime.media_file_mgr.restore_session_refs.assert_not_called()
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        self._assert_text_deltas(
+            scriptrunner, ["False", "ahoy!", "0", "True", "loop_forever"]
+        )
 
     def test_missing_script(self):
         """Tests that we get an exception event when a script doesn't exist."""

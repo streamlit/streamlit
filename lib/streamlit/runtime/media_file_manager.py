@@ -235,9 +235,9 @@ class MediaFileManager:
         (This does not remove any files from the manager - you must call
         `remove_orphaned_files` for that.)
 
-        Should be called whenever ScriptRunner completes and when a session ends.
-        Returns the removed references, by coordinates, so that
-        `restore_session_refs` can put them back.
+        Call this when a full run starts and when a session ends. Returns the
+        removed references, by coordinates, so that `restore_session_refs` can
+        put them back.
 
         Safe to call from any thread.
         """
@@ -275,13 +275,20 @@ class MediaFileManager:
 
         Safe to call from any thread.
         """
+        if not refs:
+            return
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
             session_refs = self._files_by_session_and_coord[session_id]
             for coordinates, file_id in refs.items():
-                if file_id in self._file_metadata:
+                # A deferred download keeps its callable, not a stored file,
+                # until the user clicks it.
+                if (
+                    file_id in self._file_metadata
+                    or file_id in self._deferred_callables
+                ):
                     session_refs.setdefault(coordinates, file_id)
 
     def add(

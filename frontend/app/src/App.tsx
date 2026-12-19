@@ -2386,10 +2386,12 @@ export class App extends PureComponent<Props, State> {
       this.hasPendingFragmentFollowup = false
     }
 
-    // A run that stopped in its widget callbacks reran no fragment, so it
-    // restores the fragment timers its full-app NewSession cleared. Other
-    // finishes drop the saved timers, except an interrupt, which leaves them
-    // to the run that replaces it.
+    // Restore or drop the fragment timers saved at the last full-app
+    // NewSession:
+    // - FINISHED_IN_CALLBACKS restores them, because no fragment ran to
+    //   re-register them.
+    // - FINISHED_EARLY_FOR_RERUN keeps them for the run that replaces it.
+    // - Any other finish drops them.
     if (
       finishedRun &&
       status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
@@ -2728,11 +2730,11 @@ export class App extends PureComponent<Props, State> {
 
     const isFullRun =
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
-    const isPartialRun =
+    const skippedMainScript =
       status ===
         ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY ||
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
-    if (!isFullRun && !isPartialRun) {
+    if (!isFullRun && !skippedMainScript) {
       return
     }
 
@@ -2770,7 +2772,7 @@ export class App extends PureComponent<Props, State> {
     if (nextInterval > 0) {
       // Preserve the active countdown when a fragment-only run reapplies the
       // same interval, so frequent fragment runs cannot starve the page timer.
-      if (isPartialRun && this.pageAutoRerun?.interval === nextInterval) {
+      if (skippedMainScript && this.pageAutoRerun?.interval === nextInterval) {
         return
       }
       this.armPageAutoRerun(nextInterval)

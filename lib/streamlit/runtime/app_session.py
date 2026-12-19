@@ -271,6 +271,12 @@ class AppSession:
         self._run_on_save = config.get_option("server.runOnSave")
 
         self._scriptrunner: ScriptRunner | None = None
+        # Whether the current ScriptRunner's latest run is a full-app run.
+        self._running_full_run = False
+        # Whether a full run was cut short before it drew the whole page, and
+        # no full run has completed since. A callback's st.stop() then still
+        # runs the script, so the page isn't left partly drawn.
+        self._page_is_incomplete = False
         # Set while the session is settled: no run chain is going, and every
         # message the last one produced has been sent to the client. The agent
         # API answers a request only then, because nothing in the message
@@ -725,6 +731,10 @@ class AppSession:
                 # we don't send rerun requests to our existing ScriptRunner. Instead, we
                 # tell it to shut down. We'll then spin up a new ScriptRunner, below, to
                 # handle the rerun immediately.
+                if self._state == AppSessionState.APP_IS_RUNNING and (
+                    self._running_full_run
+                ):
+                    self._page_is_incomplete = True
                 self._scriptrunner.request_stop()
                 self._scriptrunner = None
             else:
@@ -806,6 +816,7 @@ class AppSession:
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
             script_entrypoint=self._script_data.script_entrypoint,
+            page_is_incomplete=self._page_is_incomplete,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:
@@ -1115,6 +1126,7 @@ class AppSession:
                 self._client_state.page_script_hash = page_script_hash
 
             self._clear_queue(fragment_ids_this_run)
+            self._running_full_run = not fragment_ids_this_run
 
             msg = self._create_new_session_message(
                 page_script_hash, run_descriptor, pages
@@ -1132,6 +1144,8 @@ class AppSession:
 
             if event == ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS:
                 status = ForwardMsg.FINISHED_SUCCESSFULLY
+                # A full run ended, so the frontend clears what it didn't draw.
+                self._page_is_incomplete = False
             elif event == ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS:
                 status = ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
             else:
@@ -1183,6 +1197,8 @@ class AppSession:
                     ForwardMsg.FINISHED_IN_CALLBACKS, run_descriptor
                 )
             )
+            if self._local_sources_watcher:
+                self._local_sources_watcher.update_watched_modules()
 
         elif event == ScriptRunnerEvent.SHUTDOWN:
             try:

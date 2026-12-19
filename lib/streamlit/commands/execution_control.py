@@ -44,6 +44,7 @@ from streamlit.runtime.scriptrunner import (
     RerunData,
     RerunException,
     ScriptRunContext,
+    StopException,
     get_script_run_ctx,
 )
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -96,12 +97,17 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     Streamlit will not run any statements after `st.stop()`.
     We recommend rendering a message to explain why the script has stopped.
 
-    When called in a widget callback, ``st.stop()`` also skips the rerun that
-    would follow the callback, so the app keeps showing its current elements.
-    This lets a callback update Session State, open a dialog, or show a toast
-    without rerunning the app. The rest of the app reflects the new Session
-    State values the next time it reruns. Any other elements that the callback
-    displays go to the top of the app and replace the elements there.
+    When called in a widget callback, ``st.stop()`` also skips the
+    interaction's remaining callbacks and the rerun that would follow, so the
+    app keeps showing its current elements. This lets a callback update
+    Session State, open a dialog, or show a toast without rerunning the app.
+    The rest of the app reflects the new Session State values the next time it
+    reruns. Any other elements that the callback displays go to the top of the
+    app and replace the elements there. Don't change a widget's value through
+    its key in such a callback: the widget keeps showing its old value and
+    sends it back on the next rerun. If the app was still running when the
+    user triggered the callback, Streamlit reruns the app anyway so that the
+    page isn't left half drawn.
 
     Examples
     --------
@@ -133,6 +139,10 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     ctx = get_script_run_ctx()
 
     if ctx and ctx.script_requests:
+        if ThreadState.get().run_location == RunLocation.CALLBACK:
+            # Halt the callback without a stop request, so the script runner
+            # can still run the script when the page is only partly drawn.
+            raise StopException()
         ctx.script_requests.request_stop()
         _force_yield_point()
 

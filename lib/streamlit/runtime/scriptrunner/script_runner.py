@@ -233,6 +233,7 @@ class ScriptRunner:
         on_script_error: OnScriptErrorHandler | None = None,
         local_sources_watcher: LocalSourcesWatcher | None = None,
         script_entrypoint: Callable[[], None] | None = None,
+        page_is_incomplete: bool = False,
     ) -> None:
         """Initialize the ScriptRunner.
 
@@ -292,6 +293,11 @@ class ScriptRunner:
         script_entrypoint
             Zero-argument callable invoked on each full rerun. If ``None``,
             the runner executes the script file.
+
+        page_is_incomplete
+            Whether the page is partly drawn because a full run was cut short,
+            for example when this runner replaces one that was still running.
+            A callback's ``st.stop()`` then still runs the script.
         """
         self._session_id = session_id
         self._main_script_path = main_script_path
@@ -307,6 +313,7 @@ class ScriptRunner:
         self._pages_manager = pages_manager
         self._local_sources_watcher = local_sources_watcher
         self._script_entrypoint = script_entrypoint
+        self._page_is_incomplete = page_is_incomplete
         self._requests = ScriptRequests()
         self._requests.request_rerun(initial_rerun_data)
 
@@ -662,6 +669,10 @@ class ScriptRunner:
                 "ScriptRunner._run_script must be called from the script thread."
             )
 
+        # Whether a rerun cut the last full run short, which leaves its page
+        # partly drawn. A callback's st.stop() then still runs the script.
+        page_is_incomplete = self._page_is_incomplete
+
         # An explicit loop instead of recursion to avoid stack overflows
         while True:
             # asyncio.run() clears the thread's current-loop reference. The
@@ -871,6 +882,7 @@ class ScriptRunner:
                 ctx: ScriptRunContext = ctx,
                 rerun_data: RerunData = rerun_data,
                 fragment_ids_this_run: list[str] | None = fragment_ids_this_run,
+                page_is_incomplete: bool = page_is_incomplete,
             ) -> None:
                 # Skip modified_sys_path for callable entrypoints: their module
                 # is already imported, and prepending its directory can
@@ -890,12 +902,19 @@ class ScriptRunner:
                         or rerun_data.replay_trigger_states is not None
                         or rerun_data.replay_trigger_values is not None
                     ):
-                        self._session_state.on_script_will_rerun(
-                            rerun_data.widget_states,
-                            replay_trigger_states=rerun_data.replay_trigger_states,
-                            replay_trigger_values=rerun_data.replay_trigger_values,
-                            is_history_navigation=rerun_data.is_history_navigation,
-                        )
+                        try:
+                            self._session_state.on_script_will_rerun(
+                                rerun_data.widget_states,
+                                replay_trigger_states=rerun_data.replay_trigger_states,
+                                replay_trigger_values=rerun_data.replay_trigger_values,
+                                is_history_navigation=rerun_data.is_history_navigation,
+                            )
+                        except StopException:
+                            # st.stop() in a callback skips the rerun, so the
+                            # page stays as it is. A page that a cut-short run
+                            # left partly drawn gets the rerun anyway.
+                            if not page_is_incomplete:
+                                raise
                         # Check for pending rerun/stop requests while
                         # has_script_started is still False so on_script_finished
                         # preserves this run's widget values.  On the normal path a
@@ -1056,8 +1075,9 @@ class ScriptRunner:
                 # A rerun request stops full scripts and fragments with the same event.
                 finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN
             elif premature_stop and run_without_errors and not ctx.has_script_started:
-                # A StopException, such as st.stop() in a widget callback, ended
-                # the run before its body started.
+                # A StopException ended the run before its body started:
+                # st.stop() in a widget callback, or a stop request (the Stop
+                # button, a session shutdown) that arrived during the callbacks.
                 finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
                 media_file_mgr.restore_session_refs(media_refs_before_run)
                 dataframe_source_mgr.restore_session_refs(dataframe_refs_before_run)
@@ -1101,6 +1121,9 @@ class ScriptRunner:
             # # script without meaning to.
             _log_if_error(_clean_problem_modules)
 
+            if not rerun_data.fragment_id_queue and ctx.has_script_started:
+                page_is_incomplete = rerun_exception_data is not None
+
             if rerun_exception_data is not None:
                 rerun_data = rerun_exception_data
             else:
@@ -1137,9 +1160,10 @@ class ScriptRunner:
         self.on_event.send(self, event=event, run_descriptor=run_descriptor)
 
         # Skip orphan cleanup when:
-        # - The body never ran: this run already cleared session refs and
-        #   registered nothing, so collecting now would delete files the app
-        #   still displays. The next run that renders re-registers them.
+        # - The body never ran: it registered nothing, and the page still shows
+        #   an earlier run's elements (a run that stopped in its callbacks
+        #   restored their refs), so collecting now could delete files they
+        #   use. The next run that renders re-registers them.
         # - No Runtime singleton exists: get_instance() would raise on the
         #   script thread. There is nothing registered to collect without a Runtime.
         if ctx.has_script_started and runtime.exists():

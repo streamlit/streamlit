@@ -269,6 +269,22 @@ class MediaFileManagerTest(TestCase):
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
+    def test_restore_session_refs_keeps_deferred_downloads(self):
+        """A restored deferred download keeps its callable through cleanup."""
+        file_id = self.media_file_manager.add_deferred(
+            lambda: b"data", "text/plain", "download"
+        )
+
+        removed = self.media_file_manager.clear_session_refs()
+        self.media_file_manager.restore_session_refs(removed)
+        self.media_file_manager.remove_orphaned_files()
+
+        assert file_id in self.media_file_manager._deferred_callables
+
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
     def test_add_file_already_exists_same_coord(self):
         """Adding a file that already exists results in just a single file in
         the manager.

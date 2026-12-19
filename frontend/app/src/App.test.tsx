@@ -6516,6 +6516,53 @@ describe("App", () => {
       }
     )
 
+    it("restores fragment timers saved before an interrupted full run", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+
+      const connectionManager = getMockConnectionManager()
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "myFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // A newer interaction replaces run_b during its callbacks, and the run
+      // that replaces it stops in its own callbacks.
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
+        { scriptRunId: "run_b" }
+      )
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_c" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_c" }
+      )
+
+      const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+        .length
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const fragmentTicks = vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.slice(callsBefore)
+        .filter(
+          call => call[0].toJSON().rerunScript?.fragmentId === "myFragmentId"
+        )
+      expect(fragmentTicks).toHaveLength(1)
+    })
+
     it("ignores an auto-rerun message without a fragment id", () => {
       vi.mocked(isEmbed).mockReturnValue(false)
       renderApp(getProps())
