@@ -16,12 +16,13 @@ file and schema browsers, hierarchical filters, and chat history lists.
 ```python
 event = st.tree("Catalog", catalog, on_select="rerun", key="catalog")
 if event.selection.ids:
-    show_table(event.selection.ids[0])
+    show_details(event.selection.ids[0])
 ```
 
 ## Problem
 
-Streamlit has no element for hierarchical data, and no list whose rows can be selected.
+Apart from `st.json`, which shows raw nested data, Streamlit has no element for
+hierarchical data, and no list whose rows can be selected.
 [#7947](https://github.com/streamlit/streamlit/issues/7947) (34 👍) asks for a tree view
 with checkboxes. The requests and workarounds fall into four groups:
 
@@ -100,7 +101,7 @@ st.tree(
     help: str | None = None,
     on_select: Literal["ignore", "rerun"] | WidgetCallback = "ignore",
     selection_mode: Literal["single", "multi"] = "single",
-    selection_default: dict | None = None,
+    selection_default: TreeStateInput | TreeState | None = None,
     on_action: Literal["ignore", "rerun"] | WidgetCallback = "ignore",
     expanded: bool | int = False,
     disabled: bool = False,
@@ -122,12 +123,13 @@ the return type, as they do for `st.dataframe` ($12, $13).
 | `help` | Tooltip next to the label. |
 | `on_select` | `"ignore"` (default): nothing can be selected. `"rerun"`: viewers can select items, and each change reruns the app. A callable: reruns the app and runs the callback before the script. |
 | `selection_mode` | `"single"` (default): one item is highlighted. `"multi"`: each item gets a checkbox. Applies only when `on_select` isn't `"ignore"`. |
-| `selection_default` | Selection for the first run, as `{"selection": {"ids": [...]}}`, the same shape as `st.session_state[key]`. |
+| `selection_default` | Initial selection, used while no selection is stored, as `{"selection": {"ids": [...]}}`. Assignments to `st.session_state[key]` take the same shape. |
 | `on_action` | `"ignore"` (default): item `actions` aren't shown. `"rerun"` or a callable: each item with `actions` gets a menu, and picking an action reruns the app. |
 | `expanded` | Initial expansion, using the `st.json` grammar: `False` (default) collapses every branch, `True` expands them all, and an integer expands that many levels, so `expanded=1` opens the top-level branches. |
 | `disabled` | Turns off selection and actions. Viewers can still expand and collapse. Has no effect on a read-only tree. |
+| `label_visibility` | `"visible"` (default), `"hidden"`, or `"collapsed"`, as for widgets. |
 | `width` | `"stretch"` (default), `"content"`, or pixels ($45). |
-| `height` | `"content"` (default) grows with the expanded items. Pixels or `"stretch"` make the tree scroll inside that height. |
+| `height` | `"content"` (default) grows with the expanded items. With pixels, the tree scrolls inside that height. `"stretch"` fills a fixed-height parent and scrolls inside it, and elsewhere matches the content, as for `st.tabs`. |
 
 ### Items
 
@@ -136,7 +138,7 @@ dict accepts these keys:
 
 | Key | Description |
 | --- | --- |
-| `label` | Required. Inline Markdown on one line, without links, truncated with an ellipsis. |
+| `label` | Required. Inline Markdown on one line, without links, truncated with an ellipsis. Hovering a truncated label shows it in full. |
 | `id` | A `str` or `int`, returned with its original type in the selection and action events. Defaults to `label`. |
 | `children` | Items nested under this one. An item with at least one child is a branch. |
 | `icon` | An emoji or a Material icon ($45). |
@@ -157,8 +159,8 @@ items = [
 ]
 ```
 
-When `on_select` or `on_action` is on, IDs must be unique across the whole tree, not only
-among siblings. `1` and `"1"` count as the same ID. A read-only tree accepts duplicates,
+When `on_select` or `on_action` isn't `"ignore"`, IDs must be unique across the whole
+tree, not only among siblings. `1` and `"1"` count as the same ID. A read-only tree accepts duplicates,
 because it returns nothing they could mix up.
 
 Labels repeat in many real trees, such as `__init__.py` in a file tree or Luxembourg in
@@ -174,9 +176,9 @@ event.selection.ids  # IDs of the selected items, in tree order
 event.action  # None, or {"id": "c3", "label": ":material/edit: Rename"}
 ```
 
-`TreeState` is a read-only attribute dictionary, like `DataframeState`, so
-`event["selection"]["ids"]` works too. `TreeItem` and `TreeState` are importable from
-`streamlit.typing`. With a `key`, `st.session_state[key]` holds the same value.
+`TreeState` is a read-only attribute dictionary, like `DataframeState`, and so are its
+`selection` and `action`, so `event["selection"]["ids"]` works too. `TreeItem`,
+`TreeState`, and `TreeStateInput` are importable from `streamlit.typing`. With a `key`, `st.session_state[key]` holds the same value.
 
 - `selection.ids` is a list in both modes, as `st.dataframe` rows are in `"single-row"`
   mode. It's always empty while `on_select="ignore"`.
@@ -207,7 +209,8 @@ During an `on_select` callback, it's `None`. A callable without a `key` is allow
     clear would be a new `selection_mode` value, as `"single-row-required"` is for
     `st.dataframe`.
 - A branch is selectable like a leaf, such as a table in a schema browser or a folder in
-  a file tree. The chevron toggles expansion without selecting. Clicking a branch with
+  a file tree. The chevron toggles expansion without selecting, and selecting doesn't
+  expand, so each click has one effect, as in React Aria. Clicking a branch with
   `selectable: False` toggles its expansion.
 
 **Multi (`selection_mode="multi"`):**
@@ -218,7 +221,8 @@ During an `on_select` callback, it's `None`. A callable without a `key` is allow
 - Checking or unchecking a branch applies to all of its selectable descendants in one
   interaction, which is one rerun ($34).
 - A branch shows as checked when all of its selectable descendants are checked, and as
-  partly checked when only some are.
+  partly checked when only some are. A selectable branch without selectable descendants
+  checks like a leaf.
 - `selection.ids` lists every item that shows as checked: leaves, and branches whose
   selectable descendants are all checked. Partly checked branches and items with
   `selectable: False` are never listed. Because IDs are unique, a filter such as
@@ -226,14 +230,12 @@ During an `on_select` callback, it's `None`. A callable without a `key` is allow
   first.
 - An item with `selectable: False` has no checkbox. Checking its parent still cascades
   through it to its selectable descendants.
-- On every run, the stored selection is brought in line with the current items in two
-  steps:
-  1. A checked branch checks all of its current selectable descendants, including ones
-     added since the last run.
-  2. A branch whose selectable descendants are all checked becomes checked.
-
-  `selection_default` and assigned selections go through the same steps. The tree's
-  return value in that run reports the result.
+- Branches follow their descendants. On every run, Streamlit reconciles the stored
+  selection with the current items, and a branch with selectable descendants is checked
+  only when all of them are. A checked branch that gains a child becomes partly checked,
+  so changing `items` never checks a leaf that viewers or the app didn't check.
+- `selection_default` and assigned selections check every selectable descendant of the
+  branches they list. The tree's return value in that run reports the result.
 
 ### Actions
 
@@ -262,8 +264,10 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
 - When the app sets the selection, through `selection_default` or `st.session_state`,
   the ancestors of the selected items expand so the selection is visible ($51). In multi
   mode, only the ancestors of the topmost selected items expand.
-- Expansion survives reruns. With a `key`, it also survives changes to `items` for every
-  branch whose ID still exists.
+- Expansion is tracked by each branch's path of IDs from the root, so same-named folders
+  in different parents, which read-only trees allow, open independently. Expansion
+  survives reruns. With a `key`, it also survives changes to `items` for every branch
+  whose path still exists.
 - A list where no item has children reserves no space for chevrons and renders like a
   plain list.
 
@@ -273,6 +277,7 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
   as for other widgets. Lists whose items change, such as chat history, need a `key`.
 - With a `key`, the selection keeps every ID that is still a selectable item and drops
   the rest without a rerun, as `st.multiselect` drops options that no longer exist ($40).
+  In multi mode, branches then follow their descendants.
 - Changing `selection_mode` resets the selection, because the modes read a selected
   branch differently: in multi mode it includes its subtree.
 - `help`, `width`, `height`, `expanded`, `disabled`, `label_visibility`, and item labels
@@ -300,15 +305,15 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
 - an invalid `selection_mode`, `expanded`, `width`, or `height`
 - `selection_default` with `on_select="ignore"`
 - a callable `on_select`, or `on_action` other than `"ignore"`, inside a form
-- assigning `action` through `st.session_state`, or assigning a state with the wrong
-  structure
+- an `action` other than `None` in `selection_default` or an assignment through
+  `st.session_state`, or a state with the wrong structure
 
 **Raise even though they depend on the data.** Each of these would otherwise give wrong
 results or silently change meaning ($23):
 
 - an item that isn't a string or a dict
 - a dict without `label`, or with an unknown key (a typo like `"childern"` would quietly
-  make a leaf)
+  make a leaf). The error names the key and lists the supported ones.
 - an `id` that isn't a `str` or `int`, or `actions` that isn't a list of strings
 - duplicate IDs in a tree with `on_select` or `on_action` on
 - duplicate action labels within one item, as in `st.menu_button`
@@ -325,16 +330,19 @@ IDs that disappear when `items` change are dropped without a log.
 
 ### Accessibility
 
-- The tree uses the React Aria `Tree` component, which follows the ARIA treegrid pattern:
+- The tree follows the ARIA treegrid pattern through the React Aria `Tree` component:
   - Arrow keys move between items, and Right and Left expand and collapse.
   - Home and End work, and typing jumps to a matching item.
-  - Rows that aren't rendered still report their level, position, and set size.
+  - Rendered rows report their level, position, and set size within the full tree, also
+    when rows are virtualized.
 - `label` is the tree's accessible name, including with `label_visibility="collapsed"`.
 - Space and Enter select an item in single mode, and Space toggles the checkbox in multi
   mode. The multi-select tree sets `aria-multiselectable`. React Aria doesn't cascade
   selection, so Streamlit computes partly checked branches and exposes them as mixed.
 - The action button is a focusable control in the row, named "More actions" plus the
-  item label, and the menu follows `st.menu_button`.
+  item label. Right moves focus from a leaf or an expanded branch to its action button,
+  and Left moves back to the row, as React Aria does for controls in a row. The menu
+  follows `st.menu_button` and returns focus to the button when it closes.
 - Labels don't render links, which would compete with the row's own click and focus.
 - In read-only mode, only branches respond to pointer hover, so leaves don't look
   clickable when they aren't ($43). Expansion doesn't animate when the viewer prefers
@@ -343,12 +351,16 @@ IDs that disappear when `items` change are dropped without a log.
 ### Data exposure and cost
 
 - Every item reaches the browser, including items inside collapsed branches: labels, IDs,
-  icons, and action labels. Don't put secrets in IDs.
-- The server checks incoming selections and actions against the current run's items, and
-  ignores unknown and non-selectable IDs and actions an item doesn't offer ($48, $54).
+  icons, and action labels. Don't put secrets in any item field: IDs don't show, but the
+  browser still receives them.
+- The server checks each incoming selection and action against the items of the tree's
+  last run, which the viewer acted on, before any callback runs. It ignores selections of
+  unknown or non-selectable IDs, and actions an item doesn't offer ($48, $54). The next
+  run then reconciles the selection with its own `items`.
 - Telemetry records which parameters are used, never labels or IDs.
-- With a pixel or `"stretch"` height, rows are virtualized, so long lists scroll smoothly.
-  With `height="content"`, every expanded row renders, so long lists should set a height.
+- With a pixel height, or `"stretch"` in a fixed-height parent, rows are virtualized, so
+  long lists scroll smoothly. Otherwise every expanded row renders, so long lists should
+  set a height.
 - The payload grows with the number of items. Very large hierarchies, such as a whole
   file system, need the lazy-loading follow-up.
 - The frontend component is lazy-loaded, so apps that don't use `st.tree` pay nothing
@@ -513,9 +525,12 @@ would need nesting as soon as chats are grouped by date ($46).
 
 ### Extend existing commands
 
-Existing commands cover only parts of this ($18), as the [non-goals](#non-goals) list:
-nested options in `st.multiselect` fit compact filters, `st.navigation` fits pages, and
-`st.dataframe` fits tables. None of them displays a hierarchy that expands in place.
+Existing commands cover only parts of this ($18), as the [non-goals](#non-goals) explain:
+`st.navigation` fits pages, `st.dataframe` fits tables, and nested options in
+`st.multiselect`, a follow-up, would fit compact filters. None of them displays a
+hierarchy that expands in place. For a short flat list, `st.radio` or `st.pills` stays
+simpler. `st.tree` fits lists that need IDs apart from labels, actions on each item, or
+grouping later.
 
 ### Multi-select results
 
@@ -563,7 +578,7 @@ These are compatible additions that user feedback can prioritize:
   `streamlit-tree-select`.
 - **Lazy loading:** load a branch's children when it expands
   ([tree-select #9](https://github.com/Schluca/streamlit_tree_select/issues/9)). This
-  needs an expansion event.
+  needs an expansion event, and children that load into a checked branch start checked.
 - **Expansion in Python:** an opt-in `on_expand` that reports open branches.
 - **Drag and drop:** reorder and re-parent items, as #7947 asks. The React Aria `Tree`
   supports this with keyboard and screen reader.
