@@ -100,9 +100,10 @@ Five rules follow:
   `validate` and the checks of `type="email"` are examples.
 - **Reported values match.** Sending back what the snapshot reports never fails its
   schema, except for a value the widget holds without checking it against its current
-  constraints: an author's color default with a trailing newline, or the selection of a
-  dataframe with a `key` whose rows shrank after the selection was made. Sending such a
-  value back is still accepted, because neither check applies to an unchanged value; see
+  constraints: an author's color default with a trailing newline, a column in the
+  `selection_default` of a table with no rows, or the selection of a dataframe with a
+  `key` whose rows shrank after the selection was made. Sending such a value back is
+  still accepted, because neither check applies to an unchanged value; see
   [On the server](#on-the-server-the-schema-first-then-the-widget).
 - **No list is copied.** `enum` never appears. Options stay in `props.options` and table
   columns in `data.columns`.
@@ -373,16 +374,16 @@ selected point is identified by library-specific data values rather than by posi
 
 #### On the server: the schema first, then the widget
 
-Each `widget_state` value, and each trigger's `value`, is first normalized by v1's rules,
-at any depth:
+Each `widget_state` value, and each trigger's `value`, is first normalized by v1's rules:
 
-- `null` is not checked: it resets or clears.
+- `null` as the whole value is not checked: it resets or clears. `null` inside a value
+  is still refused.
 - A one-item list stands for a single value.
 - A number is read as text wherever the schema says `string` on a widget with a closed
-  list of options, so `2` selects the option `"2"`. Free text, including a widget that
-  accepts new options, still refuses a number.
+  list of options, list items included, so `2` selects the option `"2"`. Free text,
+  including a widget that accepts new options, still refuses a number.
 - A whole float such as `1.0` is read as an integer wherever the schema says `integer`,
-  so a selected row of `1.0` is row 1.
+  at any depth, so a selected row of `1.0` is row 1.
 
 The value is then checked against its element's `value_schema`, before it is encoded.
 
@@ -494,8 +495,8 @@ can pass them through.
 
 - **Reported values.** The hand-written `_matches_schema` in `widget_values_test.py` gives
   way to `jsonschema`'s Draft 2020-12 validator, which tests already use for the OpenAPI
-  document. Every reported value except `null` must validate. The two unreconciled cases
-  in [What a value schema promises](#what-a-value-schema-promises) are left out of that
+  document. Every reported value except `null` must validate. The unreconciled cases in
+  [What a value schema promises](#what-a-value-schema-promises) are left out of that
   assertion, and a test sends each one back and expects it accepted.
 - **Edges.** For each keyword a widget emits, the test sends the widget's own check a
   value just inside the bound, which must be accepted, and one just outside, which must
