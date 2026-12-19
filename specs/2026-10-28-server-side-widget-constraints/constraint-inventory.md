@@ -31,7 +31,7 @@ browser enforces, what the server does with a client value that violates it as o
 
 | Constraint | Server today | Item |
 | --- | --- | --- |
-| Wire field matches the registered type | pass or raises (stuck). `WStates.__getitem__` overwrites `value_type` with whatever arrived. | 1 |
+| Wire field matches the registered type | pass or raises (stuck). `WStates.__getitem__` in `session_state.py` overwrites `value_type` with whatever arrived. | 1 |
 | Deserializer can read the value | raises (stuck): `_compact_state` and `__contains__` only catch `KeyError` | 1 |
 | `disabled` | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)), with three holes: a wrong field still crashes, a widget that becomes disabled in the run its own change caused fires its callback but returns its previous value, and a bound widget's URL parameter still sets it *(code)* | 1 |
 | Widget registered by the latest run that covered it | pass: metadata is never pruned, so callbacks of hidden, closed-dialog, or other-page widgets fire | 3 |
@@ -45,6 +45,7 @@ browser enforces, what the server does with a client value that violates it as o
 | `text_input` | `validate` regex, and the defaults of `type="email"`/`"url"` | `RegExp(p, "us").test`; blocks the commit and the form submit | pass | out |
 | `text_input`, `text_area` | `required` | Blocks an empty or whitespace-only commit and the form submit | pass | 5, 7 |
 | `chat_input` | `max_chars` | Refuses past the limit | deser: truncated | 4 |
+| `chat_input` | Text, unless a file or audio is attached | Send stays disabled until there is text or an attachment | pass: empty text fires `on_submit`. The agent API already refuses it. | 4 |
 | `chat_input` | `accept_file`, `file_type`, `max_upload_size` | Filters files | Files sent when not accepted are ignored. In single mode, N files are all returned. A type violation raises *(code)*. Size is not checked. | 1 (the raise), 11 |
 | `chat_input` | `submit_mode` | Blocks new submits while a run is going | pass | out |
 
@@ -93,9 +94,10 @@ browser enforces, what the server does with a client value that violates it as o
 | Fields change only with their form's submit | Edits stage in a pending map until submit; `clear_on_submit` defaults stage too | pass: applied at once | 7 |
 | Submit blocked by `required`, `validate`, or an invalid number or date | Validators run before anything is sent | pass | 7 (`validate`: out) |
 | Disabled submit button | Not clickable | The trigger is dropped, but the form's fields still apply | 7 |
-| `clear_on_submit` | Performed by each widget in the browser | Not applied, apart from `AppTest`'s emulation | Agent follow-up #8, using item 7 |
+| `clear_on_submit` | Performed by each widget in the browser | Not applied, apart from `AppTest`'s emulation | [Agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups), using item 7 |
 | `fragment_id` of a rerun | Only fragments on the page | Unknown IDs are dropped. A stale fragment left by a run that ended in `st.stop()` or an exception still runs. | 9 |
 | Widgets in a dialog a full rerun closed | Unmounted | pass: callbacks fire | 3 |
+| Dialog with `dismissible=False` and an `on_dismiss` callback | Cannot be closed | pass: a forged dismiss trigger fires `on_dismiss`, because the dialog registers its trigger without `disabled` | 1, once the dialog registers it as disabled |
 | Dialog the browser dismissed (`on_dismiss="ignore"`) | Unmounted | The server does not know | out |
 | Page excluded from `st.navigation` | Not listed | done: falls back to the default page. `hidden` pages are routable by design. | — |
 

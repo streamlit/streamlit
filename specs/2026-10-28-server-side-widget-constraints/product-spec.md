@@ -177,10 +177,16 @@ widget's metadata (see the tech spec's *Performance* section).
   [plan](#ranked-delivery-plan)) rejects a form's submit as a whole when a rendered
   required field is empty or its submit button is disabled. A field whose own value is
   refused still keeps its previous value while the rest of the submit lands, as for any
-  widget. Until item 7, a form's fields get only these per-field checks.
+  widget. Until item 7, a form's fields get only these per-field checks. A correct
+  browser can reach this without a race: when a rerun outside the form removes an
+  option the user staged in a keyed field, the browser keeps it staged, and the submit
+  lands with the field's previous value. Today the callback sees the removed option,
+  and the widget then resets to its default. Item 7's sign-off weighs this against
+  `$43`; refusing the whole submit, or dropping such staged edits in the browser, are
+  the alternatives.
 
-**Option 4: Raise in the app, or close the connection** (as for a malformed `BackMsg`,
-[#16392](https://github.com/streamlit/streamlit/pull/16392))
+**Option 4: Raise in the app, or close the connection** (as for a malformed client
+message, or `BackMsg`, [#16392](https://github.com/streamlit/streamlit/pull/16392))
 
 - Pros: loud. A forged message never passes unnoticed.
 - Cons: the attacker controls when the error appears. Benign sync races would show users
@@ -199,15 +205,15 @@ value from a client satisfies all of the following:
   options, and it is within `max_selections`. It lists no option twice, except:
   - A label several options share may appear as often as they share it, as the
     multiselect's "Select all" sends it. It resolves as before: to the first such option
-    in `st.multiselect`, and to the last elsewhere.
+    in `st.multiselect` and `st.tabs`, and to the last elsewhere.
   - A multi-select widget may repeat an option as often as its `default` does, such as
     `default=["a", "a"]`, which a form that clears on submit restores.
   - `st.multiselect` may repeat an option as often as the value it holds does, which the
     browser keeps when the user adds options.
 - It is within `min_value`/`max_value` and `max_chars`, and is a well-formed date, time,
   color, or range. An `st.date_input` date, or each end of its range, is one that
-  `enabled_dates` and `disabled_dates` leave selectable. Text past `max_chars` is cut
-  before the browser shows it, whatever its source (see
+  `enabled_dates` and `disabled_dates` leave selectable. Text past `max_chars` from app
+  code, a default, or a link is cut before the browser shows it (see
   [Behavior changes](#behavior-changes)). There are two exceptions:
   - The author's own default passes as written, such as a color with a trailing
     newline, because the browser shows it and sends it back.
@@ -224,10 +230,13 @@ value from a client satisfies all of the following:
   block the submit. The form-submit rule (item 7 in the [plan](#ranked-delivery-plan),
   Phase 2) adds the browser's stricter rule: a submit is refused while any rendered
   required field of that form is empty, touched or not. For `st.pills` and
-  `st.segmented_control`, it needs the browser to block that submit first.
+  `st.segmented_control`, it needs the browser to block that submit first. A new
+  session's first submit skips this rule (see [Behavior changes](#behavior-changes)),
+  so an app whose submit handler needs a filled field still checks it.
 
-Later items add form submission, data editor policies, selections, and fragments (see
-the plan below).
+Phase 2 ships in the same release and adds form submission, data editor policies,
+selections, and fragments (see the plan below). Each of its items adds its guarantees
+here when its design lands.
 
 Streamlit never guarantees:
 
@@ -266,7 +275,7 @@ across the plan rather than saved for a final PR. Cost is the estimated PR size:
 | 4 | **Bounds, shapes, formats, length.** `number_input`, `slider`, `select_slider` and `date_input` ranges, `date_input` `enabled_dates` and `disabled_dates`, `datetime_input`, `time_input`, `color_picker`, `pagination`, `max_chars` on text and chat inputs | Low–Med: mostly coerced today; reversed and over-long ranges pass | High: silent reset or truncation becomes `invalid_value` naming the bound | S | Low |
 | 5 | **`required`, per field.** A required widget cannot change to empty: text, number, date, time, and datetime inputs, `selectbox`, and single-select `pills` and `segmented_control` | Med | High: closes "required not enforced" | S | Low |
 | **Phase 2** | | | | | |
-| 6 | **Data editor edit policy.** `num_rows`, editable columns, row and column existence, index rules, cost of added rows | High: editors feed database write-back | High: a prerequisite for agent edits | M–L | Med |
+| 6 | **Data editor edit policy.** `num_rows`, editable columns, row and column existence, index rules, applying added rows in one step | High: editors feed database write-back | High: a prerequisite for agent edits | M–L | Med |
 | 7 | **Form submit integrity.** Fields change only with their own form's submit; a submit is refused as a whole if a rendered required field is empty or its button is disabled | Med | Med–High: replaces `missing_form_submit` logic; allows `clear_on_submit` on the server for agents | M–L | Med |
 | 8 | **Dataframe selections.** `selection_mode` and bounds; `ButtonColumn` row bound | Med | High: a prerequisite for agent selections, the agent spec's first interaction follow-up | S–M | Low |
 | 9 | **Fragment gate.** A rerun request names only a fragment on the page; stale fragments are cleared on every run end | Med | Low | M | Med |
@@ -379,8 +388,9 @@ own "is rendered" fact, which the agent's `not_on_page` can sit on top of.
   what the schema rules out". After items 2 and 4 it does. Only `maxLength` stays looser
   than the server for text with emoji, because JSON Schema counts code points and
   `max_chars` counts UTF-16 code units. The refusal names the real limit.
-- **A foundation for new interactions.** Data editor edits and dataframe selections (agent
-  follow-up #8) need validation on the server before an agent may send them. Items 6 and
+- **A foundation for new interactions.** Data editor edits and dataframe selections
+  ([agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups))
+  need validation on the server before an agent may send them. Items 6 and
   8 provide it, so those features do not each grow their own validator.
 - **Defense in depth.** Agent sessions are ordinary sessions, so the boundary check runs
   on their reruns too. A bug in the agent's own validation can no longer let an invalid
@@ -426,8 +436,11 @@ apart from one case in the last bullet. The other changes affect only forged val
   [#16209](https://github.com/streamlit/streamlit/pull/16209) exempted URL seeding. The
   widget now keeps its default or previous value on the first load, on back and forward
   navigation, and when a page change brings it back. The server corrects or removes the
-  parameter. This needs a changelog entry, but it is rare, because `bind="query-params"`
-  is new. A link that presets a filter shown as locked still works if the app reads
+  parameter. This follows from the rule that a disabled widget accepts no client input
+  from any channel, and it needs a changelog entry. It also covers a bound widget that
+  stays disabled until a prerequisite is met, such as `disabled=df is None` below a
+  file uploader: the first load removes the parameter, so a shared link's preset is
+  lost. A link that presets a filter shown as locked still works if the app reads
   `st.query_params` and passes the value to a widget without `bind`.
 - **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
   browser counts, whatever its source: app code, a default, or a link. Today the app
@@ -436,7 +449,9 @@ apart from one case in the last bullet. The other changes affect only forged val
   fires `on_change` although nobody changed the widget. Now both show the cut text and no
   callback fires. A chat input's text from app code is cut the same way, so its field
   shows the message that lands. Text with astral characters, such as emoji, keeps fewer
-  characters than today's cut, which counts code points. This needs a changelog entry.
+  characters than today's cut, which counts code points. `max_chars=0` now means no
+  limit, as in the browser; today the browser accepts any text and the app gets `""`.
+  This needs a changelog entry.
 - **Other links that break a constraint** are repaired or cleared by the widget's own
   rules. A reversed `st.slider` range is now sorted. A reversed `st.date_input` range
   still clears the parameter, as since
@@ -547,8 +562,8 @@ apart from one case in the last bullet. The other changes affect only forged val
 | Item | ✅ or comment |
 | --- | --- |
 | Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
-| No breaking API changes | ⚠️ No API change. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
+| No breaking API changes | ⚠️ Public signatures and configuration are unchanged. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
 | No new dependencies | ✅ |
 | Metrics collected | No. Phase 1 only logs rejections. A rejection counter is a possible follow-up, alongside the agent spec's operations follow-up (see [Out of scope](#out-of-scope)). |
 | Any security/legal impact? | ✅ Positive: declared constraints hold for every client. Authorization stays the app's job, and the docs must say exactly what is and is not guaranteed. |
-| Any docs changes needed? | A security page listing the guarantees. The docstrings say that `required` is checked on the server too, and that `validate` on `st.text_input`, including the default email and URL checks of `type=`, runs only in the browser. Update the `disabled` notes. With item 6, the `st.data_editor` docstrings for `column_order`, `column_config` (`hidden` and `None`), `hide_index`, and `disabled` say that hidden columns stay editable unless disabled. Add a changelog entry for each behavior change. |
+| Any docs changes needed? | A security page listing the guarantees. The docstrings say that `required` is checked on the server too, apart from a new session's first form submit, so app code that needs a filled field still checks it. They say that `max_chars=0` means no limit, and that `validate` on `st.text_input`, including the default email and URL checks of `type=`, runs only in the browser. Update the `disabled` notes. With item 6, the `st.data_editor` docstrings for `column_order`, `column_config` (`hidden` and `None`), `hide_index`, and `disabled` say that hidden columns stay editable unless disabled. Add a changelog entry for each behavior change. |
