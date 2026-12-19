@@ -142,9 +142,8 @@ own, provided each reports the violation and lets the caller decide."
    [Out of scope](#out-of-scope)).
 
 There is no new parameter and no config option, not even a hidden kill switch (see
-[Rollout](#rollout)). The check refuses only what the shipped frontend never sends, so a
-correct client never notices it, apart from the cases in
-[Behavior changes](#behavior-changes).
+[Rollout](#rollout)). A correct client is refused only in the cases
+[Behavior changes](#behavior-changes) lists.
 
 The check runs on every rerun of every app, so it has to stay cheap. An unchanged value,
 which is most of a browser's message, costs one extra lookup, and only a changed value
@@ -181,9 +180,10 @@ widget's metadata (see the tech spec's *Performance* section).
   browser can reach this without a race: when a rerun outside the form removes an
   option the user staged in a keyed field, the browser keeps it staged, and the submit
   lands with the field's previous value. Today the callback sees the removed option,
-  and the widget then resets to its default. Item 7's sign-off weighs this against
-  `$43`; refusing the whole submit, or dropping such staged edits in the browser, are
-  the alternatives.
+  and the widget then resets to its default. Weighing `$43`, item 7's sign-off chooses
+  between keeping this, refusing the submit visibly while keeping the other edits, and
+  dropping or flagging such staged edits in the browser; the release's e2e tests cover
+  the case either way.
 
 **Option 4: Raise in the app, or close the connection** (as for a malformed client
 message, or `BackMsg`, [#16392](https://github.com/streamlit/streamlit/pull/16392))
@@ -212,7 +212,8 @@ value from a client satisfies all of the following:
     browser keeps when the user adds options.
 - It is within `min_value`/`max_value` and `max_chars`, and is a well-formed date, time,
   color, or range. An `st.date_input` date, or each end of its range, is one that
-  `enabled_dates` and `disabled_dates` leave selectable. Text past `max_chars` from app
+  `enabled_dates` and `disabled_dates` leave selectable. An `st.chat_input` message has
+  text unless it carries a file or audio. Text past `max_chars` from app
   code, a default, or a link is cut before the browser shows it (see
   [Behavior changes](#behavior-changes)). There are two exceptions:
   - The author's own default passes as written, such as a color with a trailing
@@ -223,7 +224,9 @@ value from a client satisfies all of the following:
     allowance, so it never moves a request's value: `0.12` is refused there.
 - It does not empty a `required` widget. `required` limits what a user can submit, not
   what the widget holds: an untouched required widget still reads as empty (`None`, `""`,
-  or `()`), exactly as in the browser, so an app still has to handle that case. Neither
+  or `()`), exactly as in the browser, so an app still has to handle that case. Empty
+  follows the browser's rule: `None`, `""` or text of only whitespace in a text input
+  or text area, `()`, or an `st.date_input` range with only its start date. Neither
   a client nor a link can clear it, with one exception: inside a form, a required
   `st.pills` or `st.segmented_control` without a default can return to that empty
   default, because a form with `clear_on_submit` restores it and the browser does not
@@ -272,7 +275,7 @@ across the plan rather than saved for a final PR. Cost is the estimated PR size:
 | 1 | **Boundary check and protocol integrity.** Check at the boundary; refuse a wrong wire type or a value the widget cannot read; move the `disabled` decision there; a disabled bound widget ignores its URL parameter. | High: crashes, stuck sessions, the `disabled` holes, a button returning a string | High: replaces `_check_readable`; the shared check exists | M | Low–Med |
 | 2 | **Closed option sets.** `selectbox`, `radio`, `multiselect`, `select_slider`, `pills`, `segmented_control`, `feedback`, `tabs`; `max_selections`; duplicates. With `accept_new_options`, any non-empty text stays legal. | High: the most-assumed constraint | Med: deletes `_validate_options` and `max_items`; `max_selections` refused instead of raised | S | Low |
 | 3 | **Rendered-widget gate.** Values and triggers only for widgets registered by the latest run that covered them, including one the app replaced later in that run | High: hidden admin callbacks fire today | Low: the agent already refuses these from its snapshot; this adds defense in depth | M | Med: sync races |
-| 4 | **Bounds, shapes, formats, length.** `number_input`, `slider`, `select_slider` and `date_input` ranges, `date_input` `enabled_dates` and `disabled_dates`, `datetime_input`, `time_input`, `color_picker`, `pagination`, `max_chars` on text and chat inputs | Low–Med: mostly coerced today; reversed and over-long ranges pass | High: silent reset or truncation becomes `invalid_value` naming the bound | S | Low |
+| 4 | **Bounds, shapes, formats, length.** `number_input`, `slider`, `select_slider` and `date_input` ranges, `date_input` `enabled_dates` and `disabled_dates`, `datetime_input`, `time_input`, `color_picker`, `pagination`, `max_chars` on text and chat inputs, non-empty `chat_input` text unless a file or audio is attached | Low–Med: mostly coerced today; reversed and over-long ranges pass | High: silent reset or truncation becomes `invalid_value` naming the bound | S | Low |
 | 5 | **`required`, per field.** A required widget cannot change to empty: text, number, date, time, and datetime inputs, `selectbox`, and single-select `pills` and `segmented_control` | Med | High: closes "required not enforced" | S | Low |
 | **Phase 2** | | | | | |
 | 6 | **Data editor edit policy.** `num_rows`, editable columns, row and column existence, index rules, applying added rows in one step | High: editors feed database write-back | High: a prerequisite for agent edits | M–L | Med |
@@ -320,7 +323,8 @@ Why this order:
 There is no kill switch, public or hidden, such as a `server.enforceWidgetConstraints`
 option:
 
-- A correct client never sends a violating value.
+- A correct client sends a violating value only in the cases
+  [Behavior changes](#behavior-changes) lists.
 - In the sync races, the outcome is no worse than today: the widget was about to be
   removed or reset anyway. A form submit that item 7 refuses is the exception: its edits
   are lost (see [Behavior changes](#behavior-changes)).
@@ -329,9 +333,9 @@ option:
   directly:
   - **E2E parity gate.** From item 1 on, the full e2e suite runs in CI with every
     rejection logged at warning level, and any rejection fails the run. A correct browser
-    must never be refused, including after a later frontend change. A test that provokes
-    a sync race on purpose opts out with the `allow_refused_widget_values` marker and a
-    reason.
+    must never be refused outside those cases, including after a later frontend change.
+    A test that provokes one on purpose, such as a sync race or the keyed form field in
+    Option 3, opts out with the `allow_refused_widget_values` marker and a reason.
   - **Accepted wire fields.** Item 1 derives each widget's accepted wire fields from what
     the frontend actually sends, audited per widget, not from the registered
     `value_type` (see the tech spec's *The boundary check* section).
@@ -356,6 +360,7 @@ client and moves it into the runtime.
 | --- | --- |
 | `_validate_options` (options taken from the agent description) | The widget serde's own `validate`, reached through `WidgetMetadata.validator` (item 2). The agent never needs to know a widget's rules, and the agent description stays a description instead of doubling as a validation list. `ElementState.options` stays, only to send a JSON number as an option's label and to list the options in an error. |
 | `ElementState.max_items` for `max_selections` and ranges | The shared check (items 2 and 4). |
+| The empty-text check for an `st.chat_input` message | The shared check (item 4). |
 | `_check_readable`, which runs the deserializer to avoid a stuck session | The shared readability check (item 1). |
 | The docstring rule that "constraints a widget owns are left to the widget, which resets, truncates, or trims" | The widget reports the violation; the agent refuses with `invalid_value`. |
 | Form rules `missing_form_submit` and the cross-form part of `cross_form_batch` | Shared form kinds (item 7). The agent keeps its codes and its stricter rule against mixing a form with unrelated controls, which exists for rerun scoping. |
@@ -409,12 +414,13 @@ The agent spec needs these edits once the relevant items land:
 
 ### Behavior changes
 
-Each change follows from the contract. A correct browser sees only nine of them, all
-listed below: the self-disabling button; the URL parameter of a disabled bound widget;
-values from app code, a default, or a link that break a constraint; a float slider's
-click at a bound; a form's staged values when it remounts; a color picker's typed
-`transparent`; a pill whose label has an icon and edge whitespace; the sync races; and a
-form with an empty required pill (item 7). App code also sees one: the
+Each change follows from the contract. A correct browser sees only these, all listed
+below: the self-disabling button; the URL parameter of a disabled bound widget; values
+from app code, a default, or a link that break a constraint; a float slider's click at a
+bound; a form's staged values when it remounts; a color picker's typed `transparent`; a
+pill whose label has an icon and edge whitespace; the sync races; a keyed form field
+whose staged option a rerun removed; and a form with an empty required pill (item 7).
+App code also sees one: the
 Components v2 trigger key. A browser that reconnects to a new session behaves as today,
 apart from one case in the last bullet. The other changes affect only forged values,
 `AppTest`, and the agent API.
@@ -450,7 +456,9 @@ apart from one case in the last bullet. The other changes affect only forged val
   callback fires. A chat input's text from app code is cut the same way, so its field
   shows the message that lands. Text with astral characters, such as emoji, keeps fewer
   characters than today's cut, which counts code points. `max_chars=0` now means no
-  limit, as in the browser; today the browser accepts any text and the app gets `""`.
+  limit on the server too, as it already does in the browser and in `st.chat_input`;
+  today the browser accepts any text and the app gets `""`. Keeping that existing
+  meaning is a deliberate exception to `$3`, which would raise for a meaningless zero.
   This needs a changelog entry.
 - **Other links that break a constraint** are repaired or cleared by the widget's own
   rules. A reversed `st.slider` range is now sorted. A reversed `st.date_input` range
@@ -479,6 +487,11 @@ apart from one case in the last bullet. The other changes affect only forged val
 - **A form with an empty required `st.pills` or `st.segmented_control` cannot be
   submitted** (item 7). The browser blocks the submit, as it does for other empty
   required fields. Today it submits, and the widget returns `None`.
+- **A keyed form field whose staged option a rerun outside the form removed keeps its
+  previous value** when the form is submitted. The browser keeps the option staged, and
+  the rest of the submit lands. Today the callback sees the removed option, and the
+  widget then resets to its default. Item 7's sign-off weighs this (see
+  [Option 3](#how-to-handle-a-violation-in-a-browser-session)).
 - **The agent API accepts a shared label that is unchanged on the wire,** such as the
   reported value sent back, and it changes nothing: the widget keeps the option it
   holds, and no `on_change` runs. Any other label several options share is still

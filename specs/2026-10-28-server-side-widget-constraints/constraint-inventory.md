@@ -31,7 +31,7 @@ browser enforces, what the server does with a client value that violates it as o
 
 | Constraint | Server today | Item |
 | --- | --- | --- |
-| Wire field matches the registered type | pass or raises (stuck). `WStates.__getitem__` in `session_state.py` overwrites `value_type` with whatever arrived. | 1 |
+| Wire field is one the widget's frontend sends | pass or raises (stuck). `WStates.__getitem__` in `session_state.py` overwrites `value_type` with whatever arrived. | 1 |
 | Deserializer can read the value | raises (stuck): `_compact_state` and `__contains__` only catch `KeyError` | 1 |
 | `disabled` | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)), with three holes: a wrong field still crashes, a widget that becomes disabled in the run its own change caused fires its callback but returns its previous value, and a bound widget's URL parameter still sets it *(code)* | 1 |
 | Widget registered by the latest run that covered it | pass: metadata is never pruned, so callbacks of hidden, closed-dialog, or other-page widgets fire | 3 |
