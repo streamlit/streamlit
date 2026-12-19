@@ -552,11 +552,15 @@ def _watch_active_snowpark_session() -> None:
     try:
         if _snowpark_query_listener() is None:
             return
-        from snowflake.snowpark.context import (  # type: ignore[import]
-            get_active_session,
+        # Not the public get_active_session(), which a hosting runtime can
+        # replace: SiS containers replace it with one that checks the session
+        # over the network and logs in again when there are no sessions or
+        # several. This one only reads Snowpark's list of sessions.
+        from snowflake.snowpark.session import (  # type: ignore[import]
+            _get_active_session,
         )
 
-        session = get_active_session()
+        session = _get_active_session()
     except Exception:
         # No active session, or more than one.
         return
@@ -567,9 +571,10 @@ def install_hooks_for_run() -> None:
     """Watch the active Snowpark session, if the app has imported Snowpark.
 
     Call this at the start of each script run that gathers usage stats. It runs
-    before the script, so a session the script creates or first gets with
-    Snowpark directly, rather than through ``SnowflakeConnection.session()``, is
-    watched only from the next run start.
+    before the script, so it never creates, checks or queries a session. A
+    session the script creates or first gets with Snowpark directly, rather
+    than through ``SnowflakeConnection.session()``, is watched only from the
+    next run start.
     """
     try:
         if "snowflake.snowpark" in sys.modules:
