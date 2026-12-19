@@ -201,9 +201,11 @@ def dialog_decorator(
     ``on_click`` callback of ``st.button``. Callbacks run before the rest of
     the script, so the dialog opens before the app finishes rerunning. Pass
     the values the dialog needs as arguments or through Session State,
-    because the rest of the script hasn't run yet. If the widget is inside a
-    fragment, the interaction only reruns that fragment, so the dialog opens
-    without a full-app rerun.
+    because the rest of the script hasn't run yet. Callback arguments are set
+    when the script creates the widget, so read the widget's new value from
+    Session State with its key. If the widget is inside a fragment, the
+    interaction only reruns that fragment, so the dialog opens without a
+    full-app rerun.
 
     Calling ``st.sidebar`` in a dialog function is not supported.
 
@@ -343,10 +345,9 @@ def dialog_decorator(
 
     To open a dialog from a widget callback, pass the dialog function as the
     callback. In this app, each button's ``on_click`` callback opens a dialog
-    to rename its task. The
-    buttons are inside a fragment, so clicking one only reruns the fragment.
-    Clicking "**Save**" stores the new name and reruns the full app, which
-    closes the dialog.
+    to rename its task. The buttons are inside a fragment, so clicking one
+    only reruns the fragment. Clicking "**Save**" stores the new name and
+    reruns the full app, which closes the dialog.
 
     >>> import streamlit as st
     >>>
@@ -363,7 +364,9 @@ def dialog_decorator(
     >>> @st.fragment
     >>> def task_list():
     >>>     for index, task in enumerate(st.session_state.tasks):
-    >>>         st.button(task, key=f"task_{index}", on_click=rename, args=(index,))
+    >>>         st.button(
+    >>>             f"Rename {task}", key=f"task_{index}", on_click=rename, args=(index,)
+    >>>         )
     >>>
     >>> task_list()
 
