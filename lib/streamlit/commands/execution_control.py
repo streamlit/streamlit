@@ -99,9 +99,9 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     When called in a widget callback, ``st.stop()`` also skips the rerun that
     would follow the callback, so the app keeps showing its current elements.
     This lets a callback update Session State, open a dialog, or show a toast
-    without rerunning the app. The app shows other changes to Session State
-    the next time it reruns. Other elements that the callback displays go to
-    the top of the app and replace the elements there.
+    without rerunning the app. The rest of the app reflects the new Session
+    State values the next time it reruns. Any other elements that the callback
+    displays go to the top of the app and replace the elements there.
 
     Examples
     --------

@@ -24,7 +24,10 @@ Lifecycle:
   replaces the previous source with a new ``source_id`` so stale in-flight
   chunk responses are ignored by the frontend.
 - ``clear_session_refs`` drops a session's coordinate references at the start of
-  a full rerun (skipped for fragment reruns, like media files).
+  a full rerun, or only the rerunning fragments' references at the start of a
+  fragment rerun, and returns what it dropped.
+- ``restore_session_refs`` puts those references back when the run stops in its
+  widget callbacks, because the app keeps showing those dataframes.
 - ``remove_orphaned_sources`` prunes sources no longer referenced by any session
   after a script finishes.
 - ``clear_all_for_session`` removes everything for a session on shutdown.
@@ -239,9 +242,9 @@ class DataframeSourceManager:
     ) -> None:
         """Put back references that ``clear_session_refs`` dropped.
 
-        Used when a run that dropped them displayed nothing in their place, so
-        the app still shows those dataframes. A source registered at the same
-        coordinates since then keeps its reference.
+        Call this when the run that dropped them displayed nothing in their
+        place, so the app still shows those dataframes. A source registered at
+        the same coordinates since then keeps its reference.
         """
         if session_id is None:
             session_id = _get_session_id()

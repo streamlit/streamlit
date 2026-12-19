@@ -1812,9 +1812,9 @@ export class App extends PureComponent<Props, State> {
       // the run finishes so disconnects before sessionStatusChanged recover
       // and keyed-fragment callback redirects can restore the timer.
       const suspendedInterval = this.suspendedPageAutoRerunSeconds
-      // Keep the fragment timers until this run finishes, in case it stops in
-      // its widget callbacks. If an earlier run was replaced before finishing,
-      // its saved timers are the ones that were still running.
+      // Save the fragment timer intervals until this run finishes, in case it
+      // stops in its widget callbacks. Keep the copy that an interrupted full
+      // run saved, because its NewSession already cleared those timers.
       const intervalsBeforeFullRun =
         this.autoRerunIntervalsBeforeFullRun ??
         new Map(

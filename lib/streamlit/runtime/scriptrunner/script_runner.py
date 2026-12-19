@@ -678,32 +678,28 @@ class ScriptRunner:
             start_time: float = timer()
             prep_time: float = 0  # This will be overwritten once preparations are done.
 
-            # Refs this run drops, restored if it stops in its callbacks and
-            # the app keeps showing the elements that use them.
+            media_file_mgr = runtime.get_instance().media_file_mgr
+            dataframe_source_mgr = runtime.get_instance().dataframe_source_mgr
+            # The session refs this run drops. A run that stops in its
+            # callbacks restores them, because the app keeps showing the
+            # elements that use them.
             media_refs_before_run: dict[str, str] = {}
-            dataframe_refs_before_run: dict[str, str] = {}
             if not rerun_data.fragment_id_queue:
                 # Don't clear session refs for media files if we're running a fragment.
                 # Otherwise, we're likely to remove files that still have corresponding
                 # download buttons/links to them present in the app, which will result
                 # in a 404 should the user click on them.
-                media_refs_before_run = (
-                    runtime.get_instance().media_file_mgr.clear_session_refs()
-                )
+                media_refs_before_run = media_file_mgr.clear_session_refs()
                 # Same reasoning for lazy dataframe sources: on a fragment rerun
                 # we keep references so sources outside the fragment stay valid.
-                dataframe_refs_before_run = (
-                    runtime.get_instance().dataframe_source_mgr.clear_session_refs()
-                )
+                dataframe_refs_before_run = dataframe_source_mgr.clear_session_refs()
             else:
                 # Fragment reruns redraw only the queued fragments. Drop refs
                 # owned by those fragments before they run so removed lazy
                 # dataframes are pruned, while sources in untouched fragments
                 # and the app body remain available.
-                dataframe_refs_before_run = (
-                    runtime.get_instance().dataframe_source_mgr.clear_session_refs(
-                        fragment_ids=rerun_data.fragment_id_queue
-                    )
+                dataframe_refs_before_run = dataframe_source_mgr.clear_session_refs(
+                    fragment_ids=rerun_data.fragment_id_queue
                 )
 
             self._pages_manager.set_script_intent(
@@ -1063,12 +1059,8 @@ class ScriptRunner:
                 # A StopException, such as st.stop() in a widget callback, ended
                 # the run before its body started.
                 finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
-                runtime.get_instance().media_file_mgr.restore_session_refs(
-                    media_refs_before_run
-                )
-                runtime.get_instance().dataframe_source_mgr.restore_session_refs(
-                    dataframe_refs_before_run
-                )
+                media_file_mgr.restore_session_refs(media_refs_before_run)
+                dataframe_source_mgr.restore_session_refs(dataframe_refs_before_run)
             elif rerun_data.fragment_id_queue:
                 finished_event = ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS
             else:

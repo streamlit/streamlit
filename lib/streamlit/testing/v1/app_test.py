@@ -736,9 +736,11 @@ class AppTest:
             self._page_hash = ""
             self._last_run_msgs = script_runner.forward_msgs()
             self._tree._runner = self
-            # A failed run that never reaches st.navigation leaves a
-            # main-page-only fallback, and so does a fragment run, which
-            # skips st.navigation, or a run that stopped in its callbacks.
+            # These runs skip st.navigation and leave a main-page-only
+            # fallback:
+            # - a failed run that never reaches it
+            # - a fragment run
+            # - a run that stopped in its callbacks
             # Keep the last navigation registry in those cases so
             # switch_page() does not silently hash the filename. A successful
             # full run that no longer calls st.navigation must drop the stale

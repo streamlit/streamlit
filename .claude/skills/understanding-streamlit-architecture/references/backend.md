@@ -98,6 +98,8 @@ For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `Scrip
 - `SCRIPT_STOPPED_IN_CALLBACKS` (a `StopException`, such as `st.stop()` in a widget callback, ended the run before its body; sent as `FINISHED_IN_CALLBACKS`, which keeps the existing elements)
 - `SHUTDOWN` (the ScriptRunner is exiting)
 
+**Finish handling**: The browser (`handleScriptFinished` in `frontend/app/src/App.tsx`) and the agent session client (`AgentSessionClient` in `runtime/agent/interaction.py`) decide from the `script_finished` status which elements from earlier runs to drop. AppTest's `LocalScriptRunner` makes that choice from the events it records. A new finish event or status needs handling in all three.
+
 **Interrupt points**: Most `st.*` commands check for stop/rerun requests and raise `RerunException` or `StopException`.
 
 ## ScriptRunContext (`lib/streamlit/runtime/scriptrunner_utils/script_run_context.py`)
@@ -378,6 +380,7 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 **Key concepts**:
 - **Coordinates**: Each file tracks its location in the app (delta path) to handle replacements (e.g., animation frames)
 - **Session tracking**: Files are associated with sessions; removed when no sessions reference them
+- **Session refs**: A full run drops the session's file references when it starts (`clear_session_refs`), and `remove_orphaned_files` deletes unreferenced files after any run whose body ran. A run that stops in its widget callbacks puts the dropped references back (`restore_session_refs`), because the page keeps showing those elements. `DataframeSourceManager` follows the same lifecycle for lazy `st.dataframe` sources, except that a fragment run drops only the sources of its fragments.
 - **Deferred callables**: `st.download_button` with callable data uses `DeferredCallableEntry` for lazy evaluation
 - **Reads**: `read_file` returns a stored file for the agent API's MCP `get_data` tool. Only the built-in `MemoryMediaFileStorage` supports it (`can_read_files`); `MediaFileStorage` has no read method, so a host-provided storage serves its files itself
 

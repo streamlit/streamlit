@@ -6469,11 +6469,11 @@ describe("App", () => {
     })
 
     it.each([
-      [ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS, 1],
-      [ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY, 0],
-    ])(
-      "restores fragment timers only when a full run stops in its callbacks (status %s)",
-      (status, expectedTicks) => {
+      ["FINISHED_IN_CALLBACKS", 1],
+      ["FINISHED_SUCCESSFULLY", 0],
+    ] as const)(
+      "restores fragment timers only when a full run stops in its callbacks (%s)",
+      (statusName, expectedTicks) => {
         vi.mocked(isEmbed).mockReturnValue(false)
         renderApp(getProps())
 
@@ -6497,7 +6497,9 @@ describe("App", () => {
         // re-registers the fragments it renders, but one that stops in its
         // callbacks renders none.
         sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
-        sendScriptFinished(status, { scriptRunId: "run_b" })
+        sendScriptFinished(ForwardMsg.ScriptFinishedStatus[statusName], {
+          scriptRunId: "run_b",
+        })
 
         const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
           .length

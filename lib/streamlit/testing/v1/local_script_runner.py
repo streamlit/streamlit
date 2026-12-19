@@ -119,8 +119,9 @@ class LocalScriptRunner(ScriptRunner):
         # Accumulates all ScriptRunnerEvents emitted by us.
         self.events: list[ScriptRunnerEvent] = []
         self.event_data: list[Any] = []
-        # The queue when the latest run started, and the messages its start
-        # kept, so a run that stops in its callbacks can restore the rest.
+        # The queue before the latest run's start cleared it, and the ids of the
+        # messages that clear kept. A run that stops in its callbacks uses both
+        # to restore the deltas the clear dropped.
         self._msgs_before_run: list[ForwardMsg] = []
         self._msg_ids_kept_at_start: set[int] = set()
 
@@ -138,7 +139,7 @@ class LocalScriptRunner(ScriptRunner):
             if event == ScriptRunnerEvent.SCRIPT_STARTED:
                 # Keep what the clear below drops, in case this run's callbacks
                 # stop it before anything reruns.
-                msgs_before_run = list(self.forward_msg_queue._queue)
+                self._msgs_before_run = list(self.forward_msg_queue._queue)
                 # Drop stale deltas from the previous run so the element tree
                 # does not accumulate elements across (internal) reruns. This
                 # mirrors AppSession._clear_queue: fragment_ids_this_run is
@@ -164,7 +165,6 @@ class LocalScriptRunner(ScriptRunner):
                             )
                         )
                     ]
-                self._msgs_before_run = msgs_before_run
                 self._msg_ids_kept_at_start = {
                     id(msg) for msg in self.forward_msg_queue._queue
                 }

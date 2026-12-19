@@ -204,7 +204,7 @@ def dialog_decorator(
     because the rest of the script hasn't run yet. If the widget is inside a
     fragment, the interaction only reruns that fragment, so the dialog opens
     without a full-app rerun. To skip the rerun entirely, call ``st.stop()``
-    in the callback after the dialog function.
+    in the callback after calling the dialog function.
 
     Calling ``st.sidebar`` in a dialog function is not supported.
 

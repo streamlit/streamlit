@@ -269,9 +269,9 @@ class MediaFileManager:
     ) -> None:
         """Put back references that `clear_session_refs` removed.
 
-        Used when a run that cleared them displayed nothing in their place, so
-        the app still shows those files. A file added at the same coordinates
-        since then keeps its reference.
+        Call this when the run that cleared them displayed nothing in their
+        place, so the app still shows those files. A file added at the same
+        coordinates since then keeps its reference.
 
         Safe to call from any thread.
         """
