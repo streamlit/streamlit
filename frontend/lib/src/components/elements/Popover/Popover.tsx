@@ -227,9 +227,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
   }, [widgetMgr, widgetId, fragmentId, isPassivelyKeyed, setStoredOpen])
 
-  const { restart: scheduleClose } = useTimeout(handleClose, 0, {
-    autoStart: false,
-  })
+  const { restart: scheduleClose, clear: cancelScheduledClose } = useTimeout(
+    handleClose,
+    0,
+    { autoStart: false }
+  )
 
   let kind = BaseButtonKind.SECONDARY
   if (element.type === "primary") {
@@ -255,14 +257,15 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
 
   const popoverBodyRef = useRef<HTMLDivElement>(null)
 
-  // Records whether the most recent interaction (pointerdown, or Enter/Space
-  // keydown) started inside the popover, its trigger, or a Streamlit overlay
-  // root. We capture it in the capture phase because some overlays close
-  // synchronously on selection (e.g. the date picker calendar and the
-  // single-select dropdown), detaching the activated node from the DOM before
-  // the follow-up `click` fires — at which point `e.target` is orphaned and
-  // `closest(...)` can no longer find the overlay. Covers both mouse and
-  // keyboard activation, which can dispatch a `click` with no prior pointerdown.
+  /**
+   * Whether the most recent interaction (pointerdown, or Enter/Space keydown)
+   * started inside the popover. Inside means the trigger, the body, or a
+   * Streamlit overlay root (DOM check in the document capture listeners), or
+   * any node in the body's React tree, including portals (the body's capture
+   * handlers). The origin is recorded before the `click` because some overlays
+   * (e.g. the date picker calendar and the single-select dropdown) detach the
+   * activated node on selection, leaving the click target orphaned.
+   */
   const interactionInsideRef = useRef(false)
 
   // Keep the popover inside the viewport for narrow embeds (#9340) and
@@ -360,7 +363,8 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // value is committed to Streamlit's widget state before the rerun.
   //
   // The click listener uses the capture phase because React Aria's `usePress`
-  // (tabs, checkboxes, radios, RAC buttons) stops click propagation.
+  // (tabs, checkboxes, radios, RAC buttons) stops click propagation, so a
+  // bubble-phase listener never sees those clicks.
   useEffect(() => {
     if (!open) return
 
@@ -401,11 +405,12 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         isInsidePopoverOrOverlay(e.target as Node)
       interactionInsideRef.current = false
       if (skip) return
-      // Close after the click finishes dispatching, so the clicked widget's
-      // update comes first and sets the rerun's fragment scope (a dialog
-      // opened from this popover keeps its fragment-scoped rerun). If a flush
-      // is already queued (e.g. a slider commits on pointerup), close now to
-      // join that batch instead of sending a second rerun.
+      // - Deferred by default: closes after the click finishes dispatching, so
+      //   the clicked widget's update comes first and sets the rerun's
+      //   fragment scope (a dialog opened from this popover keeps its
+      //   fragment-scoped rerun).
+      // - Immediate if a flush is already queued (e.g. a slider commits on
+      //   pointerup), to join that batch instead of sending a second rerun.
       if (widgetMgr.hasPendingFlush()) {
         handleClose()
       } else {
@@ -445,8 +450,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
       }
     }
 
-    // Capture phase so we record the target before an overlay's own handler
-    // can select-and-close (which detaches the node).
+    // All three listeners use the capture phase: pointerdown and keydown to
+    // record the origin before an overlay can detach the node, and click to
+    // run before React Aria's `usePress` stops propagation.
     document.addEventListener("pointerdown", handlePointerDown, true)
     document.addEventListener("click", handleClick, true)
     document.addEventListener("keydown", handleKeyDown, true)
@@ -457,11 +463,13 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
   }, [open, handleClose, scheduleClose, widgetMgr])
 
-  // Marks presses from the body's React subtree as inside, since React events
-  // follow the React tree through portals. This covers widget dropdowns and
-  // calendars that React Aria portals to document.body without an overlay
-  // root. It runs after the document capture listener and overrides its
-  // DOM-based result.
+  /**
+   * Marks presses from the body's React subtree as inside, since React events
+   * follow the React tree through portals. This covers widget dropdowns and
+   * calendars that React Aria portals to document.body without an overlay
+   * root. It runs after the document capture listener and upgrades its
+   * DOM-based result to inside.
+   */
   const handleBodyPointerDownCapture = useCallback((): void => {
     interactionInsideRef.current = true
   }, [])
@@ -541,6 +549,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             // whose dismissal logic checks this attribute.
             data-st-overlay-root="true"
             onPointerDownCapture={handleBodyPointerDownCapture}
+            // A click with no preceding pointerdown (e.g. a screen-reader
+            // virtual click) on a portaled descendant is outside the body's
+            // DOM, so the document listener schedules a close. React capture
+            // handlers run after that listener, so this cancels the close.
+            onClickCapture={cancelScheduledClose}
             role="dialog"
             aria-label={menuTriggerName ?? element.label}
             style={floatingStyles}

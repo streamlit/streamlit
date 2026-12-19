@@ -16,7 +16,7 @@
 
 import { type ReactElement, useContext } from "react"
 
-import { screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import {
   Button as RACButton,
@@ -60,10 +60,15 @@ const getProps = (
   ...props,
 })
 
-/** Waits past the "just opened" guard that ignores the opening click. */
-const waitPastOpenGuard = (): Promise<void> =>
-  new Promise(resolve => {
-    setTimeout(resolve, 60)
+/**
+ * Waits past the 50 ms open guard and any pending 0 ms timers. Runs inside
+ * act() so a deferred close renders before the next assertion.
+ */
+const waitForShortTimers = (): Promise<void> =>
+  act(async () => {
+    await new Promise(resolve => {
+      setTimeout(resolve, 60)
+    })
   })
 
 describe("Popover container", () => {
@@ -260,7 +265,7 @@ describe("Popover container", () => {
 
     await user.click(screen.getByText("label"))
     expect(screen.getByText("test")).toBeVisible()
-    await waitPastOpenGuard()
+    await waitForShortTimers()
 
     await user.click(screen.getByRole("button", { name: "outside" }))
     expect(handlePress).toHaveBeenCalledOnce()
@@ -291,7 +296,7 @@ describe("Popover container", () => {
 
     await user.click(screen.getByText("label"))
     expect(screen.getByText("test")).toBeVisible()
-    await waitPastOpenGuard()
+    await waitForShortTimers()
 
     const tabB = screen.getByRole("tab", { name: "B" })
     await user.click(tabB)
@@ -344,14 +349,27 @@ describe("Popover container", () => {
   it("stays open when clicking a child portaled outside any overlay root", async () => {
     // React Aria portals widget dropdowns (e.g. selectbox options) to
     // document.body without an overlay root. The popover counts presses in
-    // its React subtree as inside.
+    // its React subtree as inside. The option commits on pointerup like a
+    // selectbox option, so the click takes the immediate-close path, which
+    // only the pointerdown marking prevents.
     const user = userEvent.setup()
+    const widgetMgr = createWidgetMgr()
     const handleOptionClick = vi.fn()
     render(
-      <Popover {...getProps()}>
+      <Popover {...getProps({}, { widgetMgr })}>
         <div>test</div>
         {createPortal(
-          <button type="button" onClick={handleOptionClick}>
+          <button
+            type="button"
+            onPointerUp={() => {
+              widgetMgr.setStringValue("selectbox-widget-id", "b", {
+                formId: undefined,
+                fragmentId: undefined,
+                fromUser: true,
+              })
+            }}
+            onClick={handleOptionClick}
+          >
             portaled option
           </button>,
           document.body
@@ -361,13 +379,47 @@ describe("Popover container", () => {
 
     await user.click(screen.getByText("label"))
     expect(screen.getByText("test")).toBeVisible()
-    await waitPastOpenGuard()
+    await waitForShortTimers()
 
     await user.click(screen.getByRole("button", { name: "portaled option" }))
     expect(handleOptionClick).toHaveBeenCalledOnce()
     // Wait so a deferred close, if any, would have run.
-    await waitPastOpenGuard()
+    await waitForShortTimers()
     expect(screen.getByText("test")).toBeVisible()
+  })
+
+  it("stays open when a portaled child gets a click with no pointerdown", async () => {
+    // Screen-reader virtual clicks and element.click() dispatch a click with
+    // no preceding pointerdown. The body's click capture handler counts it as
+    // inside when it lands on a child portaled outside the body.
+    const user = userEvent.setup()
+    const handlePress = vi.fn()
+    render(
+      <Popover {...getProps()}>
+        <div>test</div>
+        {createPortal(
+          <RACButton onPress={handlePress}>portaled option</RACButton>,
+          document.body
+        )}
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitForShortTimers()
+
+    const option = screen.getByRole("button", { name: "portaled option" })
+    act(() => {
+      option.click()
+    })
+    expect(handlePress).toHaveBeenCalledOnce()
+    // Wait so a deferred close, if any, would have run.
+    await waitForShortTimers()
+    expect(screen.getByTestId("stPopoverBody")).toBeVisible()
+    expect(screen.getByTestId("stPopoverButton")).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    )
   })
 
   it("stays open when interacting with a Streamlit overlay root", async () => {
@@ -412,8 +464,8 @@ describe("Popover container", () => {
   it("stays open when a close-on-select overlay detaches the clicked node", async () => {
     // Some overlays (date picker calendar, single-select dropdown) close
     // synchronously on selection, detaching the clicked node before the
-    // document click handler runs. Capturing the target on pointerdown keeps
-    // the popover open. Regression test for
+    // follow-up click, whose target is then orphaned. Recording the origin on
+    // pointerdown (capture phase) keeps the popover open. Regression test for
     // https://github.com/streamlit/streamlit/issues/15959.
     const user = userEvent.setup()
     const props = getProps()
@@ -424,8 +476,6 @@ describe("Popover container", () => {
     overlayOption.textContent = "day 15"
     overlayHost.appendChild(overlayOption)
     document.body.appendChild(overlayHost)
-    // Simulate the overlay detaching the clicked node on selection.
-    overlayOption.addEventListener("click", () => overlayHost.remove())
 
     try {
       render(
@@ -436,15 +486,19 @@ describe("Popover container", () => {
 
       await user.click(screen.getByText("label"))
       expect(screen.queryByText("test")).toBeVisible()
+      await waitForShortTimers()
 
-      await new Promise(resolve => {
-        setTimeout(resolve, 60)
-      })
-
-      await user.click(screen.getByText("day 15"))
-      // pointerdown captured the click as inside an overlay root before the
-      // node detached, so the popover stays open.
-      expect(screen.queryByText("test")).toBeVisible()
+      // pointerdown inside the overlay records the origin before the overlay
+      // detaches the option node (jsdom has no PointerEvent)...
+      overlayOption.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true })
+      )
+      overlayHost.remove()
+      // ...so the follow-up click with an orphaned target does not dismiss.
+      document.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      // Wait so a deferred close, if any, would have run.
+      await waitForShortTimers()
+      expect(screen.getByText("test")).toBeVisible()
     } finally {
       if (overlayHost.parentNode) {
         document.body.removeChild(overlayHost)
@@ -477,10 +531,7 @@ describe("Popover container", () => {
 
       await user.click(screen.getByText("label"))
       expect(screen.queryByText("test")).toBeVisible()
-
-      await new Promise(resolve => {
-        setTimeout(resolve, 60)
-      })
+      await waitForShortTimers()
 
       // Enter keydown inside the overlay records the interaction origin before
       // the overlay detaches the option node...
@@ -490,7 +541,9 @@ describe("Popover container", () => {
       overlayHost.remove()
       // ...so the follow-up click with an orphaned target does not dismiss.
       document.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-      expect(screen.queryByText("test")).toBeVisible()
+      // Wait so a deferred close, if any, would have run.
+      await waitForShortTimers()
+      expect(screen.getByText("test")).toBeVisible()
     } finally {
       if (overlayHost.parentNode) {
         document.body.removeChild(overlayHost)
@@ -771,7 +824,7 @@ describe("Dynamic popover (widget mode)", () => {
 
     await user.click(screen.getByText("label"))
     expect(screen.getByText("content")).toBeVisible()
-    await waitPastOpenGuard()
+    await waitForShortTimers()
     order.length = 0
 
     await user.click(screen.getByText("outside"))
@@ -814,7 +867,7 @@ describe("Dynamic popover (widget mode)", () => {
 
     await user.click(screen.getByText("label"))
     expect(screen.getByText("content")).toBeVisible()
-    await waitPastOpenGuard()
+    await waitForShortTimers()
     sendRerunBackMsg.mockClear()
 
     await user.click(screen.getByText("outside"))
@@ -822,7 +875,7 @@ describe("Dynamic popover (widget mode)", () => {
       expect(screen.queryByText("content")).not.toBeInTheDocument()
     })
     // Wait so a second rerun, if any, would have been sent.
-    await waitPastOpenGuard()
+    await waitForShortTimers()
 
     expect(sendRerunBackMsg).toHaveBeenCalledOnce()
     const widgets = sendRerunBackMsg.mock.calls[0][0].widgets as {
