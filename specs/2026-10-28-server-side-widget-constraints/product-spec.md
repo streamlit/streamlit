@@ -103,7 +103,8 @@ own, provided each reports the violation and lets the caller decide."
      is usually what the client saw; in a sync race it can be one run newer (see
      [Behavior changes](#behavior-changes)).
    - Rendered means registered by that run, not visible: a widget the app replaced
-     later in the same run, for example with `st.empty()`, still counts.
+     later in the same run, for example by calling `.empty()` on its placeholder, still
+     counts.
    - If the current run later changes those constraints (new options, new bounds), the
      value is reconciled the way it is today.
    - This is the rule the agent API already follows: the snapshot is the contract.
@@ -204,8 +205,10 @@ value from a client satisfies all of the following:
   - `st.multiselect` may repeat an option as often as the value it holds does, which the
     browser keeps when the user adds options.
 - It is within `min_value`/`max_value` and `max_chars`, and is a well-formed date, time,
-  color, or range. Text past `max_chars` is cut before the browser shows it, whatever its
-  source (see [Behavior changes](#behavior-changes)). There are two exceptions:
+  color, or range. An `st.date_input` date, or each end of its range, is one that
+  `enabled_dates` and `disabled_dates` leave selectable. Text past `max_chars` is cut
+  before the browser shows it, whatever its source (see
+  [Behavior changes](#behavior-changes)). There are two exceptions:
   - The author's own default passes as written, such as a color with a trailing
     newline, because the browser shows it and sends it back.
   - A float `st.slider` accepts a bound as the browser rounds it to the step's precision
@@ -214,7 +217,7 @@ value from a client satisfies all of the following:
     allowance, so it never moves a request's value: `0.12` is refused there.
 - It does not empty a `required` widget. `required` limits what a user can submit, not
   what the widget holds: an untouched required widget still reads as empty (`None`, `""`,
-  or `[]`), exactly as in the browser, so an app still has to handle that case. Neither
+  or `()`), exactly as in the browser, so an app still has to handle that case. Neither
   a client nor a link can clear it, with one exception: inside a form, a required
   `st.pills` or `st.segmented_control` without a default can return to that empty
   default, because a form with `clear_on_submit` restores it and the browser does not
@@ -260,7 +263,7 @@ across the plan rather than saved for a final PR. Cost is the estimated PR size:
 | 1 | **Boundary check and protocol integrity.** Check at the boundary; refuse a wrong wire type or a value the widget cannot read; move the `disabled` decision there; a disabled bound widget ignores its URL parameter. | High: crashes, stuck sessions, the `disabled` holes, a button returning a string | High: replaces `_check_readable`; the shared check exists | M | Low–Med |
 | 2 | **Closed option sets.** `selectbox`, `radio`, `multiselect`, `select_slider`, `pills`, `segmented_control`, `feedback`, `tabs`; `max_selections`; duplicates. With `accept_new_options`, any non-empty text stays legal. | High: the most-assumed constraint | Med: deletes `_validate_options` and `max_items`; `max_selections` refused instead of raised | S | Low |
 | 3 | **Rendered-widget gate.** Values and triggers only for widgets registered by the latest run that covered them, including one the app replaced later in that run | High: hidden admin callbacks fire today | Low: the agent already refuses these from its snapshot; this adds defense in depth | M | Med: sync races |
-| 4 | **Bounds, shapes, formats, length.** `number_input`, `slider`, `select_slider` and `date_input` ranges, `datetime_input`, `time_input`, `color_picker`, `pagination`, `max_chars` on text and chat inputs | Low–Med: mostly coerced today; reversed and over-long ranges pass | High: silent reset or truncation becomes `invalid_value` naming the bound | S | Low |
+| 4 | **Bounds, shapes, formats, length.** `number_input`, `slider`, `select_slider` and `date_input` ranges, `date_input` `enabled_dates` and `disabled_dates`, `datetime_input`, `time_input`, `color_picker`, `pagination`, `max_chars` on text and chat inputs | Low–Med: mostly coerced today; reversed and over-long ranges pass | High: silent reset or truncation becomes `invalid_value` naming the bound | S | Low |
 | 5 | **`required`, per field.** A required widget cannot change to empty: text, number, date, time, and datetime inputs, `selectbox`, and single-select `pills` and `segmented_control` | Med | High: closes "required not enforced" | S | Low |
 | **Phase 2** | | | | | |
 | 6 | **Data editor edit policy.** `num_rows`, editable columns, row and column existence, index rules, cost of added rows | High: editors feed database write-back | High: a prerequisite for agent edits | M–L | Med |
@@ -270,7 +273,7 @@ across the plan rather than saved for a final PR. Cost is the estimated PR size:
 | **Later** | | | | | |
 | 10 | **Data editor cell constraints.** Column `options`, `min_value`/`max_value`, `required`, `max_chars`, strict types | Med | Med | L | Med |
 | 11 | **Upload hardening** (its own track). Per-widget `max_upload_size`, single-file mode, uploads bound to issued file IDs, session quotas. Item 1 already turns a type check's raise into a drop. | Med | Low: agents cannot upload yet | M | Med |
-| 12 | **Chart selections.** Plotly, Vega-Lite, and Deck.gl selection modes and shapes | Low | Med: with agent chart selections | M | Med |
+| 12 | **Chart selections.** Plotly, Vega-Lite, Deck.gl, and ECharts selection modes and shapes | Low | Med: with agent chart selections | M | Med |
 
 Why this order:
 
@@ -421,11 +424,11 @@ apart from one case in the last bullet. The other changes affect only forged val
 - **A disabled bound widget ignores its URL parameter.** Today a link can set a widget
   the app shows as disabled, because
   [#16209](https://github.com/streamlit/streamlit/pull/16209) exempted URL seeding. The
-  widget now keeps its default or previous value, on the first load, on back and
-  forward, and after a page change that brings it back, and the server corrects or removes the parameter. This
-  needs a changelog entry, but it is rare, because `bind="query-params"` is new. A link
-  that presets a filter shown as locked still works if the app reads `st.query_params`
-  and passes the value to the widget itself.
+  widget now keeps its default or previous value on the first load, on back and forward
+  navigation, and when a page change brings it back. The server corrects or removes the
+  parameter. This needs a changelog entry, but it is rare, because `bind="query-params"`
+  is new. A link that presets a filter shown as locked still works if the app reads
+  `st.query_params` and passes the value to a widget without `bind`.
 - **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
   browser counts, whatever its source: app code, a default, or a link. Today the app
   gets the cut text from a default or a link at once, but text from app code only on a
@@ -435,9 +438,11 @@ apart from one case in the last bullet. The other changes affect only forged val
   shows the message that lands. Text with astral characters, such as emoji, keeps fewer
   characters than today's cut, which counts code points. This needs a changelog entry.
 - **Other links that break a constraint** are repaired or cleared by the widget's own
-  rules. A reversed range is now sorted (`st.slider`, `st.date_input`). A three-date
-  range, a color with a trailing newline, an empty parameter for a required widget, and
-  a start-only range for a required `st.date_input` now clear the parameter.
+  rules. A reversed `st.slider` range is now sorted. A reversed `st.date_input` range
+  still clears the parameter, as since
+  [#17960](https://github.com/streamlit/streamlit/pull/17960). A three-date range, a
+  color with a trailing newline, an empty parameter for a required widget, and a
+  start-only range for a required `st.date_input` now clear the parameter.
 - **A float `st.slider` click at a bound selects the bound.** For some bounds and steps,
   the browser commits a value just past a bound, because it rounds to the step's
   precision. Today the server silently resets the slider to its default. It now reads
@@ -473,7 +478,9 @@ apart from one case in the last bullet. The other changes affect only forged val
   ends, now sees it dropped instead of coerced, exactly as in the browser. This is called
   out in the changelog. A follow-up makes `set_value` raise instead (see
   [Out of scope](#out-of-scope)). `AppTest` already stages form values until submit, so
-  item 7 does not change form tests.
+  item 7 changes only a test that submits a form with an empty required field: its
+  submit is now refused, as the browser would block it, so the test has to fill the
+  field first.
 - **Sync races.** A user's change can be dropped where it is accepted today. This happens
   when a server-initiated rerun (`run_every`, `st.rerun` from another fragment, a file
   change) removed the widget, or changed its options or bounds, after the browser
@@ -495,7 +502,9 @@ apart from one case in the last bullet. The other changes affect only forged val
   widget whose default is not empty. Its first interaction counts as today too, even
   when it is a click, a form submit, or a chat message: the widget returns it. No
   callback fires for these values and triggers, also as today, and each is checked when
-  its widget registers.
+  its widget registers. Item 7's form rule cannot apply to that first submit, because
+  the new session has rendered no form yet and the submit button can register before
+  the form's later fields do. Its fields get the per-field checks as they register.
 
 ## Out of scope
 
@@ -537,7 +546,7 @@ apart from one case in the last bullet. The other changes affect only forged val
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, keeps its values as today, apart from a value that app code wrote and that breaks a constraint, such as an empty value for a required widget whose default is not empty, and its first click still counts. |
+| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
 | No breaking API changes | ⚠️ No API change. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
 | No new dependencies | ✅ |
 | Metrics collected | No. Phase 1 only logs rejections. A rejection counter is a possible follow-up, alongside the agent spec's operations follow-up (see [Out of scope](#out-of-scope)). |
