@@ -5216,6 +5216,45 @@ describe("App", () => {
       ).not.toHaveBeenCalled()
     })
 
+    it("keeps the page and skips cache aging when a run stops in its callbacks", async () => {
+      renderApp(getProps())
+      const sendText = (body: string, deltaPath: number[]): void =>
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body, help: "" } },
+          },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendText("from the last full run", [0, 0])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.incrementMessageCacheRunCount).mockClear()
+
+      // A widget callback writes an element, then calls st.stop().
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendText("written by a callback", [0, 1])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_b" }
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText("written by a callback")).toBeVisible()
+      })
+      expect(screen.getByText("from the last full run")).toBeVisible()
+      expect(
+        connectionManager.incrementMessageCacheRunCount
+      ).not.toHaveBeenCalled()
+    })
+
     it("skips cleanup, cache aging, and widget completion for a finish without run identity", async () => {
       let appInstance: App | null = null
       render(
@@ -6429,6 +6468,52 @@ describe("App", () => {
       ).toBe(1)
     })
 
+    it.each([
+      [ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS, 1],
+      [ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY, 0],
+    ])(
+      "restores fragment timers only when a full run stops in its callbacks (status %s)",
+      (status, expectedTicks) => {
+        vi.mocked(isEmbed).mockReturnValue(false)
+        renderApp(getProps())
+
+        const connectionManager = getMockConnectionManager()
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+        sendForwardMessage("autoRerun", {
+          interval: 1.0,
+          fragmentId: "myFragmentId",
+        })
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+          { scriptRunId: "run_a" }
+        )
+
+        // The next full run's NewSession clears the timer. A run that completes
+        // re-registers the fragments it renders, but one that stops in its
+        // callbacks renders none.
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+        sendScriptFinished(status, { scriptRunId: "run_b" })
+
+        const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+          .length
+        act(() => {
+          vi.advanceTimersByTime(1000)
+        })
+        const fragmentTicks = vi
+          .mocked(connectionManager.sendMessage)
+          .mock.calls.slice(callsBefore)
+          .filter(
+            call => call[0].toJSON().rerunScript?.fragmentId === "myFragmentId"
+          )
+        expect(fragmentTicks).toHaveLength(expectedTicks)
+      }
+    )
+
     it("ignores an auto-rerun message without a fragment id", () => {
       vi.mocked(isEmbed).mockReturnValue(false)
       renderApp(getProps())
@@ -7578,6 +7663,58 @@ describe("App", () => {
       })
       expect(
         getPageAutoRerunCalls(connectionManager, callsAfterRedirect)
+      ).toHaveLength(1)
+    })
+
+    it("restores the suspended page timer when a top-level interaction stops in its callbacks", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "full_1" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "button",
+            button: { id: "btn_stop", label: "Stop here", default: false },
+          },
+        },
+        { deltaPath: [0, 0], activeScriptHash: "page_script_hash" }
+      )
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "full_1" }
+      )
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+
+      // Click top-level button -> sends full rerun, suspending the 2s timer.
+      const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
+      await user.click(screen.getByRole("button", { name: "Stop here" }))
+
+      // The button's callback calls st.stop(), so the run ends in its
+      // callbacks without running the script or calling set_page_config.
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "full_stopped" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "full_stopped" }
+      )
+
+      const callsAfterStop = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterStop)
       ).toHaveLength(1)
     })
 

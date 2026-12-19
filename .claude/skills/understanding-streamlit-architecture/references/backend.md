@@ -95,6 +95,7 @@ For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `Scrip
 - `SCRIPT_STOPPED_WITH_COMPILE_ERROR`
 - `SCRIPT_STOPPED_FOR_RERUN` (st.rerun() called)
 - `FRAGMENT_STOPPED_WITH_SUCCESS`
+- `SCRIPT_STOPPED_IN_CALLBACKS` (a `StopException`, such as `st.stop()` in a widget callback, ended the run before its body; sent as `FINISHED_IN_CALLBACKS`, which keeps the existing elements)
 - `SHUTDOWN` (the ScriptRunner is exiting)
 
 **Interrupt points**: Most `st.*` commands check for stop/rerun requests and raise `RerunException` or `StopException`.

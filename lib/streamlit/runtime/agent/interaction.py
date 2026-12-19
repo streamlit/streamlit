@@ -243,6 +243,12 @@ class AgentSessionClient(SessionClient):
                 frozenset(msg.metadata.delivery.dropped_fragment_ids)
             )
             self.finished_at = time.monotonic()
+        elif (
+            msg_type == "script_finished"
+            and msg.script_finished == ForwardMsg.FINISHED_IN_CALLBACKS
+        ):
+            # Nothing reran, so every earlier delta stays, as in the browser.
+            self.finished_at = time.monotonic()
 
     def _add_delta(self, msg: ForwardMsg) -> None:
         position = tuple(msg.metadata.delta_path)

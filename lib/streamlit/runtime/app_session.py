@@ -1175,6 +1175,15 @@ class AppSession:
             if self._local_sources_watcher:
                 self._local_sources_watcher.update_watched_modules()
 
+        elif event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
+            if self._state != AppSessionState.SHUTDOWN_REQUESTED:
+                self._state = AppSessionState.APP_NOT_RUNNING
+            self._enqueue_forward_msg(
+                self._create_script_finished_message(
+                    ForwardMsg.FINISHED_IN_CALLBACKS, run_descriptor
+                )
+            )
+
         elif event == ScriptRunnerEvent.SHUTDOWN:
             try:
                 if self._state == AppSessionState.SHUTDOWN_REQUESTED:

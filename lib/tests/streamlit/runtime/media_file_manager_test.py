@@ -246,6 +246,29 @@ class MediaFileManagerTest(TestCase):
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
+    def test_restore_session_refs_keeps_restored_files(self):
+        """Restored refs survive orphan cleanup, and a file added at the same
+        coordinates since the clear keeps its ref.
+        """
+        first, second, third = list(ALL_FIXTURES.values())[:3]
+        self.media_file_manager.add(first["content"], first["mimetype"], "kept")
+        self.media_file_manager.add(second["content"], second["mimetype"], "replaced")
+
+        removed = self.media_file_manager.clear_session_refs()
+        self.media_file_manager.add(third["content"], third["mimetype"], "replaced")
+        self.media_file_manager.restore_session_refs(removed)
+        self.media_file_manager.remove_orphaned_files()
+
+        refs = self.media_file_manager._files_by_session_and_coord["mock_session_id"]
+        assert refs["kept"] == removed["kept"]
+        assert refs["replaced"] != removed["replaced"]
+        # The replaced file lost its only ref, so cleanup deleted it.
+        assert set(self.media_file_manager._file_metadata) == set(refs.values())
+
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
     def test_add_file_already_exists_same_coord(self):
         """Adding a file that already exists results in just a single file in
         the manager.

@@ -1393,6 +1393,56 @@ class ScriptRunnerTest(unittest.TestCase):
 
         patched_st_exception.assert_called_once()
 
+    @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
+    def test_stop_in_widget_callbacks_skips_the_script(self, patched_call_callbacks):
+        """A StopException from a widget callback, as st.stop() raises, ends
+        the run before the script body with SCRIPT_STOPPED_IN_CALLBACKS and
+        restores the file references the run dropped.
+        """
+        patched_call_callbacks.side_effect = StopException()
+        mock_runtime = Runtime._instance
+        assert mock_runtime is not None
+        mock_runtime.media_file_mgr.restore_session_refs = MagicMock()
+
+        scriptrunner = TestScriptRunner("widgets_script.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        require_widgets_deltas([scriptrunner])
+        mock_runtime.media_file_mgr.restore_session_refs.assert_not_called()
+
+        media_refs = {"1.0": "file_id"}
+        mock_runtime.media_file_mgr.clear_session_refs.return_value = media_refs
+        dataframe_refs = {"1.1": "source_id"}
+        mock_runtime.dataframe_source_mgr.clear_session_refs.return_value = (
+            dataframe_refs
+        )
+        states = WidgetStates()
+        button_id = scriptrunner.get_widget_id("button", "button")
+        _create_widget(button_id, states).trigger_value = True
+        scriptrunner.clear_forward_msgs()
+        scriptrunner.request_rerun(RerunData(widget_states=states))
+        scriptrunner.join()
+
+        patched_call_callbacks.assert_called_once()
+        mock_runtime.media_file_mgr.restore_session_refs.assert_called_once_with(
+            media_refs
+        )
+        mock_runtime.dataframe_source_mgr.restore_session_refs.assert_called_once_with(
+            dataframe_refs
+        )
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        # The script body never ran, so it wrote nothing.
+        self._assert_text_deltas(scriptrunner, [])
+
     def test_missing_script(self):
         """Tests that we get an exception event when a script doesn't exist."""
         scriptrunner = TestScriptRunner("i_do_not_exist.py")

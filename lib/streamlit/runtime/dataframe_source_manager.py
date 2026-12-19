@@ -199,36 +199,58 @@ class DataframeSourceManager:
         session_id: str | None = None,
         *,
         fragment_ids: set[str] | list[str] | tuple[str, ...] | None = None,
-    ) -> None:
+    ) -> dict[str, str]:
         """Drop coordinate references for a session (does not delete sources).
 
         Call without ``fragment_ids`` at the start of a full rerun and on
         session shutdown. For fragment reruns, pass the fragment ids that are
         about to run so refs owned by those fragments are dropped while refs in
         the app body and untouched fragments stay active. Sources are actually
-        removed by ``remove_orphaned_sources``.
+        removed by ``remove_orphaned_sources``. Returns the dropped references,
+        by coordinates, so that ``restore_session_refs`` can put them back.
         """
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
             if fragment_ids is None:
-                self._sources_by_session_and_coord.pop(session_id, None)
-                return
+                return self._sources_by_session_and_coord.pop(session_id, {})
 
             fragment_id_set = set(fragment_ids)
             if not fragment_id_set:
-                return
+                return {}
 
             coord_map = self._sources_by_session_and_coord.get(session_id)
             if coord_map is None:
-                return
+                return {}
 
+            removed_refs: dict[str, str] = {}
             for coordinates, source_id in list(coord_map.items()):
                 entry = self._sources.get(source_id)
                 if entry is not None and entry.fragment_id in fragment_id_set:
-                    del coord_map[coordinates]
+                    removed_refs[coordinates] = coord_map.pop(coordinates)
 
+            if not coord_map:
+                self._sources_by_session_and_coord.pop(session_id, None)
+            return removed_refs
+
+    def restore_session_refs(
+        self, refs: dict[str, str], session_id: str | None = None
+    ) -> None:
+        """Put back references that ``clear_session_refs`` dropped.
+
+        Used when a run that dropped them displayed nothing in their place, so
+        the app still shows those dataframes. A source registered at the same
+        coordinates since then keeps its reference.
+        """
+        if session_id is None:
+            session_id = _get_session_id()
+
+        with self._lock:
+            coord_map = self._sources_by_session_and_coord[session_id]
+            for coordinates, source_id in refs.items():
+                if source_id in self._sources:
+                    coord_map.setdefault(coordinates, source_id)
             if not coord_map:
                 self._sources_by_session_and_coord.pop(session_id, None)
 

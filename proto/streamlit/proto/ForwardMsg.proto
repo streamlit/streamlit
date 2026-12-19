@@ -55,6 +55,11 @@ message ForwardMsg {
 
     // A fragment of the script ran successfully.
     FINISHED_FRAGMENT_RUN_SUCCESSFULLY = 3;
+
+    // The run stopped in its widget callbacks, for example because one called
+    // st.stop(), so neither the script nor a fragment reran. Elements from
+    // earlier runs stay.
+    FINISHED_IN_CALLBACKS = 4;
   }
 
   oneof type {

@@ -229,13 +229,15 @@ class MediaFileManager:
         self._storage.delete_file(file_id)
         del self._file_metadata[file_id]
 
-    def clear_session_refs(self, session_id: str | None = None) -> None:
+    def clear_session_refs(self, session_id: str | None = None) -> dict[str, str]:
         """Remove the given session's file references.
 
         (This does not remove any files from the manager - you must call
         `remove_orphaned_files` for that.)
 
         Should be called whenever ScriptRunner completes and when a session ends.
+        Returns the removed references, by coordinates, so that
+        `restore_session_refs` can put them back.
 
         Safe to call from any thread.
         """
@@ -245,8 +247,7 @@ class MediaFileManager:
         _LOGGER.debug("Disconnecting files for session with ID %s", session_id)
 
         with self._lock:
-            if session_id in self._files_by_session_and_coord:
-                del self._files_by_session_and_coord[session_id]
+            removed_refs = self._files_by_session_and_coord.pop(session_id, {})
 
             # Don't immediately delete deferred callables here to avoid race conditions.
             # They will be cleaned up by remove_orphaned_deferred_callables() which
@@ -261,6 +262,27 @@ class MediaFileManager:
             len(self._file_metadata),
             len(self._files_by_session_and_coord),
         )
+        return removed_refs
+
+    def restore_session_refs(
+        self, refs: dict[str, str], session_id: str | None = None
+    ) -> None:
+        """Put back references that `clear_session_refs` removed.
+
+        Used when a run that cleared them displayed nothing in their place, so
+        the app still shows those files. A file added at the same coordinates
+        since then keeps its reference.
+
+        Safe to call from any thread.
+        """
+        if session_id is None:
+            session_id = _get_session_id()
+
+        with self._lock:
+            session_refs = self._files_by_session_and_coord[session_id]
+            for coordinates, file_id in refs.items():
+                if file_id in self._file_metadata:
+                    session_refs.setdefault(coordinates, file_id)
 
     def add(
         self,

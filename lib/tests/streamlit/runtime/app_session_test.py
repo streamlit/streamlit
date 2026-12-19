@@ -1596,6 +1596,18 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
                 ForwardMsg.FINISHED_EARLY_FOR_RERUN,
                 (),
             ),
+            (
+                "stopped_in_callbacks",
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                (),
+            ),
+            (
+                "fragment_stopped_in_callbacks",
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                ("frag",),
+            ),
         ]
     )
     async def test_script_finished_carries_run_identity(

@@ -96,8 +96,15 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     Streamlit will not run any statements after `st.stop()`.
     We recommend rendering a message to explain why the script has stopped.
 
-    Example
-    -------
+    When called in a widget callback, ``st.stop()`` also skips the rerun that
+    would follow the callback, so the app keeps showing its current elements.
+    This lets a callback update Session State, open a dialog, or show a toast
+    without rerunning the app. The app shows other changes to Session State
+    the next time it reruns. Other elements that the callback displays go to
+    the top of the app and replace the elements there.
+
+    Examples
+    --------
     >>> import streamlit as st
     >>>
     >>> name = st.text_input("Name")
@@ -105,6 +112,22 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     >>>   st.warning('Please input a name.')
     >>>   st.stop()
     >>> st.success("Thank you for inputting a name.")
+
+    Call ``st.stop()`` at the end of a callback to open a dialog without
+    rerunning the app:
+
+    >>> import streamlit as st
+    >>>
+    >>> @st.dialog("Details")
+    >>> def details(item):
+    >>>     st.write(f"Details for {item}")
+    >>>
+    >>> def show_details(item):
+    >>>     details(item)
+    >>>     st.stop()
+    >>>
+    >>> for item in ["Apples", "Pears"]:
+    >>>     st.button(item, on_click=show_details, args=(item,))
 
     """
     ctx = get_script_run_ctx()

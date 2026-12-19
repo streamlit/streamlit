@@ -334,3 +334,23 @@ def test_clear_session_refs_fragment_removes_emptied_session_entry() -> None:
     mgr.remove_orphaned_sources()
     with pytest.raises(DataframeSourceError):
         mgr.load_chunk(reg.session_id, reg.source_id, 0, 5, None)
+
+
+@pytest.mark.parametrize("fragment_ids", [None, ["a"]])
+def test_restore_session_refs_keeps_restored_sources(
+    fragment_ids: list[str] | None,
+) -> None:
+    """Restored refs survive pruning, and a newer source at a coordinate wins."""
+    mgr = DataframeSourceManager()
+    kept = _register(mgr, coordinates="kept", fragment_id="a")
+    replaced = _register(mgr, coordinates="replaced", fragment_id="a")
+
+    removed = mgr.clear_session_refs("s1", fragment_ids=fragment_ids)
+    newer = _register(mgr, coordinates="replaced", fragment_id="a")
+    mgr.restore_session_refs(removed, "s1")
+    mgr.remove_orphaned_sources()
+
+    mgr.load_chunk(kept.session_id, kept.source_id, 0, 5, None)
+    mgr.load_chunk(newer.session_id, newer.source_id, 0, 5, None)
+    with pytest.raises(DataframeSourceError):
+        mgr.load_chunk(replaced.session_id, replaced.source_id, 0, 5, None)

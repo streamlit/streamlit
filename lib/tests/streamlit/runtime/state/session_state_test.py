@@ -578,7 +578,8 @@ class WStateTests(unittest.TestCase):
 
             at = AppTest.from_function(script).run()
             at.button[0].click().run()
-            assert [text.value for text in at.text] == []
+            # The fragment didn't rerun, so its earlier output stays.
+            assert [text.value for text in at.text] == ["after"]
             assert len(at.exception) == 0
 
             mock_logger.warning.assert_not_called()

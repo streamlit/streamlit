@@ -144,6 +144,8 @@ st.button("Save", on_click=save)
 
 Calling `st.rerun()` or `st.switch_page()` inside a callback ends that callback immediately (statements after the call don't run). Streamlit still runs the interaction's other callbacks before performing the rerun or navigation.
 
+Calling `st.stop()` inside a callback ends it and skips the rerun, along with the interaction's later callbacks. The page keeps its current elements and shows the callback's Session State changes on the next rerun, so use it when the callback's only visible output is a dialog or toast. Other elements a callback displays replace the elements at the top of the page.
+
 `on_change` can also be `"ignore"` or `"rerun"` instead of a callback on some widgets. `"ignore"` updates the widget without a rerun; see [Skip reruns on individual widgets](performance.md#skip-reruns-on-individual-widgets-advanced).
 
 ## Initialization patterns

@@ -57,7 +57,7 @@ Central orchestrator managing everything.
 **ForwardMsg handling by type** (essential types shown):
 - `newSession`: Initializes session metadata and script-run context (run ID and fragment IDs from `ForwardMsg.metadata.run`); clears transients or page state as needed
 - `delta`: Updates tree via `AppRoot.applyDelta()`
-- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count, and applies pending page auto-rerun
+- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count, and applies pending page auto-rerun. `FINISHED_IN_CALLBACKS` (the run stopped in its widget callbacks) skips the cleanup and cache aging, and restores the fragment `run_every` timers its full-app `newSession` cleared
 - `sessionStatusChanged`: Updates script run state
 - `navigation`: Handles MPA page changes
 - `pageConfigChanged`: Updates page title, icon, layout, and pending page-level `run_every` auto-rerun setting
