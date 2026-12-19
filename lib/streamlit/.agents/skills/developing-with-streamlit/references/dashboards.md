@@ -309,7 +309,7 @@ When the user wants a branded or dense KPI look, pair the dashboard with a theme
 
 ## Dashboard templates
 
-Ready-to-use dashboard templates are available in `assets/templates/apps/`:
+Start a new dashboard from the closest of these templates in `assets/templates/apps/`, and copy its whole folder:
 
 | Template | Features |
 |----------|----------|
