@@ -1,11 +1,11 @@
 ---
 name: sharing-pr-agent-artifacts
-description: Uploads agent-generated artifacts (specs, plans, learnings, issue reproductions) to the streamlit.wiki for sharing via PR or issue comments. Use when you have agent artifacts to share with reviewers or on a GitHub issue.
+description: Uploads agent-generated artifacts (specs, plans, learnings) to the streamlit.wiki for sharing via PR comments. Use when you have agent artifacts to share with reviewers.
 ---
 
 # Sharing PR agent artifacts
 
-Uploads intermediate files (implementation plans, specs, learnings, explorations, architecture diagrams) to [streamlit.wiki](https://github.com/streamlit/streamlit.wiki.git) so they can be linked in PR descriptions and in PR or issue comments. Use this for agent-generated artifacts that are useful for reviewers but don't belong in the main repo.
+Uploads intermediate files (implementation plans, specs, learnings, explorations, architecture diagrams) to [streamlit.wiki](https://github.com/streamlit/streamlit.wiki.git) so they can be linked in PR descriptions and comments. Use this for agent-generated artifacts that are useful for reviewers but don't belong in the main repo.
 
 **Important:** The wiki repo uses `master` as its default branch. Always push to `master`, never create other branches.
 
@@ -21,7 +21,7 @@ Example: `https://issues.streamlit.app/agent_wiki_explorer?file=pull-requests/12
 
 ## Prerequisites
 
-- A PR must exist for the current branch. For artifacts about a GitHub issue, see [Issue artifacts](#issue-artifacts) instead.
+- A PR must exist for the current branch
 
 ## Workflow
 
@@ -73,10 +73,10 @@ mkdir -p agent-wiki/pull-requests/<pr-number>
 - Files already tracked in the main repo (use `git ls-files` to check)
 - Credentials, secrets, tokens, API keys (`.env`, `*credentials*`, `*secret*`, `*token*`, `*api_key*`)
 - Confidential or internal-only information
-- Test-related artifacts, except bug repro apps and screenshots that show a bug reproduction or its fix
+- Test-related artifacts
 - Debug logs and temporary output
 - Build artifacts
-- Videos and other large files (images must be 5MB or smaller)
+- Large binary files (>10MB)
 - IDE/editor files
 - Files unrelated to the current PR
 
@@ -150,17 +150,9 @@ Use the same commit/push workflow as PR artifacts (step 5), substituting `refere
 
 Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=references/YYYY-MM-DD-<description>.md`
 
-## Issue artifacts
-
-For material about a GitHub issue, such as a bug reproduction or a root-cause analysis, use `issues/<issue-number>/`. No PR is needed. Follow the `issues/<issue-number>/` section of `agent-wiki/AGENTS.md` for the file names (`repro_app.py` and `repro_app_verify.py` for runnable reproductions) and what they should contain.
-
-Use the same commit/push workflow as PR artifacts (step 5), with `issues/<issue-number>/` in the `git add` command and a commit message like `"Add artifacts for issue #<issue-number>"`. Then link the files in an issue comment with `gh issue comment <issue-number>`.
-
-Public URL: `https://issues.streamlit.app/agent_wiki_explorer?file=issues/<issue-number>/repro_app.py`
-
 ## Notes
 
 - The `agent-wiki/` directory is gitignored and persists across sessions
 - Always push to `master` — never create feature branches or use `--force`
 - This is a **public repo** — never push sensitive information
-- Only upload files directly relevant to the current PR or issue, or general reference materials
+- Only upload files directly relevant to the current PR or general reference materials
