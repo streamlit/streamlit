@@ -285,9 +285,10 @@ callback sees the new selection. A callable without a `key` is allowed, as on
   through it to its selectable descendants.
 - Branches follow their descendants. On every run, Streamlit reconciles the stored
   selection with the current items, and a branch with selectable descendants is checked
-  only when all of them are. A checked branch that gains a child becomes partly checked,
-  and a branch that loses all of its selectable descendants loses its check with them.
-  Changing `items` therefore never checks an item that viewers or the app didn't check.
+  only when all of them are. A checked branch that gains a child becomes partly checked.
+  A branch that loses all of its selectable descendants also loses the check it had from
+  them, rather than staying checked as a leaf. Changing `items` therefore never checks an
+  item that viewers or the app didn't check.
 - `selection_default` and assigned selections check every selectable descendant of the
   branches they list. The tree's return value in that run reports the result.
 
@@ -331,7 +332,8 @@ Expansion is view state, so it stays in the browser and never reruns the app ($3
   as for other widgets. Lists whose items change, such as chat history, need a `key`.
 - With a `key`, the selection keeps every ID that is still a selectable item and drops
   the rest without a rerun, as `st.multiselect` drops options that no longer exist ($40).
-  In multi mode, branches then follow their descendants.
+  In multi mode, branches then follow their descendants, so a branch can lose its check
+  even though its ID remains.
 - Changing `selection_mode` resets the selection, because the modes read a selected
   branch differently: in multi mode it includes its subtree.
 - `help`, `width`, `height`, `expanded`, `disabled`, and `label_visibility` are
