@@ -111,10 +111,10 @@ class DataframeSourceManager:
         self._sources_by_session_and_coord: dict[str, dict[str, str]] = (
             collections.defaultdict(dict)
         )
-        # session_id -> {coordinates -> source_id} that the session's current
-        # run moved aside at its start, until ``release_held_refs``. The page
-        # still shows those dataframes, so they count as in use.
-        self._held_sources_by_session: dict[str, dict[str, str]] = {}
+        # session_id -> holder -> {coordinates -> source_id} that a session's
+        # runs moved aside at their start, until ``release_held_refs``. The
+        # page still shows those dataframes, so they count as in use.
+        self._held_sources_by_session: dict[str, dict[str, dict[str, str]]] = {}
         # Re-entrant-free lock guarding the maps above. Source loading happens
         # outside the lock to avoid blocking registration/cleanup.
         self._lock = threading.Lock()
@@ -228,6 +228,7 @@ class DataframeSourceManager:
         self,
         session_id: str | None = None,
         *,
+        holder: str,
         fragment_ids: set[str] | list[str] | tuple[str, ...] | None = None,
     ) -> None:
         """Move a run's coordinate references aside when it starts.
@@ -237,24 +238,25 @@ class DataframeSourceManager:
         the refs those fragments own move, while refs in the app body and
         untouched fragments stay active. Until ``release_held_refs``, the held
         refs still count as in use, because the page keeps showing those
-        dataframes while the run's callbacks run.
+        dataframes while the run's callbacks run. ``holder`` identifies the
+        script runner that holds them: a runner that another one replaced can
+        still be running, and it only releases its own hold.
         """
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
             refs = self._pop_session_refs(session_id, fragment_ids)
-            # Refs an earlier hold kept, because a rerun replaced its run
-            # before the script started, are older than these.
-            self._held_sources_by_session[session_id] = {
-                **self._held_sources_by_session.get(session_id, {}),
-                **refs,
-            }
+            holds = self._held_sources_by_session.setdefault(session_id, {})
+            # Refs this holder kept, because a rerun replaced its run before
+            # the script started, are older than these.
+            holds[holder] = {**holds.get(holder, {}), **refs}
 
     def release_held_refs(
-        self, *, restore: bool, session_id: str | None = None
+        self, *, holder: str, restore: bool, session_id: str | None = None
     ) -> None:
-        """Release the refs that ``hold_session_refs`` moved aside.
+        """Release the refs that ``hold_session_refs`` moved aside for
+        ``holder``.
 
         With ``restore``, they become the session's refs again, because the
         run stopped in its callbacks and the page still shows those
@@ -266,7 +268,10 @@ class DataframeSourceManager:
             session_id = _get_session_id()
 
         with self._lock:
-            held_refs = self._held_sources_by_session.pop(session_id, {})
+            holds = self._held_sources_by_session.get(session_id, {})
+            held_refs = holds.pop(holder, {})
+            if not holds:
+                self._held_sources_by_session.pop(session_id, None)
             if not restore or not held_refs:
                 return
             coord_map = self._sources_by_session_and_coord[session_id]
@@ -308,11 +313,11 @@ class DataframeSourceManager:
         """Delete sources no longer referenced by any session."""
         with self._lock:
             referenced: set[str] = set()
-            for coord_map in (
-                *self._sources_by_session_and_coord.values(),
-                *self._held_sources_by_session.values(),
-            ):
+            for coord_map in self._sources_by_session_and_coord.values():
                 referenced.update(coord_map.values())
+            for holds in self._held_sources_by_session.values():
+                for held_refs in holds.values():
+                    referenced.update(held_refs.values())
 
             orphaned = [
                 source_id for source_id in self._sources if source_id not in referenced

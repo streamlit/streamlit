@@ -347,13 +347,13 @@ def test_held_refs_survive_pruning_and_restore(
     kept = _register(mgr, coordinates="kept", fragment_id="a")
     replaced = _register(mgr, coordinates="replaced", fragment_id="a")
 
-    mgr.hold_session_refs("s1", fragment_ids=fragment_ids)
+    mgr.hold_session_refs("s1", holder="run", fragment_ids=fragment_ids)
     newer = _register(mgr, coordinates="replaced", fragment_id="a")
     # Another session's run finishes while this run's callbacks run.
     mgr.remove_orphaned_sources()
     mgr.load_chunk(replaced.session_id, replaced.source_id, 0, 5, None)
 
-    mgr.release_held_refs(restore=True, session_id="s1")
+    mgr.release_held_refs(holder="run", restore=True, session_id="s1")
     mgr.remove_orphaned_sources()
 
     mgr.load_chunk(kept.session_id, kept.source_id, 0, 5, None)
@@ -370,9 +370,9 @@ def test_held_refs_stop_protecting_sources(end_of_hold: str) -> None:
     mgr = DataframeSourceManager()
     reg = _register(mgr, coordinates="kept")
 
-    mgr.hold_session_refs("s1")
+    mgr.hold_session_refs("s1", holder="run")
     if end_of_hold == "release":
-        mgr.release_held_refs(restore=False, session_id="s1")
+        mgr.release_held_refs(holder="run", restore=False, session_id="s1")
     else:
         mgr.clear_all_for_session("s1")
     mgr.remove_orphaned_sources()

@@ -20,6 +20,7 @@ import inspect
 import sys
 import threading
 import types
+import uuid
 from contextlib import contextmanager, nullcontext
 from enum import Enum
 from timeit import default_timer as timer
@@ -314,6 +315,9 @@ class ScriptRunner:
         self._local_sources_watcher = local_sources_watcher
         self._script_entrypoint = script_entrypoint
         self._page_is_incomplete = page_is_incomplete
+        # Identifies this runner's hold on the session's media and dataframe
+        # refs. A runner that this one replaced can still be finishing its run.
+        self._ref_holder = uuid.uuid4().hex
         self._requests = ScriptRequests()
         self._requests.request_rerun(initial_rerun_data)
 
@@ -697,21 +701,24 @@ class ScriptRunner:
                 # have corresponding download buttons/links to them present in
                 # the app, which will result in a 404 should the user click on
                 # them.
-                media_file_mgr.hold_session_refs()
+                media_file_mgr.hold_session_refs(holder=self._ref_holder)
                 # Same reasoning for lazy dataframe sources: on a fragment rerun
                 # we keep references so sources outside the fragment stay valid.
-                dataframe_source_mgr.hold_session_refs()
+                dataframe_source_mgr.hold_session_refs(holder=self._ref_holder)
             else:
                 # A full run that this fragment rerun replaced before its
                 # script started left the page as it was.
-                media_file_mgr.release_held_refs(restore=True)
-                dataframe_source_mgr.release_held_refs(restore=True)
+                media_file_mgr.release_held_refs(holder=self._ref_holder, restore=True)
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=True
+                )
                 # Fragment reruns redraw only the queued fragments. Move the
                 # refs owned by those fragments, so removed lazy dataframes
                 # are pruned, while sources in untouched fragments and the app
                 # body remain available.
                 dataframe_source_mgr.hold_session_refs(
-                    fragment_ids=rerun_data.fragment_id_queue
+                    holder=self._ref_holder,
+                    fragment_ids=rerun_data.fragment_id_queue,
                 )
 
             self._pages_manager.set_script_intent(
@@ -1093,8 +1100,12 @@ class ScriptRunner:
                 restore = (
                     finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
                 )
-                media_file_mgr.release_held_refs(restore=restore)
-                dataframe_source_mgr.release_held_refs(restore=restore)
+                media_file_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=restore
+                )
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=restore
+                )
 
             if ctx.gather_usage_stats:
                 try:

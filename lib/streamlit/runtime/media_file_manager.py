@@ -114,10 +114,11 @@ class MediaFileManager:
             collections.defaultdict(dict)
         )
 
-        # The references that each session's current full run dropped at its
-        # start, until `release_held_refs`. The page still shows those files,
-        # so they count as in use.
-        self._held_files_by_session: dict[str, dict[str, str]] = {}
+        # Dict[session ID][holder][coordinates] -> file_id: the references
+        # that a session's full runs dropped at their start, until
+        # `release_held_refs`. The page still shows those files, so they count
+        # as in use.
+        self._held_files_by_session: dict[str, dict[str, dict[str, str]]] = {}
 
         # Dict of [file_id -> deferred callable metadata]
         # Used for deferred download button execution
@@ -181,11 +182,11 @@ class MediaFileManager:
         Thread safety: callers must hold `self._lock`.
         """
         referenced = set[str]()
-        for refs in (
-            *self._files_by_session_and_coord.values(),
-            *self._held_files_by_session.values(),
-        ):
+        for refs in self._files_by_session_and_coord.values():
             referenced.update(refs.values())
+        for holds in self._held_files_by_session.values():
+            for held_refs in holds.values():
+                referenced.update(held_refs.values())
         return referenced
 
     def remove_orphaned_files(self) -> None:
@@ -271,12 +272,16 @@ class MediaFileManager:
             len(self._files_by_session_and_coord),
         )
 
-    def hold_session_refs(self, session_id: str | None = None) -> None:
+    def hold_session_refs(self, *, holder: str, session_id: str | None = None) -> None:
         """Move the session's file references aside when a full run starts.
 
         The run then registers the files it displays from scratch. Until
         `release_held_refs`, the held references still count as in use, because
         the page keeps showing those files while the run's callbacks run.
+
+        ``holder`` identifies the script runner that holds them. A runner that
+        another one replaced can still be running, and it only releases its own
+        hold.
 
         Safe to call from any thread.
         """
@@ -285,17 +290,16 @@ class MediaFileManager:
 
         with self._lock:
             refs = self._files_by_session_and_coord.pop(session_id, {})
-            # References an earlier hold kept, because a rerun replaced its run
+            holds = self._held_files_by_session.setdefault(session_id, {})
+            # References this holder kept, because a rerun replaced its run
             # before the script started, are older than these.
-            self._held_files_by_session[session_id] = {
-                **self._held_files_by_session.get(session_id, {}),
-                **refs,
-            }
+            holds[holder] = {**holds.get(holder, {}), **refs}
 
     def release_held_refs(
-        self, *, restore: bool, session_id: str | None = None
+        self, *, holder: str, restore: bool, session_id: str | None = None
     ) -> None:
-        """Release the references that `hold_session_refs` moved aside.
+        """Release the references that `hold_session_refs` moved aside for
+        ``holder``.
 
         With ``restore``, they become the session's references again, because
         the run stopped in its callbacks and the page still shows those files.
@@ -308,7 +312,10 @@ class MediaFileManager:
             session_id = _get_session_id()
 
         with self._lock:
-            held_refs = self._held_files_by_session.pop(session_id, {})
+            holds = self._held_files_by_session.get(session_id, {})
+            held_refs = holds.pop(holder, {})
+            if not holds:
+                self._held_files_by_session.pop(session_id, None)
             if not restore or not held_refs:
                 return
             session_refs = self._files_by_session_and_coord[session_id]

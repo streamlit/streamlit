@@ -1412,12 +1412,15 @@ class ScriptRunnerTest(unittest.TestCase):
         scriptrunner.join()
 
         patched_call_callbacks.assert_called_once()
-        mock_runtime.media_file_mgr.hold_session_refs.assert_called_once_with()
+        holder = scriptrunner._ref_holder
+        mock_runtime.media_file_mgr.hold_session_refs.assert_called_once_with(
+            holder=holder
+        )
         mock_runtime.media_file_mgr.release_held_refs.assert_called_once_with(
-            restore=True
+            holder=holder, restore=True
         )
         mock_runtime.dataframe_source_mgr.release_held_refs.assert_called_once_with(
-            restore=True
+            holder=holder, restore=True
         )
         self._assert_control_events(
             scriptrunner,
@@ -1460,8 +1463,8 @@ class ScriptRunnerTest(unittest.TestCase):
 
         patched_call_callbacks.assert_called_once()
         assert mock_runtime.media_file_mgr.release_held_refs.call_args_list == [
-            call(restore=False),
-            call(restore=False),
+            call(holder=scriptrunner._ref_holder, restore=False),
+            call(holder=scriptrunner._ref_holder, restore=False),
         ]
         self._assert_control_events(
             scriptrunner,

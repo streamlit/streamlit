@@ -441,6 +441,16 @@ export class App extends PureComponent<Props, State> {
   private autoRerunIntervalsBeforeFullRun: Map<string, number> | null = null
 
   /**
+   * The fragments whose containers the run that the last `NewSession`
+   * started added, with that run's ID. A run that stops in its widget
+   * callbacks cleans up these fragments.
+   */
+  private fragmentContainersWrittenInRun: {
+    scriptRunId: string
+    fragmentIds: Set<string>
+  } | null = null
+
+  /**
    * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer and
    * its interval in seconds.
    *
@@ -1806,6 +1816,11 @@ export class App extends PureComponent<Props, State> {
     } = newSessionProto
     const { scriptRunId, fragmentIds: fragmentIdsThisRun } =
       getNewSessionRunIdentity(metadata)
+    // The deltas that follow, until the next NewSession, belong to this run.
+    this.fragmentContainersWrittenInRun = {
+      scriptRunId,
+      fragmentIds: new Set(),
+    }
 
     if (!fragmentIdsThisRun.length) {
       // Keep suspendedPageAutoRerunSeconds across full-run NewSession until
@@ -2400,7 +2415,10 @@ export class App extends PureComponent<Props, State> {
       this.autoRerunIntervalsBeforeFullRun = null
       if (status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS) {
         intervalsBeforeFullRun?.forEach((interval, fragmentId) => {
-          this.armFragmentAutoRerun(fragmentId, interval)
+          // A timer a callback registered again keeps its new interval.
+          if (!this.autoRerunIntervals.has(fragmentId)) {
+            this.armFragmentAutoRerun(fragmentId, interval)
+          }
         })
       }
     }
@@ -2569,45 +2587,36 @@ export class App extends PureComponent<Props, State> {
    * fragments, such as the content of a dialog they opened. As after a
    * fragment run, those fragments drop the elements they didn't draw again,
    * so a reopened dialog doesn't keep controls from its previous open, and
-   * their cached messages age.
+   * their cached messages age. A callback that only writes into an existing
+   * fragment container, such as a placeholder, redraws no fragment.
    *
    * Keep in sync with `AgentSessionClient` in
    * `lib/streamlit/runtime/agent/interaction.py` and `LocalScriptRunner` in
    * `lib/streamlit/testing/v1/local_script_runner.py`.
    */
   private cleanUpFragmentsWrittenInCallbacks(scriptRunId: string): void {
-    // Read these now: a later NewSession can set them before React commits.
-    const canAgeMessageCache =
+    const written = this.fragmentContainersWrittenInRun
+    if (
+      written?.scriptRunId !== scriptRunId ||
+      written.fragmentIds.size === 0
+    ) {
+      return
+    }
+    const fragmentIds = Array.from(written.fragmentIds)
+    this.setState(
+      ({ elements }) => ({
+        elements: elements.clearStaleNodes(scriptRunId, fragmentIds),
+      }),
+      () => {
+        this.removeInactiveWidgetState()
+      }
+    )
+    if (
       this.connectionManager !== null &&
       this.sessionInfo.isSet &&
       this.hasReceivedNewSession
-    this.setState(
-      ({ elements }) => {
-        const fragmentIds = elements.getFragmentIdsWrittenInRun(scriptRunId)
-        if (fragmentIds.length === 0) {
-          return null
-        }
-        return { elements: elements.clearStaleNodes(scriptRunId, fragmentIds) }
-      },
-      () => {
-        this.removeInactiveWidgetState()
-        if (canAgeMessageCache) {
-          this.ageCachedMessagesOfFragmentsWrittenInRun(scriptRunId)
-        }
-      }
-    )
-  }
-
-  /**
-   * Age the cached messages of the fragments that a run wrote, as a fragment
-   * run of those fragments would. Called from a setState callback, after the
-   * run's nodes are committed.
-   */
-  private ageCachedMessagesOfFragmentsWrittenInRun(scriptRunId: string): void {
-    const fragmentIds =
-      this.state.elements.getFragmentIdsWrittenInRun(scriptRunId)
-    if (fragmentIds.length > 0) {
-      this.connectionManager?.incrementMessageCacheRunCount(
+    ) {
+      this.connectionManager.incrementMessageCacheRunCount(
         this.sessionInfo.current.maxCachedMessageAge,
         fragmentIds
       )
@@ -2677,6 +2686,10 @@ export class App extends PureComponent<Props, State> {
         `Dropping a ${deltaMsg.type} delta with a missing or invalid delta path.`
       )
       return
+    }
+
+    if (deltaMsg.type === "addBlock" && deltaMsg.fragmentId) {
+      this.fragmentContainersWrittenInRun?.fragmentIds.add(deltaMsg.fragmentId)
     }
 
     // A delta belongs to the run of the most recent new_session before it.
