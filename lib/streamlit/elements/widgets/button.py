@@ -35,7 +35,12 @@ from urllib.parse import parse_qs
 from streamlit import runtime
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id, is_in_form
-from streamlit.elements.lib.layout_utils import Width, create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
+    Width,
+    create_layout_config,
+    get_button_like_size_proto,
+)
 from streamlit.elements.lib.policies import check_widget_policies
 from streamlit.elements.lib.shortcut_utils import normalize_shortcut
 from streamlit.elements.lib.utils import (
@@ -54,6 +59,7 @@ from streamlit.errors import (
 from streamlit.file_util import get_main_script_directory, normalize_path_join
 from streamlit.navigation.page import (
     Page,
+    _raise_if_page_created_outside_run,
     _raise_if_unsafe_page_path,
     _validate_registered_page,
 )
@@ -66,7 +72,6 @@ from streamlit.proto.LinkButton_pb2 import LinkButton as LinkButtonProto
 from streamlit.proto.PageLink_pb2 import PageLink as PageLinkProto
 from streamlit.runtime.download_data_util import convert_data_to_bytes_and_infer_mime
 from streamlit.runtime.metrics_util import gather_metrics
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import ScriptRunContext, get_script_run_ctx
 from streamlit.runtime.state import (
     WidgetArgs,
@@ -180,6 +185,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         r"""Display a button widget.
 
@@ -350,6 +356,23 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
+        size : "small", "medium", "large", or None
+            The minimum height of the button. This can be one of the following:
+
+            - ``None`` (default): The button uses the standard height, which
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the button
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
+
         Returns
         -------
         bool
@@ -444,6 +467,7 @@ class ButtonMixin:
             width=width,
             shortcut=shortcut,
             wrap=wrap,
+            size=size,
         )
 
     @gather_metrics("download_button")
@@ -467,6 +491,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         r"""Display a download button widget.
 
@@ -697,6 +722,23 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
+        size : "small", "medium", "large", or None
+            The minimum height of the button. This can be one of the following:
+
+            - ``None`` (default): The button uses the standard height, which
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the button
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
+
         Returns
         -------
         bool
@@ -863,6 +905,7 @@ class ButtonMixin:
             width=width,
             shortcut=shortcut,
             wrap=wrap,
+            size=size,
         )
 
     @overload
@@ -884,6 +927,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> DeltaGenerator: ...
 
     @overload
@@ -905,6 +949,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool: ...
 
     @overload
@@ -926,6 +971,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool: ...
 
     @gather_metrics("link_button")
@@ -947,6 +993,7 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool | DeltaGenerator:
         r"""Display a link button element.
 
@@ -1130,6 +1177,23 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
+        size : "small", "medium", "large", or None
+            The minimum height of the button. This can be one of the following:
+
+            - ``None`` (default): The button uses the standard height, which
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
+            - ``"large"``: 2.5rem, matching text inputs and select boxes.
+
+            Each size also sets its own padding. The label font size doesn't
+            change, and a label that wraps onto several lines makes the button
+            taller. ``size`` doesn't change what ``width`` means, but with
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
+
         Returns
         -------
         element or bool
@@ -1175,6 +1239,7 @@ class ButtonMixin:
             width=width,
             shortcut=shortcut,
             wrap=wrap,
+            size=size,
             ctx=ctx,
         )
 
@@ -1419,9 +1484,11 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         key = to_key(key)
         label = "" if label is None else to_str(label)
+        size_proto = get_button_like_size_proto(size)
 
         on_click_callback = validate_on_change_mode(
             on_click,
@@ -1453,6 +1520,7 @@ class ButtonMixin:
             help=help,
             type=type,
             width=width,
+            size=size,
             icon_position=icon_position,
             shortcut=normalized_shortcut,
         )
@@ -1469,6 +1537,7 @@ class ButtonMixin:
         download_button_proto.type = type
         if wrap is not None:
             download_button_proto.wrap = wrap
+        download_button_proto.size = size_proto
         download_button_proto.disabled = disabled
         marshall_file(
             self.dg._get_delta_path_str(),
@@ -1557,10 +1626,12 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
         ctx: ScriptRunContext | None = None,
     ) -> bool | DeltaGenerator:
         key = to_key(key)
         label = "" if label is None else to_str(label)
+        size_proto = get_button_like_size_proto(size)
         on_click_callback = validate_on_change_mode(
             on_click,
             supported_modes=("rerun", "ignore"),
@@ -1599,6 +1670,7 @@ class ButtonMixin:
                 help=help,
                 type=type,
                 width=width,
+                size=size,
                 icon_position=icon_position,
                 shortcut=normalized_shortcut,
             )
@@ -1610,6 +1682,7 @@ class ButtonMixin:
         link_button_proto.ignore_rerun = ignore_rerun
         if wrap is not None:
             link_button_proto.wrap = wrap
+        link_button_proto.size = size_proto
 
         if help is not None:
             link_button_proto.help = to_help_str(help)
@@ -1704,6 +1777,7 @@ class ButtonMixin:
             page_link_proto.help = to_help_str(help)
 
         if isinstance(page, Page):
+            _raise_if_page_created_outside_run(page)
             if label is None:
                 page_link_proto.label = page.title
             if icon is None:
@@ -1784,7 +1858,7 @@ class ButtonMixin:
                 raise StreamlitPageNotFoundError(
                     page=page,
                     main_script_directory=main_script_directory,
-                    uses_pages_directory=bool(PagesManager.uses_pages_directory),
+                    uses_pages_directory=ctx.pages_manager.is_pages_directory_enabled,
                 )
 
         return self.dg._enqueue(
@@ -1812,9 +1886,11 @@ class ButtonMixin:
         width: Width = "content",
         shortcut: str | None = None,
         wrap: bool | None = None,
+        size: ButtonLikeSize | None = None,
     ) -> bool:
         key = to_key(key)
         label = "" if label is None else to_str(label)
+        size_proto = get_button_like_size_proto(size)
         on_click = validate_on_change_mode(
             on_click,
             supported_modes=(),
@@ -1847,6 +1923,7 @@ class ButtonMixin:
             is_form_submitter=is_form_submitter,
             type=type,
             width=width,
+            size=size,
             icon_position=icon_position,
             shortcut=normalized_shortcut,
         )
@@ -1878,6 +1955,7 @@ class ButtonMixin:
         button_proto.disabled = disabled
         if wrap is not None:
             button_proto.wrap = wrap
+        button_proto.size = size_proto
 
         if help is not None:
             button_proto.help = to_help_str(help)

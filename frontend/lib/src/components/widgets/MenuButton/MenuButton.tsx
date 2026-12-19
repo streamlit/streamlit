@@ -37,11 +37,12 @@ import BaseButton, {
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import {
   DynamicIcon,
   extractLeadingMaterialIcon,
-  isMenuStyleIconLabel,
+  getMenuTriggerAccessibleName,
 } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
@@ -130,11 +131,19 @@ function MenuButton(props: Props): ReactElement {
   const buttonDisabled =
     disabled || element.disabled || element.options.length === 0
 
-  const hideChevron = isMenuStyleIconLabel(element.icon, element.label)
+  // An icon-only menu-style trigger (e.g. :material/more_vert:) hides the chevron,
+  // and both it and the menu it opens are named by purpose ("More options"),
+  // not by glyph.
+  const menuTriggerName = getMenuTriggerAccessibleName(
+    element.icon,
+    element.label
+  )
+  const hideChevron = menuTriggerName !== undefined
 
   // When wrap resolves to no-wrap, reveal the full label on hover via a native
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
+  const controlSize = useButtonControlSize(element.size)
   const addTitleTooltip = !wrap && !element.help
 
   const handleItemSelect = useCallback(
@@ -166,9 +175,11 @@ function MenuButton(props: Props): ReactElement {
           data-testid="stMenuButtonButton"
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           disabled={buttonDisabled}
           containerWidth={true}
           onClick={() => setIsOpen(o => !o)}
+          aria-label={menuTriggerName}
           aria-haspopup="menu"
           aria-expanded={isOpen}
         >
@@ -207,7 +218,8 @@ function MenuButton(props: Props): ReactElement {
             <StyledMenuList
               onAction={handleItemSelect}
               aria-label={
-                extractLeadingMaterialIcon(element.label).text || "Menu"
+                menuTriggerName ??
+                (extractLeadingMaterialIcon(element.label).text || "Menu")
               }
               autoFocus="first"
             >

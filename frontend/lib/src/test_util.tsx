@@ -22,6 +22,7 @@ import {
 } from "react"
 
 import {
+  fireEvent,
   render as reactTestingLibraryRender,
   type RenderOptions,
   type RenderResult,
@@ -179,6 +180,26 @@ export function render(
     wrapper: ({ children }) => <TestAppWrapper>{children}</TestAppWrapper>,
     ...options,
   })
+}
+
+/**
+ * Fires a copy event on `target` and reports what the component did: the
+ * `text/plain` it put on the clipboard (null if none) and whether it
+ * prevented the default copy.
+ */
+export function fireCopyEvent(target: HTMLElement): {
+  text: string | null
+  defaultPrevented: boolean
+} {
+  const setData = vi.fn()
+  const eventWasNotPrevented = fireEvent.copy(target, {
+    clipboardData: { setData },
+  })
+  const text: unknown = setData.mock.calls[0]?.[1]
+  return {
+    text: typeof text === "string" ? text : null,
+    defaultPrevented: !eventWasNotPrevented,
+  }
 }
 
 export function mockWindowLocation(hostname: string): void {

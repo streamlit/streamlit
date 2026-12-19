@@ -160,7 +160,16 @@ dataset object **or** on every entry of a dataset list (`[{"source": df1}, {"sou
 the same spirit as `st.vega_lite_chart` accepting a `data` argument. Streamlit sends each frame
 as an Apache Arrow table next to the JSON option, and the browser turns it into ECharts `source`
 rows before rendering. Column order is preserved via `dataset.dimensions` when the user hasn't set
-it. The dataframe index is not included (use `df.reset_index()` to plot it). Cell values become:
+it. The dataframe index is not included (use `df.reset_index()` to plot it). Rows are arrays with
+one entry per dimension, because ECharts' default tooltip labels `encode.tooltip` values with
+their dimension names only for array rows. A user-set `dataset.dimensions` picks and orders the
+columns by name (a numeric name matches the column of that integer label; a name that matches no
+column reads as `null`). Because rows are positional, `series[i].dimensions` and a timeline
+`options[i].dataset.dimensions` without `source` must list the columns in the dataset's order;
+reorder columns with `dataset.dimensions` instead. `sourceHeader` defaults to `false` so a first
+row of strings is not taken as column names; leave it unset for dataframe sources, since
+`"auto"` drops a first all-string row. `seriesLayoutBy` is passed to ECharts as for any array
+source. Cell values become:
 
 - Numbers and booleans: native values. Missing values and `±Infinity`: `null`.
 - Naive datetimes: ISO-8601 without a timezone suffix (`2020-01-01T00:00:00.000`), so ECharts
@@ -203,8 +212,8 @@ raw JavaScript callbacks (e.g. `formatter` functions, `renderItem` for custom se
 parity with `st.plotly_chart`/`st.vega_lite_chart`/`st.altair_chart` (which are pure-JSON specs) and to avoid
 executing arbitrary JS, **v1 does not support JavaScript function values**. Use ECharts'
 [string templates](https://echarts.apache.org/en/option.html#series-bar.label.formatter)
-(e.g. `"formatter": "{b}: {c}"`) instead. For tooltips, Streamlit adds JSON-only formatting
-(see [Tooltip formatting](#tooltip-formatting)). JS callbacks are documented as
+(e.g. `"formatter": "{b}: {c}"`) instead. For tooltips and labels, Streamlit adds JSON-only
+formatting (see [Tooltip formatting](#tooltip-formatting)). JS callbacks are documented as
 [out of scope](#out-of-scope-future-work).
 
 **Unsupported chart families in v1.** Streamlit raises a `StreamlitAPIException` when the
@@ -254,18 +263,31 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
     `media` overrides inherit it when they merge over a base time axis, but a time axis that
     only a tick or override declares keeps ECharts' labels, as do slider `dataZoom` labels.
 - **Backgrounds / axes / grid** — transparent chart background over the app background, with
-  gridlines, axis lines, and tick labels colored from the Streamlit gray scale. Time, value, and
+  gridlines, axis lines, and tick labels derived from the theme's `textColor`. Time, value, and
   log axes hide tick labels that would overlap (`axisLabel.hideOverlap`), since ECharts spaces
   their ticks by the data range, not the chart width; category axes keep ECharts' own label
   thinning. Interaction components (`tooltip`, `legend`, `dataZoom`, `brush`, `toolbox`) also
   get themed defaults.
+- **Bar corners** — bars on cartesian axes round the end away from their category (or time)
+  axis, with a radius of half the theme's `baseRadius`, so `baseRadius="none"` keeps them
+  square. Stacked series, series with a negative value, a log value axis, or no category gap
+  (histograms), timeline charts, and series whose data Streamlit can't read stay square. A
+  series' own `itemStyle.borderRadius` wins.
 - **Plot margins** — for cartesian charts, Streamlit fills in a default `grid` (tighter side
   margins than ECharts' percentage-based defaults, and axis labels and names kept inside them) so
-  the plot fills its container like other Streamlit charts. Margins on a side that carries a
-  title, legend, or bottom-anchored `dataZoom`/`visualMap`/`timeline` are left to ECharts so those
-  components aren't clipped. When more than one of those bottom-anchored controls would share
-  the footer, Streamlit stacks them; a default-bottom legend that would sit on the same strip
-  is moved to the top. Explicit `top`/`bottom` values in the spec are preserved.
+  the plot fills its container like other Streamlit charts. A vertical `visualMap` beside the
+  plot (ECharts' default) makes that side's margin at least the map's estimated width. Margins
+  on a side that carries a title, legend, or bottom-anchored `dataZoom`/`visualMap`/`timeline`
+  are left to ECharts so those components aren't clipped. When more than one of those
+  bottom-anchored controls would share the footer, Streamlit stacks them; a default-bottom
+  legend that would sit on the same strip is moved to the top. In cartesian charts with a single
+  grid, a centered legend pinned to the top edge (`top: 0` or `"top"`) moves below a top title
+  (and its subtext), and the plot then starts below both unless the spec sets `grid.top`. This
+  assumes a one-row legend; a wrapped legend needs an explicit `grid.top`. Other explicit
+  `top`/`bottom` values in the spec are preserved. Treemaps get tighter insets with room for a
+  top title and the breadcrumb.
+  Horizontal `markLine` labels default to `insideEndTop`, so they aren't clipped past the
+  plot's right edge.
 - **Dark / light mode** — the chart re-themes automatically when the user toggles the theme
   (via ECharts' `darkMode` plus themed colors), with no Python rerun required. Light/dark
   re-theming uses `chart.setTheme(...)` on the bundled ECharts `^6.1.0`, which preserves the
@@ -289,10 +311,12 @@ ECharts formats tooltips through JavaScript callbacks, which a JSON spec cannot 
 string templates don't fill the gap: a tooltip template inserts raw values (`{c}` prints
 `1234567.891`), skips the theme's number shortening, and doesn't expand the `{@dim}` /
 `{@[n]}` placeholders that ECharts supports in series labels (they print literally). So
-currency, percentages, and units in tooltips would need JavaScript.
+currency, percentages, and units in tooltips would need JavaScript. Label templates can append
+a unit (`"{value}%"`) but can't scale or group the number, so a percent axis needs data
+rescaled to 0–100.
 
-Streamlit fills the gap without adding template syntax. It reuses an ECharts key and an
-ECharts placeholder syntax, and both conversions run in the frontend for both themes:
+Streamlit fills the gap without adding template syntax. It reuses ECharts keys and an ECharts
+placeholder syntax, and the conversions run in the frontend for both themes:
 
 ```python
 st.echarts_chart({
@@ -306,6 +330,13 @@ st.echarts_chart({
 
 # Heatmap cell: "Mon · 654 sessions"
 {"tooltip": {"formatter": "{a} · {@[2]} sessions"}, ...}
+
+# 0-1 shares: ticks "0%" to "100%", bar labels "42%"
+{
+    "yAxis": {"type": "value", "max": 1, "axisLabel": {"formatter": "percent"}},
+    "series": [{"type": "bar", "label": {"show": True, "formatter": "percent"}}],
+    ...
+}
 ```
 
 - **String `valueFormatter`.** ECharts' `tooltip.valueFormatter` (a function that formats each
@@ -328,10 +359,44 @@ st.echarts_chart({
   read the first series, as `{c}` means `{c0}`. Expanded values are HTML-escaped. Templates
   without `{@` stay strings, so existing charts don't change. Values are inserted without a
   number format.
+- **Number formats in labels.** The same number formats also work in label formatters, so
+  `"percent"` on a 0–1 share axis shows `5%` without rescaling the data.
+  - *Where:* a string `axisLabel.formatter` or `axisPointer.label.formatter` on each axis
+    (`xAxis`, `yAxis`, `radiusAxis`, `angleAxis`, `singleAxis`, `parallelAxis`, single or
+    list), and a series' `label.formatter` or `endLabel.formatter`.
+  - *Detection:* a string converts only when it contains no `{` (so `"{value}%"`, `"{b}: {c}"`,
+    time templates, and rich text keep their ECharts meaning) and passes the `valueFormatter`
+    number-format check. ECharts prints a label string without `{` literally on every tick or
+    mark, so no working spec changes meaning. Other strings without `{`, such as a malformed
+    printf string (`"%q"`), stay strings and print literally.
+  - *Axis labels:* axis labels and axis pointer labels format numeric values and numeric
+    strings, and keep other values such as category names.
+  - *Series labels:* a series label formats the value ECharts' default label shows: a scalar
+    `value`, or for a row the last number or numeric string among the `encode` coordinate
+    dimensions (the y value of a vertical bar, the x value of a horizontal one, a heatmap
+    cell's value). Like ECharts, it skips the dimensions on a cartesian category or time axis
+    (picked by index or ID), so numeric years and timestamps aren't formatted, and categories
+    and dataframe datetimes arrive as strings. Polar, single-axis, and parallel series skip no
+    axis, so a numeric category that comes after the value in a row is formatted instead. On
+    pie and funnel series, whose default label is the item name, the format applies to the
+    item's value, not its share; the `"{d}%"` template shows shares.
+    `encode.label` isn't read. State labels (`emphasis.label`, ...) fall back to the converted
+    `label.formatter` in ECharts.
+  - *Warnings:* Python logs a warning for unconverted label strings that contain an unescaped
+    `%`, since they look like a mistyped number format. Literal text such as `"Goal 100%"`
+    logs too.
 
-Both apply to `tooltip` and `series[*].tooltip` on the option, timeline `baseOption` /
-`options[*]`, and `media[*].option`. Per-data-item tooltips aren't converted, so large `data`
-arrays aren't walked.
+The tooltip conversions apply to `tooltip` and `series[*].tooltip`, and all three apply on the
+option, timeline `baseOption` / `options[*]`, and `media[*].option`. Per-data-item tooltips and
+labels aren't converted, so large `data` arrays aren't walked.
+
+The Streamlit theme's default `valueFormatter` and the number formats above also show the
+datetime strings of dataframe sources like [time labels](#theming): a midnight value as its date,
+others as date and time to the second. They use local time, like a time axis without `useUTC`,
+so a naive datetime keeps its wall-clock time. The formatters don't know the chart's `useUTC`,
+so with `useUTC: true` a tooltip datetime (naive or timezone-aware) can differ from its axis
+label. `{@...}`
+placeholders insert values as they are.
 
 Options considered:
 
@@ -348,9 +413,12 @@ Also not included:
 - `{value}` templates in `valueFormatter` (e.g. `"{value} €"`, by analogy with
   `axisLabel.formatter`). Strings without a `%` are dropped, which leaves room to adopt them,
   or an upstream meaning, later. Use printf instead: `"%.2f €"`.
-- Per-dimension formats, date/time formats for tooltip values, number formats for axis labels,
-  and coordinate-system tooltips (`grid.tooltip`, `polar.tooltip`, ...). Pre-formatted strings
-  on each data item (`{"value": ..., "tooltip": {"formatter": "..."}}`) remain the workaround.
+- Per-dimension formats, custom date/time formats for tooltip values, and coordinate-system
+  tooltips (`grid.tooltip`, `polar.tooltip`, ...). Pre-formatted strings on each data item
+  (`{"value": ..., "tooltip": {"formatter": "..."}}`) remain the workaround.
+- Number formats in `visualMap` / `dataZoom` labels, per-item and mark (`markPoint`,
+  `markLine`, `markArea`) labels, gauge `detail`, and shared axis pointers
+  (`tooltip.axisPointer`, the top-level `axisPointer`).
 
 #### Selections
 
@@ -591,8 +659,13 @@ Without a `key`, the widget identity is derived from the option payload plus `th
 and the dimensions — so, as with `st.plotly_chart`/`st.vega_lite_chart`, **any change to the
 chart's data or spec resets the selection state**. Pass a fixed `key` so identity is the key
 alone: the selection stays stable across data updates **and**
-across `"canvas"` / `"svg"` switches. `renderer` is not in the keyed identity because it does
-not change `EChartsState`; the frontend re-applies the selection after the dispose/re-init a
+across `"canvas"` / `"svg"` switches. On a data update, natively selected points keep their
+indices, while a restored brush hit-tests its redrawn areas against the new data. When the hits
+differ, the frontend commits them and reruns. In the run that this rerun started, every chart's
+restore stores its hits without another rerun, so data that changes on every run cannot rerun
+the app in a loop. When charts filter each other in a chain, a chart two levels down therefore
+reports its new hits one run late. Inside a form, the new hits wait for submit. `renderer` is not in the keyed identity because
+it does not change `EChartsState`; the frontend re-applies the selection after the dispose/re-init a
 renderer switch requires, just as it does after a `setTheme`.
 
 #### Loading & error handling
@@ -608,6 +681,11 @@ renderer switch requires, just as it does after a `setTheme`.
   Note that `NaN`/`NaT`/`±Infinity` *inside* a `dataset.source` dataframe become `null`
   (ECharts' own "no value" marker) rather than being rejected; only non-finite floats the user
   writes directly into the option raise.
+- **Inline values** — NumPy and pandas scalars, datetimes, durations, and `Decimal` values
+  anywhere else in the option (for example `markLine` values or `xAxis.data`) are converted like
+  `dataset.source` values: datetimes become ISO-8601 strings (UTC with `Z` if timezone-aware),
+  durations become milliseconds, and `Decimal` becomes a float. Missing values (`NaN`, `pd.NaT`,
+  `pd.NA`) and arrays, Series, or dataframes outside `dataset.source` still raise.
 - **Runtime errors** — rendering errors from ECharts are surfaced as a styled error message in the
   chart area rather than crashing the app.
 
@@ -618,7 +696,7 @@ Vega-Lite, and Mermaid):
 
 | Action | Description |
 |--------|-------------|
-| Show data | Shown when `dataset.source` is a dataframe. Switches to a read-only table of the first such dataframe (the same data viewer the Vega-based charts use), with a **Show chart** action to switch back. The chart that renders by default is preferred: its dataframe wins over those of timeline ticks and `media` overrides, and a timeline chart shows the first tick's dataframe even while another tick is selected. The chart keeps its zoom, legend, and timeline state. |
+| Show data | Shown when the option uses exactly one `dataset.source` dataframe (placeholders that reuse the same frame count as one), across the base option, timeline ticks, and `media` overrides. Switches to a read-only table of that dataframe (the same data viewer the Vega-based charts use), with a **Show chart** action to switch back. With several dataframes the action is hidden, because no single table shows the chart's data. The chart keeps its zoom, legend, and timeline state. |
 | Fullscreen | Expand the chart to fullscreen. |
 | Download | Export a canvas-rendered chart as PNG or an SVG-rendered chart as SVG (ECharts `getDataURL`), using a timestamped filename. Because the themed chart background is transparent, PNG export composites the app background color so the file isn't transparent (unless the spec sets its own `backgroundColor`). |
 
@@ -757,8 +835,8 @@ st.echarts_chart(pie)
   builds is the [tooltip formatting](#tooltip-formatting) function, and it only replaces an
   author's string template, which ECharts already renders as HTML. It keeps the template's
   markup and escapes every value it inserts, and an e2e test covers an HTML payload expanded
-  through `{@[n]}`. A `valueFormatter` and the time axis label formatter return plain text,
-  which ECharts escapes.
+  through `{@[n]}`. A `valueFormatter`, the label number formatters, and the time axis label
+  formatter return plain text, which ECharts escapes or draws as text.
 - **Other JSON-reachable sinks.** Tooltip escaping is not the whole boundary. ECharts'
   [security guide](https://echarts.apache.org/handbook/en/best-practices/security/) also lists
   HTML/URL fields that a JSON spec can set (`toolbox.feature.dataView.title` / `lang`,
@@ -796,8 +874,8 @@ st.echarts_chart(pie)
   remain separate and are not bundled.
 - **JSON-only spec.** Power users who rely on JS `formatter`/`renderItem` callbacks are not
   served in v1 (see [Out of Scope](#out-of-scope-future-work)). String templates plus
-  Streamlit's [tooltip formatting](#tooltip-formatting) cover common formatting; number formats
-  on axis labels and per-dimension tooltip formats still need pre-formatted strings.
+  Streamlit's [tooltip formatting](#tooltip-formatting) cover common formatting; per-dimension
+  tooltip formats still need pre-formatted strings.
 
 ## Out of Scope (Future Work)
 
@@ -997,6 +1075,12 @@ Required coverage for the implementation PR (not this spec-only diff):
 - Tooltip formatting: string `valueFormatter` number formats (named, printf, arrays, numeric
   strings, invalid strings dropped with a warning) and `{@dim}` / `{@[n]}` expansion (array and
   object rows, axis tooltips, time tokens, escaped values, templates without `{@` untouched).
+  An item tooltip with `encode.tooltip` over a dataframe source labels each column and shows a
+  midnight datetime as a date.
+- Label number formats: axis `axisLabel` / `axisPointer.label` on every axis key and axis
+  lists, series `label` / `endLabel` (scalar values and dataset rows, checked against ECharts'
+  default label), timeline and media variants; templates, literal text, and per-item labels
+  untouched; malformed printf strings left literal and warned in Python.
 - Time labels: midnight values show as dates in the axis tooltip header; other values keep
   their time; `useUTC` and timeline `baseOption` handled; author formatters, non-time axes, and
   `theme=None` left alone.

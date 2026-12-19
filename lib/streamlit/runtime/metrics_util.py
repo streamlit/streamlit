@@ -22,19 +22,31 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence, Sized
+from collections.abc import Callable, Iterable, Sequence, Sized
 from functools import lru_cache, wraps
-from typing import Any, Final, TypeVar, cast, overload
+from typing import Any, Final, NamedTuple, TypeVar, cast, overload
 
 from streamlit import config, file_util, type_util, util
 from streamlit.errors import LocalizableStreamlitException, StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-from streamlit.proto.PageProfile_pb2 import Argument, Command
+from streamlit.proto.PageProfile_pb2 import (
+    Argument,
+    CacheUsage,
+    Command,
+    PageProfile,
+    ParallelFragmentRun,
+)
 from streamlit.runtime.agent import usage as agent_usage
+from streamlit.runtime.scriptrunner_utils.cache_run_stats import RunCacheTotals
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+from streamlit.runtime.scriptrunner_utils.query_run_stats import (
+    QueryTotals,
+)
+from streamlit.runtime.scriptrunner_utils.run_stats import read_thread_cpu_time
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     FragmentThreadState,
+    ScriptRunContext,
     ThreadState,
     get_script_run_ctx,
 )
@@ -47,6 +59,10 @@ _MAX_TRACKED_COMMANDS: Final = 400
 # commands excessively (e.g. calling write thousands of times in one rerun)
 # making the page profile useless.
 _MAX_TRACKED_PER_COMMAND: Final = 25
+# Maximum parallel fragment runs that get their own page profile entry.
+# _fill_parallel_fragment_usage combines later runs into one overflow entry to
+# cap the payload for apps that start a fragment per item in a loop.
+_MAX_PARALLEL_FRAGMENT_RUNS: Final = 25
 
 # A mapping to convert from the actual name to preferred/shorter representations
 _OBJECT_NAME_MAPPING: Final = {
@@ -65,7 +81,8 @@ _OBJECT_NAME_MAPPING: Final = {
     "streamlit.connections.sql_connection.SQLConnection": "SQLConnection",
 }
 
-# A list of dependencies to check for attribution
+# Import names (``sys.modules`` keys, not PyPI distribution names) reported as
+# attributions when the app's process has imported them. Dotted submodules work.
 _ATTRIBUTIONS_TO_CHECK: Final = [
     # DB Clients:
     "pymysql",
@@ -75,7 +92,7 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "ibis",
     "boto3",
     "psycopg2",
-    "psycopg3",
+    "psycopg",
     "sqlalchemy",
     "elasticsearch",
     "pyodbc",
@@ -89,6 +106,24 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "opensearchpy",
     "supabase",
     "databricks",
+    # Data Warehouses & Query Engines:
+    "google.cloud.bigquery",
+    "pandas_gbq",
+    "sqlalchemy_bigquery",
+    "redshift_connector",
+    "pyathena",
+    "awswrangler",
+    "clickhouse_connect",
+    "clickhouse_driver",
+    "trino",
+    "pyhive",
+    "oracledb",
+    "cx_Oracle",
+    "teradatasql",
+    "vertica_python",
+    "singlestoredb",
+    "firebolt",
+    "ibm_db",
     # Dataframe Libraries:
     "polars",
     "dask",
@@ -154,7 +189,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "langgraph",
     "dspy",
     "ultralytics",
-    "instructor",
     "ragas",
     "swarm",
     "faster_whisper",
@@ -214,7 +248,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "fastapi",
     "playwright",
     "folium",
-    "geopandas",
     "httpx",
     "pyecharts",
     "fastplotlib",
@@ -256,8 +289,24 @@ _UNEXPECTED_KWARG_RE: Final = re.compile(
 _MISSING_ARG_RE: Final = re.compile(
     r"missing \d+ required (?:positional |keyword-only )?arguments?: '(\w+)'"
 )
+# The ``co_qualname`` of the ``wrapped_func`` that ``gather_metrics`` puts
+# around each command. Renaming that wrapper drops the ``TypeError:<param>``
+# labels.
+_COMMAND_WRAPPER_QUALNAME: Final = "gather_metrics.<locals>.wrapped_func"
 _NO_MODULE_RE: Final = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _CANNOT_IMPORT_FROM_RE: Final = re.compile(r"cannot import name '[^']+' from '([^']+)'")
+# pandas 1.x and 2.x raise these without a module ``name`` or a chained cause:
+# ``import_optional_dependency`` failures, and Styler methods such as
+# ``background_gradient``. Newer pandas chains the original error instead.
+_MISSING_OPTIONAL_DEPENDENCY_RE: Final = re.compile(
+    r"Missing optional dependency '([^']+)'"
+)
+_STYLER_REQUIRES_MODULE_RE: Final = re.compile(r"\w+ requires ([\w.]+)\.")
+# NumPy's C-API import failure, usually from an extension module built against
+# a different NumPy major version.
+_NUMPY_C_API_IMPORT_RE: Final = re.compile(
+    r"(numpy\.(?:_core|core)\.\w+) failed to import"
+)
 _STREAMLIT_ATTRIBUTE_RE: Final = re.compile(
     r"module 'streamlit' has no attribute '([^']+)'"
 )
@@ -541,6 +590,28 @@ def to_microseconds(seconds: float) -> int:
     return int(seconds * 1_000_000)
 
 
+class CpuClocks(NamedTuple):
+    """CPU clock readings, in seconds."""
+
+    thread: float
+    process: float
+
+
+def read_cpu_clocks() -> CpuClocks | None:
+    """Read the calling thread's and the process's CPU clocks, or return None if
+    either can't be read.
+    """
+    thread = read_thread_cpu_time()
+    if thread is None:
+        return None
+    try:
+        process = time.process_time()
+    except Exception as ex:
+        _LOGGER.debug("Failed to read the process CPU clock", exc_info=ex)
+        return None
+    return CpuClocks(thread, process)
+
+
 def _is_streamlit_import_module(module: str) -> bool:
     """Return whether an import namespace is relevant to Streamlit internals."""
     return any(
@@ -549,16 +620,59 @@ def _is_streamlit_import_module(module: str) -> bool:
     )
 
 
+def _is_command_argument_error(exc: TypeError) -> bool:
+    """Return whether Python raised ``exc`` binding a tracked command's arguments.
+
+    Python raises argument-binding failures in the caller's frame. When the
+    innermost frame is the ``gather_metrics`` wrapper, the call targeted a
+    Streamlit command, not an app or third-party function whose parameter
+    names must stay out of telemetry.
+    """
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_qualname == _COMMAND_WRAPPER_QUALNAME
+
+
+def _import_error_module(exc: ImportError) -> str | None:
+    """Return the module name that failed to import, or ``None`` if unknown."""
+    module = getattr(exc, "name", None)
+    if isinstance(module, str) and module:
+        return module
+    msg = str(exc)
+    match = (
+        _NO_MODULE_RE.search(msg)
+        or _CANNOT_IMPORT_FROM_RE.search(msg)
+        or _MISSING_OPTIONAL_DEPENDENCY_RE.search(msg)
+        or _NUMPY_C_API_IMPORT_RE.search(msg)
+        or _STYLER_REQUIRES_MODULE_RE.fullmatch(msg)
+    )
+    if match:
+        return match.group(1)
+    # Code that re-raises a failed import as a new ``ImportError`` without a
+    # name (``raise ImportError(...) from err``) keeps the module on the cause.
+    cause = exc.__cause__
+    if isinstance(cause, ImportError) and isinstance(cause.name, str) and cause.name:
+        return cause.name
+    return None
+
+
 def format_uncaught_exception(exc: BaseException) -> str:
     """Return a page-profile label for an uncaught exception.
 
     Uses the exception type name, appending a short suffix when a stable
     category is known:
 
-    - unexpected-keyword ``TypeError`` → ``"TypeError:<param>"``
-    - missing required argument ``TypeError`` → ``"TypeError:missing:<param>"``
+    - ``TypeError`` from calling a Streamlit command with an unexpected keyword
+      argument → ``"TypeError:<param>"``, or without a required argument
+      → ``"TypeError:missing:<param>"``. Argument errors of other functions
+      stay unsuffixed because app and third-party code define those names.
     - allowlisted ``ImportError`` / ``ModuleNotFoundError``
-      → ``"<Type>:<module>"``
+      → ``"<Type>:<module>"``. The module comes from the exception's ``name``,
+      its message (including pandas optional-dependency and NumPy C-API
+      errors), or the ``name`` of the ``ImportError`` it was raised from.
     - missing top-level ``streamlit`` attributes → ``"AttributeError:<attribute>"``
     - ``LocalizableStreamlitException`` with a ``parameter`` kwarg
       → ``"<Type>:<parameter>"``
@@ -572,24 +686,17 @@ def format_uncaught_exception(exc: BaseException) -> str:
     name = type(exc).__name__
     with contextlib.suppress(Exception):
         if isinstance(exc, TypeError):
-            msg = str(exc)
-            match = _UNEXPECTED_KWARG_RE.search(msg)
-            if match:
-                return f"{name}:{match.group(1)}"
-            match = _MISSING_ARG_RE.search(msg)
-            if match:
-                return f"{name}:missing:{match.group(1)}"
-        elif isinstance(exc, ImportError):
-            module = getattr(exc, "name", None)
-            if not isinstance(module, str) or not module:
+            if _is_command_argument_error(exc):
                 msg = str(exc)
-                match = _NO_MODULE_RE.search(msg) or _CANNOT_IMPORT_FROM_RE.search(msg)
-                module = match.group(1) if match else None
-            if (
-                isinstance(module, str)
-                and module
-                and _is_streamlit_import_module(module)
-            ):
+                match = _UNEXPECTED_KWARG_RE.search(msg)
+                if match:
+                    return f"{name}:{match.group(1)}"
+                match = _MISSING_ARG_RE.search(msg)
+                if match:
+                    return f"{name}:missing:{match.group(1)}"
+        elif isinstance(exc, ImportError):
+            module = _import_error_module(exc)
+            if module and _is_streamlit_import_module(module):
                 return f"{name}:{module}"
         elif isinstance(exc, AttributeError):
             attribute = getattr(exc, "name", None)
@@ -616,6 +723,41 @@ def format_uncaught_exception(exc: BaseException) -> str:
 
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _record_command_time(
+    ctx: ScriptRunContext | None,
+    command_telemetry: Command,
+    seconds: float,
+    *,
+    is_command_listed: bool,
+    cpu_start: float | None,
+) -> None:
+    """Set a tracked command's time, and report it if the command is listed.
+
+    Adds the time, and the CPU time since ``cpu_start``, to the calling
+    thread's stats. On a parallel fragment worker those stats belong to the
+    fragment run, which is how that run's command times are totaled. A recorded
+    cached call open on the thread also leaves the time out of its cache times.
+    """
+    try:
+        command_telemetry.time = to_microseconds(seconds)
+        if ctx is None or not is_command_listed:
+            return
+        stats = ctx.shared.stats.current_thread_stats()
+        stats.command_time += seconds
+        stats.cache.record_tracked_command_time(seconds)
+        cpu_end = read_thread_cpu_time()
+        # A missing reading marks the thread's command CPU time as missing,
+        # which leaves the run's CPU fields unset.
+        if cpu_start is None or cpu_end is None:
+            stats.command_cpu_time = None
+        elif stats.command_cpu_time is not None:
+            stats.command_cpu_time += cpu_end - cpu_start
+    except Exception as ex:
+        # This runs after the command returns or raises RerunException, so
+        # telemetry must never replace its result.
+        _LOGGER.debug("Failed to record command time", exc_info=ex)
 
 
 @overload
@@ -697,18 +839,20 @@ def gather_metrics(
             with contextlib.suppress(RuntimeError):
                 thread_state = ThreadState.get()
 
+        # Fast path: skip building telemetry once the list is full. This check is
+        # not atomic with track_command(), which enforces the exact cap.
         tracking_activated = (
             ctx is not None
             and thread_state is not None
             and not thread_state.command_tracking_deactivated
-            and ctx.shared.tracked_commands_count
-            < _MAX_TRACKED_COMMANDS  # Prevent too much memory usage
+            and ctx.shared.tracked_commands_count < _MAX_TRACKED_COMMANDS
         )
 
         command_telemetry: Command | None = None
         # Only the command that deactivated tracking may restore it, so nested
         # commands cannot reactivate tracking for an outer command.
         has_set_command_tracking_deactivated = False
+        is_command_listed = False
 
         if ctx and tracking_activated:
             try:
@@ -720,29 +864,51 @@ def gather_metrics(
                     **kwargs,
                 )
 
-                ctx.shared.track_command(command_telemetry, _MAX_TRACKED_PER_COMMAND)
+                is_command_listed = ctx.shared.track_command(
+                    command_telemetry,
+                    max_per_command=_MAX_TRACKED_PER_COMMAND,
+                    max_total=_MAX_TRACKED_COMMANDS,
+                )
                 # Deactivate tracking to prevent calls inside already tracked commands
-                ThreadState.update(command_tracking_deactivated=True)
+                ThreadState.update(
+                    command_tracking_deactivated=True,
+                    in_listed_command=is_command_listed,
+                )
                 has_set_command_tracking_deactivated = True
             except Exception as ex:
                 # Always capture all exceptions since we want to make sure that
                 # the telemetry never causes any issues.
                 _LOGGER.debug("Failed to collect command telemetry", exc_info=ex)
+        cpu_start = read_thread_cpu_time() if is_command_listed else None
         try:
             result = non_optional_func(*args, **kwargs)
         except RerunException:
             # Duplicated from below, because static analysis tools get confused
             # by deferring the rethrow.
             if tracking_activated and command_telemetry:
-                command_telemetry.time = to_microseconds(timer() - exec_start)
+                _record_command_time(
+                    ctx,
+                    command_telemetry,
+                    timer() - exec_start,
+                    is_command_listed=is_command_listed,
+                    cpu_start=cpu_start,
+                )
             raise
         finally:
             if has_set_command_tracking_deactivated:
-                ThreadState.update(command_tracking_deactivated=False)
+                ThreadState.update(
+                    command_tracking_deactivated=False, in_listed_command=False
+                )
 
         if tracking_activated and command_telemetry:
             # Set the execution time to the measured value
-            command_telemetry.time = to_microseconds(timer() - exec_start)
+            _record_command_time(
+                ctx,
+                command_telemetry,
+                timer() - exec_start,
+                is_command_listed=is_command_listed,
+                cpu_start=cpu_start,
+            )
 
         return result
 
@@ -756,13 +922,240 @@ def gather_metrics(
     return cast("F", wrapped_func)
 
 
+def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> None:
+    recorded = False
+    for totals, usage in (
+        (run_totals.cache_data, cache_usage.cache_data),
+        (run_totals.cache_resource, cache_usage.cache_resource),
+    ):
+        if totals.calls == 0:
+            continue
+        recorded = True
+        usage.hits = totals.hits
+        usage.misses = totals.misses
+        usage.stale_hits = totals.stale_hits
+        usage.expired_misses = totals.expired_misses
+        usage.evicted_misses = totals.evicted_misses
+        usage.compute_time = to_microseconds(totals.compute_time)
+        usage.wait_time = to_microseconds(totals.wait_time)
+        usage.overhead_time = to_microseconds(totals.overhead_time)
+        usage.evicted_miss_compute_time = to_microseconds(
+            totals.evicted_miss_compute_time
+        )
+        if totals.expired_misses:
+            usage.expired_miss_compute_time_by_staleness.extend(
+                to_microseconds(seconds)
+                for seconds in totals.expired_miss_compute_time_by_staleness
+            )
+        usage.longest_compute_time = to_microseconds(totals.longest_compute_time)
+    if recorded:
+        cache_usage.time = to_microseconds(run_totals.time)
+
+
+def _fill_cache_usage(
+    page_profile: PageProfile, ctx: ScriptRunContext, now: float
+) -> None:
+    """Copy the run's cached-call totals onto the profile."""
+    totals = RunCacheTotals.combine(
+        (stats.cache for stats in ctx.shared.stats.all_thread_stats()), now
+    )
+    _copy_cache_totals(totals, page_profile.cache_usage)
+
+
+def _sum_if_all_set(values: Iterable[float | None]) -> float | None:
+    """Return the sum of ``values``, or None if any of them is None."""
+    total = 0.0
+    for value in values:
+        if value is None:
+            return None
+        total += value
+    return total
+
+
+def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
+    """Copy the run's query totals onto the profile."""
+    totals = QueryTotals()
+    for stats in ctx.shared.stats.all_thread_stats():
+        totals.add(stats.query)
+    if totals.queries == 0:
+        return
+    usage = page_profile.query_usage
+    usage.queries = totals.queries
+    usage.time = to_microseconds(totals.time)
+    usage.time_in_cache = to_microseconds(totals.time_in_cache)
+    usage.time_in_commands = to_microseconds(totals.time_in_commands)
+    usage.longest_time = to_microseconds(totals.longest_time)
+
+
+def _fill_snowflake_queries(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
+    """Copy the run's Snowflake queries onto the profile."""
+    queries, dropped = ctx.shared.stats.snowflake_queries.snapshot()
+    if not queries and not dropped:
+        return
+    snowflake_queries = page_profile.snowflake_queries
+    for query in queries:
+        entry = snowflake_queries.queries.add(
+            query_id=query.query_id,
+            run_location=query.run_location,
+            in_cache=query.in_cache,
+            in_command=query.in_command,
+        )
+        for file_hash, line in query.app_frames:
+            entry.app_frames.add(file_hash=file_hash, line=line)
+    snowflake_queries.dropped = dropped
+
+
+def _set_parallel_fragment_run_times(
+    entry: ParallelFragmentRun,
+    exec_time: float,
+    command_time: float,
+    cpu_time: float | None,
+    cache: RunCacheTotals,
+    queries: QueryTotals,
+) -> None:
+    entry.exec_time = to_microseconds(exec_time)
+    entry.command_time = to_microseconds(command_time)
+    if cpu_time is not None:
+        entry.cpu_time = to_microseconds(cpu_time)
+    entry.cache_time = to_microseconds(cache.time)
+    entry.query_time = to_microseconds(queries.time)
+    entry.query_time_in_cache = to_microseconds(queries.time_in_cache)
+    entry.query_time_in_commands = to_microseconds(queries.time_in_commands)
+    entry.longest_query_time = to_microseconds(queries.longest_time)
+
+
+def _fill_parallel_fragment_usage(
+    page_profile: PageProfile, ctx: ScriptRunContext, run_start: float, now: float
+) -> None:
+    """Copy the times of the run's parallel fragments onto the profile.
+
+    ``run_start`` and ``now`` are ``time.perf_counter()`` values: when the script
+    run started, and when the profile is built.
+    """
+    fragment_stats = ctx.shared.parallel_fragments
+    runs = fragment_stats.runs
+    if not runs:
+        return
+    usage = page_profile.parallel_fragment_usage
+    usage.run_count = len(runs)
+    usage.wait_time = to_microseconds(fragment_stats.wait_time)
+
+    all_runs_cache = RunCacheTotals()
+    overflow_exec_time = 0.0
+    overflow_command_time = 0.0
+    overflow_cache = RunCacheTotals()
+    overflow_queries = QueryTotals()
+    for index, run in enumerate(runs):
+        run_cache = RunCacheTotals()
+        run.stats.cache.add_to(run_cache, now)
+        all_runs_cache.add(run_cache)
+        run_queries = run.stats.query
+        exec_time = (run.end if run.end is not None else now) - run.start
+        command_time = run.stats.command_time
+        if index < _MAX_PARALLEL_FRAGMENT_RUNS:
+            entry = usage.runs.add(start_time=to_microseconds(run.start - run_start))
+            _set_parallel_fragment_run_times(
+                entry, exec_time, command_time, run.cpu_time, run_cache, run_queries
+            )
+        else:
+            overflow_exec_time += exec_time
+            overflow_command_time += command_time
+            overflow_cache.add(run_cache)
+            overflow_queries.add(run_queries)
+    if len(runs) > _MAX_PARALLEL_FRAGMENT_RUNS:
+        _set_parallel_fragment_run_times(
+            usage.overflow,
+            overflow_exec_time,
+            overflow_command_time,
+            _sum_if_all_set(run.cpu_time for run in runs[_MAX_PARALLEL_FRAGMENT_RUNS:]),
+            overflow_cache,
+            overflow_queries,
+        )
+    _copy_cache_totals(all_runs_cache, usage.cache_usage)
+    # The page-level longest times include the fragment workers, and the main
+    # script's longest can't be recovered from them, so take the max over every
+    # other thread. A thread a fragment attaches has its own stats, so it counts
+    # toward the main script.
+    fragment_stat_ids = {id(run.stats) for run in runs}
+    main_cache_data_longest = 0.0
+    main_cache_resource_longest = 0.0
+    main_query_longest = 0.0
+    for stats in ctx.shared.stats.all_thread_stats():
+        if id(stats) in fragment_stat_ids:
+            continue
+        main_cache_data_longest = max(
+            main_cache_data_longest, stats.cache.cache_data.longest_compute_time
+        )
+        main_cache_resource_longest = max(
+            main_cache_resource_longest,
+            stats.cache.cache_resource.longest_compute_time,
+        )
+        main_query_longest = max(main_query_longest, stats.query.longest_time)
+    usage.main_cache_data_longest_compute_time = to_microseconds(
+        main_cache_data_longest
+    )
+    usage.main_cache_resource_longest_compute_time = to_microseconds(
+        main_cache_resource_longest
+    )
+    usage.main_longest_query_time = to_microseconds(main_query_longest)
+
+
+def _fill_cpu_times(
+    page_profile: PageProfile,
+    ctx: ScriptRunContext,
+    cpu_start: CpuClocks,
+    cpu_end: CpuClocks | None,
+) -> None:
+    """Set the run's CPU fields from ``cpu_start`` to ``cpu_end``.
+
+    Must run on the script thread, because it reads that thread's command
+    stats. ``command_cpu_time`` counts only commands on the script thread and
+    in parallel fragment runs, because only those threads' CPU time is in
+    ``script_cpu_time`` or ``parallel_fragment_cpu_time``. Leaves the fields all
+    unset if any CPU time they add up is missing, because a clock read failed
+    or a parallel fragment run hadn't finished.
+    """
+    runs = ctx.shared.parallel_fragments.runs
+    command_cpu_time = _sum_if_all_set(
+        [
+            ctx.shared.stats.current_thread_stats().command_cpu_time,
+            *(run.stats.command_cpu_time for run in runs),
+        ]
+    )
+    parallel_fragment_cpu_time = _sum_if_all_set(run.cpu_time for run in runs)
+    if (
+        cpu_end is None
+        or command_cpu_time is None
+        or parallel_fragment_cpu_time is None
+    ):
+        return
+    page_profile.script_cpu_time = to_microseconds(cpu_end.thread - cpu_start.thread)
+    page_profile.command_cpu_time = to_microseconds(command_cpu_time)
+    page_profile.parallel_fragment_cpu_time = to_microseconds(
+        parallel_fragment_cpu_time
+    )
+    page_profile.process_cpu_time = to_microseconds(cpu_end.process - cpu_start.process)
+
+
 def create_page_profile_message(
     commands: Sequence[Command],
     exec_time: int,
     prep_time: int,
     uncaught_exception: str | None = None,
+    *,
+    server_uptime_seconds: int | None = None,
+    run_start: float | None = None,
+    cpu_start: CpuClocks | None = None,
+    cpu_end: CpuClocks | None = None,
 ) -> ForwardMsg:
-    """Create and return the full PageProfile ForwardMsg."""
+    """Create and return the full PageProfile ForwardMsg.
+
+    ``run_start`` is the ``time.perf_counter()`` value when the script run
+    started. Without it, the profile has no ``parallel_fragment_usage``.
+    ``cpu_start`` and ``cpu_end`` hold the CPU clocks read on the script thread
+    when prep ended and when ``exec_time`` was measured. Without ``cpu_start``,
+    the profile has no CPU times. With it, this must run on the script thread.
+    """
     msg = ForwardMsg()
     page_profile = msg.page_profile
 
@@ -812,6 +1205,21 @@ def create_page_profile_message(
         page_profile.is_fragment_run = bool(ctx.fragment_ids_this_run)
         if ctx.main_script_path:
             app_dir = os.path.dirname(ctx.main_script_path)
+
+    if server_uptime_seconds is not None:
+        page_profile.server_uptime_seconds = server_uptime_seconds
+    if ctx is not None:
+        now = time.perf_counter()
+        page_profile.arrow_bytes = sum(
+            stats.arrow_bytes for stats in ctx.shared.stats.all_thread_stats()
+        )
+        _fill_cache_usage(page_profile, ctx, now)
+        _fill_query_usage(page_profile, ctx)
+        _fill_snowflake_queries(page_profile, ctx)
+        if run_start is not None:
+            _fill_parallel_fragment_usage(page_profile, ctx, run_start, now)
+        if cpu_start is not None:
+            _fill_cpu_times(page_profile, ctx, cpu_start, cpu_end)
 
     # Skill/agent detection lives in ``streamlit.web.skills`` (co-located with
     # the installer it must stay aligned with); imported lazily to avoid a

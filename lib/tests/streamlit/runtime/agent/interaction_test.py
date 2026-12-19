@@ -234,6 +234,44 @@ def test_client_outer_fragment_run_drops_a_nested_fragments_old_content() -> Non
     assert _bodies(client) == ["app", "outer", "row 0"]
 
 
+def test_client_keeps_a_dropped_fragments_content_until_its_own_rerun() -> None:
+    """A fragment whose output the server dropped from a finished run keeps
+    its older content, as the browser does, until its own rerun replaces it.
+    """
+    client = interaction.AgentSessionClient()
+    finished = _finished(ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY)
+    finished.metadata.delivery.dropped_fragment_ids.append("inner")
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        *_nested_fragment_run("row 0", "row 1"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        _new_session("r2", fragment_ids=["outer", "inner"]),
+        _block([0, 1], fragment_id="outer"),
+        _markdown([0, 1, 0], "outer v2", fragment_id="outer"),
+        finished,
+    )
+
+    outer = tree.merge_deltas(client.messages).children[0].children[1]
+    inner = outer.children[1]
+    assert outer.children[0].element.markdown.body == "outer v2"
+    assert [row.element.markdown.body for row in inner.children.values()] == [
+        "row 0",
+        "row 1",
+    ]
+
+    _write_all(
+        client,
+        _new_session("r3", fragment_ids=["inner"]),
+        _block([0, 1, 1], fragment_id="inner"),
+        _markdown([0, 1, 1, 0], "row 0 v2", fragment_id="inner"),
+        _finished(ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY),
+    )
+
+    assert _bodies(client) == ["app", "outer v2", "row 0 v2"]
+
+
 def test_client_inner_fragment_run_keeps_the_outer_fragment() -> None:
     """A nested fragment's own rerun replaces only its container's contents."""
     client = interaction.AgentSessionClient()
@@ -498,8 +536,8 @@ def test_validate_refuses_navigation_with_widget_changes(
         ),
         ({"page": 3}, "`page` must be a string"),
         ({"query_params": ["a"]}, "`query_params` must be an object"),
-        ({"query_params": {"a": "1"}}, "must be a list of strings"),
-        ({"query_params": {"a": [1]}}, "must be a list of strings"),
+        ({"query_params": {"a": 1}}, "must be a string or a list of strings"),
+        ({"query_params": {"a": [1]}}, "must be a string or a list of strings"),
         ({"context": "Europe/Berlin"}, "`context` must be an object"),
         ({"context": {"theme": "dark"}}, "Unknown `context` fields: theme"),
         ({"session_id": "s_1", "widget_state": []}, "`widget_state` must be an object"),
@@ -554,7 +592,7 @@ def test_validate_accepts_a_full_request() -> None:
         {
             "session_id": "s_1",
             "page": "report",
-            "query_params": {"q": ["1", ""], "empty": []},
+            "query_params": {"q": ["1", ""], "empty": [], "product": "Boots"},
             "context": {"timezone": "Europe/Berlin", "locale": "de-DE"},
         }
     )
@@ -562,7 +600,8 @@ def test_validate_accepts_a_full_request() -> None:
     assert parsed.context is not None
     assert parsed.context.timezone == "Europe/Berlin"
     assert parsed.context.locale == "de-DE"
-    assert parsed.query_string == "q=1&q="
+    # "product": "Boots" encodes the same as ["Boots"].
+    assert parsed.query_string == "q=1&q=&product=Boots"
     assert interaction._validate_request_shape(
         {"session_id": "s_1"}
     ) == interaction._ParsedRequest(context=None, query_string=None, action=None)

@@ -35,6 +35,7 @@ from typing import Any, Final
 
 from packaging import utils as packaging_utils
 
+from streamlit import env_util
 from streamlit.components.v2.component_path_utils import ComponentPathUtils
 from streamlit.errors import StreamlitComponentRegistryError
 from streamlit.logger import get_logger
@@ -550,7 +551,8 @@ def scan_component_manifests(
 
     Uses parallel processing to improve performance in environments with many
     installed packages. Applies early filtering to only check packages likely to
-    contain streamlit components.
+    contain streamlit components. On Emscripten, which can't start threads, it
+    scans sequentially and ignores ``max_workers``.
 
     Parameters
     ----------
@@ -585,6 +587,15 @@ def scan_component_manifests(
     )
 
     if not candidate_distributions:
+        return manifests
+
+    if env_util.IS_EMSCRIPTEN:
+        # Emscripten (Pyodide) can't start threads, so scan sequentially.
+        for dist in candidate_distributions:
+            result = _process_single_package(dist)
+            if result:
+                manifests.append(result)
+        _LOGGER.debug("Found %d component manifests total", len(manifests))
         return manifests
 
     # Default max_workers follows ThreadPoolExecutor's default logic

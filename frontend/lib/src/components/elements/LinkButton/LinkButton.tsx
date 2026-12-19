@@ -32,6 +32,7 @@ import {
 import { BaseButtonTooltip } from "~lib/components/shared/BaseButton/BaseButtonTooltip"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import { mapProtoIconPosition } from "~lib/components/shared/BaseButton/iconPosition"
+import { useButtonControlSize } from "~lib/components/shared/BaseButton/useButtonControlSize"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { useRegisterShortcut } from "~lib/hooks/useRegisterShortcut"
 import { BLOCKED_LINK_URI, isDangerousLinkUri } from "~lib/util/UriUtil"
@@ -54,6 +55,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
   // When wrap resolves to no-wrap, reveal the full label on hover via a native
   // title, skipped when help is set since help provides the tooltip.
   const wrap = useResolvedWrap(element.wrap)
+  const controlSize = useButtonControlSize(element.size)
   const addTitleTooltip = !wrap && !element.help
 
   let kind = BaseButtonKind.SECONDARY
@@ -113,6 +115,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
           ref={anchorRef}
           kind={kind}
           size={BaseButtonSize.SMALL}
+          controlSize={controlSize}
           disabled={element.disabled}
           onClick={handleClick}
           href={href}

@@ -61,6 +61,7 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { UNICODE } from "~lib/mocks/arrow/types/unicode"
 import { mockWindowLocation, render, renderWithContexts } from "~lib/test_util"
@@ -266,6 +267,7 @@ describe("ArrowVegaLiteChart", () => {
       render(<ArrowVegaLiteChart {...getProps({}, stretchConfigs)} />)
 
       const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).not.toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
       expect(chart).toHaveStyle("contain: size;")
       expect(chart).toHaveStyle("contain-intrinsic-height: 21.875rem;")
       expect(chart).not.toHaveStyle("contain-intrinsic-height: none;")
@@ -297,6 +299,7 @@ describe("ArrowVegaLiteChart", () => {
       render(<ArrowVegaLiteChart {...getProps({}, contentWidthConfigs)} />)
 
       const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
       expect(chart).toHaveStyle("contain: size;")
       expect(chart).toHaveStyle("contain-intrinsic-width: 25rem;")
       expect(chart).toHaveStyle("contain-intrinsic-height: 21.875rem;")
@@ -428,6 +431,21 @@ describe("ArrowVegaLiteChart", () => {
       expect(screen.getByTestId("stVegaLiteChart")).not.toHaveStyle(
         "contain-intrinsic-width: 25rem;"
       )
+    })
+
+    it("marks a stretch-width, content-height chart as intrinsic-width for print", () => {
+      render(
+        <ArrowVegaLiteChart
+          {...getProps(
+            {},
+            { widthConfig: { useStretch: true }, heightConfig: null }
+          )}
+        />
+      )
+
+      const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).not.toHaveStyle("contain: size;")
+      expect(chart).toHaveClass(PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS)
     })
 
     describe("with parameter bindings", () => {
@@ -650,7 +668,7 @@ describe("ArrowVegaLiteChart", () => {
     ).toBeTruthy()
   })
 
-  it("hides CSV export in table view when data export is disabled, but keeps PNG download", async () => {
+  it("hides CSV export in table view and PNG download when data export is disabled", async () => {
     const user = userEvent.setup()
     vegaEmbedMock.isViewReady = true
 
@@ -666,7 +684,10 @@ describe("ArrowVegaLiteChart", () => {
     // The toolbar is only shown (opacity > 0) on hover, so assert presence in
     // the DOM rather than visibility here.
     expect(
-      screen.getByRole("button", { name: "Download as PNG" })
+      screen.queryByRole("button", { name: "Download as PNG" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Show data" })
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Show data" }))
@@ -732,6 +753,16 @@ describe("ArrowVegaLiteChart", () => {
 
     await waitFor(() => expect(vegaEmbedMock.exportToPng).toHaveBeenCalled())
     expect(downloadFilename).toBe("2026-07-02T16-01_chart.png")
+  })
+
+  it("hides the copy spec toolbar action when data export is disabled", () => {
+    renderWithContexts(<ArrowVegaLiteChart {...getProps()} />, {
+      libConfigContext: { disableDataExport: true },
+    })
+
+    expect(
+      screen.queryByRole("button", { name: "Copy Vega-Lite spec" })
+    ).not.toBeInTheDocument()
   })
 
   it("shows the copy spec toolbar action on localhost", () => {

@@ -247,7 +247,7 @@ def _get_signed_cookie_with_chunks(
     """Get a signed cookie value, reconstructing from chunks if necessary.
 
     Large cookies may be split into multiple chunks (e.g., `_streamlit_user`,
-    `_streamlit_user__1`, `_streamlit_user__2`) due to browser cookie size limits.
+    `_streamlit_user_1`, `_streamlit_user_2`) due to browser cookie size limits.
     This function handles both single and chunked cookies transparently.
 
     Parameters
@@ -483,6 +483,10 @@ def create_websocket_handler(runtime: Runtime) -> Any:
                                 )
                             )
 
+                            # Logins whose tokens don't fit the Cookie header
+                            # have no tokens cookie, so a "tokens" claim in the
+                            # identity cookie must not stand in for it.
+                            user_info["tokens"] = {}
                             raw_token_cookie = _get_signed_cookie_with_chunks(
                                 websocket.cookies, TOKENS_COOKIE_NAME
                             )

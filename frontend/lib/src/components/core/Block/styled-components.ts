@@ -16,25 +16,34 @@
 
 import type { CSSProperties } from "react"
 
+import { css, keyframes } from "@emotion/react"
 import styled, { type CSSObject } from "@emotion/styled"
 
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
+import { translateGapWidth } from "~lib/components/core/Layout/gapWidth"
 import {
   STEP_CONNECTOR_BOTTOM_VAR,
   STEP_FOLLOWED_BY_STEP_SELECTOR,
 } from "~lib/components/core/Layout/stepConnector"
 import { Direction } from "~lib/components/core/Layout/utils"
+import { ANIMATION_STYLES as SKELETON_PULSE_STYLES } from "~lib/components/elements/Skeleton/styled-components"
 import {
   PRINT_CHART_CARD_SELECTOR,
+  PRINT_FIXED_HEIGHT_ATTRIBUTE,
   PRINT_VISIBLE_FILTER,
   printKeepTogetherRules,
 } from "~lib/components/shared/printPageBreak"
+import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
+import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolbar/overlayToolbarSpacing"
+import { ISOLATED_COMPONENT_HOST_CLASS } from "~lib/components/widgets/BidiComponent/classNames"
+import { DATAFRAME_PRINT_TABLE_CLASS } from "~lib/components/widgets/DataFrame/printClassNames"
 import { STALE_STYLES } from "~lib/theme/consts"
 import type { EmotionTheme } from "~lib/theme/types"
 import { assertNever } from "~lib/util/assertNever"
 
 import { PrintLayout } from "./ElementContainerConfig"
+import { computeGridTemplateColumns } from "./gridUtils"
 
 /**
  * Vertical-alignment rules for columns and horizontal containers target the
@@ -51,32 +60,47 @@ const CHECKBOX_WRAPPER_SELECTOR = ".stCheckbox"
 export const PRINT_BORDERED_COLUMN_CLASS = "stPrintBorderedColumn"
 
 /**
- * Content that makes a printed column row stack into one column: an element
- * that keeps a width measured on screen (see `PrintLayout`). A border alone
- * does not stack the row, so a row of bordered metric cards stays side by
- * side.
+ * A row stacks in print when it contains a visible element that keeps its
+ * screen width (see `PrintLayout`). A border alone does not stack the row, so
+ * a row of bordered metric cards stays side by side.
  */
-const PRINT_STACK_TRIGGER = `:is(.${PrintLayout.FIXED_WIDTH}, .${PrintLayout.GRAPHIC})`
+const PRINT_STACK_TRIGGER = `:is(.${PrintLayout.FIXED_WIDTH}, .${PrintLayout.GRAPHIC})${PRINT_VISIBLE_FILTER}`
 
 /**
  * Relative selector for a dataframe, table, or chart that prints inside a
  * direct child column. It has no leading `&`, so wrap it in `&:has(...)`.
  */
-const PRINT_STACK_TRIGGER_IN_COLUMN = `> .stColumn ${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER}`
+const PRINT_STACK_TRIGGER_IN_COLUMN = `> .stColumn ${PRINT_STACK_TRIGGER}`
+
+/**
+ * Condition for a column row that stacks in print: a direct column holds a
+ * visible chart, dataframe, or table, and the row is not inside a fixed-height
+ * vertical container. The bordered-row keep-together rule applies only when
+ * this condition does not match.
+ */
+const PRINT_STACK_COLUMNS_CONDITION = `:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):has(${PRINT_STACK_TRIGGER_IN_COLUMN})`
+
+const PRINT_STACK_COLUMNS_ROW = `&${PRINT_STACK_COLUMNS_CONDITION}`
+
+const PRINT_KEEP_TOGETHER_BORDERED_COLUMNS = `&:has(> .stColumn.${PRINT_BORDERED_COLUMN_CLASS}):not(${PRINT_STACK_COLUMNS_CONDITION})`
 
 /**
  * Emotion selector for this horizontal container when it is not an
  * `st.columns` row and it holds a dataframe, table, or chart on the printed
- * page. The leading `&` is this flex container.
+ * page. A row inside a fixed-height vertical container stays side by side so
+ * the container can keep its height. The leading `&` is this flex container.
  */
-const PRINT_STACK_HORIZONTAL_CONTAINER = `&:not(:has(> .stColumn)):has(${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER})`
+const PRINT_STACK_HORIZONTAL_CONTAINER = `&:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):not(:has(> .stColumn)):has(${PRINT_STACK_TRIGGER})`
 
 /**
  * Relative selector for a descendant column row or horizontal container that
- * stacks in print because it holds a dataframe, table, or chart. It has no
- * leading `&`, so wrap it in `&:has(...)`.
+ * stacks in print because it holds a dataframe, table, or chart. Rows inside a
+ * fixed-height vertical container never stack: the container keeps its height,
+ * so a stacked row would be cut off or stretch the container and its
+ * background over the content below. This selector has no leading `&`, so wrap
+ * it in `&:has(...)`.
  */
-const PRINT_STACKING_ROW = `.stHorizontalBlock ${PRINT_STACK_TRIGGER}${PRINT_VISIBLE_FILTER}`
+const PRINT_STACKING_ROW = `.stHorizontalBlock:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *) ${PRINT_STACK_TRIGGER}`
 
 const GLOBAL_ELEMENTS = new Set(["balloons", "snow"])
 
@@ -98,35 +122,6 @@ function printBlockGapMargins(
   }
 }
 
-function translateGapWidth(
-  gap: streamlit.GapConfig.$Properties | undefined,
-  theme: EmotionTheme
-): string {
-  if (typeof gap?.pixelGap === "number") {
-    return `${gap.pixelGap}px`
-  }
-  switch (gap?.gapSize) {
-    case streamlit.GapSize.XXSMALL:
-      return theme.spacing.twoXS
-    case streamlit.GapSize.XSMALL:
-      return theme.spacing.sm
-    case streamlit.GapSize.SMALL:
-      return theme.spacing.lg
-    case streamlit.GapSize.MEDIUM:
-      return theme.spacing.threeXL
-    case streamlit.GapSize.LARGE:
-      return theme.spacing.fourXL
-    case streamlit.GapSize.XLARGE:
-      return theme.spacing.fiveXL
-    case streamlit.GapSize.XXLARGE:
-      return theme.spacing.sixXL
-    case streamlit.GapSize.NONE:
-      return theme.spacing.none
-    default:
-      return theme.spacing.lg
-  }
-}
-
 interface StyledElementContainerProps {
   isStale: boolean
   /** Whether this is a retained copy of a displaced prior-run element. */
@@ -142,6 +137,11 @@ interface StyledElementContainerProps {
   minHeight?: React.CSSProperties["minHeight"]
   maxHeight?: React.CSSProperties["maxHeight"]
   contain?: React.CSSProperties["contain"]
+  /**
+   * Whether a skeleton overlay covers this element. The element then skips
+   * the stale fade, which would also fade the overlay.
+   */
+  hasPendingSkeleton?: boolean
 }
 
 export const StyledSpace = styled.div({
@@ -152,14 +152,28 @@ export const StyledSpace = styled.div({
 })
 
 /**
- * A retained element stays mounted but leaves the layout, unless it holds
- * focus. Hiding a focused control would blur it (committing a dirty text
- * input) in Chromium and Firefox, and would strand focus in WebKit.
+ * A retained element stays mounted but leaves the layout unless hiding it
+ * would drop focus the user is actively using. Hiding a focused control blurs
+ * it (committing a dirty text input) in Chromium and Firefox, and strands
+ * focus in WebKit.
+ *
+ * The element stays visible when:
+ * - A light-DOM descendant matches `:focus-visible`. A focused text field
+ *   always does, including the input of a selectbox or multiselect after a
+ *   pick. Checkbox, radio, and slider inputs also do after a mouse press,
+ *   because React Aria focuses them from script. These widgets stay visible
+ *   until the run ends.
+ * - Focus is inside an isolated custom component. `:has()` can't see into
+ *   its shadow root, so any focus within its host keeps it visible.
+ *
+ * A widget focused by a click without matching `:focus-visible` hides once
+ * displaced.
  */
 const RETAINED_STYLES = {
-  "&:not(:focus-within)": {
-    display: "none",
-  },
+  [`&:not(:has(:focus-visible)):not(:has(.${ISOLATED_COMPONENT_HOST_CLASS}:focus-within))`]:
+    {
+      display: "none",
+    },
 }
 
 export const StyledElementContainer = styled.div<StyledElementContainerProps>(
@@ -178,6 +192,7 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
     minHeight,
     maxHeight,
     contain,
+    hasPendingSkeleton,
   }) => ({
     width,
     height,
@@ -207,6 +222,15 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
             display: "none",
           }
         : {}),
+      // A dataframe print table can be taller than the on-screen canvas
+      // box. Drop the reserved height, flex basis, and size containment so
+      // the next element is not covered.
+      [`&:has(.${DATAFRAME_PRINT_TABLE_CLASS})`]: {
+        height: "auto",
+        maxHeight: "none",
+        flex: "0 0 auto",
+        contain: "none",
+      },
     },
 
     ":has(> .stCacheSpinner)": {
@@ -226,7 +250,10 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
       },
     },
 
-    ...(isStale && elementType !== "skeleton" && STALE_STYLES),
+    ...(isStale &&
+      elementType !== "skeleton" &&
+      hasPendingSkeleton !== true &&
+      STALE_STYLES),
     ...(isRetained === true && RETAINED_STYLES),
     ...(elementType === "empty"
       ? {
@@ -234,6 +261,9 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
           display: "none",
         }
       : {}),
+    // A spinner shown as the skeleton's label leaves its own slot empty. Hide
+    // that slot so it doesn't leave a gap.
+    ...(elementType === "spinner" && { "&:empty": { display: "none" } }),
     ...(elementType === "space"
       ? {
           // Space elements should have minimal cross-axis dimensions.
@@ -259,6 +289,11 @@ interface StyledColumnProps {
   weight: number
   gap: streamlit.GapConfig.$Properties | undefined
   showBorder: boolean
+  /**
+   * Whether to draw a vertical line in the gap before this column. The first
+   * column of a row never draws one.
+   */
+  showDivider?: boolean
   verticalAlignment?: BlockProto.Column.VerticalAlignment
   /**
    * Whether the parent row allows wrapping/stacking. When true (default),
@@ -274,7 +309,15 @@ interface StyledColumnProps {
  * bordered column with a chart avoids page breaks on its own.
  */
 export const StyledColumn = styled.div<StyledColumnProps>(
-  ({ theme, weight, gap, showBorder, verticalAlignment, $wrap = true }) => {
+  ({
+    theme,
+    weight,
+    gap,
+    showBorder,
+    showDivider = false,
+    verticalAlignment,
+    $wrap = true,
+  }) => {
     const { VerticalAlignment } = BlockProto.Column
     const percentage = weight * 100
     const gapWidth = translateGapWidth(gap, theme)
@@ -282,6 +325,17 @@ export const StyledColumn = styled.div<StyledColumnProps>(
       gapWidth === theme.spacing.none
         ? `${percentage}%`
         : `calc(${percentage}% - ${gapWidth})`
+    // Centers the line in the gap to this column's left: half the gap plus
+    // half the line's width. An absolutely positioned line is offset from the
+    // padding box, so a bordered column moves it out by its border width on
+    // every side to span the full card height.
+    const { borderWidth } = theme.sizes
+    // `theme.spacing.none` is the unitless "0", which is not a length in calc().
+    const halfGap = gapWidth === theme.spacing.none ? "0px" : `${gapWidth} / 2`
+    const dividerOffset = `calc(-1 * (${halfGap} + ${borderWidth} / 2${
+      showBorder ? ` + ${borderWidth}` : ""
+    }))`
+    const dividerVerticalOffset = showBorder ? `calc(-1 * ${borderWidth})` : 0
 
     // Columns don't shift themselves for vertical alignment: the row stretches
     // each column (so bordered columns match), and ContainerContentsWrapper
@@ -291,10 +345,29 @@ export const StyledColumn = styled.div<StyledColumnProps>(
       // e.g. if it overflows to next row.
       width,
       flex: `1 1 ${width}`,
+      ...(showDivider && {
+        position: "relative",
+        "&:not(:first-of-type)::before": {
+          content: '""',
+          position: "absolute",
+          top: dividerVerticalOffset,
+          bottom: dividerVerticalOffset,
+          left: dividerOffset,
+          // A border, unlike a background, stays visible in forced-colors mode.
+          width: 0,
+          borderLeft: `${borderWidth} solid ${theme.colors.borderColor}`,
+          pointerEvents: "none",
+        },
+      }),
       ...($wrap
         ? {
             [`@media (max-width: ${theme.breakpoints.columns})`]: {
               minWidth: `calc(100% - ${theme.spacing.twoXL})`,
+              ...(showDivider && {
+                "&:not(:first-of-type)::before": {
+                  display: "none",
+                },
+              }),
             },
           }
         : {
@@ -395,6 +468,13 @@ export interface StyledFlexContainerBlockProps {
    * (from `overflow`) instead of the `overflow` shorthand.
    */
   overflowX?: React.CSSProperties["overflowX"]
+  minHeight?: React.CSSProperties["minHeight"]
+  /**
+   * Replaces the proto justify when a `grid.cell()` block fills a
+   * definite-height row. `safe` is a second declaration so an unknown
+   * keyword does not drop the fallback.
+   */
+  $fillJustify?: { fallback: CSSProperties["justifyContent"]; safe?: string }
   /**
    * Whether the block has a definite height to share among its children.
    * Print keeps flex for these so stretch children share the height.
@@ -403,6 +483,13 @@ export interface StyledFlexContainerBlockProps {
    * definite-height parent, which this style cannot see).
    */
   hasDefiniteHeight?: boolean
+  /** Whether the block positions a skeleton overlay over its content. */
+  $canShowOverlay?: boolean
+  /**
+   * Whether the block shows its inline skeleton. Its other children have no
+   * visible content yet, so they leave the layout instead of adding gaps.
+   */
+  $showsInlineSkeleton?: boolean
 }
 
 function isFixedLengthHeight(
@@ -414,6 +501,30 @@ function isFixedLengthHeight(
     !(typeof height === "string" && height.endsWith("%"))
   )
 }
+
+interface StyledLoadingBlockSkeletonProps {
+  height?: CSSProperties["height"]
+  /** Whether the skeleton fills its loading block, which stretches. */
+  $fillsBlock: boolean
+}
+
+/**
+ * The inline skeleton of a loading block. Defined before
+ * `StyledFlexContainerBlock`, which references it in a selector.
+ */
+export const StyledLoadingBlockSkeleton =
+  styled.div<StyledLoadingBlockSkeletonProps>(
+    ({ theme, height, $fillsBlock }) => ({
+      position: "relative",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "100%",
+      ...($fillsBlock
+        ? { flex: "1 1 auto", minHeight: theme.sizes.minElementHeight }
+        : { height, flexShrink: 0 }),
+    })
+  )
 
 export const StyledFlexContainerBlock =
   styled.div<StyledFlexContainerBlockProps>(
@@ -429,7 +540,11 @@ export const StyledFlexContainerBlock =
       justify,
       overflow,
       overflowX,
+      minHeight,
+      $fillJustify,
       hasDefiniteHeight,
+      $canShowOverlay = false,
+      $showsInlineSkeleton = false,
     }) => {
       let gapWidth
       if (gap !== undefined) {
@@ -445,9 +560,11 @@ export const StyledFlexContainerBlock =
       //   alone does not keep flex: a content-height column has no free
       //   space to distribute.
       // - A column row or horizontal container that holds a visible chart,
-      //   dataframe, or table stacks its children. Stacked columns print full
-      //   width; other children keep their width, capped to the container. A
-      //   chart keeps the width it rendered at on screen, capped to its column.
+      //   dataframe, or table stacks its children. A stacked column with an
+      //   intrinsic-width chart and no dataframe or table shrinks to fit its
+      //   content; other stacked columns print full width. Other children
+      //   keep their width, capped to the container. A chart keeps the width
+      //   it rendered at on screen, capped to its column.
       // - A bordered card with a chart, and a side-by-side row of bordered
       //   columns, avoid page breaks.
       const keepsPrintFlexForAlignment =
@@ -458,9 +575,11 @@ export const StyledFlexContainerBlock =
         (hasDefiniteHeight ?? isFixedLengthHeight(height))
       const keepsPrintFlex =
         keepsPrintFlexForAlignment || keepsPrintFlexForHeight
-      // A height that fit a side-by-side row cuts off the row once it
-      // stacks, and print cannot scroll, so the block grows to fit it. It
-      // prints as a block box then, unless it centers or end-aligns.
+      // Print cannot scroll, so a definite-height block without the fixed-height
+      // print marker grows to fit a stacked descendant row. Examples are a
+      // fixed-row grid cell or a stretch block in a fixed-height horizontal
+      // container. Rows inside a marked block never stack, so a pixel or rem
+      // height keeps its height.
       const stackedRowHeightReleaseRules: CSSObject = keepsPrintFlexForHeight
         ? {
             [`&:has(${PRINT_STACKING_ROW})`]: {
@@ -485,14 +604,17 @@ export const StyledFlexContainerBlock =
           ? {
               // A row of bordered cards that stays side by side prints like
               // one card, so a page break does not cut every card at once.
-              [`&:has(> .stColumn.${PRINT_BORDERED_COLUMN_CLASS}):not(:has(${PRINT_STACK_TRIGGER_IN_COLUMN}))`]:
-                printKeepTogetherRules,
-              [`&:has(${PRINT_STACK_TRIGGER_IN_COLUMN})`]: {
+              [PRINT_KEEP_TOGETHER_BORDERED_COLUMNS]: printKeepTogetherRules,
+              [PRINT_STACK_COLUMNS_ROW]: {
                 display: "block",
                 "> .stColumn": {
                   display: "block",
                   width: "100%",
                   minWidth: 0,
+                  // Stacked columns have no side-by-side gap to divide.
+                  "&:not(:first-of-type)::before": {
+                    display: "none",
+                  },
                   ...(gapWidth &&
                     gapWidth !== theme.spacing.none && {
                       "&:not(:last-of-type)": {
@@ -515,6 +637,16 @@ export const StyledFlexContainerBlock =
                     ),
                   },
                 },
+                // A stacked column with a chart that carries
+                // `PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS` and no dataframe or
+                // table shrinks to fit its content, so the card has no empty
+                // strip. Other charts may have no in-flow width
+                // to size the column, so their columns stay full width.
+                [`> .stColumn:has(.${PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS}${PRINT_VISIBLE_FILTER}):not(:has(.${PrintLayout.FIXED_WIDTH}${PRINT_VISIBLE_FILTER}))`]:
+                  {
+                    width: "fit-content",
+                    maxWidth: "100%",
+                  },
               },
               // A horizontal container with a chart stacks the same way.
               // Its children print as block boxes, because a content-height
@@ -555,8 +687,13 @@ export const StyledFlexContainerBlock =
         flexDirection: direction,
         flex,
         alignItems: getAlignItems(align),
-        justifyContent: getJustifyContent(justify),
+        justifyContent: $fillJustify?.fallback ?? getJustifyContent(justify),
+        minHeight,
         flexWrap: $wrap ? "wrap" : "nowrap",
+        ...($canShowOverlay && { position: "relative" }),
+        ...($showsInlineSkeleton && {
+          [`& > :not(${StyledLoadingBlockSkeleton})`]: { display: "none" },
+        }),
         ...(border && {
           border: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
           borderRadius: theme.radii.default,
@@ -605,7 +742,13 @@ export const StyledFlexContainerBlock =
           }),
         "@media print": printRules,
       }
-    }
+    },
+    // Unknown `safe` must not drop the fallback alignment.
+    ({ $fillJustify }) =>
+      $fillJustify?.safe &&
+      css`
+        justify-content: ${$fillJustify.safe};
+      `
   )
 
 interface StyledLayoutWrapperProps {
@@ -667,9 +810,9 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
         hasDefiniteHeight !== true && {
           display: "block",
         }),
-      // A row that stacks in print outgrows a fixed height that fit it side
-      // by side, whether the height is on the row's own container or on a
-      // container around it, so the wrapper follows its content's height.
+      // Print cannot scroll, so a wrapper around a row that stacks follows its
+      // content's height. Rows inside a fixed-height vertical container do not
+      // stack (see PRINT_STACKING_ROW).
       [`&:has(${PRINT_STACKING_ROW})`]: {
         display: "block",
         flex: "0 0 auto",
@@ -678,4 +821,384 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
       },
     },
   })
+)
+
+/**
+ * Delay before a skeleton covers previous content, or before a slot from an
+ * earlier run shows its inline skeleton. Matches the stale fade, so a fast
+ * rerun replaces the content before either shows.
+ */
+export const PENDING_SKELETON_DELAY_MS = 500
+
+const pendingSkeletonReveal = keyframes({
+  from: { opacity: 0, visibility: "hidden" },
+  to: { opacity: 1, visibility: "visible" },
+})
+
+/** Hides previous content, which stays mounted, under an opaque background. */
+export const StyledPendingSkeletonOverlay = styled.div(({ theme }) => ({
+  position: "absolute",
+  inset: 0,
+  zIndex: theme.zIndices.skeletonOverlay,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: theme.radii.default,
+  backgroundColor: theme.colors.bgColor,
+  opacity: 0,
+  visibility: "hidden",
+  animation: `${pendingSkeletonReveal} 150ms ease-in ${PENDING_SKELETON_DELAY_MS}ms forwards`,
+}))
+
+/** The pulsing skeleton surface of a placeholder. */
+export const StyledSkeletonSurface = styled.div(({ theme }) => ({
+  position: "absolute",
+  inset: 0,
+  borderRadius: theme.radii.default,
+  backgroundColor: theme.colors.darkenedBgMix15,
+  ...SKELETON_PULSE_STYLES,
+}))
+
+/** Text shown on a skeleton, taken from a spinner in its slot. */
+export const StyledSkeletonLabel = styled.div(({ theme }) => ({
+  position: "relative",
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.sm,
+  padding: theme.spacing.lg,
+  textAlign: "center",
+}))
+
+export interface StyledGridContainerBlockProps {
+  columnCount: number
+  minColumnWidthPx: number
+  $wrap: boolean
+  rowGap: streamlit.GapConfig.$Properties | undefined
+  columnGap: streamlit.GapConfig.$Properties | undefined
+  rowHeightMode: BlockProto.GridContainer.RowHeightMode
+  rowHeightPx?: number
+  $dense?: boolean
+  /**
+   * When true, this element is the horizontal scrollport. Bounded-height
+   * grids apply that overflow on StyledGridScrollBody instead. Only set
+   * once tracks are wider than the box.
+   */
+  $horizontalScroll?: boolean
+  /**
+   * Room for a chart or dataframe toolbar above the first row. A horizontal
+   * scrollport clips the cross axis; this padding sits inside that clip.
+   * Bounded grids set it here even though the scrollport is the parent.
+   */
+  $overlayClearance?: boolean
+}
+
+export const StyledGridContainerBlock =
+  styled.div<StyledGridContainerBlockProps>(
+    ({
+      theme,
+      columnCount,
+      minColumnWidthPx,
+      $wrap,
+      rowGap,
+      columnGap,
+      rowHeightMode,
+      rowHeightPx,
+      $dense,
+      $horizontalScroll = false,
+      $overlayClearance = false,
+    }) => {
+      const rowGapWidth = translateGapWidth(rowGap, theme)
+      const columnGapWidth = translateGapWidth(columnGap, theme)
+      // The scrollport clips anything outside its padding box. Top padding
+      // as tall as the toolbar keeps chart and dataframe toolbars visible.
+      // A negative margin would overlap the element above and take its
+      // clicks. The bottom padding only has to clear a focus ring.
+      const reserveToolbarSpace = $horizontalScroll || $overlayClearance
+
+      // Pixel row_height is a fixed track. row_height="content" sizes each
+      // row to its tallest cell.
+      const gridAutoRows =
+        rowHeightMode === BlockProto.GridContainer.RowHeightMode.FIXED &&
+        rowHeightPx
+          ? `${rowHeightPx}px`
+          : "auto"
+
+      return {
+        display: "grid",
+        width: "100%",
+        maxWidth: "100%",
+        // Tracks stay auto inside a bounded grid so the overflow port can
+        // measure them and scroll only when they exceed the box.
+        height: "auto",
+        minWidth: "1rem",
+        minHeight: 0,
+        gap: `${rowGapWidth} ${columnGapWidth}`,
+        gridTemplateColumns: computeGridTemplateColumns({
+          columnCount,
+          minColumnWidthPx,
+          wrap: $wrap,
+        }),
+        gridAutoRows,
+        ...(reserveToolbarSpace && {
+          paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+          paddingBottom: theme.sizes.focusRingWidth,
+        }),
+        // wrap=False keeps the declared track count and scrolls locally,
+        // but only once the tracks are wider than this box.
+        ...($horizontalScroll && {
+          overflowX: "auto" as const,
+          // `visible` computes to `auto` and would clip the toolbar. `hidden`
+          // does not open a vertical scrollbar. The padding above is part of
+          // this auto height, so in-flow rows stay inside the clip.
+          overflowY: "hidden" as const,
+        }),
+        // Dense packing mode fills gaps by reordering items
+        ...($dense === true && { gridAutoFlow: "dense" }),
+      }
+    }
+  )
+
+/**
+ * Pixel- or rem-height port around a content-sized grid. Fills the layout
+ * wrapper and becomes a vertical scrollport only when in-flow tracks exceed
+ * it, so chart hover toolbars stay visible when nothing actually overflows.
+ * Once it scrolls, top padding keeps the first row's toolbars inside the
+ * clip. Content and stretch heights keep the node mounted but out of layout.
+ */
+export const StyledGridScrollBody = styled.div<{
+  $scroll: boolean
+  $horizontalScroll: boolean
+  $bounded: boolean
+}>(({ theme, $scroll, $horizontalScroll, $bounded }) => {
+  // Content and stretch heights keep this node so a later pixel or rem
+  // height does not remount the grid. `display: contents` leaves layout
+  // unchanged. Stretch grows with the shared container rule instead of
+  // scrolling inside this port.
+  if (!$bounded) {
+    return { display: "contents" }
+  }
+
+  return {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "stretch",
+    width: "100%",
+    // The track floor lives on the content measure, not on this port.
+    // min-width: 0 keeps the port at the layout slot so its border box
+    // stays a stable available-width measurement.
+    minWidth: 0,
+    minHeight: 0,
+    flex: 1,
+    height: "100%",
+    maxHeight: "100%",
+    ...($scroll && {
+      overflowY: "auto" as const,
+      overflowX: $horizontalScroll ? ("auto" as const) : ("clip" as const),
+      // A horizontally scrolling grid already pads itself for the toolbar.
+      // The padding is inside this border box, so it does not change the
+      // port height that decides whether to scroll.
+      ...(!$horizontalScroll && {
+        paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+      }),
+    }),
+    ...(!$scroll &&
+      $horizontalScroll && {
+        overflowX: "auto" as const,
+        // Same cross-axis clip as the unbounded grid. Toolbar room lives on
+        // the grid, inside this port, so this axis does not scroll.
+        overflowY: "hidden" as const,
+      }),
+  }
+})
+
+/**
+ * Grows with grid tracks so ResizeObserver can detect overflow without
+ * reading scrollHeight.
+ */
+export const StyledGridContentMeasure = styled.div<{
+  $minWidthPx?: number
+  $passthrough?: boolean
+}>(({ $minWidthPx, $passthrough }) => {
+  if ($passthrough === true) {
+    return { display: "contents" }
+  }
+
+  return {
+    width: "100%",
+    // A percentage width alone stays inside the scrollport, so wrap=False
+    // tracks never increase scrollWidth. The track floor lets this box grow
+    // past the port; a wider port still stretches it via width: 100%.
+    ...($minWidthPx !== undefined &&
+      $minWidthPx > 0 && { minWidth: `${$minWidthPx}px` }),
+    minHeight: "min-content",
+    flexShrink: 0,
+  }
+})
+
+type GridCellJustify = {
+  fallback: CSSProperties["justifyContent"]
+  safe?: string
+}
+
+// Stable references. FlexContextProvider memoizes on fillJustify, so a new
+// object on every column-count change would re-render every cell.
+const GRID_CELL_JUSTIFY_TOP: GridCellJustify = Object.freeze({
+  fallback: "flex-start",
+})
+const GRID_CELL_JUSTIFY_CENTER: GridCellJustify = Object.freeze({
+  fallback: "center",
+  safe: "safe center",
+})
+const GRID_CELL_JUSTIFY_BOTTOM: GridCellJustify = Object.freeze({
+  fallback: "flex-end",
+  safe: "safe flex-end",
+})
+
+export function gridCellJustifyContent(
+  verticalAlignment: BlockProto.GridContainer.VerticalAlignment
+): GridCellJustify {
+  const { VerticalAlignment } = BlockProto.GridContainer
+  switch (verticalAlignment) {
+    case VerticalAlignment.CENTER:
+      return GRID_CELL_JUSTIFY_CENTER
+    case VerticalAlignment.BOTTOM:
+      return GRID_CELL_JUSTIFY_BOTTOM
+    case VerticalAlignment.TOP:
+    default:
+      return GRID_CELL_JUSTIFY_TOP
+  }
+}
+
+export interface StyledGridCellProps {
+  verticalAlignment: BlockProto.GridContainer.VerticalAlignment
+  $showBorder: boolean
+  $columnSpan?: number
+  $columnSpanAll?: boolean
+  $rowSpan?: number
+  /** Whether this cell holds a retained copy of a displaced element. */
+  $isRetained?: boolean
+}
+
+export const StyledGridCell = styled.div<StyledGridCellProps>(
+  ({
+    theme,
+    verticalAlignment,
+    $showBorder,
+    $columnSpan,
+    $columnSpanAll,
+    $rowSpan,
+    $isRetained,
+  }) => {
+    const { fallback, safe } = gridCellJustifyContent(verticalAlignment)
+
+    return css(
+      {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "stretch",
+        justifyContent: fallback,
+        minWidth: 0,
+        minHeight: 0,
+        maxWidth: "100%",
+        // Explicit height so stretch children (height: 100%) resolve against
+        // the grid area. Stretched grid items otherwise keep height: auto.
+        height: "100%",
+        // Overflow stays visible here so hover toolbars (position: absolute
+        // above a chart) can paint. In-flow scrolling is applied on
+        // StyledGridCellBody only when content actually exceeds the cell.
+        overflow: "visible",
+        ...($showBorder && {
+          border: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
+          borderRadius: theme.radii.default,
+          padding: `calc(${theme.spacing.lg} - ${theme.sizes.borderWidth})`,
+        }),
+        ...($columnSpanAll === true && { gridColumn: "1 / -1" }),
+        ...($columnSpanAll !== true &&
+          $columnSpan &&
+          $columnSpan > 1 && { gridColumn: `span ${$columnSpan}` }),
+        ...($rowSpan && $rowSpan > 1 && { gridRow: `span ${$rowSpan}` }),
+        // A hidden cell takes no track, so later cells keep their places.
+        ...($isRetained === true && RETAINED_STYLES),
+      },
+      // Second declaration so unknown `safe` does not drop the fallback.
+      safe &&
+        css`
+          justify-content: ${safe};
+        `
+    )
+  }
+)
+
+/**
+ * In-flow body of a grid cell. Fills a definite-height cell so stretch
+ * children resolve. `overflow: auto` is applied only when in-flow content
+ * exceeds the cell — a permanent scrollport would clip hover toolbars even
+ * when nothing scrolls. Once it scrolls, top padding keeps the first
+ * child's toolbar inside the clip.
+ */
+export const StyledGridCellBody = styled.div<{
+  $scroll: boolean
+  $passthrough?: boolean
+}>(({ theme, $scroll, $passthrough }) => {
+  // Content rows keep the node so toggling row_height does not remount
+  // cell contents. The box itself stays out of layout.
+  if ($passthrough === true) {
+    return { display: "contents" }
+  }
+
+  return {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "stretch",
+    width: "100%",
+    minHeight: 0,
+    flex: 1,
+    height: "100%",
+    maxHeight: "100%",
+    ...($scroll && {
+      overflowY: "auto",
+      overflowX: "clip",
+      paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+    }),
+  }
+})
+
+interface StyledGridCellContentProps {
+  verticalAlignment: BlockProto.GridContainer.VerticalAlignment
+  $passthrough?: boolean
+}
+
+/**
+ * In-flow content of a grid cell. `min-height: min-content` lets this box
+ * grow with tall children so ResizeObserver can detect overflow without
+ * reading scrollHeight. `height: 100%` keeps stretch children resolving
+ * against the cell when content is shorter than the row. In pixel-height
+ * rows this box fills the cell, so alignment must live here. In content
+ * rows this box is `display: contents` and `StyledGridCell` aligns the
+ * children instead.
+ */
+export const StyledGridCellContent = styled.div<StyledGridCellContentProps>(
+  ({ verticalAlignment, $passthrough }) => {
+    if ($passthrough === true) {
+      return { display: "contents" }
+    }
+
+    const { fallback, safe } = gridCellJustifyContent(verticalAlignment)
+
+    return css(
+      {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "stretch",
+        justifyContent: fallback,
+        width: "100%",
+        height: "100%",
+        minHeight: "min-content",
+      },
+      safe &&
+        css`
+          justify-content: ${safe};
+        `
+    )
+  }
 )

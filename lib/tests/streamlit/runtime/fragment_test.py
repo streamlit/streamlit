@@ -57,6 +57,7 @@ from streamlit.runtime.scriptrunner_utils.exceptions import (
     RerunException,
     StopException,
 )
+from streamlit.runtime.scriptrunner_utils.run_stats import ThreadRunStats
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ScriptRunContext,
     ThreadState,
@@ -2176,6 +2177,67 @@ def test_run_parallel_fragment_handles_fragment_handled_exception() -> None:
     mock_coordinator.request_stop.assert_not_called()
 
 
+@pytest.mark.parametrize("gather_usage_stats", [True, False])
+def test_run_parallel_fragment_records_its_own_run(gather_usage_stats: bool) -> None:
+    """A worker records its run only with usage stats on, into the run's own
+    stats rather than those the thread was recording into, such as a parent
+    fragment's.
+    """
+    mock_ctx = MagicMock()
+    mock_ctx.shared = SharedRunState()
+    mock_ctx.gather_usage_stats = gather_usage_stats
+    parent_stats = ThreadRunStats()
+    stats_seen: list[ThreadRunStats] = []
+
+    def fragment() -> None:
+        stats_seen.append(mock_ctx.shared.stats.current_thread_stats())
+
+    with (
+        patch("streamlit.runtime.fragment.get_script_run_ctx", return_value=mock_ctx),
+        patch("streamlit.delta_generator_singletons.context_dg_stack"),
+        mock_ctx.shared.stats.recording_into(parent_stats),
+    ):
+        ThreadState.initialize()
+        _run_parallel_fragment("test_id", fragment, [])
+        assert mock_ctx.shared.stats.current_thread_stats() is parent_stats
+
+    recorded = mock_ctx.shared.parallel_fragments.runs
+    if gather_usage_stats:
+        assert len(recorded) == 1
+        assert stats_seen == [recorded[0].stats]
+        assert recorded[0].end is not None
+    else:
+        assert recorded == ()
+        assert stats_seen == [parent_stats]
+
+
+def test_run_parallel_fragment_runs_when_recording_fails() -> None:
+    """A failure to start recording leaves the fragment running, unrecorded."""
+    mock_ctx = MagicMock()
+    mock_ctx.shared = SharedRunState()
+    mock_ctx.gather_usage_stats = True
+    ran: list[bool] = []
+
+    def fragment() -> None:
+        ran.append(True)
+
+    with (
+        patch("streamlit.runtime.fragment.get_script_run_ctx", return_value=mock_ctx),
+        patch("streamlit.delta_generator_singletons.context_dg_stack"),
+        patch.object(
+            mock_ctx.shared.parallel_fragments,
+            "recording_run",
+            side_effect=RuntimeError("bug"),
+        ),
+    ):
+        ThreadState.initialize()
+        _run_parallel_fragment("test_id", fragment, [])
+
+    assert ran == [True]
+    mock_ctx.parallel_coordinator.request_rerun.assert_not_called()
+    mock_ctx.parallel_coordinator.request_stop.assert_not_called()
+
+
 def test_nested_parallel_fragment_dispatches_from_worker() -> None:
     """Nested parallel fragment inside a worker also dispatches to the coordinator.
 
@@ -2549,12 +2611,16 @@ class ParallelFragmentAPIRestrictionsTest(unittest.TestCase):
         mock_ctx.parallel_coordinator = mock_coordinator
 
         captured_flag: bool | None = None
+        captured_listed: bool | None = None
 
         def capturing_fragment() -> None:
-            nonlocal captured_flag
+            nonlocal captured_flag, captured_listed
             captured_flag = ThreadState.get().command_tracking_deactivated
+            captured_listed = ThreadState.get().in_listed_command
 
-        ThreadState.initialize(command_tracking_deactivated=True)
+        ThreadState.initialize(
+            command_tracking_deactivated=True, in_listed_command=True
+        )
         worker_ctx = contextvars.copy_context()
         try:
             with (
@@ -2571,6 +2637,7 @@ class ParallelFragmentAPIRestrictionsTest(unittest.TestCase):
                 worker_ctx.run(run_worker)
 
             assert captured_flag is False
+            assert captured_listed is False
             assert ThreadState.get().command_tracking_deactivated is True
         finally:
             ThreadState.initialize()
@@ -2885,3 +2952,65 @@ def test_fragment_identity_different_definitions_diverge() -> None:
     )
     assert first.definition_id != second.definition_id
     assert first.fragment_id != second.fragment_id
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@patch("streamlit.runtime.fragment.get_script_run_ctx")
+def test_parallel_fragment_runs_inline_on_emscripten(
+    patched_get_script_run_ctx: MagicMock,
+) -> None:
+    """Emscripten (Pyodide) runs a parallel fragment inline instead of on a worker.
+
+    The call still returns None, as a dispatched parallel fragment does.
+    """
+    ctx = MagicMock()
+    ctx.fragment_storage = MemoryFragmentStorage()
+    ctx.fragment_ids_this_run = None
+    ctx.shared = SharedRunState()
+    ctx.cursors = {}
+    mock_coordinator = MagicMock()
+    ctx.parallel_coordinator = mock_coordinator
+    patched_get_script_run_ctx.return_value = ctx
+
+    ThreadState.initialize()
+    calls: list[str] = []
+
+    @fragment(parallel=True)
+    def my_parallel_fragment() -> str:
+        calls.append("ran")
+        return "result"
+
+    assert my_parallel_fragment() is None
+    assert calls == ["ran"]
+    mock_coordinator.submit.assert_not_called()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+@patch("streamlit.runtime.fragment.get_script_run_ctx")
+def test_raising_parallel_fragment_is_contained_on_emscripten(
+    patched_get_script_run_ctx: MagicMock,
+) -> None:
+    """An error in an inline parallel fragment on Emscripten doesn't stop the run.
+
+    ``st.stop()`` isn't an error, so it still propagates.
+    """
+    ctx = MagicMock()
+    ctx.fragment_storage = MemoryFragmentStorage()
+    ctx.fragment_ids_this_run = None
+    ctx.shared = SharedRunState()
+    ctx.cursors = {}
+    patched_get_script_run_ctx.return_value = ctx
+
+    ThreadState.initialize()
+
+    @fragment(parallel=True)
+    def failing_fragment() -> None:
+        raise ValueError("boom")
+
+    @fragment(parallel=True)
+    def stopping_fragment() -> None:
+        raise StopException()
+
+    assert failing_fragment() is None
+    with pytest.raises(StopException):
+        stopping_fragment()

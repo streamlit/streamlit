@@ -16,7 +16,7 @@
 
 import { type ReactElement, useMemo } from "react"
 
-import { screen } from "@testing-library/react"
+import { act, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import {
   Float64,
@@ -37,11 +37,12 @@ import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscre
 import type * as LazyReadOnlyGridModule from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
 import type * as FormClearHelperModule from "~lib/components/widgets/Form/FormClearHelper"
 import { mockTheme } from "~lib/mocks/mockTheme"
-import { render } from "~lib/test_util"
+import { render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { EChartsChart } from "./EChartsChart"
 import { resetPageWheelClockForTests } from "./insideDataZoomWheel"
+import { resetChartFontsForTests } from "./useChartFontsReady"
 
 const LOG = getLogger("EChartsChart")
 
@@ -292,6 +293,65 @@ describe("EChartsChart", () => {
     expect(mockChart.resize).toHaveBeenCalledTimes(1)
   })
 
+  it("waits for the theme fonts before the first layout", async () => {
+    let resolveLoad: () => void = () => undefined
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        check: vi.fn(() => false),
+        load: vi.fn(
+          () =>
+            new Promise<void>(resolve => {
+              resolveLoad = resolve
+            })
+        ),
+      },
+    })
+
+    try {
+      render(<Wrapper element={createElement()} />)
+      // Measuring text now would cache the fallback font's widths.
+      expect(mockInit).not.toHaveBeenCalled()
+
+      await act(async () => {
+        resolveLoad()
+        await Promise.resolve()
+      })
+
+      expect(mockInit).toHaveBeenCalledTimes(1)
+      expect(mockChart.setOption).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(document, "fonts", {
+        configurable: true,
+        value: undefined,
+      })
+      resetChartFontsForTests()
+    }
+  })
+
+  it("doesn't wait for fonts when theme is None", () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        check: vi.fn(() => false),
+        // Never settles, so only a chart that skips the wait can init.
+        load: vi.fn(() => new Promise<void>(vi.fn())),
+      },
+    })
+
+    try {
+      // An unthemed chart uses ECharts' own fonts.
+      render(<Wrapper element={createElement({ theme: "" })} />)
+      expect(mockInit).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(document, "fonts", {
+        configurable: true,
+        value: undefined,
+      })
+      resetChartFontsForTests()
+    }
+  })
+
   it("prunes pixel-only brush when a new instance inits at a different size", () => {
     const createIsolatedMockChart = (): typeof mockChart => {
       const chart = {
@@ -422,7 +482,15 @@ describe("EChartsChart", () => {
     )
 
     expect(mockInit).toHaveBeenCalledTimes(1)
-    expect(mockChart.on).not.toHaveBeenCalled()
+    // Only the restore's own hit-test listener is added, and it is removed
+    // right away.
+    const listeners = mockChart.on.mock.calls
+    const eventNames = listeners.map(([eventName]) => eventName)
+    expect(eventNames).not.toContain("selectchanged")
+    expect(eventNames).not.toContain("brushEnd")
+    for (const [eventName, handler] of listeners) {
+      expect(mockChart.off).toHaveBeenCalledWith(eventName, handler)
+    }
     // Disabled bind still restores the overlay so a disconnect / setOption
     // cannot drop the highlight. Handlers stay unbound.
     expect(mockChart.dispatchAction).toHaveBeenCalledWith({
@@ -522,17 +590,22 @@ describe("EChartsChart", () => {
   it.each([
     ["the Streamlit theme", "streamlit"],
     ["theme=None", ""],
-  ])("turns string tooltip formatters into functions with %s", (_, theme) => {
-    const spec = JSON.stringify({
-      ...JSON.parse(DEFAULT_SPEC),
-      tooltip: { formatter: "{b}: {@[1]}", valueFormatter: "%d units" },
-    })
-    render(<Wrapper element={createElement({ spec, theme })} />)
+  ])(
+    "turns string tooltip and label formatters into functions with %s",
+    (_, theme) => {
+      const spec = JSON.stringify({
+        ...JSON.parse(DEFAULT_SPEC),
+        yAxis: { type: "value", axisLabel: { formatter: "%d pts" } },
+        tooltip: { formatter: "{b}: {@[1]}", valueFormatter: "%d units" },
+      })
+      render(<Wrapper element={createElement({ spec, theme })} />)
 
-    const [appliedOption] = mockChart.setOption.mock.calls[0]
-    expect(appliedOption.tooltip.formatter).toBeTypeOf("function")
-    expect(appliedOption.tooltip.valueFormatter(5)).toBe("5 units")
-  })
+      const [appliedOption] = mockChart.setOption.mock.calls[0]
+      expect(appliedOption.tooltip.formatter).toBeTypeOf("function")
+      expect(appliedOption.tooltip.valueFormatter(5)).toBe("5 units")
+      expect(appliedOption.yAxis.axisLabel.formatter(5)).toBe("5 pts")
+    }
+  )
 
   it.each([
     ["sets", "the Streamlit theme", "streamlit", "function"],
@@ -818,6 +891,53 @@ describe("EChartsChart", () => {
 
     expect(mockChart.setOption).toHaveBeenCalledTimes(1)
     expect(mockChart.dispose).not.toHaveBeenCalled()
+  })
+
+  it("plays marker entry animations only for an instance's first option", () => {
+    const createMarkerElement = (
+      data: number[],
+      overrides: Partial<EChartsChartProto> = {}
+    ): EChartsChartProto =>
+      createElement({
+        spec: JSON.stringify({
+          xAxis: { type: "category", data: ["A", "B", "C"] },
+          yAxis: { type: "value" },
+          series: [
+            {
+              type: "line",
+              data,
+              markLine: { data: [{ name: "Launch", xAxis: "B" }] },
+              markPoint: { data: [{ type: "max" }] },
+            },
+          ],
+        }),
+        ...overrides,
+      })
+    const appliedSeries = (
+      callIndex: number
+    ): Record<string, Record<string, unknown>> =>
+      mockChart.setOption.mock.calls[callIndex][0].series[0]
+
+    const { rerender } = render(
+      <Wrapper element={createMarkerElement([1, 2, 3])} />
+    )
+    expect(appliedSeries(0).markLine).not.toHaveProperty("animationDuration")
+    expect(appliedSeries(0).markPoint).not.toHaveProperty("animationDuration")
+
+    // A rerun with new data replaces the option on the same instance.
+    rerender(<Wrapper element={createMarkerElement([3, 2, 1])} />)
+    expect(mockInit).toHaveBeenCalledTimes(1)
+    expect(appliedSeries(1).markLine.animationDuration).toBe(0)
+    expect(appliedSeries(1).markPoint.animationDuration).toBe(0)
+
+    // A recreated instance plays them again.
+    const svgElement = createMarkerElement([1, 2, 3], {
+      renderer: EChartsChartProto.Renderer.SVG,
+    })
+    rerender(<Wrapper element={svgElement} />)
+    expect(mockInit).toHaveBeenCalledTimes(2)
+    expect(mockChart.setOption).toHaveBeenCalledTimes(3)
+    expect(appliedSeries(2).markLine).not.toHaveProperty("animationDuration")
   })
 
   it("renders a styled error instead of throwing when setOption fails", () => {
@@ -1237,11 +1357,14 @@ describe("EChartsChart", () => {
       "stream"
     )
     const SALES_ROWS = [
-      { product: "Matcha", sales: 43.3 },
-      { product: "Latte", sales: 83.1 },
+      ["Matcha", 43.3],
+      ["Latte", 83.1],
     ]
-    const COST_BYTES = tableToIPC(
-      new Table({ cost: vectorFromArray([1.5, 2.5], new Float64()) }),
+    const NEW_SALES_BYTES = tableToIPC(
+      new Table({
+        sales: vectorFromArray([1.5, 2.5], new Float64()),
+        product: vectorFromArray(["Mocha", "Chai"], new Utf8()),
+      }),
       "stream"
     )
 
@@ -1359,15 +1482,16 @@ describe("EChartsChart", () => {
         <Wrapper
           element={createDatasetElement({
             spec: datasetSpec({ name: "h2" }),
-            datasets: [namedDataset("h2", COST_BYTES)],
+            datasets: [namedDataset("h2", NEW_SALES_BYTES)],
           })}
         />
       )
       expect(mockChart.setOption).toHaveBeenCalledTimes(2)
       const [appliedOption] = mockChart.setOption.mock.calls[1]
+      // Rows follow the spec's dimensions, not the dataframe's column order.
       expect(appliedOption.dataset.source).toEqual([
-        { cost: 1.5 },
-        { cost: 2.5 },
+        ["Mocha", 1.5],
+        ["Chai", 2.5],
       ])
       expect(mockChart.dispose).not.toHaveBeenCalled()
     })
@@ -1405,14 +1529,50 @@ describe("EChartsChart", () => {
       }
     )
 
-    it("does not offer Show data without Arrow datasets", () => {
-      render(<Wrapper element={createElement()} />)
+    it.each([
+      { name: "without Arrow datasets", createChartElement: createElement },
+      {
+        name: "for several Arrow datasets",
+        createChartElement: () =>
+          createDatasetElement({
+            spec: JSON.stringify({
+              dataset: [
+                { source: { name: "h1" } },
+                { source: { name: "h2" } },
+              ],
+              xAxis: { type: "category" },
+              yAxis: {},
+              series: [
+                { type: "bar", datasetIndex: 0 },
+                { type: "bar", datasetIndex: 1 },
+              ],
+            }),
+            datasets: [
+              namedDataset("h1", SALES_BYTES),
+              namedDataset("h2", NEW_SALES_BYTES),
+            ],
+          }),
+      },
+    ])("does not offer Show data $name", ({ createChartElement }) => {
+      render(<Wrapper element={createChartElement()} />)
 
+      expect(mockChart.setOption).toHaveBeenCalledTimes(1)
       expect(
         screen.queryByRole("button", { name: "Download as PNG" })
       ).toBeInTheDocument()
       expect(
         screen.queryByRole("button", { name: "Show data" })
+      ).not.toBeInTheDocument()
+    })
+
+    it("hides PNG download when data export is disabled", () => {
+      renderWithContexts(<Wrapper element={createElement()} />, {
+        libConfigContext: { disableDataExport: true },
+      })
+
+      expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+      expect(
+        screen.queryByRole("button", { name: "Download as PNG" })
       ).not.toBeInTheDocument()
     })
 
@@ -1812,6 +1972,63 @@ describe("EChartsChart", () => {
       const chart = renderChart([{ type: "inside", zoomLock: true }])
       const stopped = dispatchWheel(chart)
       expect(stopped).not.toHaveBeenCalled()
+    })
+
+    const renderRoamChart = (series: Record<string, unknown>): HTMLElement => {
+      render(
+        <Wrapper
+          element={createElement({
+            spec: JSON.stringify({ series: [series] }),
+          })}
+        />
+      )
+      return screen.getByTestId("stEChartsChart")
+    }
+
+    it("guards a default treemap without a dataZoom", () => {
+      const chart = renderRoamChart({
+        type: "treemap",
+        data: [{ name: "a", value: 1 }],
+      })
+      chart.dispatchEvent(new Event("pointerenter"))
+
+      expect(dispatchWheel(chart)).toHaveBeenCalled()
+
+      now += 1_000
+      expect(dispatchWheel(chart)).not.toHaveBeenCalled()
+    })
+
+    it("lets a pinch roam a treemap before the pointer has rested", () => {
+      const chart = renderRoamChart({
+        type: "treemap",
+        data: [{ name: "a", value: 1 }],
+      })
+      chart.dispatchEvent(new Event("pointerenter"))
+
+      expect(dispatchWheel(chart, { ctrlKey: true })).not.toHaveBeenCalled()
+    })
+
+    it("guards a graph with wheel roam", () => {
+      const chart = renderRoamChart({ type: "graph", roam: true, data: [] })
+      chart.dispatchEvent(new Event("pointerenter"))
+
+      expect(dispatchWheel(chart)).toHaveBeenCalled()
+    })
+
+    it("does not intercept wheel when a treemap turns roam off", () => {
+      const chart = renderRoamChart({
+        type: "treemap",
+        roam: false,
+        data: [{ name: "a", value: 1 }],
+      })
+      chart.dispatchEvent(new Event("pointerenter"))
+      expect(dispatchWheel(chart)).not.toHaveBeenCalled()
+    })
+
+    it("does not intercept wheel when graph roam is drag-only", () => {
+      const chart = renderRoamChart({ type: "graph", roam: "move", data: [] })
+      chart.dispatchEvent(new Event("pointerenter"))
+      expect(dispatchWheel(chart)).not.toHaveBeenCalled()
     })
 
     it("waits again after the pointer leaves and re-enters", () => {

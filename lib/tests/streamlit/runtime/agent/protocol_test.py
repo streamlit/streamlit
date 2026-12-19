@@ -183,6 +183,30 @@ def test_the_schema_accepts_null_exactly_where_the_validator_does(
     assert accepted is ("session_id" not in request_body)
 
 
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [("1", True), (["1", "2"], True), (1, False), ([1], False)],
+    ids=json.dumps,
+)
+def test_the_schema_accepts_query_param_values_exactly_where_the_validator_does(
+    value: Any, accepted: bool
+) -> None:
+    """A query parameter value is valid in the schema exactly when the
+    validator accepts it: a string or a list of strings.
+    """
+    request_body = {"query_params": {"a": value}}
+    validator = openapi_validation.schema_validator(_document(), "InteractRequest")
+    try:
+        interaction._validate_request_shape(request_body)
+    except errors.AgentRequestError:
+        validator_accepts = False
+    else:
+        validator_accepts = True
+
+    assert validator.is_valid(request_body) is accepted
+    assert validator_accepts is accepted
+
+
 def test_documented_enumerations_match_their_sources() -> None:
     """Each enumeration lists its `Literal`'s values in order, and its
     description says something about every one of them.
@@ -418,7 +442,7 @@ def test_interact_is_never_read_only_and_get_data_is() -> None:
 
 def test_the_tool_list_stays_small() -> None:
     """The tool list is spent in every conversation the server is enabled in,
-    so it stays near its 9 KB estimate.
+    so it stays under 12 KB.
     """
     assert len(json.dumps(list(_tools().values()))) < 12_000
 
@@ -460,8 +484,8 @@ def _property_names(node: Any) -> set[str]:
 def test_tool_descriptions_name_only_what_exists() -> None:
     """Every code, field, and value the hand-written tool descriptions name in
     backticks is defined, as the element descriptions' coverage test holds
-    them to their commands. `interact` lists every `unavailable` reason, and
-    `get_data` every code only it returns.
+    them to their commands. `interact` lists every `unavailable` and
+    `support` reason, and `get_data` every code only it returns.
     """
     tools = _tools()
     defined = (
@@ -470,6 +494,7 @@ def test_tool_descriptions_name_only_what_exists() -> None:
         | set(errors.ERROR_CATALOG)
         | set(errors.MCP_ERROR_CATALOG)
         | set(get_args(agent_data.UnavailableReason))
+        | set(get_args(agent_spec.SupportReason))
         | set(get_args(snapshot.SnapshotStatus))
         | set(mcp.TOOL_NAMES)
         | set(mcp.PAGE_FIELDS)
@@ -486,6 +511,8 @@ def test_tool_descriptions_name_only_what_exists() -> None:
             for part in path.split("."):
                 assert part in defined, f"{name} names `{part}`"
     for reason in get_args(agent_data.UnavailableReason):
+        assert f"`{reason}`" in tools["interact"]["description"]
+    for reason in get_args(agent_spec.SupportReason):
         assert f"`{reason}`" in tools["interact"]["description"]
     for code in errors.MCP_ERROR_CATALOG:
         assert f"- `{code}`: " in tools["get_data"]["description"]

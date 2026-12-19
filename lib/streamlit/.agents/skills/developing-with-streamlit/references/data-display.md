@@ -22,7 +22,7 @@ Present tabular data clearly. For charts, maps, and diagrams, see [charts.md](ch
 
 ## Accessible names (`alt`)
 
-Pass keyword-only `alt=` on tables and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence) that states the table's purpose; Markdown syntax is announced literally. Do not paste cell values into `alt`. For charts and maps, see [charts.md](charts.md#accessible-names-alt).
+Pass keyword-only `alt=` on tables and grids so assistive technologies can name them. Write a short, plain-text accessible name (about one sentence) that states the table's purpose; Markdown syntax is announced literally. Do not paste cell values into `alt`. For charts and maps, see [charts.md](charts.md#accessible-names-alt). Broader author/agent accessibility defaults are in [accessibility.md](accessibility.md).
 
 ```python
 st.dataframe(df, alt="Top 20 customers by revenue")
@@ -38,11 +38,11 @@ A whitespace-only `alt` is ignored (same as not passing `alt`) and logged on eve
 ```python
 # BAD: deprecated parameter
 st.dataframe(df, use_container_width=True)
-st.altair_chart(chart, use_container_width=True)
+st.altair_chart(chart, use_container_width=True, alt="Revenue trend")
 
 # GOOD: just omit it — stretch is the default
 st.dataframe(df)
-st.altair_chart(chart)
+st.altair_chart(chart, alt="Revenue trend")
 
 # GOOD: explicitly set width when you need content-sized (non-stretching)
 st.dataframe(df, width="content")
@@ -138,7 +138,9 @@ st.dataframe(
 
 Use `ButtonColumn` for clickable, per-row actions in `st.dataframe` or `st.data_editor`. The cell value is the button label (supports `:material/...:` icons). A cell holding a **list** renders a dropdown menu of multiple actions.
 
-Prefer `ButtonColumn` over `st.dataframe` row selection when a click should trigger a one-off action for a specific row, such as opening a dialog, showing details, or running an operation. Button clicks are transient and reset after the click-triggered rerun. Row selection represents ongoing state and persists across reruns until the selection is changed or cleared, so reserve it for cases where the app needs to keep track of selected rows.
+Prefer `ButtonColumn` over `st.dataframe` row or cell selections when a click should trigger a one-off action for a specific row, such as opening a `st.dialog` with its details or running an operation. Button clicks are transient and reset after the click-triggered rerun. Selections are ongoing state and persist across reruns until they change or are cleared. If the script opens a dialog whenever a selection is set, the dialog opens again on every later rerun while the item stays selected. Reserve selections for results that should last as long as the item stays selected, such as a details panel for the selected row on the same page.
+
+Give every row the same label, or the same set of labels, naming the action (for example, `:material/visibility: View`), not the row's item such as its name. The other columns already identify the row.
 
 ```python
 df = pd.DataFrame(
@@ -146,7 +148,7 @@ df = pd.DataFrame(
         "name": ["Alice", "Bob"],
         "actions": [
             [":material/edit: Edit", ":material/delete: Delete"],
-            [":material/edit: Edit"],
+            [":material/edit: Edit", ":material/delete: Delete"],
         ],
     }
 )
@@ -172,6 +174,7 @@ st.dataframe(
 - **`key` is required** to enable clicks/callbacks. Click info lives in `st.session_state[key]` as a dict-like object with `row` and `label` attributes (also supports key access) — only during the click rerun, then resets to `None`.
 - Import `ButtonColumnClickState` from `streamlit.typing` when annotating this click value.
 - Use `on_click` (with optional `args`/`kwargs`) for the action; read the clicked row/label inside the callback.
+- To open a dialog, call the dialog function after `st.dataframe` when `st.session_state[key]` is not `None`, and pass the clicked row into it. The click value exists only on this rerun, so the dialog body cannot read it later.
 - Always **read-only** — even in `st.data_editor`, the cell values can't be edited, but clicks still fire.
 - Style with `type="primary" | "secondary" | "tertiary"` and `alignment`.
 
@@ -227,7 +230,7 @@ st.dataframe(
 )
 
 # GOOD: Styler for colors only + column_config for formatting
-styled = df.style.background_gradient(subset=["revenue"], cmap="Greens")
+styled = df.style.highlight_max(subset=["revenue"])
 st.dataframe(
     styled,
     column_config={
@@ -282,6 +285,8 @@ selected_data = df.iloc[selected_indices]
 
 Selection modes: `"single-row"`, `"multi-row"`, `"single-column"`, `"multi-column"`, `"single-cell"`, `"multi-cell"`.
 
+Use selections for results that last while the item stays selected, such as showing the selected row's details below the table. To trigger a one-off row action, such as opening a dialog, use a [ButtonColumn](#row-actions-with-buttoncolumn) instead.
+
 Import `DataframeState` from `streamlit.typing` when annotating the returned event; do not import it from Streamlit's internal modules. For chart selections, see [charts.md](charts.md#chart-selections).
 
 ## Empty DataFrames
@@ -329,8 +334,6 @@ st.metric(
     chart_type="line",  # or "bar" or "area"
 )
 ```
-
-**Zero deltas:** Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`.
 
 **Note:** Sparklines only show y-values and ignore x-axis spacing. Use them for evenly-spaced data (like daily or weekly snapshots). For irregularly-spaced time series, use a proper chart instead.
 

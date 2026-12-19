@@ -33,20 +33,21 @@ Run this command with the Streamlit installation relevant to the code being edit
 | API | Summary |
 |-----|---------|
 | **Top-level commands** | |
-| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration, including custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, and programmatic secrets. |
+| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration (custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, programmatic secrets) and for single-file executable apps (`App.run()`). |
 | `st.Page` | Configure a page for `st.navigation` in a multipage app. It creates a page object from a Python file or callable with optional title, icon, URL path, default status, and visibility. |
-| `st.altair_chart` | Display a chart using the Vega-Altair library. Use it when native charts are not expressive enough and you need Altair's encodings, layers, tooltips, or interactions. |
-| `st.area_chart` | Display an area chart. Use it for common area-chart cases with Streamlit-managed rendering. |
+| `st.altair_chart` | Display a chart using the Vega-Altair library. Use it for Vega-Lite features that ECharts lacks, such as faceting, or for an existing Altair chart. |
+| `st.area_chart` | Display an area chart. Use it for a quick area chart from a dataframe without customization. |
 | `st.audio` | Display an audio player. Accepts common audio data sources such as files, URLs, bytes, and arrays. |
 | `st.audio_input` | Display a widget that returns an audio recording from the user's microphone. Use it when an app needs recorded audio as input. |
 | `st.badge` | Display a colored badge with an icon and label. Useful for compact status, category, or metadata indicators. |
 | `st.balloons` | Draw celebratory balloons. Use sparingly for success moments or lightweight feedback. |
-| `st.bar_chart` | Display a bar chart. Use it for straightforward categorical or binned comparisons. |
+| `st.bar_chart` | Display a bar chart. Use it for a quick bar chart from a dataframe without customization. |
 | `st.button` | Display a button widget. It returns `True` on the script rerun triggered by a click. |
 | `st.cache_data` | Cache the return value of a function. Use it for expensive computations or data-loading steps that return serializable data; each caller receives a copy of the cached value. |
 | `st.cache_resource` | Cache a shared resource returned by a function. Use it for global objects such as database connections, ML models, or clients that should be reused across reruns and sessions. |
 | `st.camera_input` | Display a widget that returns pictures from the user's webcam. It returns an `UploadedFile` with the captured image when the user takes a picture, and `None` before then. |
 | `st.caption` | Display text in small font. Use it for secondary text, notes, or metadata beneath primary content. |
+| `st.card` | Insert a container with a built-in header of label, icon, caption, and help, plus a right-aligned `header_extras` slot. Use it for dashboard cards and other titled, framed groups of elements. |
 | `st.chat_input` | Display a chat input widget. It is designed for conversational apps and returns the submitted message or uploaded files depending on configuration. |
 | `st.chat_message` | Insert a chat message container. Use it to render messages from users, assistants, or named speakers. |
 | `st.checkbox` | Display a checkbox widget. It returns a boolean value. |
@@ -62,7 +63,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.dialog` | Function decorator to create a modal dialog or a modal side drawer. Use it to isolate short workflows while preserving Streamlit's rerun model. |
 | `st.divider` | Display a horizontal rule. Use it to separate sections without adding a heavy layout container. |
 | `st.download_button` | Display a download button widget. Use it for generated files, reports, transformed data, or other app outputs. |
-| `st.echarts_chart` | Display an interactive Apache ECharts chart. Use it for chart types and in-chart controls that Vega-based charts lack, or for an existing ECharts option. |
+| `st.echarts_chart` | Display an interactive Apache ECharts chart. Use it for new charts by default, including dashboards, network and flow charts, and existing ECharts options. |
 | `st.echo` | Use in a `with` block to draw some code on the app, then execute it. Useful for tutorials, examples, and educational apps. |
 | `st.empty` | Insert a single-element container. Use it as a placeholder when you need to replace, update, or clear one element later. |
 | `st.error` | Display error message. Use it for failures or blocking conditions that require user attention. |
@@ -75,6 +76,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.fragment` | Decorator to turn a function into a fragment which can rerun independently of the full app. Use it to reduce rerun cost for isolated interactive sections or run independent, slow sections in parallel during full app reruns. |
 | `st.get_option` | Return the current value of a given Streamlit configuration option. Use it for runtime-aware behavior that depends on configured settings. |
 | `st.graphviz_chart` | Display a graph using the d3-graphviz library and Graphviz WASM. Use it for diagrams that need Graphviz layout engines or clusters; prefer `st.mermaid_chart` for other diagrams. |
+| `st.grid` | Insert a responsive grid container. Use it for wrapping card layouts and spanning items with `grid.cell()`. |
 | `st.header` | Display text in header formatting. Use it for major sections below the page title. |
 | `st.help` | Display help and other information for a given object. It renders docstrings, signatures, and related information inside the app. |
 | `st.html` | Insert HTML into your app. JavaScript is ignored by default; for interactive components that exchange data with Python, use `st.components.v2.component()` instead. |
@@ -83,7 +85,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.info` | Display an informational message. Use it for neutral guidance, context, or non-blocking status. |
 | `st.json` | Display an object or string as a pretty-printed, interactive JSON string. Use it for structured debug output or data inspection. |
 | `st.latex` | Display mathematical expressions formatted as LaTeX. Use it for equations and scientific notation. |
-| `st.line_chart` | Display a line chart. Use it for trends, time series, and ordered numeric values. |
+| `st.line_chart` | Display a line chart. Use it for a quick line chart from a dataframe without customization. |
 | `st.link_button` | Display a link button element. Use it when the action is navigation to another URL. |
 | `st.login` | Initiate the login flow for the given provider. Use it with configured auth settings and inspect the local docs for provider-specific behavior. |
 | `st.logo` | Renders a logo in the upper-left corner of your app and its sidebar. Use it for app branding and optional navigation link behavior. |
@@ -100,20 +102,20 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.pagination` | Display a pagination widget for navigating through pages of content. Use it when a dataset or workflow is split across numbered pages. |
 | `st.pdf` | Display a PDF viewer. Use it to render PDF files or bytes directly in the app. |
 | `st.pills` | Display a pills widget. Use it for compact single- or multi-select choices with pill-shaped options. |
-| `st.plotly_chart` | Display an interactive Plotly chart. Use it for 3D and scientific charts that Vega-based charts and ECharts cannot draw, or for an existing Plotly figure. |
+| `st.plotly_chart` | Display an interactive Plotly chart. Use it for 3D and scientific charts that ECharts and Vega-Lite cannot draw, or for an existing Plotly figure. |
 | `st.popover` | Insert a popover container. Use it for compact controls or details that should appear on demand without occupying page space. |
 | `st.progress` | Display a progress bar. Use it to communicate completion state for running tasks or staged workflows. |
 | `st.pydeck_chart` | Draw a chart using the PyDeck library. Use it for deck.gl-powered maps and geospatial visualizations. |
 | `st.pyplot` | Display a matplotlib.pyplot figure. Use it for existing Matplotlib visualizations or libraries that produce Matplotlib figures. |
 | `st.radio` | Display a radio button widget. Use it when users should choose exactly one option from a small visible set. |
 | `st.rerun` | Rerun the app or current fragment immediately. Use it to force a rerun after state changes or navigation-like actions. |
-| `st.scatter_chart` | Display a scatterplot chart. Use it for relationships between numeric variables, optionally with size and color encodings. |
+| `st.scatter_chart` | Display a scatterplot chart. Use it for a quick scatter chart from a dataframe without customization. |
 | `st.segmented_control` | Display a segmented control widget. Use it for compact mutually exclusive choices, especially mode or view switching. |
 | `st.select_slider` | Display a slider widget to select items from a list. Use it when options are ordered but not necessarily numeric. |
 | `st.selectbox` | Display a select widget. Use it for selecting one item from a medium or large set. |
-| `st.set_option` | Set a configuration option. Use sparingly because not all options are safe or meaningful to change after startup. |
+| `st.set_option` | Set a configuration option. Only a few `client.*` options (such as `client.toolbarMode` and `client.showErrorDetails`) can be set from a script; any other option raises `StreamlitAPIException`. Set other options in `.streamlit/config.toml`, command-line flags, or environment variables. |
 | `st.set_page_config` | Configure the default settings of the page. Prefer calling it near the top of the script; repeated calls are additive and override only the parameters you specify. |
-| `st.skeleton` | Display a skeleton loading placeholder. Use it standalone (like `st.empty`) to reserve space and replace it with content later, or as a context manager (like `st.spinner`) to show a temporary placeholder while a block runs. |
+| `st.skeleton` | Display a skeleton loading placeholder. Use it standalone (like `st.empty`) to reserve space and replace it with content later, or as a context manager whose content fills the skeleton's slot. |
 | `st.slider` | Display a slider widget. Use it for numeric ranges, dates, times, or other ordered values. |
 | `st.snow` | Draw celebratory snowfall. Use sparingly for lightweight success or celebration effects. |
 | `st.space` | Add vertical or horizontal space. Use it for small layout adjustments instead of empty Markdown strings. |
@@ -147,14 +149,14 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.user` | Read-only dict-like object for current user information. Values depend on the hosting and authentication configuration. |
 | **`st.column_config` helpers** | |
 | `st.column_config.AreaChartColumn` | Configure an area chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row trends where filled areas are clearer than plain numbers. |
-| `st.column_config.AudioColumn` | Configure an audio column in `st.dataframe` or `st.data_editor`. Use it for audio URLs, paths, or media values that users should be able to play inline. |
+| `st.column_config.AudioColumn` | Configure an audio column in `st.dataframe` or `st.data_editor`. Use it for audio URLs or Base64 data URLs that users should be able to play inline. |
 | `st.column_config.BarChartColumn` | Configure a bar chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row comparisons or small sequences of numeric values. |
 | `st.column_config.ButtonColumn` | Configure a button column in `st.dataframe` or `st.data_editor`. Use it when each row needs an action trigger. |
 | `st.column_config.CheckboxColumn` | Configure a checkbox column in `st.dataframe` or `st.data_editor`. Use it for boolean values, especially editable true/false fields. |
-| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for label, width, help text, visibility, disabled state, pinned state, and other shared column metadata. |
+| `st.column_config.Column` | Configure a generic column in `st.dataframe` or `st.data_editor`. Use it for shared column settings such as label, width, help text, and pinning. To hide a column, set its `column_config` entry to `None`. |
 | `st.column_config.DateColumn` | Configure a date column in `st.dataframe` or `st.data_editor`. Use it for date-only display or editing with optional formatting and bounds. |
 | `st.column_config.DatetimeColumn` | Configure a datetime column in `st.dataframe` or `st.data_editor`. Use it for timestamp display or editing with optional formatting, timezone-aware values, and bounds. |
-| `st.column_config.ImageColumn` | Configure an image column in `st.dataframe` or `st.data_editor`. Use it for image URLs, paths, or image-like values that should display visually instead of as text. |
+| `st.column_config.ImageColumn` | Configure an image column in `st.dataframe` or `st.data_editor`. Use it for image URLs or data URLs (SVG or Base64) that should display visually instead of as text. |
 | `st.column_config.JsonColumn` | Configure a JSON column in `st.dataframe` or `st.data_editor`. Use it for dictionaries, lists, or JSON strings that need structured display. |
 | `st.column_config.LineChartColumn` | Configure a line chart column in `st.dataframe` or `st.data_editor`. Use it for compact per-row trends without the filled area of an area chart. |
 | `st.column_config.LinkColumn` | Configure a link column in `st.dataframe` or `st.data_editor`. Use it for URLs, optionally with validation and display text behavior. |
@@ -166,10 +168,10 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.column_config.SelectboxColumn` | Configure a selectbox column in `st.dataframe` or `st.data_editor`. Use it when each row should choose exactly one option from a known set. |
 | `st.column_config.TextColumn` | Configure a text column in `st.dataframe` or `st.data_editor`. Use it for strings with optional validation, length bounds, and text-specific display or editing behavior. |
 | `st.column_config.TimeColumn` | Configure a time column in `st.dataframe` or `st.data_editor`. Use it for time-of-day display or editing with optional formatting and bounds. |
-| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for video URLs, paths, or media values that users should be able to play inline. |
+| `st.column_config.VideoColumn` | Configure a video column in `st.dataframe` or `st.data_editor`. Use it for direct video file URLs or Base64 data URLs (not YouTube links) that users should be able to play inline. |
 | **Public namespaces** | |
 | `st.column_config` | Namespace of column configuration helpers for `st.dataframe` and `st.data_editor`. See the `st.column_config` helper rows above and inspect helpers such as `st.column_config.NumberColumn` for exact parameters. |
-| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1` is deprecated for new work. |
+| `st.components` | Namespace for custom components. Prefer `st.components.v2.component()` for new HTML/JS components; `st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`. |
 | `st.typing` | Curated namespace of public Streamlit-owned types for annotations. Prefer imports from `streamlit.typing` over internal implementation modules. |
 
 ## Public annotation types

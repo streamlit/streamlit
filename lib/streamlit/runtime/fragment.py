@@ -25,6 +25,7 @@ from enum import Enum, auto
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, TypeVar, overload
 
+from streamlit import env_util
 from streamlit.error_util import handle_user_script_exception
 from streamlit.errors import (
     FragmentHandledException,
@@ -831,7 +832,15 @@ def _fragment(
             ctx.enqueue(msg)
 
         if parallel and not ctx.fragment_ids_this_run:
-            _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
+            if env_util.IS_EMSCRIPTEN:
+                # Emscripten (Pyodide) can't start the coordinator's worker
+                # threads, so the fragment runs inline. As on a worker, it
+                # returns None, and an error it already rendered doesn't stop
+                # the rest of the run.
+                with contextlib.suppress(FragmentHandledException):
+                    wrapped_fragment()
+            else:
+                _dispatch_parallel_fragment(ctx, fragment_id, wrapped_fragment)
             return None
         return wrapped_fragment()
 
@@ -1151,21 +1160,29 @@ def _run_parallel_fragment(
         # in-flight parent command so it cannot suppress this worker's
         # top-level commands.
         command_tracking_deactivated=False,
+        in_listed_command=False,
     )
 
     coordinator = ctx.parallel_coordinator
     if coordinator is None:  # pragma: no cover - defensive
         return
 
-    try:
-        wrapped_fragment()
-    except RerunException as e:
-        coordinator.request_rerun(e)
-    except StopException:
-        coordinator.request_stop()
-    except FragmentHandledException:
-        # This exception indicates fragment-level handling already occurred.
-        # Intentionally swallow it at the worker boundary.
-        return
-    except Exception:  # pragma: no cover - defensive
-        _LOGGER.exception("Uncaught exception in parallel fragment worker")
+    with contextlib.ExitStack() as stack:
+        if ctx.gather_usage_stats:
+            try:
+                stack.enter_context(ctx.shared.parallel_fragments.recording_run())
+            except Exception as ex:
+                # Telemetry must never stop the fragment from running.
+                _LOGGER.debug("Failed to record a parallel fragment run", exc_info=ex)
+        try:
+            wrapped_fragment()
+        except RerunException as e:
+            coordinator.request_rerun(e)
+        except StopException:
+            coordinator.request_stop()
+        except FragmentHandledException:
+            # This exception indicates fragment-level handling already occurred.
+            # Intentionally swallow it at the worker boundary.
+            return
+        except Exception:  # pragma: no cover - defensive
+            _LOGGER.exception("Uncaught exception in parallel fragment worker")

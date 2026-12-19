@@ -26,7 +26,10 @@ from streamlit.deprecation_util import (
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.image_utils import marshall_images
 from streamlit.elements.lib.layout_utils import create_layout_config
-from streamlit.errors import StreamlitMissingRequiredParameterError
+from streamlit.errors import (
+    StreamlitInvalidParameterTypeError,
+    StreamlitMissingRequiredParameterError,
+)
 from streamlit.proto.Image_pb2 import ImageList as ImageListProto
 from streamlit.runtime.metrics_util import gather_metrics
 
@@ -64,6 +67,11 @@ st.image(buf)
 ```
 """
 
+_NOT_A_FIGURE_DETAIL: Final = (
+    "For a Matplotlib Axes, such as the one `DataFrame.plot()` returns, pass "
+    "`ax.get_figure()`. For a Plotly figure, use `st.plotly_chart`."
+)
+
 _FIG_REQUIRED: Final[str] = """
 Passing `None` is not supported because Matplotlib's global figure object
 is not thread-safe.
@@ -98,15 +106,15 @@ class PyplotMixin:
         by default.
 
         .. note::
-            For new charts, prefer a Vega-based chart command (``st.line_chart``,
-            ``st.bar_chart``, ``st.area_chart``, ``st.scatter_chart``, or
-            ``st.altair_chart``) or ``st.echarts_chart``. A ``st.pyplot`` chart
-            is a static image with no zoom, tooltips, or selections. It doesn't
-            follow the app's theme, so a default figure stays white on a dark
-            theme, and it's rendered on the server on every rerun. Use
-            ``st.pyplot`` to display a Matplotlib figure you already have, or
-            output from libraries that only produce Matplotlib figures, such as
-            seaborn.
+            For new charts, use ``st.echarts_chart``, Streamlit's recommended
+            chart command, or a built-in chart command (``st.line_chart``,
+            ``st.bar_chart``, ``st.area_chart``, or ``st.scatter_chart``) for a
+            quick view. A ``st.pyplot`` chart is a static image with no zoom,
+            tooltips, or selections. It doesn't follow the app's theme, so a
+            default figure stays white on a dark theme, and it's rendered on
+            the server on every rerun. Use ``st.pyplot`` to display a
+            Matplotlib figure you already have, or output from libraries that
+            only produce Matplotlib figures, such as seaborn.
 
         .. Important::
             You must install ``matplotlib>=3.0.0`` to use this command. You can
@@ -210,6 +218,16 @@ class PyplotMixin:
             raise StreamlitMissingRequiredParameterError(
                 "fig",
                 detail=_FIG_REQUIRED.strip(),
+            )
+
+        # Duck-typed so that Seaborn grids work and matplotlib is not imported
+        # before validation.
+        if not callable(getattr(fig, "savefig", None)):
+            raise StreamlitInvalidParameterTypeError(
+                "fig",
+                type(fig).__name__,
+                ["matplotlib.figure.Figure"],
+                detail=_NOT_A_FIGURE_DETAIL,
             )
 
         if use_container_width is not None:

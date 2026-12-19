@@ -33,7 +33,7 @@ from streamlit.errors import StreamlitAPIException, StreamlitInvalidThemeSection
 from streamlit.signal_util import Signal
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
 # Config System Global State #
 
@@ -399,9 +399,9 @@ _create_section("global", "Global options that apply across all of Streamlit.")
 _create_option(
     "global.disableWidgetStateDuplicationWarning",
     description="""
-        By default, Streamlit logs a warning when a user sets both a widget
-        default value in the function defining the widget and a widget value via
-        the widget's key in `st.session_state`.
+        By default, Streamlit logs a warning when a widget has a default value
+        and the script body also sets its value through `st.session_state`.
+        Values set in widget callbacks don't trigger this warning.
 
         If you'd like to turn off this warning, set this to True.
     """,
@@ -640,18 +640,31 @@ _create_option(
 _create_option(
     "client.disableDataExport",
     description="""
-        When true, hides the built-in controls for exporting data from
-        components that support it:
+        When true, hides or disables the built-in controls for exporting
+        data from components that support it:
 
         - Hides the CSV download button for st.dataframe, st.data_editor,
           and chart table views.
-        - Disables clipboard copy for read-only tables (st.dataframe and
-          chart table views), while keeping st.data_editor copy/paste enabled.
+        - Disables clipboard copy and cut for st.dataframe, st.data_editor,
+          and chart table views. Pasting into st.data_editor stays enabled.
+        - Hides chart and diagram image downloads (PNG/SVG), including
+          Vega-Lite/Altair, ECharts, Plotly, and Mermaid. Image-download
+          controls that the app configures itself, such as an ECharts
+          toolbox or a custom Plotly modeBarButtons list, are not affected.
+        - Hides copy actions for code blocks (st.code and Markdown), Mermaid
+          source, the Vega-Lite spec, st.json (value icons and path copy),
+          dataframe column names and JSON cells, and the links shown below
+          exception messages (Copy, Ask Google, and Ask ChatGPT).
+
+        st.download_button is not affected; authors already control it with
+        disabled=. st.audio_input's "Download as WAV" action is also not
+        affected; it saves the viewer's own recording rather than app data.
 
         This only hides the built-in export and copy controls. It does not
         prevent users from otherwise accessing the underlying data (e.g. via
-        screenshots, browser developer tools, or network inspection), so it
-        should not be relied upon as a security or data-protection control.
+        screenshots, browser developer tools, network inspection, or the
+        agent API), so it should not be relied upon as a security or
+        data-protection control.
     """,
     default_val=False,
     type_=bool,
@@ -1060,8 +1073,15 @@ def _server_address() -> str | None:
     connections.
 
     Use this if you want to bind the server to a specific address.
-    If set, the server will only be accessible from this address, and not from
-    any aliases (like localhost).
+    If set to a specific IP address, the server will only be accessible from
+    that address, and not from any aliases (like localhost).
+
+    When left unset (the default), Streamlit listens on all interfaces by
+    binding to the IPv6 dual-stack wildcard ("::"), serving both IPv6 and
+    IPv4 clients and falling back to "0.0.0.0" when dual-stack binding is
+    unavailable. Setting "0.0.0.0" explicitly binds IPv4 interfaces only, so
+    IPv6 clients (including browsers that resolve localhost to ::1) can't
+    connect.
 
     Default: (unset)
     """
@@ -1212,6 +1232,43 @@ _create_option(
     """,
     default_val="lax",
     type_=str,
+)
+
+_create_option(
+    "server.xsrfCookiePartitioned",
+    description="""
+        Whether to add the ``Partitioned`` attribute to the cookie Streamlit
+        uses for Cross-Site Request Forgery (XSRF) protection. Enable this when
+        your app is embedded in an iframe on a different site and
+        ``st.file_uploader`` fails because the browser blocks third-party
+        cookies.
+
+        The attribute opts the cookie into partitioned storage (CHIPS, Cookies
+        Having Independent Partitioned State), so the browser keeps a separate
+        copy of the cookie for each top-level site that embeds your app. This
+        only has an effect when XSRF protection is enabled (via
+        ``server.enableXsrfProtection`` or an ``[auth]`` section in your
+        secrets). It does not affect authentication cookies.
+
+        This option requires ``server.xsrfCookieSameSite`` to be "none",
+        because the browser never sends a Lax or Strict cookie in a cross-site
+        context. Browsers also require partitioned cookies to be ``Secure``,
+        so Streamlit sets ``Secure`` automatically and your app must be served
+        over HTTPS (either directly or via a TLS-terminating proxy).
+
+        Notes:
+        - Browsers store a partitioned cookie separately from an existing
+          unpartitioned cookie with the same name. A browser that still holds
+          the old cookie may send both until its session ends. Both normally
+          carry the same token, but in rare cases requests can be rejected.
+        - Safari 18.5 through 26.1 (including iOS) do not support
+          ``Partitioned`` cookies, and Safari 18.5 is reported to reject
+          cookies that carry the attribute, so uploads can fail in those
+          versions while this option is on. Support returns in Safari 26.2.
+          Leave this option off if you need to support those versions.
+    """,
+    default_val=False,
+    type_=bool,
 )
 
 _create_option(
@@ -1408,16 +1465,28 @@ _create_option(
         the same user key, and an error will be thrown on initialization if this is
         done.
 
+        Streamlit also maps these headers into st.user for agent API sessions,
+        on both `/_stcore/agent/interact` (HTTP) and `/_stcore/agent/mcp`
+        (MCP). See `server.enableAgentApi`.
+
+        Warning: Streamlit trusts these header values as they arrive. Run
+        Streamlit behind a proxy that sets the configured headers and strips
+        copies the client sent, on WebSocket connections and on requests to
+        `/_stcore/agent/`. A client that can send the headers itself, for
+        example by reaching Streamlit directly, can claim any identity.
+
         If configured using an environment variable or CLI option, it should be a
         single JSON-formatted dict of string-to-string.
+
+        Example: trustedUserHeaders = { "X-Forwarded-Email" = "email" } in
+        config.toml (or {"X-Forwarded-Email": "email"} as JSON) maps the
+        X-Forwarded-Email header to st.user.email.
 
         Note: This is an experimental API subject to change.
     """,
     default_val={},
     # This is used by click. We accept a JSON string, so this is a str.
     type_=str,
-    # Hide until API is finalized.
-    visibility="hidden",
 )
 
 _create_option(
@@ -3072,20 +3141,114 @@ def _set_option(key: str, value: Any, where_defined: str) -> None:
         _config_options[key].set_value(value, where_defined)
 
 
-def _update_config_with_sensitive_env_var(
+def _convert_env_var_value(config_option: ConfigOption, raw_value: str) -> Any:
+    """Convert an environment variable string the way `streamlit run` does.
+
+    `streamlit run` reads these variables through Click, so this uses Click's
+    parameter types to keep both entry points in agreement.
+
+    Raises
+    ------
+    click.BadParameter
+        If the value cannot be converted. The message matches the one
+        `streamlit run` prints.
+    """
+    import click
+    from click.types import convert_type
+
+    click_type = convert_type(config_option.type)
+    try:
+        if config_option.multiple:
+            return tuple(
+                click_type.convert(item, None, None)
+                for item in click_type.split_envvar_value(raw_value)
+            )
+        return click_type.convert(raw_value, None, None)
+    except click.BadParameter as exc:
+        raise click.BadParameter(
+            exc.message,
+            param_hint=f"'--{config_option.key}' (env var: '{config_option.env_var}')",
+        ) from None
+
+
+def _update_config_with_env_vars(
     config_options: dict[str, ConfigOption],
+    overridden_keys: Collection[str] = (),
+    previous_options: dict[str, ConfigOption] | None = None,
 ) -> None:
-    """Update the config system by parsing the environment variable.
+    """Update the config system by parsing the environment variables.
 
     This should only be called from get_config_options.
+
+    - Sensitive options are stored as raw strings.
+    - Skips unset or empty variables, and options in `overridden_keys`.
+      `get_config_options` applies those afterward from CLI flags or
+      `App.run(config=...)`.
+    - Converts other options to their declared type, as `streamlit run` does.
+      A value that cannot be converted is logged and not applied.
+
+    This function only logs invalid values, so a config reload cannot crash a
+    running server; `_validate_env_vars` raises for them at startup. On a
+    reload, an option keeps the value it previously loaded from the same
+    variable, if any. Otherwise it keeps its config file or default value.
     """
     for opt_name, opt_val in config_options.items():
-        if not opt_val.sensitive:
+        env_var_value = os.environ.get(opt_val.env_var)
+        if opt_val.sensitive:
+            if env_var_value is not None:
+                _set_option(opt_name, env_var_value, _DEFINED_BY_ENV_VAR)
+            continue
+
+        if not env_var_value or opt_name in overridden_keys:
+            continue
+        # Import click only once a value needs converting, so a config parse
+        # without STREAMLIT_* variables does not depend on the CLI library.
+        import click
+
+        try:
+            converted_value = _convert_env_var_value(opt_val, env_var_value)
+        except click.BadParameter as exc:
+            # Log without a traceback: the message already names the variable
+            # and the bad value.
+            _LOGGER.error(  # noqa: TRY400
+                "Invalid environment variable, not applying it: %s",
+                exc.format_message(),
+            )
+            previous = (previous_options or {}).get(opt_name)
+            if previous is not None and previous.where_defined == _DEFINED_BY_ENV_VAR:
+                _set_option(opt_name, previous.value, _DEFINED_BY_ENV_VAR)
+            continue
+        # An empty multi-value result means unset, as in `streamlit run`.
+        # Keep 0 and False.
+        if converted_value != ():
+            _set_option(opt_name, converted_value, _DEFINED_BY_ENV_VAR)
+
+
+def _validate_env_vars(overridden_keys: Collection[str] = ()) -> None:
+    """Raise if an environment variable for a non-sensitive option is invalid.
+
+    Skips options in `overridden_keys`, and options already loaded from
+    `options_from_flags` (CLI flags or `App.run(config=...)`), because the
+    environment variable has no effect on them.
+
+    Raises
+    ------
+    click.BadParameter
+        For the first invalid value, with the message `streamlit run` prints.
+    """
+    loaded_options = _config_options or {}
+    for opt_name, opt_val in _config_options_template.items():
+        if opt_val.sensitive or opt_name in overridden_keys:
             continue
         env_var_value = os.environ.get(opt_val.env_var)
-        if env_var_value is None:
+        if not env_var_value:
             continue
-        _set_option(opt_name, env_var_value, _DEFINED_BY_ENV_VAR)
+        loaded_option = loaded_options.get(opt_name)
+        if loaded_option is not None and loaded_option.where_defined == (
+            _DEFINED_BY_FLAG
+        ):
+            continue
+        _convert_env_var_value(opt_val, env_var_value)
 
 
 def _is_valid_theme_section(section_path: str) -> bool:
@@ -3344,7 +3507,11 @@ def get_config_options(
 
             _update_config_with_toml(file_contents, filename)
 
-        _update_config_with_sensitive_env_var(_config_options)
+        _update_config_with_env_vars(
+            _config_options,
+            overridden_keys=options_from_flags.keys(),
+            previous_options=old_options,
+        )
 
         for opt_name, opt_val in options_from_flags.items():
             _set_option(opt_name, opt_val, _DEFINED_BY_FLAG)
@@ -3449,6 +3616,23 @@ WebSocket connection.
             "Invalid value for config option server.xsrfCookieSameSite: "
             f'"{xsrf_cookie_same_site}". '
             'Valid values are "lax", "strict", and "none".'
+        )
+
+    # Partitioned only matters for cookies sent cross-site, which requires
+    # SameSite=None, so reject combinations where it would silently do nothing.
+    # As with SameSite, require a real bool rather than coercing.
+    xsrf_cookie_partitioned = get_option("server.xsrfCookiePartitioned")
+    if not isinstance(xsrf_cookie_partitioned, bool):
+        raise RuntimeError(
+            "Invalid value for config option server.xsrfCookiePartitioned: "
+            f'"{xsrf_cookie_partitioned}". Valid values are true and false.'
+        )
+    if xsrf_cookie_partitioned and xsrf_cookie_same_site.lower() != "none":
+        raise RuntimeError(
+            "The config option 'server.xsrfCookiePartitioned=true' requires "
+            "'server.xsrfCookieSameSite=\"none\"'. Browsers never send a Lax "
+            "or Strict cookie in a cross-site context, so a partitioned cookie "
+            "would have no effect."
         )
 
     # Warn about combinations where SameSite="none" silently has no effect or

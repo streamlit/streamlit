@@ -162,7 +162,7 @@ user = st.session_state.user
 
 # Page-specific content (title is handled in streamlit_app.py)
 data = fetch_analytics(user.id, project)
-st.line_chart(data)
+st.line_chart(data, alt="Project analytics over time")
 ```
 
 ## Global state
@@ -190,7 +190,7 @@ if "settings" not in st.session_state:
 - Ensures state is initialized
 - Single source of truth
 
-**Use `@st.cache_resource` for shared resources** (API clients, DB connections, ML models). Use `st.session_state` only for per-user data (selections, form inputs, preferences).
+**Use `@st.cache_resource` for shared resources** (API clients, ML models; use `st.connection` for SQL databases and Snowflake). Use `st.session_state` only for per-user data (selections, form inputs, preferences).
 
 ## Page-specific state
 

@@ -16,15 +16,18 @@
 
 import { screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import { darken, getContrast } from "color2k"
 
+import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
-import { lightTheme } from "~lib/theme/themeConfigs"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import BaseButton, {
   BaseButtonKind,
   type BaseButtonProps,
   BaseButtonSize,
 } from "./BaseButton"
+import { getTertiaryActiveColor } from "./styled-components"
 
 const getProps = (
   propOverrides: Partial<BaseButtonProps> = {}
@@ -81,6 +84,145 @@ describe("Button element", () => {
     })
   })
 
+  describe("controlSize", () => {
+    const expectedMinHeights = {
+      small: lightTheme.emotion.sizes.smallElementHeight,
+      medium: lightTheme.emotion.sizes.buttonHeightMedium,
+      large: lightTheme.emotion.sizes.minElementHeight,
+    } as const
+
+    it.each(Object.keys(expectedMinHeights))(
+      "applies the %s min-height",
+      controlSize => {
+        render(
+          <BaseButton
+            {...getProps({
+              controlSize: controlSize as keyof typeof expectedMinHeights,
+            })}
+          >
+            Hello
+          </BaseButton>
+        )
+
+        expect(screen.getByRole("button")).toHaveStyle(
+          `min-height: ${expectedMinHeights[controlSize as keyof typeof expectedMinHeights]}`
+        )
+      }
+    )
+
+    it("matches the public rem height for each control size", () => {
+      expect(expectedMinHeights).toEqual({
+        small: "1.5rem",
+        medium: "2rem",
+        large: "2.5rem",
+      })
+    })
+
+    it("keeps the BaseButtonSize padding when controlSize is large", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.XSMALL,
+            controlSize: "large",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle(
+        `padding: ${spacing.twoXS} ${spacing.sm}`
+      )
+    })
+
+    it("removes vertical padding for small", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.SMALL,
+            controlSize: "small",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle(`padding-block: ${spacing.none}`)
+      expect(button).toHaveStyle(`padding-inline: ${spacing.sm}`)
+    })
+
+    it("uses block-level flex for small to avoid extra wrapper height", () => {
+      render(
+        <BaseButton {...getProps({ controlSize: "small" })}>Hello</BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle("display: flex")
+      expect(button).toHaveStyle("width: fit-content")
+    })
+
+    it("keeps the full container width for small", () => {
+      render(
+        <BaseButton
+          {...getProps({ controlSize: "small", containerWidth: true })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      expect(screen.getByRole("button")).toHaveStyle("width: 100%")
+    })
+
+    it.each(["medium", "large"] as const)(
+      "keeps the inline-flex display for %s",
+      controlSize => {
+        render(<BaseButton {...getProps({ controlSize })}>Hello</BaseButton>)
+
+        expect(screen.getByRole("button")).toHaveStyle("display: inline-flex")
+      }
+    )
+
+    it("uses compact vertical padding for medium", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.SMALL,
+            controlSize: "medium",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle(`padding-block: ${spacing.threeXS}`)
+      expect(button).toHaveStyle(`padding-inline: ${spacing.md}`)
+    })
+
+    it("keeps tertiary buttons padding-free while applying the height", () => {
+      render(
+        <BaseButton
+          {...getProps({
+            kind: BaseButtonKind.TERTIARY,
+            controlSize: "medium",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
+
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle("padding: 0")
+      expect(button).toHaveStyle(
+        `min-height: ${lightTheme.emotion.sizes.buttonHeightMedium}`
+      )
+    })
+  })
+
   it("renders disabled buttons correctly", () => {
     render(<BaseButton {...getProps({ disabled: true })}>Hello</BaseButton>)
 
@@ -120,4 +262,69 @@ describe("Button element", () => {
     const buttonWidget = screen.getByRole("button", { name: "Hello" })
     expect(buttonWidget).not.toHaveAttribute("aria-label")
   })
+
+  it("applies the tertiary active color when aria-expanded is true", () => {
+    const activeColor = getTertiaryActiveColor(mockTheme.emotion)
+    render(
+      <>
+        <BaseButton
+          {...getProps({
+            kind: BaseButtonKind.TERTIARY,
+            "aria-expanded": true,
+          })}
+        >
+          Open
+        </BaseButton>
+        <BaseButton
+          {...getProps({
+            kind: BaseButtonKind.TERTIARY,
+            "aria-expanded": false,
+          })}
+        >
+          Closed
+        </BaseButton>
+      </>
+    )
+
+    expect(screen.getByRole("button", { name: "Open" })).toHaveStyle({
+      color: activeColor,
+    })
+    expect(screen.getByRole("button", { name: "Closed" })).not.toHaveStyle({
+      color: activeColor,
+    })
+  })
+})
+
+describe("getTertiaryActiveColor", () => {
+  const midGrayTheme = {
+    ...darkTheme.emotion,
+    colors: {
+      ...darkTheme.emotion.colors,
+      bgColor: "#b0b0b0",
+      primary: "#004080",
+    },
+  }
+
+  it("keeps the darkened primary color in the light theme", () => {
+    const { primary } = lightTheme.emotion.colors
+
+    expect(getTertiaryActiveColor(lightTheme.emotion)).toBe(
+      darken(primary, 0.25)
+    )
+  })
+
+  it.each([
+    ["light", lightTheme.emotion],
+    ["dark", darkTheme.emotion],
+    ["mid-gray background with dark primary", midGrayTheme],
+  ] as const)(
+    "has more contrast against the background than the primary color (%s theme)",
+    (_name, theme) => {
+      const { primary, bgColor } = theme.colors
+
+      expect(
+        getContrast(getTertiaryActiveColor(theme), bgColor)
+      ).toBeGreaterThan(getContrast(primary, bgColor))
+    }
+  )
 })

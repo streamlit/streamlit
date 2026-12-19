@@ -62,7 +62,7 @@ from streamlit.runtime.stats import (
 from streamlit.runtime.websocket_session_manager import WebsocketSessionManager
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Callable
 
     from streamlit.components.types.base_component_registry import BaseComponentRegistry
     from streamlit.proto.BackMsg_pb2 import BackMsg
@@ -127,6 +127,9 @@ class RuntimeConfig:
 
     # Callback to invoke when an uncaught exception occurs in user script code.
     on_script_error: OnScriptErrorHandler | None = None
+
+    # Zero-argument callable invoked on each full rerun instead of executing script_path.
+    script_entrypoint: Callable[[], None] | None = None
 
     # TODO(vdonato): Eventually add a new fragment_storage_class field enabling the code
     # creating a new Streamlit Runtime to configure the FragmentStorage instances
@@ -214,8 +217,11 @@ class Runtime:
 
         self._main_script_path = config.script_path
         self._is_hello = config.is_hello
+        self._script_entrypoint = config.script_entrypoint
 
         self._state = RuntimeState.INITIAL
+        # The time.monotonic() value when start() was called.
+        self._started_at: float | None = None
 
         # Initialize managers
         self._component_registry = config.component_registry
@@ -262,6 +268,13 @@ class Runtime:
     @property
     def state(self) -> RuntimeState:
         return self._state
+
+    @property
+    def uptime_seconds(self) -> int | None:
+        """Whole seconds since the Runtime started, or None before it starts."""
+        if self._started_at is None:
+            return None
+        return int(time.monotonic() - self._started_at)
 
     @property
     def component_registry(self) -> BaseComponentRegistry:
@@ -418,6 +431,7 @@ class Runtime:
         -----
         Threading: UNSAFE. Must be called on the eventloop thread.
         """
+        self._started_at = time.monotonic()
 
         # Create our AsyncObjects. We need to have a running eventloop to
         # instantiate our various synchronization primitives.
@@ -520,7 +534,11 @@ class Runtime:
 
         session_id = self._session_mgr.connect_session(
             client=client,
-            script_data=ScriptData(self._main_script_path, self._is_hello),
+            script_data=ScriptData(
+                self._main_script_path,
+                self._is_hello,
+                script_entrypoint=self._script_entrypoint,
+            ),
             user_info=user_info,
             existing_session_id=existing_session_id,
             session_id_override=session_id_override,
@@ -720,7 +738,11 @@ class Runtime:
         # SessionManager intentionally. This isn't a "real" session and is only being
         # used to test that the script runs without error.
         session = AppSession(
-            script_data=ScriptData(self._main_script_path, self._is_hello),
+            script_data=ScriptData(
+                self._main_script_path,
+                self._is_hello,
+                script_entrypoint=self._script_entrypoint,
+            ),
             uploaded_file_manager=self._uploaded_file_mgr,
             script_cache=self._script_cache,
             message_enqueued_callback=self._enqueued_some_message,

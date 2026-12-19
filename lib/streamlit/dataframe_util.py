@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import inspect
+import logging
 import re
 import warnings
 from collections import ChainMap, UserDict, UserList, deque
@@ -523,19 +524,28 @@ def _iterable_to_list(
     return result
 
 
-def _fix_column_naming(data_df: DataFrame) -> DataFrame:
+def _fix_column_naming(data_df: DataFrame, *, in_place: bool = False) -> DataFrame:
     """Rename the first column to "value" if it is not named
     and if there is only one column in the dataframe.
 
     The default name of the first column is 0 if it is not named
     which is not very descriptive.
+
+    By default, the renamed frame is a copy on pandas < 3. The copy keeps edits
+    from writing through to an input that the frame shares memory with, such as
+    an extension-dtype Series in ``pd.DataFrame({0: series})`` on pandas 1.5.
+    ``in_place=True`` relabels ``data_df`` without copying. Pass it only when the
+    caller has already copied the data or needs no copy.
     """
 
     if len(data_df.columns) == 1 and cast("Any", data_df.columns[0]) == 0:
         # Pandas automatically names the first column with 0 if it is not named.
         # We rename it to "value" to make it more descriptive if there is only
         # one column in the dataframe.
-        data_df = data_df.rename(columns={0: "value"})
+        if in_place:
+            data_df.columns = ["value"]
+        else:
+            data_df = data_df.rename(columns={0: "value"})
     return data_df
 
 
@@ -598,16 +608,23 @@ def convert_anything_to_pandas_df(
         return data.copy() if ensure_copy else data
 
     if isinstance(data, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray)):
-        return pd.DataFrame(data)
+        # Copy after construction instead of passing copy=True: pd.DataFrame()
+        # reuses a Series' Index object, and on pandas < 3 it can share memory with
+        # these inputs and ignores copy=True for some ExtensionArrays (for example,
+        # Int64 and Categorical).
+        data_df = pd.DataFrame(data)
+        return data_df.copy() if ensure_copy else data_df
 
     if is_pandas_styler(data):
         return cast("pd.DataFrame", data.data.copy() if ensure_copy else data.data)  # type: ignore
 
     if isinstance(data, np.ndarray):
-        return (
-            pd.DataFrame([])
-            if len(data.shape) == 0
-            else _fix_column_naming(pd.DataFrame(data))
+        if len(data.shape) == 0:
+            return pd.DataFrame([])
+        # Unlike the Series branch above, copy=True copies an ndarray on every
+        # pandas version. None keeps the pandas default when no copy is required.
+        return _fix_column_naming(
+            pd.DataFrame(data, copy=True if ensure_copy else None), in_place=True
         )
 
     if is_polars_dataframe(data):
@@ -615,8 +632,11 @@ def convert_anything_to_pandas_df(
         return cast("pd.DataFrame", data.to_pandas())
 
     if is_polars_series(data):
-        data = data.clone() if ensure_copy else data
-        return cast("pd.DataFrame", data.to_pandas().to_frame())
+        # Copy the pandas result instead of cloning the Series as the DataFrame
+        # branch above does: to_pandas() can return a read-only zero-copy view of
+        # the Arrow buffer, and a clone shares that buffer.
+        data_df = cast("pd.DataFrame", data.to_pandas().to_frame())
+        return data_df.copy() if ensure_copy else data_df
 
     if is_polars_lazyframe(data):
         data = data.limit(max_unevaluated_rows).collect().to_pandas()
@@ -729,7 +749,11 @@ def convert_anything_to_pandas_df(
             pass
 
     if has_callable_attr(data, "to_pandas"):
-        return pd.DataFrame(data.to_pandas())
+        # Copy the result: to_pandas() can return an object the caller still holds,
+        # or a read-only zero-copy view of Arrow memory (for example, from a
+        # pyarrow.Array).
+        data_df = pd.DataFrame(data.to_pandas())
+        return data_df.copy() if ensure_copy else data_df
 
     # Check for Arrow PyCapsule Interface (__arrow_c_stream__). Preferred over
     # the deprecated DataFrame Interchange Protocol for cross-library data exchange.
@@ -914,7 +938,16 @@ def convert_arrow_table_to_arrow_bytes(table: pa.Table) -> bytes:
     writer = pa.RecordBatchStreamWriter(sink, table.schema)
     writer.write_table(table)
     writer.close()
-    return cast("bytes", sink.getvalue().to_pybytes())
+    arrow_bytes = cast("bytes", sink.getvalue().to_pybytes())
+
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        record_arrow_bytes,
+    )
+
+    # Every fresh Arrow serialization passes through here. Elements replayed
+    # by an st.cache_data hit aren't serialized again, so they aren't recorded.
+    record_arrow_bytes(len(arrow_bytes))
+    return arrow_bytes
 
 
 def get_arrow_conversion_errors() -> tuple[type[BaseException], ...]:
@@ -966,11 +999,13 @@ def convert_pandas_df_to_arrow_table(
     try:
         return pa.Table.from_pandas(df, preserve_index=preserve_index)
     except arrow_conversion_errors as ex:
+        # Log the traceback only at debug level because this expected fallback can
+        # run on every rerun.
         _LOGGER.info(
-            "Serialization of dataframe to Arrow table was unsuccessful. "
-            "Applying automatic fixes for column types to make the dataframe "
-            "Arrow-compatible.",
-            exc_info=ex,
+            "Converting Arrow-incompatible dataframe columns to strings or lists. "
+            "Conversion error: %s",
+            ex,
+            exc_info=_LOGGER.isEnabledFor(logging.DEBUG),
         )
         fixed_df = fix_arrow_incompatible_column_types(df)
         try:
@@ -1181,7 +1216,7 @@ def convert_anything_to_list(obj: OptionSequence[V_co]) -> list[V_co]:
 
     if isinstance(obj, (str, int, float, bool)):
         # Wrap basic objects into a list
-        return [obj]  # type: ignore[list-item] # ty: ignore[invalid-return-type]
+        return [obj]  # type: ignore[list-item] # ty: ignore[invalid-explicit-return]
 
     if isinstance(obj, EnumMeta):
         # Support for enum classes. For string enums, we return the string value

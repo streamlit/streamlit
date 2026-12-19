@@ -110,6 +110,11 @@ def _close_script_event_loop(loop: asyncio.AbstractEventLoop) -> None:
     pending tasks, async generators, and the default executor are drained when
     Python permits the loop to be driven on this thread.
     """
+    if env_util.IS_EMSCRIPTEN:
+        # On Emscripten, the session reuses the host's event loop (see
+        # AppSession), which it doesn't own. Pyodide's loop also ignores
+        # close() and always reports itself as running.
+        return
     if loop.is_closed():
         return
     if loop.is_running():
@@ -229,13 +234,20 @@ class AppSession:
         # Streamlit installs the loop but does not run it continuously. The
         # loop outlives individual ScriptRunners so loop-bound session and
         # cache resources remain valid when a runner is replaced.
-        self._script_event_loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        # On Emscripten (Pyodide), the session reuses the host's loop instead: a
+        # new loop would become the running loop and strand every task already
+        # scheduled on the host's loop.
+        self._script_event_loop: asyncio.AbstractEventLoop = (
+            self._event_loop if env_util.IS_EMSCRIPTEN else asyncio.new_event_loop()
+        )
         self._script_data = script_data
         self._uploaded_file_mgr = uploaded_file_manager
         self._script_cache = script_cache
         self._on_script_error = on_script_error
         self._pages_manager = PagesManager(
-            script_data.main_script_path, self._script_cache
+            script_data.main_script_path,
+            self._script_cache,
+            disable_pages_directory=script_data.script_entrypoint is not None,
         )
 
         # The browser queue contains messages that haven't yet been
@@ -254,8 +266,7 @@ class AppSession:
         self._stop_config_listener: Callable[[], None] | None = None
         self._stop_pages_listener: Callable[[], None] | None = None
 
-        if config.get_option("server.fileWatcherType") != "none":
-            self.register_file_watchers()
+        self.register_file_watchers()
 
         self._run_on_save = config.get_option("server.runOnSave")
 
@@ -335,16 +346,26 @@ class AppSession:
           - project and user-level config.toml files
           - the project-level secrets.toml files
 
-        This method is called automatically on AppSession construction, but it may be
-        called again in the case when a session is disconnected and is being reconnect
-        to.
-        """
-        if self._local_sources_watcher is None:
-            self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+        Callable entrypoint sessions only register config.toml and secrets.toml
+        listeners (skipping LocalSourcesWatcher).
 
-        self._local_sources_watcher.register_file_change_callback(
-            self._on_source_file_changed
-        )
+        AppSession calls this on construction, and WebsocketSessionManager calls it
+        again when a disconnected session reconnects. Does nothing when
+        ``server.fileWatcherType`` is ``"none"``.
+        """
+        if config.get_option("server.fileWatcherType") == "none":
+            return
+
+        # Callable entrypoints skip source watching: the session holds the callable
+        # for the process lifetime, so reloading its module on edit would only rerun
+        # the stale function.
+        if self._script_data.script_entrypoint is None:
+            if self._local_sources_watcher is None:
+                self._local_sources_watcher = LocalSourcesWatcher(self._pages_manager)
+
+            self._local_sources_watcher.register_file_change_callback(
+                self._on_source_file_changed
+            )
         self._stop_config_listener = config.on_config_parsed(
             self._on_source_file_changed, force_connect=True
         )
@@ -543,8 +564,10 @@ class AppSession:
     def _enqueue_forward_msg(self, msg: ForwardMsg) -> None:
         """Enqueue a new ForwardMsg to our browser queue.
 
-        This can be called on both the main thread and a ScriptRunner
-        run thread.
+        Call this only on this session's event loop (``self._event_loop``).
+        ForwardMsgQueue is not thread-safe, so callers on other threads, such
+        as ScriptRunner or file-watcher threads, must schedule the call with
+        ``_call_soon_on_event_loop``.
 
         Parameters
         ----------
@@ -782,6 +805,7 @@ class AppSession:
             on_script_error=self._on_script_error,
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
+            script_entrypoint=self._script_data.script_entrypoint,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:
@@ -1219,7 +1243,10 @@ class AppSession:
         self._populate_app_pages(
             msg.new_session, pages or self._pages_manager.get_pages()
         )
-        _populate_config_msg(msg.new_session.config)
+        _populate_config_msg(
+            msg.new_session.config,
+            is_callable_entrypoint=self._script_data.script_entrypoint is not None,
+        )
 
         # Handles theme sections
         # [theme] configs
@@ -1575,10 +1602,13 @@ def _get_show_error_links() -> Config.ShowErrorLinks.ValueType:
     return value_to_enum[config_value]
 
 
-def _populate_config_msg(msg: Config) -> None:
+def _populate_config_msg(msg: Config, *, is_callable_entrypoint: bool = False) -> None:
     msg.gather_usage_stats = config.get_option("browser.gatherUsageStats")
     msg.max_cached_message_age = config.get_option("global.maxCachedMessageAge")
-    msg.allow_run_on_save = config.get_option("server.allowRunOnSave")
+    # Callable sessions don't watch source files, so hide the Auto rerun toggle.
+    msg.allow_run_on_save = (
+        False if is_callable_entrypoint else config.get_option("server.allowRunOnSave")
+    )
     msg.hide_top_bar = config.get_option("ui.hideTopBar")
     if config.get_option("client.showSidebarNavigation") is False:
         msg.hide_sidebar_nav = True

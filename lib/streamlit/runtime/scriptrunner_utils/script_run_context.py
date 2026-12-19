@@ -115,6 +115,13 @@ class FragmentThreadState:
     # True while a tracked st.* command runs in this context, so nested
     # commands aren't recorded.
     command_tracking_deactivated: bool = False
+    # True while a command listed in the page profile runs in this context, so
+    # cached calls inside it aren't added to the run's cache totals. A command past
+    # the listing limits deactivates tracking but leaves this False.
+    in_listed_command: bool = False
+    # True inside a `with st.skeleton()` block, so spinners there don't add a
+    # second loading indicator.
+    in_skeleton_slot: bool = False
 
     @property
     def in_fragment_callback(self) -> bool:
@@ -139,6 +146,8 @@ class _FragmentThreadStateFields(TypedDict, total=False):
     pre_allocated_container_fragment_id: str | None
     is_parallel_worker: bool
     command_tracking_deactivated: bool
+    in_listed_command: bool
+    in_skeleton_slot: bool
 
 
 _thread_state: contextvars.ContextVar[FragmentThreadState] = contextvars.ContextVar(
@@ -205,6 +214,14 @@ class ThreadState:
             yield
         finally:
             _thread_state.reset(token)
+
+
+def is_in_skeleton_slot() -> bool:
+    """Whether the current code runs inside a `with st.skeleton()` block."""
+    try:
+        return ThreadState.get().in_skeleton_slot
+    except RuntimeError:  # A thread that isn't attached to a script run.
+        return False
 
 
 def is_fragment_callback_warning_suppressed() -> bool:
@@ -397,11 +414,11 @@ def add_script_run_ctx(
     Repeat attaches on the same not-yet-started thread are last-wins for
     both ``ctx`` and the FragmentThreadState snapshot.
 
-    ``command_tracking_deactivated`` always starts as ``False`` on the child,
-    because the child runs its own command stack. The child receives a
-    one-time copy of the parent's state, so inheriting ``True`` would
-    suppress telemetry for every command on the child. Self-attach on a
-    thread that already has ``ThreadState`` (a copied context) also starts
+    ``command_tracking_deactivated`` and ``in_listed_command`` always start as
+    ``False`` on the child, because the child runs its own command stack. The
+    child receives a one-time copy of the parent's state, so inheriting
+    ``True`` would suppress telemetry for every command on the child. Self-attach
+    on a thread that already has ``ThreadState`` (a copied context) also starts
     tracking on, for the same reason.
 
     Self-attach fallback: when called from inside the thread it is
@@ -452,6 +469,7 @@ def add_script_run_ctx(
         fields = dataclasses.asdict(parent_ts)
         # The child runs its own command stack; see the docstring.
         fields["command_tracking_deactivated"] = False
+        fields["in_listed_command"] = False
         setattr(
             thread,
             _FRAGMENT_THREAD_STATE_FIELDS_ATTR,
@@ -479,7 +497,9 @@ def add_script_run_ctx(
             thread.run = _run_with_thread_state  # type: ignore[method-assign]  # ty: ignore[invalid-assignment]
             setattr(thread, _FRAGMENT_THREAD_STATE_WRAP_INSTALLED_ATTR, True)
         elif thread is threading.current_thread():
-            ThreadState.update(command_tracking_deactivated=False)
+            ThreadState.update(
+                command_tracking_deactivated=False, in_listed_command=False
+            )
     elif ctx is not None and thread is threading.current_thread():
         # Caller is attaching ctx from inside the currently-running
         # thread, so the thread.run wrap above is moot. Seed ThreadState
@@ -532,6 +552,22 @@ def get_run_yield_check() -> Callable[[], None] | None:
     """Return this thread's stop/rerun callback, or None if it has no script run."""
     ctx = get_script_run_ctx(suppress_warning=True)
     return ctx.yield_check if ctx is not None else None
+
+
+def record_arrow_bytes(num_bytes: int) -> None:
+    """Add a serialized Arrow payload's size to the current run's page profile.
+
+    Payloads serialized without a ``ScriptRunContext``, such as lazily loaded
+    dataframe chunks after the first, aren't counted.
+    """
+    try:
+        ctx = get_script_run_ctx(suppress_warning=True)
+        if ctx is None or not ctx.gather_usage_stats:
+            return
+        ctx.shared.stats.current_thread_stats().arrow_bytes += num_bytes
+    except Exception:
+        # Telemetry must never break serializing the payload.
+        _LOGGER.debug("Failed to record Arrow payload size", exc_info=True)
 
 
 def enqueue_message(msg: ForwardMsg) -> None:

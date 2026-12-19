@@ -68,7 +68,7 @@ query = st.text_input(
 )
 ```
 
-Pass keyword-only `alt=` on images, charts, maps, media, iframes, PDFs, tables, dataframes, and data editors so assistive technologies can name them. Keep it short and specific; see [media-display.md](media-display.md), [charts.md](charts.md#accessible-names-alt), and [data-display.md](data-display.md).
+Pass keyword-only `alt=` on images, charts, maps, media, iframes, PDFs, tables, dataframes, and data editors so assistive technologies can name them. Keep it short and specific; see [accessibility.md](accessibility.md), [media-display.md](media-display.md), [charts.md](charts.md#accessible-names-alt), and [data-display.md](data-display.md).
 
 ```python
 # BAD: Meaningful image with no alt
@@ -88,14 +88,14 @@ Prefer native Streamlit elements over recreating UI with custom HTML. This inclu
 
 Do not use the deprecated `st.components.v1.html` or `st.components.v1.iframe` commands.
 
-- Use `st.iframe` for URLs or HTML that should render inside an iframe. It is the iframe-based replacement for either legacy command. Pass `alt=` to set the iframe `title`. The default is a shared `"st.iframe"` name on every embed.
-- Use `st.html` for static HTML or CSS that should render directly in the app instead of inside an iframe. JavaScript is ignored by default; only enable it with `unsafe_allow_javascript=True` when necessary, and never enable it for untrusted content.
+- Use `st.iframe` for URLs or HTML that should render inside an iframe. It is the iframe-based replacement for either legacy command: `width` and `height` carry over, but it always allows scrolling, so drop `scrolling=`. Pass `alt=` to set the iframe `title`. The default is a shared `"st.iframe"` name on every embed.
+- Use `st.html` for static HTML or CSS that should render directly in the app instead of inside an iframe. It sizes to its content, so it has no `height`, and it needs no `unsafe_allow_html` flag. JavaScript is ignored by default; only enable it with `unsafe_allow_javascript=True` when necessary, and never enable it for untrusted content.
 
 ## Custom components
 
 When a native Streamlit command covers the behavior, use it instead of a third-party package or a new custom component. Most community packages are not maintained by Streamlit and often miss theming, accessibility, and performance fixes. Use one only for behavior Streamlit does not provide.
 
-Common replacements are `@st.fragment(run_every=...)` for `streamlit-autorefresh`, `st.dataframe` or `st.data_editor` for `streamlit-aggrid`, and `st.map` or `st.pydeck_chart` for `streamlit-folium`. The full mapping, including cases that still need a package, is in [third-party-components.md](third-party-components.md).
+Common replacements are `@st.fragment(run_every=...)` or `st.set_page_config(run_every=...)` for `streamlit-autorefresh`, `st.dataframe` or `st.data_editor` for `streamlit-aggrid`, and `st.map` or `st.pydeck_chart` for `streamlit-folium`. The full mapping, including cases that still need a package, is in [third-party-components.md](third-party-components.md).
 
 ## Layout
 
@@ -152,17 +152,21 @@ revenue_col.metric("Revenue", "$1.2M", "+8%", border=True, height="stretch")
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 ```
 
-Use bordered containers for visual grouping.
+Use bordered containers for visual grouping and `st.card` for a titled panel.
 
 ```python
 with st.container(border=True):
+    st.metric("Revenue", "$1.2M", delta="8%")
+    st.caption("Last 30 days")
+
+with st.card("Revenue"):
     st.metric("Revenue", "$1.2M", delta="8%")
     st.caption("Last 30 days")
 ```
 
 ## Navigation and pages
 
-Use `st.navigation` with an `app_pages/` directory. Give every `st.Page` a context-appropriate Material Symbols icon. Avoid the legacy `pages/` auto-discovery pattern and app-body navigation built from `st.page_link`.
+Use `st.navigation` with an `app_pages/` directory. Give every `st.Page` a context-appropriate Material Symbols icon and a short `help` tooltip that says what the page is. Avoid the legacy `pages/` auto-discovery pattern and app-body navigation built from `st.page_link`.
 
 ```python
 # GOOD: streamlit_app.py
@@ -170,8 +174,18 @@ import streamlit as st
 
 page = st.navigation(
     [
-        st.Page("app_pages/home.py", title="Home", icon=":material/home:"),
-        st.Page("app_pages/sales.py", title="Sales", icon=":material/analytics:"),
+        st.Page(
+            "app_pages/home.py",
+            title="Home",
+            icon=":material/home:",
+            help="Overview of key metrics and recent activity.",
+        ),
+        st.Page(
+            "app_pages/sales.py",
+            title="Sales",
+            icon=":material/analytics:",
+            help="Sales trends by region and product.",
+        ),
     ]
 )
 
@@ -184,7 +198,7 @@ Keep page files as direct scripts. Do not wrap the page body in a render functio
 # BAD: app_pages/sales.py
 def render_page():
     st.title("Sales")
-    st.line_chart(load_sales())
+    st.line_chart(load_sales(), alt="Sales over time")
 
 
 render_page()
@@ -237,7 +251,7 @@ def load_model():
     return SentenceTransformer("all-MiniLM-L6-v2")
 ```
 
-Render stable UI before slow calls. Streamlit emits UI updates top to bottom during each rerun, so slow code before downstream elements leaves faded stale content from the previous run on screen while it runs. Render fast UI first, reserve the slow result's position with `st.container()`, then fill that slot once the work completes — wrap the slow work in `with container.skeleton():` to show a loading placeholder, and write results explicitly to the container (e.g. `container.dataframe(...)`), since the block doesn't redirect bare `st.*` calls into it. Avoid standalone `st.empty()`/`st.skeleton()` placeholders that you fill after slow work: the delay unmounts the old element and resets stateful widgets (e.g. a dataframe's scroll, sort, and selection), whereas a reserved container keeps it mounted at a stable position. Give stateful elements a stable `key`.
+Render stable UI before slow calls. Streamlit emits UI updates top to bottom during each rerun, so slow code before downstream elements leaves faded stale content from the previous run on screen while it runs. Render fast UI first, then wrap the slow work and the element it feeds in `with st.skeleton():`. The skeleton reserves the slot, and on reruns the previous element stays mounted at a stable position (keeping a dataframe's scroll, sort, and selection); the skeleton only covers it if the new data takes longer than half a second. Avoid `st.empty()` placeholders that you fill after slow work: they clear the slot at the top of the rerun, which unmounts the old element and resets its state. Give stateful elements a stable `key`.
 
 ```python
 # BAD: The whole page is stuck behind a slow load and greys out
@@ -246,19 +260,18 @@ st.title("Orders")
 region = st.selectbox("Region", regions)
 st.dataframe(orders)
 
-# GOOD: Title and filter paint immediately; a container reserves the table's slot and
-# shows a skeleton while it loads, so the table keeps its state at a stable position.
+# GOOD: Title and filter paint immediately; the skeleton reserves the table's slot
+# while it loads, and the table keeps its state at a stable position across reruns.
 st.title("Orders")
 region = st.selectbox("Region", regions)
-table_slot = st.container()  # Reserve the table's position up front
-with table_slot.skeleton():
+with st.skeleton(height=400):
     orders = load_orders()
-    table_slot.dataframe(orders, key="orders")  # Write into the reserved slot
+    st.dataframe(orders, height=400, key="orders")  # Same height as its skeleton
 ```
 
-See `performance.md` for the rendering-order details and a fuller placeholder example.
+With several slow sections, each skeleton still waits for the slow work above it. Call each section's `@st.fragment(parallel=True)` inside its skeleton so the sections load concurrently (see "Layout-first loading" in `dashboards.md`). See `performance.md` for the rendering-order details and a fuller placeholder example.
 
-Use fragments for independent sections that can rerun separately from the page. For a timer, refresh that section with `@st.fragment(run_every=...)` instead of looping the script or adding `streamlit-autorefresh`.
+Use fragments for independent sections that can rerun separately from the page. For a timer, prefer `@st.fragment(run_every=...)` on the live section—or `st.set_page_config(run_every=...)` (minimum 1 second) when the whole page must refresh—instead of looping the script or adding `streamlit-autorefresh`.
 
 ```python
 # BAD: Blocks the script in an endless loop
@@ -267,7 +280,7 @@ while True:
     placeholder.metric("Active users", get_active_user_count())
     time.sleep(30)
 
-# BAD: Reruns the entire app on a timer
+# BAD: Blocks the script with sleep() before rerunning
 st.metric("Active users", get_active_user_count())
 time.sleep(30)
 st.rerun()
@@ -329,27 +342,28 @@ if details.open:
 
 ## Data and charts
 
-Prefer Vega-based charts and `st.echarts_chart` over Plotly and `st.pyplot`, and prefer one charting library per page. Use `st.echarts_chart` for chart types Vega-Lite lacks, or an existing ECharts option or `pyecharts` chart, rather than a third-party component. Pass `alt=` with the chart's takeaway (on ECharts, `alt` replaces the generated description). For choosing a chart command and chart selections, see [charts.md](charts.md).
+Use `st.echarts_chart` for new charts, simple ones included, with the data as a dataframe in `dataset.source`. Fall back to the built-in charts for a quick look on a page without ECharts charts, then `st.altair_chart` for Vega-Lite-only features such as faceting, then `st.plotly_chart` for 3D and scientific charts. Prefer one charting library per page. Use `st.echarts_chart` rather than a third-party ECharts component. Pass `alt=` with the chart's takeaway (on ECharts, `alt` replaces the generated description). For choosing a chart command and chart selections, see [charts.md](charts.md).
 
 ```python
-# GOOD: Native charts for common cases
-st.line_chart(df, x="date", y="revenue", alt="Monthly revenue trend")
-st.bar_chart(df, x="category", y="orders", alt="Orders by category")
-st.scatter_chart(
-    df, x="revenue", y="margin", color="segment", alt="Margin versus revenue by segment"
+# GOOD: ECharts for new charts
+st.echarts_chart(
+    {
+        "dataset": {"source": df[["date", "revenue"]]},
+        "tooltip": {"trigger": "axis", "valueFormatter": "dollar"},
+        "xAxis": {"type": "time"},
+        "yAxis": {"type": "value"},
+        "series": [{"type": "line", "showSymbol": False}],
+    },
+    alt="Monthly revenue, up 12% since January",
 )
 
-# GOOD: Altair for complex charts
-chart = (
-    alt.Chart(df)
-    .mark_line()
-    .encode(
-        x=alt.X("date:T", title="Date"),
-        y=alt.Y("revenue:Q", title="Revenue"),
-        color="region:N",
-    )
-)
-st.altair_chart(chart, alt="Revenue by region over time")
+# OK: A built-in chart for a quick look on a page without ECharts charts
+st.line_chart(df, x="date", y="revenue", alt="Monthly revenue trend")
+
+# BAD: Matplotlib for a new chart (a static image that ignores the app theme)
+fig, ax = plt.subplots()
+ax.plot(df["date"], df["revenue"])
+st.pyplot(fig, alt="Monthly revenue trend")
 ```
 
 Keep sensitive data out of frontend payloads. Hiding a dataframe column only hides it visually; pre-filter sensitive columns before display.

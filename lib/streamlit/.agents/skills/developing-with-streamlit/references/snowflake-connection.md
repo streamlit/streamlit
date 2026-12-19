@@ -23,6 +23,12 @@ st.dataframe(df)
 - Handles reconnection
 - Works with st.secrets
 
+In Snowpark Container Services with no `[connections.snowflake]` secrets and no Snowflake
+connector configuration (`connections.toml`, `config.toml`, or `SNOWFLAKE_CONNECTIONS`),
+`st.connection("snowflake")` connects as the service using `SNOWFLAKE_ACCOUNT`,
+`SNOWFLAKE_HOST`, and the service token. Use `"snowflake-callers-rights"` to query as the
+viewer.
+
 ## Caller's rights connection (Streamlit in Snowflake only)
 
 > **Prerequisite:** This feature requires running your app inside Snowflake (Streamlit in Snowflake). It is not available for OSS Streamlit deployments.
@@ -63,6 +69,28 @@ default. The server default applies to every connection type, including
 Snowflake: expiry closes the connection and the next `st.connection` call
 opens a new one. Set the server default via `.streamlit/config.toml` or
 `STREAMLIT_RUNNER_CONNECTION_DEFAULT_TTL`.
+
+## Replace get_active_session for queries
+
+In Streamlit in Snowflake, `get_active_session().sql(...).to_pandas()` is uncached, so it runs the query again on every rerun. Use `st.connection("snowflake")` instead; it works in every runtime.
+
+```python
+# BAD: Uncached
+from snowflake.snowpark.context import get_active_session
+
+session = get_active_session()
+df = session.sql("SELECT * FROM metrics").to_pandas()
+
+# GOOD: Cached
+from datetime import timedelta
+
+conn = st.connection("snowflake")
+df = conn.query("SELECT * FROM metrics", ttl=timedelta(minutes=10))
+```
+
+For viewer-dependent queries in container runtimes, use a [caller's rights connection](#callers-rights-connection-streamlit-in-snowflake-only), because `st.connection("snowflake")` runs as the app's service identity.
+
+When you need Snowpark DataFrame operations, call `st.connection(...).session()` inside an `@st.cache_data` function and return a materialized result (such as `.to_pandas()`), not the lazy Snowpark DataFrame. For caller's-rights connections, also pass `scope="session"`: the default global cache would serve one viewer's rows to other viewers.
 
 ## Configure with st.secrets
 
@@ -198,7 +226,7 @@ if prompt := st.chat_input("Ask anything"):
     with st.chat_message("assistant"):
         response = st.write_stream(
             complete(
-                "claude-3-5-sonnet",
+                "claude-sonnet-5-5",
                 prompt,
                 session=st.connection("snowflake").session(),
                 stream=True,

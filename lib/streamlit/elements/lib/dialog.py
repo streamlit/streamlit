@@ -281,6 +281,11 @@ class Dialog(DeltaGenerator):
             msg.metadata.agent_props = agent_props
         msg.delta.add_block.dialog.is_open = should_open
         self._current_proto = msg.delta.add_block
+        # Without a script run context (for example, `python app.py`) there
+        # is no session to enqueue to. Skip it so open() / close() do not
+        # raise NoSessionContext.
+        if get_script_run_ctx(suppress_warning=True) is None:
+            return
 
         enqueue_message(msg)
 
@@ -290,7 +295,7 @@ class Dialog(DeltaGenerator):
     def close(self) -> None:
         self._update(False)
 
-    def __enter__(self) -> Self:  # type: ignore[override]  # ty: ignore[invalid-method-override]
+    def __enter__(self) -> Self:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         # This is a little dubious: we're returning a different type than
         # our superclass' `__enter__` function. Maybe DeltaGenerator.__enter__
         # should always return `self`?

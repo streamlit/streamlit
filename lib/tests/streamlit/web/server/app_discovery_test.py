@@ -438,6 +438,30 @@ app = streamlit.starlette.App("main.py")
         assert result.is_asgi_app is True
         assert result.app_name == "app"
 
+    def test_discovers_single_file_callable_app(self, tmp_path: Path) -> None:
+        """Discover a single-file st.App(main) launcher with an App.run() guard."""
+        script = tmp_path / "app.py"
+        script.write_text(
+            """
+import streamlit as st
+
+
+def main() -> None:
+    st.title("Hello")
+
+
+app = st.App(main)
+
+if __name__ == "__main__":
+    app.run()
+"""
+        )
+
+        result = discover_asgi_app(script)
+        assert result.is_asgi_app is True
+        assert result.app_name == "app"
+        assert result.import_string == "app:app"
+
 
 class TestAppDiscoveryResult:
     """Tests for AppDiscoveryResult dataclass."""

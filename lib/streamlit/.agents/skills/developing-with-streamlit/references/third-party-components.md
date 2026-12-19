@@ -8,7 +8,7 @@ Most community components are not maintained by Streamlit. They can break on Str
 
 | Instead of | Use |
 | --- | --- |
-| `streamlit-autorefresh` (`st_autorefresh`) | `@st.fragment(run_every=...)` on the section that should refresh. That reruns only the fragment, not the whole app. Do not loop the script. |
+| `streamlit-autorefresh` (`st_autorefresh`) | `@st.fragment(run_every=...)` on the section that should refresh, or `st.set_page_config(run_every=...)` (minimum 1 second) when the whole page needs to refresh. Do not loop the script. |
 | `streamlit-aggrid` | `st.dataframe` for sorting, search, and formatting, or `st.data_editor` for editing. `column_config` sets formats and editors. See [data-display.md](data-display.md). |
 | `streamlit-folium` (`st_folium`) | `st.map` for latitude/longitude points, or `st.pydeck_chart` for deck.gl maps. |
 | `streamlit-option-menu` | `st.navigation` when the menu switches app sections; `st.segmented_control` when it switches views within one page. |
@@ -16,7 +16,7 @@ Most community components are not maintained by Streamlit. They can break on Str
 | `streamlit-searchbox` | `st.selectbox` to pick from a known list of moderate size (see [High-cardinality options](selection-widgets.md#high-cardinality-options)); `st.text_input(..., type="search", live=True)` to filter results rendered below it. Put the text input in a `@st.fragment` when the rest of the page should stay put. |
 | `streamlit-echarts` | `st.echarts_chart` for a JSON-compatible option, JSON string, or `pyecharts` chart. See [charts.md](charts.md#apache-echarts). |
 | `streamlit-keyup` (`st_keyup`) | `st.text_input(..., live=True)`, inside a `@st.fragment` when the rest of the page should stay put. |
-| `streamlit-bokeh` | A Vega-based chart or `st.echarts_chart` for a new chart. Keep `streamlit-bokeh` for an existing Bokeh figure. |
+| `streamlit-bokeh` | `st.echarts_chart` for a new chart. Keep `streamlit-bokeh` for an existing Bokeh figure. |
 
 Use the package only when the native command does not cover the behavior:
 

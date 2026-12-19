@@ -67,16 +67,17 @@ def get_encoded_file_data(
 
 @contextlib.contextmanager
 def streamlit_read(path: str, binary: bool = False) -> Generator[IO[Any], None, None]:
-    """Opens a context to read this file relative to the streamlit path.
+    """Open a file for reading, resolving relative paths against ~/.streamlit.
 
     For example:
 
     with streamlit_read('foo.txt') as foo:
         ...
 
-    opens the file `.streamlit/foo.txt`
+    opens the file `~/.streamlit/foo.txt`
 
-    path   - the path to write to (within the streamlit directory)
+    path   - the path to read from, relative to ~/.streamlit. Absolute
+             paths are used as-is.
     binary - set to True for binary IO
     """
     filename = get_streamlit_file_path(path)
@@ -86,24 +87,24 @@ def streamlit_read(path: str, binary: bool = False) -> Generator[IO[Any], None, 
     mode = "r"
     if binary:
         mode += "b"
-    with open(os.path.join(CONFIG_FOLDER_NAME, path), mode) as handle:
+    with open(filename, mode) as handle:
         yield handle
 
 
 @contextlib.contextmanager
 def streamlit_write(path: str, binary: bool = False) -> Generator[IO[Any], None, None]:
-    """Opens a file for writing within the streamlit path, and
-    ensuring that the path exists.
+    """Open a file for writing, resolving relative paths against ~/.streamlit.
 
     For example:
 
         with streamlit_write('foo/bar.txt') as bar:
             ...
 
-    opens the file .streamlit/foo/bar.txt for writing,
+    opens the file ~/.streamlit/foo/bar.txt for writing,
     creating any necessary directories along the way.
 
-    path   - the path to write to (within the streamlit directory)
+    path   - the path to write to, relative to ~/.streamlit. Absolute
+             paths are used as-is.
     binary - set to True for binary IO
     """
     mode = "w"

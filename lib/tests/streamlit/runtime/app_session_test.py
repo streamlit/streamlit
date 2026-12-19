@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import gc
+import os
+import sys
 import threading
 import unittest
 from typing import TYPE_CHECKING, Any, cast
@@ -74,7 +76,9 @@ from streamlit.runtime.uploaded_file_manager import (
     UploadedFileManager,
     UploadFileUrlInfo,
 )
+from streamlit.watcher import local_sources_watcher
 from streamlit.watcher.local_sources_watcher import LocalSourcesWatcher
+from tests.streamlit.watcher.test_data import dummy_module1 as dummy_module
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
@@ -86,6 +90,12 @@ if TYPE_CHECKING:
 @pytest.fixture
 def del_path(monkeypatch):
     monkeypatch.setenv("PATH", "")
+
+
+_DUMMY_MODULE_FILE = os.path.realpath(dummy_module.__file__)
+_WATCHER_TEST_SCRIPT_PATH = os.path.join(
+    os.path.dirname(_DUMMY_MODULE_FILE), "not_a_real_script.py"
+)
 
 
 def _create_test_session(
@@ -394,6 +404,7 @@ class AppSessionTest(unittest.TestCase):
             on_script_error=None,
             local_sources_watcher=session._local_sources_watcher,
             event_loop=session._script_event_loop,
+            script_entrypoint=None,
         )
 
         assert session._scriptrunner is not None
@@ -726,10 +737,30 @@ class AppSessionTest(unittest.TestCase):
         session.register_file_watchers()
         assert session._local_sources_watcher
 
+    @patch("streamlit.runtime.app_session.config.on_config_parsed")
+    @patch(
+        "streamlit.runtime.app_session.secrets_singleton.file_change_listener.connect"
+    )
     @patch_config_options({"server.fileWatcherType": "none"})
-    def test_no_local_sources_watcher_if_file_watching_disabled(self):
+    def test_register_file_watchers_noop_if_file_watching_disabled(
+        self,
+        patched_secrets_connect: MagicMock,
+        patched_on_config_parsed: MagicMock,
+    ) -> None:
+        """register_file_watchers does nothing when file watching is disabled.
+
+        Covers both construction and the disconnect/register sequence that a
+        reconnect runs.
+        """
         session = _create_test_session()
-        assert not session._local_sources_watcher
+        assert session._local_sources_watcher is None
+
+        session.disconnect_file_watchers()
+        session.register_file_watchers()
+
+        assert session._local_sources_watcher is None
+        patched_on_config_parsed.assert_not_called()
+        patched_secrets_connect.assert_not_called()
 
     @patch(
         "streamlit.runtime.app_session.secrets_singleton.file_change_listener.disconnect"
@@ -1842,6 +1873,61 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
                 event=ScriptRunnerEvent.ENQUEUE_FORWARD_MSG,
                 forward_msg=None,  # This is the condition we're testing
             )
+
+    @patch.object(PagesManager, "get_pages", MagicMock(return_value={}))
+    async def test_sessions_share_module_path_scan_across_reconnects(self):
+        """Sessions and reconnects scan a module's paths once but watch it separately."""
+        local_sources_watcher._watchable_module_paths.clear()
+        self.addCleanup(local_sources_watcher._watchable_module_paths.clear)
+
+        def finish_script_run(session: AppSession) -> None:
+            session._scriptrunner = MagicMock(spec=ScriptRunner)
+            session._handle_scriptrunner_event_on_event_loop(
+                sender=session._scriptrunner,
+                event=ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+            )
+
+        with (
+            patch_config_options({"server.fileWatcherType": "poll"}),
+            patch.dict(sys.modules, {dummy_module.__name__: dummy_module}),
+            patch(
+                "streamlit.watcher.local_sources_watcher.PathWatcher"
+            ) as mock_path_watcher,
+            patch.object(
+                local_sources_watcher,
+                "get_module_paths",
+                wraps=local_sources_watcher.get_module_paths,
+            ) as scan,
+        ):
+            sessions = [
+                AppSession(
+                    script_data=ScriptData(_WATCHER_TEST_SCRIPT_PATH, is_hello=False),
+                    uploaded_file_manager=MagicMock(spec=UploadedFileManager),
+                    script_cache=MagicMock(),
+                    message_enqueued_callback=None,
+                    user_info={"email": "test@example.com"},
+                )
+                for _ in range(2)
+            ]
+            for session in sessions:
+                finish_script_run(session)
+            reconnected = sessions[1]
+            reconnected.disconnect_file_watchers()
+            reconnected.register_file_watchers()
+            finish_script_run(reconnected)
+            for session in sessions:
+                session.disconnect_file_watchers()
+
+        watchers = [
+            c.args[1].__self__
+            for c in mock_path_watcher.call_args_list
+            if c.args[0] == _DUMMY_MODULE_FILE
+        ]
+        assert len(watchers) == 3
+        assert len({id(watcher) for watcher in watchers}) == 3
+        assert [c.args for c in scan.call_args_list if c.args[0] is dummy_module] == [
+            (dummy_module,)
+        ]
 
 
 class PopulateCustomThemeMsgTest(unittest.TestCase):
@@ -3676,6 +3762,134 @@ def test_close_script_event_loop_cancels_pending_tasks() -> None:
     assert task.cancelled() or isinstance(task.exception(), asyncio.CancelledError)
 
 
+def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
+    """Closing an already closed loop is a no-op instead of failing to drain it."""
+    script_loop = asyncio.new_event_loop()
+    script_loop.close()
+
+    _close_script_event_loop(script_loop)
+
+    assert script_loop.is_closed()
+
+
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_close_script_event_loop_leaves_the_host_loop_alone_on_emscripten() -> None:
+    """On Emscripten (Pyodide), session teardown neither drains nor closes the loop.
+
+    The session reuses the host's loop there, so it is not the session's to close.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.return_value = False
+
+    _close_script_event_loop(script_loop)
+
+    script_loop.run_until_complete.assert_not_called()
+    script_loop.close.assert_not_called()
+
+
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_session_reuses_the_running_loop_on_emscripten() -> None:
+    """On Emscripten (Pyodide), the session runs scripts on the host's running loop."""
+    running_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+
+    with patch(
+        "streamlit.runtime.app_session.asyncio.new_event_loop"
+    ) as mock_new_event_loop:
+        session = _create_test_session(event_loop=running_loop)
+
+    assert session._script_event_loop is running_loop
+    mock_new_event_loop.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("is_running_results", "close_error"),
+    [
+        pytest.param([False, True], None, id="started_before_close"),
+        pytest.param(
+            [False, False, True],
+            RuntimeError("Cannot close a running event loop"),
+            id="started_during_close",
+        ),
+    ],
+)
+def test_close_script_event_loop_defers_when_loop_starts_running(
+    is_running_results: list[bool], close_error: RuntimeError | None
+) -> None:
+    """If another thread starts the loop during teardown, closure is deferred
+    with a warning instead of raising.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.side_effect = is_running_results
+    script_loop.close.side_effect = close_error
+
+    with (
+        patch("streamlit.runtime.app_session.asyncio.all_tasks", return_value=set()),
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(spec=asyncio.AbstractEventLoop),
+        ),
+        patch.object(app_session, "_LOGGER") as patched_logger,
+    ):
+        _close_script_event_loop(script_loop)
+
+    assert script_loop.close.call_count == (0 if close_error is None else 1)
+    patched_logger.warning.assert_called_once()
+    assert (
+        "Deferring script event loop closure"
+        in patched_logger.warning.call_args.args[0]
+    )
+
+
+def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
+    """A rerun_script BackMsg requests a rerun with the message's client state."""
+    session = _create_test_session()
+    msg = BackMsg()
+    msg.rerun_script.query_string = "foo=bar"
+    msg.rerun_script.page_script_hash = "page_hash"
+
+    with patch.object(session, "request_rerun") as request_rerun:
+        session.handle_backmsg(msg)
+
+    request_rerun.assert_called_once_with(msg.rerun_script)
+
+
+def test_enqueue_forward_msg_notifies_message_enqueued_callback() -> None:
+    """Enqueuing a message invokes the session's message_enqueued_callback."""
+    callback = MagicMock()
+    session = _create_test_session(message_enqueued_callback=callback)
+    msg = ForwardMsg()
+    msg.script_finished = ForwardMsg.FINISHED_SUCCESSFULLY
+
+    session._enqueue_forward_msg(msg)
+
+    callback.assert_called_once_with()
+    assert session._browser_queue._queue == [msg]
+
+
+def test_create_exception_message_survives_marshalling_failure() -> None:
+    """A failure while marshalling an exception is logged and an empty message
+    is returned instead of replacing the original failure.
+    """
+    session = _create_test_session()
+
+    with (
+        patch.object(
+            app_session.exception_utils,
+            "marshall",
+            side_effect=RuntimeError("marshall failed"),
+        ),
+        patch.object(app_session, "_LOGGER") as patched_logger,
+    ):
+        msg = session._create_exception_message(ValueError("original"))
+
+    patched_logger.exception.assert_called_once_with(
+        "Failed to marshall exception for the frontend"
+    )
+    assert not msg.HasField("delta")
+
+
 # ---- Tests for the settle signal ----
 
 
@@ -4020,3 +4234,63 @@ def test_create_detached_script_run_ctx_shares_state_and_drops_messages() -> Non
 
     contextvars.copy_context().run(enqueue_with_thread_state)
     assert session.flush_browser_queue() == []
+
+
+def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> None:
+    """Callable entrypoints disable LocalSourcesWatcher and pages/ while keeping config/secrets watchers."""
+
+    def main() -> None:
+        return None
+
+    with (
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(),
+        ),
+        patch("streamlit.runtime.app_session.LocalSourcesWatcher") as mock_watcher,
+        patch(
+            "streamlit.runtime.app_session.config.on_config_parsed",
+            return_value=MagicMock(),
+        ) as mock_on_config_parsed,
+        patch(
+            "streamlit.runtime.app_session.secrets_singleton.file_change_listener.connect"
+        ) as mock_secrets_connect,
+        patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner,
+    ):
+        session = AppSession(
+            script_data=ScriptData("/fake/script_path.py", script_entrypoint=main),
+            uploaded_file_manager=MagicMock(spec=UploadedFileManager),
+            script_cache=MagicMock(),
+            message_enqueued_callback=None,
+            user_info={"email": "test@example.com"},
+        )
+        try:
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert session._pages_manager._disable_pages_directory is True
+            mock_on_config_parsed.assert_called_once()
+            mock_secrets_connect.assert_called_once()
+
+            # Reconnecting (disconnect + register_file_watchers) still does not
+            # create LocalSourcesWatcher.
+            session.disconnect_file_watchers()
+            session.register_file_watchers()
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert mock_on_config_parsed.call_count == 2
+            assert mock_secrets_connect.call_count == 2
+
+            session._create_scriptrunner(initial_rerun_data=RerunData())
+            assert mock_scriptrunner.call_args.kwargs["script_entrypoint"] is main
+            assert mock_scriptrunner.call_args.kwargs["local_sources_watcher"] is None
+
+            # Callable sessions disable allow_run_on_save so the developer menu
+            # does not advertise a non-functional Auto rerun toggle.
+            with patch_config_options({"server.allowRunOnSave": True}):
+                new_session_msg = session._create_new_session_message(
+                    page_script_hash="",
+                    run_descriptor=RunDescriptor.create(),
+                )
+            assert new_session_msg.new_session.config.allow_run_on_save is False
+        finally:
+            session.shutdown()

@@ -24,7 +24,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, Final, get_args
 from unittest.mock import patch
 
 import click
@@ -4350,6 +4350,30 @@ class TestInstallGlobalSkillsMetaSkill:
 class TestMetaSkillPackaging:
     """Guards that the vendored meta-skill files actually ship in the wheel."""
 
+    _PROJECT_STARTER_FILES: Final[tuple[str, ...]] = (
+        "pyproject.toml",
+        ".gitignore",
+        "AGENTS.template.md",
+        "README.md",
+        ".streamlit/config.toml",
+        "streamlit_app.py",
+        "app_pages/overview.py",
+        "app_pages/explorer.py",
+        "utils/__init__.py",
+        "utils/data.py",
+        "tests/test_data.py",
+        "tests/test_app.py",
+    )
+    _DISALLOWED_CACHE_DIRS: Final[frozenset[str]] = frozenset(
+        {
+            ".ruff_cache",
+            ".pytest_cache",
+            ".mypy_cache",
+            "__pycache__",
+            ".venv",
+        }
+    )
+
     def test_package_data_globs_cover_vendored_meta_skill(self) -> None:
         """The setuptools ``package-data`` globs must match the published skill trees.
 
@@ -4388,6 +4412,11 @@ class TestMetaSkillPackaging:
             in matched
         )
         assert ".agents/skills/developing-with-streamlit/SKILL.md" in matched
+        starter = (
+            ".agents/skills/developing-with-streamlit/assets/templates/project-starter"
+        )
+        for rel_path in self._PROJECT_STARTER_FILES:
+            assert f"{starter}/{rel_path}" in matched
 
         allowed_prefixes = (
             ".agents/meta-skill/developing-with-streamlit/",
@@ -4399,6 +4428,101 @@ class TestMetaSkillPackaging:
             if path.startswith(".agents/") and not path.startswith(allowed_prefixes)
         ]
         assert unexpected == []
+
+    def test_packaging_excludes_template_secrets_and_local_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ignored secret files, local lockfiles, and caches under templates must never ship."""
+        import glob as globmod
+        import tomllib
+
+        lib_dir = Path(__file__).resolve().parents[3]
+        pyproject = lib_dir / "pyproject.toml"
+        manifest_path = lib_dir / "MANIFEST.in"
+        if not pyproject.is_file() or not manifest_path.is_file():  # pragma: no cover
+            pytest.skip(
+                "lib/pyproject.toml or lib/MANIFEST.in not found in this layout"
+            )
+
+        starter_rel = (
+            ".agents/skills/developing-with-streamlit/assets/templates/project-starter"
+        )
+        pkg_dir = tmp_path / "streamlit"
+        starter_dir = pkg_dir / starter_rel
+        (starter_dir / ".streamlit").mkdir(parents=True)
+        (starter_dir / ".streamlit/config.toml").write_text(
+            "[theme]\n", encoding="utf-8"
+        )
+        (starter_dir / ".streamlit/secrets.toml").write_text(
+            'token = "secret"\n', encoding="utf-8"
+        )
+        (starter_dir / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (starter_dir / ".env.local").write_text("SECRET=2\n", encoding="utf-8")
+        (starter_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        for cache_dir in (".ruff_cache", ".pytest_cache", ".mypy_cache", ".venv"):
+            (starter_dir / cache_dir).mkdir()
+            (starter_dir / cache_dir / "artifact.py").write_text(
+                "x = 1\n", encoding="utf-8"
+            )
+        app_template_rel = ".agents/skills/developing-with-streamlit/assets/templates/apps/dashboard-revenue"
+        app_template_dir = pkg_dir / app_template_rel
+        (app_template_dir / ".venv").mkdir(parents=True)
+        (app_template_dir / ".venv/pyvenv.cfg").write_text("x", encoding="utf-8")
+        (app_template_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        (pkg_dir / "hello").mkdir(parents=True)
+        (pkg_dir / "hello/demo.pyc").write_bytes(b"pyc")
+        (pkg_dir / "static").mkdir(parents=True)
+        (pkg_dir / "static/.DS_Store").write_bytes(b"ds")
+        (pkg_dir / "py.typed").write_text("", encoding="utf-8")
+
+        disallowed_rel_paths = (
+            f"{starter_rel}/.streamlit/secrets.toml",
+            f"{starter_rel}/.env",
+            f"{starter_rel}/.env.local",
+            f"{starter_rel}/uv.lock",
+            f"{starter_rel}/.ruff_cache/artifact.py",
+            f"{starter_rel}/.pytest_cache/artifact.py",
+            f"{starter_rel}/.mypy_cache/artifact.py",
+            f"{starter_rel}/.venv/artifact.py",
+            f"{app_template_rel}/.venv/pyvenv.cfg",
+            f"{app_template_rel}/uv.lock",
+        )
+
+        with pyproject.open("rb") as pyproject_file:
+            globs = tomllib.load(pyproject_file)["tool"]["setuptools"]["package-data"][
+                "streamlit"
+            ]
+
+        matched: set[str] = set()
+        for pattern in globs:
+            matched.update(
+                Path(hit).as_posix()
+                for hit in globmod.glob(pattern, root_dir=pkg_dir, recursive=True)
+            )
+
+        assert f"{starter_rel}/.streamlit/config.toml" in matched
+        for rel_path in disallowed_rel_paths:
+            assert rel_path not in matched
+
+        try:
+            from setuptools.command.egg_info import FileList
+        except ImportError:  # pragma: no cover - env-dependent
+            pytest.skip("setuptools not installed")
+
+        monkeypatch.chdir(tmp_path)
+        file_list = FileList()
+        file_list.findall()
+        for raw_line in manifest_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#"):
+                file_list.process_template_line(line)
+
+        shipped = {Path(path).as_posix() for path in file_list.files}
+        assert f"streamlit/{starter_rel}/.streamlit/config.toml" in shipped
+        for rel_path in disallowed_rel_paths:
+            assert f"streamlit/{rel_path}" not in shipped
+        assert "streamlit/hello/demo.pyc" not in shipped
+        assert "streamlit/static/.DS_Store" not in shipped
 
     @pytest.mark.slow
     def test_built_wheel_contains_vendored_meta_skill(self, tmp_path: Path) -> None:
@@ -4412,9 +4536,9 @@ class TestMetaSkillPackaging:
         build the wheel and assert both files are inside it, and that
         repo-only files under ``.agents`` are not.
 
-        Also assert dashboard-metrics/.streamlit/config.toml is in the wheel.
-        Python's default glob skips hidden directories, so a package-data pattern
-        alone can omit that sample theme.
+        Also assert the templates' ``.streamlit/config.toml`` files are in the
+        wheel. Python's default glob skips hidden directories, so a package-data
+        pattern alone can omit those sample themes.
         """
         import shutil
         import zipfile
@@ -4457,9 +4581,32 @@ class TestMetaSkillPackaging:
         assert f"{meta}/SKILL.md" in names
         assert f"{meta}/scripts/discover.py" in names
         assert f"{content}/SKILL.md" in names
-        assert (
-            f"{content}/assets/templates/apps/dashboard-metrics/.streamlit/config.toml"
-        ) in names
+        apps = f"{content}/assets/templates/apps"
+        assert f"{apps}/dashboard-metrics/.streamlit/config.toml" in names
+        assert f"{apps}/dashboard-revenue/.streamlit/config.toml" in names
+        assert f"{apps}/compute-demand-simulator/.streamlit/config.toml" in names
+        # These templates import helper modules next to their entrypoints.
+        for template, modules in (
+            ("dashboard-revenue", ("components", "charts", "data")),
+            ("compute-demand-simulator", ("model",)),
+            ("act-review-queue", ("store", "review")),
+            ("chat-analyst", ("agent",)),
+        ):
+            for module in modules:
+                assert f"{apps}/{template}/{module}.py" in names
+
+        starter = f"{content}/assets/templates/project-starter"
+        for rel_path in self._PROJECT_STARTER_FILES:
+            assert f"{starter}/{rel_path}" in names
+
+        # Ensure local dev caches never leak into the wheel under .agents/.
+        cache_leaks = [
+            name
+            for name in names
+            if name.startswith("streamlit/.agents/")
+            and not self._DISALLOWED_CACHE_DIRS.isdisjoint(Path(name).parts)
+        ]
+        assert cache_leaks == []
 
         allowed_prefixes = (f"{meta}/", f"{content}/")
         unexpected = [
@@ -4471,10 +4618,18 @@ class TestMetaSkillPackaging:
         ]
         assert unexpected == []
 
-    def test_dashboard_metrics_theme_matches_dense_dashboard(self) -> None:
-        """dashboard-metrics config.toml must stay a copy of dense-dashboard.toml.
+    @pytest.mark.parametrize(
+        ("template", "theme"),
+        [
+            ("dashboard-metrics", "dense-dashboard"),
+            ("dashboard-revenue", "bi-dashboard"),
+            ("compute-demand-simulator", "warm-editorial"),
+        ],
+    )
+    def test_template_theme_matches_preset(self, template: str, theme: str) -> None:
+        """A template's config.toml must stay a copy of its theme preset.
 
-        The sample adds a provenance comment; compare bodies after stripping
+        The sample may add a provenance comment; compare bodies after stripping
         leading comments so the two theme files cannot drift silently.
         """
         skill_root = (
@@ -4489,17 +4644,12 @@ class TestMetaSkillPackaging:
             / "assets"
             / "templates"
             / "apps"
-            / "dashboard-metrics"
+            / template
             / ".streamlit"
             / "config.toml"
         )
         source = (
-            skill_root
-            / "assets"
-            / "templates"
-            / "themes"
-            / "configs"
-            / "dense-dashboard.toml"
+            skill_root / "assets" / "templates" / "themes" / "configs" / f"{theme}.toml"
         )
         assert sample.is_file()
         assert source.is_file()
@@ -4560,3 +4710,235 @@ class TestVendoredMetaSkillDiscovery:
         assert os.path.realpath(result.stdout.strip()) == os.path.realpath(
             content_skill
         )
+
+
+@pytest.mark.parametrize(
+    "install",
+    [skills._install_skill_symlink, skills._install_skill_copy],
+    ids=["symlink", "copy"],
+)
+def test_install_skips_symlink_not_named_after_a_bundled_skill(
+    tmp_path: Path, mock_source_skills_dir: Path, install: Callable[..., object]
+) -> None:
+    """A symlink whose name is not a bundled skill is someone else's: it is
+    skipped and left pointing where it did.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "skills"
+    target_dir.mkdir()
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    target = target_dir / "developing-with-streamlit"
+    target.symlink_to(unrelated, target_is_directory=True)
+    result = skills._InstallResult()
+
+    install(
+        "developing-with-streamlit",
+        mock_source_skills_dir,
+        target_dir,
+        result,
+        {"another-bundled-skill"},
+    )
+
+    assert target.resolve() == unrelated.resolve()
+    assert len(result.skipped) == 1
+    assert result.skipped[0].endswith("(existing symlink)")
+    assert not result.installed
+
+
+def test_symlink_install_replaces_owned_symlink_that_cannot_be_resolved(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A Streamlit-owned symlink whose resolution fails is replaced by a link
+    to the bundled source rather than aborting the install.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "project" / ".agents" / "skills"
+    target_dir.mkdir(parents=True)
+    target = target_dir / "developing-with-streamlit"
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    target.symlink_to(unrelated, target_is_directory=True)
+    real_resolve = Path.resolve
+
+    def resolve(path: Path, *args: Any, **kwargs: Any) -> Path:
+        if path == target:
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return real_resolve(path, *args, **kwargs)
+
+    result = skills._InstallResult()
+    with patch.object(Path, "resolve", autospec=True, side_effect=resolve):
+        success = skills._install_skill_symlink(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert success
+    assert len(result.installed) == 1
+    assert not result.up_to_date
+    assert (
+        target.resolve()
+        == (mock_source_skills_dir / "developing-with-streamlit").resolve()
+    )
+
+
+def test_symlink_install_uses_absolute_source_when_no_relative_path_exists(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """When no relative path links the target to the source, such as across
+    Windows drives, the symlink points at the absolute resolved source.
+    """
+    _skip_if_symlinks_not_supported(tmp_path)
+    target_dir = tmp_path / "project" / ".agents" / "skills"
+    source = mock_source_skills_dir / "developing-with-streamlit"
+    result = skills._InstallResult()
+
+    with patch.object(
+        skills.os.path,
+        "relpath",
+        side_effect=ValueError("path is on mount 'C:', start on mount 'D:'"),
+    ):
+        success = skills._install_skill_symlink(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    target = target_dir / "developing-with-streamlit"
+    assert success
+    assert os.readlink(target) == os.path.realpath(source)
+
+
+def test_copy_install_clears_stale_temp_dir_before_replacing(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A temp dir left by an interrupted update is discarded, so none of its
+    files leak into the replaced skill.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    stale_temp = target_dir / ".developing-with-streamlit.tmp"
+    stale_temp.mkdir()
+    (stale_temp / "stale.txt").write_text("leftover", encoding="utf-8")
+    result = skills._InstallResult()
+
+    with patch("pathlib.Path.home", return_value=tmp_path):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert sorted(p.name for p in target.iterdir()) == ["SKILL.md"]
+    assert (target / "SKILL.md").read_text(encoding="utf-8") == "# Test Skill\n"
+    assert not stale_temp.exists()
+    assert len(result.installed) == 1
+
+
+def test_copy_install_failing_mid_copy_removes_partial_temp_and_keeps_old(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """A copy that fails partway into the temp dir removes the partial temp
+    copy, keeps the working installation, and records the errno's reason.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    temp = target_dir / ".developing-with-streamlit.tmp"
+
+    def partial_copy(source: Path, destination: Path) -> None:
+        Path(destination).mkdir()
+        (Path(destination) / "SKILL.md").write_text("# Part", encoding="utf-8")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    result = skills._InstallResult()
+    with (
+        patch("pathlib.Path.home", return_value=tmp_path),
+        patch.object(skills.shutil, "copytree", side_effect=partial_copy),
+    ):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert (target / "SKILL.md").read_text(encoding="utf-8") == "# Old version\n"
+    assert not temp.exists()
+    assert result.write_reasons == {"write_no_space"}
+    assert not result.installed
+
+
+def test_copy_install_keeps_temp_copy_when_swap_fails_after_old_is_removed(
+    tmp_path: Path, mock_source_skills_dir: Path
+) -> None:
+    """When the old copy is already gone and the rename fails, the complete temp
+    copy is kept, so the user is not left without any skill.
+    """
+    target_dir = tmp_path / "target" / "skills"
+    target = target_dir / "developing-with-streamlit"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("# Old version\n", encoding="utf-8")
+    temp = target_dir / ".developing-with-streamlit.tmp"
+    result = skills._InstallResult()
+
+    with (
+        patch("pathlib.Path.home", return_value=tmp_path),
+        patch.object(
+            skills.Path,
+            "rename",
+            side_effect=OSError(errno.EACCES, "Permission denied"),
+        ),
+    ):
+        skills._install_skill_copy(
+            "developing-with-streamlit",
+            mock_source_skills_dir,
+            target_dir,
+            result,
+            {"developing-with-streamlit"},
+        )
+
+    assert not target.exists()
+    assert (temp / "SKILL.md").read_text(encoding="utf-8") == "# Test Skill\n"
+    assert any("copy failed" in entry for entry in result.errored)
+
+
+def test_global_install_fails_when_no_target_was_written(
+    tmp_path: Path, mock_meta_skill_dir: Path
+) -> None:
+    """If every target fails, the install fails even when none of them is the
+    authoritative one, instead of reporting a silent success.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+
+    with (
+        patch("pathlib.Path.home", return_value=home),
+        patch.object(skills, "_get_meta_skill_dir", return_value=mock_meta_skill_dir),
+        patch.object(
+            skills,
+            "_authoritative_global_target_dir",
+            return_value=tmp_path / "not-a-target",
+        ),
+        patch.object(
+            skills.shutil,
+            "copytree",
+            side_effect=OSError(errno.EACCES, "Permission denied"),
+        ),
+        pytest.raises(skills.InstallError) as exc,
+    ):
+        skills._install_global_skills(yes=True)
+
+    assert exc.value.reason == "write_denied"
+    assert ".agents/skills" in exc.value.format_message().replace("\\", "/")

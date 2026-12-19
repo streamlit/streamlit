@@ -35,7 +35,7 @@ export const StyledVisuallyHidden = styled.span({
   padding: 0,
   margin: "-1px",
   overflow: "hidden",
-  clip: "rect(0, 0, 0, 0)",
+  clipPath: "inset(50%)",
   whiteSpace: "nowrap",
   border: 0,
 })
@@ -104,6 +104,7 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
     WebkitTextFillColor: theme.colors.fadedText40,
     // Prevent browsers from applying a gray background to disabled inputs
     backgroundColor: "transparent",
+    "::placeholder": { color: theme.colors.fadedText40 },
   },
 }))
 
