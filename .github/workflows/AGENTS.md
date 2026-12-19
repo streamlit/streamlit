@@ -151,7 +151,7 @@ runner's system Python.
 |----------|---------|-------------|
 | `ai-pr-review.yml` | `ai-review`/`ai-final-review` label or manual | AI-powered code and product-alignment review using Cursor CLI; `ai-final-review` auto-approves eligible non-fork PRs up to 3,000 changed lines (`change:feature` + `impact:users` requires `qa-approved`, `change:spec` excluded) |
 | `ai-qa-testing.yml` | `ai-qa-test` label or manual | AI-powered QA testing on PR branches; sets `qa-approved` on `PASS` and removes it on non-`PASS` outcomes (adding `do-not-merge` on `FAIL`) |
-| `ai-issue-triage.yml` | `ai-review` label on issue or manual | AI-powered issue triage (duplicates, labels) |
+| `ai-issue-triage.yml` | `ai-review` label on issue or manual | AI-powered issue triage following `wiki/issue-triage.md`: type, feature, and area labels and related issues for every issue. The agent analyzes bug reports in the code, and untriaged bugs get a triage outcome (`status:confirmed` with a priority, or `status:cannot-reproduce` with `status:awaiting-user-response`) |
 | `ai-update-docs.yml` | Weekly (Tuesdays) or manual | AI-powered documentation review; weekly/full mode uses recently merged PRs as leads, including bundled skills |
 | `ai-fix-flaky-e2e-tests.yml` | Weekly (Fridays) or manual | AI-powered flaky E2E test diagnosis and fixing |
 | `ai-fix-nightly.yml` | Failed `nightly.yml` run or manual | AI-powered nightly failure triage: reruns transient failures, opens a fix PR for real breakages |
