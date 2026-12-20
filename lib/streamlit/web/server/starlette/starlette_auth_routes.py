@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -91,6 +92,12 @@ _NO_TOKENS_STORED_WARNING: Final = (
     "exceed the Cookie header limit. Logout won't send id_token_hint, and "
     "st.user.tokens won't include any configured tokens. %s %s"
 )
+# Microsoft Entra ID's multi-tenant metadata ("common" and "organizations")
+# gives the issuer as a template with this placeholder for the tenant ID.
+_ENTRA_TENANT_ID_PLACEHOLDER: Final = "{tenantid}"
+_GUID_PATTERN: Final = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
 
 
 def _normalize_nested_config(value: Any) -> Any:
@@ -115,6 +122,37 @@ def _looks_like_provider_section(value: dict[str, Any]) -> bool:
     return any(key in value for key in provider_keys)
 
 
+def _is_valid_entra_tenant_issuer(
+    claims: Any, iss: Any, issuer_template: str, jwks: dict[str, Any] | None
+) -> bool:
+    """Return whether ``iss`` is valid for Entra's ``{tenantid}`` issuer template.
+
+    Follows Microsoft's rules for multi-tenant apps:
+
+    - The ``tid`` claim is a GUID.
+    - ``iss`` equals the metadata issuer with ``{tenantid}`` replaced by ``tid``.
+    - The signing key is in ``jwks``. If it has an ``issuer`` (Entra's v1.0
+      keys don't), that issuer matches ``iss`` the same way.
+
+    See https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-the-issuer
+    """
+    tid = claims.get("tid")
+    if not isinstance(tid, str) or not _GUID_PATTERN.fullmatch(tid):
+        return False
+    if iss != issuer_template.replace(_ENTRA_TENANT_ID_PLACEHOLDER, tid):
+        return False
+    kid = claims.header.get("kid")
+    signing_key = next(
+        (key for key in (jwks or {}).get("keys", []) if key.get("kid") == kid), None
+    )
+    if signing_key is None:
+        return False
+    key_issuer = signing_key.get("issuer")
+    return key_issuer is None or (
+        key_issuer.replace(_ENTRA_TENANT_ID_PLACEHOLDER, tid) == iss
+    )
+
+
 @lru_cache(maxsize=1)
 def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
     """Create a Starlette OAuth class with Streamlit-specific OIDC behavior."""
@@ -131,6 +169,42 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
             if "S256" in (metadata.get("code_challenge_methods_supported") or []):
                 self.client_kwargs["code_challenge_method"] = "S256"
             return metadata
+
+        async def parse_id_token(
+            self,
+            token: dict[str, Any],
+            nonce: str | None,
+            claims_options: dict[str, Any] | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            """Accept ID tokens from any tenant for Entra multi-tenant metadata.
+
+            Entra's ``common`` and ``organizations`` metadata give the issuer
+            as the ``{tenantid}`` template, and Authlib compares ``iss`` to it
+            literally, so it rejects every token. Authlib leaves this to the
+            client (https://github.com/authlib/authlib/issues/605). Other
+            issuers, and callers that pass ``claims_options``, keep Authlib's
+            exact match.
+            """
+            metadata = await self.load_server_metadata()
+            issuer = metadata.get("issuer")
+            if (
+                claims_options is None
+                and isinstance(issuer, str)
+                and _ENTRA_TENANT_ID_PLACEHOLDER in issuer
+            ):
+                claims_options = {
+                    "iss": {
+                        # Read the key set when the hook runs, because Authlib
+                        # refetches it if the token's key ID is unknown.
+                        "validate": lambda claims, iss: _is_valid_entra_tenant_issuer(
+                            claims, iss, issuer, self.server_metadata.get("jwks")
+                        )
+                    }
+                }
+            return await super().parse_id_token(
+                token, nonce, claims_options=claims_options, **kwargs
+            )
 
     class StreamlitStarletteOAuth(starlette_client.OAuth):  # type: ignore[misc]
         oauth2_client_cls = StreamlitStarletteOAuth2App
