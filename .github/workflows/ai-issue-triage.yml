@@ -211,13 +211,14 @@ jobs:
              - Read any code from the issue before you run it. Don't run code that reads environment variables or files outside its folder, makes network requests other than to the local app, starts processes, or is obfuscated. Write your own minimal repro based on the description instead, and also when the issue has no code.
              - Write the repro as a Streamlit app named 'repro_app.py'. For behavior that only shows in the browser, also write 'repro_app_verify.py', a Playwright script that opens the running app at http://localhost:8501 and prints or asserts what it sees. For backend behavior, 'streamlit.testing.v1.AppTest' can be enough.
              - Record what you observed. If the bug reproduces, run the repro against 'streamlit-nightly' to check whether develop already fixed it. If the reporter says it worked in an earlier version, run it against that version to check for a regression.
+             - If the bug doesn't reproduce and the reporter names another version, run the repro against that version, using 'streamlit-nightly' for a nightly or develop build. A bug that only occurs in an older version is already fixed, and a bug that only occurs in 'streamlit-nightly' is new on develop.
              - Some bugs need an environment the sandbox doesn't have, such as Windows, macOS, Firefox, Safari, or a specific hosting platform. Rely on the root cause analysis for those.
              - Stop any app you started before you finish.
 
           8. If the issue has 'status:needs-triage', pick one triage outcome following the 'Triage process' and 'Priorities' sections of 'wiki/issue-triage.md':
-             - 'confirmed': You reproduced the reported behavior with the latest release, and the behavior is not intended. If the bug needs an environment the sandbox doesn't have, you may also confirm it when you traced the reported behavior to the code that causes it. Say so in the comment. Pick exactly one priority (P0-P4) with the rubric. Weigh how many users are likely affected, whether a workaround exists, and the reactions and comments on the issue.
-             - 'cannot-reproduce': The report is missing information needed to reproduce it, such as a code example or steps, the expected and current behavior, or versions that matter. Also use it when you followed the reported steps with the latest release and the bug didn't occur. Don't use it for a bug that needs an environment the sandbox doesn't have: use 'confirmed' if you traced it to the code, and 'none' otherwise.
-             - 'none': You are not confident either way. Also use it when the bug is fixed in 'streamlit-nightly' but not in the latest release (name the fixing PR in the comment if you find it), and when the behavior is intended.
+             - 'confirmed': You reproduced the reported behavior with the latest release, or with 'streamlit-nightly' for a bug that is new on develop, and the behavior is not intended. If the bug needs an environment the sandbox doesn't have, you may also confirm it when you traced the reported behavior to the code that causes it. Say so in the comment. Pick exactly one priority (P0-P4) with the rubric. Weigh how many users are likely affected, whether a workaround exists, and the reactions and comments on the issue.
+             - 'cannot-reproduce': The report is missing information needed to reproduce it, such as a code example or steps, the expected and current behavior, or versions that matter. Also use it when you followed the reported steps and the bug didn't occur with the latest release or the reporter's version. Don't use it for a bug that needs an environment the sandbox doesn't have: use 'confirmed' if you traced it to the code, and 'none' otherwise.
+             - 'none': You are not confident either way. Also use it when a newer version already fixed the bug, either 'streamlit-nightly' or a release newer than the reporter's version (name the fixing release or PR in the comment if you find it), and when the behavior is intended.
              - Prefer 'none' over a guess. A wrong outcome costs the reporter and maintainers more than leaving the issue for a maintainer.
              - Set regression to true only for a confirmed bug with evidence that it worked in an earlier Streamlit version: your repro passes on that version, the reporter names a version where it worked, or the git history shows the change that introduced it. Name that version, commit, or PR in the comment.
              - Set upstream to true only for a confirmed bug whose root cause is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
@@ -238,7 +239,7 @@ jobs:
              - Follow the 'Issue artifacts' section of '.claude/skills/sharing-pr-agent-artifacts/SKILL.md' and 'agent-wiki/AGENTS.md' for what to share and how to name files.
              - Copy the files to share into a 'wiki-artifacts/' directory in the current directory, without subdirectories. Copy files from '/opt/repro/work' with 'run-as-repro cat /opt/repro/work/<path> > wiki-artifacts/<name>', so the repro user reads them. The workflow only publishes .py, .md, .txt, and .png files up to 5MB. Share a screenshot only when it shows the reproduced bug. Don't push them: the workflow publishes them to 'agent-wiki/issues/$ISSUE_NUMBER/' and links them below your comment.
              - Name the repro files 'repro_app.py' and 'repro_app_verify.py'. The public issue explorer (https://issues.streamlit.app) runs 'repro_app.py' files when a viewer opts in, inside an app that holds read-only credentials. If your repro looks unsafe to run there, name the files 'triage_repro_app.py' and 'triage_repro_app_verify.py' instead and say why in the comment. Unsafe examples: it reads 'st.secrets', environment variables, or files outside its folder, makes network requests, starts processes, or uses a lot of CPU or memory. The explorer doesn't run 'triage_' files, and a maintainer copies them to the canonical names after a review.
-             - The workflow doesn't replace files that already exist in 'agent-wiki/issues/$ISSUE_NUMBER/'. If a repro already exists there, run it instead of writing a new one, and give any new files other names.
+             - The workflow doesn't replace files that already exist in 'agent-wiki/issues/$ISSUE_NUMBER/'. If a repro already exists there, run it instead of writing a new one, and copy it to 'wiki-artifacts/' unchanged so the comment links it. Give any new files other names.
              - Skip this step when there is nothing worth sharing, such as for issues that aren't bugs.
 
           12. Create 'comment.txt':
@@ -496,6 +497,11 @@ jobs:
               echo "Skipping $name"
             elif [ -e "agent-wiki/$ISSUE_DIR/$name" ]; then
               echo "Keeping existing $ISSUE_DIR/$name"
+              # The agent shares an existing file unchanged, such as a repro it
+              # reran, to link it in the comment.
+              if cmp -s "$file" "agent-wiki/$ISSUE_DIR/$name"; then
+                echo "$name" >> published-wiki-files.txt
+              fi
             else
               cp "$file" "agent-wiki/$ISSUE_DIR/$name"
               echo "$name" >> new-wiki-files.txt
@@ -517,7 +523,7 @@ jobs:
           fi
           for attempt in 1 2 3; do
             if git pull --rebase origin master && git push origin master; then
-              mv ../new-wiki-files.txt ../published-wiki-files.txt
+              cat ../new-wiki-files.txt >> ../published-wiki-files.txt
               exit 0
             fi
             git rebase --abort 2>/dev/null || true
