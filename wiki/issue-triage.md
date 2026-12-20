@@ -17,8 +17,6 @@ Every issue has exactly one main type label.
 | `type:docs` | Changes to the docs or docstrings |
 | `type:question` | Usage questions that belong in the [forum](https://discuss.streamlit.io/) |
 | `type:no-streamlit-issue` | Not a valid issue, such as a debugging question or a problem outside Streamlit |
-| `type:possible-component` | Requests that could be built as a custom component |
-| `type:kudos` | Positive feedback |
 
 Add `type:regression` alongside `type:bug` when a confirmed bug worked as expected in an earlier Streamlit version.
 
@@ -37,7 +35,6 @@ Every issue needs at least one `feature:*` or `area:*` label. Use `feature:*` fo
 | `status:awaiting-team-response` | Waiting for the team to answer |
 | `status:intended-behavior` | The reported behavior is intended |
 | `status:duplicate` | Duplicate of another issue |
-| `status:likely` | Enhancement we will probably build, with no timeline yet |
 | `status:unlikely` | Enhancement we will probably not build, but want feedback on |
 
 The other `status:*` labels are for community PRs.

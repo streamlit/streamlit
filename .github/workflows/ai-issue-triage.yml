@@ -136,7 +136,7 @@ jobs:
           4. Read the open_issues.csv file to understand existing issues, their descriptions, the applied labels.
 
           5. Analyze the issue:
-             - Determine the issue type: bug, enhancement, docs, question, no-streamlit-issue, possible-component, or kudos. Judge it from the content, not only from the labels the issue template added. For example, a bug report that asks for new behavior is an enhancement.
+             - Determine the issue type: bug, enhancement, docs, question, or no-streamlit-issue. Judge it from the content, not only from the labels the issue template added. For example, a bug report that asks for new behavior is an enhancement.
              - Identify the relevant feature area(s)
              - Find up to 3 potentially duplicates or existing issues that are closely related to this issue ($ISSUE_NUMBER).
                Its fine to also suggest 0 issues if no related issues or duplicates are found.
@@ -164,7 +164,7 @@ jobs:
 
           9. Create 'triage.json' using this exact structure:
              {\"type\": \"bug\", \"outcome\": \"confirmed\", \"priority\": \"P3\", \"regression\": false, \"upstream\": false}
-             - 'type' is the issue type from step 5: 'bug', 'enhancement', 'docs', 'question', 'no-streamlit-issue', 'possible-component', or 'kudos'.
+             - 'type' is the issue type from step 5: 'bug', 'enhancement', 'docs', 'question', or 'no-streamlit-issue'.
              - 'outcome' is 'confirmed', 'cannot-reproduce', or 'none' from step 7. Use 'none' when you skipped step 7.
              - 'priority' is one of 'P0', 'P1', 'P2', 'P3', or 'P4' for 'confirmed', and null otherwise.
              - 'regression' and 'upstream' are true or false.
@@ -292,7 +292,7 @@ jobs:
             exit 0
           fi
 
-          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue|possible-component|kudos'
+          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue'
           if ! [[ "$TYPE" =~ ^($ISSUE_TYPES)$ ]]; then
             echo "Warning: Unknown issue type '$TYPE', skipping triage outcome"
             exit 0
