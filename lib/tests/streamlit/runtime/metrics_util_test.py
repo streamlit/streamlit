@@ -1536,6 +1536,50 @@ def test_create_page_profile_message_sets_uncaught_exception() -> None:
     assert msg.page_profile.uncaught_exception == exc_text
 
 
+def test_attributions_to_check_has_no_duplicates() -> None:
+    """Every attribution name is listed once."""
+    duplicates = [
+        name
+        for name, count in Counter(metrics_util._ATTRIBUTIONS_TO_CHECK).items()
+        if count > 1
+    ]
+    assert duplicates == []
+
+
+def test_create_page_profile_message_reports_imported_attributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report names from ``_ATTRIBUTIONS_TO_CHECK`` present in ``sys.modules``,
+    including dotted submodule names, and exclude everything else.
+    """
+    # Make sure a listed module is absent even if it is installed and imported.
+    monkeypatch.delitem(sys.modules, "pyathena", raising=False)
+    monkeypatch.setitem(sys.modules, "trino", MagicMock())
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", MagicMock())
+    monkeypatch.setitem(sys.modules, "not_a_listed_package", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    attributions = set(msg.page_profile.attributions)
+    assert {"trino", "google.cloud.bigquery"} <= attributions
+    assert "pyathena" not in attributions
+    assert "not_a_listed_package" not in attributions
+    assert attributions <= set(metrics_util._ATTRIBUTIONS_TO_CHECK)
+
+
+def test_create_page_profile_message_attributes_psycopg_by_import_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attribute Psycopg 3 under its actual import name, ``psycopg``."""
+    monkeypatch.setitem(sys.modules, "psycopg", MagicMock())
+    monkeypatch.setitem(sys.modules, "psycopg3", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert "psycopg" in msg.page_profile.attributions
+    assert "psycopg3" not in msg.page_profile.attributions
+
+
 def test_create_page_profile_message_reports_agent_api_usage() -> None:
     """``agent_api_usage`` carries the process's agent API counts, and is unset
     while nothing has been counted.
@@ -1566,12 +1610,16 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     ctx = create_mock_script_run_ctx()
     stats = ctx.shared.stats.current_thread_stats().cache
     stats.open_call(0.0)
-    stats.cache_data.calls = 3
+    stats.cache_data.calls = 5
     stats.cache_data.hits = 2
-    stats.cache_data.misses = 1
+    stats.cache_data.misses = 3
     stats.cache_data.stale_hits = 1
+    stats.cache_data.expired_misses = 1
+    stats.cache_data.add_expired_compute_time(1.5, 1.0)
+    stats.cache_data.evicted_misses = 2
+    stats.cache_data.evicted_miss_compute_time = 0.5
     stats.cache_data.compute_time = 1.5
-    stats.cache_data.longest_compute_time = 1.5
+    stats.cache_data.longest_compute_time = 1.0
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
     stats.close_call(2.0, 1.751)
@@ -1583,14 +1631,42 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     usage = msg.page_profile.cache_usage
     assert not usage.HasField("cache_resource")
     assert usage.cache_data.hits == 2
-    assert usage.cache_data.misses == 1
+    assert usage.cache_data.misses == 3
     assert usage.cache_data.stale_hits == 1
+    assert usage.cache_data.expired_misses == 1
+    assert usage.cache_data.evicted_misses == 2
+    assert usage.cache_data.evicted_miss_compute_time == 500_000
+    assert list(usage.cache_data.expired_miss_compute_time_by_staleness) == [
+        0,
+        1_000_000,
+        0,
+        0,
+        0,
+    ]
     assert usage.cache_data.compute_time == 1_500_000
-    assert usage.cache_data.longest_compute_time == 1_500_000
+    assert usage.cache_data.longest_compute_time == 1_000_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
     # The compute, wait and overhead times minus the async overlap.
     assert usage.time == pytest.approx(1_626_000, abs=1)
+
+
+def test_create_page_profile_message_sends_no_staleness_without_expired_misses() -> (
+    None
+):
+    """A cache type with no expired misses sends an empty staleness list."""
+    ctx = create_mock_script_run_ctx()
+    stats = ctx.shared.stats.current_thread_stats().cache
+    stats.cache_resource.calls = 1
+    stats.cache_resource.misses = 1
+    stats.cache_resource.compute_time = 0.5
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    usage = msg.page_profile.cache_usage.cache_resource
+    assert usage.misses == 1
+    assert list(usage.expired_miss_compute_time_by_staleness) == []
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:

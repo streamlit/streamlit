@@ -381,7 +381,6 @@ class FormSubmitButtonTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
             ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
             ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
             ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),

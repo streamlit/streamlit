@@ -114,7 +114,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     "altair_chart": {"altair_chart": _CONTENT, "theme": _PRESENTATION},
     "audio": {"sample_rate": _ENCODING},
     "button": {"size": _PRESENTATION},
-    "card": {"background": _PRESENTATION},
+    "card": {"elevated": _PRESENTATION},
     "checkbox": {"value": _STARTING_VALUE},
     "code": {"wrap_lines": _PRESENTATION},
     "color_picker": {"value": _STARTING_VALUE},

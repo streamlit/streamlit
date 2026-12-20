@@ -17,6 +17,8 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import random
+import secrets
 import sys
 import unittest
 import warnings
@@ -27,20 +29,23 @@ import pytest
 
 from streamlit import auth_util
 from streamlit.auth_util import (
+    COOKIE_HEADER_SEPARATOR,
+    MAX_COOKIE_BYTES,
     AuthCache,
-    _calculate_signing_overhead,
-    _set_split_cookie,
+    _plan_cookie,
     generate_default_provider_section,
     get_cookie_with_chunks,
     get_expose_tokens_config,
     get_redirect_uri,
     get_signing_secret,
+    get_tokens_to_store,
     is_authlib_installed,
     set_cookie_with_chunks,
     validate_auth_credentials,
 )
 from streamlit.errors import StreamlitAuthError
 from streamlit.runtime.secrets import AttrDict
+from streamlit.web.server.starlette.starlette_app_utils import create_signed_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -59,6 +64,7 @@ _REQUIRES_JOSERFC = pytest.mark.skipif(
 # Simulates realistic cookie signing overhead (~100 bytes for signature, timestamp, etc.)
 MOCK_SIGNING_OVERHEAD = 100
 TEST_COOKIE_ATTR_SIZE = len("; Path=/; HttpOnly")
+TEST_COOKIE_HEADER_LIMIT = 8192 - 512
 
 
 def create_realistic_signed_value(name: str, value: str) -> bytes:
@@ -256,17 +262,70 @@ class ExposeTokensConfigTest(unittest.TestCase):
             )
 
 
+@pytest.mark.parametrize(
+    ("expose_tokens_config", "token_payload", "expected"),
+    [
+        (
+            None,
+            {"id_token": "test-id-token", "access_token": "test-access-token"},
+            {"id_token": "test-id-token"},
+        ),
+        (
+            ["access"],
+            {"id_token": "test-id-token", "access_token": "test-access-token"},
+            {"id_token": "test-id-token", "access_token": "test-access-token"},
+        ),
+        (
+            None,
+            {},
+            {},
+        ),
+        (
+            ["access"],
+            {"access_token": "test-access-token"},
+            {"access_token": "test-access-token"},
+        ),
+        (
+            ["access"],
+            {"id_token": None, "access_token": 12345},
+            {},
+        ),
+    ],
+    ids=[
+        "default_keeps_only_id_token",
+        "access_exposed_keeps_both",
+        "empty_payload_returns_empty",
+        "only_access_token_in_payload",
+        "non_string_tokens_ignored",
+    ],
+)
+def test_get_tokens_to_store(
+    expose_tokens_config: list[str] | None,
+    token_payload: dict[str, Any],
+    expected: dict[str, str],
+) -> None:
+    """Verify tokens are stored based on expose_tokens configuration and payload."""
+    secrets_config: dict[str, Any] = {
+        "redirect_uri": "http://localhost:8501/oauth2callback",
+        "cookie_secret": "test_cookie_secret",
+    }
+    if expose_tokens_config is not None:
+        secrets_config["expose_tokens"] = expose_tokens_config
+
+    with patch(
+        "streamlit.auth_util.secrets_singleton",
+        MagicMock(
+            load_if_toml_exists=MagicMock(return_value=True),
+            get=MagicMock(return_value=secrets_config),
+        ),
+    ):
+        result = get_tokens_to_store(token_payload)
+
+    assert result == expected
+
+
 class CookieChunkingTest(unittest.TestCase):
     """Test cookie chunking functionality."""
-
-    def test_calculate_signing_overhead(self):
-        """Test that signing overhead is calculated correctly from the signing function."""
-        # The overhead should be the signed size minus base64 size of the test value
-        # base64("x") = "eA==" which is 4 bytes
-        overhead = _calculate_signing_overhead(
-            create_realistic_signed_value, "test_cookie"
-        )
-        assert overhead == MOCK_SIGNING_OVERHEAD
 
     def test_set_cookie_with_chunks_small_cookie(self):
         """Test that small cookies are set without chunking."""
@@ -282,6 +341,7 @@ class CookieChunkingTest(unittest.TestCase):
             "test_cookie",
             small_data,
             cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
         # Should only have the main cookie, no chunks
@@ -291,14 +351,12 @@ class CookieChunkingTest(unittest.TestCase):
         assert json.loads(cookies["test_cookie"]) == small_data
 
     def test_set_cookie_with_chunks_large_cookie(self):
-        """Test that large cookies are split into chunks."""
+        """Store a large compressible cookie in one compressed cookie instead of splitting it."""
         cookies: dict[str, str] = {}
 
         def mock_set_cookie(name: str, value: str) -> None:
             cookies[name] = value
 
-        # Create data large enough to exceed the 4096 byte cookie limit after signing
-        # With ~100 byte overhead and base64 expansion (4/3), we need ~3000+ raw bytes
         large_data = {"key": "x" * 5000}
         set_cookie_with_chunks(
             mock_set_cookie,
@@ -306,19 +364,16 @@ class CookieChunkingTest(unittest.TestCase):
             "test_cookie",
             large_data,
             cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
-        # Main cookie should exist (contains chunk count marker)
-        assert "test_cookie" in cookies
-        chunk_count = int(cookies["test_cookie"].split("-")[1])
-        assert chunk_count > 1  # Should have multiple chunks
-
-        # Verify all chunks exist (1, 2, ..., chunk_count)
-        for i in range(1, chunk_count + 1):
-            assert f"test_cookie_{i}" in cookies
+        # The repeating payload compresses below the per-cookie limit, so one
+        # compressed cookie holds it.
+        assert set(cookies) == {"test_cookie"}
+        assert cookies["test_cookie"].startswith("z:")
 
     def test_set_cookie_with_chunks_respects_cookie_attr_size(self):
-        """Test that larger cookie attributes trigger chunking sooner."""
+        """Larger cookie attributes switch a cookie from plain JSON to compressed storage sooner."""
         cookie_name = "test_cookie"
         larger_cookie_attr_size = TEST_COOKIE_ATTR_SIZE + 32
         payload_size = 1
@@ -352,9 +407,10 @@ class CookieChunkingTest(unittest.TestCase):
             cookie_name,
             data,
             cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
-        assert not default_cookies[cookie_name].startswith("chunks-")
+        assert json.loads(default_cookies[cookie_name]) == data
 
         larger_cookies: dict[str, str] = {}
 
@@ -367,9 +423,29 @@ class CookieChunkingTest(unittest.TestCase):
             cookie_name,
             data,
             cookie_attr_size=larger_cookie_attr_size,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
-        assert larger_cookies[cookie_name].startswith("chunks-")
+        assert larger_cookies[cookie_name].startswith("z:")
+
+    def test_set_cookie_with_chunks_does_not_log_split_at_info(self) -> None:
+        """Splitting a cookie happens on routine logins, so it logs below INFO."""
+        cookies: dict[str, str] = {}
+
+        def mock_set_cookie(name: str, value: str) -> None:
+            cookies[name] = value
+
+        with self.assertNoLogs(auth_util._LOGGER, level="INFO"):
+            set_cookie_with_chunks(
+                mock_set_cookie,
+                create_realistic_signed_value,
+                "test_cookie",
+                {"token": secrets.token_urlsafe(3000)},
+                cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+                max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
+            )
+
+        assert cookies["test_cookie"].startswith("chunks-")
 
     def test_get_cookie_with_chunks_single_cookie(self):
         """Test retrieving a single (non-chunked) cookie."""
@@ -456,6 +532,7 @@ class CookieChunkingTest(unittest.TestCase):
             "auth_cookie",
             data,
             cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
         # Get the cookie
@@ -464,7 +541,7 @@ class CookieChunkingTest(unittest.TestCase):
         assert json.loads(result) == data
 
     def test_round_trip_large_cookie(self):
-        """Test setting and getting a large cookie that requires chunking."""
+        """Round-trip a large cookie that compresses below the per-cookie limit."""
         cookies: dict[str, bytes] = {}
 
         def mock_set_cookie(name: str, value: str) -> None:
@@ -473,25 +550,155 @@ class CookieChunkingTest(unittest.TestCase):
         def mock_get_cookie(name: str) -> bytes | None:
             return cookies.get(name)
 
-        # Create large data that will require chunking
+        # Large enough to exceed one cookie as plain JSON
         data = {"token": "x" * 5000}
 
-        # Set the cookie (should chunk it)
         set_cookie_with_chunks(
             mock_set_cookie,
             create_realistic_signed_value,
             "auth_cookie",
             data,
             cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
         )
 
-        # Verify chunks were created
         assert "auth_cookie" in cookies
 
-        # Get the cookie (should reconstruct it)
         result = get_cookie_with_chunks(mock_get_cookie, "auth_cookie")
         assert result is not None
         assert json.loads(result) == data
+
+
+def _jwt_like_token(groups: list[str], salt: str) -> str:
+    """Build a JWT-shaped token with a full-size RS256 signature segment."""
+    header = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9"
+    payload = {
+        "iss": "https://authentik.example.com/application/o/streamlit/",
+        "sub": "user-123",
+        "aud": "streamlit",
+        "email": "user@example.com",
+        "groups": groups,
+        "salt": salt,
+    }
+    payload_b64 = (
+        base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    )
+    # Distinct per-token signature bytes, so compression can't reuse one across tokens.
+    signature_bytes = random.Random(salt).randbytes(256)
+    signature = base64.urlsafe_b64encode(signature_bytes).decode().rstrip("=")
+    return f"{header}.{payload_b64}.{signature}"
+
+
+def test_compressible_oidc_tokens_stay_under_websocket_header_limit() -> None:
+    """Large, compressible OIDC tokens are stored in one compressed cookie.
+
+    Signing raw JSON slices separately would lose the redundancy between the two
+    tokens, so the compressed cookie is what keeps the identity and tokens
+    cookies together within the Cookie header limit.
+    """
+    secret = "test-cookie-secret"
+    cookie_name = "_streamlit_user_tokens"
+    cookie_attr_size = len("; Path=/; HttpOnly; SameSite=lax; Max-Age=2592000")
+    groups = [f"authentik-group-{i:03d}-aaaaaaaaaaaaaaaa" for i in range(580)]
+    tokens = {
+        "id_token": _jwt_like_token(groups, "id"),
+        "access_token": _jwt_like_token(groups, "access"),
+    }
+
+    cookies: dict[str, str] = {}
+
+    def set_cookie(name: str, value: str) -> None:
+        cookies[name] = value
+
+    def sign(name: str, value: str) -> bytes:
+        return create_signed_value(secret, name, value)
+
+    plain_cookie = _plan_cookie(sign, cookie_name, json.dumps(tokens))
+    assert plain_cookie.size + cookie_attr_size > MAX_COOKIE_BYTES
+
+    user_bytes = set_cookie_with_chunks(
+        set_cookie,
+        sign,
+        "_streamlit_user",
+        {
+            "email": "user@example.com",
+            "name": "User",
+            "origin": "http://localhost:8501",
+            "is_logged_in": True,
+            "provider": "default",
+        },
+        cookie_attr_size=cookie_attr_size,
+        max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
+    )
+    separator_bytes = len(COOKIE_HEADER_SEPARATOR)
+    tokens_bytes = set_cookie_with_chunks(
+        set_cookie,
+        sign,
+        cookie_name,
+        tokens,
+        cookie_attr_size=cookie_attr_size,
+        max_header_bytes=TEST_COOKIE_HEADER_LIMIT - user_bytes - separator_bytes,
+    )
+
+    cookie_header = COOKIE_HEADER_SEPARATOR.join(
+        f"{name}={sign(name, raw).decode()}" for name, raw in cookies.items()
+    )
+    assert len(cookie_header) == user_bytes + separator_bytes + tokens_bytes
+    assert len(cookie_header) <= TEST_COOKIE_HEADER_LIMIT
+    assert cookies[cookie_name].startswith("z:")
+    assert set(cookies) == {"_streamlit_user", cookie_name}
+
+    def get_unsigned(name: str) -> bytes | None:
+        raw = cookies.get(name)
+        return None if raw is None else raw.encode()
+
+    result = get_cookie_with_chunks(get_unsigned, cookie_name)
+    assert result is not None
+    assert json.loads(result) == tokens
+
+
+def test_incompressible_payload_is_compressed_and_chunked() -> None:
+    """A random payload that stays over 4KiB after compression is split and round-trips."""
+    cookies: dict[str, str] = {}
+
+    def mock_set_cookie(name: str, value: str) -> None:
+        cookies[name] = value
+
+    def mock_get_cookie(name: str) -> bytes | None:
+        raw = cookies.get(name)
+        return None if raw is None else raw.encode()
+
+    data = {"token": secrets.token_urlsafe(3000)}
+    header_bytes = set_cookie_with_chunks(
+        mock_set_cookie,
+        create_realistic_signed_value,
+        "test_cookie",
+        data,
+        cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+        max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
+    )
+
+    assert set(cookies) == {"test_cookie", "test_cookie_1", "test_cookie_2"}
+    assert cookies["test_cookie"] == "chunks-2"
+    assert cookies["test_cookie_1"].startswith("z:")
+    assert header_bytes == len(
+        "; ".join(
+            f"{name}={create_realistic_signed_value(name, value).decode()}"
+            for name, value in cookies.items()
+        )
+    )
+    result = get_cookie_with_chunks(mock_get_cookie, "test_cookie")
+    assert result is not None
+    assert json.loads(result) == data
+
+
+def test_invalid_compressed_cookie_returns_none() -> None:
+    """A corrupted compressed cookie payload is treated as missing."""
+
+    def mock_get_cookie(_name: str) -> bytes | None:
+        return b"z:not-valid-base64!!!"
+
+    assert get_cookie_with_chunks(mock_get_cookie, "c") is None
 
 
 class GenerateDefaultProviderSectionTest(unittest.TestCase):
@@ -962,35 +1169,114 @@ def test_provider_token_raises_install_hint_when_no_jose_backend_available(
         getattr(auth_util, operation)(*args)
 
 
-def test_set_split_cookie_single_chunk_path() -> None:
-    """Cover ``_set_split_cookie`` when the serialized value fits in one chunk.
-
-    The initial signed payload can exceed ``MAX_COOKIE_BYTES`` while the
-    empirically measured signing overhead (from the minimal probe value ``x``)
-    still leaves enough room for the full serialized string in a single chunk.
-    """
+def test_set_cookie_with_chunks_rejects_unsplit_cookie_over_budget() -> None:
+    """A cookie that needs no splitting still raises when it exceeds the budget."""
     set_calls: list[tuple[str, str]] = []
 
-    def mock_set(name: str, val: str) -> None:
-        set_calls.append((name, val))
+    def mock_set(name: str, value: str) -> None:
+        set_calls.append((name, value))
 
-    large_prefix = b"P" * 4500
+    value = {"email": "user@example.com"}
+    needed = len("c=") + len(create_realistic_signed_value("c", json.dumps(value)))
 
-    def mock_create_signed(_name: str, value: str) -> bytes:
-        if value == "x":
-            return b"sig:" + base64.b64encode(value.encode())
-        return large_prefix + base64.b64encode(value.encode())
+    with pytest.raises(StreamlitAuthError) as exc_info:
+        set_cookie_with_chunks(
+            mock_set,
+            create_realistic_signed_value,
+            "c",
+            value,
+            cookie_attr_size=0,
+            max_header_bytes=needed - 1,
+        )
 
-    serialized = json.dumps({"data": "y" * 400})
-    _set_split_cookie(
+    assert str(exc_info.value) == (
+        f"Cookie 'c' needs {needed} bytes of the Cookie request header, but only "
+        f"{needed - 1} bytes are available."
+    )
+    assert set_calls == []
+
+
+def test_set_cookie_with_chunks_compresses_plain_cookie_over_budget() -> None:
+    """A plain cookie under the browser limit but over the budget is compressed to fit."""
+    cookies: dict[str, str] = {}
+
+    def mock_set(name: str, value: str) -> None:
+        cookies[name] = value
+
+    value = {"token": "x" * 2000}
+    plain_bytes = len("c=") + len(create_realistic_signed_value("c", json.dumps(value)))
+
+    header_bytes = set_cookie_with_chunks(
         mock_set,
-        mock_create_signed,
+        create_realistic_signed_value,
         "c",
-        serialized,
-        cookie_attr_size=TEST_COOKIE_ATTR_SIZE,
+        value,
+        cookie_attr_size=0,
+        max_header_bytes=plain_bytes - 1,
     )
 
-    assert set_calls == [("c", serialized)]
+    assert set(cookies) == {"c"}
+    assert cookies["c"].startswith("z:")
+    assert header_bytes < plain_bytes
+
+
+def test_set_cookie_with_chunks_does_not_split_compressed_cookie_over_budget() -> None:
+    """A compressed cookie over the budget raises before any chunk is signed."""
+    signed_names: list[str] = []
+
+    def recording_sign(name: str, value: str) -> bytes:
+        signed_names.append(name)
+        return create_realistic_signed_value(name, value)
+
+    def mock_set(_name: str, _value: str) -> None:
+        raise AssertionError("No cookie should be written")
+
+    with pytest.raises(StreamlitAuthError, match="bytes are available"):
+        set_cookie_with_chunks(
+            mock_set,
+            recording_sign,
+            "c",
+            {"token": secrets.token_urlsafe(10_000)},
+            cookie_attr_size=0,
+            max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
+        )
+
+    # Only the JSON and the compressed form were measured, no chunks.
+    assert signed_names == ["c", "c"]
+
+
+def test_set_cookie_with_chunks_rejects_split_cookie_over_budget() -> None:
+    """A split cookie over the budget raises, and nothing is written."""
+    cookies: dict[str, str] = {}
+
+    def mock_set(name: str, value: str) -> None:
+        cookies[name] = value
+
+    value = {"token": secrets.token_urlsafe(3500)}
+    header_bytes = set_cookie_with_chunks(
+        mock_set,
+        create_realistic_signed_value,
+        "c",
+        value,
+        cookie_attr_size=0,
+        max_header_bytes=TEST_COOKIE_HEADER_LIMIT,
+    )
+    assert cookies["c"] == "chunks-2"
+
+    cookies.clear()
+    with pytest.raises(
+        StreamlitAuthError,
+        match=rf"needs {header_bytes} bytes .* only {header_bytes - 1} bytes",
+    ):
+        set_cookie_with_chunks(
+            mock_set,
+            create_realistic_signed_value,
+            "c",
+            value,
+            cookie_attr_size=0,
+            max_header_bytes=header_bytes - 1,
+        )
+    assert cookies == {}
 
 
 @pytest.mark.parametrize(

@@ -54,9 +54,9 @@ Represents a single browser tab or agent API session.
 
 An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` validates against the session's last snapshot. When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
 
-**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes.
+**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes. For callable entrypoints (`st.App(main)`), `AppSession` registers only the config.toml and secrets.toml listeners. It skips `LocalSourcesWatcher` because the session holds the callable for the process lifetime, so reloading its module on edit would rerun the stale function. It also disables `allow_run_on_save` in session config and legacy `pages/` detection on `PagesManager`.
 
-**Script event loop**: Owns one non-running asyncio loop for the script thread, reused across `ScriptRunner` instances and closed on session shutdown.
+**Script event loop**: Owns one non-running asyncio loop for the script thread, reused across `ScriptRunner` instances and closed on session shutdown. On Emscripten (Pyodide), it reuses the host's running loop instead and never closes it.
 
 **Settle signal**: `is_settled` is true when no `ScriptRunner` exists or is queued and every message of the last run chain has been sent to the client. A run chain is one `ScriptRunner`'s work: callback reruns, `st.rerun()`, `st.switch_page`, and queued fragment runs. Only sessions that call `track_settling()` (agent sessions) keep it.
 
@@ -86,6 +86,8 @@ Executes user scripts in isolated thread.
 4. Execute with `exec()` in modified sys.path
 5. Process widget callbacks before execution
 6. Handle fragments for partial reruns
+
+For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `ScriptRunner`), full runs skip compiling the script, creating the fake `__main__` module, and `modified_sys_path`, invoking the callable directly via `_invoke_script_entrypoint` (rejecting awaitable/generator return values). Fragment reruns still invoke only the fragment without re-entering the top-level callable.
 
 **Script events**:
 - `SCRIPT_STARTED`

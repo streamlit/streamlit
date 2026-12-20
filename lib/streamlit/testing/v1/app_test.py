@@ -1411,11 +1411,12 @@ class AppTest:
         BlockList of Card
             Individual cards can be accessed by index or key. For example,
             ``at.card[0]`` or ``at.card(key="revenue")``. ``label``, ``icon``,
-            ``caption_text``, ``help_text``, ``border``, ``background``,
-            ``width``, and ``height`` are available on each card. ``caption``
-            and ``help`` stay the collections of ``st.caption`` and
-            ``st.help`` elements inside the card. Card is an extension of the
-            Block class.
+            ``caption_text``, ``help_text``, ``border``, ``elevated``,
+            ``width``, and ``height`` are available on each card. ``border``
+            reports whether the card draws an outline, after resolving the
+            ``None`` default. ``caption`` and ``help`` stay the collections of
+            ``st.caption`` and ``st.help`` elements inside the card. Card is an
+            extension of the Block class.
         """
         return self._tree.card
 

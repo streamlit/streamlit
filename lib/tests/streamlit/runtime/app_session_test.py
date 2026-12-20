@@ -404,6 +404,7 @@ class AppSessionTest(unittest.TestCase):
             on_script_error=None,
             local_sources_watcher=session._local_sources_watcher,
             event_loop=session._script_event_loop,
+            script_entrypoint=None,
         )
 
         assert session._scriptrunner is not None
@@ -3771,6 +3772,36 @@ def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
     assert script_loop.is_closed()
 
 
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_close_script_event_loop_leaves_the_host_loop_alone_on_emscripten() -> None:
+    """On Emscripten (Pyodide), session teardown neither drains nor closes the loop.
+
+    The session reuses the host's loop there, so it is not the session's to close.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.return_value = False
+
+    _close_script_event_loop(script_loop)
+
+    script_loop.run_until_complete.assert_not_called()
+    script_loop.close.assert_not_called()
+
+
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_session_reuses_the_running_loop_on_emscripten() -> None:
+    """On Emscripten (Pyodide), the session runs scripts on the host's running loop."""
+    running_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+
+    with patch(
+        "streamlit.runtime.app_session.asyncio.new_event_loop"
+    ) as mock_new_event_loop:
+        session = _create_test_session(event_loop=running_loop)
+
+    assert session._script_event_loop is running_loop
+    mock_new_event_loop.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("is_running_results", "close_error"),
     [
@@ -4203,3 +4234,63 @@ def test_create_detached_script_run_ctx_shares_state_and_drops_messages() -> Non
 
     contextvars.copy_context().run(enqueue_with_thread_state)
     assert session.flush_browser_queue() == []
+
+
+def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> None:
+    """Callable entrypoints disable LocalSourcesWatcher and pages/ while keeping config/secrets watchers."""
+
+    def main() -> None:
+        return None
+
+    with (
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(),
+        ),
+        patch("streamlit.runtime.app_session.LocalSourcesWatcher") as mock_watcher,
+        patch(
+            "streamlit.runtime.app_session.config.on_config_parsed",
+            return_value=MagicMock(),
+        ) as mock_on_config_parsed,
+        patch(
+            "streamlit.runtime.app_session.secrets_singleton.file_change_listener.connect"
+        ) as mock_secrets_connect,
+        patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner,
+    ):
+        session = AppSession(
+            script_data=ScriptData("/fake/script_path.py", script_entrypoint=main),
+            uploaded_file_manager=MagicMock(spec=UploadedFileManager),
+            script_cache=MagicMock(),
+            message_enqueued_callback=None,
+            user_info={"email": "test@example.com"},
+        )
+        try:
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert session._pages_manager._disable_pages_directory is True
+            mock_on_config_parsed.assert_called_once()
+            mock_secrets_connect.assert_called_once()
+
+            # Reconnecting (disconnect + register_file_watchers) still does not
+            # create LocalSourcesWatcher.
+            session.disconnect_file_watchers()
+            session.register_file_watchers()
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert mock_on_config_parsed.call_count == 2
+            assert mock_secrets_connect.call_count == 2
+
+            session._create_scriptrunner(initial_rerun_data=RerunData())
+            assert mock_scriptrunner.call_args.kwargs["script_entrypoint"] is main
+            assert mock_scriptrunner.call_args.kwargs["local_sources_watcher"] is None
+
+            # Callable sessions disable allow_run_on_save so the developer menu
+            # does not advertise a non-functional Auto rerun toggle.
+            with patch_config_options({"server.allowRunOnSave": True}):
+                new_session_msg = session._create_new_session_message(
+                    page_script_hash="",
+                    run_descriptor=RunDescriptor.create(),
+                )
+            assert new_session_msg.new_session.config.allow_run_on_save is False
+        finally:
+            session.shutdown()

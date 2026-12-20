@@ -77,6 +77,7 @@ from tests import testutil
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from streamlit.proto.Delta_pb2 import Delta
     from streamlit.proto.Element_pb2 import Element
@@ -2412,6 +2413,25 @@ class ScriptRunnerTest(unittest.TestCase):
             "ScriptRunner event loop is no longer available"
         )
 
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_event_loop_is_neither_installed_nor_cleared_on_emscripten(self) -> None:
+        """On Emscripten (Pyodide), the runner leaves the host's loop policy alone.
+
+        Pyodide's loop policy treats ``set_event_loop`` as replacing its default
+        loop, so neither the install nor the shutdown detach may call it.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        with patch(
+            "streamlit.runtime.scriptrunner.script_runner.asyncio.set_event_loop"
+        ) as mock_set_event_loop:
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in scriptrunner.events
+        mock_set_event_loop.assert_not_called()
+
     def test_event_loop_persists_across_reruns(self):
         """The same loop object is current on every rerun of a session."""
         scriptrunner = TestScriptRunner("asyncio_event_loop.py")
@@ -2564,6 +2584,10 @@ class TestScriptRunner(ScriptRunner):
         script_name: str,
         initial_rerun_data: RerunData | None = None,
         event_loop: asyncio.AbstractEventLoop | None = None,
+        *,
+        main_script_path_override: str | None = None,
+        script_entrypoint: Callable[[], None] | None = None,
+        on_script_error: Callable[[Exception], bool | None] | None = None,
     ):
         """Initialize the ScriptRunner for the given script_name.
 
@@ -2576,8 +2600,10 @@ class TestScriptRunner(ScriptRunner):
         # DeltaGenerator deltas will be enqueued into self.forward_msg_queue.
         self.forward_msg_queue = ForwardMsgQueue()
 
-        main_script_path = os.path.join(
-            os.path.dirname(__file__), "test_data", script_name
+        main_script_path = (
+            main_script_path_override
+            if main_script_path_override is not None
+            else os.path.join(os.path.dirname(__file__), "test_data", script_name)
         )
 
         self._owns_test_event_loop = event_loop is None
@@ -2597,8 +2623,14 @@ class TestScriptRunner(ScriptRunner):
             else RerunData(),
             user_info={"email": "test@example.com"},
             fragment_storage=MemoryFragmentStorage(),
-            pages_manager=PagesManager(main_script_path, script_cache),
+            pages_manager=PagesManager(
+                main_script_path,
+                script_cache,
+                disable_pages_directory=script_entrypoint is not None,
+            ),
             event_loop=event_loop,
+            on_script_error=on_script_error,
+            script_entrypoint=script_entrypoint,
         )
 
         # Accumulates uncaught exceptions thrown by our run thread.
@@ -2922,3 +2954,285 @@ def test_page_profile_failure_does_not_affect_the_script_run() -> None:
     assert "Failed to create page profile" in [
         logged.args[0] for logged in mock_logger.debug.call_args_list
     ]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_runs_across_reruns_without_compiling_or_mutating_main(
+    tmp_path: Path,
+) -> None:
+    """Callable entrypoints skip bytecode compile, fake __main__, and modified_sys_path."""
+    # Point main_script_path to a distinct dir with an unparseable file to prove
+    # neither ScriptCache.get_bytecode nor modified_sys_path runs.
+    fake_dir = tmp_path / "callable_pkg"
+    fake_dir.mkdir()
+    fake_script = fake_dir / "app.py"
+    fake_script.write_text("def syntax_error(:\n")
+
+    original_main = sys.modules["__main__"]
+    original_sys_path = list(sys.path)
+    shared_runs: list[int] = []
+    observed_main_is_original: list[bool] = []
+    observed_dir_in_sys_path: list[bool] = []
+
+    def entrypoint() -> None:
+        local_counter = 0
+        local_counter += 1
+        shared_runs.append(local_counter)
+        observed_main_is_original.append(sys.modules["__main__"] is original_main)
+        observed_dir_in_sys_path.append(str(fake_dir) in sys.path)
+        st.text(f"run={len(shared_runs)} local={local_counter}")
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(fake_script),
+        script_entrypoint=entrypoint,
+    )
+    with patch.object(
+        runner._script_cache,
+        "get_bytecode",
+        side_effect=AssertionError("get_bytecode must not be called"),
+    ):
+        runner.start()
+        runner.join()
+
+        # Run a second time on a fresh runner sharing the same callable to
+        # verify locals reset while module/closure state persists.
+        runner2 = TestScriptRunner(
+            "unused.py",
+            main_script_path_override=str(fake_script),
+            script_entrypoint=entrypoint,
+        )
+        with patch.object(
+            runner2._script_cache,
+            "get_bytecode",
+            side_effect=AssertionError("get_bytecode must not be called"),
+        ):
+            runner2.start()
+            runner2.join()
+
+    assert runner.script_thread_exceptions == []
+    assert runner2.script_thread_exceptions == []
+    assert runner.text_deltas() == ["run=1 local=1"]
+    assert runner2.text_deltas() == ["run=2 local=1"]
+    assert observed_main_is_original == [True, True]
+    assert observed_dir_in_sys_path == [False, False]
+    assert sys.modules["__main__"] is original_main
+    assert sys.path == original_sys_path
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_fragment_rerun_does_not_reinvoke_top_level(
+    tmp_path: Path,
+) -> None:
+    """Fragment reruns invoke only the fragment and not the top-level callable."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+
+    top_level_calls = 0
+    fragment_calls = 0
+    captured_fragment_id: list[str] = []
+
+    def entrypoint() -> None:
+        nonlocal top_level_calls
+        top_level_calls += 1
+
+        @_fragment
+        def my_fragment() -> None:
+            nonlocal fragment_calls
+            fragment_calls += 1
+            st.text(f"fragment={fragment_calls}")
+
+        my_fragment()
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        captured_fragment_id.extend(ctx.shared.new_fragment_ids.snapshot())
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    runner.start()
+    runner.join()
+
+    assert top_level_calls == 1
+    assert fragment_calls == 1
+    assert len(captured_fragment_id) == 1
+
+    # Run a fragment-only rerun reusing the runner's fragment storage.
+    fragment_runner = TestScriptRunner(
+        "unused.py",
+        initial_rerun_data=RerunData(fragment_id_queue=[captured_fragment_id[0]]),
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    fragment_runner._fragment_storage = runner._fragment_storage
+    fragment_runner.start()
+    fragment_runner.join()
+
+    assert fragment_runner.script_thread_exceptions == []
+    assert top_level_calls == 1
+    assert fragment_calls == 2
+    assert fragment_runner.text_deltas() == ["fragment=2"]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_supports_stop_rerun_and_on_script_error(
+    tmp_path: Path,
+) -> None:
+    """st.stop(), st.rerun(), and on_script_error work with callable entrypoints."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+
+    # 1. st.stop() halts execution without triggering on_script_error.
+    handled_errors: list[Exception] = []
+
+    def stop_entrypoint() -> None:
+        st.text("before stop")
+        st.stop()
+        st.text("after stop")
+
+    stop_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=stop_entrypoint,
+        on_script_error=lambda exc: handled_errors.append(exc) or True,
+    )
+    stop_runner.start()
+    stop_runner.join()
+    assert stop_runner.text_deltas() == ["before stop"]
+    assert handled_errors == []
+
+    # 2. st.rerun() triggers a second invocation of the callable.
+    rerun_count = 0
+
+    def rerun_entrypoint() -> None:
+        nonlocal rerun_count
+        rerun_count += 1
+        st.text(f"attempt={rerun_count}")
+        if rerun_count == 1:
+            st.rerun()
+
+    rerun_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=rerun_entrypoint,
+    )
+    rerun_runner.start()
+    rerun_runner.join()
+    assert rerun_count == 2
+    assert rerun_runner.text_deltas() == ["attempt=2"]
+
+    # 3. Uncaught exceptions reach on_script_error and can be suppressed.
+    def failing_entrypoint() -> None:
+        raise ValueError("callable error")
+
+    def suppress_error(exc: Exception) -> bool:
+        handled_errors.append(exc)
+        st.text(f"handled={exc}")
+        return True
+
+    error_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=failing_entrypoint,
+        on_script_error=suppress_error,
+    )
+    error_runner.start()
+    error_runner.join()
+    assert len(handled_errors) == 1
+    assert isinstance(handled_errors[0], ValueError)
+    assert error_runner.text_deltas() == ["handled=callable error"]
+    assert not any(
+        msg.HasField("delta") and msg.delta.new_element.HasField("exception")
+        for msg in error_runner.forward_msgs()
+    )
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@pytest.mark.parametrize("kind", ["coroutine", "sync_gen", "async_gen", "future"])
+def test_callable_entrypoint_rejects_awaitable_and_generator_returns(
+    tmp_path: Path, kind: str
+) -> None:
+    """Sync wrappers returning awaitables or generators are cleaned up and rejected."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+    caught: list[Exception] = []
+    returned_obj: list[Any] = []
+
+    async def _coro() -> None:
+        return None
+
+    def _sync_gen():
+        yield 1
+
+    async def _async_gen():
+        yield 1
+
+    def wrapper() -> Any:
+        if kind == "coroutine":
+            obj: Any = _coro()
+        elif kind == "sync_gen":
+            obj = _sync_gen()
+        elif kind == "async_gen":
+            obj = _async_gen()
+        else:
+            obj = asyncio.get_event_loop().create_future()
+        returned_obj.append(obj)
+        return obj
+
+    def record_error(exc: Exception) -> bool:
+        caught.append(exc)
+        return True
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=wrapper,
+        on_script_error=record_error,
+    )
+    runner.start()
+    runner.join()
+
+    assert len(caught) == 1
+    assert getattr(caught[0], "error_id", None) == (
+        "app-callable-returns-awaitable-or-generator"
+    )
+    if kind == "coroutine":
+        assert returned_obj[0].cr_frame is None
+    elif kind == "sync_gen":
+        assert returned_obj[0].gi_frame is None
+    elif kind == "future":
+        assert returned_obj[0].cancelled() is True
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_takes_precedence_over_pages_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Callable entrypoints run directly even when pages/ exists, without mutating class state."""
+    (tmp_path / "pages").mkdir()
+    script_file = tmp_path / "app.py"
+    script_file.write_text("import streamlit as st\nst.text('from file')\n")
+
+    monkeypatch.setattr(PagesManager, "uses_pages_directory", None)
+
+    def entrypoint() -> None:
+        st.text("from callable")
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    with patch.object(
+        script_runner_module,
+        "_mpa_v1",
+        side_effect=AssertionError("_mpa_v1 must not run for callable entrypoints"),
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.text_deltas() == ["from callable"]
+    assert PagesManager.uses_pages_directory is None

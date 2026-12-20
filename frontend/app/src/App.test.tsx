@@ -10045,6 +10045,98 @@ describe("App", () => {
       )
     })
 
+    const mainPageAndPage2 = [
+      {
+        pageScriptHash: "page_script_hash",
+        pageName: "streamlit app",
+        urlPathname: "streamlit_app",
+        isDefault: true,
+      },
+      {
+        pageScriptHash: "hash2",
+        pageName: "page2",
+        urlPathname: "page2",
+      },
+    ]
+
+    /** Runs the given page of an app with a main page and "page2". */
+    const navigateTo = (pageScriptHash: string): void => {
+      sendNewSession({ ...NEW_SESSION_JSON, appPages: [], pageScriptHash })
+      sendForwardMessage("navigation", {
+        appPages: mainPageAndPage2,
+        pageScriptHash,
+        position: Navigation.Position.SIDEBAR,
+        sections: [],
+      })
+    }
+
+    describe("with a base path", () => {
+      /** Renders the app with the given base path. */
+      const renderAppAtBasePath = (pathname: string): void => {
+        renderApp(getProps())
+        vi.spyOn(
+          getMockConnectionManager(),
+          "getBaseUriParts"
+        ).mockReturnValue({
+          pathname,
+          hostname: "",
+          port: "",
+        } as URL)
+      }
+
+      it.each([
+        // A regular base path keeps its trailing slash for the main page.
+        { basePath: "/foo", mainPageUrl: "/foo/" },
+        // A base path that ends in an HTML file keeps the main page at the file.
+        { basePath: "/app.html", mainPageUrl: "/app.html" },
+      ])(
+        "pushes $mainPageUrl for the main page at $basePath",
+        ({ basePath, mainPageUrl }) => {
+          renderAppAtBasePath(basePath)
+          window.history.replaceState({}, "", `${basePath}/page2`)
+
+          navigateTo("page_script_hash")
+
+          expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
+        }
+      )
+
+      it("puts other pages below a base path that ends in an HTML file", () => {
+        renderAppAtBasePath("/app.html")
+        window.history.replaceState({}, "", "/app.html")
+
+        navigateTo("hash2")
+
+        expect(pushStateSpy).toHaveBeenLastCalledWith(
+          {},
+          "",
+          "/app.html/page2"
+        )
+      })
+    })
+
+    it("doesn't push history on a file: page", () => {
+      renderApp(getProps())
+      const prevWindowLocation = window.location
+      Object.defineProperty(window, "location", {
+        value: { ...prevWindowLocation, protocol: "file:" },
+        writable: true,
+        configurable: true,
+      })
+
+      try {
+        navigateTo("hash2")
+
+        expect(pushStateSpy).not.toHaveBeenCalled()
+      } finally {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      }
+    })
+
     it("works with StreamlitConfig.MAIN_PAGE_BASE_URL", () => {
       renderApp(getProps())
 

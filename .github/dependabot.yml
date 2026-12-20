@@ -62,9 +62,13 @@ updates:
         # copies come back; check `yarn why katex` when reviewing those.
         versions: [">=0.17.0"]
       - dependency-name: "@luma.gl/*"
-        # deck.gl 9.x depends on @luma.gl/* ^9, and our DeckGL patch imports
-        # @luma.gl/core directly, so a lone luma.gl major bump ships two copies.
-        # Lift this together with the deck.gl 10 upgrade.
+        # deck.gl 9.x needs luma.gl 9.x. A major bump of either side alone installs
+        # a second @luma.gl/core, and DeckGlJsonChart/patchLumaCanvasContext.ts then
+        # patches the copy DeckGL doesn't use. Remove both ignores together in the
+        # deck.gl 10 upgrade.
+        versions: [">=10.0.0"]
+      - dependency-name: "@deck.gl/*"
+        # Held back together with @luma.gl/* above.
         versions: [">=10.0.0"]
       - dependency-name: "react-pdf"
         # react-pdf 11 requires React 19 (see the react entry above).

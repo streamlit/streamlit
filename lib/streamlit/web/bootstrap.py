@@ -22,8 +22,6 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-import click
-
 from streamlit import (
     cli_util,
     config,
@@ -256,7 +254,17 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     # variable names.
     try:
         config._validate_env_vars()
-    except click.ClickException as exc:
+    except Exception as exc:
+        # Import click only after a failure: the ASGI lifespan of `st.App` calls
+        # this function and must not need the CLI library. Config imports click
+        # before it raises a Click error, so if click isn't loaded, `exc` isn't
+        # a Click error and is re-raised unchanged.
+        if "click" not in sys.modules:
+            raise
+        import click
+
+        if not isinstance(exc, click.ClickException):
+            raise
         raise RuntimeError(exc.format_message()) from None
 
     _initialize_mimetypes()

@@ -47,3 +47,22 @@ class ScriptDataTest(unittest.TestCase):
 
         with pytest.raises(FrozenInstanceError):
             script_data.name = "bob"
+
+    def test_script_entrypoint_default_and_frozen(self) -> None:
+        """Verify script_entrypoint defaults to None and stores callables cleanly."""
+        default_data = ScriptData("/path/to/some/script.py")
+        assert default_data.script_entrypoint is None
+
+        def main() -> None:
+            return None
+
+        callable_data = ScriptData(
+            "/path/to/some/script.py",
+            False,
+            script_entrypoint=main,
+        )
+        assert callable_data.script_entrypoint is main
+        assert callable_data.name == "script"
+
+        with pytest.raises(FrozenInstanceError):
+            callable_data.script_entrypoint = None  # type: ignore[misc]

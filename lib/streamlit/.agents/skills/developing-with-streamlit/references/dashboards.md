@@ -35,13 +35,13 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
 - Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
-- Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 - A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
 
-Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 with st.card(
@@ -72,7 +72,7 @@ with st.card(
   - `:material/more_vert:` or `:material/more_horiz:`: "More options"
   - `:material/menu:`: "Menu"
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
-- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
+- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer from the trigger's callback, or only on the rerun a click triggers as the menu above does. Calling the dialog function while the full-app run executes the fragment in parallel raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
 
 ## KPI rows
@@ -103,13 +103,11 @@ For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal contain
 
 ## Zero deltas
 
-Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`:
+By default, Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string that contains a `0` and no other digits, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because a nonzero digit anywhere in the delta string, like the 3 in `"Q3"`, gives the delta a color and an arrow:
 
 ```python
-st.metric("Orders", "1.4k", 0, delta_description="vs. last month", border=True)
+st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
 ```
-
-Streamlit shows that delta in gray with no arrow.
 
 ## Metrics with sparklines
 

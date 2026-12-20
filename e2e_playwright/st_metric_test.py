@@ -85,6 +85,12 @@ def test_zero_delta_has_no_arrow(
     expect(metric.get_by_test_id("stMetricDeltaIcon-Down")).to_have_count(0)
     assert_snapshot(metric, name="st_metric-zero_delta")
 
+    # A string delta whose digits are all zeros has no arrow either.
+    metric = get_metric(themed_app, "Zero string delta")
+    expect(metric.get_by_test_id("stMetricDelta")).to_have_text("+0.0 pts")
+    expect(metric.get_by_test_id("stMetricDeltaIcon-Up")).to_have_count(0)
+    expect(metric.get_by_test_id("stMetricDeltaIcon-Down")).to_have_count(0)
+
 
 def _get_metric_after_sparkline_draws(page: Page, label: str) -> Locator:
     """Return the metric after its sparkline's Vega SVG is visible.

@@ -1208,7 +1208,6 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
             (command, size, proto_value)
             for (command,) in get_command_matrix([])
             for size, proto_value in (
-                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
                 ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
                 ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
                 ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
@@ -1234,7 +1233,7 @@ class ButtonGroupCommandTests(DeltaGeneratorTestCase):
 
         message = str(exc_info.value)
         assert "size" in message
-        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
+        for option in ("'small'", "'medium'", "'large'"):
             assert option in message
 
     @parameterized.expand(get_command_matrix([]))
@@ -1633,19 +1632,19 @@ class TestButtonGroupAppTest:
         def script():
             import streamlit as st
 
-            st.pills("Pills", ["a", "b"], size="xsmall", key="pills")
-            st.segmented_control("Segments", ["a", "b"], size="small", key="segments")
+            st.pills("Pills", ["a", "b"], size="small", key="pills")
+            st.segmented_control("Segments", ["a", "b"], size="medium", key="segments")
 
         at = AppTest.from_function(script).run()
 
         assert not at.exception
         assert (
             at.button_group("pills").proto.size
-            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
         )
         assert (
             at.button_group("segments").proto.size
-            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
+            == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM
         )
 
     def test_size_change_keeps_selection(self):

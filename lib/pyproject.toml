@@ -107,7 +107,9 @@ dependencies = [
   # watchdog compiles a C extension on macOS, so installing without a matching
   # wheel needs Xcode Command Line Tools. Check for macOS wheels before adding a
   # new Python version. 2.2.0 is the first release with Python 3.11 macOS wheels.
-  "watchdog>=2.2.0,<8",
+  # watchdog has no wheel for Emscripten (Pyodide), where Streamlit falls back
+  # to polling.
+  "watchdog>=2.2.0,<8; sys_platform != 'emscripten'",
 ]
 
 [project.optional-dependencies]
@@ -138,9 +140,11 @@ performance = [
   # httptools speeds up HTTP parsing in uvicorn. Without it, uvicorn falls back
   # to its pure-Python h11 parser. 0.9.0 is the first release with CPython 3.15
   # wheels; the floor stays 0.6.3 so older Python can keep earlier releases.
-  "httptools>=0.6.3",
+  # httptools and uvloop have no wheels for Emscripten (Pyodide), which runs no
+  # server.
+  "httptools>=0.6.3; sys_platform != 'emscripten'",
   # uvloop speeds up the event loop:
-  "uvloop>=0.15.2; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
+  "uvloop>=0.15.2; sys_platform != 'win32' and sys_platform != 'cygwin' and sys_platform != 'emscripten' and platform_python_implementation != 'PyPy'",
 ]
 # Install all optional dependencies:
 all = [

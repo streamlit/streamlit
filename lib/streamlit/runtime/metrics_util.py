@@ -81,7 +81,8 @@ _OBJECT_NAME_MAPPING: Final = {
     "streamlit.connections.sql_connection.SQLConnection": "SQLConnection",
 }
 
-# A list of dependencies to check for attribution
+# Import names (``sys.modules`` keys, not PyPI distribution names) reported as
+# attributions when the app's process has imported them. Dotted submodules work.
 _ATTRIBUTIONS_TO_CHECK: Final = [
     # DB Clients:
     "pymysql",
@@ -91,7 +92,7 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "ibis",
     "boto3",
     "psycopg2",
-    "psycopg3",
+    "psycopg",
     "sqlalchemy",
     "elasticsearch",
     "pyodbc",
@@ -105,6 +106,24 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "opensearchpy",
     "supabase",
     "databricks",
+    # Data Warehouses & Query Engines:
+    "google.cloud.bigquery",
+    "pandas_gbq",
+    "sqlalchemy_bigquery",
+    "redshift_connector",
+    "pyathena",
+    "awswrangler",
+    "clickhouse_connect",
+    "clickhouse_driver",
+    "trino",
+    "pyhive",
+    "oracledb",
+    "cx_Oracle",
+    "teradatasql",
+    "vertica_python",
+    "singlestoredb",
+    "firebolt",
+    "ibm_db",
     # Dataframe Libraries:
     "polars",
     "dask",
@@ -170,7 +189,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "langgraph",
     "dspy",
     "ultralytics",
-    "instructor",
     "ragas",
     "swarm",
     "faster_whisper",
@@ -230,7 +248,6 @@ _ATTRIBUTIONS_TO_CHECK: Final = [
     "fastapi",
     "playwright",
     "folium",
-    "geopandas",
     "httpx",
     "pyecharts",
     "fastplotlib",
@@ -916,9 +933,19 @@ def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> N
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
+        usage.expired_misses = totals.expired_misses
+        usage.evicted_misses = totals.evicted_misses
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
+        usage.evicted_miss_compute_time = to_microseconds(
+            totals.evicted_miss_compute_time
+        )
+        if totals.expired_misses:
+            usage.expired_miss_compute_time_by_staleness.extend(
+                to_microseconds(seconds)
+                for seconds in totals.expired_miss_compute_time_by_staleness
+            )
         usage.longest_compute_time = to_microseconds(totals.longest_compute_time)
     if recorded:
         cache_usage.time = to_microseconds(run_totals.time)
