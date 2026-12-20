@@ -11823,7 +11823,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
 
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstall",
@@ -11840,10 +11840,10 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
-    expect(screen.getByText("Skills installed")).toBeVisible()
+    expect(screen.getByText("Skills enabled")).toBeVisible()
     expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstallSucceeded",
@@ -11867,13 +11867,13 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     expect(screen.getByText("install blew up")).toBeVisible()
     // Failure is a distinct retry state; no success confirmation shows.
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
-    expect(screen.queryByText("Skills installed")).not.toBeInTheDocument()
+    expect(screen.queryByText("Skills enabled")).not.toBeInTheDocument()
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstallFailed",
       surface: "toast",
@@ -11901,7 +11901,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // The reason is a label suffix (mirroring skillsNudgeSuppressedNonLocal:<locality>)
@@ -11932,7 +11932,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
@@ -11966,7 +11966,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // The prefix is stripped, so the gate name stays readable in the label.
@@ -11995,7 +11995,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // A dropped connection may mean the install actually completed, so it is
@@ -12225,7 +12225,7 @@ describe("Skills install nudge", () => {
 
     // Installing from the callout is likewise attributed to errorCallout.
     await user.click(
-      within(callout).getByRole("button", { name: "Install skills" })
+      within(callout).getByRole("button", { name: "Enable skills" })
     )
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstall",
@@ -12329,7 +12329,7 @@ describe("Skills install nudge", () => {
     // Install from the callout (the toast is snoozed, so it's the live surface).
     const callout = await screen.findByTestId("stSkillsInstallCallout")
     await user.click(
-      within(callout).getByRole("button", { name: "Install skills" })
+      within(callout).getByRole("button", { name: "Enable skills" })
     )
     await act(async () => {
       await Promise.resolve()

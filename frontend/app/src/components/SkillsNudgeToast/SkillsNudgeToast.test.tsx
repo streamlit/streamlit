@@ -17,6 +17,7 @@
 import { act, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
+import { darkTheme, lightTheme, ThemeProvider } from "@streamlit/lib"
 import { render } from "@streamlit/lib/testing"
 
 import SkillsNudgeToast, {
@@ -74,17 +75,17 @@ describe("SkillsNudgeToast", () => {
     })
   }
 
-  it("renders install, don't show again, and a dismiss control", () => {
+  it("renders Enable, Don't show again, and a dismiss control", () => {
     renderNudge()
 
     expect(screen.getByTestId("stSkillsNudge")).toBeVisible()
-    expect(screen.getByRole("button", { name: "Install" })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Enable skills" })).toBeVisible()
     expect(
       screen.getByRole("button", { name: "Don't show again" })
     ).toBeVisible()
     expect(screen.getByRole("button", { name: "Close" })).toBeVisible()
     // No success confirmation should be present initially.
-    expect(screen.queryByText("Skills installed")).not.toBeInTheDocument()
+    expect(screen.queryByText("Skills enabled")).not.toBeInTheDocument()
   })
 
   it("disables the controls and shows progress while installing", async () => {
@@ -95,12 +96,12 @@ describe("SkillsNudgeToast", () => {
     const onInstall = vi.fn(() => deferred.promise)
     renderNudge({ onInstall })
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
 
     // In flight: the primary button shows progress and is disabled, and neither
     // secondary action can abandon the request mid-install (no double-submit,
     // no stray dismissal of an in-flight install).
-    expect(screen.getByRole("button", { name: "Installing…" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Enabling…" })).toBeDisabled()
     expect(
       screen.getByRole("button", { name: "Don't show again" })
     ).toBeDisabled()
@@ -117,14 +118,14 @@ describe("SkillsNudgeToast", () => {
     const onClose = vi.fn()
     renderNudge({ onInstall, onClose })
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flush()
 
     expect(onInstall).toHaveBeenCalledTimes(1)
-    expect(screen.getByText("Skills installed")).toBeVisible()
+    expect(screen.getByText("Skills enabled")).toBeVisible()
     // The action buttons are gone once the install succeeds.
     expect(
-      screen.queryByRole("button", { name: "Install" })
+      screen.queryByRole("button", { name: "Enable skills" })
     ).not.toBeInTheDocument()
     // Not closed yet — the confirmation stays briefly before auto-dismiss.
     expect(onClose).not.toHaveBeenCalled()
@@ -141,10 +142,10 @@ describe("SkillsNudgeToast", () => {
     const onInstall = vi.fn().mockResolvedValue("Installed to .agents/skills")
     renderNudge({ onInstall })
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flush()
 
-    expect(screen.getByText("Skills installed")).toBeVisible()
+    expect(screen.getByText("Skills enabled")).toBeVisible()
     expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
   })
 
@@ -154,13 +155,13 @@ describe("SkillsNudgeToast", () => {
     const onClose = vi.fn()
     renderNudge({ onInstall, onClose })
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flush()
 
     // Failure is its own follow-up state, not the offer with an error wedged
     // in: the pitch is replaced by the failure heading + reason, and the
     // primary action becomes Retry.
-    expect(screen.getByText("Couldn't install skills")).toBeVisible()
+    expect(screen.getByText("Couldn't enable skills")).toBeVisible()
     expect(screen.getByText("network down")).toBeVisible()
     expect(
       screen.queryByText("Help agents write better apps")
@@ -185,7 +186,7 @@ describe("SkillsNudgeToast", () => {
       .mockResolvedValueOnce("Installed to .agents/skills")
     renderNudge({ onInstall })
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flush()
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
 
@@ -194,10 +195,10 @@ describe("SkillsNudgeToast", () => {
     await flush()
 
     expect(onInstall).toHaveBeenCalledTimes(2)
-    expect(screen.getByText("Skills installed")).toBeVisible()
+    expect(screen.getByText("Skills enabled")).toBeVisible()
     expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
     expect(
-      screen.queryByText("Couldn't install skills")
+      screen.queryByText("Couldn't enable skills")
     ).not.toBeInTheDocument()
   })
 
@@ -212,7 +213,9 @@ describe("SkillsNudgeToast", () => {
     expect(onSnooze).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
     // Snooze must not be confused with the permanent dismissal.
-    expect(screen.queryByRole("button", { name: "Install" })).toBeVisible()
+    expect(
+      screen.queryByRole("button", { name: "Enable skills" })
+    ).toBeVisible()
   })
 
   it("permanently dismisses and closes when the user clicks Don't show again", async () => {
@@ -236,7 +239,7 @@ describe("SkillsNudgeToast", () => {
 
     // Escape from a focused control inside the card dismisses it (snooze),
     // mirroring the ✕ — keyboard users get a quick non-destructive dismissal.
-    screen.getByRole("button", { name: "Install" }).focus()
+    screen.getByRole("button", { name: "Enable skills" }).focus()
     await user.keyboard("{Escape}")
 
     expect(onSnooze).toHaveBeenCalledTimes(1)
@@ -244,4 +247,37 @@ describe("SkillsNudgeToast", () => {
     // Escape snoozes; it must not trigger the permanent dismissal.
     expect(onDontShowAgain).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ["light", lightTheme, 0.98],
+    ["dark", darkTheme, 1.2],
+  ])(
+    "keeps the primary action out of the card's brightness filter (%s theme)",
+    (_name, theme, cardBrightness) => {
+      render(
+        <ThemeProvider theme={theme.emotion}>
+          <SkillsNudgeToast
+            onInstall={vi.fn()}
+            onSnooze={vi.fn()}
+            onDontShowAgain={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>
+      )
+
+      const brightness = (element: Element | null): number => {
+        const filter = element ? getComputedStyle(element).filter : ""
+        return Number(/brightness\(([\d.]+)\)/.exec(filter)?.[1])
+      }
+      const card = screen.getByTestId("stSkillsNudge")
+      const primaryWrapper = screen.getByRole("button", {
+        name: "Enable skills",
+      }).parentElement
+
+      // The card brightens (dark) or dims (light) everything it contains; the
+      // primary action's wrapper undoes that so the fill keeps its contrast.
+      expect(brightness(card)).toBe(cardBrightness)
+      expect(brightness(card) * brightness(primaryWrapper)).toBeCloseTo(1)
+    }
+  )
 })

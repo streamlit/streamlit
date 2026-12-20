@@ -37,6 +37,7 @@ import {
   StyledSkillsNudgeClose,
   StyledSkillsNudgeContent,
   StyledSkillsNudgeHeading,
+  StyledSkillsNudgePrimaryAction,
 } from "./styled-components"
 
 /** How long the success confirmation stays visible before auto-dismissing. */
@@ -95,7 +96,7 @@ function SkillsNudgeToast({
       .catch((error: unknown) => {
         setStatus("error")
         setErrorMessage(
-          error instanceof Error ? error.message : "Failed to install skills."
+          error instanceof Error ? error.message : "Failed to enable skills."
         )
       })
   }, [onInstall])
@@ -171,7 +172,7 @@ function SkillsNudgeToast({
           {isSuccess ? (
             <>
               <StyledSkillsNudgeHeading>
-                Skills installed
+                Skills enabled
               </StyledSkillsNudgeHeading>
               {successDetail && (
                 <StyledSkillsNudgeBody>{successDetail}</StyledSkillsNudgeBody>
@@ -186,29 +187,35 @@ function SkillsNudgeToast({
             <>
               <StyledSkillsNudgeHeading>
                 {isError
-                  ? "Couldn't install skills"
+                  ? "Couldn't enable skills"
                   : "Help agents write better apps"}
               </StyledSkillsNudgeHeading>
               <StyledSkillsNudgeBody>
                 {isError
                   ? errorMessage
-                  : "Install the official Streamlit skills so AI coding agents can build and debug your apps."}
+                  : "Enable the official skills for your Streamlit version so agents use current APIs."}
               </StyledSkillsNudgeBody>
 
+              {/* Medium controls, like `st.button(size="medium")`, because the
+                  default large size outweighs the card's small copy. */}
               <StyledSkillsNudgeActions>
-                <BaseButton
-                  kind={BaseButtonKind.SECONDARY}
-                  onClick={handleInstall}
-                  disabled={isInstalling}
-                >
-                  {isInstalling
-                    ? "Installing…"
-                    : isError
-                      ? "Retry"
-                      : "Install"}
-                </BaseButton>
+                <StyledSkillsNudgePrimaryAction>
+                  <BaseButton
+                    kind={BaseButtonKind.PRIMARY}
+                    controlSize="medium"
+                    onClick={handleInstall}
+                    disabled={isInstalling}
+                  >
+                    {isInstalling
+                      ? "Enabling…"
+                      : isError
+                        ? "Retry"
+                        : "Enable skills"}
+                  </BaseButton>
+                </StyledSkillsNudgePrimaryAction>
                 <BaseButton
                   kind={BaseButtonKind.TERTIARY}
+                  controlSize="medium"
                   onClick={handleDontShowAgain}
                   disabled={isInstalling}
                 >

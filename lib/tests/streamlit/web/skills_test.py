@@ -913,6 +913,33 @@ class TestAreSkillsInstalled:
             assert skills.are_skills_installed() is True
 
 
+@pytest.mark.parametrize(
+    ("system", "headless", "hide_welcome", "installed", "expected"),
+    [
+        pytest.param("linux", False, False, False, True, id="linux_not_headless"),
+        pytest.param("darwin", True, False, False, True, id="macos_headless"),
+        pytest.param("linux", True, False, False, False, id="linux_headless"),
+        pytest.param("emscripten", False, False, False, False, id="pyodide"),
+        pytest.param("darwin", False, True, False, False, id="welcome_hidden"),
+        pytest.param("darwin", False, False, True, False, id="installed"),
+    ],
+)
+def test_should_recommend_skills_in_console(
+    system: str, headless: bool, hide_welcome: bool, installed: bool, expected: bool
+) -> None:
+    """The console tip reaches headless runs except on Linux/BSD, where headless
+    usually means a deployed app."""
+    options = {"server.headless": headless, "logger.hideWelcomeMessage": hide_welcome}
+
+    with (
+        patch("streamlit.config.get_option", side_effect=options.__getitem__),
+        patch("streamlit.env_util.IS_LINUX_OR_BSD", system == "linux"),
+        patch("streamlit.env_util.IS_EMSCRIPTEN", system == "emscripten"),
+        patch.object(skills, "are_skills_installed", return_value=installed),
+    ):
+        assert skills.should_recommend_skills_in_console() is expected
+
+
 class TestInstallCompleteness:
     """Tests for the four states _install_completeness reports."""
 
