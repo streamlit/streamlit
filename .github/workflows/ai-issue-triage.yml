@@ -127,11 +127,11 @@ jobs:
           echo "html_url=$(echo "$ISSUE_DATA" | jq -r '.url')" >> "$GITHUB_OUTPUT"
           echo "title=$(echo "$ISSUE_DATA" | jq -r '.title')" >> "$GITHUB_OUTPUT"
 
-      # Runs first-level triage based on the issue information, the
-      # codebase, and historical issues, following wiki/issue-triage.md.
-      # Every issue gets type, feature, and area labels and related issues.
-      # For bug reports, the agent also tries to reproduce the bug in the
-      # repro sandbox and picks a triage outcome when the evidence supports one.
+      # Runs first-level triage from the issue, the codebase, and historical
+      # issues, following wiki/issue-triage.md. The agent picks labels and
+      # related issues for every issue. For bug reports, it also tries to
+      # reproduce the bug in the repro sandbox and picks a triage outcome when
+      # the evidence supports one.
       - name: "AI Issue Triage - Labels, Related Issues & Reproduction"
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
@@ -214,11 +214,12 @@ jobs:
              - If the bug doesn't reproduce and the reporter names another version, run the repro against that version, using 'streamlit-nightly' for a nightly or develop build. A bug that only occurs in an older version is already fixed, and a bug that only occurs in 'streamlit-nightly' is new on develop.
              - Some bugs need an environment the sandbox doesn't have, such as Windows, macOS, Firefox, Safari, or a specific hosting platform. Rely on the root cause analysis for those.
              - Stop any app you started before you finish.
+             - Skip this step for a possible security vulnerability, so a maintainer handles it.
 
           8. If the issue has 'status:needs-triage', pick one triage outcome following the 'Triage process' and 'Priorities' sections of 'wiki/issue-triage.md':
              - 'confirmed': You reproduced the reported behavior with the latest release, or with 'streamlit-nightly' for a bug that is new on develop, and the behavior is not intended. If the bug needs an environment the sandbox doesn't have, you may also confirm it when you traced the reported behavior to the code that causes it. Say so in the comment. Pick exactly one priority (P0-P4) with the rubric. Weigh how many users are likely affected, whether a workaround exists, and the reactions and comments on the issue.
              - 'cannot-reproduce': The report is missing information needed to reproduce it, such as a code example or steps, the expected and current behavior, or versions that matter. Also use it when you followed the reported steps and the bug didn't occur with the latest release or the reporter's version. Don't use it for a bug that needs an environment the sandbox doesn't have: use 'confirmed' if you traced it to the code, and 'none' otherwise.
-             - 'none': You are not confident either way. Also use it when a newer version already fixed the bug, either 'streamlit-nightly' or a release newer than the reporter's version (name the fixing release or PR in the comment if you find it), and when the behavior is intended.
+             - 'none': You are not confident either way. Also use it when a newer version already fixed the bug, either 'streamlit-nightly' or a release newer than the reporter's version (name the fixing release or PR in the comment if you find it), when the behavior is intended, and when the issue reports a possible security vulnerability, so a maintainer handles it.
              - Prefer 'none' over a guess. A wrong outcome costs the reporter and maintainers more than leaving the issue for a maintainer.
              - Set regression to true only for a confirmed bug with evidence that it worked in an earlier Streamlit version: your repro passes on that version, the reporter names a version where it worked, or the git history shows the change that introduced it. Name that version, commit, or PR in the comment.
              - Set upstream to true only for a confirmed bug whose root cause is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
@@ -240,13 +241,14 @@ jobs:
              - Copy the files to share into a 'wiki-artifacts/' directory in the current directory, without subdirectories. Copy files from '/opt/repro/work' with 'run-as-repro cat /opt/repro/work/<path> > wiki-artifacts/<name>', so the repro user reads them. The workflow only publishes .py, .md, .txt, and .png files up to 5MB. Share a screenshot only when it shows the reproduced bug. Don't push them: the workflow publishes them to 'agent-wiki/issues/$ISSUE_NUMBER/' and links them below your comment.
              - Name the repro files 'repro_app.py' and 'repro_app_verify.py'. The public issue explorer (https://issues.streamlit.app) runs 'repro_app.py' files when a viewer opts in, inside an app that holds read-only credentials. If your repro looks unsafe to run there, name the files 'triage_repro_app.py' and 'triage_repro_app_verify.py' instead and say why in the comment. Unsafe examples: it reads 'st.secrets', environment variables, or files outside its folder, makes network requests, starts processes, or uses a lot of CPU or memory. The explorer doesn't run 'triage_' files, and a maintainer copies them to the canonical names after a review.
              - The workflow doesn't replace files that already exist in 'agent-wiki/issues/$ISSUE_NUMBER/'. If a repro already exists there, run it instead of writing a new one, and copy it to 'wiki-artifacts/' unchanged so the comment links it. Give any new files other names.
-             - Skip this step when there is nothing worth sharing, such as for issues that aren't bugs.
+             - Skip this step when there is nothing worth sharing, such as for issues that aren't bugs, and for a possible security vulnerability. The agent wiki is public.
 
           12. Create 'comment.txt':
              - For bug reports, start by thanking the reporter for filing the issue
              - Give a brief summary (~2-7 sentences) of the issue analysis
              - For bug reports with 'status:needs-triage', add the Triage section described below
              - List up to 3 potentially duplicate or closely related issues with links and brief explanations of why they're related
+             - The comment is public. For a possible security vulnerability, don't describe exploit details or the exact vulnerable code path. Point the reporter to 'SECURITY.md', which asks for vulnerabilities to be reported privately through the Snowflake HackerOne program.
              - Be concise but informative
              - Use GitHub-flavored markdown formatting
              - Don't add a footer or links to the shared files. The workflow adds them.
@@ -338,7 +340,7 @@ jobs:
           fi
 
           # Only add feature and area labels from labels.txt, never remove existing ones.
-          # The next step sets the type, status, priority, regression, and upstream labels.
+          # 'Apply triage outcome' sets the type, status, priority, regression, and upstream labels.
           while IFS= read -r label || [ -n "$label" ]; do
             case "$label" in
               # gh splits --add-label values on commas.
@@ -352,13 +354,106 @@ jobs:
             esac
           done < labels.txt
 
+      # Publishes the files the agent shared to issues/<number>/ in the
+      # repository's wiki (the agent wiki). It never replaces existing files.
+      - name: Publish agent wiki artifacts
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          FILES=(wiki-artifacts/*)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No agent wiki artifacts to publish"
+            exit 0
+          fi
+
+          if ! git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.wiki.git" agent-wiki; then
+            echo "Warning: Failed to clone the agent wiki, skipping"
+            exit 0
+          fi
+
+          ISSUE_DIR="issues/$ISSUE_NUMBER"
+          NAME_PATTERN='^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(py|md|txt|png)$'
+          # Coding agents load instruction files such as CLAUDE.md from the
+          # folders they read, so the agent can't publish under those names.
+          INSTRUCTION_FILES='^(agents?|claude(\.local)?|gemini|skill)\.md$'
+          MAX_BYTES=$((5 * 1024 * 1024))
+          mkdir -p "agent-wiki/$ISSUE_DIR"
+          for file in "${FILES[@]}"; do
+            name=$(basename "$file")
+            if [ ! -f "$file" ] || ! [[ "$name" =~ $NAME_PATTERN ]] || [[ "${name,,}" =~ $INSTRUCTION_FILES ]] || [ "$(wc -c < "$file")" -gt "$MAX_BYTES" ]; then
+              echo "Skipping $name"
+            elif [ -e "agent-wiki/$ISSUE_DIR/$name" ]; then
+              echo "Keeping existing $ISSUE_DIR/$name"
+              # The agent shares an existing file unchanged, such as a repro it
+              # reran, to link it in the comment.
+              if cmp -s "$file" "agent-wiki/$ISSUE_DIR/$name"; then
+                echo "$name" >> published-wiki-files.txt
+              fi
+            else
+              cp "$file" "agent-wiki/$ISSUE_DIR/$name"
+              echo "$name" >> new-wiki-files.txt
+            fi
+          done
+
+          if [ ! -s new-wiki-files.txt ]; then
+            echo "No new agent wiki artifacts to publish"
+            exit 0
+          fi
+
+          cd agent-wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$ISSUE_DIR"
+          if ! git commit -m "Add triage artifacts for issue #$ISSUE_NUMBER"; then
+            echo "Warning: Failed to commit the agent wiki artifacts"
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            if git pull --rebase origin master && git push origin master; then
+              cat ../new-wiki-files.txt >> ../published-wiki-files.txt
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          echo "Warning: Failed to push the agent wiki artifacts"
+
+      # Runs before 'Apply triage outcome', so a failed comment skips the
+      # outcome and the issue keeps status:needs-triage. Otherwise, a
+      # cannot-reproduce issue would wait for the reporter without a comment
+      # that asks them for anything.
+      - name: Post triage comment
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -s comment.txt ]; then
+            echo "Warning: comment.txt not found or empty, skipping comment"
+            exit 0
+          fi
+
+          {
+            cat comment.txt
+            if [ -s published-wiki-files.txt ]; then
+              printf '\n\n### Agent wiki artifacts\n\n'
+              while IFS= read -r name; do
+                printf -- '- [%s](https://issues.streamlit.app/agent_wiki_explorer?file=issues/%s/%s)\n' "$name" "$ISSUE_NUMBER" "$name"
+              done < published-wiki-files.txt
+            fi
+            printf '\n\n---\n*This is an automated triage comment using `%s`. Please verify the labels, triage outcome, and related issues.*\n' "$MODEL"
+          } > final-comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file final-comment.md --repo ${{ github.repository }}
+
       # Sets the type label and, for bug reports, the triage outcome, without
       # overriding a maintainer's triage:
-      # - With status:needs-triage, it replaces the type label. A new outcome
-      #   replaces the previous outcome's labels, and an issue that isn't a bug
-      #   loses them. Only a bug outcome removes status:needs-triage, so a
-      #   maintainer confirms any other type.
-      # - Without it, it only adds a type label to an issue that has none.
+      # - With status:needs-triage, this step replaces the type label. A new
+      #   outcome replaces the previous outcome's labels, and an issue that
+      #   isn't a bug loses them. Only a bug outcome removes
+      #   status:needs-triage, so a maintainer confirms any other type.
+      # - Without status:needs-triage, this step only adds a type label when
+      #   the issue has none.
       # Maintainers re-add status:needs-triage to re-triage an issue.
       - name: Apply triage outcome
         if: steps.download.outcome == 'success'
@@ -464,94 +559,6 @@ jobs:
             echo "Removing labels: ${REMOVE_ARGS[*]}"
             gh issue edit "$ISSUE_NUMBER" "${REMOVE_ARGS[@]}" --repo ${{ github.repository }} || echo "::warning::Failed to remove the previous triage labels"
           fi
-
-      # Publishes the files the agent shared to issues/<number>/ in the
-      # repository's wiki (the agent wiki). It never replaces existing files.
-      - name: Publish agent wiki artifacts
-        if: steps.download.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          shopt -s nullglob
-          FILES=(wiki-artifacts/*)
-          if [ ${#FILES[@]} -eq 0 ]; then
-            echo "No agent wiki artifacts to publish"
-            exit 0
-          fi
-
-          if ! git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.wiki.git" agent-wiki; then
-            echo "Warning: Failed to clone the agent wiki, skipping"
-            exit 0
-          fi
-
-          ISSUE_DIR="issues/$ISSUE_NUMBER"
-          NAME_PATTERN='^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(py|md|txt|png)$'
-          # Coding agents load instruction files such as CLAUDE.md from the
-          # folders they read, so the agent can't publish under those names.
-          INSTRUCTION_FILES='^(agents?|claude(\.local)?|gemini|skill)\.md$'
-          MAX_BYTES=$((5 * 1024 * 1024))
-          mkdir -p "agent-wiki/$ISSUE_DIR"
-          for file in "${FILES[@]}"; do
-            name=$(basename "$file")
-            if [ ! -f "$file" ] || ! [[ "$name" =~ $NAME_PATTERN ]] || [[ "${name,,}" =~ $INSTRUCTION_FILES ]] || [ "$(wc -c < "$file")" -gt "$MAX_BYTES" ]; then
-              echo "Skipping $name"
-            elif [ -e "agent-wiki/$ISSUE_DIR/$name" ]; then
-              echo "Keeping existing $ISSUE_DIR/$name"
-              # The agent shares an existing file unchanged, such as a repro it
-              # reran, to link it in the comment.
-              if cmp -s "$file" "agent-wiki/$ISSUE_DIR/$name"; then
-                echo "$name" >> published-wiki-files.txt
-              fi
-            else
-              cp "$file" "agent-wiki/$ISSUE_DIR/$name"
-              echo "$name" >> new-wiki-files.txt
-            fi
-          done
-
-          if [ ! -s new-wiki-files.txt ]; then
-            echo "No new agent wiki artifacts to publish"
-            exit 0
-          fi
-
-          cd agent-wiki
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$ISSUE_DIR"
-          if ! git commit -m "Add triage artifacts for issue #$ISSUE_NUMBER"; then
-            echo "Warning: Failed to commit the agent wiki artifacts"
-            exit 0
-          fi
-          for attempt in 1 2 3; do
-            if git pull --rebase origin master && git push origin master; then
-              cat ../new-wiki-files.txt >> ../published-wiki-files.txt
-              exit 0
-            fi
-            git rebase --abort 2>/dev/null || true
-            sleep 5
-          done
-          echo "Warning: Failed to push the agent wiki artifacts"
-
-      - name: Post triage comment
-        if: steps.download.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ ! -s comment.txt ]; then
-            echo "Warning: comment.txt not found or empty, skipping comment"
-            exit 0
-          fi
-
-          {
-            cat comment.txt
-            if [ -s published-wiki-files.txt ]; then
-              printf '\n\n### Agent wiki artifacts\n\n'
-              while IFS= read -r name; do
-                printf -- '- [%s](https://issues.streamlit.app/agent_wiki_explorer?file=issues/%s/%s)\n' "$name" "$ISSUE_NUMBER" "$name"
-              done < published-wiki-files.txt
-            fi
-            printf '\n\n---\n*This is an automated triage comment using `%s`. Please verify the labels, triage outcome, and related issues.*\n' "$MODEL"
-          } > final-comment.md
-          gh issue comment "$ISSUE_NUMBER" --body-file final-comment.md --repo ${{ github.repository }}
 
       - name: Post failure notice
         if: steps.download.outcome == 'failure'
