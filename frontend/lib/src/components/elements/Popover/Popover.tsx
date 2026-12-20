@@ -96,20 +96,25 @@ export function clampPopoverSize({
   }
 }
 
+/** Whether an element isn't rendered, e.g. because it's in an inactive tab. */
+function isHiddenElement(element: unknown): boolean {
+  return (
+    element instanceof Element &&
+    typeof element.checkVisibility === "function" &&
+    !element.checkVisibility()
+  )
+}
+
 /**
- * Hides the popover body while its trigger is hidden (e.g. in an inactive
- * tab), where `shift` would pin it to the viewport corner. Uses `display`
- * because widget labels set `visibility: visible`, which beats an inherited
- * `visibility: hidden`.
+ * Hides the popover body, without closing the popover, while its trigger is
+ * hidden (e.g. in an inactive tab); otherwise `shift` pins the body to the
+ * viewport corner. Uses `display` because widget labels set
+ * `visibility: visible`, which overrides an inherited `visibility: hidden`.
  */
 const hideWhileTriggerHidden: Middleware = {
   name: "hideWhileTriggerHidden",
   fn({ elements: { reference, floating } }) {
-    const isTriggerHidden =
-      reference instanceof Element &&
-      typeof reference.checkVisibility === "function" &&
-      !reference.checkVisibility()
-    floating.style.display = isTriggerHidden ? "none" : ""
+    floating.style.display = isHiddenElement(reference) ? "none" : ""
     return {}
   },
 }
@@ -221,6 +226,10 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         formId: undefined,
         fragmentId,
         fromUser: true,
+        // Rides along in an already-queued rerun (e.g. from the outside
+        // widget that was clicked) instead of scheduling one. Scheduling would
+        // narrow that widget's app-level rerun to this popover's fragment.
+        triggerRerun: !widgetMgr.hasPendingFlush(),
       })
     } else if (isPassivelyKeyed) {
       setStoredOpen(false)
@@ -261,9 +270,10 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
    * Whether the most recent interaction (pointerdown, or Enter/Space keydown)
    * started inside the popover: its trigger, its body, or a Streamlit overlay
    * root. A pointerdown anywhere in the body's React tree, including portals,
-   * also counts as inside. The origin is recorded before `click` because some
-   * overlays (e.g. the date picker calendar and single-select dropdown) detach
-   * the activated node on selection, leaving the click target orphaned.
+   * or while the trigger is hidden, also counts as inside. The origin is
+   * recorded before `click` because some overlays (e.g. the date picker
+   * calendar and single-select dropdown) detach the activated node on
+   * selection, leaving the click target orphaned.
    */
   const interactionInsideRef = useRef(false)
 
@@ -384,7 +394,12 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
 
     const handlePointerDown = (e: PointerEvent): void => {
-      interactionInsideRef.current = isInsidePopoverOrOverlay(e.target as Node)
+      // A press that starts while the trigger is hidden doesn't dismiss: the
+      // body is hidden too, and the press may be the one revealing it, such
+      // as a click on the inactive tab of a popover opened via Session State.
+      interactionInsideRef.current =
+        isInsidePopoverOrOverlay(e.target as Node) ||
+        isHiddenElement(triggerRef.current)
     }
 
     const handleClick = (e: MouseEvent): void => {
@@ -401,9 +416,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
       interactionInsideRef.current = false
       if (skip) return
       // - Deferred by default: closes after the click finishes dispatching, so
-      //   the clicked widget's update comes first and sets the rerun's
-      //   fragment scope (a dialog opened from this popover keeps its
-      //   fragment-scoped rerun).
+      //   the clicked widget's update is queued first and the close rides
+      //   along in its rerun and fragment scope (e.g. a dialog opened from
+      //   this popover keeps its fragment-scoped rerun).
       // - Immediate if a flush is already queued (e.g. a slider commits on
       //   pointerup), to join that batch instead of sending a second rerun.
       if (widgetMgr.hasPendingFlush()) {

@@ -298,7 +298,15 @@ describe("Popover container", () => {
     expect(screen.getByText("test")).toBeVisible()
     await waitForShortTimers()
 
+    const tabA = screen.getByRole("tab", { name: "A" })
     const tabB = screen.getByRole("tab", { name: "B" })
+    // jsdom has no checkVisibility, so report the trigger wrapper visible
+    // while its tab is selected. The press starts before the tab switches.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
+      configurable: true,
+      value: () => tabA.getAttribute("aria-selected") === "true",
+    })
     await user.click(tabB)
     expect(tabB).toHaveAttribute("aria-selected", "true")
     await waitFor(() => {
@@ -795,101 +803,136 @@ describe("Dynamic popover (widget mode)", () => {
         formId: undefined,
         fragmentId,
         fromUser: true,
+        triggerRerun: true,
       })
     }
   )
 
-  it("sends the close after the clicked outside element's own handler", async () => {
-    // Widget updates from one click share a rerun whose fragment scope comes
-    // from the first update that names a fragment. The clicked widget must
-    // stay first, e.g. so a dialog opened from this popover keeps its
-    // fragment-scoped rerun.
+  it.each([
+    { commitOn: "pointerup", outsideFragmentId: undefined },
+    { commitOn: "pointerup", outsideFragmentId: "dialog-fragment" },
+    { commitOn: "click", outsideFragmentId: undefined },
+    { commitOn: "click", outsideFragmentId: "dialog-fragment" },
+  ] as const)(
+    "joins an outside widget's $commitOn commit in one rerun scoped to fragment $outsideFragmentId",
+    async ({ commitOn, outsideFragmentId }) => {
+      // The close must ride along in the clicked widget's rerun and keep its
+      // scope: an app-level widget keeps its full rerun, and a widget in a
+      // dialog opened from this popover keeps its fragment rerun. A slider
+      // commits on pointerup, before the click; a button commits in its
+      // click handler, after the document listener.
+      const user = userEvent.setup()
+      const sendRerunBackMsg = vi.fn()
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg,
+        formsDataChanged: vi.fn(),
+      })
+      const props = getProps(
+        { id: "popover-widget-id" },
+        { widgetMgr, fragmentId: "popover-fragment" }
+      )
+      const commitOutside = (): void => {
+        widgetMgr.setStringValue("outside-widget-id", "5", {
+          formId: undefined,
+          fragmentId: outsideFragmentId,
+          fromUser: true,
+        })
+      }
+
+      render(
+        <div>
+          <button
+            type="button"
+            onPointerUp={commitOn === "pointerup" ? commitOutside : undefined}
+            onClick={commitOn === "click" ? commitOutside : undefined}
+          >
+            outside
+          </button>
+          <Popover {...props}>
+            <div>content</div>
+          </Popover>
+        </div>
+      )
+
+      await user.click(screen.getByText("label"))
+      expect(screen.getByText("content")).toBeVisible()
+      await waitForShortTimers()
+      sendRerunBackMsg.mockClear()
+
+      await user.click(screen.getByText("outside"))
+      await waitFor(() => {
+        expect(screen.queryByText("content")).not.toBeInTheDocument()
+      })
+      // Wait so a second rerun, if any, would have been sent.
+      await waitForShortTimers()
+
+      expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+      const [widgetStates, fragmentId] = sendRerunBackMsg.mock.calls[0]
+      expect(fragmentId).toBe(outsideFragmentId)
+      const widgets = widgetStates.widgets as {
+        id: string
+        boolValue?: boolean
+        stringValue?: string
+      }[]
+      expect(
+        widgets.find(w => w.id === "outside-widget-id")?.stringValue
+      ).toBe("5")
+      expect(widgets.find(w => w.id === "popover-widget-id")?.boolValue).toBe(
+        false
+      )
+    }
+  )
+
+  it("stays open when a click on its inactive tab reveals it", async () => {
+    // An app can open a popover through Session State while its tab is
+    // inactive. The press on that tab starts while the trigger is hidden, so
+    // it reveals the popover instead of dismissing it.
     const user = userEvent.setup()
     const widgetMgr = createWidgetMgr()
-    const order: string[] = []
-    vi.spyOn(widgetMgr, "setBoolValue").mockImplementation(() => {
-      order.push("popover")
-    })
-    const props = getProps({ id: "popover-widget-id" }, { widgetMgr })
-
+    const setBoolValueSpy = vi.spyOn(widgetMgr, "setBoolValue")
     render(
-      <div>
-        <button type="button" onClick={() => order.push("outside")}>
-          outside
-        </button>
-        <Popover {...props}>
-          <div>content</div>
-        </Popover>
-      </div>
+      <Tabs>
+        <TabList aria-label="tabs">
+          <Tab id="a">A</Tab>
+          <Tab id="b">B</Tab>
+        </TabList>
+        <TabPanel id="a" shouldForceMount>
+          a content
+        </TabPanel>
+        <TabPanel id="b" shouldForceMount>
+          <Popover
+            {...getProps(
+              { id: "popover-widget-id", open: true },
+              { widgetMgr }
+            )}
+          >
+            <div>test</div>
+          </Popover>
+        </TabPanel>
+      </Tabs>
     )
 
-    await user.click(screen.getByText("label"))
-    expect(screen.getByText("content")).toBeVisible()
-    await waitForShortTimers()
-    order.length = 0
+    const tabB = screen.getByRole("tab", { name: "B" })
+    // jsdom has no checkVisibility, so report the trigger wrapper hidden
+    // while its tab is inactive.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
+      configurable: true,
+      value: () => tabB.getAttribute("aria-selected") === "true",
+    })
+    setBoolValueSpy.mockClear()
 
-    await user.click(screen.getByText("outside"))
+    await user.click(tabB)
+    expect(tabB).toHaveAttribute("aria-selected", "true")
+    await waitForShortTimers()
+
+    // A scroll event reruns the middleware that hid the body (browsers rerun
+    // it when the revealed trigger resizes).
+    window.dispatchEvent(new Event("scroll"))
     await waitFor(() => {
-      expect(screen.queryByText("content")).not.toBeInTheDocument()
+      expect(screen.getByText("test")).toBeVisible()
     })
-    expect(order).toEqual(["outside", "popover"])
-  })
-
-  it("joins a flush queued before the outside click into one rerun", async () => {
-    // A slider commits on pointerup, so its flush is already queued when the
-    // click arrives. The close must land in that batch, not a second rerun.
-    const user = userEvent.setup()
-    const sendRerunBackMsg = vi.fn()
-    const widgetMgr = new WidgetStateManager({
-      sendRerunBackMsg,
-      formsDataChanged: vi.fn(),
-    })
-    const props = getProps({ id: "popover-widget-id" }, { widgetMgr })
-
-    render(
-      <div>
-        <button
-          type="button"
-          onPointerUp={() => {
-            widgetMgr.setStringValue("slider-widget-id", "5", {
-              formId: undefined,
-              fragmentId: undefined,
-              fromUser: true,
-            })
-          }}
-        >
-          outside
-        </button>
-        <Popover {...props}>
-          <div>content</div>
-        </Popover>
-      </div>
-    )
-
-    await user.click(screen.getByText("label"))
-    expect(screen.getByText("content")).toBeVisible()
-    await waitForShortTimers()
-    sendRerunBackMsg.mockClear()
-
-    await user.click(screen.getByText("outside"))
-    await waitFor(() => {
-      expect(screen.queryByText("content")).not.toBeInTheDocument()
-    })
-    // Wait so a second rerun, if any, would have been sent.
-    await waitForShortTimers()
-
-    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
-    const widgets = sendRerunBackMsg.mock.calls[0][0].widgets as {
-      id: string
-      boolValue?: boolean
-      stringValue?: string
-    }[]
-    expect(widgets.find(w => w.id === "slider-widget-id")?.stringValue).toBe(
-      "5"
-    )
-    expect(widgets.find(w => w.id === "popover-widget-id")?.boolValue).toBe(
-      false
-    )
+    expect(setBoolValueSpy).not.toHaveBeenCalled()
   })
 
   it("does NOT sync element.open for non-widget popovers", () => {
