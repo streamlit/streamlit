@@ -414,6 +414,10 @@ class SelectboxMixin:
             will initialize empty and return ``None`` until the user selects an option.
             Defaults to 0 (the first option).
 
+            Users can only clear the widget if you pass ``index=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
+
         format_func : function
             Function to modify the display of the options. It receives
             the raw option as an argument and should output the label to be
