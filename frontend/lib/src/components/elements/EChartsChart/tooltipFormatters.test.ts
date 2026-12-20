@@ -528,12 +528,10 @@ describe("applyTooltipFormatters", () => {
     const rootMedia = result.media as Array<{ option: EChartsOptionObject }>
 
     expect(formatterOf(baseOption)(itemParams({ value: [3] }))).toBe("3")
-    expect(valueFormatterOf(baseSeries as EChartsOptionObject)(5)).toBe("$5")
+    expect(valueFormatterOf(baseSeries)(5)).toBe("$5")
     expect(valueFormatterOf(baseMedia[0].option)(1500)).toBe("1.5K")
     expect(tickSeries[0]).toBe(untouchedSeries)
-    expect(valueFormatterOf(tickSeries[1] as EChartsOptionObject)(5)).toBe(
-      "$5"
-    )
+    expect(valueFormatterOf(tickSeries[1])(5)).toBe("$5")
     expect((result.options as unknown[])[1]).toBe(1)
     expect(
       formatterOf(rootMedia[0].option)(
