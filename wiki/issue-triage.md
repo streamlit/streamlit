@@ -127,9 +127,14 @@ The Interrupt rotation dashboard lists P0–P2 bugs with their SLA status. Make 
 - Small stylistic changes.
 - Very specific scenarios that are hard to reproduce.
 
-Choosing between P3 and P4 is a judgment call. Upvotes and comments on the issue can help decide, and can even show enough visibility to move a bug to P2.
+The difference is whether the bug is worth fixing yet:
 
-**Action:** Fix it opportunistically, but core engineers shouldn't prioritize it. We may accept an outside contribution or fix it as a papercut.
+- **P3:** Worth fixing at some point, without urgency.
+- **P4:** Not worth fixing until we get more signals or information, such as more affected users or a clearer use case.
+
+Choosing between them is a judgment call. Upvotes and comments on the issue can help decide, and can even show enough visibility to move a bug to P2.
+
+**Action:** Fix P3 bugs opportunistically, but core engineers shouldn't prioritize them. We may accept an outside contribution or fix one as a papercut. Leave P4 bugs until new signals come in.
 
 ## AI triage
 
