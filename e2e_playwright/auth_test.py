@@ -234,7 +234,7 @@ def test_logout_with_end_session_endpoint(
     logout_query = parse_qs(
         urlparse(logout_request.value.url).query, keep_blank_values=True
     )
-    # The {email} claim is filled in, and untouched defaults are still sent.
+    # Logout fills {email} from the user's claim and keeps untouched defaults.
     assert logout_query["logout_hint"] == ["authtest@example.com"]
     assert logout_query["client_id"] == ["test-client-id"]
     assert logout_query["post_logout_redirect_uri"] == [

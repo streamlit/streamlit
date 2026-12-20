@@ -1788,7 +1788,7 @@ class TestGetProviderLogoutUrl:
         assert asyncio.run(_get_provider_logout_url(mock_request)) is None
 
     @staticmethod
-    def _patch_logout_lookup(
+    def _patch_logout_dependencies(
         monkeypatch: pytest.MonkeyPatch, auth_section: AttrDict
     ) -> None:
         """Patch the cookies, OAuth client, and secrets read during logout."""
@@ -1797,6 +1797,7 @@ class TestGetProviderLogoutUrl:
             "email": "user@example.com",
             "login_hint": "hint-123",
             "origin": "http://localhost:8501",
+            "tokens": "claim-named-tokens",
             "is_logged_in": True,
         }
 
@@ -1834,7 +1835,7 @@ class TestGetProviderLogoutUrl:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test that the provider's logout_params replace [auth]'s and use st.user claims."""
-        self._patch_logout_lookup(
+        self._patch_logout_dependencies(
             monkeypatch,
             AttrDict(
                 {
@@ -1844,6 +1845,7 @@ class TestGetProviderLogoutUrl:
                             "logout_hint": "{login_hint}",
                             "id_token_hint": "",
                             "app_origin": "{origin}",
+                            "app_tokens": "{tokens}",
                         }
                     },
                 }
@@ -1853,8 +1855,8 @@ class TestGetProviderLogoutUrl:
         result = asyncio.run(_get_provider_logout_url(MagicMock()))
 
         assert result is not None
-        # No federated (replaced), id_token_hint (removed), or app_origin
-        # (origin isn't an st.user field).
+        # No federated (replaced), id_token_hint (removed), app_origin (origin
+        # isn't an st.user field), or app_tokens (st.user replaces the claim).
         assert parse_qs(urlparse(result).query, keep_blank_values=True) == {
             "client_id": ["test-client-id"],
             "post_logout_redirect_uri": ["http://localhost:8501/oauth2callback"],
@@ -1865,7 +1867,7 @@ class TestGetProviderLogoutUrl:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test that an invalid logout_params table skips the provider's logout."""
-        self._patch_logout_lookup(
+        self._patch_logout_dependencies(
             monkeypatch,
             AttrDict({"testprovider": {"logout_params": {"logout_hint": ["a"]}}}),
         )
@@ -1879,7 +1881,8 @@ class TestGetProviderLogoutUrl:
         assert result is None
         log_error.assert_called_once()
         assert "[auth.testprovider]" in str(log_error.call_args.args[1])
-        # The error doesn't fall through to the generic failure warning.
+        # Returning after the error log keeps the outer handler's generic
+        # warning from also firing.
         log_warning.assert_not_called()
 
     def test_returns_none_on_unexpected_error(

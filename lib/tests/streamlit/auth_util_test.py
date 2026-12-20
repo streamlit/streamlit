@@ -1177,7 +1177,7 @@ _LOGOUT_DEFAULTS = {
             {"x": "{client_id}", "y": "{id_token_hint}"},
             {"client_id": "evil", "id_token_hint": "leaked"},
             {**_LOGOUT_DEFAULTS, "x": _LOGOUT_CLIENT_ID},
-            id="computed_values_shadow_claims",
+            id="default_values_shadow_claims",
         ),
         pytest.param(
             f"{_LOGOUT_ENDPOINT}?id_token_hint=stale&keep=1",
@@ -1249,7 +1249,7 @@ def test_build_logout_url_warns_on_skipped_entry() -> None:
     assert "user@example.com" not in message
     assert "test-id-token" not in message
 
-    query = dict(parse_qsl(urlparse(result).query))
+    query = dict(parse_qsl(urlparse(result).query, keep_blank_values=True))
     assert query["federated"] == "true"
     assert "logout_hint" not in query
 

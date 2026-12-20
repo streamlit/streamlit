@@ -202,5 +202,5 @@ spec.
 | No breaking API changes      | Additive config only; absent config = current behavior    |
 | No new dependencies          | None                                                      |
 | Metrics collected            | Could track `logout_params` presence in secrets            |
-| Any security/legal impact?   | Low. Values only go to the provider's own `end_session_endpoint`, which isn't configurable. Placeholders are never evaluated as format strings, values are URL-encoded, and substituted claims come from the same provider. |
+| Any security/legal impact?   | Low. Values go to the provider's own `end_session_endpoint`, which isn't configurable, in the browser's redirect URL, so they can appear in browser history and logs. The docs say not to put secrets in them. Placeholders are never evaluated as format strings, values are URL-encoded, and substituted claims come from the same provider. |
 | Any docs changes needed?     | Auth docs: document `logout_params` for non-standard providers |

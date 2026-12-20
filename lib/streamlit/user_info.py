@@ -339,7 +339,8 @@ def logout() -> None:
     available, ``id_token_hint`` to the provider's ``end_session_endpoint``.
     If your provider expects different parameters, add a ``logout_params``
     table to the provider's section in ``secrets.toml``. A named provider
-    without its own ``logout_params`` uses the one in ``[auth]``.
+    without its own ``logout_params`` uses the one in ``[auth]``. To send only
+    the defaults for that provider, set ``logout_params = {}`` in its section.
 
     - A non-empty value adds the query parameter or replaces its default.
     - An empty string (``""``) removes the parameter.

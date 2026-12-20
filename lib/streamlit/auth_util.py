@@ -299,8 +299,8 @@ def get_origin_from_redirect_uri() -> str | None:
     return f"{redirect_uri_parsed.scheme}://{redirect_uri_parsed.netloc}"
 
 
-# Only plain names are placeholders. Values are never passed to str.format, so
-# format specs, attribute access, and indexing stay literal text.
+# Match only plain names instead of calling str.format, so format specs,
+# attribute access, and indexing stay literal text.
 _LOGOUT_PARAM_PLACEHOLDER_RE: Final = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -355,7 +355,7 @@ def build_logout_url(
         ID token):
 
         - A non-empty value adds the parameter or replaces its value.
-          ``{field}`` placeholders are filled from the default values and
+          Streamlit fills ``{field}`` placeholders from the default values and
           ``user_claims``.
         - An empty string removes the parameter, including one already in
           the ``end_session_endpoint`` query.
@@ -386,14 +386,14 @@ def build_logout_url(
         "id_token_hint": id_token or "",
     }
 
-    # Per OIDC spec, end_session_endpoint should be a clean URL without query params,
-    # but we handle existing params defensively for non-standard providers.
+    # The OIDC spec allows query parameters in end_session_endpoint. Apply the
+    # default parameters and configured overrides on top of them.
     parsed = urlparse(end_session_endpoint)
-    params = dict(parse_qsl(parsed.query)) | default_params
+    merged_params = dict(parse_qsl(parsed.query)) | default_params
 
     for key, raw_value in (logout_params or {}).items():
         if raw_value == "":
-            params.pop(key, None)
+            merged_params.pop(key, None)
             continue
 
         value, missing_fields = _resolve_logout_param_template(raw_value, field_values)
@@ -408,9 +408,9 @@ def build_logout_url(
                 ", ".join(f'"{field}"' for field in missing_fields),
             )
             continue
-        params[key] = value
+        merged_params[key] = value
 
-    return parsed._replace(query=urlencode(params)).geturl()
+    return parsed._replace(query=urlencode(merged_params)).geturl()
 
 
 def _get_provider_token_expiration_timestamp() -> int:
