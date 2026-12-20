@@ -1743,7 +1743,7 @@ def test_validate_auth_credentials_errors(
 
 
 def test_validate_auth_credentials_accepts_logout_params() -> None:
-    """Valid ``logout_params`` tables in ``[auth]`` and a provider section pass."""
+    """``validate_auth_credentials`` accepts valid ``logout_params`` tables."""
     provider_section = {
         "client_id": "id",
         "client_secret": "secret",

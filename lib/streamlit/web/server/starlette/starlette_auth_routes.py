@@ -607,8 +607,9 @@ async def _get_provider_logout_url(request: Request) -> str | None:
             post_logout_redirect_uri=redirect_uri,
             id_token=id_token,
             logout_params=logout_params,
-            # Match st.user, which doesn't expose the cookie's origin and
-            # replaces any "tokens" claim with the exposed tokens.
+            # Match how st.user reads this cookie (see starlette_websocket.py):
+            # it drops the origin and replaces any "tokens" claim with the
+            # exposed tokens.
             user_claims={
                 k: v for k, v in user_info.items() if k not in {"origin", "tokens"}
             },

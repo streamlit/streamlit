@@ -76,8 +76,9 @@ Values support `{field}` placeholders resolved from a single namespace containin
 
 - The standard values Streamlit computes: `{post_logout_redirect_uri}`, `{client_id}`,
   `{id_token_hint}`. These take precedence over user claims with the same name.
-- The current user's claims, the same data available via `st.user` (e.g. `{email}`,
-  `{name}`, `{sub}`, `{login_hint}`).
+- The claims the identity provider returned when the current user signed in, as saved in
+  the login cookie (e.g. `{email}`, `{name}`, `{sub}`, `{login_hint}`). Values that
+  `server.trustedUserHeaders` sets on `st.user` aren't used.
 
 Rules:
 
@@ -88,7 +89,7 @@ Rules:
   inner `{email}` is still substituted.
 - A value can mix text and placeholders (`"user-{sub}"`).
 - String and number claims are inserted as text, and booleans as `true` or `false`. A claim
-  that is absent, empty, a list, or a table counts as missing.
+  that is absent, empty, a list, or a dictionary counts as missing.
 - If any referenced field is missing, Streamlit **skips that entry** and logs a warning
   naming the param and the field. A default param with the same name keeps its value, and
   no empty value is sent to the provider.
@@ -111,8 +112,8 @@ Rules:
 
 `build_logout_url()` receives the applicable `logout_params`, resolves templates, and
 applies the merge rules above to the default param set. No change to the `st.logout()` API
-signature. Fully backward-compatible: an absent or empty `logout_params` produces identical
-behavior to today.
+signature. Fully backward-compatible: when the `logout_params` table that applies to a
+provider is absent or empty, logout behaves exactly as it does today.
 
 ### Examples
 

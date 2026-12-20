@@ -230,7 +230,8 @@ def test_logout_with_end_session_endpoint(
     ) as logout_request:
         _click_and_wait_for_oauth_redirect(app, "TEST LOGOUT", app_base_url)
 
-    # Keep blank values, so an empty id_token_hint or federated still counts.
+    # Keep blank values so the absence checks below also catch an empty
+    # id_token_hint= or federated= parameter.
     logout_query = parse_qs(
         urlparse(logout_request.value.url).query, keep_blank_values=True
     )

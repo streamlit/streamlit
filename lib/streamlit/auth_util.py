@@ -378,8 +378,10 @@ def build_logout_url(
     if id_token:
         default_params["id_token_hint"] = id_token
 
-    # Default values take precedence over same-named claims. Without an ID
-    # token, {id_token_hint} counts as missing instead of resolving to a claim.
+    # Resolve templates from the defaults rather than merged_params, so an
+    # override can rename a parameter that it also removes. Default values
+    # take precedence over same-named claims. Without an ID token,
+    # {id_token_hint} counts as missing instead of resolving to a claim.
     field_values: dict[str, Any] = {
         **(user_claims or {}),
         **default_params,
@@ -402,7 +404,7 @@ def build_logout_url(
             _LOGGER.warning(
                 'Skipped logout parameter "%s" because these fields are missing '
                 "for the current user: %s. A field is missing when it is absent "
-                "or its value is empty, a list, or a table. Check which claims "
+                "or its value is empty, a list, or a dictionary. Check which claims "
                 "your identity provider includes in the ID token.",
                 key,
                 ", ".join(f'"{field}"' for field in missing_fields),
