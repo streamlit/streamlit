@@ -1453,6 +1453,8 @@ def test_dialog_opened_from_callback(app: Page):
     click_button(app, "Open dialog from callback")
     dialog = app.get_by_role("dialog")
     expect(dialog.get_by_text("Opened from main", exact=True)).to_be_visible()
+    # The callback runs before the script body increments the app run count.
+    expect(dialog.get_by_text("App runs seen by dialog: 1", exact=True)).to_be_visible()
     expect(app_runs).to_have_text("Callback dialog app runs: 2")
 
     # Widgets in the dialog rerun only the dialog.

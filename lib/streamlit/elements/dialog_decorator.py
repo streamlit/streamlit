@@ -198,14 +198,15 @@ def dialog_decorator(
     Streamlit only reruns the dialog function instead of the full script.
 
     You can call a dialog function from a widget callback, such as the
-    ``on_click`` callback of ``st.button``. Callbacks run before the rest of
-    the script, so the dialog opens before the app finishes rerunning. Pass
-    the values the dialog needs as arguments or through Session State,
-    because the rest of the script hasn't run yet. Callback arguments are set
-    when the script creates the widget, so read the widget's new value from
-    Session State with its key. If the widget is inside a fragment, the
-    interaction only reruns that fragment, so the dialog opens without a
-    full-app rerun.
+    ``on_click`` callback of ``st.button``. The callback runs before the
+    script or fragment body reruns, so the dialog can appear while the rest
+    of that run executes. Pass the values the dialog needs through the
+    callback's ``args`` or ``kwargs``, or through Session State, because the
+    rest of the script hasn't run yet. Streamlit binds ``args`` and
+    ``kwargs`` when it creates the widget, so to use a widget's updated value
+    (for example, in ``on_change``), give the widget a ``key`` and read it
+    from Session State. If the widget is inside a fragment, the interaction
+    only reruns that fragment, so the dialog opens without a full-app rerun.
 
     Calling ``st.sidebar`` in a dialog function is not supported.
 
