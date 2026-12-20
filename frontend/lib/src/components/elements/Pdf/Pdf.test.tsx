@@ -1082,6 +1082,20 @@ describe("Pdf", () => {
         align: "start",
       })
     })
+
+    it("names external links that pdf.js adds after rendering", async () => {
+      render(<Pdf {...getProps()} />)
+      const page = screen.getAllByTestId("mockTextLayer")[0].parentElement
+
+      // Like pdf.js, add an empty link once the page is on screen.
+      const link = document.createElement("a")
+      link.setAttribute("href", "https://example.com/")
+      page?.append(link)
+
+      await waitFor(() => {
+        expect(link).toHaveAccessibleName("https://example.com/")
+      })
+    })
   })
 
   describe("keyboard access", () => {
@@ -1349,6 +1363,66 @@ describe("Pdf", () => {
       )
     })
 
+    it("drops a running search as soon as its query is edited", async () => {
+      // "alpha" only matches page 5, which isn't rendered, so showing its
+      // results would scroll the virtualizer there.
+      mockPdf.numPages = 5
+      mockPdf.pageTexts = [[], [], [], [], ["alpha"]]
+      let releaseText = (): void => {}
+      mockPdf.textGate = new Promise(resolve => {
+        releaseText = resolve
+      })
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      const input = await openSearch(user)
+
+      await user.type(input, "alpha")
+      await waitFor(() => {
+        expect(mockPdf.textReads).toBe(1)
+      })
+      // The running search finishes while the edited query is debounced.
+      await user.type(input, "x")
+      await act(async () => {
+        releaseText()
+        await Promise.resolve()
+      })
+
+      await expectStatus("No results")
+      expect(mockVirtualizer.instance.scrollToIndex).not.toHaveBeenCalledWith(
+        4,
+        expect.anything()
+      )
+    })
+
+    it("doesn't show cleared results again while the next search runs", async () => {
+      const user = setupUser()
+      render(<Pdf {...getProps()} />)
+      const input = await openSearch(user)
+      await user.type(input, "fun")
+      await expectStatus("1 of 4")
+
+      await user.clear(input)
+      const pageRendersAfterClear = mockPdf.pageProps.length
+      await user.type(input, "more")
+      await expectStatus("1 of 1")
+
+      // No page rendered with the highlights of "fun" after the clear.
+      const firstItem = {
+        pageIndex: 0,
+        pageNumber: 1,
+        itemIndex: 0,
+        str: "Fun fun fun.",
+      }
+      const rendersWithOldHighlights = mockPdf.pageProps
+        .slice(pageRendersAfterClear)
+        .filter(
+          props =>
+            props.customTextRenderer?.(firstItem).includes("<mark") === true
+        )
+      expect(rendersWithOldHighlights).toEqual([])
+      expect(getMarks().map(mark => mark.textContent)).toEqual(["More"])
+    })
+
     it("closes on Escape, clears the highlights, and restores focus", async () => {
       const user = setupUser()
       render(<Pdf {...getProps()} />)
@@ -1426,6 +1500,18 @@ describe("Pdf", () => {
         // Closing returns focus to where the search was opened from.
         await user.click(screen.getByRole("button", { name: "Close search" }))
         expect(scrollArea).toHaveFocus()
+      })
+
+      it("leaves Ctrl/Cmd+Shift+F to the browser", async () => {
+        const user = setupUser()
+        render(<Pdf {...getProps()} />)
+
+        screen.getByTestId("stPdfContent").focus()
+        await user.keyboard("{Control>}{Shift>}f{/Shift}{/Control}")
+        expect(lastFindKeyDown?.defaultPrevented).toBe(false)
+        await user.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}")
+        expect(lastFindKeyDown?.defaultPrevented).toBe(false)
+        expect(screen.queryByTestId("stPdfSearchBar")).not.toBeInTheDocument()
       })
 
       it("leaves the shortcut to the browser while the document loads", async () => {

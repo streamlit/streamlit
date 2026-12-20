@@ -1665,9 +1665,9 @@ class AppTest:
     def pdf(self) -> ElementList[Pdf]:
         """Sequence of all ``st.pdf`` elements.
 
-        - ``.url`` and ``.value`` are the URL the viewer loads: an http(s) URL
-          as passed, or the media URL registered for a file, bytes, or a
-          file-like object.
+        - ``.url`` and ``.value`` are the document URL sent to the frontend:
+          an http(s) URL as passed, or the media URL registered for a file,
+          bytes, or a file-like object.
         - ``.alt`` is the viewer's accessible name, or ``None`` when unset.
 
         Returns

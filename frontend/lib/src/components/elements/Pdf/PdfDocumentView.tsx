@@ -435,8 +435,8 @@ function PdfDocumentView({
     if (pdfDocument === null) {
       return
     }
-    // The bytes pdf.js loaded, so this needs no second request and works for
-    // URLs on other origins.
+    // Download the bytes pdf.js already loaded, which needs no second request
+    // and also works for URLs on other origins.
     const download = async (): Promise<void> => {
       try {
         const data = await pdfDocument.getData()
@@ -498,6 +498,7 @@ function PdfDocumentView({
     const isFindShortcut =
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
+      !event.shiftKey &&
       event.key.toLowerCase() === "f"
     if (!isFindShortcut || !isDocumentShown) {
       return

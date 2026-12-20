@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { memo, type ReactElement, useCallback } from "react"
+import { memo, type ReactElement, useCallback, useEffect, useRef } from "react"
 
 import { Page, type PageProps } from "react-pdf"
 
@@ -24,6 +24,7 @@ import { Page, type PageProps } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
 
+import { nameExternalLinks } from "./nameExternalLinks"
 import {
   StyledPdfPageFrame,
   StyledPdfPagePlaceholder,
@@ -73,8 +74,26 @@ function PdfPage({
     onTextLayerRendered(pageIndex)
   }, [onTextLayerRendered, pageIndex])
 
+  const frameRef = useRef<HTMLDivElement>(null)
+  // pdf.js adds the annotation layer's links asynchronously, after react-pdf
+  // reports the layer as rendered, and again on every zoom change. Name them
+  // whenever they appear.
+  useEffect(() => {
+    const frame = frameRef.current
+    if (!frame) {
+      return
+    }
+    const observer = new MutationObserver(() => {
+      nameExternalLinks(frame)
+    })
+    observer.observe(frame, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
   return (
-    <StyledPdfPageFrame>
+    <StyledPdfPageFrame ref={frameRef}>
       <Page
         pageNumber={pageNumber}
         scale={zoom}

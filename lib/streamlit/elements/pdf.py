@@ -59,7 +59,9 @@ class PdfMixin:
         """Display a PDF viewer.
 
         The viewer has a toolbar to search the document, download it, and view
-        it in fullscreen.
+        it in fullscreen. To hide the download action and block selecting the
+        document's text, set the ``client.disableDataExport`` configuration
+        option to ``True``.
 
         Parameters
         ----------
@@ -111,9 +113,9 @@ class PdfMixin:
 
         Examples
         --------
+        >>> st.pdf("report.pdf", alt="Q3 2026 financial report")
         >>> st.pdf("https://example.com/sample.pdf")
         >>> st.pdf("https://example.com/sample.pdf", height=600)
-        >>> st.pdf("report.pdf", alt="Q3 2026 financial report")
         """
         if data is None:
             raise StreamlitMissingRequiredParameterError(
@@ -148,8 +150,9 @@ class PdfMixin:
             agent_props=agent_spec.element(
                 "pdf",
                 key=pdf_proto.id or None,
-                # An http(s) URL the client can fetch, or the registered media
-                # URL, which is all a non-browser client can act on.
+                # The URL the browser loads: the author's http(s) URL or the
+                # registered media URL. A non-browser client can't see the
+                # rendered pages, so the URL is how it reaches the document.
                 url=pdf_proto.url or None,
                 alt=pdf_proto.alt or None,
             ),

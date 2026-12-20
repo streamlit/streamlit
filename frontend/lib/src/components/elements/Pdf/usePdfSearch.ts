@@ -197,8 +197,8 @@ export interface PdfSearchState {
  *
  * The query is matched case-insensitively within each text item (see
  * `findPageMatches`). Pages are read lazily and cached per document. Typing
- * is debounced, and the results of a search are dropped when the query or
- * document changes before it finishes.
+ * is debounced, and the results of a search are dropped when the query is
+ * edited or the document changes before it finishes.
  */
 export function usePdfSearch({
   pdfDocument,
@@ -208,10 +208,13 @@ export function usePdfSearch({
   const [query, setQueryState] = useState("")
   /** The debounced, normalized query that is searched. */
   const [searchQuery, setSearchQuery] = useState("")
+  /** The results shown, from the latest finished search. */
   const [results, setResults] = useState<PdfSearchResults | null>(null)
   const [currentMatchIndex, setCurrentMatchIndex] = useState(-1)
 
   const generationRef = useRef(0)
+  /** The query of the search that is running, or null when none is. */
+  const runningSearchQueryRef = useRef<string | null>(null)
   /**
    * The current match's `<mark>` ID. The text renderer reads it when a page's
    * text layer renders, so moving between matches doesn't re-render the text
@@ -230,9 +233,6 @@ export function usePdfSearch({
     cancel: cancelSearchQueryUpdate,
     flush: flushSearchQueryUpdate,
   } = useDebouncedCallback(setSearchQuery, PDF_SEARCH_DEBOUNCE_MS)
-
-  /** The results shown: none for a blank query. */
-  const activeResults = searchQuery === "" ? null : results
 
   const revealMatch = useCallback(
     (matchId: string, pageIndex: number): void => {
@@ -282,6 +282,7 @@ export function usePdfSearch({
       return
     }
     let isStale = false
+    runningSearchQueryRef.current = searchQuery
     const pattern = createSearchPattern(searchQuery)
 
     const search = async (): Promise<void> => {
@@ -303,6 +304,7 @@ export function usePdfSearch({
         matches.push(...findPageMatches(pageIndex, itemTexts, pattern))
       }
 
+      runningSearchQueryRef.current = null
       generationRef.current += 1
       const generation = generationRef.current
       setResults({ query: searchQuery, generation, matches })
@@ -312,8 +314,18 @@ export function usePdfSearch({
     void search()
     return () => {
       isStale = true
+      runningSearchQueryRef.current = null
     }
   }, [pdfDocument, searchQuery, selectMatch])
+
+  /** Stops the running search and removes the highlights and match count. */
+  const clearResults = useCallback((): void => {
+    setSearchQuery("")
+    setResults(null)
+    setCurrentMatchIndex(-1)
+    currentMatchIdRef.current = null
+    pendingRevealRef.current = null
+  }, [])
 
   const setQuery = useCallback(
     (nextQuery: string): void => {
@@ -322,25 +334,31 @@ export function usePdfSearch({
       if (normalizedQuery === "") {
         // Clear the highlights right away instead of after the debounce.
         cancelSearchQueryUpdate()
-        setSearchQuery("")
-      } else {
-        setSearchQueryDebounced(normalizedQuery)
+        clearResults()
+        return
       }
+      const runningQuery = runningSearchQueryRef.current
+      if (runningQuery !== null && runningQuery !== normalizedQuery) {
+        // Drop the running search right away, so its results don't show (and
+        // scroll the viewer) while the edited query is debounced.
+        clearResults()
+      }
+      setSearchQueryDebounced(normalizedQuery)
     },
-    [cancelSearchQueryUpdate, setSearchQueryDebounced]
+    [cancelSearchQueryUpdate, clearResults, setSearchQueryDebounced]
   )
 
   const goToMatch = useCallback(
     (offset: 1 | -1): void => {
-      if (activeResults === null || activeResults.matches.length === 0) {
+      if (results === null || results.matches.length === 0) {
         return
       }
-      const { matches, generation } = activeResults
+      const { matches, generation } = results
       const nextIndex =
         (currentMatchIndex + offset + matches.length) % matches.length
       selectMatch(nextIndex, generation, matches)
     },
-    [activeResults, currentMatchIndex, selectMatch]
+    [results, currentMatchIndex, selectMatch]
   )
 
   const goToNextMatch = useCallback((): void => {
@@ -353,7 +371,7 @@ export function usePdfSearch({
 
   const submit = useCallback(
     (isBackward: boolean): void => {
-      if (activeResults?.query !== normalizeQuery(query)) {
+      if (results?.query !== normalizeQuery(query)) {
         // The shown results are for an earlier query. Search now; the first
         // match is shown once the search finishes.
         flushSearchQueryUpdate()
@@ -361,31 +379,27 @@ export function usePdfSearch({
       }
       goToMatch(isBackward ? -1 : 1)
     },
-    [activeResults, query, flushSearchQueryUpdate, goToMatch]
+    [results, query, flushSearchQueryUpdate, goToMatch]
   )
 
   const reset = useCallback((): void => {
     cancelSearchQueryUpdate()
     setQueryState("")
-    setSearchQuery("")
-    setResults(null)
-    setCurrentMatchIndex(-1)
-    currentMatchIdRef.current = null
-    pendingRevealRef.current = null
-  }, [cancelSearchQueryUpdate])
+    clearResults()
+  }, [cancelSearchQueryUpdate, clearResults])
 
   const customTextRenderer = useMemo((): CustomTextRenderer | undefined => {
-    if (activeResults === null) {
+    if (results === null) {
       return undefined
     }
     const matchesByItem = new Map<string, PdfSearchItemMatch[]>()
-    activeResults.matches.forEach((match, matchIndex) => {
+    results.matches.forEach((match, matchIndex) => {
       const key = `${match.pageIndex}:${match.itemIndex}`
       const itemMatches = matchesByItem.get(key) ?? []
       itemMatches.push({
         start: match.start,
         end: match.end,
-        matchId: getMatchId(activeResults.generation, matchIndex),
+        matchId: getMatchId(results.generation, matchIndex),
       })
       matchesByItem.set(key, itemMatches)
     })
@@ -395,7 +409,7 @@ export function usePdfSearch({
         matchesByItem.get(`${pageIndex}:${itemIndex}`) ?? [],
         currentMatchIdRef.current
       )
-  }, [activeResults])
+  }, [results])
 
   const handleTextLayerRendered = useCallback(
     (pageIndex: number): void => {
@@ -416,7 +430,7 @@ export function usePdfSearch({
   return {
     query,
     setQuery,
-    matchCount: activeResults?.matches.length,
+    matchCount: results?.matches.length,
     currentMatchIndex,
     submit,
     goToNextMatch,

@@ -22,10 +22,6 @@ import {
   PDF_SEARCH_MATCH_CLASS,
 } from "./pdfSearchText"
 
-/**
- * The scroll box that holds the pages and the loading and error states. It
- * is focusable, so keyboard users can scroll it with the arrow and page keys.
- */
 interface StyledPdfScrollAreaProps {
   /**
    * Blocks selecting (and so copying) page text, for `client.disableDataExport`.
@@ -34,6 +30,10 @@ interface StyledPdfScrollAreaProps {
   isTextSelectionDisabled: boolean
 }
 
+/**
+ * The scroll box that holds the pages and the loading and error states. It
+ * is focusable, so keyboard users can scroll it with the arrow and page keys.
+ */
 export const StyledPdfScrollArea = styled.div<StyledPdfScrollAreaProps>(
   ({ theme, isTextSelectionDisabled }) => ({
     position: "relative",
@@ -92,9 +92,10 @@ export const StyledPdfErrorTitle = styled.div(({ theme }) => ({
  * Wraps the react-pdf document. The top padding matches the gap below each
  * page, so the first page starts one gap below the top edge.
  *
- * It also styles the search highlights, which pdf.js renders as `<mark>`
- * elements inside the text layers. The text layer's text is transparent over
- * the canvas, so the highlights are translucent and keep it transparent.
+ * It also styles the search highlights, the `<mark>` elements that the search
+ * adds to the text layers through react-pdf's custom text renderer. The text
+ * layer's text is transparent over the canvas, so the highlights are
+ * translucent and keep it transparent.
  * Pages render on white in both themes.
  */
 export const StyledPdfDocument = styled.div(({ theme }) => ({

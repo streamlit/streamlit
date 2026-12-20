@@ -26,12 +26,42 @@ export const PDF_PASSWORD_CANCELLED_MESSAGE: PdfLoadErrorMessage = {
   help: "This PDF needs a password to open. Reload the page to enter it.",
 }
 
+const NOT_FOUND_MESSAGE: PdfLoadErrorMessage = {
+  title: "PDF not found",
+  help: "The PDF file could not be found at the specified location. Please check the URL or file path.",
+}
+
+const ACCESS_DENIED_MESSAGE: PdfLoadErrorMessage = {
+  title: "Access denied",
+  help: "You don't have permission to access this PDF.",
+}
+
 /**
- * Maps a pdf.js load error to a friendly title and help text, based on
- * keywords in the error message. The first matching category wins; anything
- * else falls back to a generic message that includes the original error.
+ * Returns the HTTP status of a failed document request. pdf.js rejects with
+ * a `ResponseException` that carries it; its message also contains the URL.
+ */
+function getResponseStatus(error: Error): number | undefined {
+  if (error.name !== "ResponseException" || !("status" in error)) {
+    return undefined
+  }
+  return typeof error.status === "number" ? error.status : undefined
+}
+
+/**
+ * Maps a pdf.js load error to a friendly title and help text: from the HTTP
+ * status when pdf.js reports one, and otherwise from keywords in the error
+ * message. The first matching category wins; anything else falls back to a
+ * generic message that includes the original error.
  */
 export function getPdfLoadErrorMessage(error: Error): PdfLoadErrorMessage {
+  const status = getResponseStatus(error)
+  if (status === 404) {
+    return NOT_FOUND_MESSAGE
+  }
+  if (status === 401 || status === 403) {
+    return ACCESS_DENIED_MESSAGE
+  }
+
   const message = error.message.toLowerCase()
   const includesAny = (...keywords: string[]): boolean =>
     keywords.some(keyword => message.includes(keyword))
@@ -58,17 +88,11 @@ export function getPdfLoadErrorMessage(error: Error): PdfLoadErrorMessage {
   }
 
   if (includesAny("not found", "404")) {
-    return {
-      title: "PDF not found",
-      help: "The PDF file could not be found at the specified location. Please check the URL or file path.",
-    }
+    return NOT_FOUND_MESSAGE
   }
 
   if (includesAny("unauthorized", "401", "403")) {
-    return {
-      title: "Access denied",
-      help: "You don't have permission to access this PDF.",
-    }
+    return ACCESS_DENIED_MESSAGE
   }
 
   return {

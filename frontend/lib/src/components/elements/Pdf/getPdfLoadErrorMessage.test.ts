@@ -64,6 +64,34 @@ describe("getPdfLoadErrorMessage", () => {
     })
   })
 
+  it.each([
+    [404, "PDF not found", NOT_FOUND_HELP],
+    [401, "Access denied", ACCESS_DENIED_HELP],
+    [403, "Access denied", ACCESS_DENIED_HELP],
+  ])(
+    "maps a %i response by its status, whatever the URL contains",
+    (status, title, help) => {
+      // The URL contains "load", a keyword of the network error.
+      const error = Object.assign(
+        new Error(
+          `Unexpected server response (${status}) while retrieving PDF "https://example.com/downloads/report.pdf".`
+        ),
+        { name: "ResponseException", status }
+      )
+      expect(getPdfLoadErrorMessage(error)).toEqual({ title, help })
+    }
+  )
+
+  it("maps other response statuses by keyword", () => {
+    const error = Object.assign(
+      new Error(
+        'Unexpected server response (500) while retrieving PDF "https://example.com/report.pdf".'
+      ),
+      { name: "ResponseException", status: 500 }
+    )
+    expect(getPdfLoadErrorMessage(error).title).toBe("Unable to load PDF")
+  })
+
   it("prefers the first matching category", () => {
     // "cors" is checked before "fetch", so a CORS fetch failure reads as CORS.
     expect(

@@ -119,8 +119,28 @@ def test_pdf_renders_document(
     assert_snapshot(viewer, name="st_pdf-default")
 
 
-def test_pdf_inputs_and_errors(app: Page) -> None:
-    """Test that bytes and binary streams render and invalid bytes show an error."""
+def test_pdf_inputs_text_selection_and_heights(app: Page) -> None:
+    """Test inputs, invalid bytes, text selection, and the viewer heights."""
+    # The text layer lets users select the page text.
+    viewer = _get_viewer(app, "pdf_path")
+    _expect_page_rendered(viewer)
+    title = viewer.locator(".textLayer span", has_text="Sample PDF").last
+    expect(title).to_be_visible()
+    # The text is transparent; the canvas below draws it.
+    expect(title).to_have_css("color", "rgba(0, 0, 0, 0)")
+
+    box = title.bounding_box()
+    assert box is not None
+    middle_y = box["y"] + box["height"] / 2
+    app.mouse.move(box["x"] + 1, middle_y)
+    app.mouse.down()
+    app.mouse.move(box["x"] + box["width"] - 1, middle_y, steps=5)
+    app.mouse.up()
+
+    selected_text = str(app.evaluate("() => window.getSelection()?.toString() ?? ''"))
+    assert "Sample" in selected_text
+
+    # Bytes and binary streams render; invalid bytes show an error.
     for key in ("pdf_bytes", "pdf_bytesio", "pdf_file"):
         _expect_page_rendered(_get_viewer(app, key))
 
@@ -133,9 +153,7 @@ def test_pdf_inputs_and_errors(app: Page) -> None:
     expect(invalid_viewer.locator("canvas")).to_have_count(0)
     expect(invalid_viewer.get_by_role("button", name="Zoom in")).to_have_count(0)
 
-
-def test_pdf_heights(app: Page) -> None:
-    """Test fixed pixel heights and `height="stretch"` in a fixed-height parent."""
+    # Fixed pixel heights, and `height="stretch"` in a fixed-height parent.
     fixed_viewer = _get_viewer(app, "pdf_bytes")
     _expect_page_rendered(fixed_viewer)
     assert abs(_get_height(fixed_viewer) - 250) <= 1
@@ -384,27 +402,6 @@ def test_pdf_toolbar_download_search_and_fullscreen(app: Page) -> None:
     wait_until(app, lambda: abs(_get_height(viewer) - 400) <= 1)
 
 
-def test_pdf_text_is_selectable(app: Page) -> None:
-    """Test that the text layer lets users select the page text."""
-    viewer = _get_viewer(app, "pdf_path")
-    _expect_page_rendered(viewer)
-    title = viewer.locator(".textLayer span", has_text="Sample PDF").last
-    expect(title).to_be_visible()
-    # The text is transparent; the canvas below draws it.
-    expect(title).to_have_css("color", "rgba(0, 0, 0, 0)")
-
-    box = title.bounding_box()
-    assert box is not None
-    middle_y = box["y"] + box["height"] / 2
-    app.mouse.move(box["x"] + 1, middle_y)
-    app.mouse.down()
-    app.mouse.move(box["x"] + box["width"] - 1, middle_y, steps=5)
-    app.mouse.up()
-
-    selected_text = str(app.evaluate("() => window.getSelection()?.toString() ?? ''"))
-    assert "Sample" in selected_text
-
-
 def test_pdf_keyboard_and_links(app: Page, browser_name: str) -> None:
     """Test keyboard scrolling, Ctrl/Cmd+F, and links inside the PDF."""
     viewer = _get_viewer(app, "pdf_links")
@@ -413,7 +410,9 @@ def test_pdf_keyboard_and_links(app: Page, browser_name: str) -> None:
     content = viewer.get_by_test_id("stPdfContent")
     external_link = viewer.locator('a[href="https://example.com/"]')
 
-    # External links open in a new tab; `javascript:` URLs never become links.
+    # External links are named after their URL and open in a new tab;
+    # `javascript:` URLs never become links.
+    expect(external_link).to_have_accessible_name("https://example.com/")
     expect(external_link).to_have_attribute("target", "_blank")
     expect(external_link).to_have_attribute("rel", "noopener noreferrer nofollow")
     expect(viewer.locator('a[href^="javascript:"]')).to_have_count(0)

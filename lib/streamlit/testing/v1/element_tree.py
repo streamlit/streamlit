@@ -1594,9 +1594,9 @@ class PageLink(Element):
 class Pdf(Element):
     """A representation of ``st.pdf``.
 
-    ``.url`` and ``.value`` are the URL the viewer loads: an http(s) URL as
-    passed, or the media URL Streamlit registered for a file, bytes, or a
-    file-like object.
+    ``.url`` and ``.value`` are the document URL sent to the frontend: an
+    http(s) URL as passed, or the media URL Streamlit registered for a file,
+    bytes, or a file-like object.
     """
 
     proto: PdfProto = field(repr=False)
@@ -1608,12 +1608,12 @@ class Pdf(Element):
 
     @property
     def url(self) -> str:
-        """The URL the viewer loads the document from."""
+        """The document URL sent to the frontend."""
         return self.proto.url
 
     @property
     def value(self) -> str:
-        """The URL the viewer loads the document from."""
+        """The document URL sent to the frontend."""
         return self.url
 
     @property

@@ -36,9 +36,9 @@ export interface PdfProps {
 }
 
 /**
- * Returns the URL pdf.js fetches the document from. Hosts that serve media
- * downloads from another origin set `DOWNLOAD_ASSETS_BASE_URL`; fetching the
- * document is such a download. External URLs pass through unchanged.
+ * Returns the URL pdf.js fetches the document from. When the host sets
+ * `DOWNLOAD_ASSETS_BASE_URL`, media files load from that origin, as other
+ * downloads do. External URLs pass through unchanged.
  */
 function resolvePdfUrl(url: string, endpoints: StreamlitEndpoints): string {
   return isNullOrEmptyString(StreamlitConfig.DOWNLOAD_ASSETS_BASE_URL)
