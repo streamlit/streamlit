@@ -422,7 +422,10 @@ class NumberInputMixin:
             initializes with a value of ``0.0`` or ``0``.
 
             If ``value`` is ``None``, the widget will initialize with no value
-            and return ``None`` until the user provides input.
+            and return ``None`` until the user provides input. Users can only
+            clear the widget while ``value`` is ``None``. To prefill a
+            clearable widget, pass ``value=None`` and set the value through
+            Session State using ``key``.
 
         step : int, float, or None
             The stepping interval.
