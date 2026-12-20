@@ -107,13 +107,16 @@ describe("useHideVegaTooltipOnTouchScroll", () => {
     // window error event instead.
     const handleError = vi.fn()
     window.addEventListener("error", handleError)
-    tooltip.remove()
-    renderHook(() => useHideVegaTooltipOnTouchScroll())
+    try {
+      tooltip.remove()
+      renderHook(() => useHideVegaTooltipOnTouchScroll())
 
-    cancelTouch()
+      cancelTouch()
 
-    expect(handleError).not.toHaveBeenCalled()
-    expect(document.getElementById("vg-tooltip-element")).toBeNull()
-    window.removeEventListener("error", handleError)
+      expect(handleError).not.toHaveBeenCalled()
+      expect(document.getElementById("vg-tooltip-element")).toBeNull()
+    } finally {
+      window.removeEventListener("error", handleError)
+    }
   })
 })
