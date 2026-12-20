@@ -23,6 +23,7 @@ import type { TopLevelSpec } from "vega-lite"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import type { EmotionTheme } from "~lib/theme/types"
 
@@ -221,6 +222,7 @@ function StatisticsChart({
     () => createPopoverTooltipStyles(theme),
     [theme]
   )
+  useHideVegaTooltipOnTouchScroll()
 
   useEffect(() => {
     if (!chartRef.current) return
