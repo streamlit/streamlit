@@ -426,9 +426,9 @@ class NumberInputMixin:
             the widget uses floats unless ``min_value``, ``max_value``, or
             ``step`` is an integer.
 
-            Users can only clear the widget while ``value`` is ``None``. To
-            prefill a clearable widget, pass ``value=None`` and set the value
-            through Session State using ``key``.
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
         step : int, float, or None
             The stepping interval.
