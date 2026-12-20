@@ -26,8 +26,9 @@ import {
  * height as a min-height floor depends on its parent:
  * - No definite height (`hasFallbackHeight`): always, so `height: 100%` does
  *   not collapse to 0.
- * - Definite-height horizontal layout: in print only, because print usually
- *   stacks that container's children and releases its height.
+ * - Definite-height horizontal layout: in print only. Print stacks that
+ *   row's children and releases its height, except inside a fixed-height
+ *   vertical container, where the floor can exceed a short row.
  * - Other definite-height parents: never, so the chart fills the parent and
  *   can shrink below the default.
  *
@@ -82,12 +83,18 @@ export const StyledEChartsChartFill = styled.div<{
 /**
  * The container that ECharts renders its canvas/SVG into. It fills its parent so
  * ECharts can read valid, non-zero dimensions from the DOM element.
+ *
+ * `isCollapsed` hides the drawing while the container measures 0px tall, and
+ * clips it so it does not extend a scrolling parent. The box stays in layout,
+ * so it is still measured and the chart shows again once it has room.
  */
 export const StyledEChartsChartContainer = styled.div<{
   isDisabled?: boolean
-}>(({ isDisabled = false }) => ({
+  isCollapsed?: boolean
+}>(({ isDisabled = false, isCollapsed = false }) => ({
   width: "100%",
   height: "100%",
+  ...(isCollapsed && { visibility: "hidden" as const, overflow: "hidden" }),
   // Block in-chart edits on a disabled selection widget (host-disabled
   // inputs or a dropped connection) so they cannot leak into the first
   // snapshot after re-enable. Display-only charts keep pointer events for

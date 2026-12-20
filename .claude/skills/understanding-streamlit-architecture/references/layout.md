@@ -80,7 +80,7 @@ When the height on an element is set to "stretch", the element should expand to 
 - Exception: stretch-height containers and forms fill the parent but grow to fit taller content instead of letting it spill past their border. Tabs keep the cap and scroll inside the active panel. A stretch element with a specified width inside that container is size-contained, so it scrolls instead of growing the container to its content.
 - Vega, Plotly, and ECharts stretch charts, and stretch dataframes, fall back to their default height when `FlexContext.hasDefiniteHeight` is false (see `hasStretchHeightFallback()` in `FlexContext.tsx`).
   - No definite height: top level, content-height containers, and content-height rows.
-  - Definite height: a pixel-height container or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll.
+  - Definite height: a pixel-height grid cell, container, card, or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll.
   - Print stacks the children of a definite-height horizontal container and releases its height, so a chart that drops its fallback there needs a print height. Vega and Plotly switch to `contain: inline-size` in print, so they keep their rendered height. ECharts keeps its default height as a print-only min-height instead.
 
 Examples:

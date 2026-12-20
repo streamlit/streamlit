@@ -82,10 +82,10 @@ _LOGGER: Final = get_logger(__name__)
 # to any rendered content width, so this is a plain fallback.
 #
 # ``defaultChartHeight`` is ``21.875rem``, so it scales with
-# ``theme.baseFontSize``. ``height="content"`` always sends 350px, while a
-# ``height="stretch"`` chart in a parent without a definite height uses the
-# rem-based token as its minimum height. Under a non-default base font size,
-# the two heights differ.
+# ``theme.baseFontSize``. The ``height="content"`` fallback is a fixed 350px,
+# while a ``height="stretch"`` chart in a parent without a definite height uses
+# the rem-based token as its minimum height. Under a non-default base font
+# size, the two heights differ.
 _DEFAULT_CONTENT_WIDTH: Final = 700
 _DEFAULT_CONTENT_HEIGHT: Final = 350
 

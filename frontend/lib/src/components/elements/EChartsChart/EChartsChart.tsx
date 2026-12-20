@@ -834,6 +834,12 @@ export function EChartsChart({
     setIsShowingData(false)
   }, [])
 
+  // A stretch chart in a definite-height parent shrinks to 0px when its
+  // siblings fill the parent. The resize effect skips zero sizes, so ECharts
+  // would keep painting its last canvas over the next element. Hide it until
+  // it has room again; the instance stays mounted and keeps its state.
+  const isCollapsed = isStretchHeight && !hasFallbackHeight && height <= 0
+
   const trimmedAlt = element.alt?.trim()
   const labelContext = isNullOrEmptyString(trimmedAlt) ? undefined : trimmedAlt
 
@@ -927,6 +933,7 @@ export function EChartsChart({
                   data-testid="stEChartsChart"
                   aria-busy={!hasRendered && renderError === null}
                   isDisabled={disabled && element.selectionActivated}
+                  isCollapsed={isCollapsed}
                 />
                 {renderError !== null && (
                   <StyledEChartsErrorOverlay
