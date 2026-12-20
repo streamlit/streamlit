@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 _LOGGER: Final = get_logger(__name__)
 
-# Whether an uncaught Streamlit error was already checked for the skills tip.
+# True once an uncaught Streamlit error has run the skills tip check.
 _skills_recommendation_checked: bool = False
 
 
@@ -123,12 +123,12 @@ def _log_uncaught_app_exception(ex: BaseException) -> None:
 
 
 def _maybe_log_skills_recommendation(ex: BaseException) -> None:
-    """Recommend installing the agent skills after an uncaught Streamlit error.
+    """Log a tip to install the agent skills after an uncaught Streamlit error.
 
-    Streamlit errors are API misuse, the kind of mistake the skills help coding
-    agents fix, and agents read the console instead of the in-app callout. The
-    first uncaught Streamlit error decides, so the tip shows at most once per
-    process.
+    Streamlit errors signal API misuse, the kind of mistake the skills help
+    coding agents fix, and agents read the console rather than the in-app error.
+    Only the first uncaught Streamlit error runs the check, so the tip shows at
+    most once per process.
     """
     global _skills_recommendation_checked  # noqa: PLW0603
 

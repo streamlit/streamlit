@@ -129,23 +129,23 @@ class ErrorUtilTest(unittest.TestCase):
 
 
 @pytest.fixture
-def skills_recommendation_unchecked() -> Iterator[None]:
-    """Reset the once-per-process skills tip flag for the test."""
-    with patch("streamlit.error_util._skills_recommendation_checked", False):
-        yield
-
-
-@pytest.mark.usefixtures("skills_recommendation_unchecked")
-def test_uncaught_streamlit_error_recommends_skills_once() -> None:
-    """The first uncaught Streamlit error logs the skills tip; later ones don't."""
+def mock_logger() -> Iterator[MagicMock]:
+    """Patch the error logger and reset the once-per-process skills tip flag."""
     with (
+        patch("streamlit.error_util._skills_recommendation_checked", False),
         testutil.patch_config_options({"logger.enableRich": False}),
-        patch(
-            "streamlit.web.skills.should_recommend_skills_in_console",
-            return_value=True,
-        ) as mock_should_recommend,
-        patch("streamlit.error_util._LOGGER") as mock_logger,
+        patch("streamlit.error_util._LOGGER") as logger,
     ):
+        yield logger
+
+
+def test_uncaught_streamlit_error_recommends_skills_once(
+    mock_logger: MagicMock,
+) -> None:
+    """The first uncaught Streamlit error logs the skills tip; later ones don't."""
+    with patch(
+        "streamlit.web.skills.should_recommend_skills_in_console", return_value=True
+    ) as mock_should_recommend:
         _log_uncaught_app_exception(StreamlitAPIException("boom!"))
         _log_uncaught_app_exception(StreamlitAPIException("boom again!"))
 
@@ -154,16 +154,12 @@ def test_uncaught_streamlit_error_recommends_skills_once() -> None:
     assert "streamlit skills" in mock_logger.info.call_args.args[0]
 
 
-@pytest.mark.usefixtures("skills_recommendation_unchecked")
-def test_other_errors_do_not_use_up_the_skills_recommendation() -> None:
+def test_other_errors_do_not_use_up_the_skills_recommendation(
+    mock_logger: MagicMock,
+) -> None:
     """Errors outside Streamlit's API neither log the tip nor stop a later one."""
-    with (
-        testutil.patch_config_options({"logger.enableRich": False}),
-        patch(
-            "streamlit.web.skills.should_recommend_skills_in_console",
-            return_value=True,
-        ),
-        patch("streamlit.error_util._LOGGER") as mock_logger,
+    with patch(
+        "streamlit.web.skills.should_recommend_skills_in_console", return_value=True
     ):
         _log_uncaught_app_exception(ZeroDivisionError("boom!"))
         mock_logger.info.assert_not_called()
@@ -172,7 +168,6 @@ def test_other_errors_do_not_use_up_the_skills_recommendation() -> None:
         mock_logger.info.assert_called_once()
 
 
-@pytest.mark.usefixtures("skills_recommendation_unchecked")
 @pytest.mark.parametrize(
     "check",
     [
@@ -180,13 +175,11 @@ def test_other_errors_do_not_use_up_the_skills_recommendation() -> None:
         pytest.param({"side_effect": OSError("unreadable")}, id="check_fails"),
     ],
 )
-def test_skills_recommendation_skipped(check: dict[str, object]) -> None:
+def test_skills_recommendation_skipped(
+    mock_logger: MagicMock, check: dict[str, object]
+) -> None:
     """No tip when the console check says no, and a failing check never raises."""
-    with (
-        testutil.patch_config_options({"logger.enableRich": False}),
-        patch("streamlit.web.skills.should_recommend_skills_in_console", **check),
-        patch("streamlit.error_util._LOGGER") as mock_logger,
-    ):
+    with patch("streamlit.web.skills.should_recommend_skills_in_console", **check):
         _log_uncaught_app_exception(StreamlitAPIException("boom!"))
 
     mock_logger.info.assert_not_called()

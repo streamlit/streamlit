@@ -495,11 +495,15 @@ def are_skills_installed() -> bool:
 def should_recommend_skills_in_console() -> bool:
     """Whether console output should recommend installing the skills.
 
-    Unlike the in-app nudge, this also applies in headless mode, which coding
-    agents use to start apps without opening a browser, since agents read the
-    console. It stays quiet on Linux in headless mode, where deployed apps run
-    (Community Cloud, Docker, Snowflake), in browser hosts such as stlite, when
-    the welcome message is hidden, and once the skills are installed.
+    Unlike the in-app nudge, this covers headless mode too: coding agents start
+    apps headless to skip the browser, and they read the console. It returns
+    False:
+
+    - In browser hosts such as stlite.
+    - In headless mode on Linux, where deployed apps run (Community Cloud,
+      Docker, Snowflake).
+    - When the welcome message is hidden.
+    - Once the skills are installed.
     """
     from streamlit import config
 
@@ -1438,7 +1442,7 @@ _HARNESSES: Final = (
     ("copilot", ".github/skills", ".copilot/skills", ".copilot"),
     ("cortex", ".cortex/skills", ".snowflake/cortex/skills", ".snowflake/cortex"),
     ("cursor", ".cursor/skills", ".cursor/skills", ".cursor"),
-    # Devin Desktop, formerly Windsurf, still keeps its home config there.
+    # Devin Desktop (formerly Windsurf) keeps its home config in ~/.codeium/windsurf.
     ("devin", ".devin/skills", ".config/devin/skills", ".codeium/windsurf"),
     ("gemini", ".gemini/skills", ".gemini/skills", ".gemini"),
     ("opencode", ".opencode/skills", ".config/opencode/skills", ".config/opencode"),
@@ -1543,10 +1547,10 @@ def detect_installed_agents() -> list[str]:
     """Detect agent harnesses installed under the user's home directory.
 
     Returns a sorted, deduplicated list of harness name tokens (``agents``,
-    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``devin``, ``gemini``,
-    ``opencode``)
-    for each harness whose home-level config directory exists. Independent
-    of whether Streamlit-specific skills are installed for that harness.
+    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``devin``,
+    ``gemini``, ``opencode``) for each harness whose home-level config directory
+    exists. Independent of whether Streamlit-specific skills are installed for
+    that harness.
 
     The result is cached for the lifetime of the process. Never raises:
     filesystem errors are swallowed and produce an empty list.

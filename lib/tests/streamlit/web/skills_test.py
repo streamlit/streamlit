@@ -917,8 +917,8 @@ class TestAreSkillsInstalled:
     ("system", "headless", "hide_welcome", "installed", "expected"),
     [
         pytest.param("linux", False, False, False, True, id="linux_not_headless"),
-        pytest.param("darwin", True, False, False, True, id="headless_off_linux"),
-        pytest.param("linux", True, False, False, False, id="headless_on_linux"),
+        pytest.param("darwin", True, False, False, True, id="macos_headless"),
+        pytest.param("linux", True, False, False, False, id="linux_headless"),
         pytest.param("emscripten", False, False, False, False, id="pyodide"),
         pytest.param("darwin", False, True, False, False, id="welcome_hidden"),
         pytest.param("darwin", False, False, True, False, id="installed"),
