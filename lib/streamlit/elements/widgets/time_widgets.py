@@ -2628,10 +2628,11 @@ class TimeWidgetsMixin:
             - ``None``: The widget initializes with no date and returns
               ``None`` until the user selects a date.
 
-            Users can only clear the widget while ``value`` is ``None`` or an
-            empty interval. To prefill a clearable widget, pass ``value=None``
-            (or ``[]`` for an interval) and set the value through Session State
-            using ``key``.
+            Users can only clear a single date while ``value`` is ``None``. For
+            an interval, the clear button only appears while ``value`` is
+            empty, but users can also clear it by deleting both dates. To
+            prefill a clearable widget, pass ``value=None`` (or ``[]`` for an
+            interval) and set the value through Session State using ``key``.
 
         min_value : "today", datetime.date, datetime.datetime, str, or None
             The minimum selectable date. This can be any of the date types
