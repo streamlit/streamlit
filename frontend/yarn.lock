@@ -13669,14 +13669,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"source-map-js@npm:^1.2.1":
-  version: 1.2.4
-  resolution: "source-map-js@npm:1.2.4"
-  checksum: 10c0/b0fb346b142e89a19fa3299a259d8c0dc66626321634c30df260b2e8a1d4c1e219a6a28e8d10617cc54e7816d94eff5c4edd96e208172e93efc2c6fd75b111c6
-  languageName: node
-  linkType: hard
-
-"source-map-js@npm:^1.3.0":
+"source-map-js@npm:^1.2.1, source-map-js@npm:^1.3.0":
   version: 1.3.0
   resolution: "source-map-js@npm:1.3.0"
   checksum: 10c0/c74634dba914a96d6da21a7adb0a9830f5c42d23e9f63ab7d07d13c1668ea152544ae5ea84de0b111e8c7f1830beb6293587c5649c7e896cb06743b23aba4545
