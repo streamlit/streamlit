@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 _LOGGER: Final = get_logger(__name__)
 
-# True once an uncaught Streamlit error has run the skills tip check.
+# True once an uncaught Streamlit error has claimed the one-time skills tip check.
 _skills_recommendation_checked: bool = False
 
 
