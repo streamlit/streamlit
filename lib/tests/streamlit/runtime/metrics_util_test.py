@@ -2339,6 +2339,7 @@ def _clear_skills_cache() -> Iterator[None]:
         ("copilot", ".github/skills", ".copilot/skills"),
         ("cortex", ".cortex/skills", ".snowflake/cortex/skills"),
         ("cursor", ".cursor/skills", ".cursor/skills"),
+        ("devin", ".devin/skills", ".config/devin/skills"),
         ("gemini", ".gemini/skills", ".gemini/skills"),
         ("opencode", ".opencode/skills", ".config/opencode/skills"),
     ],
@@ -2367,6 +2368,10 @@ def test_detect_installed_skills_emits_expected_token(
     roots = {"home": home, "app": app, "repo": repo}
     harness_dir = home_dir if location == "home" else project_dir
     _make_skill_dir(roots[location], harness_dir, skill)
+    # Home skills only count once the harness's own home dir exists, which is not
+    # always the skills dir's parent (Devin Desktop keeps ~/.codeium/windsurf).
+    agent_home_dir = next(row[3] for row in skills._HARNESSES if row[0] == harness)
+    (home / agent_home_dir).mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setenv("HOME", str(home))
     tokens = skills.detect_installed_skills(str(app))
@@ -2543,6 +2548,7 @@ def test_create_page_profile_message_sets_installed_skills(
         ("copilot", ".copilot"),
         ("cortex", ".snowflake/cortex"),
         ("cursor", ".cursor"),
+        ("devin", ".codeium/windsurf"),
         ("gemini", ".gemini"),
         ("opencode", ".config/opencode"),
     ],

@@ -492,6 +492,27 @@ def are_skills_installed() -> bool:
     return _install_completeness() in {"complete", "unknown"}
 
 
+def should_recommend_skills_in_console() -> bool:
+    """Whether console output should recommend installing the skills.
+
+    Unlike the in-app nudge, this also applies in headless mode, which coding
+    agents use to start apps without opening a browser, since agents read the
+    console. It stays quiet on Linux in headless mode, where deployed apps run
+    (Community Cloud, Docker, Snowflake), in browser hosts such as stlite, when
+    the welcome message is hidden, and once the skills are installed.
+    """
+    from streamlit import config
+
+    if env_util.IS_EMSCRIPTEN:
+        # Pyodide has no terminal to run ``streamlit skills`` in.
+        return False
+    if env_util.IS_LINUX_OR_BSD and config.get_option("server.headless"):
+        return False
+    if config.get_option("logger.hideWelcomeMessage"):
+        return False
+    return not are_skills_installed()
+
+
 def _skill_present_in(target_dir: Path) -> bool | None:
     """Whether the bundled skill path exists in ``target_dir``.
 
@@ -1417,6 +1438,8 @@ _HARNESSES: Final = (
     ("copilot", ".github/skills", ".copilot/skills", ".copilot"),
     ("cortex", ".cortex/skills", ".snowflake/cortex/skills", ".snowflake/cortex"),
     ("cursor", ".cursor/skills", ".cursor/skills", ".cursor"),
+    # Devin Desktop, formerly Windsurf, still keeps its home config there.
+    ("devin", ".devin/skills", ".config/devin/skills", ".codeium/windsurf"),
     ("gemini", ".gemini/skills", ".gemini/skills", ".gemini"),
     ("opencode", ".opencode/skills", ".config/opencode/skills", ".config/opencode"),
 )
@@ -1452,9 +1475,9 @@ def detect_installed_skills(app_dir: str | None) -> list[str]:
     tokens. ``location`` is ``home``, ``app``, ``repo``, or ``project`` (the
     in-app installer's resolved root, when distinct from ``app``/``repo``);
     ``harness`` is one of ``agents``, ``claude``, ``codex``, ``copilot``,
-    ``cortex``, ``cursor``, ``gemini``, or ``opencode``; ``skill`` is one of
-    ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are swallowed
-    and produce an empty list.
+    ``cortex``, ``cursor``, ``devin``, ``gemini``, or ``opencode``; ``skill``
+    is one of ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are
+    swallowed and produce an empty list.
 
     The result is cached per ``app_dir`` for the lifetime of the process.
     """
@@ -1520,7 +1543,8 @@ def detect_installed_agents() -> list[str]:
     """Detect agent harnesses installed under the user's home directory.
 
     Returns a sorted, deduplicated list of harness name tokens (``agents``,
-    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``gemini``, ``opencode``)
+    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``devin``, ``gemini``,
+    ``opencode``)
     for each harness whose home-level config directory exists. Independent
     of whether Streamlit-specific skills are installed for that harness.
 

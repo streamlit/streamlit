@@ -171,7 +171,7 @@ function SkillsNudgeToast({
           {isSuccess ? (
             <>
               <StyledSkillsNudgeHeading>
-                Skills installed
+                Skills enabled
               </StyledSkillsNudgeHeading>
               {successDetail && (
                 <StyledSkillsNudgeBody>{successDetail}</StyledSkillsNudgeBody>
@@ -186,29 +186,29 @@ function SkillsNudgeToast({
             <>
               <StyledSkillsNudgeHeading>
                 {isError
-                  ? "Couldn't install skills"
+                  ? "Couldn't enable skills"
                   : "Help agents write better apps"}
               </StyledSkillsNudgeHeading>
               <StyledSkillsNudgeBody>
                 {isError
                   ? errorMessage
-                  : "Install the official Streamlit skills so AI coding agents can build and debug your apps."}
+                  : "Enable the official skills for your Streamlit version so agents use current APIs."}
               </StyledSkillsNudgeBody>
 
+              {/* Medium controls (as `st.button(size="medium")`): the default
+                  large size outweighs the card's small copy. */}
               <StyledSkillsNudgeActions>
                 <BaseButton
-                  kind={BaseButtonKind.SECONDARY}
+                  kind={BaseButtonKind.PRIMARY}
+                  controlSize="medium"
                   onClick={handleInstall}
                   disabled={isInstalling}
                 >
-                  {isInstalling
-                    ? "Installing…"
-                    : isError
-                      ? "Retry"
-                      : "Install"}
+                  {isInstalling ? "Enabling…" : isError ? "Retry" : "Enable"}
                 </BaseButton>
                 <BaseButton
                   kind={BaseButtonKind.TERTIARY}
+                  controlSize="medium"
                   onClick={handleDontShowAgain}
                   disabled={isInstalling}
                 >

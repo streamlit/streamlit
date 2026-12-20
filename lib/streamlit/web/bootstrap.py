@@ -405,21 +405,13 @@ def _print_url(is_running_hello: bool) -> None:
 def _maybe_print_skills_recommendation() -> None:
     """Recommend installing Streamlit agent skills when starting an app.
 
-    The message is only shown for interactive (non-headless) sessions where the
-    skills are not already installed. It points users to ``streamlit skills`` so
-    AI coding assistants can build and debug their apps more effectively.
+    It points users to ``streamlit skills`` so AI coding assistants can build and
+    debug their apps more effectively. See
+    ``skills.should_recommend_skills_in_console`` for when it is shown.
     """
-    if config.get_option("server.headless"):
-        # Don't advertise in headless mode (e.g. deployments, CI).
-        return
-
-    if config.get_option("logger.hideWelcomeMessage"):
-        return
-
     from streamlit.web import skills
 
-    if skills.are_skills_installed():
-        # Skills are already installed - nothing to recommend.
+    if not skills.should_recommend_skills_in_console():
         return
 
     skills_command = cli_util.style_for_cli("streamlit skills", fg="cyan", bold=True)

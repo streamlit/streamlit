@@ -450,8 +450,9 @@ class BootstrapPrintTest(IsolatedAsyncioTestCase):
         assert sys.stdout.getvalue() == ""
 
     @patch("streamlit.web.skills.are_skills_installed", Mock(return_value=False))
-    def test_skills_recommendation_hidden_in_headless_mode(self):
-        """Don't recommend installing skills in headless mode."""
+    @patch("streamlit.env_util.IS_LINUX_OR_BSD", True)
+    def test_skills_recommendation_hidden_in_headless_mode_on_linux(self):
+        """Don't recommend installing skills to deployed apps."""
         with patch_config_options(
             {"server.headless": True, "logger.hideWelcomeMessage": False}
         ):

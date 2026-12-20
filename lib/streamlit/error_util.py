@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final
 
 import streamlit
-from streamlit import config
+from streamlit import config, errors
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.elements import exception
 from streamlit.logger import get_logger
@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _LOGGER: Final = get_logger(__name__)
+
+# Whether an uncaught Streamlit error was already checked for the skills tip.
+_skills_recommendation_checked: bool = False
 
 
 def _print_rich_exception(e: BaseException) -> None:
@@ -115,6 +118,35 @@ def _log_uncaught_app_exception(ex: BaseException) -> None:
         # Log the full traceback, including Streamlit internals. The UI
         # exception is filtered; this unfiltered log is for debugging.
         _LOGGER.error("Uncaught app execution", exc_info=ex)
+
+    _maybe_log_skills_recommendation(ex)
+
+
+def _maybe_log_skills_recommendation(ex: BaseException) -> None:
+    """Recommend installing the agent skills after an uncaught Streamlit error.
+
+    Streamlit errors are API misuse, the kind of mistake the skills help coding
+    agents fix, and agents read the console instead of the in-app callout. The
+    first uncaught Streamlit error decides, so the tip shows at most once per
+    process.
+    """
+    global _skills_recommendation_checked  # noqa: PLW0603
+
+    if _skills_recommendation_checked or not isinstance(ex, errors.Error):
+        return
+    _skills_recommendation_checked = True
+
+    try:
+        from streamlit.web import skills
+
+        if skills.should_recommend_skills_in_console():
+            _LOGGER.info(
+                "Install the official Streamlit skills so coding agents can fix "
+                "errors like this one: run `streamlit skills` in your terminal."
+            )
+    except Exception:
+        # The tip must never get in the way of reporting the original error.
+        _LOGGER.debug("Could not check for Streamlit skills", exc_info=True)
 
 
 def handle_uncaught_app_exception(ex: BaseException) -> None:
