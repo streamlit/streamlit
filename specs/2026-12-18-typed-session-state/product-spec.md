@@ -280,7 +280,7 @@ st.write(len(state.messages))  # Same list, now typed
 #### Fields are Session State keys
 
 - Each field maps to the Session State key with the same name, with no prefix.
-  `state.count` and `st.session_state.count` are the same value. Reading, assigning, or
+  `state.count` and `st.session_state["count"]` are the same value. Reading, assigning, or
   deleting one reads, assigns, or deletes the other. The class adds types and defaults,
   not separate storage.
 - Fields follow `dataclasses.fields()`: inherited fields are included, and `ClassVar`
@@ -303,18 +303,21 @@ st.write(len(state.messages))  # Same list, now typed
   per process, and `dataclasses` only rejects unhashable defaults such as lists, dicts, and
   DataFrames. An instance of an ordinary class is hashable, so a default like
   `cart: Cart = Cart()` would otherwise be one object shared by every session, and an
-  in-place edit in one session would show up in all of them ($41). Immutable defaults,
-  such as numbers, strings, tuples, and `None`, cost nothing to copy.
+  in-place edit in one session would show up in all of them ($41). Numbers, strings, and
+  `None` cost nothing to copy.
 - A field is never missing. Reading a field whose key is absent, because the key was
   deleted, cleared, or removed by widget cleanup, seeds the default again and returns it.
-  So `del state.count` resets a field to its default.
+  So `del state.count` resets a field to its default; reset a widget-bound field from a
+  callback (see [Widgets](#widgets)).
 
 #### The handle
 
 - The handle is an instance of `cls`: `isinstance(state, cls)` is `True`, and methods and
   properties work, with `self.count` reading and writing Session State. `repr(state)`
   shows the name of `cls` and the current values. When `cls` uses dataclass equality (the
-  default), a handle equals an instance of `cls` with the same field values.
+  default), a handle equals an instance of `cls` with the same field values, in either
+  operand order, and is unhashable even when `cls` is frozen, because its values can
+  change.
 - The handle is a live view, not a copy. Like `st.session_state` itself, it looks up the
   current session on every access, so a handle kept in a module global or passed to a
   callback always reads the session that is running, never the session that created it.
@@ -337,20 +340,22 @@ st.write(len(state.messages))  # Same list, now typed
 - **Keyed widgets.** A widget whose `key` matches a field starts from the field's default
   and the field returns the widget's value, as with `setdefault` today. Assigning the field
   after the widget is created in the same run raises
-  `StreamlitWidgetAlreadyInstantiatedError`; assign it from a callback instead. If the
-  widget also passes a `value`, `index`, or `default`, the field's default wins and
-  Streamlit logs its existing duplicate-default warning, so declare the default in one
-  place. A form with `clear_on_submit=True` resets the widget to its own default, not the
-  field's, as it does for a `setdefault` value today.
+  `StreamlitWidgetAlreadyInstantiatedError`, and deleting it then can leave the widget
+  showing its old value, which the browser sends back on the next rerun. Assign or delete
+  the field from a callback instead. If the widget also passes a `value`, `index`, or
+  `default`, the field's default wins and Streamlit logs its existing duplicate-default
+  warning, so declare the default in one place. A form with `clear_on_submit=True` resets
+  the widget to its own default, not the field's, as it does for a `setdefault` value
+  today.
 - **Read-only widgets** (buttons and other triggers, file and media inputs,
   `st.data_editor`, chart and `ButtonColumn` selections) can't take a value from Session
   State, so a seeded `setdefault` value makes them raise
   `StreamlitValueAssignmentNotAllowedError`. Seeding by `bind` doesn't count as an
   assignment. Until the widget renders, the field returns its default. When the widget
-  first renders, in this run or a later one, it discards the seeded value, and from then on
-  the field returns what the widget stores at `st.session_state[key]`: for
-  `st.data_editor`, that is its edit state, not the edited data. Assigning the field
-  yourself still raises, as it does today.
+  first renders, in this run or a later one, it discards the seeded value, including any
+  in-place edits to it, and from then on the field returns what the widget stores at
+  `st.session_state[key]`: for `st.data_editor`, that is its edit state, not the edited
+  data. Assigning the field yourself still raises, as it does today.
 - **Forms** hold no value, so a field can't share a form's `key`. `st.form` raises
   `StreamlitValueAssignmentNotAllowedError`, which asks for a different key, whenever its
   key holds a value that `bind` seeded, so the error doesn't depend on which run first
@@ -358,8 +363,10 @@ st.write(len(state.messages))  # Same list, now typed
   the form raise.
 - **Hidden widgets and page switches.** Widget cleanup doesn't change. When a keyed widget
   stops rendering, Streamlit cleans up its value as today, and the field reads its default
-  again. To keep the value while the widget is hidden, set `persist_state="page"` on the
-  widget; to also keep it across page switches, set `persist_state="session"` ($19).
+  again, unless the app assigned the key in an earlier run, before the widget first
+  rendered: as today, cleanup keeps that value. To keep the widget's value while it is
+  hidden, set `persist_state="page"` on the widget; to also keep it across page switches,
+  set `persist_state="session"` ($19).
 - **`bind="query-params"`.** On initial page load, a URL value wins over the field's
   default, as it does over a `setdefault` value today. Because Streamlit leaves a widget's
   own default out of the URL, a URL value equal to the widget's default is ignored and the
@@ -374,7 +381,7 @@ st.write(len(state.messages))  # Same list, now typed
   seeds only that field. Don't create the handle at import time in a shared module: the
   import runs once per process, so in later sessions a keyed widget rendered before its
   field is first read starts from the widget's own default. Such a handle still reads and
-  writes correctly.
+  writes the running session; it only loses the up-front seeding.
 - Callbacks, fragments, forms, dialogs, and threads behave as they do for the
   corresponding Session State keys. Methods work as `on_click` and `on_change` callbacks,
   and callbacks run before the script body, so they can update widget-bound fields.
@@ -382,8 +389,9 @@ st.write(len(state.messages))  # Same list, now typed
   dataclass. `st.cache_data` can't return a handle, because a handle can't be pickled;
   return `dataclasses.asdict(state)` instead.
 - Without `streamlit run`, `bind` uses the same fallback state as `st.session_state`. In a
-  running app, every session shares that fallback, so calling `bind` or using a handle in
-  a thread without a script run context raises `NoSessionContext` instead.
+  running app, that fallback is one mapping for all sessions, so calling `bind` or using a
+  handle in a thread without a script run context raises `NoSessionContext` instead, with
+  a message asking to read the values in the script run and pass them to the thread.
 
 #### Reruns redefine classes
 
@@ -406,8 +414,8 @@ plain default, so the errors don't depend on which keys already exist:
 | --- | --- |
 | `cls` isn't a dataclass type, or is a dataclass instance | `StreamlitInvalidParameterTypeError` (`parameter="cls"`); for an instance, the message says to pass the class |
 | A field has neither `default` nor `default_factory` | `StreamlitAPIException` (`error_id="session-state-bind-missing-default"`) naming the field |
-| The class defines `__post_init__` | `StreamlitAPIException` (`error_id="session-state-bind-post-init"`), asking to move the logic into a `default_factory` or a method |
-| The class defines a `functools.cached_property` | `StreamlitAPIException` (`error_id="session-state-bind-cached-property"`), asking for a `@property`: the cached value would live on the handle, outside Session State, so a handle in a module global would share it between sessions |
+| The class defines or inherits `__post_init__` | `StreamlitAPIException` (`error_id="session-state-bind-post-init"`), asking to move the logic into a `default_factory` or a method |
+| The class defines or inherits a `functools.cached_property` | `StreamlitAPIException` (`error_id="session-state-bind-cached-property"`), asking for a `@property`: the cached value would live on the handle, outside Session State, so a handle in a module global would share it between sessions |
 | A plain default can't be deep-copied | `StreamlitAPIException` (`error_id="session-state-bind-uncopyable-default"`), asking for a `default_factory` |
 | `cls` is a Pydantic dataclass (`@pydantic.dataclasses.dataclass`) | `StreamlitAPIException` (`error_id="session-state-bind-pydantic-dataclass"`), saying that `bind` doesn't run Pydantic validation yet and asking for a standard dataclass |
 
@@ -419,17 +427,19 @@ validation would silently never run ($43). See the Pydantic follow-up under
 #### Data exposure, cost, and compatibility
 
 - **Data exposure ($48):** Nothing new reaches the browser or the logs. Usage telemetry
-  records that `bind` was called, never class names, field names, or values.
+  records only that `bind` was called. Command telemetry records a class argument as its
+  module and name, so `bind` leaves `cls` out, and no class names, field names, or values
+  are recorded.
 - **Cost ($52):** Apps that don't call `bind` pay nothing. A call checks each field's key
   once, and a field access is one Session State lookup, the same as
   `st.session_state.count`. Validation and the generated handle class happen once per class
-  object.
+  object, which for a class defined in the main script means once per rerun.
 - **Compatibility ($42):** The method is additive, and every value stays an ordinary
   Session State key. One change: an app that reads a key named `bind` with attribute
   syntax (`st.session_state.bind`) now gets the method. Bracket access and attribute
-  assignment are unaffected, as for the existing `get`, `items`, and `update` methods. In a
-  GitHub code search sample, `bind` appeared as a key only a few times, against dozens of
-  times each for `init` and `view`.
+  assignment are unaffected, as they already are for keys named `get`, `items`, or
+  `update`. In a GitHub code search sample, `bind` appeared as a key only a few times,
+  against dozens of times each for `init` and `view`.
 - **Other clients ($54):** AppTest runs scripts that call `bind` unchanged, and tests read
   the values as ordinary keys (`at.session_state["count"]`). The agent API doesn't expose
   Session State, and widget values flow as before. With
@@ -441,10 +451,21 @@ validation would silently never run ($43). See the Pydantic follow-up under
 `bind` validates `cls` and creates a subclass of it once per class object. It stores the
 subclass in `cls.__dict__` and looks it up there, not through inheritance, so a subclass
 of a bound class gets its own handle class, and a class that a rerun redefines is freed
-together with its subclass. The subclass replaces each field with a data descriptor that
-reads, writes, and deletes `st.session_state[field_name]`, and its `__setattr__` rejects
-undeclared attributes. The handle is created with `object.__new__`, so no constructor
-runs.
+together with its subclass. The subclass keeps the `__name__` and `__qualname__` of `cls`,
+so `repr` shows the user's class name, and it overrides:
+
+- each field, with a data descriptor that reads, writes, and deletes
+  `st.session_state[field_name]`
+- `__setattr__`, which rejects undeclared attributes
+- `__eq__`, when `cls` uses dataclass equality, which compares field values like the
+  generated one, against plain instances of `cls` and other handles of `cls`. The
+  generated `__eq__` returns `NotImplemented` for any other class, subclasses included.
+  Python calls the handle's `__eq__` first in either operand order, because the handle
+  class is a subclass of `cls`, and defining it makes handles unhashable.
+- `__copy__` and `__deepcopy__`, which return plain `cls` snapshots
+- `__init__`, which raises, so `dataclasses.replace` fails before writing anything
+
+`bind` creates the handle with `object.__new__`, so no constructor runs.
 
 Session State tracks which keys still hold a value that `bind` seeded, until something
 else assigns them. In whichever run a widget or form with such a key first renders:
@@ -568,6 +589,6 @@ keys. Returning a bound object also matches Python precedent such as `structlog`
 | Works on SiS, Cloud, etc?  | ✅ Pure Python on top of the existing Session State. |
 | No breaking API changes    | ✅ Additive. Attribute reads of a key named `bind` return the method (see [Compatibility](#data-exposure-cost-and-compatibility)). |
 | No new dependencies        | ✅ Standard library `dataclasses` and `copy` only. |
-| Metrics collected          | ✅ `gather_metrics("session_state.bind")`, a usage count only. |
+| Metrics collected          | ✅ `gather_metrics("session_state.bind")`, a usage count only, without the `cls` argument. |
 | Any security/legal impact? | ✅ Defaults are copied per session, and handles always read the running session, so sessions never share state through this API. |
 | Any docs changes needed?   | ✅ `st.session_state` API reference and docstring, the Session State concept guide, and the embedded `developing-with-streamlit` skill (`references/session-state.md`). |
