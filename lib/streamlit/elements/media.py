@@ -21,7 +21,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypeAlias, Union, cast
 
-from streamlit import runtime, type_util, url_util
+from streamlit import env_util, path_security, runtime, type_util, url_util
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import WidthWithoutContent, validate_width
 from streamlit.elements.lib.subtitle_utils import process_subtitle_data
@@ -527,6 +527,22 @@ def _reshape_youtube_url(url: str) -> str | None:
     return None
 
 
+def _raise_if_network_path(data: MediaData) -> None:
+    """Raise if ``data`` is a Windows network or device path."""
+    # Checking whether a network or device path is a file makes Windows
+    # contact that location, so reject these paths before any file access.
+    if (
+        isinstance(data, str)
+        and env_util.IS_WINDOWS
+        and path_security.is_windows_unc_path(data)
+    ):
+        raise StreamlitAPIException(
+            "Network paths and device paths are not supported for audio and video. "
+            "Use a local path, a URL, or the media data instead.",
+            error_id="media-network-path-not-supported",
+        )
+
+
 def _marshall_av_media(
     coordinates: str,
     proto: AudioProto | VideoProto,
@@ -683,6 +699,7 @@ def marshall_video(
 
     if isinstance(data, Path):
         data = str(data)  # Convert Path to string
+    _raise_if_network_path(data)
 
     # If it's an absolute URL or relative static URL (and not a local file), use it directly.
     if (
@@ -952,6 +969,7 @@ def marshall_audio(
 
     if isinstance(data, Path):
         data = str(data)  # Convert Path to string
+    _raise_if_network_path(data)
 
     # If it's an absolute URL or relative static URL (and not a local file), use it directly.
     if (

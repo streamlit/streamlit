@@ -18,11 +18,15 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+from streamlit import env_util, path_security
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.deprecation_util import show_deprecation_warning
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import create_layout_config
-from streamlit.errors import StreamlitMissingRequiredParameterError
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitMissingRequiredParameterError,
+)
 from streamlit.proto.Html_pb2 import Html as HtmlProto
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.string_util import clean_text
@@ -132,6 +136,14 @@ class HtmlMixin:
         # Path objects explicitly opt in to reading from the local filesystem.
         elif isinstance(body, Path):
             file_path = str(body)
+            # Opening a network or device path makes Windows contact that
+            # location, so reject these paths before any file access.
+            if env_util.IS_WINDOWS and path_security.is_windows_unc_path(file_path):
+                raise StreamlitAPIException(
+                    "Network paths and device paths are not supported for HTML "
+                    "files. Use a local path or the HTML content instead.",
+                    error_id="html-network-path-not-supported",
+                )
             with open(file_path, encoding="utf-8") as f:
                 html_content = f.read()
 
@@ -219,6 +231,11 @@ def _is_file(obj: str) -> bool:
     # Skip the filesystem check for long strings (likely HTML content) or
     # strings containing '<' (likely HTML tags) to avoid unnecessary I/O.
     if len(obj) > _MAX_PATH_LENGTH or "<" in obj:
+        return False
+
+    # Skip the filesystem check for network and device paths, because checking
+    # them makes Windows contact that location.
+    if env_util.IS_WINDOWS and path_security.is_windows_unc_path(obj):
         return False
 
     try:

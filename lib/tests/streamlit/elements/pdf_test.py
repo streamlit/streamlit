@@ -216,6 +216,17 @@ class PdfTest(DeltaGeneratorTestCase):
         ):
             st.pdf(invalid_path)
 
+    def test_pdf_rejects_windows_network_paths(self):
+        """On Windows, st.pdf rejects network paths before opening them."""
+        with (
+            patch("streamlit.env_util.IS_WINDOWS", True),
+            patch("streamlit.elements.pdf.open", create=True) as mock_open,
+            pytest.raises(StreamlitAPIException, match="Network paths"),
+        ):
+            st.pdf(r"\\host\share\document.pdf")
+
+        mock_open.assert_not_called()
+
     def test_pdf_with_none_data(self):
         """Test PDF with None data."""
         with pytest.raises(
