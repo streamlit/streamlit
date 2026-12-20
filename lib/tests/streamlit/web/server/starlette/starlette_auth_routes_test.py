@@ -28,6 +28,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import httpx2
 import pytest
 from authlib.integrations import starlette_client
 from joserfc import jwt
@@ -1055,7 +1056,7 @@ def _entra_issuer(tenant_id: str) -> str:
 def _parse_signed_id_token(
     metadata_issuer: str, claims: dict[str, Any], key_issuer: str | None = None
 ) -> Any:
-    """Sign an ID token and validate it the way the OAuth callback does."""
+    """Sign an ID token and parse it with Streamlit's OAuth client."""
     signing_key = _rsa_signing_key()
     public_jwk = {**signing_key.as_dict(private=False), "kid": "key-1"}
     if key_issuer is not None:
@@ -1074,12 +1075,19 @@ def _parse_signed_id_token(
         signing_key,
     )
     oauth_class = starlette_auth_routes._create_streamlit_oauth_class(starlette_client)
+    # Serve the key set from jwks_uri, as Entra's metadata does, so Authlib
+    # fetches it inside parse_id_token like in a real callback.
     client = oauth_class.oauth2_client_cls(
         MagicMock(),
         "default",
         client_id="client-id",
         issuer=metadata_issuer,
-        jwks={"keys": [public_jwk]},
+        jwks_uri="https://provider.example/keys",
+        client_kwargs={
+            "transport": httpx2.MockTransport(
+                lambda request: httpx2.Response(200, json={"keys": [public_jwk]})
+            )
+        },
     )
     # Authlib's authorize_access_token passes these keyword arguments.
     return asyncio.run(

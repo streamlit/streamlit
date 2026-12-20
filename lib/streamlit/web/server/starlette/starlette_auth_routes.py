@@ -177,7 +177,7 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
             claims_options: dict[str, Any] | None = None,
             **kwargs: Any,
         ) -> Any:
-            """Accept ID tokens from any tenant for Entra multi-tenant metadata.
+            """Validate Entra multi-tenant ID tokens against the token's tenant.
 
             Entra's ``common`` and ``organizations`` metadata give the issuer
             as the ``{tenantid}`` template, and Authlib compares ``iss`` to it
@@ -195,8 +195,9 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
             ):
                 claims_options = {
                     "iss": {
-                        # Read the key set when the hook runs, because Authlib
-                        # refetches it if the token's key ID is unknown.
+                        # Read the key set when the hook runs: Authlib fetches
+                        # it from jwks_uri inside parse_id_token, and refetches
+                        # it for an unknown key ID.
                         "validate": lambda claims, iss: _is_valid_entra_tenant_issuer(
                             claims, iss, issuer, self.server_metadata.get("jwks")
                         )
