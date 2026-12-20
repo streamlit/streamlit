@@ -94,6 +94,7 @@ vi.mock(
 )
 vi.mock("~lib/components/elements/IFrame/IFrame", mockNullDefault)
 vi.mock("~lib/components/elements/LinkButton/LinkButton", mockNullDefault)
+vi.mock("~lib/components/elements/Pdf/Pdf", mockNullDefault)
 vi.mock("~lib/components/elements/PlotlyChart/PlotlyChart", mockNullDefault)
 vi.mock("~lib/components/elements/EChartsChart/EChartsChart", mockNullDefault)
 vi.mock(
@@ -837,6 +838,11 @@ describe("ElementNodeRenderer Block Component", () => {
         ElementContainerConfig.LARGE_ELEMENT,
       ],
       ["iframe", {}, ElementContainerConfig.LARGE_OVERFLOW_VISIBLE],
+      [
+        "pdf",
+        { url: "/media/doc.pdf" },
+        ElementContainerConfig.LARGE_OVERFLOW_VISIBLE,
+      ],
       ["video", {}, ElementContainerConfig.LARGE_ELEMENT],
       ["toast", { body: "Hello" }, ElementContainerConfig.DEFAULT],
       ["audioInput", widgetProto, ElementContainerConfig.LARGE_ELEMENT],

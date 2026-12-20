@@ -209,6 +209,7 @@ _DERIVED_PROPS: dict[str, dict[str, str]] = {
     },
     "image": {"url": _MEDIA_URL},
     "page_link": {"external": "whether `page` leaves the app"},
+    "pdf": {"url": f"{_MEDIA_URL}, or the http(s) URL passed as `data`"},
     "popover": {"open": "whether the popover is open in this run"},
     "pyplot": {"url": _MEDIA_URL},
     "table": {"caption": "read from a pandas Styler's `set_caption`"},
@@ -219,7 +220,6 @@ _DERIVED_PROPS: dict[str, dict[str, str]] = {
 _NOT_DESCRIBED: dict[str, str] = {
     "echo": "delegates to `code`",
     "logo": "app chrome, sent outside the element tree",
-    "pdf": "delegates to a custom component",
     "spinner": "transient: gone by the time a run settles",
     "write": "delegates to the command that fits its argument, such as `markdown`",
     "write_stream": "delegates to `markdown` for each chunk",
@@ -345,6 +345,7 @@ _RESERVED_FIELDS: dict[
     "number_input": frozenset({("value", True, None, "number")}),
     "page_link": frozenset({(None, False, None, None)}),
     "pagination": frozenset({("value", True, None, "integer")}),
+    "pdf": frozenset({(None, False, None, None)}),
     "pills": frozenset({("value", True, None, "string")}),
     "plotly_chart": frozenset(
         {(None, False, None, None), (None, True, "action_unsupported", None)}

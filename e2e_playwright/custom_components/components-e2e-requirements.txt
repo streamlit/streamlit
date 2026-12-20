@@ -9,4 +9,3 @@ streamlit-folium
 streamlit-option-menu
 streamlit-url-fragment
 streamlit-bokeh
-streamlit-pdf>=2.1.0

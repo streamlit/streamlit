@@ -655,6 +655,7 @@ _create_option(
           source, the Vega-Lite spec, st.json (value icons and path copy),
           dataframe column names and JSON cells, and the links shown below
           exception messages (Copy, Ask Google, and Ask ChatGPT).
+        - Hides the download button of st.pdf and blocks selecting its text.
 
         st.download_button is not affected; authors already control it with
         disabled=. st.audio_input's "Download as WAV" action is also not

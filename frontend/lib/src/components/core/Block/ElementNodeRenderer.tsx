@@ -53,6 +53,7 @@ import {
   type NumberInput as NumberInputProto,
   type PageLink as PageLinkProto,
   type Pagination as PaginationProto,
+  type Pdf as PdfProto,
   type PlotlyChart as PlotlyChartProto,
   type Progress as ProgressProto,
   type Radio as RadioProto,
@@ -136,6 +137,7 @@ const Metric = lazy(() => import("~lib/components/elements/Metric/Metric"))
 const PageLink = lazy(
   () => import("~lib/components/elements/PageLink/PageLink")
 )
+const Pdf = lazy(() => import("~lib/components/elements/Pdf/Pdf"))
 const PlotlyChart = lazy(
   () => import("~lib/components/elements/PlotlyChart/PlotlyChart")
 )
@@ -556,6 +558,22 @@ const RawElementNodeRenderer = (
         </ElementContainer>
       )
     }
+
+    case "pdf":
+      return (
+        <ElementContainer
+          node={node}
+          // The toolbar sits above the element, outside its pixel height.
+          config={ElementContainerConfig.LARGE_OVERFLOW_VISIBLE}
+          isStale={isStale}
+        >
+          <Pdf
+            element={node.element.pdf as PdfProto}
+            endpoints={props.endpoints}
+            {...elementProps}
+          />
+        </ElementContainer>
+      )
 
     case "progress":
       return (

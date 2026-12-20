@@ -479,23 +479,3 @@ def test_explicit_empty_registration_survives_imported_mount(tmp_path: Path) -> 
     assert stored is not None
     assert stored.html is None
     assert not stored.is_manifest_discovery
-
-
-def test_st_pdf_renders_on_a_second_apptest() -> None:
-    """st.pdf keeps the same HTML and asset paths on a later AppTest."""
-
-    def script() -> None:
-        import streamlit as st
-
-        st.pdf("https://example.com/doc.pdf", key="p")
-
-    first = AppTest.from_function(script).run()
-    second = AppTest.from_function(script).run()
-    assert not first.exception, first.exception[0].value
-    assert not second.exception, second.exception[0].value
-    first_proto = first.get("bidi_component")[0].proto
-    second_proto = second.get("bidi_component")[0].proto
-    assert first_proto.html_content
-    assert second_proto.html_content == first_proto.html_content
-    assert second_proto.css_source_path == first_proto.css_source_path
-    assert second_proto.js_source_path == first_proto.js_source_path

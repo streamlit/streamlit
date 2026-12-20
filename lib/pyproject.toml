@@ -118,8 +118,9 @@ snowflake = [
   "snowflake-snowpark-python[modin]>=1.17.0",
   "snowflake-connector-python>=3.3.0",
 ]
-# Optional dependency required for PDF rendering:
-pdf = ["streamlit-pdf>=2.1.0"]
+# Empty on purpose: keeps `streamlit[pdf]` in existing requirement files
+# installable. st.pdf needs no extra packages.
+pdf = []
 # Optional dependencies required for auth:
 auth = [
   "Authlib>=1.3.2",
@@ -147,7 +148,7 @@ performance = [
 ]
 # Install all optional dependencies:
 all = [
-  "streamlit[auth,charts,snowflake,sql,pdf,performance]",
+  "streamlit[auth,charts,snowflake,sql,performance]",
   # Improved exception traceback formatting:
   "rich>=11.0.0",
 ]

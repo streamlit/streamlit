@@ -70,6 +70,16 @@ updates:
       - dependency-name: "@deck.gl/*"
         # Held back together with @luma.gl/* above.
         versions: [">=10.0.0"]
+      - dependency-name: "react-pdf"
+        # react-pdf 11 requires React 19 (see the react entry above).
+        versions: [">=11.0.0"]
+      - dependency-name: "pdfjs-dist"
+        # react-pdf pins pdfjs-dist exactly, and pdf.js rejects a worker from
+        # another version. Bump pdfjs-dist by hand together with a react-pdf
+        # release that moves its pin (check `yarn why pdfjs-dist`);
+        # frontend/app/vite-plugins/pdfjsAssets.test.ts fails while they
+        # differ. react-pdf 10 (React 18) stays on pdf.js 5.4.x, so a pdf.js
+        # security fix needs a React 19 upgrade or a yarn `resolutions` override.
 
     groups:
       deck-gl:
@@ -128,6 +138,12 @@ updates:
         patterns:
           - "oxlint"
           - "oxfmt"
+      # Keep react-pdf out of the catch-all group: a release that moves its
+      # pdfjs-dist pin needs the matching manual pdfjs-dist bump (see the
+      # pdfjs-dist ignore entry above).
+      react-pdf:
+        patterns:
+          - "react-pdf"
       # Catch unmatched frontend minor/patch updates after the more specific groups.
       frontend-minor-patch:
         patterns:

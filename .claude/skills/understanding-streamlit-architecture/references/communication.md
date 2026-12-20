@@ -132,7 +132,7 @@ The trees still diverge after placement. The frontend merges messages as they ar
 - Charts: `vega_lite_chart`, `plotly_chart`, `deck_gl_json_chart`
 - Input widgets: `button`, `checkbox`, `slider`, `text_input`, `selectbox`, `multiselect`
 - Date/time: `date_input`, `time_input`, `date_time_input`
-- Media: `audio`, `video`, `imgs`
+- Media: `audio`, `video`, `imgs`, `pdf`
 - Special: `spinner`, `progress`, `toast`, `exception`
 - Components: `component_instance`, `bidi_component`
 

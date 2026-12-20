@@ -62,15 +62,13 @@ _NON_PROTO_NODE_TYPES = frozenset(
 # Mock command name -> proto oneofs claimed for inventory coverage.
 # Empty frozenset: the mock emits nothing unique (logo is a top-level
 # ForwardMsg; echo/spinner/dialog are never entered) or only a oneof
-# another mock already claims (form_submit_button proxies text_input;
-# pdf delegates to bidi_component).
+# another mock already claims (form_submit_button proxies text_input).
 _MOCK_PROTO_OVERRIDES: dict[str, frozenset[str]] = {
     "form_submit_button": frozenset(),
     "logo": frozenset(),
     "echo": frozenset(),
     "spinner": frozenset(),
     "dialog": frozenset(),
-    "pdf": frozenset(),
     "datetime_input": frozenset({"date_time_input"}),
     "help": frozenset({"help_info"}),
     "tabs": frozenset({"tab_container", "tab"}),

@@ -49,6 +49,7 @@ from streamlit.testing.v1.element_tree import (
     Html,
     LinkButton,
     PageLink,
+    Pdf,
     Progress,
     Space,
     SpecialBlock,
@@ -531,6 +532,41 @@ def test_link_button_and_page_link_are_read_only() -> None:
             node.set_value("nope")
         with pytest.raises(AppTestError, match=click_hint):
             node.click()
+
+
+def test_pdf() -> None:
+    """``st.pdf`` is a typed node with its URL, alt text, and key."""
+
+    def script():
+        import streamlit as st
+
+        st.pdf("https://example.com/doc.pdf", key="report", alt="  Q3 report  ")
+        st.pdf(b"%PDF-1.4", alt=" ")
+        st.sidebar.pdf("https://example.com/side.pdf", height="stretch", key=5)
+
+    at = AppTest.from_function(script).run()
+    assert not at.exception
+    assert at.pdf.len == 3
+    report, from_bytes, side = at.pdf
+    assert isinstance(report, Pdf)
+    assert report.url == "https://example.com/doc.pdf"
+    assert report.value == report.url
+    assert report.alt == "Q3 report"
+    assert report.key == "report"
+    assert at.pdf(key="report") is report
+
+    # AppTest's media endpoint is "/mock/media".
+    assert from_bytes.url.startswith("/mock/media/")
+    assert from_bytes.url.endswith(".pdf")
+    assert from_bytes.alt is None
+    assert from_bytes.key is None
+
+    assert at.main.pdf.len == 2
+    assert at.sidebar.pdf[0] is side
+    assert side.key == "5"
+    assert list(at.get("pdf")) == list(at.pdf)
+    assert at.get("bidi_component") == []
+    assert repr(report).startswith("Pdf(")
 
 
 def test_help_value_keeps_readable_reprs() -> None:

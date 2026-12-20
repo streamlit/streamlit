@@ -4367,9 +4367,6 @@ charts = [
     { name = "matplotlib" },
     { name = "plotly" },
 ]
-pdf = [
-    { name = "streamlit-pdf" },
-]
 performance = [
     { name = "httptools" },
     { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'" },
@@ -4405,8 +4402,7 @@ requires-dist = [
     { name = "snowflake-snowpark-python", extras = ["modin"], marker = "extra == 'snowflake'", specifier = ">=1.17.0" },
     { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.0" },
     { name = "starlette", specifier = ">=0.46.0,<2" },
-    { name = "streamlit", extras = ["auth", "charts", "snowflake", "sql", "pdf", "performance"], marker = "extra == 'all'" },
-    { name = "streamlit-pdf", marker = "extra == 'pdf'", specifier = ">=2.1.0" },
+    { name = "streamlit", extras = ["auth", "charts", "snowflake", "sql", "performance"], marker = "extra == 'all'" },
     { name = "typing-extensions", specifier = ">=4.10.0,<5" },
     { name = "uvicorn", specifier = ">=0.30.0,<1" },
     { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'performance'", specifier = ">=0.15.2" },
@@ -4459,7 +4455,7 @@ dev = [
     { name = "seaborn" },
     { name = "semver" },
     { name = "setuptools" },
-    { name = "streamlit", extra = ["auth", "charts", "pdf", "performance"] },
+    { name = "streamlit", extra = ["auth", "charts", "performance"] },
     { name = "testfixtures" },
     { name = "twine" },
     { name = "ty" },
@@ -4499,7 +4495,7 @@ integration = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.16'" },
     { name = "seaborn" },
     { name = "sqlalchemy", extra = ["mypy"] },
-    { name = "streamlit", extra = ["auth", "charts", "pdf", "performance", "snowflake"] },
+    { name = "streamlit", extra = ["auth", "charts", "performance", "snowflake"] },
     { name = "sympy" },
     { name = "testfixtures" },
     { name = "types-psutil" },
@@ -4526,7 +4522,7 @@ test = [
     { name = "requests-mock" },
     { name = "rich" },
     { name = "seaborn" },
-    { name = "streamlit", extra = ["auth", "charts", "pdf", "performance"] },
+    { name = "streamlit", extra = ["auth", "charts", "performance"] },
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
@@ -4571,7 +4567,7 @@ dev = [
     { name = "seaborn" },
     { name = "semver" },
     { name = "setuptools" },
-    { name = "streamlit", extras = ["auth", "charts", "pdf", "performance"], editable = "lib" },
+    { name = "streamlit", extras = ["auth", "charts", "performance"], editable = "lib" },
     { name = "testfixtures" },
     { name = "twine" },
     { name = "ty", specifier = "==1.4.0" },
@@ -4610,7 +4606,7 @@ integration = [
     { name = "scipy" },
     { name = "seaborn" },
     { name = "sqlalchemy", extras = ["mypy"] },
-    { name = "streamlit", extras = ["auth", "charts", "pdf", "performance"], editable = "lib" },
+    { name = "streamlit", extras = ["auth", "charts", "performance"], editable = "lib" },
     { name = "streamlit", extras = ["snowflake"], editable = "lib" },
     { name = "sympy" },
     { name = "testfixtures" },
@@ -4637,19 +4633,10 @@ test = [
     { name = "requests-mock" },
     { name = "rich" },
     { name = "seaborn" },
-    { name = "streamlit", extras = ["auth", "charts", "pdf", "performance"], editable = "lib" },
+    { name = "streamlit", extras = ["auth", "charts", "performance"], editable = "lib" },
     { name = "testfixtures" },
     { name = "types-psutil" },
     { name = "vega-datasets" },
-]
-
-[[package]]
-name = "streamlit-pdf"
-version = "2.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/db/eb/2d4c6311874469102ee94e20152b775bae762644f4c628d54916daf5b51e/streamlit_pdf-2.1.0.tar.gz", hash = "sha256:2e2a79140335087517e83b024277750fb910d61fd24052d886c0def4f856fc2d", size = 1950894, upload-time = "2026-09-28T17:48:20.361Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/30/5b/310ff1c5cb48a70a8532b92c523b420a6906d693a2e00e11ef6f3a59dcc8/streamlit_pdf-2.1.0-py3-none-any.whl", hash = "sha256:a5ba2e19571abab0254d5296499fa0fc508f1e66e6a2b3bb13e167037410067e", size = 2083846, upload-time = "2026-09-28T17:48:18.358Z" },
 ]
 
 [[package]]

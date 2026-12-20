@@ -87,6 +87,7 @@ from streamlit.testing.v1.element_tree import (
     NumberInput,
     PageLink,
     Pagination,
+    Pdf,
     Progress,
     Radio,
     Selectbox,
@@ -1659,6 +1660,26 @@ class AppTest:
             ``set_value`` and ``select`` choose a page (1-indexed).
         """
         return self._tree.pagination
+
+    @property
+    def pdf(self) -> ElementList[Pdf]:
+        """Sequence of all ``st.pdf`` elements.
+
+        - ``.url`` and ``.value`` are the document URL sent to the frontend:
+          an http(s) URL as passed, or the media URL registered for a file,
+          bytes, or a file-like object.
+        - ``.alt`` is the viewer's accessible name, or ``None`` when unset.
+
+        Returns
+        -------
+        ElementList of Pdf
+            Sequence of all ``st.pdf`` elements. Individual elements can be
+            accessed from an ElementList by index (order on the page) or, when
+            the viewer has a key, by key. For example, ``at.pdf[0]`` for the
+            first element or ``at.pdf(key="report")`` for an element with a
+            given key. Pdf is an extension of the Element class.
+        """
+        return self._tree.pdf
 
     @property
     def progress(self) -> ElementList[Progress]:
