@@ -95,7 +95,7 @@ function SkillsNudgeToast({
       .catch((error: unknown) => {
         setStatus("error")
         setErrorMessage(
-          error instanceof Error ? error.message : "Failed to install skills."
+          error instanceof Error ? error.message : "Failed to enable skills."
         )
       })
   }, [onInstall])

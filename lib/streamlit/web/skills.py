@@ -500,8 +500,8 @@ def should_recommend_skills_in_console() -> bool:
     False:
 
     - In browser hosts such as stlite.
-    - In headless mode on Linux, where deployed apps run (Community Cloud,
-      Docker, Snowflake).
+    - In headless mode on Linux or BSD, where deployed apps run (Community
+      Cloud, Docker, Snowflake).
     - When the welcome message is hidden.
     - Once the skills are installed.
     """
@@ -1442,7 +1442,8 @@ _HARNESSES: Final = (
     ("copilot", ".github/skills", ".copilot/skills", ".copilot"),
     ("cortex", ".cortex/skills", ".snowflake/cortex/skills", ".snowflake/cortex"),
     ("cursor", ".cursor/skills", ".cursor/skills", ".cursor"),
-    # Devin Desktop (formerly Windsurf) keeps its home config in ~/.codeium/windsurf.
+    # Devin Desktop (formerly Windsurf) still creates ~/.codeium/windsurf, but
+    # reads global skills from ~/.config/devin/skills.
     ("devin", ".devin/skills", ".config/devin/skills", ".codeium/windsurf"),
     ("gemini", ".gemini/skills", ".gemini/skills", ".gemini"),
     ("opencode", ".opencode/skills", ".config/opencode/skills", ".config/opencode"),

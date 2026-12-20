@@ -130,7 +130,8 @@ class ErrorUtilTest(unittest.TestCase):
 
 @pytest.fixture
 def mock_logger() -> Iterator[MagicMock]:
-    """Patch the error logger and reset the once-per-process skills tip flag."""
+    """Patch the error logger (rich off, so errors go through it) and reset the
+    once-per-process skills tip flag."""
     with (
         patch("streamlit.error_util._skills_recommendation_checked", False),
         testutil.patch_config_options({"logger.enableRich": False}),
@@ -175,7 +176,7 @@ def test_other_errors_do_not_use_up_the_skills_recommendation(
         pytest.param({"side_effect": OSError("unreadable")}, id="check_fails"),
     ],
 )
-def test_skills_recommendation_skipped(
+def test_skills_recommendation_not_logged_when_check_declines_or_raises(
     mock_logger: MagicMock, check: dict[str, object]
 ) -> None:
     """No tip when the console check says no, and a failing check never raises."""

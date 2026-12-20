@@ -927,8 +927,8 @@ class TestAreSkillsInstalled:
 def test_should_recommend_skills_in_console(
     system: str, headless: bool, hide_welcome: bool, installed: bool, expected: bool
 ) -> None:
-    """The console tip reaches headless runs, which is how agents start apps,
-    except on Linux, where a headless run is most likely a deployed app."""
+    """The console tip reaches headless runs except on Linux/BSD, where headless
+    usually means a deployed app."""
     options = {"server.headless": headless, "logger.hideWelcomeMessage": hide_welcome}
 
     with (

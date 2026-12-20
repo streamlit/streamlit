@@ -403,11 +403,9 @@ def _print_url(is_running_hello: bool) -> None:
 
 
 def _maybe_print_skills_recommendation() -> None:
-    """Recommend installing Streamlit agent skills when starting an app.
+    """Print a tip to run ``streamlit skills`` when an app starts.
 
-    ``skills.should_recommend_skills_in_console`` decides when the message shows.
-    It points users to ``streamlit skills`` so AI coding assistants can build and
-    debug their apps more effectively.
+    ``skills.should_recommend_skills_in_console`` decides whether it prints.
     """
     from streamlit.web import skills
 

@@ -117,8 +117,8 @@ export const StyledSkillsNudgeBody = styled.div(({ theme }) => ({
 
 // Deliberately sets no font size: ``BaseButton`` is ``fontSize: inherit``, so
 // the actions pick up the card's ``sm`` body size from ``StyledMessageWrapper``.
-// Sizing them to ``md`` to match a dialog's buttons (as this row previously did)
-// makes the labels a notch larger than the card's own heading and body copy.
+// Sizing them to ``md`` to match a dialog's buttons would make the labels a notch
+// larger than the card's own heading and body copy.
 export const StyledSkillsNudgeActions = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
