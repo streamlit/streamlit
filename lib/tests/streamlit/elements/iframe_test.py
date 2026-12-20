@@ -114,7 +114,7 @@ def test_is_file_skips_windows_network_paths() -> None:
 
 
 def test_is_file_checks_network_style_paths_on_non_windows() -> None:
-    """Outside Windows, network-style paths are ordinary paths and still checked."""
+    """Outside Windows, _is_file checks network-style paths as ordinary paths."""
     with (
         patch("streamlit.env_util.IS_WINDOWS", False),
         patch("streamlit.elements.iframe.Path") as mock_path,
