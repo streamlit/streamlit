@@ -223,15 +223,20 @@ class LocalSourcesWatcher:
         this call also removes modules that other sessions' watchers queued.
 
         If another thread is importing one of those modules or their
-        submodules, this first waits for that import to finish, for at most
-        ``_IMPORT_WAIT_TIMEOUT_SECONDS``, and then removes them anyway and logs
-        a warning. It does not wait for other sessions to finish their current
-        script.
+        submodules, this first waits up to ``_IMPORT_WAIT_TIMEOUT_SECONDS`` for
+        that import to finish. If the timeout expires first, it removes the
+        modules anyway and logs a warning. It does not wait for other sessions
+        to finish their current script.
         """
+        # Most runs find nothing queued. The set is cleared only after its
+        # modules are removed, so an empty set needs no lock here.
+        if not _pending_evictions:
+            return
+
         deadline = time.monotonic() + _IMPORT_WAIT_TIMEOUT_SECONDS
         # Unowned module locks this flush already counted once (see
-        # _modules_being_imported). Weak, so the locks can still leave the
-        # import lock registry.
+        # _modules_being_imported). Held weakly, so tracking a lock doesn't
+        # keep it alive in CPython's lock registry.
         seen_unowned_locks: weakref.WeakSet[Any] = weakref.WeakSet()
         while True:
             # Hold the lock until the modules are removed, so a concurrent
@@ -254,11 +259,12 @@ class LocalSourcesWatcher:
 
         if importing:
             _LOGGER.warning(
-                "Reloading %s while another thread is still importing it after "
-                "%g seconds, so that import may fail with a KeyError. Move slow "
-                "top-level code in that module into a function.",
-                ", ".join(sorted(importing)),
+                "Hot reload stopped waiting after %g seconds for another thread "
+                "to finish importing %s, so that import may fail with a "
+                "KeyError. Move slow top-level code in that module into a "
+                "function.",
                 _IMPORT_WAIT_TIMEOUT_SECONDS,
+                ", ".join(sorted(importing)),
             )
 
     def close(self) -> None:
@@ -516,8 +522,8 @@ def _evict_unless_importing(
     evicted: list[Any] = []
     # Imports fetch their module lock while holding the global import lock, so
     # holding it here stops new imports from starting between the check and
-    # the removal. An import that fetched its lock just before is handled by
-    # the first-sighting rule in _modules_being_imported.
+    # the removal. An import that fetched its lock just before gets one poll
+    # interval to acquire it (see _modules_being_imported).
     _imp.acquire_lock()
     try:
         importing = _modules_being_imported(names, prefixes, seen_unowned_locks)
@@ -550,11 +556,16 @@ def _modules_being_imported(
       Only the child's lock is held then, so children that aren't in
       ``sys.modules`` yet count too.
 
-    A lock nobody owns counts only the first time a flush sees it, because an
-    importer may have fetched it from the registry but not acquired it yet.
-    Counting it every time would stall the flush until the timeout, because
-    Python 3.15 keeps a failed import's lock alive while its exception is
-    referenced.
+    A lock nobody owns counts only the first time a flush sees it. An importer
+    may have fetched it but not acquired it yet. Removing modules before it
+    acquires the lock is safe, because it then checks ``sys.modules`` again.
+    But it acquires the lock and checks for its parent package without the
+    global import lock, so it could do both while this flush removes modules.
+    Counting the lock once gives it one poll interval to take the lock. This
+    is best effort: an importer paused for longer than that between fetching
+    and acquiring the lock can still fail. Counting the lock every time would
+    stall the flush until the timeout, because Python 3.15 keeps a failed
+    import's lock alive while its exception is referenced.
 
     The caller must hold the global import lock, which guards the lock registry.
     """

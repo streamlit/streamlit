@@ -96,6 +96,14 @@ class ScriptRequestsTest(unittest.TestCase):
             reqs.request_stop()
             assert reqs._state == ScriptRequestType.STOP
 
+    def test_is_stop_requested(self):
+        """is_stop_requested is true only after a stop request."""
+        reqs = ScriptRequests()
+        reqs.request_rerun(RerunData())
+        assert not reqs.is_stop_requested()
+        reqs.request_stop()
+        assert reqs.is_stop_requested()
+
     def test_rerun_while_stopped(self):
         """Requesting a rerun while STOPPED will return False."""
         reqs = ScriptRequests()

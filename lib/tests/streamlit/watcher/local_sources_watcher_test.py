@@ -1077,6 +1077,25 @@ def _queue_and_flush(*names: str) -> None:
     lsw.flush_pending_evictions()
 
 
+@contextlib.contextmanager
+def _release_when_flush_waits(
+    loader: _BlockingLoader,
+) -> Generator[None, None, None]:
+    """Release ``loader`` when the flush first waits.
+
+    The import then can't finish before the flush checks for it, so a flush
+    that doesn't wait leaves the import blocked and makes it fail.
+    """
+
+    def release_and_sleep(seconds: float) -> None:
+        loader.release.set()
+        time.sleep(seconds)
+
+    with patch.object(local_sources_watcher, "time", wraps=time) as clock:
+        clock.sleep.side_effect = release_and_sleep
+        yield
+
+
 def test_flush_waits_for_another_thread_importing_an_evicted_module(
     blocking_loaders: dict[str, _BlockingLoader],
 ) -> None:
@@ -1089,8 +1108,8 @@ def test_flush_waits_for_another_thread_importing_an_evicted_module(
     future = _import_on_another_thread(name)
     assert loader.entered.wait(5)
 
-    threading.Timer(0.05, loader.release.set).start()
-    _queue_and_flush(name)
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(name)
 
     assert future.result(timeout=5).__name__ == name
     assert name not in sys.modules
@@ -1113,8 +1132,8 @@ def test_flush_waits_for_a_submodule_import_under_an_evicted_package(
     future = _import_on_another_thread(leaf)
     assert loader.entered.wait(5)
 
-    threading.Timer(0.05, loader.release.set).start()
-    _queue_and_flush(package)
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(package)
 
     assert future.result(timeout=5).__name__ == leaf
     assert package not in sys.modules
@@ -1190,8 +1209,8 @@ def test_flush_does_not_wait_without_the_import_lock_internals(
 
 
 @pytest.mark.usefixtures("isolated_evictions")
-def test_flush_does_not_wait_for_locks_no_other_thread_owns() -> None:
-    """A flush doesn't wait for a module lock this thread holds or nobody acquired.
+def test_flush_retries_unowned_locks_once_and_ignores_its_own_lock() -> None:
+    """A flush checks a lock nobody owns once more and ignores this thread's lock.
 
     A lock nobody owns delays the flush by one check only, in case an importer
     is about to acquire it. Python 3.15 keeps a failed import's lock alive,

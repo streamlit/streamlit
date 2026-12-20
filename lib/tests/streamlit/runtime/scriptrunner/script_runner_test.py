@@ -155,6 +155,25 @@ class ScriptRunnerTest(unittest.TestCase):
         self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
         self._assert_text_deltas(scriptrunner, [])
 
+    def test_stop_during_source_watcher_hook_skips_the_run(self) -> None:
+        """A runner stopped while the source watcher's hook waits doesn't start its run.
+
+        A fastRerun replacement may already be running by then, so the stopped
+        runner must not clear the session's media references.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        watcher = MagicMock()
+        watcher.on_script_run.side_effect = scriptrunner.request_stop
+        scriptrunner._local_sources_watcher = watcher
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        watcher.on_script_run.assert_called_once()
+        self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
+        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
+
     def test_script_thread_is_daemon(self) -> None:
         """The script thread must be a daemon so the process can exit when the
         user script is stuck in a tight loop with no st.* interrupt points.

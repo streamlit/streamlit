@@ -668,6 +668,12 @@ class ScriptRunner:
 
             if self._local_sources_watcher is not None:
                 self._local_sources_watcher.on_script_run()
+                # The hook can wait for another thread's import. A runner
+                # stopped meanwhile, such as one a fastRerun replaced, returns
+                # here, before it clears media references or applies widget
+                # states that its replacement may already have set.
+                if self._requests.is_stop_requested():
+                    return
 
             _LOGGER.debug("Running script")
             start_time: float = timer()

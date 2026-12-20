@@ -304,6 +304,13 @@ class ScriptRequests:
             if self._rerun_data.replay_trigger_values is not None:
                 self._rerun_data = replace(self._rerun_data, replay_trigger_values=None)
 
+    def is_stop_requested(self) -> bool:
+        """Return whether a STOP request is pending.
+
+        Reads without the lock, which is safe because a STOP is never undone.
+        """
+        return self._state == ScriptRequestType.STOP
+
     def request_rerun(self, new_data: RerunData) -> bool:
         """Request that the ScriptRunner rerun its script.
 
