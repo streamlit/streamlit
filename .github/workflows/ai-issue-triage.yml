@@ -300,7 +300,9 @@ jobs:
 
           ADD_ARGS=(--add-label "type:$TYPE")
           REMOVE_ARGS=()
-          EXISTING_TYPES=$(grep -xE "type:($ISSUE_TYPES)" <<< "$CURRENT_LABELS" || true)
+          # Every type label except type:regression is a main type, including
+          # older ones that the triage no longer assigns.
+          EXISTING_TYPES=$(grep -x 'type:.*' <<< "$CURRENT_LABELS" | grep -vx 'type:regression' || true)
 
           if grep -qx "status:needs-triage" <<< "$CURRENT_LABELS"; then
             for existing in $EXISTING_TYPES; do
