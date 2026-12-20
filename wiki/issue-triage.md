@@ -1,6 +1,6 @@
 # Issue triage
 
-How the team triages GitHub issues: what each label means, what to do with a new issue, and how to pick a priority. The engineer on the Interrupt rotation works through the open items on the [Interrupt rotation dashboard](https://issues.streamlit.app/interrupt_rotation). The [AI issue triage workflow](../.github/workflows/ai-issue-triage.yml) follows this document too, see [AI triage](#ai-triage).
+How the team triages GitHub issues: what each label means, what to do with a new issue, and how to pick a priority. The engineer on the Interrupt rotation works through the open items on the [Interrupt rotation dashboard](https://issues.streamlit.app/interrupt_rotation). The [AI issue triage workflow](../.github/workflows/ai-issue-triage.yml) follows this document too (see [AI triage](#ai-triage)).
 
 ## Labels
 
@@ -17,8 +17,6 @@ Every issue has exactly one main type label.
 | `type:docs` | Changes to the docs or docstrings |
 | `type:question` | Usage questions that belong in the [forum](https://discuss.streamlit.io/) |
 | `type:no-streamlit-issue` | Not a valid issue, such as a debugging question or a problem outside Streamlit |
-| `type:possible-component` | Requests that could be built as a custom component |
-| `type:kudos` | Positive feedback |
 
 Add `type:regression` alongside `type:bug` when a confirmed bug worked as expected in an earlier Streamlit version.
 
@@ -37,7 +35,6 @@ Every issue needs at least one `feature:*` or `area:*` label. Use `feature:*` fo
 | `status:awaiting-team-response` | Waiting for the team to answer |
 | `status:intended-behavior` | The reported behavior is intended |
 | `status:duplicate` | Duplicate of another issue |
-| `status:likely` | Enhancement we will probably build, with no timeline yet |
 | `status:unlikely` | Enhancement we will probably not build, but want feedback on |
 
 The other `status:*` labels are for community PRs.
@@ -75,9 +72,9 @@ Optionally, add a repro app for confirmed bugs and link it from the issue. This 
 
 **If it's not a bug but intended behavior:**
 
-1. Change the type label, for example to `type:enhancement` or `type:docs`.
-2. Remove `status:needs-triage`.
-3. Reply with a comment that thanks the reporter and explains that the behavior is intended, then close the issue.
+1. Add `status:intended-behavior` and remove `status:needs-triage`.
+2. Reply with a comment that thanks the reporter and explains that the behavior is intended, then close the issue.
+3. If the report also asks for a change worth tracking, keep the issue open instead, and change the type label, for example to `type:enhancement` or `type:docs`.
 
 ## Priorities
 
@@ -127,15 +124,20 @@ The Interrupt rotation dashboard lists P0–P2 bugs with their SLA status. Make 
 - Small stylistic changes.
 - Very specific scenarios that are hard to reproduce.
 
-Choosing between P3 and P4 is a judgment call. Upvotes and comments on the issue can help decide, and can even show enough visibility to move a bug to P2.
+The difference is whether the bug is worth fixing yet:
 
-**Action:** Fix it opportunistically, but core engineers shouldn't prioritize it. We may accept an outside contribution or fix it as a papercut.
+- **P3:** Worth fixing at some point, without urgency.
+- **P4:** Not worth fixing until we get more signals or information, such as more affected users or a clearer use case.
+
+Choosing between them is a judgment call. Upvotes and comments on the issue can help decide, and can even show enough visibility to move a bug to P2.
+
+**Action:** Fix P3 bugs opportunistically, but core engineers shouldn't prioritize them. We may accept an outside contribution or fix one as a papercut. Leave P4 bugs until new signals come in.
 
 ## AI triage
 
 Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, and the workflow posts the agent's analysis and related issues as a comment. It works for every issue type:
 
-- **All issues** get a type label and `feature:*` or `area:*` labels.
+- **All issues** get `feature:*` or `area:*` labels. Issues without a type label, or still in triage, also get a type label.
 - **Bug reports** also get a reproduction attempt. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
 - **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there. Repro apps are named `repro_app.py` and `repro_app_verify.py`, which the [issue explorer](https://issues.streamlit.app/) runs when a viewer opts in. When a repro looks unsafe to run in that public app, for example because it reads secrets or makes network requests, the agent names it `triage_repro_app.py` instead, which the explorer doesn't run. After you review one, copy it to `repro_app.py` (and `repro_app_verify.py`).
 
@@ -143,6 +145,12 @@ For bug reports that still have `status:needs-triage`, the workflow applies one 
 
 - **Confirmed:** `status:confirmed` and one `priority:P*` label. It adds `type:regression` when there is evidence that the behavior worked in an earlier version, and `upstream` when the root cause is in an upstream library.
 - **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent tried and asks the reporter for the missing information.
-- **No outcome:** The agent wasn't sure, the bug is already fixed on `develop`, or the behavior is intended. `status:needs-triage` stays, and the comment explains what a maintainer should check.
+- **No outcome:** The agent wasn't sure, for example because the bug needs an environment the sandbox doesn't have and the code doesn't settle it, the bug is already fixed on `develop`, or the behavior is intended. `status:needs-triage` stays, and the comment explains what a maintainer should check.
 
-The workflow changes the type label and removes `status:needs-triage` only while the issue still has `status:needs-triage`, so it doesn't override a maintainer's triage. To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue that turns out not to be a bug loses them. The workflow never closes issues. Check its labels when you next look at the issue, especially a P0 or P1 priority.
+The workflow doesn't override a maintainer's triage:
+
+- It only replaces a type label or applies a triage outcome while the issue has `status:needs-triage`. Otherwise, it only adds a type label to an issue that has none.
+- Only a bug outcome removes `status:needs-triage`. An issue the agent reclassifies as another type keeps it, so a maintainer confirms the new type.
+- It never closes issues.
+
+To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue that turns out not to be a bug loses them. Check the workflow's labels when you next look at the issue, especially a P0 or P1 priority.

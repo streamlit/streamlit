@@ -164,7 +164,7 @@ jobs:
           - 'agent-wiki/' is a read-only clone of the agent wiki. 'agent-wiki/AGENTS.md' describes what to share there, and 'agent-wiki/issues/$ISSUE_NUMBER/' may already contain files for this issue.
           - A CSV file 'open_issues.csv' in the current directory contains all open issues with summaries. Use this to find duplicate or related issues.
           - Use 'gh label list -L 300' to get all existing labels in the repository. ONLY use labels that exist.
-          - Use 'gh issue view $ISSUE_NUMBER --comments' to get full issue details.
+          - Use 'gh issue view $ISSUE_NUMBER --json title,body,labels,comments,reactionGroups' to get full issue details.
           - Use 'gh search issues' to search for related issues if needed.
           - Other read-only operations are available via the 'gh' client or the 'git' command.
 
@@ -183,8 +183,7 @@ jobs:
           # Instructions:
 
           1. First, get the full issue details:
-             - Run 'gh issue view $ISSUE_NUMBER --comments' to get the issue body, labels, and comments.
-             - Run 'gh issue view $ISSUE_NUMBER --json reactionGroups' to see how many users reacted to it.
+             - Run 'gh issue view $ISSUE_NUMBER --json title,body,labels,comments,reactionGroups' to get the issue title, body, labels, comments, and reactions.
 
           2. Read 'wiki/issue-triage.md'.
 
@@ -195,10 +194,10 @@ jobs:
           4. Read the open_issues.csv file to understand existing issues, their descriptions, the applied labels.
 
           5. Analyze the issue:
-             - Determine the issue type: bug, enhancement, docs, question, no-streamlit-issue, possible-component, or kudos. Judge it from the content, not only from the labels the issue template added. For example, a bug report that asks for new behavior is an enhancement.
+             - Determine the issue type: bug, enhancement, docs, question, or no-streamlit-issue. Judge it from the content, not only from the labels the issue template added. For example, a bug report that asks for new behavior is an enhancement.
              - Identify the relevant feature area(s)
-             - Find up to 3 potentially duplicates or existing issues that are closely related to this issue ($ISSUE_NUMBER).
-               Its fine to also suggest 0 issues if no related issues or duplicates are found.
+             - Find up to 3 potential duplicates or existing issues closely related to this issue ($ISSUE_NUMBER).
+               It's fine to suggest none.
 
           Steps 6 to 8 only apply to bugs. For other issue types, skip to step 9: labels and related issues are enough.
 
@@ -230,7 +229,7 @@ jobs:
 
           10. Create 'triage.json' using this exact structure:
              {\"type\": \"bug\", \"outcome\": \"confirmed\", \"priority\": \"P3\", \"regression\": false, \"upstream\": false}
-             - 'type' is the issue type from step 5: 'bug', 'enhancement', 'docs', 'question', 'no-streamlit-issue', 'possible-component', or 'kudos'.
+             - 'type' is the issue type from step 5: 'bug', 'enhancement', 'docs', 'question', or 'no-streamlit-issue'.
              - 'outcome' is 'confirmed', 'cannot-reproduce', or 'none' from step 8. Use 'none' when you skipped step 8.
              - 'priority' is one of 'P0', 'P1', 'P2', 'P3', or 'P4' for 'confirmed', and null otherwise.
              - 'regression' and 'upstream' are true or false.
@@ -245,7 +244,7 @@ jobs:
           12. Create 'comment.txt':
              - For bug reports, start by thanking the reporter for filing the issue
              - Give a brief summary (~2-7 sentences) of the issue analysis
-             - For bug reports, add the Triage section described below
+             - For bug reports with 'status:needs-triage', add the Triage section described below
              - List up to 3 potentially duplicate or closely related issues with links and brief explanations of why they're related
              - Be concise but informative
              - Use GitHub-flavored markdown formatting
@@ -258,7 +257,7 @@ jobs:
 
           ### Triage
 
-          [Only for bug reports. State the outcome and why:
+          [Only for bug reports with 'status:needs-triage'. State the outcome and why:
           - confirmed: how you reproduced it (the versions you tested and what you saw) or the code that causes it, the priority with the rubric criterion it meets, and the regression evidence if any.
           - cannot-reproduce: what you tried (the steps and versions) and what you saw, then the specific information the reporter should add, as a short list.
           - none: why you didn't pick an outcome, and what a maintainer should check.]
@@ -356,7 +355,8 @@ jobs:
       # overriding a maintainer's triage:
       # - With status:needs-triage, it replaces the type label. A new outcome
       #   replaces the previous outcome's labels, and an issue that isn't a bug
-      #   loses them.
+      #   loses them. Only a bug outcome removes status:needs-triage, so a
+      #   maintainer confirms any other type.
       # - Without it, it only adds a type label to an issue that has none.
       # Maintainers re-add status:needs-triage to re-triage an issue.
       - name: Apply triage outcome
@@ -383,7 +383,7 @@ jobs:
             exit 0
           fi
 
-          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue|possible-component|kudos'
+          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue'
           if ! [[ "$TYPE" =~ ^($ISSUE_TYPES)$ ]]; then
             echo "Warning: Unknown issue type '$TYPE', skipping triage outcome"
             exit 0
@@ -391,7 +391,9 @@ jobs:
 
           ADD_ARGS=(--add-label "type:$TYPE")
           REMOVE_ARGS=()
-          EXISTING_TYPES=$(grep -xE "type:($ISSUE_TYPES)" <<< "$CURRENT_LABELS" || true)
+          # Every type label except type:regression is a main type, including
+          # older ones that the triage no longer assigns.
+          EXISTING_TYPES=$(grep -x 'type:.*' <<< "$CURRENT_LABELS" | grep -vx 'type:regression' || true)
 
           if grep -qx "status:needs-triage" <<< "$CURRENT_LABELS"; then
             for existing in $EXISTING_TYPES; do
@@ -404,7 +406,7 @@ jobs:
             if [ "$TYPE" = "bug" ]; then
               case "$OUTCOME" in
                 confirmed)
-                  if [[ "$PRIORITY" =~ ^P[0-4]$ ]]; then
+                  if [[ "$PRIORITY" =~ ^P[0-4]$ && "$REGRESSION" =~ ^(true|false)$ && "$UPSTREAM" =~ ^(true|false)$ ]]; then
                     OUTCOME_LABELS=("status:confirmed" "priority:$PRIORITY")
                     if [ "$REGRESSION" = "true" ]; then
                       OUTCOME_LABELS+=("type:regression")
@@ -413,11 +415,16 @@ jobs:
                       OUTCOME_LABELS+=("upstream")
                     fi
                   else
-                    echo "Warning: Confirmed outcome without a valid priority ('$PRIORITY'), leaving status:needs-triage"
+                    echo "Warning: Confirmed outcome needs a P0-P4 priority and true or false regression and upstream (got '$PRIORITY', '$REGRESSION', '$UPSTREAM'), leaving status:needs-triage"
                   fi
                   ;;
                 cannot-reproduce)
-                  OUTCOME_LABELS=("status:cannot-reproduce" "status:awaiting-user-response")
+                  # The reporter needs the comment to know what to add.
+                  if [ -s comment.txt ]; then
+                    OUTCOME_LABELS=("status:cannot-reproduce" "status:awaiting-user-response")
+                  else
+                    echo "Warning: Cannot-reproduce outcome without comment.txt, leaving status:needs-triage"
+                  fi
                   ;;
                 *)
                   echo "No triage outcome ('$OUTCOME'), leaving status:needs-triage"
@@ -523,8 +530,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ ! -f comment.txt ]; then
-            echo "Warning: comment.txt not found, skipping comment"
+          if [ ! -s comment.txt ]; then
+            echo "Warning: comment.txt not found or empty, skipping comment"
             exit 0
           fi
 
