@@ -29,6 +29,7 @@ from streamlit.auth_util import (
     decode_provider_token,
     generate_default_provider_section,
     get_cookie_with_chunks,
+    get_logout_params,
     get_origin_from_redirect_uri,
     get_redirect_uri,
     get_secrets_auth_section,
@@ -591,11 +592,27 @@ async def _get_provider_logout_url(request: Request) -> str | None:
                 _LOGGER.exception("Error, invalid tokens cookie value.")
                 return None
 
+        try:
+            logout_params = get_logout_params(get_secrets_auth_section(), provider)
+        except StreamlitAuthError as ex:
+            # The message names the misconfigured section; a traceback adds nothing.
+            _LOGGER.error(  # noqa: TRY400
+                "Logging out without redirecting to the identity provider. %s", ex
+            )
+            return None
+
         return build_logout_url(
             end_session_endpoint=end_session_endpoint,
             client_id=client.client_id,
             post_logout_redirect_uri=redirect_uri,
             id_token=id_token,
+            logout_params=logout_params,
+            # Match how st.user reads this cookie (see starlette_websocket.py):
+            # it drops the origin and replaces any "tokens" claim with the
+            # exposed tokens.
+            user_claims={
+                k: v for k, v in user_info.items() if k not in {"origin", "tokens"}
+            },
         )
 
     except Exception as e:
