@@ -36,6 +36,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from streamlit.errors import StreamlitMissingAuthlibError
+from streamlit.runtime.secrets import AttrDict
 from streamlit.web.server.starlette import (
     starlette_app_utils,
     starlette_auth_routes,
@@ -397,6 +398,38 @@ class TestCreateOAuthClientConfig:
 
         generate_mock.assert_called_once_with(auth_section)
         assert client.client_id == "generated-cid"
+
+    def test_logout_params_do_not_affect_client_registration(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that logout_params tables never reach Authlib's client settings."""
+        auth_section = MagicMock()
+        # Both logout_params tables reuse a client setting's name as a key.
+        auth_section.to_dict.return_value = {
+            "logout_params": {"client_id": ""},
+            "google": {
+                "client_id": "cid",
+                "client_secret": "sec",
+                "server_metadata_url": self._SERVER_METADATA_URL,
+                "logout_params": {"client_id": ""},
+            },
+        }
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_redirect_uri",
+            lambda section: "http://localhost:8501/oauth2callback",
+        )
+
+        client, _ = _create_oauth_client("google")
+
+        assert client.client_id == "cid"
+        assert client.client_kwargs == {
+            "scope": "openid email profile",
+            "prompt": "select_account",
+        }
 
 
 def test_redirect_without_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1753,6 +1786,101 @@ class TestGetProviderLogoutUrl:
 
         mock_request = MagicMock()
         assert asyncio.run(_get_provider_logout_url(mock_request)) is None
+
+    @staticmethod
+    def _patch_logout_lookup(
+        monkeypatch: pytest.MonkeyPatch, auth_section: AttrDict
+    ) -> None:
+        """Patch the cookies, OAuth client, and secrets read during logout."""
+        identity = {
+            "provider": "testprovider",
+            "email": "user@example.com",
+            "login_hint": "hint-123",
+            "origin": "http://localhost:8501",
+            "is_logged_in": True,
+        }
+
+        def mock_get_cookie(request: Any, name: str) -> bytes | None:
+            if name == USER_COOKIE_NAME:
+                return json.dumps(identity).encode()
+            if name == TOKENS_COOKIE_NAME:
+                return b'{"id_token": "test-id-token"}'
+            return None
+
+        class MockClient:
+            client_id = "test-client-id"
+
+            async def load_server_metadata(self) -> dict[str, Any]:
+                return {"end_session_endpoint": "https://example.com/logout"}
+
+        monkeypatch.setattr(
+            starlette_auth_routes, "_get_cookie_value_from_request", mock_get_cookie
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "_create_oauth_client",
+            lambda provider: (MockClient(), "/redirect"),
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_validated_redirect_uri",
+            lambda: "http://localhost:8501/oauth2callback",
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+
+    def test_applies_provider_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the provider's logout_params replace [auth]'s and use st.user claims."""
+        self._patch_logout_lookup(
+            monkeypatch,
+            AttrDict(
+                {
+                    "logout_params": {"federated": "true"},
+                    "testprovider": {
+                        "logout_params": {
+                            "logout_hint": "{login_hint}",
+                            "id_token_hint": "",
+                            "app_origin": "{origin}",
+                        }
+                    },
+                }
+            ),
+        )
+
+        result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is not None
+        # No federated (replaced), id_token_hint (removed), or app_origin
+        # (origin isn't an st.user field).
+        assert parse_qs(urlparse(result).query) == {
+            "client_id": ["test-client-id"],
+            "post_logout_redirect_uri": ["http://localhost:8501/oauth2callback"],
+            "logout_hint": ["hint-123"],
+        }
+
+    def test_returns_none_and_logs_error_for_invalid_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that an invalid logout_params table skips the provider's logout."""
+        self._patch_logout_lookup(
+            monkeypatch,
+            AttrDict({"testprovider": {"logout_params": {"logout_hint": ["a"]}}}),
+        )
+
+        with (
+            patch.object(starlette_auth_routes._LOGGER, "error") as log_error,
+            patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        ):
+            result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is None
+        log_error.assert_called_once()
+        assert "[auth.testprovider]" in str(log_error.call_args.args[1])
+        # The error doesn't fall through to the generic failure warning.
+        log_warning.assert_not_called()
 
     def test_returns_none_on_unexpected_error(
         self, monkeypatch: pytest.MonkeyPatch

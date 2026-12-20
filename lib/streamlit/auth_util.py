@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, TypedDict, cast
-from urllib.parse import urlencode, urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 from streamlit import config
 from streamlit.errors import StreamlitAuthError, StreamlitMissingAuthlibError
@@ -131,6 +131,84 @@ def get_expose_tokens_config() -> list[str]:
     return res
 
 
+_LOGOUT_PARAMS_EXAMPLE: Final = 'logout_params = { logout_hint = "{login_hint}" }'
+
+
+def _to_query_text(value: object) -> str | None:
+    """Return the query text for a string, number, or boolean, else ``None``.
+
+    Booleans become ``true`` or ``false``, the form providers expect.
+    """
+    # Check bool first, because bool is a subclass of int.
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    return None
+
+
+def _invalid_logout_params_error(section_name: str, problem: str) -> StreamlitAuthError:
+    """Build the error for an invalid ``logout_params`` table."""
+    return StreamlitAuthError(
+        f'Invalid "logout_params" in the {section_name} section of '
+        f"`.streamlit/secrets.toml`: {problem}. Expected a table that maps query "
+        f"parameter names to strings, numbers, or booleans, for example: "
+        f"`{_LOGOUT_PARAMS_EXAMPLE}`"
+    )
+
+
+def get_logout_params(auth_section: Mapping[str, Any], provider: str) -> dict[str, str]:
+    """Return the validated ``logout_params`` table that applies to a provider.
+
+    A provider section's own ``logout_params`` replaces the one in ``[auth]``;
+    the two tables are not merged. Numbers and booleans become text.
+
+    Parameters
+    ----------
+    auth_section
+        The ``[auth]`` section of ``secrets.toml``.
+    provider
+        The provider name, or ``"default"`` for the provider configured
+        directly in ``[auth]``.
+
+    Returns
+    -------
+    dict[str, str]
+        The query parameters to apply on top of the default logout
+        parameters, or an empty dict when ``logout_params`` isn't set.
+
+    Raises
+    ------
+    StreamlitAuthError
+        If the applicable ``logout_params`` isn't a table of strings,
+        numbers, or booleans.
+    """
+    provider_section = auth_section.get(provider)
+    if isinstance(provider_section, Mapping) and "logout_params" in provider_section:
+        logout_params = provider_section["logout_params"]
+        section_name = f"[auth.{provider}]"
+    else:
+        logout_params = auth_section.get("logout_params")
+        section_name = "[auth]"
+
+    if logout_params is None:
+        return {}
+    if not isinstance(logout_params, Mapping):
+        raise _invalid_logout_params_error(section_name, "it is not a table")
+
+    params: dict[str, str] = {}
+    for key, value in logout_params.items():
+        text = _to_query_text(value)
+        if text is None:
+            # Name the key but never the value, which could be sensitive.
+            raise _invalid_logout_params_error(
+                section_name,
+                f'the value of "{key}" is not a string, number, or boolean',
+            )
+        params[key] = text
+    return params
+
+
 def get_tokens_to_store(token_payload: Mapping[str, Any]) -> dict[str, str]:
     """Select the OAuth tokens to try storing in the auth cookies.
 
@@ -221,11 +299,42 @@ def get_origin_from_redirect_uri() -> str | None:
     return f"{redirect_uri_parsed.scheme}://{redirect_uri_parsed.netloc}"
 
 
+# Only plain names are placeholders. Values are never passed to str.format, so
+# format specs, attribute access, and indexing stay literal text.
+_LOGOUT_PARAM_PLACEHOLDER_RE: Final = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _resolve_logout_param_template(
+    value: str, namespace: Mapping[str, Any]
+) -> tuple[str, list[str]]:
+    """Substitute ``{field}`` placeholders in a logout parameter value.
+
+    Returns the substituted value and the referenced fields that are missing
+    (absent, empty, or not a string, number, or boolean). Text that isn't a
+    placeholder stays as-is, and substituted text is never expanded again.
+    """
+    missing_fields: list[str] = []
+
+    def substitute(match: re.Match[str]) -> str:
+        field = match.group(1)
+        text = _to_query_text(namespace.get(field))
+        if not text:
+            if field not in missing_fields:
+                missing_fields.append(field)
+            return ""
+        return text
+
+    return _LOGOUT_PARAM_PLACEHOLDER_RE.sub(substitute, value), missing_fields
+
+
 def build_logout_url(
     end_session_endpoint: str,
     client_id: str,
     post_logout_redirect_uri: str,
     id_token: str | None = None,
+    *,
+    logout_params: Mapping[str, str] | None = None,
+    user_claims: Mapping[str, Any] | None = None,
 ) -> str:
     """Build an OIDC logout URL with the required parameters.
 
@@ -239,29 +348,69 @@ def build_logout_url(
         The URI to redirect to after logout.
     id_token
         Optional ID token to include as id_token_hint for the logout request.
+    logout_params
+        Optional query parameters, as returned by ``get_logout_params``, to
+        apply on top of the defaults (``client_id``,
+        ``post_logout_redirect_uri``, and ``id_token_hint`` when there is an
+        ID token):
+
+        - A non-empty value adds the parameter or replaces its value.
+          ``{field}`` placeholders are filled from the default values and
+          ``user_claims``.
+        - An empty string removes the parameter, including one already in
+          the ``end_session_endpoint`` query.
+        - An entry that references a missing field is skipped with a
+          warning, and a same-named parameter keeps its value.
+    user_claims
+        Optional claims of the current user for ``{field}`` placeholders.
+        The default values take precedence over claims with the same name.
 
     Returns
     -------
     str
         The complete logout URL with query parameters.
     """
-    from urllib.parse import parse_qsl
-
-    logout_params: dict[str, str] = {
+    default_params: dict[str, str] = {
         "client_id": client_id,
         "post_logout_redirect_uri": post_logout_redirect_uri,
     }
 
     if id_token:
-        logout_params["id_token_hint"] = id_token
+        default_params["id_token_hint"] = id_token
+
+    # Default values take precedence over same-named claims. Without an ID
+    # token, {id_token_hint} counts as missing instead of resolving to a claim.
+    namespace: dict[str, Any] = {
+        **(user_claims or {}),
+        **default_params,
+        "id_token_hint": id_token or "",
+    }
 
     # Per OIDC spec, end_session_endpoint should be a clean URL without query params,
     # but we handle existing params defensively for non-standard providers.
     parsed = urlparse(end_session_endpoint)
-    existing_params = dict(parse_qsl(parsed.query))
-    merged_params = {**existing_params, **logout_params}
-    new_query = urlencode(merged_params)
-    return parsed._replace(query=new_query).geturl()
+    params = dict(parse_qsl(parsed.query)) | default_params
+
+    for key, raw_value in (logout_params or {}).items():
+        if raw_value == "":
+            params.pop(key, None)
+            continue
+
+        value, missing_fields = _resolve_logout_param_template(raw_value, namespace)
+        if missing_fields:
+            # Log names only: claim values and tokens must stay out of logs.
+            _LOGGER.warning(
+                'Skipped logout parameter "%s" because these fields are missing '
+                "for the current user: %s. A field is missing when it is absent "
+                "or its value is empty, a list, or a table. Check which claims "
+                "your identity provider includes in the ID token.",
+                key,
+                ", ".join(f'"{field}"' for field in missing_fields),
+            )
+            continue
+        params[key] = value
+
+    return parsed._replace(query=urlencode(params)).geturl()
 
 
 def _get_provider_token_expiration_timestamp() -> int:
@@ -785,3 +934,6 @@ def validate_auth_credentials(provider: str) -> None:
             f'authentication provider "{provider}" are missing the following keys: '
             f"{missing_keys}. Please check your configuration."
         )
+
+    # Surface an invalid logout_params table at login instead of at logout.
+    get_logout_params(auth_section, provider)
