@@ -322,7 +322,7 @@ describe("ExceptionElement Element", () => {
         skillsInstallContext: { enabled: true, onInstall },
       })
 
-      await user.click(screen.getByRole("button", { name: "Install skills" }))
+      await user.click(screen.getByRole("button", { name: "Enable skills" }))
       expect(onInstall).toHaveBeenCalledTimes(1)
     })
 
@@ -338,16 +338,14 @@ describe("ExceptionElement Element", () => {
           skillsInstallContext: { enabled: true, onInstall },
         })
 
-        await user.click(
-          screen.getByRole("button", { name: "Install skills" })
-        )
+        await user.click(screen.getByRole("button", { name: "Enable skills" }))
         await act(async () => {
           await Promise.resolve()
         })
         // The success confirmation shows (and the install action is gone)...
         expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
         expect(
-          screen.queryByRole("button", { name: "Install skills" })
+          screen.queryByRole("button", { name: "Enable skills" })
         ).not.toBeInTheDocument()
 
         // ...then the whole callout removes itself from the error box, even

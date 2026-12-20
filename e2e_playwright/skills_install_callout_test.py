@@ -118,7 +118,7 @@ def test_skills_install_callout_shows_below_one_error_box(
 
     # A single Install CTA — deliberately NOT dismissable: no ✕ / snooze /
     # "don't show again" on this surface.
-    expect(callout.get_by_role("button", name="Install skills")).to_be_visible()
+    expect(callout.get_by_role("button", name="Enable skills")).to_be_visible()
     expect(callout.get_by_role("button", name="Don't show again")).not_to_be_visible()
     expect(callout.get_by_role("button", name="Close")).not_to_be_visible()
 
@@ -162,7 +162,7 @@ def test_skills_install_callout_installs_end_to_end(
     # The confirmation shows the server's own detail (where the skills landed,
     # and any it had to skip) in preference to the generic wording, so match on
     # the "Installed to" the real installer reports here.
-    callout.get_by_role("button", name="Install skills").click()
+    callout.get_by_role("button", name="Enable skills").click()
     expect(callout.get_by_text("Installed to", exact=False)).to_be_visible(
         timeout=30000
     )
@@ -196,7 +196,7 @@ def test_skills_install_callout_reports_a_failed_install(
     # offer is live BEFORE the targets are blocked.
     _dismiss_proactive_toast(app)
     callout = app.get_by_test_id("stSkillsInstallCallout")
-    expect(callout.get_by_role("button", name="Install skills")).to_be_visible()
+    expect(callout.get_by_role("button", name="Enable skills")).to_be_visible()
 
     # Block every install target with a real directory. Both are project-local
     # (`.claude` because the temp HOME has one), and there is a single bundled
@@ -204,7 +204,7 @@ def test_skills_install_callout_reports_a_failed_install(
     for harness in (".agents", ".claude"):
         (project / harness / "skills" / "developing-with-streamlit").mkdir(parents=True)
 
-    callout.get_by_role("button", name="Install skills").click()
+    callout.get_by_role("button", name="Enable skills").click()
 
     # The server's own conflict message, naming what to remove, and a Retry.
     expect(callout.get_by_text("already exist", exact=False)).to_be_visible(
@@ -212,7 +212,7 @@ def test_skills_install_callout_reports_a_failed_install(
     )
     expect(callout.get_by_role("button", name="Retry")).to_be_visible()
     # It must NOT claim success on a refused install.
-    expect(callout.get_by_text("Skills installed", exact=False)).not_to_be_visible()
+    expect(callout.get_by_text("Skills enabled", exact=False)).not_to_be_visible()
 
     # This is the state the unit tests can only approximate: a real multi-line
     # server reason, laid out as one row with the action at the right edge.

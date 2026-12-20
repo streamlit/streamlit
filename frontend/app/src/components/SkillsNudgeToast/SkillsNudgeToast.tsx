@@ -206,7 +206,11 @@ function SkillsNudgeToast({
                     onClick={handleInstall}
                     disabled={isInstalling}
                   >
-                    {isInstalling ? "Enabling…" : isError ? "Retry" : "Enable"}
+                    {isInstalling
+                      ? "Enabling…"
+                      : isError
+                        ? "Retry"
+                        : "Enable skills"}
                   </BaseButton>
                 </StyledSkillsNudgePrimaryAction>
                 <BaseButton

@@ -202,7 +202,7 @@ def marshall(
     exception_proto.is_warning = isinstance(exception, Warning)
 
     # Flag exceptions Streamlit itself raised (subclasses of streamlit.errors.Error)
-    # so the frontend can scope the in-error "Install skills" callout to Streamlit
+    # so the frontend can scope the in-error "Enable skills" callout to Streamlit
     # API misuse — the class of mistake the agent skills can actually fix — rather
     # than arbitrary user/runtime errors like ZeroDivisionError.
     exception_proto.is_streamlit_exception = isinstance(exception, Error)
