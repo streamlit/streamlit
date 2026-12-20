@@ -359,8 +359,8 @@ def build_logout_url(
           ``user_claims``.
         - An empty string removes the parameter, including one already in
           the ``end_session_endpoint`` query.
-        - An entry that references a missing field is skipped with a
-          warning, and a same-named parameter keeps its value.
+        - If an entry references a missing field, Streamlit skips it and
+          logs a warning, and a same-named parameter keeps its value.
     user_claims
         Optional claims of the current user for ``{field}`` placeholders.
         The default values take precedence over claims with the same name.

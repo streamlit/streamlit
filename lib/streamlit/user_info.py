@@ -348,11 +348,14 @@ def logout() -> None:
       ``{email}``. Field names can contain only ASCII letters, digits, and
       underscores, and can't start with a digit. Other text in braces, such
       as ``{cognito:username}``, is sent as-is, and there's no escape syntax
-      for braces. If a field is missing, Streamlit skips that entry, keeps
-      any default with the same name, and logs a warning.
+      for braces.
+    - If a field is absent or its value is empty, a list, or a table,
+      Streamlit skips that entry, keeps any default with the same name, and
+      logs a warning.
 
     Each value must be a string, number, or boolean. Otherwise, ``st.login()``
-    raises an error.
+    raises an error. The values appear in the logout URL in the user's
+    browser, so don't put secrets in them.
 
     For example, Microsoft Entra ID skips its account picker when it receives
     the user's ``login_hint`` claim as ``logout_hint``. This requires enabling

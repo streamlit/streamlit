@@ -42,10 +42,11 @@ logout_params = { logout_hint = "{login_hint}" }
 ```
 
 `logout_params` is a table of query parameter names to text values (see Validation and
-failures). Its default is `{}`, which produces today's behavior exactly. A single flat option (rather than a dedicated `[auth.logout]` section with named
-keys) keeps the config surface minimal and is more generic: renaming, suppressing, and
-adding params all go through one mechanism. Provider names can't contain underscores, so
-`logout_params` never collides with a provider section.
+failures). Its default is `{}`, which produces today's behavior exactly. A single flat
+option (rather than a dedicated `[auth.logout]` section with named keys) keeps the config
+surface minimal and is more generic: renaming, suppressing, and adding params all go
+through one mechanism. Provider names can't contain underscores, so `logout_params` never
+collides with a provider section.
 
 **Placement.** The parameters describe a provider's quirks, so `logout_params` can also go
 in a provider's own section:
@@ -80,8 +81,8 @@ Values support `{field}` placeholders resolved from a single namespace containin
 
 Rules:
 
-- A placeholder is a plain name: letters, digits, and underscores, not starting with a
-  digit. Streamlit never evaluates values as Python format strings, so format specs,
+- A placeholder is a plain name: ASCII letters, digits, and underscores, not starting with
+  a digit. Streamlit never evaluates values as Python format strings, so format specs,
   attribute access, and indexing aren't supported. Any other text, including braces that
   don't form a placeholder, is sent as-is. There's no escape syntax: in `{{email}}`, the
   inner `{email}` is still substituted.
@@ -94,8 +95,9 @@ Rules:
 
 ### Validation and failures
 
-- `logout_params` must be a table of strings. TOML numbers and booleans are accepted and
-  sent as text (`true`/`false` for booleans). Nested tables and arrays are invalid.
+- `logout_params` must be a table, and each value must be a string, number, or boolean.
+  Numbers and booleans are sent as text (`true`/`false` for booleans). Arrays, nested
+  tables, and TOML dates and times are invalid values.
 - `st.login()` validates the table that applies to the chosen provider, along with the
   other auth settings, and raises a `StreamlitAuthError` that names `logout_params` and
   explains the expected shape. A misconfiguration therefore surfaces the first time anyone

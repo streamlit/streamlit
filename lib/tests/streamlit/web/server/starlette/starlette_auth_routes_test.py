@@ -1855,7 +1855,7 @@ class TestGetProviderLogoutUrl:
         assert result is not None
         # No federated (replaced), id_token_hint (removed), or app_origin
         # (origin isn't an st.user field).
-        assert parse_qs(urlparse(result).query) == {
+        assert parse_qs(urlparse(result).query, keep_blank_values=True) == {
             "client_id": ["test-client-id"],
             "post_logout_redirect_uri": ["http://localhost:8501/oauth2callback"],
             "logout_hint": ["hint-123"],
