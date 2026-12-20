@@ -622,6 +622,9 @@ def callback_dialog(source: str) -> None:
     )
     st.write(f"Opened from {source}")
     st.write(f"Callback dialog runs: {st.session_state.callback_dialog_runs}")
+    # Shows the app run count before the script body increments it, because the
+    # callback that opens the dialog runs first.
+    st.write(f"App runs seen by dialog: {st.session_state.callback_dialog_app_runs}")
     st.button("Rerun callback dialog")
     if st.button("Close callback dialog"):
         st.rerun()
