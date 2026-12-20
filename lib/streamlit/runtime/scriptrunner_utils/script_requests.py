@@ -305,7 +305,7 @@ class ScriptRequests:
                 self._rerun_data = replace(self._rerun_data, replay_trigger_values=None)
 
     def is_stop_requested(self) -> bool:
-        """Return whether a STOP request is pending.
+        """Return whether the request queue is in its terminal STOP state.
 
         Reads without the lock, which is safe because a STOP is never undone.
         """

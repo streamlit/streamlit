@@ -228,8 +228,8 @@ class LocalSourcesWatcher:
         modules anyway and logs a warning. It does not wait for other sessions
         to finish their current script.
         """
-        # Most runs find nothing queued. The set is cleared only after its
-        # modules are removed, so an empty set needs no lock here.
+        # Most runs find nothing queued. A flush clears the set only after
+        # removing its modules, so an empty check needs no lock here.
         if not _pending_evictions:
             return
 
@@ -548,8 +548,9 @@ def _modules_being_imported(
 ) -> list[str]:
     """Return the modules in the evicted tree that another thread is importing.
 
-    A thread holds CPython's lock for module ``N`` during all of ``import N``,
-    including both steps that raise KeyError if ``sys.modules`` loses an entry:
+    While a thread loads module ``N``, it holds CPython's lock for ``N``,
+    including during both steps that raise KeyError if ``sys.modules`` loses
+    an entry:
 
     - Popping ``N`` from ``sys.modules`` after running its code.
     - Reading package ``P`` from ``sys.modules`` while importing ``P.child``.

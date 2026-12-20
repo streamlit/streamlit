@@ -1193,6 +1193,12 @@ class AppSession:
                 # released even when best-effort teardown cannot close the loop.
                 self._scriptrunner = None
                 if self._state != AppSessionState.SHUTDOWN_REQUESTED:
+                    # No script runs once the current runner is gone. A runner
+                    # stopped before its run started emits no stop event, so
+                    # resetting the state here makes this handler send the
+                    # status message that ends the browser's "Stopping..."
+                    # state.
+                    self._state = AppSessionState.APP_NOT_RUNNING
                     # The run chain's messages were all enqueued before this
                     # event, since every runner event reaches this loop in order.
                     self._settle_once_delivered()
