@@ -259,12 +259,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
 
   /**
    * Whether the most recent interaction (pointerdown, or Enter/Space keydown)
-   * started inside the popover. Inside means the trigger, the body, or a
-   * Streamlit overlay root (DOM check in the document capture listeners), or
-   * any node in the body's React tree, including portals (the body's capture
-   * handlers). The origin is recorded before the `click` because some overlays
-   * (e.g. the date picker calendar and the single-select dropdown) detach the
-   * activated node on selection, leaving the click target orphaned.
+   * started inside the popover: its trigger, its body, or a Streamlit overlay
+   * root. A pointerdown anywhere in the body's React tree, including portals,
+   * also counts as inside. The origin is recorded before `click` because some
+   * overlays (e.g. the date picker calendar and single-select dropdown) detach
+   * the activated node on selection, leaving the click target orphaned.
    */
   const interactionInsideRef = useRef(false)
 
@@ -361,10 +360,6 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   // We use `click` (not `pointerdown`) so that a focused input inside the
   // popover fires its blur/change handlers before we close, ensuring its
   // value is committed to Streamlit's widget state before the rerun.
-  //
-  // The click listener uses the capture phase because React Aria's `usePress`
-  // (tabs, checkboxes, radios, RAC buttons) stops click propagation, so a
-  // bubble-phase listener never sees those clicks.
   useEffect(() => {
     if (!open) return
 
@@ -452,7 +447,8 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
 
     // All three listeners use the capture phase: pointerdown and keydown to
     // record the origin before an overlay can detach the node, and click to
-    // run before React Aria's `usePress` stops propagation.
+    // run before React Aria's `usePress` (tabs, checkboxes, radios, RAC
+    // buttons) stops propagation, which a bubble-phase listener never sees.
     document.addEventListener("pointerdown", handlePointerDown, true)
     document.addEventListener("click", handleClick, true)
     document.addEventListener("keydown", handleKeyDown, true)
@@ -465,10 +461,10 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
 
   /**
    * Marks presses from the body's React subtree as inside, since React events
-   * follow the React tree through portals. This covers widget dropdowns and
-   * calendars that React Aria portals to document.body without an overlay
-   * root. It runs after the document capture listener and upgrades its
-   * DOM-based result to inside.
+   * follow the React tree through portals. This covers widget dropdowns (e.g.
+   * selectbox options or the date input's month and year pickers) that React
+   * Aria portals to document.body without an overlay root. It runs after the
+   * document capture listener and upgrades its DOM-based result to inside.
    */
   const handleBodyPointerDownCapture = useCallback((): void => {
     interactionInsideRef.current = true
@@ -549,10 +545,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             // whose dismissal logic checks this attribute.
             data-st-overlay-root="true"
             onPointerDownCapture={handleBodyPointerDownCapture}
-            // A click with no preceding pointerdown (e.g. a screen-reader
-            // virtual click) on a portaled descendant is outside the body's
-            // DOM, so the document listener schedules a close. React capture
-            // handlers run after that listener, so this cancels the close.
+            // Keeps the popover open on a click with no preceding pointerdown
+            // (e.g. a screen-reader virtual click) on a portaled descendant.
+            // Its target is outside the body's DOM, so the document listener
+            // schedules a close; this React capture handler runs after that
+            // listener and cancels it.
             onClickCapture={cancelScheduledClose}
             role="dialog"
             aria-label={menuTriggerName ?? element.label}

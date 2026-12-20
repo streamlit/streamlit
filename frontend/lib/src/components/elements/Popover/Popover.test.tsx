@@ -801,8 +801,9 @@ describe("Dynamic popover (widget mode)", () => {
 
   it("sends the close after the clicked outside element's own handler", async () => {
     // Widget updates from one click share a rerun whose fragment scope comes
-    // from the first update. The clicked widget must stay first, e.g. so a
-    // dialog opened from this popover keeps its fragment-scoped rerun.
+    // from the first update that names a fragment. The clicked widget must
+    // stay first, e.g. so a dialog opened from this popover keeps its
+    // fragment-scoped rerun.
     const user = userEvent.setup()
     const widgetMgr = createWidgetMgr()
     const order: string[] = []
