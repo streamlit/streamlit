@@ -615,9 +615,10 @@ diagram). Therefore:
   at, so an ECharts chart lines up with them pixel-for-pixel beside one another in columns.
   Chart types that benefit from more room (sunburst and treemap labels, most visibly) are what
   the `height` parameter is for.
-  `height="stretch"` uses Streamlit's standard height semantics: the greater of content
-  height (350px, or an explicit pyecharts pixel height) and parent height, falling back to
-  content height when there is no sized parent. An `int` sets a fixed pixel height.
+  `height="stretch"` fills a parent with a definite height (a fixed-height container, or a
+  stretch container that fills one) and can shrink below 350px there to fit its siblings,
+  like the Vega and Plotly charts. Elsewhere, the `defaultChartHeight` token is its minimum
+  height, and it still grows to match a taller sibling. An `int` sets a fixed pixel height.
 - **`pyecharts` InitOpts.** pyecharts always writes `InitOpts` width/height, using library
   defaults `"900px"` / `"500px"` even when the author never set them. Streamlit therefore
   treats those two default strings as unspecified so a dict spec and an equivalent pyecharts

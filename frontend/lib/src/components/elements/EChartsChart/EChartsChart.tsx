@@ -871,7 +871,7 @@ export function EChartsChart({
       <StyledEChartsChartRoot
         isStretchHeight={isStretchHeight}
         hasFallbackHeight={hasFallbackHeight}
-        isInHorizontalLayout={flexContext?.isInHorizontalLayout === true}
+        isInHorizontalLayout={flexContext?.isInHorizontalLayout}
         isHidden={isDataViewOpen}
       >
         <StyledEChartsChartFill isStretchHeight={isStretchHeight}>

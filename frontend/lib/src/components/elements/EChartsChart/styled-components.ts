@@ -22,14 +22,14 @@ import {
 } from "~lib/components/shared/printWidthCap"
 
 /**
- * Outermost chart chrome. A stretch chart uses the default chart height as a
- * floor when its parent has no definite height (`hasFallbackHeight`), so
- * `height: 100%` does not collapse to 0. In a definite-height parent, it
- * fills that height and can shrink below the default.
- *
- * A definite-height horizontal container stacks its children in print and
- * releases its height, so a stretch chart in a horizontal layout keeps the
- * floor in print.
+ * Outermost chart chrome. Whether a stretch chart keeps the default chart
+ * height as a min-height floor depends on its parent:
+ * - No definite height (`hasFallbackHeight`): always, so `height: 100%` does
+ *   not collapse to 0.
+ * - Definite-height horizontal layout: in print only, because the container
+ *   stacks its children and releases its height when printed.
+ * - Other definite-height parents: never, so the chart fills the parent and
+ *   can shrink below the default.
  *
  * `isHidden` hides the chart while the data table is shown. The chart stays
  * mounted so the ECharts instance keeps its zoom, legend, and timeline state.
@@ -62,9 +62,8 @@ export const StyledEChartsChartRoot = styled.div<{
 )
 
 /**
- * Fills the root even when only the root's min-height floor sizes it. In a
- * parent without a definite height, percentage height would otherwise compute
- * to auto and leave the chart at 0px.
+ * Fills the root even when the root only has minHeight (percentage height
+ * would otherwise compute to auto and leave the chart at 0px).
  */
 export const StyledEChartsChartFill = styled.div<{
   isStretchHeight?: boolean

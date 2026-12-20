@@ -577,7 +577,7 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
     wait_until(app, stretch_charts_keep_height)
 
     # A stretch ECharts chart in the same kind of container keeps its default
-    # height in print instead of collapsing under its canvas.
+    # height in print instead of collapsing to 0px.
     echarts_container = get_element_by_key(app, "horizontal_stretch_echarts")
     stretch_echarts = echarts_container.get_by_test_id("stEChartsChart")
     beside_echarts = echarts_container.get_by_text(
