@@ -503,7 +503,8 @@ def should_recommend_skills_in_console() -> bool:
     - In headless mode on Linux or BSD, where deployed apps run (Community
       Cloud, Docker, Snowflake).
     - When the welcome message is hidden.
-    - Once the skills are installed.
+    - Once the skills are installed, or when none of their install locations
+      can be read.
     """
     from streamlit import config
 

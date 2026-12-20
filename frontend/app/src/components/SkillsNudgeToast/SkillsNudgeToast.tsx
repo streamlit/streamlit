@@ -196,8 +196,8 @@ function SkillsNudgeToast({
                   : "Enable the official skills for your Streamlit version so agents use current APIs."}
               </StyledSkillsNudgeBody>
 
-              {/* Medium controls (as `st.button(size="medium")`): the default
-                  large size outweighs the card's small copy. */}
+              {/* Medium controls, like `st.button(size="medium")`, because the
+                  default large size outweighs the card's small copy. */}
               <StyledSkillsNudgeActions>
                 <StyledSkillsNudgePrimaryAction>
                   <BaseButton

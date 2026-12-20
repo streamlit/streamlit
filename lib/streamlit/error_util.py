@@ -128,8 +128,9 @@ def _maybe_log_skills_recommendation(ex: BaseException) -> None:
     Streamlit errors mostly signal API misuse, the kind of mistake the skills
     help coding agents fix, and agents read the console rather than the in-app
     error.
-    Only the first uncaught Streamlit error runs the check, so the tip shows at
-    most once per process.
+
+    Only the first uncaught ``streamlit.errors.Error`` runs the check, so the
+    tip shows at most once per process.
     """
     global _skills_recommendation_checked  # noqa: PLW0603
 

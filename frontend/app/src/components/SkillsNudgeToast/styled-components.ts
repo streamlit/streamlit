@@ -141,10 +141,12 @@ export const StyledSkillsNudgeActions = styled.div(({ theme }) => ({
  * Wraps the primary action so it keeps its theme colors. The card's brightness
  * filter also applies to its content, and in the dark theme it lightens the
  * primary fill until the white label drops below 4.5:1 contrast. Nested filters
- * multiply, so the inverse brightness here cancels the card's.
+ * compound, so the inverse brightness here cancels the card's, apart from
+ * channels that clip at full white.
  */
 export const StyledSkillsNudgePrimaryAction = styled.span(({ theme }) => ({
-  // Flex, so the inline-flex button sits in no line box (no strut gap below).
+  // Flex keeps the inline-flex button out of a line box, so no baseline gap
+  // appears below it.
   display: "flex",
   filter: `brightness(${1 / getToastCardBrightness(theme)})`,
 }))
