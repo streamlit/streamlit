@@ -211,17 +211,17 @@ def test_login_failure(app: Page, app_base_url: str):
 def test_logout_with_end_session_endpoint(
     app: Page, app_base_url: str, oidc_server_port: int
 ):
-    """Test logout flow using OIDC end_session_endpoint.
+    """Test that logout redirects through the provider's end_session_endpoint.
 
-    This tests PR #12693: logout should redirect to provider's end_session_endpoint.
     The provider's ``logout_params`` from the secrets template shape the query.
     """
     # First login
     _click_and_wait_for_oauth_redirect(app, "TEST LOGIN", app_base_url)
 
-    # Verify we're logged in
+    # Verify we're logged in, with an ID token that id_token_hint could send
     expect_markdown(app, "YOU ARE LOGGED IN")
     expect_markdown(app, "John Doe")
+    expect_markdown(app, "HAS ID TOKEN")
 
     # Now logout (also goes through OIDC end_session_endpoint redirect)
     provider_logout_url = f"http://localhost:{oidc_server_port}/logout?"
@@ -230,7 +230,10 @@ def test_logout_with_end_session_endpoint(
     ) as logout_request:
         _click_and_wait_for_oauth_redirect(app, "TEST LOGOUT", app_base_url)
 
-    logout_query = parse_qs(urlparse(logout_request.value.url).query)
+    # Keep blank values, so an empty id_token_hint or federated still counts.
+    logout_query = parse_qs(
+        urlparse(logout_request.value.url).query, keep_blank_values=True
+    )
     # The {email} claim is filled in, and untouched defaults are still sent.
     assert logout_query["logout_hint"] == ["authtest@example.com"]
     assert logout_query["client_id"] == ["test-client-id"]

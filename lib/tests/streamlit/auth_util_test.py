@@ -1053,7 +1053,7 @@ def test_get_logout_params_rejects_invalid_table(
 
 
 @pytest.mark.parametrize(
-    ("value", "namespace", "expected_text", "expected_missing"),
+    ("value", "field_values", "expected_text", "expected_missing"),
     [
         pytest.param(
             "https://x.com/a?b=1", {}, "https://x.com/a?b=1", [], id="literal"
@@ -1104,12 +1104,12 @@ def test_get_logout_params_rejects_invalid_table(
 )
 def test_resolve_logout_param_template(
     value: str,
-    namespace: dict[str, Any],
+    field_values: dict[str, Any],
     expected_text: str,
     expected_missing: list[str],
 ) -> None:
     """Substitute plain-name placeholders and report the missing fields."""
-    assert auth_util._resolve_logout_param_template(value, namespace) == (
+    assert auth_util._resolve_logout_param_template(value, field_values) == (
         expected_text,
         expected_missing,
     )

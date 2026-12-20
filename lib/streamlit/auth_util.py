@@ -305,7 +305,7 @@ _LOGOUT_PARAM_PLACEHOLDER_RE: Final = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}"
 
 
 def _resolve_logout_param_template(
-    value: str, namespace: Mapping[str, Any]
+    value: str, field_values: Mapping[str, Any]
 ) -> tuple[str, list[str]]:
     """Substitute ``{field}`` placeholders in a logout parameter value.
 
@@ -317,7 +317,7 @@ def _resolve_logout_param_template(
 
     def substitute(match: re.Match[str]) -> str:
         field = match.group(1)
-        text = _to_query_text(namespace.get(field))
+        text = _to_query_text(field_values.get(field))
         if not text:
             if field not in missing_fields:
                 missing_fields.append(field)
@@ -336,7 +336,7 @@ def build_logout_url(
     logout_params: Mapping[str, str] | None = None,
     user_claims: Mapping[str, Any] | None = None,
 ) -> str:
-    """Build an OIDC logout URL with the required parameters.
+    """Build an OIDC logout URL from the default parameters and overrides.
 
     Parameters
     ----------
@@ -380,7 +380,7 @@ def build_logout_url(
 
     # Default values take precedence over same-named claims. Without an ID
     # token, {id_token_hint} counts as missing instead of resolving to a claim.
-    namespace: dict[str, Any] = {
+    field_values: dict[str, Any] = {
         **(user_claims or {}),
         **default_params,
         "id_token_hint": id_token or "",
@@ -396,7 +396,7 @@ def build_logout_url(
             params.pop(key, None)
             continue
 
-        value, missing_fields = _resolve_logout_param_template(raw_value, namespace)
+        value, missing_fields = _resolve_logout_param_template(raw_value, field_values)
         if missing_fields:
             # Log names only: claim values and tokens must stay out of logs.
             _LOGGER.warning(
