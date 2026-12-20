@@ -79,12 +79,11 @@ jobs:
           echo "html_url=$(echo "$ISSUE_DATA" | jq -r '.url')" >> "$GITHUB_OUTPUT"
           echo "title=$(echo "$ISSUE_DATA" | jq -r '.title')" >> "$GITHUB_OUTPUT"
 
-      # Runs first-level triage based on the issue information, the
-      # codebase, and historical issues, following wiki/issue-triage.md.
-      # Every issue gets type, feature, and area labels and related issues.
-      # For bug reports, the agent also analyzes the root cause and picks a
-      # triage outcome when the evidence supports one. It can't run code, so
-      # it confirms bugs by tracing them in the source.
+      # Runs first-level triage from the issue, the codebase, and historical
+      # issues, following wiki/issue-triage.md. The agent picks labels and
+      # related issues for every issue. For bug reports, it also analyzes the
+      # root cause and picks a triage outcome when the evidence supports one.
+      # It can't run code, so it confirms bugs by tracing them in the source.
       - name: "AI Issue Triage - Duplicates & Labels"
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
@@ -151,7 +150,7 @@ jobs:
           7. If the issue has 'status:needs-triage', pick one triage outcome following the 'Triage process' and 'Priorities' sections of 'wiki/issue-triage.md':
              - 'confirmed': You traced the reported behavior to the code on develop that causes it, and the behavior is not intended. Pick exactly one priority (P0-P4) with the rubric. Weigh how many users are likely affected, whether a workaround exists, and the reactions and comments on the issue.
              - 'cannot-reproduce': The report is missing information needed to reproduce it, such as a code example or steps, the expected and current behavior, or versions that matter.
-             - 'none': You are not confident either way, for example because the bug depends on a browser, platform, or environment you can't check from the code. Also use it when the bug is already fixed on develop (name the fixing PR in the comment), when the behavior is intended, and when the code on develop suggests that the described steps can't produce the reported behavior.
+             - 'none': You are not confident either way, for example because the bug depends on a browser, platform, or environment you can't check from the code. Also use it when the bug is already fixed on develop (name the fixing PR in the comment), when the behavior is intended, when the code on develop suggests that the described steps can't produce the reported behavior, and when the issue reports a possible security vulnerability, so a maintainer handles it.
              - Prefer 'none' over a guess. A wrong outcome costs the reporter and maintainers more than leaving the issue for a maintainer.
              - Set regression to true only for a confirmed bug with evidence that it worked in an earlier Streamlit version: the reporter names a version where it worked, or the git history shows the change that introduced it. Name that version, commit, or PR in the comment.
              - Set upstream to true only for a confirmed bug whose root cause is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
@@ -173,6 +172,7 @@ jobs:
              - Give a brief summary (~2-7 sentences) of the issue analysis
              - For bug reports with 'status:needs-triage', add the Triage section described below
              - List up to 3 potentially duplicate or closely related issues with links and brief explanations of why they're related
+             - The comment is public. For a possible security vulnerability, don't describe exploit details or the exact vulnerable code path. Point the reporter to 'SECURITY.md', which asks for vulnerabilities to be reported privately through the Snowflake HackerOne program.
              - Be concise but informative
              - Use GitHub-flavored markdown formatting
              - Don't add a footer. The workflow adds it.
@@ -246,7 +246,7 @@ jobs:
           fi
 
           # Only add feature and area labels from labels.txt, never remove existing ones.
-          # The next step sets the type, status, priority, regression, and upstream labels.
+          # 'Apply triage outcome' sets the type, status, priority, regression, and upstream labels.
           while IFS= read -r label || [ -n "$label" ]; do
             case "$label" in
               # gh splits --add-label values on commas.
@@ -260,13 +260,34 @@ jobs:
             esac
           done < labels.txt
 
+      # Runs before 'Apply triage outcome', so a failed comment skips the
+      # outcome and the issue keeps status:needs-triage. Otherwise, a
+      # cannot-reproduce issue would wait for the reporter without a comment
+      # that asks them for anything.
+      - name: Post triage comment
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -s comment.txt ]; then
+            echo "Warning: comment.txt not found or empty, skipping comment"
+            exit 0
+          fi
+
+          {
+            cat comment.txt
+            printf '\n\n---\n*This is an automated triage comment using `%s`. The agent reads the code but does not run it. Please verify the labels, triage outcome, and related issues.*\n' "$MODEL"
+          } > final-comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file final-comment.md --repo ${{ github.repository }}
+
       # Sets the type label and, for bug reports, the triage outcome, without
       # overriding a maintainer's triage:
-      # - With status:needs-triage, it replaces the type label. A new outcome
-      #   replaces the previous outcome's labels, and an issue that isn't a bug
-      #   loses them. Only a bug outcome removes status:needs-triage, so a
-      #   maintainer confirms any other type.
-      # - Without it, it only adds a type label to an issue that has none.
+      # - With status:needs-triage, this step replaces the type label. A new
+      #   outcome replaces the previous outcome's labels, and an issue that
+      #   isn't a bug loses them. Only a bug outcome removes
+      #   status:needs-triage, so a maintainer confirms any other type.
+      # - Without status:needs-triage, this step only adds a type label when
+      #   the issue has none.
       # Maintainers re-add status:needs-triage to re-triage an issue.
       - name: Apply triage outcome
         if: steps.download.outcome == 'success'
@@ -372,22 +393,6 @@ jobs:
             echo "Removing labels: ${REMOVE_ARGS[*]}"
             gh issue edit "$ISSUE_NUMBER" "${REMOVE_ARGS[@]}" --repo ${{ github.repository }} || echo "::warning::Failed to remove the previous triage labels"
           fi
-
-      - name: Post triage comment
-        if: steps.download.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ ! -s comment.txt ]; then
-            echo "Warning: comment.txt not found or empty, skipping comment"
-            exit 0
-          fi
-
-          {
-            cat comment.txt
-            printf '\n\n---\n*This is an automated triage comment using `%s`. It confirms bugs by reading the code, not by running it. Please verify the labels, triage outcome, and related issues.*\n' "$MODEL"
-          } > final-comment.md
-          gh issue comment "$ISSUE_NUMBER" --body-file final-comment.md --repo ${{ github.repository }}
 
       - name: Post failure notice
         if: steps.download.outcome == 'failure'

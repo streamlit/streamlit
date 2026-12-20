@@ -45,7 +45,7 @@ Every confirmed bug gets exactly one priority label, from `priority:P0` (critica
 
 ### Other labels
 
-- `upstream`: The bug is in an upstream library, such as Base Web, Glide Data Grid, Vega, or Arrow.
+- `upstream`: The bug is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
 - `ai-review`: Adding it to an issue runs the [AI triage](#ai-triage). The workflow removes it again when it finishes.
 
 ## Triage process
@@ -55,7 +55,7 @@ Issues with `status:needs-triage` need triage. To triage an issue, try to reprod
 **If you can reproduce the issue:**
 
 1. Add `status:confirmed` and remove `status:needs-triage`.
-2. Add a priority label, see [Priorities](#priorities).
+2. Add a priority label (see [Priorities](#priorities)).
    - For a P0 bug, start working on a fix or get the people who can act on it involved right away.
    - For a P1 or P2 bug, consider fixing it yourself. Fixing these is a core responsibility of the Interrupt rotation.
 3. Add the matching `feature:*` or `area:*` labels.
@@ -73,8 +73,8 @@ Optionally, add a repro app for confirmed bugs and link it from the issue. This 
 **If it's not a bug but intended behavior:**
 
 1. Add `status:intended-behavior` and remove `status:needs-triage`.
-2. Reply with a comment that thanks the reporter and explains that the behavior is intended, then close the issue.
-3. If the report also asks for a change worth tracking, keep the issue open instead, and change the type label, for example to `type:enhancement` or `type:docs`.
+2. Reply with a comment that thanks the reporter and explains that the behavior is intended.
+3. Close the issue, unless the report also asks for a change worth tracking. In that case, keep it open and change the type label, for example to `type:enhancement` or `type:docs`.
 
 ## Priorities
 
@@ -144,7 +144,7 @@ For bug reports that still have `status:needs-triage`, the workflow applies one 
 
 - **Confirmed:** `status:confirmed` and one `priority:P*` label. It adds `type:regression` when there is evidence that the behavior worked in an earlier version, and `upstream` when the root cause is in an upstream library.
 - **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent checked and asks the reporter for the missing information.
-- **No outcome:** The agent wasn't sure, for example because the bug depends on a browser or platform, the bug is already fixed on `develop`, the behavior is intended, or the code suggests the described steps can't cause the bug. `status:needs-triage` stays, and the comment explains what a maintainer should check.
+- **No outcome:** The agent leaves the triage to a maintainer, for example when the bug depends on a browser or platform it can't check, is already fixed on `develop`, or is intended behavior, when the code suggests the described steps can't cause the bug, or when the issue reports a possible security vulnerability. `status:needs-triage` stays, and the comment explains what a maintainer should check. For a possible vulnerability, the public comment leaves out exploit details and points the reporter to the [security policy](../SECURITY.md).
 
 The workflow doesn't override a maintainer's triage:
 
@@ -152,4 +152,4 @@ The workflow doesn't override a maintainer's triage:
 - Only a bug outcome removes `status:needs-triage`. An issue the agent reclassifies as another type keeps it, so a maintainer confirms the new type.
 - It never closes issues.
 
-To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A new outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue that turns out not to be a bug loses them. Check the workflow's labels when you next look at the issue, especially a P0 or P1 priority.
+To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A confirmed or cannot-reproduce outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue the agent reclassifies as another type loses them. With no outcome, the previous labels stay, so remove any that no longer apply. Review the labels the workflow applied, especially a P0 or P1 priority, which starts a short SLA on the Interrupt rotation dashboard.
