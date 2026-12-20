@@ -42,6 +42,10 @@ import {
 } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  hasStretchHeightFallback,
+} from "~lib/components/core/Layout/FlexContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
@@ -247,6 +251,8 @@ export function EChartsChart({
 }: Readonly<EChartsChartProps>): ReactElement {
   const theme = useEmotionTheme()
   const isStretchHeight = heightConfig?.useStretch === true
+  const flexContext = useContext(FlexContext)
+  const hasFallbackHeight = hasStretchHeightFallback(flexContext)
   const { disableDataExport = false } = useContext(LibConfigContext)
 
   const {
@@ -828,6 +834,13 @@ export function EChartsChart({
     setIsShowingData(false)
   }, [])
 
+  // Hide a stretch chart that its siblings squeeze to 0px in a
+  // definite-height parent, and drop its toolbar so the hidden buttons leave
+  // the tab order. The resize effect skips zero sizes, so ECharts would
+  // otherwise keep painting its last canvas over the next element. The
+  // instance stays mounted and shows again once it has room.
+  const isCollapsed = isStretchHeight && !hasFallbackHeight && height <= 0
+
   const trimmedAlt = element.alt?.trim()
   const labelContext = isNullOrEmptyString(trimmedAlt) ? undefined : trimmedAlt
 
@@ -864,6 +877,8 @@ export function EChartsChart({
       )}
       <StyledEChartsChartRoot
         isStretchHeight={isStretchHeight}
+        hasFallbackHeight={hasFallbackHeight}
+        isInHorizontalLayout={flexContext?.isInHorizontalLayout}
         isHidden={isDataViewOpen}
       >
         <StyledEChartsChartFill isStretchHeight={isStretchHeight}>
@@ -872,31 +887,33 @@ export function EChartsChart({
             useContainerWidth={true}
             useContainerHeight={true}
           >
-            <Toolbar
-              target={StyledToolbarElementContainer}
-              isFullScreen={isFullScreen}
-              onExpand={expand}
-              onCollapse={collapse}
-              disableFullscreenMode={disableFullscreenMode}
-              labelContext={labelContext}
-            >
-              {dataViewData !== null && (
-                <ToolbarAction
-                  label="Show data"
-                  icon={TableChart}
-                  onClick={handleShowData}
-                  labelContext={labelContext}
-                />
-              )}
-              {chartInstance !== null && !disableDataExport && (
-                <ToolbarAction
-                  label={`Download as ${downloadType.toUpperCase()}`}
-                  icon={FileDownload}
-                  onClick={handleDownloadChart}
-                  labelContext={labelContext}
-                />
-              )}
-            </Toolbar>
+            {!isCollapsed && (
+              <Toolbar
+                target={StyledToolbarElementContainer}
+                isFullScreen={isFullScreen}
+                onExpand={expand}
+                onCollapse={collapse}
+                disableFullscreenMode={disableFullscreenMode}
+                labelContext={labelContext}
+              >
+                {dataViewData !== null && (
+                  <ToolbarAction
+                    label="Show data"
+                    icon={TableChart}
+                    onClick={handleShowData}
+                    labelContext={labelContext}
+                  />
+                )}
+                {chartInstance !== null && !disableDataExport && (
+                  <ToolbarAction
+                    label={`Download as ${downloadType.toUpperCase()}`}
+                    icon={FileDownload}
+                    onClick={handleDownloadChart}
+                    labelContext={labelContext}
+                  />
+                )}
+              </Toolbar>
+            )}
             {parseError !== null ? (
               <StyledEChartsError
                 role="alert"
@@ -919,6 +936,7 @@ export function EChartsChart({
                   data-testid="stEChartsChart"
                   aria-busy={!hasRendered && renderError === null}
                   isDisabled={disabled && element.selectionActivated}
+                  isCollapsed={isCollapsed}
                 />
                 {renderError !== null && (
                   <StyledEChartsErrorOverlay
