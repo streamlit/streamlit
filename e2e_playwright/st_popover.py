@@ -329,3 +329,12 @@ with st.popover(
     key="compact_wrapped",
 ):
     st.write("wrapped content")
+
+# Clicking another tab closes a popover opened in the current tab.
+popover_tab, other_tab = st.tabs(["Popover tab", "Other tab"])
+with popover_tab:
+    with st.popover("popover in tab", key="popover_in_tab"):
+        st.text_input("Tab popover text", key="tab_popover_text")
+with other_tab:
+    st.write("Other tab content")
+st.write(f"Tab popover text value: {st.session_state.get('tab_popover_text', '')}")
