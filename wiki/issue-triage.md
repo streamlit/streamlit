@@ -63,7 +63,7 @@ Issues with `status:needs-triage` need triage. To triage an issue, try to reprod
 5. If the bug is in an upstream library, add `upstream`.
 6. Reply with a comment that thanks the reporter for filing the issue.
 
-Optionally, add a repro app for confirmed bugs and link it from the issue. This is best effort. Either create `issues/gh-<issue-number>/app.py` in [streamlit/st-issues](https://github.com/streamlit/st-issues), or add `issues/<issue-number>/repro_app.py` (and optionally `repro_app_verify.py`) to the [agent wiki](https://github.com/streamlit/streamlit.wiki.git).
+Optionally, add a repro app for confirmed bugs and link it from the issue. This is best effort. Either create `issues/gh-<issue-number>/app.py` in [streamlit/st-issues](https://github.com/streamlit/st-issues), or add `issues/<issue-number>/repro_app.py` (and optionally `repro_app_verify.py`) to the [agent wiki](https://github.com/streamlit/streamlit.wiki.git), as described in the [`sharing-pr-agent-artifacts`](../.claude/skills/sharing-pr-agent-artifacts/SKILL.md) skill.
 
 **If you can't reproduce the issue, or the report doesn't have enough information to debug it:**
 
@@ -138,13 +138,14 @@ Choosing between them is a judgment call. Upvotes and comments on the issue can 
 Adding the `ai-review` label to an issue runs [`ai-issue-triage.yml`](../.github/workflows/ai-issue-triage.yml). An agent reads the issue, this document, and the source code, and the workflow posts the agent's analysis and related issues as a comment. It works for every issue type:
 
 - **All issues** get `feature:*` or `area:*` labels. Issues without a type label, or still in triage, also get a type label.
-- **Bug reports** also get a root-cause analysis. The agent can't run code, so it confirms a bug by tracing the reported behavior to the code that causes it, and checks the git history for an existing fix or the change that introduced the bug.
+- **Bug reports** also get a reproduction attempt. The agent writes a repro app (checking any code from the issue before it runs it) and runs it in a sandbox with the latest Streamlit release, as a separate user without access to the workflow's secrets. When the bug reproduces, it also tests `streamlit-nightly` to see whether `develop` already fixed it, and a version the reporter says worked, to check for a regression. When it doesn't, the agent tests the version the reporter uses, to find bugs that a later release already fixed or that only occur in `streamlit-nightly`. For bugs that need an environment the sandbox doesn't have, such as Windows, Firefox, or Safari, the agent analyzes the code instead.
+- **Repro apps and notes** go to `issues/<issue-number>/` in the agent wiki, and the comment links them. The workflow never replaces existing files there, so the agent reruns an existing repro instead of writing a new one, and the comment links it too. Repro apps are named `repro_app.py` and `repro_app_verify.py`, which the [issue explorer](https://issues.streamlit.app/) runs when a viewer opts in. When a repro looks unsafe to run in that public app, for example because it reads secrets or makes network requests, the agent names it `triage_repro_app.py` instead, which the explorer doesn't run. After you review one, copy it to `repro_app.py` (and `repro_app_verify.py`).
 
 For bug reports that still have `status:needs-triage`, the workflow applies one triage outcome:
 
 - **Confirmed:** `status:confirmed` and one `priority:P*` label. It adds `type:regression` when there is evidence that the behavior worked in an earlier version, and `upstream` when the root cause is in an upstream library.
-- **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent checked and asks the reporter for the missing information.
-- **No outcome:** The agent leaves the triage to a maintainer, for example when the bug depends on a browser or platform it can't check, is already fixed on `develop`, or is intended behavior, when the code suggests the described steps can't cause the bug, or when the issue reports a possible security vulnerability. `status:needs-triage` stays, and the comment explains what a maintainer should check. For a possible vulnerability, the public comment leaves out exploit details and points the reporter to the [security policy](../SECURITY.md).
+- **Cannot reproduce:** `status:cannot-reproduce` and `status:awaiting-user-response`. The comment says what the agent tried and asks the reporter for the missing information.
+- **No outcome:** The agent leaves the triage to a maintainer, for example when the bug needs an environment the sandbox doesn't have and the code doesn't settle it, is already fixed on `develop` or in a release newer than the reporter's version, or is intended behavior, or when the issue reports a possible security vulnerability. `status:needs-triage` stays, and the comment explains what a maintainer should check. For a possible vulnerability, the agent doesn't try to reproduce it or share files, and the public comment leaves out exploit details and points the reporter to the [security policy](../SECURITY.md).
 
 The workflow doesn't override a maintainer's triage:
 
