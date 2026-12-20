@@ -40,6 +40,7 @@ import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
@@ -353,6 +354,8 @@ function Metric({
   } = element
 
   const hasChartData = chartData.length > 0
+  useHideVegaTooltipOnTouchScroll(hasChartData)
+
   // Re-attach ResizeObserver when the chart container remounts. Otherwise an
   // empty-to-data transition keeps width at the -1 fallback and vega-embed never runs.
   const { width: chartWidth, elementRef: chartContainerRef } =
