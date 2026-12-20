@@ -113,6 +113,18 @@ def test_is_file_skips_windows_network_paths() -> None:
     mock_path.assert_not_called()
 
 
+def test_is_file_checks_network_style_paths_on_non_windows() -> None:
+    """Outside Windows, network-style paths are ordinary paths and still checked."""
+    with (
+        patch("streamlit.env_util.IS_WINDOWS", False),
+        patch("streamlit.elements.iframe.Path") as mock_path,
+    ):
+        mock_path.return_value.is_file.return_value = True
+        assert _is_file("//host/share/page.html") is True
+
+    mock_path.assert_called_once_with("//host/share/page.html")
+
+
 def test_st_iframe_rejects_windows_network_path_objects() -> None:
     """On Windows, st.iframe rejects network Path objects before opening them."""
     with (

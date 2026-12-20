@@ -216,7 +216,7 @@ class PdfTest(DeltaGeneratorTestCase):
         ):
             st.pdf(invalid_path)
 
-    def test_pdf_rejects_windows_network_paths(self):
+    def test_pdf_rejects_windows_network_paths(self) -> None:
         """On Windows, st.pdf rejects network paths before opening them."""
         with (
             patch("streamlit.env_util.IS_WINDOWS", True),
