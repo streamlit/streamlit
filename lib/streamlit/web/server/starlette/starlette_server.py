@@ -626,6 +626,7 @@ class UvicornRunner:
 
                     # Print the app URL now that the final port is known.
                     bootstrap._print_url(is_running_hello=False)
+                    bootstrap._maybe_print_skills_recommendation()
 
                     server = uvicorn.Server(uvicorn_config)
                     server.run(sockets=[server_socket])

@@ -38,9 +38,7 @@ describe("SkillsInstallCallout", () => {
     render(<SkillsInstallCallout {...getProps()} />)
 
     expect(screen.getByTestId("stSkillsInstallCallout")).toBeVisible()
-    expect(
-      screen.getByRole("button", { name: "Install skills" })
-    ).toBeVisible()
+    expect(screen.getByRole("button", { name: "Enable skills" })).toBeVisible()
     // Deliberately non-dismissable: no ✕ / snooze / "don't show again".
     expect(
       screen.queryByRole("button", { name: /don't show again/i })
@@ -48,7 +46,7 @@ describe("SkillsInstallCallout", () => {
     expect(
       screen.queryByRole("button", { name: /close|dismiss/i })
     ).not.toBeInTheDocument()
-    expect(screen.queryByText(/Skills installed/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Skills enabled/)).not.toBeInTheDocument()
   })
 
   it("records the impression exactly once on mount", () => {
@@ -94,7 +92,7 @@ describe("SkillsInstallCallout", () => {
       <SkillsInstallCallout {...getProps({ enabled: true, onInstall })} />
     )
 
-    await user.click(screen.getByRole("button", { name: "Install skills" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     // Losing eligibility mid-install must NOT hide the in-flight action.
     rerender(
       <SkillsInstallCallout {...getProps({ enabled: false, onInstall })} />
@@ -121,14 +119,14 @@ describe("SkillsInstallCallout", () => {
     )
     render(<SkillsInstallCallout {...getProps({ onInstall })} />)
 
-    await user.click(screen.getByRole("button", { name: "Install skills" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     expect(onInstall).toHaveBeenCalledTimes(1)
     // While installing the button reports progress and is unavailable — but via
     // aria-disabled, so it KEEPS FOCUS. The `disabled` attribute would make the
     // browser blur it, dumping a keyboard user back to the top of the document
     // and putting the Retry it may become out of reach.
     const installingButton = screen.getByRole("button", {
-      name: "Installing…",
+      name: "Enabling…",
     })
     expect(installingButton).toHaveAttribute("aria-disabled", "true")
     expect(installingButton).not.toBeDisabled()
@@ -162,7 +160,7 @@ describe("SkillsInstallCallout", () => {
     )
     render(<SkillsInstallCallout {...getProps({ onInstall })} />)
 
-    await user.click(screen.getByRole("button", { name: "Install skills" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await act(async () => {
       rejectInstall(new Error("Permission denied"))
       await Promise.resolve()
@@ -172,9 +170,9 @@ describe("SkillsInstallCallout", () => {
     // The button remains (relabeled "Retry") so the developer can retry.
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
     expect(
-      screen.queryByRole("button", { name: "Install skills" })
+      screen.queryByRole("button", { name: "Enable skills" })
     ).not.toBeInTheDocument()
-    expect(screen.queryByText(/Skills installed/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Skills enabled/)).not.toBeInTheDocument()
   })
 
   it("lays a long failure reason out as one row, action last, icon hidden from the live region", async () => {
@@ -191,7 +189,7 @@ describe("SkillsInstallCallout", () => {
     // A long, server-supplied failure reason is the case that matters. The row
     // must not wrap: the copy absorbs the length by wrapping inside itself, so
     // the icon stays beside it and the action stays at the end of the row.
-    await user.click(screen.getByRole("button", { name: "Install skills" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await act(async () => {
       rejectInstall(
         new Error(
@@ -244,7 +242,7 @@ describe("SkillsInstallCallout", () => {
 
     // Reach the action by keyboard, the way the affected user does.
     await user.tab()
-    const action = screen.getByRole("button", { name: "Install skills" })
+    const action = screen.getByRole("button", { name: "Enable skills" })
     expect(action).toHaveFocus()
     await user.keyboard("{Enter}")
 
@@ -279,7 +277,7 @@ describe("SkillsInstallCallout", () => {
       const onInstall = vi.fn().mockResolvedValue(undefined)
       render(<SkillsInstallCallout {...getProps({ onInstall, onDismiss })} />)
 
-      await user.click(screen.getByRole("button", { name: "Install skills" }))
+      await user.click(screen.getByRole("button", { name: "Enable skills" }))
       // Resolve the install promise's microtasks.
       await act(async () => {
         await Promise.resolve()
@@ -287,7 +285,7 @@ describe("SkillsInstallCallout", () => {
       // With no detail from the server, the generic confirmation stands in.
       expect(
         screen.getByText(
-          "Skills installed — your AI assistant is ready to help."
+          "Skills enabled — your AI assistant is ready to help."
         )
       ).toBeVisible()
       // The confirmation lingers briefly before asking to be dismissed.
