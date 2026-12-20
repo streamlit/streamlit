@@ -149,6 +149,13 @@ interface PdfSearchResults {
   matches: readonly PdfSearchMatch[]
 }
 
+/** The search that is reading the document's pages. */
+interface RunningSearch {
+  query: string
+  /** Drops the search's results, without waiting for React to re-render. */
+  cancel: () => void
+}
+
 /** A match to scroll to once its page's text layer has rendered. */
 interface PendingReveal {
   matchId: string
@@ -213,8 +220,8 @@ export function usePdfSearch({
   const [currentMatchIndex, setCurrentMatchIndex] = useState(-1)
 
   const generationRef = useRef(0)
-  /** The query of the search that is running, or null when none is. */
-  const runningSearchQueryRef = useRef<string | null>(null)
+  /** The search that is reading pages, or null when none is. */
+  const runningSearchRef = useRef<RunningSearch | null>(null)
   /**
    * The current match's `<mark>` ID. The text renderer reads it when a page's
    * text layer renders, so moving between matches doesn't re-render the text
@@ -282,7 +289,12 @@ export function usePdfSearch({
       return
     }
     let isStale = false
-    runningSearchQueryRef.current = searchQuery
+    runningSearchRef.current = {
+      query: searchQuery,
+      cancel: () => {
+        isStale = true
+      },
+    }
     const pattern = createSearchPattern(searchQuery)
 
     const search = async (): Promise<void> => {
@@ -304,7 +316,7 @@ export function usePdfSearch({
         matches.push(...findPageMatches(pageIndex, itemTexts, pattern))
       }
 
-      runningSearchQueryRef.current = null
+      runningSearchRef.current = null
       generationRef.current += 1
       const generation = generationRef.current
       setResults({ query: searchQuery, generation, matches })
@@ -314,12 +326,14 @@ export function usePdfSearch({
     void search()
     return () => {
       isStale = true
-      runningSearchQueryRef.current = null
+      runningSearchRef.current = null
     }
   }, [pdfDocument, searchQuery, selectMatch])
 
   /** Stops the running search and removes the highlights and match count. */
   const clearResults = useCallback((): void => {
+    runningSearchRef.current?.cancel()
+    runningSearchRef.current = null
     setSearchQuery("")
     setResults(null)
     setCurrentMatchIndex(-1)
@@ -337,8 +351,8 @@ export function usePdfSearch({
         clearResults()
         return
       }
-      const runningQuery = runningSearchQueryRef.current
-      if (runningQuery !== null && runningQuery !== normalizedQuery) {
+      const runningQuery = runningSearchRef.current?.query
+      if (runningQuery !== undefined && runningQuery !== normalizedQuery) {
         // Drop the running search right away, so its results don't show (and
         // scroll the viewer) while the edited query is debounced.
         clearResults()
