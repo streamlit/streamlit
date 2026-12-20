@@ -33,6 +33,11 @@ import {
   streamlit,
 } from "@streamlit/protobuf"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
+import { Direction } from "~lib/components/core/Layout/utils"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import type * as LazyReadOnlyGridModule from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
 import type * as FormClearHelperModule from "~lib/components/widgets/Form/FormClearHelper"
@@ -1340,6 +1345,73 @@ describe("EChartsChart", () => {
       /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}_chart\.svg$/
     )
     clickSpy.mockRestore()
+  })
+
+  describe("stretch height floor", () => {
+    const DEFAULT_CHART_HEIGHT_FLOOR = "min-height: 21.875rem;"
+    const stretchHeight = { useStretch: true }
+    const definiteHeightContext: IFlexContext = {
+      direction: Direction.VERTICAL,
+      isInHorizontalLayout: false,
+      isDirectlyInColumn: false,
+      isInRoot: false,
+      isInContentWidthContainer: false,
+      hasDefiniteHeight: true,
+    }
+
+    /** The chart root is the only top-level node while the table is closed. */
+    const getChartRoot = (container: HTMLElement): Element | null => {
+      const root = container.firstElementChild
+      expect(root).toContainElement(screen.getByTestId("stEChartsChart"))
+      return root
+    }
+
+    it("keeps the default height as a floor without a definite-height parent", () => {
+      const { container } = render(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      expect(getChartRoot(container)).toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
+    })
+
+    it.each([
+      ["vertical", definiteHeightContext],
+      [
+        "horizontal",
+        {
+          ...definiteHeightContext,
+          direction: Direction.HORIZONTAL,
+          isInHorizontalLayout: true,
+        },
+      ],
+    ])(
+      "drops the floor inside a definite-height %s parent",
+      (_, flexContext) => {
+        const { container } = render(
+          <FlexContext.Provider value={flexContext}>
+            <Wrapper element={createElement()} heightConfig={stretchHeight} />
+          </FlexContext.Provider>
+        )
+
+        expect(getChartRoot(container)).not.toHaveStyle(
+          DEFAULT_CHART_HEIGHT_FLOOR
+        )
+        expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+      }
+    )
+
+    it("has no floor for a pixel height", () => {
+      const { container } = render(
+        <Wrapper
+          element={createElement()}
+          heightConfig={{ pixelHeight: 200 }}
+        />
+      )
+
+      expect(getChartRoot(container)).not.toHaveStyle(
+        DEFAULT_CHART_HEIGHT_FLOOR
+      )
+    })
   })
 
   describe("Arrow datasets", () => {

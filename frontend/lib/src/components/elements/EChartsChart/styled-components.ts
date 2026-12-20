@@ -22,26 +22,49 @@ import {
 } from "~lib/components/shared/printWidthCap"
 
 /**
- * Outermost chart chrome. Stretch height uses the content-size floor so
- * `height: 100%` does not collapse to 0 outside a sized parent.
+ * Outermost chart chrome. A stretch chart uses the default chart height as a
+ * floor when its parent has no definite height (`hasFallbackHeight`), so
+ * `height: 100%` does not collapse to 0. In a definite-height parent, it
+ * fills that height and can shrink below the default.
+ *
+ * A definite-height horizontal container stacks its children in print and
+ * releases its height, so a stretch chart in a horizontal layout keeps the
+ * floor in print.
  *
  * `isHidden` hides the chart while the data table is shown. The chart stays
  * mounted so the ECharts instance keeps its zoom, legend, and timeline state.
  */
 export const StyledEChartsChartRoot = styled.div<{
   isStretchHeight?: boolean
+  hasFallbackHeight?: boolean
+  isInHorizontalLayout?: boolean
   isHidden?: boolean
-}>(({ theme, isStretchHeight = false, isHidden = false }) => ({
-  position: "relative",
-  width: "100%",
-  height: "100%",
-  ...(isStretchHeight && { minHeight: theme.sizes.defaultChartHeight }),
-  ...(isHidden && { display: "none" }),
-}))
+}>(
+  ({
+    theme,
+    isStretchHeight = false,
+    hasFallbackHeight = true,
+    isInHorizontalLayout = false,
+    isHidden = false,
+  }) => ({
+    position: "relative",
+    width: "100%",
+    height: "100%",
+    ...(isStretchHeight &&
+      hasFallbackHeight && { minHeight: theme.sizes.defaultChartHeight }),
+    ...(isStretchHeight &&
+      !hasFallbackHeight &&
+      isInHorizontalLayout && {
+        "@media print": { minHeight: theme.sizes.defaultChartHeight },
+      }),
+    ...(isHidden && { display: "none" }),
+  })
+)
 
 /**
- * Fills the root even when the root only has minHeight (percentage height
- * would otherwise compute to auto and leave the chart at 0px).
+ * Fills the root even when only the root's min-height floor sizes it. In a
+ * parent without a definite height, percentage height would otherwise compute
+ * to auto and leave the chart at 0px.
  */
 export const StyledEChartsChartFill = styled.div<{
   isStretchHeight?: boolean

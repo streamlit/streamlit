@@ -32,7 +32,7 @@ from e2e_playwright.shared.app_utils import (
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 42
+_EXPECTED_CHART_COUNT = 43
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -50,8 +50,8 @@ def test_echarts_charts_render_without_errors(app: Page):
     """Charts render without errors, and shared display checks pass on one load.
 
     Aggregates read-only checks that share the same untouched page: renderer
-    output, top-level class, ``st-key-*`` targeting, toolbar overflow, and the
-    stretch-height content floor.
+    output, top-level class, ``st-key-*`` targeting, toolbar overflow, the
+    stretch-height content floor, and stretch height in a bounded parent.
     """
     charts = app.get_by_test_id("stEChartsChart")
     expect(charts).to_have_count(_EXPECTED_CHART_COUNT)
@@ -107,6 +107,27 @@ def test_echarts_charts_render_without_errors(app: Page):
     assert box is not None
     # Must NOT collapse to a blank zero-height chart.
     assert box["height"] >= 300
+
+    # In a card that fills a two-row pixel grid cell, the stretch chart fits
+    # the card body instead of keeping the 350px floor.
+    bounded = get_element_by_key(app, "c_stretch_bounded")
+    bounded_card = bounded.get_by_test_id("stCard")
+    bounded_chart = bounded.get_by_test_id("stEChartsChart")
+    expect(bounded_chart.locator("canvas")).to_be_visible()
+
+    def _fits_bounded_card() -> bool:
+        chart_box = bounded_chart.bounding_box()
+        card_box = bounded_card.bounding_box()
+        return (
+            chart_box is not None
+            and card_box is not None
+            and chart_box["y"] + chart_box["height"]
+            <= card_box["y"] + card_box["height"] + 1
+            # Must NOT keep the 350px floor, which overflows the card.
+            and 100 < chart_box["height"] < 300
+        )
+
+    wait_until(app, _fits_bounded_card)
 
 
 def test_unrelated_rerun_does_not_reset_display_chart(app: Page):

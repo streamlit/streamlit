@@ -42,6 +42,10 @@ import {
 } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  hasStretchHeightFallback,
+} from "~lib/components/core/Layout/FlexContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
@@ -247,6 +251,8 @@ export function EChartsChart({
 }: Readonly<EChartsChartProps>): ReactElement {
   const theme = useEmotionTheme()
   const isStretchHeight = heightConfig?.useStretch === true
+  const flexContext = useContext(FlexContext)
+  const hasFallbackHeight = hasStretchHeightFallback(flexContext)
   const { disableDataExport = false } = useContext(LibConfigContext)
 
   const {
@@ -864,6 +870,8 @@ export function EChartsChart({
       )}
       <StyledEChartsChartRoot
         isStretchHeight={isStretchHeight}
+        hasFallbackHeight={hasFallbackHeight}
+        isInHorizontalLayout={flexContext?.isInHorizontalLayout === true}
         isHidden={isDataViewOpen}
       >
         <StyledEChartsChartFill isStretchHeight={isStretchHeight}>
