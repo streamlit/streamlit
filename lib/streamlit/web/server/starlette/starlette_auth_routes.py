@@ -183,8 +183,8 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
             as the ``{tenantid}`` template, and Authlib compares ``iss`` to it
             literally, so it rejects every token. Authlib leaves this to the
             client (https://github.com/authlib/authlib/issues/605). Other
-            issuers, and callers that pass ``claims_options``, keep Authlib's
-            exact match.
+            issuers keep Authlib's exact match, and caller-provided
+            ``claims_options`` are passed through unchanged.
             """
             metadata = await self.load_server_metadata()
             issuer = metadata.get("issuer")

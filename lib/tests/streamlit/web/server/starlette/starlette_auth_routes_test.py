@@ -1044,6 +1044,7 @@ _OTHER_ENTRA_TENANT_ID = "bbbbcccc-1111-dddd-2222-eeee3333ffff"
 
 @cache
 def _rsa_signing_key() -> RSAKey:
+    """Return one RSA key shared by the tests, because generating it is slow."""
     return RSAKey.generate_key(2048)
 
 
@@ -1099,6 +1100,7 @@ class TestStreamlitStarletteOAuth:
         "key_issuer",
         [
             pytest.param(_ENTRA_ISSUER_TEMPLATE, id="key_for_any_tenant"),
+            pytest.param(_entra_issuer(_ENTRA_TENANT_ID), id="key_for_token_tenant"),
             pytest.param(None, id="key_without_issuer"),
         ],
     )
@@ -1158,7 +1160,7 @@ class TestStreamlitStarletteOAuth:
             {"keys": [{"kid": "key-1", "issuer": _ENTRA_ISSUER_TEMPLATE}]},
         )
 
-    def test_keeps_exact_issuer_match_for_other_providers(self) -> None:
+    def test_requires_exact_match_for_fixed_issuers(self) -> None:
         """Test that issuers without ``{tenantid}`` still need an exact match."""
         userinfo = _parse_signed_id_token(
             "https://provider.example", {"iss": "https://provider.example"}
