@@ -53,6 +53,7 @@ import {
   SHIFT_VIEWPORT_PADDING,
   useFloatingOverlay,
 } from "~lib/hooks/useFloatingOverlay"
+import useTimeout from "~lib/hooks/useTimeout"
 import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementState"
 import { convertRemToPx } from "~lib/theme/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
@@ -93,6 +94,29 @@ export function clampPopoverSize({
     // stretch popover sized between the design cap and the viewport is caught.
     minWidth: cssMinWidthPx > maxWidthPx ? `${maxWidthPx}px` : "",
   }
+}
+
+/** Whether an element isn't rendered, e.g. because it's in an inactive tab. */
+function isHiddenElement(element: unknown): boolean {
+  return (
+    element instanceof Element &&
+    typeof element.checkVisibility === "function" &&
+    !element.checkVisibility()
+  )
+}
+
+/**
+ * Hides the popover body, without closing the popover, while its trigger is
+ * hidden (e.g. in an inactive tab); otherwise `shift` pins the body to the
+ * viewport corner. Uses `display` because widget labels set
+ * `visibility: visible`, which overrides an inherited `visibility: hidden`.
+ */
+const hideWhileTriggerHidden: Middleware = {
+  name: "hideWhileTriggerHidden",
+  fn({ elements: { reference, floating } }) {
+    floating.style.display = isHiddenElement(reference) ? "none" : ""
+    return {}
+  },
 }
 
 export interface PopoverProps {
@@ -202,11 +226,21 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         formId: undefined,
         fragmentId,
         fromUser: true,
+        // Rides along in an already-queued rerun (e.g. from the outside
+        // widget that was clicked) instead of scheduling one. Scheduling would
+        // narrow that widget's app-level rerun to this popover's fragment.
+        triggerRerun: !widgetMgr.hasPendingFlush(),
       })
     } else if (isPassivelyKeyed) {
       setStoredOpen(false)
     }
   }, [widgetMgr, widgetId, fragmentId, isPassivelyKeyed, setStoredOpen])
+
+  const { restart: scheduleClose, clear: cancelScheduledClose } = useTimeout(
+    handleClose,
+    0,
+    { autoStart: false }
+  )
 
   let kind = BaseButtonKind.SECONDARY
   if (element.type === "primary") {
@@ -232,14 +266,15 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
 
   const popoverBodyRef = useRef<HTMLDivElement>(null)
 
-  // Records whether the most recent interaction (pointerdown, or Enter/Space
-  // keydown) started inside the popover, its trigger, or a Streamlit overlay
-  // root. We capture it in the capture phase because some overlays close
-  // synchronously on selection (e.g. the date picker calendar and the
-  // single-select dropdown), detaching the activated node from the DOM before
-  // the follow-up `click` fires — at which point `e.target` is orphaned and
-  // `closest(...)` can no longer find the overlay. Covers both mouse and
-  // keyboard activation, which can dispatch a `click` with no prior pointerdown.
+  /**
+   * Whether the most recent interaction (pointerdown, or Enter/Space keydown)
+   * started inside the popover: its trigger, its body, or a Streamlit overlay
+   * root. A pointerdown anywhere in the body's React tree, including portals,
+   * or while the trigger is hidden, also counts as inside. The origin is
+   * recorded before `click` because some overlays (e.g. the date picker
+   * calendar and single-select dropdown) detach the activated node on
+   * selection, leaving the click target orphaned.
+   */
   const interactionInsideRef = useRef(false)
 
   // Keep the popover inside the viewport for narrow embeds (#9340) and
@@ -298,16 +333,17 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         })
       },
     })
+    const extraMiddleware = [sizeMiddleware, hideWhileTriggerHidden]
     if (!isInSidebar) {
       // Still apply `size` for narrow embeds, but skip the flip/shift boundary
       // override — defaults already use the viewport for `position: fixed`.
-      return { ...base, extraMiddleware: [sizeMiddleware] }
+      return { ...base, extraMiddleware }
     }
     return {
       ...base,
       flipOptions: { boundary },
       shiftOptions: { padding: SHIFT_VIEWPORT_PADDING, boundary },
-      extraMiddleware: [sizeMiddleware],
+      extraMiddleware,
     }
   }, [
     open,
@@ -358,7 +394,12 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     }
 
     const handlePointerDown = (e: PointerEvent): void => {
-      interactionInsideRef.current = isInsidePopoverOrOverlay(e.target as Node)
+      // A press that starts while the trigger is hidden doesn't dismiss: the
+      // body is hidden too, and the press may be the one revealing it, such
+      // as a click on the inactive tab of a popover opened via Session State.
+      interactionInsideRef.current =
+        isInsidePopoverOrOverlay(e.target as Node) ||
+        isHiddenElement(triggerRef.current)
     }
 
     const handleClick = (e: MouseEvent): void => {
@@ -374,7 +415,17 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
         isInsidePopoverOrOverlay(e.target as Node)
       interactionInsideRef.current = false
       if (skip) return
-      handleClose()
+      // - Deferred by default: closes after the click finishes dispatching, so
+      //   the clicked widget's update is queued first and the close rides
+      //   along in its rerun and fragment scope (e.g. a dialog opened from
+      //   this popover keeps its fragment-scoped rerun).
+      // - Immediate if a flush is already queued (e.g. a slider commits on
+      //   pointerup), to join that batch instead of sending a second rerun.
+      if (widgetMgr.hasPendingFlush()) {
+        handleClose()
+      } else {
+        scheduleClose()
+      }
     }
 
     const handleKeyDown = (e: KeyboardEvent): void => {
@@ -409,17 +460,30 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
       }
     }
 
-    // Capture phase so we record the target before an overlay's own handler
-    // can select-and-close (which detaches the node).
+    // All three listeners use the capture phase: pointerdown and keydown to
+    // record the origin before an overlay can detach the node, and click to
+    // run before React Aria's `usePress` (tabs, checkboxes, radios, RAC
+    // buttons) stops propagation, which a bubble-phase listener never sees.
     document.addEventListener("pointerdown", handlePointerDown, true)
-    document.addEventListener("click", handleClick)
+    document.addEventListener("click", handleClick, true)
     document.addEventListener("keydown", handleKeyDown, true)
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown, true)
-      document.removeEventListener("click", handleClick)
+      document.removeEventListener("click", handleClick, true)
       document.removeEventListener("keydown", handleKeyDown, true)
     }
-  }, [open, handleClose])
+  }, [open, handleClose, scheduleClose, widgetMgr])
+
+  /**
+   * Marks presses from the body's React subtree as inside, since React events
+   * follow the React tree through portals. This covers widget dropdowns (e.g.
+   * selectbox options or the date input's month and year pickers) that React
+   * Aria portals to document.body without an overlay root. It runs after the
+   * document capture listener and upgrades its DOM-based result to inside.
+   */
+  const handleBodyPointerDownCapture = useCallback((): void => {
+    interactionInsideRef.current = true
+  }, [])
 
   // Merge the floating ref with our local popoverBodyRef for dismissal logic.
   const setFloatingRef = useCallback(
@@ -495,6 +559,13 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
             // widget overlays inside it) doesn't dismiss an enclosing popover
             // whose dismissal logic checks this attribute.
             data-st-overlay-root="true"
+            onPointerDownCapture={handleBodyPointerDownCapture}
+            // Keeps the popover open on a click with no preceding pointerdown
+            // (e.g. a screen-reader virtual click) on a portaled descendant.
+            // Its target is outside the body's DOM, so the document listener
+            // schedules a close; this React capture handler runs after that
+            // listener and cancels it.
+            onClickCapture={cancelScheduledClose}
             role="dialog"
             aria-label={menuTriggerName ?? element.label}
             style={floatingStyles}
