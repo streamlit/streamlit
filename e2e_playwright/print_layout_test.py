@@ -583,6 +583,7 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
     # default height in print instead of collapsing to 0px.
     echarts_container = get_element_by_key(app, "horizontal_stretch_echarts")
     stretch_echarts = echarts_container.get_by_test_id("stEChartsChart")
+    stretch_echarts_canvas = stretch_echarts.locator("canvas").first
     beside_echarts = echarts_container.get_by_text(
         "Beside the stretch ECharts chart", exact=True
     )
@@ -590,15 +591,23 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
         "After the horizontal stretch ECharts chart", exact=True
     )
     expect(stretch_echarts).to_be_visible()
+    expect(stretch_echarts_canvas).to_be_visible()
 
     def stretch_echarts_keeps_height() -> None:
         chart_box = stretch_echarts.bounding_box()
+        canvas_box = stretch_echarts_canvas.bounding_box()
         beside_box = beside_echarts.bounding_box()
         after_box = after_echarts.bounding_box()
         assert chart_box is not None
+        assert canvas_box is not None
         assert beside_box is not None
         assert after_box is not None
         assert chart_box["height"] > 100
+        # The canvas follows the printed height instead of spilling past it.
+        _assert_inside(stretch_echarts_canvas, stretch_echarts)
+        assert canvas_box["y"] + canvas_box["height"] <= (
+            chart_box["y"] + chart_box["height"] + 1
+        )
         assert chart_box["y"] + chart_box["height"] <= beside_box["y"] + 1
         assert beside_box["y"] + beside_box["height"] <= after_box["y"] + 1
 

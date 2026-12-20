@@ -1409,7 +1409,7 @@ describe("EChartsChart", () => {
         expect(root).not.toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
         expect(screen.getByTestId("stEChartsChart")).toBeVisible()
         // Print releases the height of a stacked horizontal container, so
-        // only there the floor comes back in print.
+        // only horizontal parents restore the floor in print.
         expect(PRINT_FLOOR_PATTERN.test(getInjectedCss(root))).toBe(
           hasPrintFloor
         )
@@ -1422,21 +1422,30 @@ describe("EChartsChart", () => {
           <Wrapper element={createElement()} heightConfig={stretchHeight} />
         </FlexContext.Provider>
       )
+      const getDownloadButton = (): HTMLElement | null =>
+        screen.queryByRole("button", { name: "Download as PNG" })
       const { rerender } = render(renderChart())
       const chart = screen.getByTestId("stEChartsChart")
       expect(chart).toBeVisible()
+      expect(getDownloadButton()).toBeInTheDocument()
       const initCalls = mockInit.mock.calls.length
       const disposeCalls = mockChart.dispose.mock.calls.length
 
       dimensionsHolder.height = 0
       rerender(renderChart())
       expect(chart).not.toBeVisible()
+      // Clipping keeps the last canvas out of a scrolling parent's area.
+      expect(chart).toHaveStyle("overflow: hidden")
+      // No hidden toolbar buttons stay in the tab order.
+      expect(screen.queryAllByRole("button")).toHaveLength(0)
 
       // The same instance shows and resizes once the chart has room again.
       mockChart.resize.mockClear()
       dimensionsHolder.height = 200
       rerender(renderChart())
       expect(chart).toBeVisible()
+      expect(chart).not.toHaveStyle("overflow: hidden")
+      expect(getDownloadButton()).toBeInTheDocument()
       expect(mockChart.resize).toHaveBeenCalledTimes(1)
       expect(mockInit).toHaveBeenCalledTimes(initCalls)
       expect(mockChart.dispose).toHaveBeenCalledTimes(disposeCalls)

@@ -834,10 +834,11 @@ export function EChartsChart({
     setIsShowingData(false)
   }, [])
 
-  // A stretch chart in a definite-height parent shrinks to 0px when its
-  // siblings fill the parent. The resize effect skips zero sizes, so ECharts
-  // would keep painting its last canvas over the next element. Hide it until
-  // it has room again; the instance stays mounted and keeps its state.
+  // Hide a stretch chart that its siblings squeeze to 0px in a
+  // definite-height parent, and drop its toolbar so the hidden buttons leave
+  // the tab order. The resize effect skips zero sizes, so ECharts would
+  // otherwise keep painting its last canvas over the next element. The
+  // instance stays mounted and shows again once it has room.
   const isCollapsed = isStretchHeight && !hasFallbackHeight && height <= 0
 
   const trimmedAlt = element.alt?.trim()
@@ -886,31 +887,33 @@ export function EChartsChart({
             useContainerWidth={true}
             useContainerHeight={true}
           >
-            <Toolbar
-              target={StyledToolbarElementContainer}
-              isFullScreen={isFullScreen}
-              onExpand={expand}
-              onCollapse={collapse}
-              disableFullscreenMode={disableFullscreenMode}
-              labelContext={labelContext}
-            >
-              {dataViewData !== null && (
-                <ToolbarAction
-                  label="Show data"
-                  icon={TableChart}
-                  onClick={handleShowData}
-                  labelContext={labelContext}
-                />
-              )}
-              {chartInstance !== null && !disableDataExport && (
-                <ToolbarAction
-                  label={`Download as ${downloadType.toUpperCase()}`}
-                  icon={FileDownload}
-                  onClick={handleDownloadChart}
-                  labelContext={labelContext}
-                />
-              )}
-            </Toolbar>
+            {!isCollapsed && (
+              <Toolbar
+                target={StyledToolbarElementContainer}
+                isFullScreen={isFullScreen}
+                onExpand={expand}
+                onCollapse={collapse}
+                disableFullscreenMode={disableFullscreenMode}
+                labelContext={labelContext}
+              >
+                {dataViewData !== null && (
+                  <ToolbarAction
+                    label="Show data"
+                    icon={TableChart}
+                    onClick={handleShowData}
+                    labelContext={labelContext}
+                  />
+                )}
+                {chartInstance !== null && !disableDataExport && (
+                  <ToolbarAction
+                    label={`Download as ${downloadType.toUpperCase()}`}
+                    icon={FileDownload}
+                    onClick={handleDownloadChart}
+                    labelContext={labelContext}
+                  />
+                )}
+              </Toolbar>
+            )}
             {parseError !== null ? (
               <StyledEChartsError
                 role="alert"
