@@ -17,6 +17,7 @@
 import { act, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
+import { darkTheme, lightTheme, ThemeProvider } from "@streamlit/lib"
 import { render } from "@streamlit/lib/testing"
 
 import SkillsNudgeToast, {
@@ -74,7 +75,7 @@ describe("SkillsNudgeToast", () => {
     })
   }
 
-  it("renders install, don't show again, and a dismiss control", () => {
+  it("renders Enable, Don't show again, and a dismiss control", () => {
     renderNudge()
 
     expect(screen.getByTestId("stSkillsNudge")).toBeVisible()
@@ -244,4 +245,37 @@ describe("SkillsNudgeToast", () => {
     // Escape snoozes; it must not trigger the permanent dismissal.
     expect(onDontShowAgain).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ["light", lightTheme, 0.98],
+    ["dark", darkTheme, 1.2],
+  ])(
+    "keeps the primary action out of the card's brightness filter (%s theme)",
+    (_name, theme, cardBrightness) => {
+      render(
+        <ThemeProvider theme={theme.emotion}>
+          <SkillsNudgeToast
+            onInstall={vi.fn()}
+            onSnooze={vi.fn()}
+            onDontShowAgain={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>
+      )
+
+      const brightness = (element: Element | null): number => {
+        const filter = element ? getComputedStyle(element).filter : ""
+        return Number(/brightness\(([\d.]+)\)/.exec(filter)?.[1])
+      }
+      const card = screen.getByTestId("stSkillsNudge")
+      const primaryWrapper = screen.getByRole("button", {
+        name: "Enable",
+      }).parentElement
+
+      // The card brightens (dark) or dims (light) everything it contains; the
+      // primary action's wrapper undoes that so the fill keeps its contrast.
+      expect(brightness(card)).toBe(cardBrightness)
+      expect(brightness(card) * brightness(primaryWrapper)).toBeCloseTo(1)
+    }
+  )
 })

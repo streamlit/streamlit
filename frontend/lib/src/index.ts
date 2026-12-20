@@ -66,6 +66,7 @@ export { toastQueue } from "./components/elements/Toast/toastQueue"
 export type { StreamlitToastContent } from "./components/elements/Toast/toastQueue"
 export { StreamlitToastItem } from "./components/elements/Toast/StreamlitToastItem"
 export {
+  getToastCardBrightness,
   getToastCardStyle,
   StyledMessageWrapper,
   StyledToastRegion,

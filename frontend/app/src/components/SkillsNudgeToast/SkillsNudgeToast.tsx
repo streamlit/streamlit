@@ -37,6 +37,7 @@ import {
   StyledSkillsNudgeClose,
   StyledSkillsNudgeContent,
   StyledSkillsNudgeHeading,
+  StyledSkillsNudgePrimaryAction,
 } from "./styled-components"
 
 /** How long the success confirmation stays visible before auto-dismissing. */
@@ -198,14 +199,16 @@ function SkillsNudgeToast({
               {/* Medium controls (as `st.button(size="medium")`): the default
                   large size outweighs the card's small copy. */}
               <StyledSkillsNudgeActions>
-                <BaseButton
-                  kind={BaseButtonKind.PRIMARY}
-                  controlSize="medium"
-                  onClick={handleInstall}
-                  disabled={isInstalling}
-                >
-                  {isInstalling ? "Enabling…" : isError ? "Retry" : "Enable"}
-                </BaseButton>
+                <StyledSkillsNudgePrimaryAction>
+                  <BaseButton
+                    kind={BaseButtonKind.PRIMARY}
+                    controlSize="medium"
+                    onClick={handleInstall}
+                    disabled={isInstalling}
+                  >
+                    {isInstalling ? "Enabling…" : isError ? "Retry" : "Enable"}
+                  </BaseButton>
+                </StyledSkillsNudgePrimaryAction>
                 <BaseButton
                   kind={BaseButtonKind.TERTIARY}
                   controlSize="medium"

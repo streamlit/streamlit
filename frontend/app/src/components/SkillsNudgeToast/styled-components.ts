@@ -17,7 +17,11 @@
 import { type CSSObject, keyframes } from "@emotion/react"
 import styled from "@emotion/styled"
 
-import { type EmotionTheme, getToastCardStyle } from "@streamlit/lib"
+import {
+  type EmotionTheme,
+  getToastCardBrightness,
+  getToastCardStyle,
+} from "@streamlit/lib"
 
 /**
  * Slide-in entrance for the nudge card. Defined at module scope (with a literal
@@ -124,14 +128,23 @@ export const StyledSkillsNudgeActions = styled.div(({ theme }) => ({
   alignItems: "center",
   gap: theme.spacing.lg,
   marginTop: theme.spacing.twoXS,
-  // ``BaseButton`` centers its *line box*, and its ``lineHeights.base`` is tuned
-  // for a 16px label. At the card's 14px the line box shrinks, the
-  // cap-to-baseline band rides high, and the leftover room collects under the
-  // label — which reads as the button being bottom-heavy. ``tight`` puts that
-  // band back where a stock ``st.button`` renders it, for every label: the band
-  // is label-independent, so ``Enable``, ``Enabling…`` and ``Retry`` all move
-  // together and descenders still hang below it. The control height is untouched.
+  // ``BaseButton``'s ``lineHeights.base`` is tuned for 16px labels. At the
+  // card's 14px the label rides high and the spare room collects under it,
+  // which reads as bottom-heavy. ``tight`` centers it like a stock
+  // ``st.button`` without changing the control height.
   button: {
     lineHeight: theme.lineHeights.tight,
   },
+}))
+
+/**
+ * Wraps the primary action so it keeps its theme colors. The card's brightness
+ * filter also applies to its content, and in the dark theme it lightens the
+ * primary fill until the white label drops below 4.5:1 contrast. Nested filters
+ * multiply, so the inverse brightness here cancels the card's.
+ */
+export const StyledSkillsNudgePrimaryAction = styled.span(({ theme }) => ({
+  // Flex, so the inline-flex button sits in no line box (no strut gap below).
+  display: "flex",
+  filter: `brightness(${1 / getToastCardBrightness(theme)})`,
 }))

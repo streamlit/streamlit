@@ -125,8 +125,9 @@ def _log_uncaught_app_exception(ex: BaseException) -> None:
 def _maybe_log_skills_recommendation(ex: BaseException) -> None:
     """Log a tip to install the agent skills after an uncaught Streamlit error.
 
-    Streamlit errors signal API misuse, the kind of mistake the skills help
-    coding agents fix, and agents read the console rather than the in-app error.
+    Streamlit errors mostly signal API misuse, the kind of mistake the skills
+    help coding agents fix, and agents read the console rather than the in-app
+    error.
     Only the first uncaught Streamlit error runs the check, so the tip shows at
     most once per process.
     """
