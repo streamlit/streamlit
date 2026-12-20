@@ -331,6 +331,9 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
     containers with a chart stack.
     """
     expect(app.get_by_text("After the Plotly row", exact=True)).to_be_visible()
+    expect(
+        get_element_by_key(app, "horizontal_stretch_echarts").locator("canvas")
+    ).to_be_visible()
 
     app.set_viewport_size(_PORTRAIT)
     start_browser_print(app)
@@ -576,8 +579,8 @@ def test_print_fits_metrics_and_stacks_chart_containers(app: Page) -> None:
 
     wait_until(app, stretch_charts_keep_height)
 
-    # A stretch ECharts chart in the same kind of container keeps its default
-    # height in print instead of collapsing to 0px.
+    # A stretch ECharts chart in a fixed-height horizontal container keeps its
+    # default height in print instead of collapsing to 0px.
     echarts_container = get_element_by_key(app, "horizontal_stretch_echarts")
     stretch_echarts = echarts_container.get_by_test_id("stEChartsChart")
     beside_echarts = echarts_container.get_by_text(

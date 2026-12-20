@@ -1385,7 +1385,7 @@ describe("EChartsChart", () => {
         },
       ],
     ])(
-      "drops the floor inside a definite-height %s parent",
+      "drops the on-screen floor inside a definite-height %s parent",
       (_, flexContext) => {
         const { container } = render(
           <FlexContext.Provider value={flexContext}>

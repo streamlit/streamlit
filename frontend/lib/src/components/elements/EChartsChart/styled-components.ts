@@ -26,8 +26,8 @@ import {
  * height as a min-height floor depends on its parent:
  * - No definite height (`hasFallbackHeight`): always, so `height: 100%` does
  *   not collapse to 0.
- * - Definite-height horizontal layout: in print only, because the container
- *   stacks its children and releases its height when printed.
+ * - Definite-height horizontal layout: in print only, because print usually
+ *   stacks that container's children and releases its height.
  * - Other definite-height parents: never, so the chart fills the parent and
  *   can shrink below the default.
  *

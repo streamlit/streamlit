@@ -81,12 +81,11 @@ _LOGGER: Final = get_logger(__name__)
 # ``defaultChartWidth`` token is a Vega *view* dimension and does not correspond
 # to any rendered content width, so this is a plain fallback.
 #
-# ``defaultChartHeight`` is ``21.875rem`` and therefore scales with
-# ``theme.baseFontSize``. ``height="content"`` still sends this hard 350px,
-# while ``height="stretch"`` uses the rem-based token as its CSS floor in a
-# parent without a definite height, so the two disagree under a non-default
-# base font size. Moving content-height resolution to the frontend is out of
-# scope for v1.
+# ``defaultChartHeight`` is ``21.875rem``, so it scales with
+# ``theme.baseFontSize``. ``height="content"`` always sends 350px, while a
+# ``height="stretch"`` chart in a parent without a definite height uses the
+# rem-based token as its minimum height. Under a non-default base font size,
+# the two heights differ.
 _DEFAULT_CONTENT_WIDTH: Final = 700
 _DEFAULT_CONTENT_HEIGHT: Final = 350
 
