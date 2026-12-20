@@ -180,10 +180,12 @@ widget's metadata (see the tech spec's *Performance* section).
   browser can reach this without a race: when a rerun outside the form removes an
   option the user staged in a keyed field, the browser keeps it staged, and the submit
   lands with the field's previous value. Today the callback sees the removed option,
-  and the widget then resets to its default. Weighing `$43`, item 7's sign-off chooses
-  between keeping this, refusing the submit visibly while keeping the other edits, and
-  dropping or flagging such staged edits in the browser; the release's e2e tests cover
-  the case either way.
+  and the widget then resets to its default. The per-field rule holds for this case
+  too: refusing the whole submit would also discard the user's other edits, which is
+  worse for `$51`. It is a deliberate exception to `$43`, softened because the field
+  shows the value the server holds once the submit lands. The release's e2e tests cover
+  the case, and having the browser clear such staged edits before the submit is a
+  follow-up (see [Out of scope](#out-of-scope)).
 
 **Option 4: Raise in the app, or close the connection** (as for a malformed client
 message, or `BackMsg`, [#16392](https://github.com/streamlit/streamlit/pull/16392))
@@ -443,11 +445,13 @@ apart from one case in the last bullet. The other changes affect only forged val
   widget now keeps its default or previous value on the first load, on back and forward
   navigation, and when a page change brings it back. The server corrects or removes the
   parameter. This follows from the rule that a disabled widget accepts no client input
-  from any channel, and it needs a changelog entry. It also covers a bound widget that
+  from any channel: `disabled` is how an author locks a value, and a link must not get
+  past the lock. It needs a changelog entry. The rule also covers a bound widget that
   stays disabled until a prerequisite is met, such as `disabled=df is None` below a
   file uploader: the first load removes the parameter, so a shared link's preset is
-  lost. A link that presets a filter shown as locked still works if the app reads
-  `st.query_params` and passes the value to a widget without `bind`.
+  lost. The spec accepts that cost rather than exempt some disabled widgets. A link
+  that presets a filter shown as locked still works if the app reads `st.query_params`
+  and passes the value to a widget without `bind`.
 - **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
   browser counts, whatever its source: app code, a default, or a link. Today the app
   gets the cut text from a default or a link at once, but text from app code only on a
@@ -488,10 +492,11 @@ apart from one case in the last bullet. The other changes affect only forged val
   submitted** (item 7). The browser blocks the submit, as it does for other empty
   required fields. Today it submits, and the widget returns `None`.
 - **A keyed form field whose staged option a rerun outside the form removed keeps its
-  previous value** when the form is submitted. The browser keeps the option staged, and
-  the rest of the submit lands. Today the callback sees the removed option, and the
-  widget then resets to its default. Item 7's sign-off weighs this (see
-  [Option 3](#how-to-handle-a-violation-in-a-browser-session)).
+  previous value** when the form is submitted. The browser keeps the option staged, the
+  rest of the submit lands, and the field then shows the value the server holds. Today
+  the callback sees the removed option, and the widget then resets to its default. See
+  [Option 3](#how-to-handle-a-violation-in-a-browser-session) for why the submit is not
+  refused as a whole.
 - **The agent API accepts a shared label that is unchanged on the wire,** such as the
   reported value sent back, and it changes nothing: the widget keeps the option it
   holds, and no `on_change` runs. Any other label several options share is still
@@ -566,6 +571,11 @@ apart from one case in the last bullet. The other changes affect only forged val
   `AppTest` drops an invalid value, exactly as the browser path does. A follow-up makes
   `set_value` raise through the same check the agent API uses, because a test that sets
   an invalid value is itself wrong and should fail.
+- **Clearing stale staged form values in the browser.** When a rerun outside a form
+  removes an option that a keyed field has staged, the browser keeps showing it until
+  the submit. Resetting the field to the value the server holds before the submit would
+  let the user see the change before saving. This is a frontend follow-up; the server
+  rule stays as it is.
 - **A rejection counter.** Phase 1 only logs rejections. A counter for operators is a
   possible follow-up, alongside the agent spec's operations follow-up.
 - **Request rate limits.** See the agent spec's default-on gates.
