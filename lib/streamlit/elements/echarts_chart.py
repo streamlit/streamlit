@@ -1461,6 +1461,13 @@ class EChartsMixin:
             reported in ``areas`` and survive resizes. A brush without an
             axis, grid, or geo target only has pixel geometry, so its regions
             are omitted from ``areas`` and dropped when the chart resizes.
+            ECharts selects points by item name, and names items on a category
+            axis after their category. In a heatmap or a scatter plot on a
+            category axis, a click then selects every item of that category.
+            To select single items, add a column with a unique name per row,
+            point ``encode.itemName`` at it, and set ``visualMap.dimension``
+            to your value column (a ``visualMap`` maps the last column by
+            default).
             Selected data is grouped by series in ``EChartsState.selection.selected``,
             and brush geometry is returned in ``EChartsState.selection.areas``.
             Selections are re-applied visually after reruns. Double-click the

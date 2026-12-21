@@ -482,6 +482,14 @@ overlay), and any `select` styling the user adds to their series is honored. Str
 the visible selection after reruns** from privately persisted native and brush channels (see
 [Reruns & state persistence](#reruns--state-persistence)). Double-click clears the selection.
 
+ECharts keys point selection by item name and names items on a category axis after their
+category, so in a heatmap or a category-axis scatter plot one click selects every item of that
+category. Streamlit leaves this to the spec: renaming items would change tooltips, `{b}`
+templates, and ARIA text, and upstream treats same-name selection as intended
+([apache/echarts#14230](https://github.com/apache/echarts/issues/14230)). The docstring and the
+bundled skill show the fix: a unique name column as `encode.itemName`, with `visualMap.dimension`
+pinned to the value column.
+
 **Option-defined selection is not seeded in v1.** Marks the user pre-selects in the option
 (`data[].selected`) are visible but are not reflected in the initial `EChartsState`, so the
 widget starts empty until the first pointer gesture — the same as `st.plotly_chart` and
