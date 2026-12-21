@@ -18,6 +18,8 @@ import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
@@ -121,8 +123,10 @@ class SafeSessionState:
         with self._lock:
             return self._state.filtered_state
 
-    def get_filtered_value(self, key: str) -> Any:
+    def get_filtered_value(self, key: str | None) -> Any:
         """Read one visible key or return ``MISSING_SESSION_STATE_VALUE``."""
+        if key is None:
+            return MISSING_SESSION_STATE_VALUE
         with self._lock:
             return self._state.get_filtered_value(key)
 

@@ -933,11 +933,8 @@ class SliderMixin:
 
             single_value = True
 
-            if (
-                key is not None
-                and (state_value := get_session_state().get_filtered_value(key))
-                is not MISSING_SESSION_STATE_VALUE
-            ):
+            state_value = get_session_state().get_filtered_value(key)
+            if state_value is not MISSING_SESSION_STATE_VALUE:
                 single_value = isinstance(state_value, tuple(SUPPORTED_TYPES.keys()))
 
             if single_value:

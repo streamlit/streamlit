@@ -22,7 +22,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from hypothesis import given, settings
@@ -3307,6 +3307,43 @@ class KeyIdMapperTest(unittest.TestCase):
         assert key_id_mapper.get_key_from_id("wid") == "key"
 
 
+def test_key_id_mapper_tracks_previous_ids_after_retarget_and_delete() -> None:
+    """Track the IDs that still map back after a key changes or disappears."""
+    mapper = KeyIdMapper()
+    mapper["first"] = "old"
+    mapper["first"] = "current"
+    assert mapper.get_previous_ids("first") == {"old"}
+
+    mapper["second"] = "old"
+    assert not mapper.get_previous_ids("first")
+    mapper["second"] = "other"
+    mapper["second"] = "old"
+    assert mapper.get_previous_ids("second") == {"other"}
+
+    del mapper["second"]
+    assert mapper.get_previous_ids("second") == {"other"}
+
+
+def test_key_id_mapper_rebuilds_previous_ids_after_bulk_changes() -> None:
+    """Include both sets of previous IDs after an update and remove them on reset."""
+    mapper = KeyIdMapper()
+    mapper["key"] = "first"
+    mapper["key"] = "second"
+    incoming = KeyIdMapper()
+    incoming["key"] = "third"
+    incoming["key"] = "fourth"
+
+    mapper.update(incoming)
+    assert mapper.get_previous_ids("key") == {"first", "second", "third"}
+
+    mapper.set_key_id_mapping({"key": "fifth"})
+    assert not mapper.get_previous_ids("key")
+
+    mapper["key"] = "sixth"
+    mapper.clear()
+    assert not mapper.get_previous_ids("key")
+
+
 # region Multiple callbacks
 
 
@@ -3682,13 +3719,36 @@ def test_get_filtered_value_distinguishes_empty_and_hidden_values() -> None:
     assert state.get_filtered_value("None") is MISSING_SESSION_STATE_VALUE
 
 
-def test_get_filtered_value_uses_current_widget_id() -> None:
-    """Read the value and presenter for the currently mapped widget."""
+@pytest.mark.parametrize("current_value_exists", [False, True])
+@pytest.mark.parametrize("previous_value_is_new", [False, True])
+def test_get_filtered_value_matches_snapshot_for_remapped_key(
+    current_value_exists: bool,
+    previous_value_is_new: bool,
+) -> None:
+    """Read the same value as the snapshot when a previous ID still has state."""
     state = SessionState()
     old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
     current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
     state._key_id_mapper["entry"] = old_id
-    state._old_state[old_id] = "old"
+    if previous_value_is_new:
+        state._new_widget_state[old_id] = Value("old")
+    else:
+        state._old_state[old_id] = "old"
+    state._key_id_mapper["entry"] = current_id
+    if current_value_exists:
+        state._new_widget_state[current_id] = Value("current")
+
+    assert state.get_filtered_value("entry") == state.filtered_state["entry"]
+
+
+def test_get_filtered_value_uses_presenter_when_previous_id_has_no_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read the current value without taking a snapshot after old state is gone."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
     state._key_id_mapper["entry"] = current_id
     state._new_widget_state[current_id] = Value("current")
     state._set_widget_metadata(
@@ -3701,8 +3761,71 @@ def test_get_filtered_value_uses_current_widget_id() -> None:
         )
     )
 
+    def unexpected_snapshot(_state: SessionState) -> dict[str, Any]:
+        pytest.fail("A previous ID without state must not cause a snapshot")
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(unexpected_snapshot))
+
     assert state.get_filtered_value("entry") == "CURRENT"
     assert state.get_filtered_value(current_id) is MISSING_SESSION_STATE_VALUE
+
+
+def test_get_filtered_value_bounds_previous_id_checks() -> None:
+    """Take a snapshot when there are more older IDs than stored entries."""
+    state = SessionState()
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-first-entry"
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-second-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+
+    with patch.object(
+        SessionState,
+        "filtered_state",
+        new_callable=PropertyMock,
+        return_value=state.filtered_state,
+    ) as snapshot:
+        assert state.get_filtered_value("entry") == "current"
+    snapshot.assert_called_once()
+
+
+def test_date_input_preserves_previous_range_after_key_deletion() -> None:
+    """Restore a range when its older widget ID still has state on rerun."""
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        if not st.toggle("Change format"):
+            st.date_input("Dates", (date(2025, 1, 1), date(2025, 1, 2)), key="dates")
+        elif not st.session_state.get("new_format"):
+            st.date_input("Dates", date(2025, 2, 1), format="DD/MM/YYYY", key="dates")
+            del st.session_state["dates"]
+            st.session_state.new_format = True
+            st.rerun()
+        else:
+            st.date_input("Dates", format="DD/MM/YYYY", key="dates")
+
+    at = AppTest.from_function(app).run()
+    at.toggle[0].set_value(True).run()
+
+    assert not at.exception
+    widget = at.date_input[0]
+    assert widget.proto.is_range
+    assert widget.value == (date(2025, 1, 1), date(2025, 1, 2))
+
+
+def test_get_filtered_value_hides_id_retargeted_to_another_key() -> None:
+    """Show a retargeted widget ID only under the key in its reverse mapping."""
+    state = SessionState()
+    widget_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-entry"
+    state._key_id_mapper["entry"] = widget_id
+    state._key_id_mapper["other"] = widget_id
+    state._old_state[widget_id] = "old"
+
+    assert state.get_filtered_value("entry") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("other") == "old"
 
 
 def test_widget_defaults_do_not_scan_session_state(

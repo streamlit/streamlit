@@ -805,7 +805,7 @@ class SelectboxMixin:
             icon=icon,
         )
 
-        if key is not None and get_session_state().get_filtered_value(key) is None:
+        if get_session_state().get_filtered_value(key) is None:
             index = None
 
         selectbox_proto = SelectboxProto()

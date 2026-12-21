@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from streamlit import text_input
 from streamlit.errors import StreamlitAPIException
 from streamlit.runtime.state import (
     SafeSessionState,
@@ -196,6 +197,23 @@ def test_get_session_state_falls_back_to_mock_when_no_ctx() -> None:
     assert isinstance(first, SafeSessionState)
     assert first is second
     mock_logger.warning.assert_called_once()
+
+
+@pytest.mark.usefixtures("_reset_mock_session_state")
+@patch(
+    "streamlit.runtime.scriptrunner_utils.script_run_context.get_script_run_ctx",
+    MagicMock(return_value=None),
+)
+@patch("streamlit.runtime.exists", MagicMock(return_value=False))
+@patch("streamlit.delta_generator._enqueue_message", MagicMock())
+def test_keyless_widget_keeps_bare_session_state_warning() -> None:
+    """Warn about Session State when a widget runs outside Streamlit."""
+    with patch("streamlit.runtime.state.session_state_proxy._LOGGER") as mock_logger:
+        assert text_input("Example") == ""
+
+    mock_logger.warning.assert_called_once_with(
+        "Session state does not function when running a script without `streamlit run`"
+    )
 
 
 @pytest.mark.usefixtures("_reset_mock_session_state")

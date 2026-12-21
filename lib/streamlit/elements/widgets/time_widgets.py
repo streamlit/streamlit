@@ -1783,7 +1783,7 @@ class TimeWidgetsMixin:
         )
         del value
 
-        if key is not None and get_session_state().get_filtered_value(key) is None:
+        if get_session_state().get_filtered_value(key) is None:
             parsed_time = None
 
         time_input_proto = TimeInputProto()
@@ -2351,7 +2351,7 @@ class TimeWidgetsMixin:
         del value, min_value, max_value
 
         default_value_for_proto = default_value
-        if key is not None and get_session_state().get_filtered_value(key) is None:
+        if get_session_state().get_filtered_value(key) is None:
             default_value_for_proto = None
 
         date_time_input_proto = DateTimeInputProto()
@@ -3141,7 +3141,7 @@ class TimeWidgetsMixin:
         # Track if user explicitly set bounds (before del)
         has_explicit_bounds = min_value is not None or max_value is not None
 
-        if value == "today" and key is not None:
+        if value == "today":
             # The stored value determines whether the widget accepts a range.
             # The widget ID is already fixed.
             state_value = get_session_state().get_filtered_value(key)

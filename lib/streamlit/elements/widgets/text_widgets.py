@@ -848,7 +848,7 @@ class TextWidgetsMixin:
             effective_validate
         )
 
-        if key is not None and get_session_state().get_filtered_value(key) is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         text_input_proto = TextInputProto()
@@ -1329,7 +1329,7 @@ class TextWidgetsMixin:
             required=required,
         )
 
-        if key is not None and get_session_state().get_filtered_value(key) is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         text_area_proto = TextAreaProto()
