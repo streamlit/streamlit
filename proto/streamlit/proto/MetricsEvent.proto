@@ -50,9 +50,10 @@ message MetricsEvent {
   string context_page_title = 16;
   string context_page_path = 17;
   string context_page_referrer = 18;
-  string context_page_search = 19;
   string context_locale = 20;
   string context_user_agent = 21;
+  reserved 19;
+  reserved "context_page_search";
 
   // Menu Click Event field:
   string label = 22;
@@ -109,8 +110,22 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
+  // Whether the app runs inside an iframe, regardless of URL query params.
+  // This includes apps shown in a host's wrapper iframe, and differs from
+  // `?embed=true` (the embedded display mode).
+  bool is_embed = 65;
+  // Recognized `?embed_options=` values (e.g. "dark_theme"), read from the
+  // browser's URL.
+  repeated string embed_options = 66;
+  // Whether the initial app URL had `?utm_medium=oembed` (value matched
+  // case-insensitively).
+  bool is_oembed = 67;
+  // Length of the browser's full URL (`window.location.href`, including the
+  // query string and fragment, which are not sent otherwise). Tracks how
+  // close apps get to browsers' maximum URL length.
+  int64 page_url_length = 68;
 
-  // Next ID: 65
+  // Next ID: 69
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession

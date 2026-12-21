@@ -40,6 +40,7 @@ import {
   generateUID,
   getElementId,
   getEmbeddingIdClassName,
+  getEmbedOptions,
   getEmbedUrlParams,
   getIFrameEnclosingApp,
   getLoadingScreenType,
@@ -58,6 +59,7 @@ import {
   isInChildFrame,
   isInForm,
   isLightThemeInQueryParams,
+  isOembed,
   isPaddingDisplayed,
   isScrollingHidden,
   isToolbarDisplayed,
@@ -141,6 +143,70 @@ describe("embedParamValues", () => {
     embedParamValuesShouldHave.forEach(value => {
       expect(EMBED_QUERY_PARAM_VALUES.includes(value.toLowerCase())).toBe(true)
     })
+  })
+})
+
+describe("isOembed", () => {
+  let windowSpy: MockInstance
+
+  beforeEach(() => {
+    windowSpy = vi.spyOn(window, "window", "get")
+  })
+
+  afterEach(() => {
+    windowSpy.mockRestore()
+  })
+
+  it.each(["?utm_medium=oembed", "?embed=true&utm_medium=oembed"])(
+    "is true for %s",
+    search => {
+      windowSpy.mockImplementation(() => ({ location: { search } }))
+      expect(isOembed()).toBe(true)
+    }
+  )
+
+  it("is case insensitive for the value", () => {
+    windowSpy.mockImplementation(() => ({
+      location: { search: "?utm_medium=OEmbed" },
+    }))
+    expect(isOembed()).toBe(true)
+  })
+
+  it.each(["", "?embed=true", "?utm_medium=email", "?utm_source=oembed"])(
+    "is false for %j",
+    search => {
+      windowSpy.mockImplementation(() => ({ location: { search } }))
+      expect(isOembed()).toBe(false)
+    }
+  )
+})
+
+describe("getEmbedOptions", () => {
+  let windowSpy: MockInstance
+
+  beforeEach(() => {
+    windowSpy = vi.spyOn(window, "window", "get")
+  })
+
+  afterEach(() => {
+    windowSpy.mockRestore()
+  })
+
+  it("returns the recognized embed_options values", () => {
+    windowSpy.mockImplementation(() => ({
+      location: {
+        search:
+          "?embed=true&embed_options=Dark_Theme&embed_options=show_padding&embed_options=bogus&token=x",
+      },
+    }))
+    expect(getEmbedOptions()).toEqual(["dark_theme", "show_padding"])
+  })
+
+  it("returns an empty list without embed_options", () => {
+    windowSpy.mockImplementation(() => ({
+      location: { search: "?embed=true&embed_options_x=dark_theme" },
+    }))
+    expect(getEmbedOptions()).toEqual([])
   })
 })
 
