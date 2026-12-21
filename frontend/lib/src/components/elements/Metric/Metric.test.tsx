@@ -617,6 +617,36 @@ describe("Metric element", () => {
       expect(screen.getByTestId("stMetricChart")).toBeVisible()
     })
 
+    it.each([
+      {
+        name: "hides the chart tooltip on touch scroll",
+        chartData: [1, 2, 3],
+        isTooltipVisible: false,
+      },
+      {
+        name: "ignores touch scroll without chart data",
+        chartData: [],
+        isTooltipVisible: true,
+      },
+    ])("$name", ({ chartData, isTooltipVisible }) => {
+      const tooltip = document.createElement("div")
+      tooltip.id = "vg-tooltip-element"
+      tooltip.classList.add("visible")
+      document.body.appendChild(tooltip)
+
+      try {
+        render(<Metric {...getProps({ chartData })} />)
+        // The browser fires pointercancel when a touch turns into a scroll.
+        document.body.dispatchEvent(
+          new Event("pointercancel", { bubbles: true })
+        )
+
+        expect(tooltip.classList.contains("visible")).toBe(isTooltipVisible)
+      } finally {
+        tooltip.remove()
+      }
+    })
+
     it("passes chart data presence to useCalculatedDimensions", () => {
       const withChart = getProps({
         chartData: [1, 2, 3],

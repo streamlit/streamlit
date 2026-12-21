@@ -231,3 +231,17 @@ with grid_cell_grid.cell():
 grid_cell_grid.markdown("Beside the grid cell chart")
 
 st.markdown("After the grid cell chart")
+
+with st.container(horizontal=True, height=180, key="horizontal_stretch_echarts"):
+    st.echarts_chart(
+        {
+            "xAxis": {"type": "category", "data": ["a", "b", "c"]},
+            "yAxis": {"type": "value"},
+            "series": [{"type": "bar", "data": [3, 1, 2]}],
+            "animation": False,
+        },
+        height="stretch",
+    )
+    st.markdown("Beside the stretch ECharts chart")
+
+st.markdown("After the horizontal stretch ECharts chart")

@@ -1307,8 +1307,14 @@ class TestUvicornRunner:
         with patch("streamlit.web.bootstrap._print_url") as print_url:
             yield print_url
 
+    @pytest.fixture(autouse=True)
+    def _mock_skills_tip(self) -> Iterator[mock.MagicMock]:
+        """Keep the startup skills tip (and its home-dir scan) out of runner tests."""
+        with patch("streamlit.web.bootstrap._maybe_print_skills_recommendation") as tip:
+            yield tip
+
     def test_run_starts_uvicorn_server_with_bound_socket(
-        self, _mock_print_url: mock.MagicMock
+        self, _mock_print_url: mock.MagicMock, _mock_skills_tip: mock.MagicMock
     ) -> None:
         """Test that run() starts uvicorn with a Streamlit-bound socket."""
         mock_socket = mock.MagicMock(spec=socket.socket)
@@ -1344,6 +1350,8 @@ class TestUvicornRunner:
             assert uvicorn_config.host == "::"
             assert uvicorn_config.port == 8502
             _mock_print_url.assert_called_once_with(is_running_hello=False)
+            # st.App launchers print the same startup tip as `streamlit run`.
+            _mock_skills_tip.assert_called_once_with()
             uvicorn_instance.run.assert_called_once_with(sockets=[mock_socket])
             mock_socket.close.assert_called_once()
 
@@ -1505,13 +1513,14 @@ class TestUvicornRunner:
 
 @pytest.fixture
 def runner_env() -> Iterator[mock.MagicMock]:
-    """Isolate UvicornRunner from URL printing, uvicorn kwargs, and config writes.
+    """Isolate UvicornRunner from startup output, uvicorn kwargs, and config writes.
 
     Yields the mock that replaces ``config.set_option`` so tests can assert on
     port updates without leaking them into other tests.
     """
     with (
         patch("streamlit.web.bootstrap._print_url"),
+        patch("streamlit.web.bootstrap._maybe_print_skills_recommendation"),
         patch(
             "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
             return_value={},

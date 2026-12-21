@@ -70,6 +70,7 @@ import {
   StyledVegaLiteChartContainer,
   StyledVegaLiteChartTooltips,
 } from "./styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "./useHideVegaTooltipOnTouchScroll"
 import { useVegaElementPreprocessor } from "./useVegaElementPreprocessor"
 import { useVegaEmbed } from "./useVegaEmbed"
 
@@ -405,6 +406,8 @@ const ArrowVegaLiteChart: FC<Props> = ({
     exportToPng,
     isViewReady,
   } = useVegaEmbed(element, widgetMgr, fragmentId)
+
+  useHideVegaTooltipOnTouchScroll()
 
   const { data, datasets, spec, baseSpecKey } = element
   const { isCopied, copyToClipboard } = useCopyToClipboard()

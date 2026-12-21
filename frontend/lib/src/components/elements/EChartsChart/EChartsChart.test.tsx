@@ -33,6 +33,11 @@ import {
   streamlit,
 } from "@streamlit/protobuf"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
+import { Direction } from "~lib/components/core/Layout/utils"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import type * as LazyReadOnlyGridModule from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
 import type * as FormClearHelperModule from "~lib/components/widgets/Form/FormClearHelper"
@@ -1340,6 +1345,139 @@ describe("EChartsChart", () => {
       /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}_chart\.svg$/
     )
     clickSpy.mockRestore()
+  })
+
+  describe("stretch height floor", () => {
+    const DEFAULT_CHART_HEIGHT_FLOOR = "min-height: 21.875rem;"
+    const stretchHeight = { useStretch: true }
+    const definiteHeightContext: IFlexContext = {
+      direction: Direction.VERTICAL,
+      isInHorizontalLayout: false,
+      isDirectlyInColumn: false,
+      isInRoot: false,
+      isInContentWidthContainer: false,
+      hasDefiniteHeight: true,
+    }
+
+    const PRINT_FLOOR_PATTERN = /@media print\{[^{}]*\{min-height:21\.875rem/
+
+    /** The chart root is the only top-level node while the table is closed. */
+    const getChartRoot = (container: HTMLElement): Element | null => {
+      const root = container.firstElementChild
+      expect(root).toContainElement(screen.getByTestId("stEChartsChart"))
+      return root
+    }
+
+    /** The CSS rules emotion injected for an element's class names. */
+    const getInjectedCss = (element: Element | null): string => {
+      const classNames = [...(element?.classList ?? [])]
+      return [...document.querySelectorAll("style")]
+        .map(style => style.textContent ?? "")
+        .filter(css => classNames.some(name => css.includes(`.${name}`)))
+        .join("\n")
+    }
+
+    it("keeps the default height as a floor without a definite-height parent", () => {
+      const { container } = render(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      expect(getChartRoot(container)).toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
+    })
+
+    it.each([
+      ["vertical", definiteHeightContext, false],
+      [
+        "horizontal",
+        {
+          ...definiteHeightContext,
+          direction: Direction.HORIZONTAL,
+          isInHorizontalLayout: true,
+        },
+        true,
+      ],
+    ])(
+      "drops the on-screen floor inside a definite-height %s parent",
+      (_, flexContext, hasPrintFloor) => {
+        const { container } = render(
+          <FlexContext.Provider value={flexContext}>
+            <Wrapper element={createElement()} heightConfig={stretchHeight} />
+          </FlexContext.Provider>
+        )
+
+        const root = getChartRoot(container)
+        expect(root).not.toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
+        expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+        // Print releases the height of a stacked horizontal container, so
+        // only horizontal parents restore the floor in print.
+        expect(PRINT_FLOOR_PATTERN.test(getInjectedCss(root))).toBe(
+          hasPrintFloor
+        )
+      }
+    )
+
+    it("hides the chart while a definite-height parent leaves it no height", () => {
+      const renderChart = (): ReactElement => (
+        <FlexContext.Provider value={definiteHeightContext}>
+          <Wrapper element={createElement()} heightConfig={stretchHeight} />
+        </FlexContext.Provider>
+      )
+      const getDownloadButton = (): HTMLElement | null =>
+        screen.queryByRole("button", { name: "Download as PNG" })
+      const { rerender } = render(renderChart())
+      const chart = screen.getByTestId("stEChartsChart")
+      expect(chart).toBeVisible()
+      expect(getDownloadButton()).toBeInTheDocument()
+      const initCalls = mockInit.mock.calls.length
+      const disposeCalls = mockChart.dispose.mock.calls.length
+
+      dimensionsHolder.height = 0
+      rerender(renderChart())
+      expect(chart).not.toBeVisible()
+      // Clipping keeps the last canvas out of a scrolling parent's area.
+      expect(chart).toHaveStyle("overflow: hidden")
+      // No hidden toolbar buttons stay in the tab order.
+      expect(screen.queryAllByRole("button")).toHaveLength(0)
+
+      // The same instance shows and resizes once the chart has room again.
+      mockChart.resize.mockClear()
+      dimensionsHolder.height = 200
+      rerender(renderChart())
+      expect(chart).toBeVisible()
+      expect(chart).not.toHaveStyle("overflow: hidden")
+      expect(getDownloadButton()).toBeInTheDocument()
+      expect(mockChart.resize).toHaveBeenCalledTimes(1)
+      expect(mockInit).toHaveBeenCalledTimes(initCalls)
+      expect(mockChart.dispose).toHaveBeenCalledTimes(disposeCalls)
+    })
+
+    it("keeps the chart visible at 0px without a definite-height parent", () => {
+      // The floor keeps the chart sized here, so 0px is only a transient
+      // measurement during a reflow.
+      const { rerender } = render(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      dimensionsHolder.height = 0
+      rerender(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+    })
+
+    it("has no floor for a pixel height", () => {
+      const { container } = render(
+        <Wrapper
+          element={createElement()}
+          heightConfig={{ pixelHeight: 200 }}
+        />
+      )
+
+      expect(getChartRoot(container)).not.toHaveStyle(
+        DEFAULT_CHART_HEIGHT_FLOOR
+      )
+    })
   })
 
   describe("Arrow datasets", () => {

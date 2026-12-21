@@ -75,7 +75,7 @@ export interface SkillsInstallCalloutProps {
 }
 
 /**
- * A single "Install Streamlit skills" call-to-action shown below an error box
+ * A single "Enable skills" call-to-action shown below an error box
  * during local development. It only renders when the server has detected an AI
  * coding agent that lacks Streamlit's skills, so the copy speaks to that agent:
  * a one-click way to give it version-matched Streamlit knowledge at the moment
@@ -149,7 +149,7 @@ function SkillsInstallCallout({
       .catch((error: unknown) => {
         setStatus("error")
         setErrorMessage(
-          error instanceof Error ? error.message : "Failed to install skills."
+          error instanceof Error ? error.message : "Failed to enable skills."
         )
       })
   }, [isInstalling, onInstall])
@@ -168,12 +168,12 @@ function SkillsInstallCallout({
     ? // Prefer the server's detail — it reports WHERE skills landed and, more
       // importantly, names any skill it had to skip. A partial install must not
       // be confirmed as an unqualified success.
-      successDetail || "Skills installed — your AI assistant is ready to help."
+      successDetail || "Skills enabled — your AI assistant is ready to help."
     : isInstalling
-      ? "Installing Streamlit’s skills…"
+      ? "Enabling Streamlit’s skills…"
       : isError
-        ? `Couldn’t install skills. ${errorMessage}`
-        : "Install Streamlit’s skills so your AI assistant can fix errors like this."
+        ? `Couldn’t enable skills. ${errorMessage}`
+        : "Enable Streamlit’s skills so your AI assistant can fix errors like this."
 
   // Hide (don't permanently dismiss) an idle callout while it isn't eligible —
   // the mutually exclusive toast is up, the server stopped recommending, or
@@ -211,7 +211,7 @@ function SkillsInstallCallout({
           onClick={handleInstall}
           aria-disabled={isInstalling || undefined}
         >
-          {isInstalling ? "Installing…" : isError ? "Retry" : "Install skills"}
+          {isInstalling ? "Enabling…" : isError ? "Retry" : "Enable skills"}
         </StyledSkillsInstallCalloutButton>
       )}
     </StyledSkillsInstallCallout>
