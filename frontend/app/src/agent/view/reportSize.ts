@@ -18,6 +18,7 @@ import type { McpViewHost } from "@streamlit/connection"
 
 const MAIN_CONTENT_SELECTOR = '[data-testid="stMainBlockContainer"]'
 const BOTTOM_CONTENT_SELECTOR = '[data-testid="stBottom"]'
+const CONTENT_SELECTORS = [MAIN_CONTENT_SELECTOR, BOTTOM_CONTENT_SELECTOR]
 
 /**
  * The height of the app's content, or 0 while it cannot be told. The app sets
@@ -51,7 +52,7 @@ export function reportSize(
 ): void {
   let reported = 0
   let scheduled = false
-  let observed: Element | null = null
+  const observed = new Set<Element>()
 
   // The content's size changes when the app lays out its elements.
   const resizeObserver = new ResizeObserver(() => {
@@ -60,10 +61,12 @@ export function reportSize(
 
   function report(): void {
     scheduled = false
-    const content = document.querySelector(MAIN_CONTENT_SELECTOR)
-    if (content !== null && content !== observed) {
-      observed = content
-      resizeObserver.observe(content)
+    for (const selector of CONTENT_SELECTORS) {
+      const content = document.querySelector(selector)
+      if (content !== null && !observed.has(content)) {
+        observed.add(content)
+        resizeObserver.observe(content)
+      }
     }
     const height = measure()
     if (height > 0 && height !== reported) {
@@ -79,13 +82,9 @@ export function reportSize(
     }
   }
 
-  // The content container appears only after the app has rendered.
-  const mutationObserver = new MutationObserver(() => {
-    if (document.querySelector(MAIN_CONTENT_SELECTOR) !== null) {
-      mutationObserver.disconnect()
-    }
-    schedule()
-  })
+  // The content containers appear only as the app renders, and the bottom one
+  // can appear after the main one without changing its size.
+  const mutationObserver = new MutationObserver(schedule)
   mutationObserver.observe(document.documentElement, {
     childList: true,
     subtree: true,
