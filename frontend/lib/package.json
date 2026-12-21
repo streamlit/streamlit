@@ -127,7 +127,7 @@
     "urlpattern-polyfill": "^10.1.0",
     "vega": "^6.4.2",
     "vega-embed": "^7.5.0",
-    "vega-interpreter": "^2.3.2",
+    "vega-interpreter": "^2.3.3",
     "vega-lite": "6.5.0",
     "vfile": "^6.0.0",
     "wavesurfer.js": "^8.1.2",
