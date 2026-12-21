@@ -835,6 +835,61 @@ describe("EChartsChart", () => {
     expect(screen.queryByTestId("stEChartsChartError")).not.toBeInTheDocument()
   })
 
+  it("keeps an active brush when re-theming fires an empty brushSelected", () => {
+    vi.useFakeTimers()
+    try {
+      const brush = {
+        brushId: "brush-0",
+        brushIndex: 0,
+        areas: [{ brushType: "lineX", coordRange: [0, 2] }],
+        selected: [],
+      }
+      widgetMgr.setElementState("chart-id", "brushSelection", [brush])
+      const element = createElement({
+        id: "chart-id",
+        selectionActivated: true,
+      })
+      const { rerender } = render(<Wrapper element={element} />)
+      // The restore's own hit-test listener is removed right away, so the one
+      // still bound is the selection handler.
+      const boundBrushSelected = mockChart.on.mock.calls.find(
+        ([eventName, handler]) =>
+          eventName === "brushSelected" &&
+          !mockChart.off.mock.calls.some(
+            ([offName, offHandler]) =>
+              offName === eventName && offHandler === handler
+          )
+      )?.[1] as ((params: unknown) => void) | undefined
+      expect(boundBrushSelected).toBeDefined()
+      // Like ECharts, `setTheme` rebuilds the brush model and fires an empty
+      // `brushSelected`.
+      mockChart.setTheme.mockImplementationOnce(() => {
+        boundBrushSelected?.({ batch: [{ ...brush, areas: [] }] })
+      })
+      const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
+      mockChart.dispatchAction.mockClear()
+
+      themeHolder.override = { ...mockTheme.emotion }
+      rerender(<Wrapper element={element} />)
+      vi.advanceTimersByTime(1_000)
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      // Neither the persisted brush nor the widget value is cleared, and the
+      // brush is drawn again.
+      expect(widgetMgr.getElementState("chart-id", "brushSelection")).toEqual([
+        brush,
+      ])
+      expect(setStringValueSpy).not.toHaveBeenCalled()
+      expect(mockChart.dispatchAction).toHaveBeenCalledWith({
+        type: "brush",
+        brushIndex: 0,
+        areas: brush.areas,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   describe("default visualMap color scale", () => {
     const { colors } = mockTheme.emotion
     const createVisualMapElement = (

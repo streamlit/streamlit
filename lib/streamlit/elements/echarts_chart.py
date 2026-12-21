@@ -1381,8 +1381,8 @@ class EChartsMixin:
             The ``"streamlit"`` theme can be partially customized through the
             configuration options ``theme.chartCategoricalColors``,
             ``theme.chartSequentialColors``, and
-            ``theme.chartDivergingColors``. A ``visualMap`` without its own
-            colors uses ``theme.chartSequentialColors``, or
+            ``theme.chartDivergingColors``. A ``visualMap`` without ``inRange``
+            or ``color`` uses ``theme.chartSequentialColors``, or
             ``theme.chartDivergingColors`` when every such ``visualMap`` in
             the chart has a ``min`` and ``max`` centered on zero (for example
             ``-1`` and ``1``). Selected items are outlined in the theme's text

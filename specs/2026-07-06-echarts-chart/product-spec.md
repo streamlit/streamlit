@@ -259,8 +259,8 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
 - **Separators and selection** — pie slices, sunburst segments, funnel stages, and heatmap cells
   are separated by the app background. Selected items are outlined in `textColor`, 2px on
   sunburst segments, funnel stages, heatmap cells, and treemap tiles. A selected pie slice keeps
-  ECharts' own feedback: it moves out of the pie. Stacked bars have no gaps, because ECharts insets bar borders on
-  every side, so dense stacked charts would lose their bars.
+  ECharts' own feedback: it moves out of the pie. Stacked bars get no gaps: ECharts insets bar
+  borders on every side, so dense stacked charts would lose their bars.
 - **Typography** — title, axis labels, legend, and tooltip use Streamlit's font family and sizes.
 - **Time labels** — on a `type: "time"` `xAxis`/`yAxis`, the axis tooltip header and axis
   pointer labels show a midnight value as a date (`2026-08-18`). ECharts picks one precision

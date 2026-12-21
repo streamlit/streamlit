@@ -332,9 +332,10 @@ export function useEChartsSelections(
   }, [chartId, element.selectionActivated, scriptRunId, widgetMgr])
 
   const clearBoundSelectionRef = useRef<(() => void) | null>(null)
-  // Suppress widget emits from programmatic restore dispatches so a data-only
-  // rerun cannot loop: ``restoreSelection`` runs while handlers are already
-  // bound, and ECharts fires ``selectchanged`` for ``dispatchAction("select")``.
+  // True while Streamlit dispatches selection actions or re-themes the chart
+  // (restore, clear, resize prune, `setTheme`). The bound handlers ignore the
+  // events ECharts fires meanwhile, so they don't commit as user gestures or
+  // make a data-only rerun loop.
   const isRestoringRef = useRef(false)
   const latestBrushSelectionRef = useRef<BrushSelection[]>([])
   const committedBrushSelectionRef = useRef<BrushSelection[]>([])

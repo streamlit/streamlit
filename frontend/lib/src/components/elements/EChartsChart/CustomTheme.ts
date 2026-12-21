@@ -408,13 +408,10 @@ export function buildStreamlitEChartsTheme(
     fontSize: bodyFontSize,
   }
   // ECharts outlines a selected item in a fixed dark gray that disappears on a
-  // dark background, and doesn't outline a selected sunburst segment or
-  // treemap tile at all. Body text stays near-black in light mode and turns
-  // light in dark mode, so the outline stays visible in both. Pies keep
-  // ECharts' select style: a selected slice moves out of the pie, which
-  // already shows the selection.
-  // `selectStyle` sets only the color and keeps ECharts' own outline width;
-  // `separatedSelectStyle` below widens it.
+  // dark background, and doesn't outline sunburst segments or treemap tiles at
+  // all. The body text color stays visible in both modes. `selectStyle` keeps
+  // ECharts' outline width and `separatedSelectStyle` widens it. Pies get
+  // neither, because a selected slice already moves out of the pie.
   const selectStyle = {
     select: {
       itemStyle: {
@@ -1210,11 +1207,11 @@ function verticalVisualMapRoom(
 }
 
 /**
- * True when ECharts colors this visualMap's series with the global
- * ``gradientColor``: it has no ``inRange`` (with any visual, even only
- * ``symbolSize``), no ``target.inRange``, and no legacy ``color`` list. See
- * ``completeVisualOption`` in ECharts' ``VisualMapModel``. ``outOfRange`` and
- * ``controller`` don't change this.
+ * True when ECharts falls back to the chart's ``gradientColor`` for this
+ * visualMap: it sets no ``inRange`` (even one that maps only ``symbolSize``),
+ * no ``target.inRange``, and no legacy ``color`` list. ``outOfRange`` and
+ * ``controller`` don't matter. See ``completeVisualOption`` in ECharts'
+ * ``VisualMapModel``.
  */
 function usesGradientColorFallback(
   visualMap: Record<string, unknown>
@@ -1300,7 +1297,7 @@ function hasVisualMapOverride(option: EChartsOptionObject): boolean {
  *   ``gradientColor`` per chart);
  * - the spec sets no ``gradientColor`` of its own;
  * - no timeline tick or ``media`` override redefines a visualMap, since those
- *   can change the range per tick.
+ *   can change the range per tick or viewport.
  */
 export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
   // Timeline specs nest the chart under `baseOption`, which ECharts reads
@@ -1311,6 +1308,8 @@ export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
   if (chart.gradientColor !== undefined || hasVisualMapOverride(option)) {
     return false
   }
+  // A map that sets only `target.inRange` doesn't count here, though its
+  // control bar still shows `gradientColor`.
   const colorMaps = toComponentList(chart.visualMap).filter(
     usesGradientColorFallback
   )

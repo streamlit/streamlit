@@ -915,7 +915,7 @@ describe("Streamlit theme resolved by ECharts", () => {
     }
   )
 
-  it("separates pie slices with the app background under a spec border color", () => {
+  it("separates pie slices with the app background unless the spec sets a border color", () => {
     const { colors } = darkTheme.emotion
     const data = [
       { name: "A", value: 3 },

@@ -1033,7 +1033,7 @@ with st.container(key="c_diverging_visual_map"):
 # The theme outlines a preselected treemap tile and sunburst segment in the
 # text color. The preselected pie slice moves out without an outline, and the
 # app background separates the pie slices.
-_selected_items: list[dict[str, Any]] = [
+_selection_demo_data: list[dict[str, Any]] = [
     {"name": "Alpha", "value": 40},
     {"name": "Beta", "value": 30, "selected": True},
     {"name": "Gamma", "value": 20},
@@ -1051,7 +1051,7 @@ with st.container(key="c_selected_outlines"):
                     "right": "68%",
                     "top": "10%",
                     "bottom": "10%",
-                    "data": _selected_items,
+                    "data": _selection_demo_data,
                 },
                 {
                     "type": "sunburst",
@@ -1067,7 +1067,7 @@ with st.container(key="c_selected_outlines"):
                                 {"name": "Alpha 2", "value": 15},
                             ],
                         },
-                        *_selected_items[1:],
+                        *_selection_demo_data[1:],
                     ],
                 },
                 {
@@ -1076,7 +1076,7 @@ with st.container(key="c_selected_outlines"):
                     "center": ["83%", "50%"],
                     "radius": [0, "35%"],
                     "label": {"show": False},
-                    "data": _selected_items,
+                    "data": _selection_demo_data,
                 },
             ],
             **_NO_ANIM,

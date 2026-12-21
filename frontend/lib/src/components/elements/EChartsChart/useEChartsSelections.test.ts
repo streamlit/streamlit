@@ -2046,7 +2046,8 @@ describe("useEChartsSelections", () => {
           (_id: string, key: string) =>
             key === "brushSelection" ? [brush] : undefined
         )
-        // Any committed value, so that an empty selection would be written.
+        // Seed a non-empty committed value so clearing the brush would call
+        // setStringValue.
         widgetMgr.getStringValue.mockReturnValue("committed brush selection")
         const emptyBrushSnapshots: unknown[] = []
         chart.on("brushSelected", (raw: unknown) => {
