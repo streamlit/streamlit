@@ -73,7 +73,7 @@ class MemorySessionStorage(SessionStorage):
         # Shut down expired sessions first. A caller that finds no session under
         # an ID may reuse the ID, and shutting the old session down later would
         # clear the uploads and caches the new session keeps under it.
-        _shut_down_sessions(self._cache.expire())
+        self._shut_down_expired_sessions()
         return self._cache.get(session_id, None)
 
     def save(self, session_info: SessionInfo) -> None:
@@ -125,11 +125,14 @@ class MemorySessionStorage(SessionStorage):
     def _expire_sessions(self) -> None:
         """Shut down expired sessions, then schedule the next expiry timer."""
         self._expiry_timer = None
+        self._shut_down_expired_sessions()
+        self._schedule_expiry()
+
+    def _shut_down_expired_sessions(self) -> None:
         # More sessions can expire while these shut down, so repeat until none
         # are left.
         while expired := self._cache.expire():
             _shut_down_sessions(expired)
-        self._schedule_expiry()
 
 
 def _shut_down_sessions(removed: list[tuple[str, SessionInfo]]) -> None:

@@ -238,6 +238,26 @@ def test_timer_shuts_down_session_that_expires_during_another_shutdown(
     loop.call_later.assert_called_once()
 
 
+def test_get_shuts_down_session_that_expires_during_another_shutdown() -> None:
+    """A lookup also shuts down a session that expired while it shut down another,
+    instead of reporting it missing while it stays stored.
+    """
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    slow = _create_session_info("slow")
+    _advance_clock_on_shutdown(slow, clock, 2)
+    other = _create_session_info("other")
+    store.save(slow)
+    clock.now += 1
+    store.save(other)
+
+    clock.now += 9.5
+    assert store.get("other") is None
+
+    slow.session.shutdown.assert_called_once()
+    other.session.shutdown.assert_called_once()
+
+
 @patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
 def test_save_keeps_session_that_expires_during_another_shutdown(
     mock_get_running_loop: MagicMock,
