@@ -28,6 +28,12 @@ const MIN_RETRY_DELAY_MS = 1000
 const MAX_RETRY_DELAY_MS = 10_000
 
 /**
+ * How many `view_load` calls in a row the host may fail before the bridge
+ * gives up. The waits between them are 1, 2, 4 and 8 seconds.
+ */
+const MAX_CONSECUTIVE_FAILURES = 5
+
+/**
  * The base URI the app sees in a view. The app needs one to build the paths it
  * sends, but a view has no server address: the host is the only way out. The
  * reserved `.invalid` domain makes a request that strays there fail at once.
@@ -155,6 +161,14 @@ export class McpBridgeConnection {
           return
         }
         failures += 1
+        if (failures >= MAX_CONSECUTIVE_FAILURES) {
+          // A result the host keeps refusing, such as one over its size
+          // limit, would otherwise leave the view loading forever.
+          this.setState(ConnectionState.DISCONNECTED_FOREVER, {
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return
+        }
         LOG.warn("view_load failed, retrying:", error)
         this.setState(ConnectionState.CONNECTING)
         await sleep(retryDelay(failures))

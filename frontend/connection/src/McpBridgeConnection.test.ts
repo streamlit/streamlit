@@ -241,6 +241,91 @@ describe("McpBridgeConnection", () => {
       expect(calls).toHaveLength(2)
     })
 
+    it("stops after five failed calls in a row and reports the error", async () => {
+      const polls = pollQueue()
+      const { calls, states, onConnectionError } = setup(polls.handler)
+      await flush()
+
+      // The waits between the five calls are 1, 2, 4 and 8 seconds.
+      for (const delay of [1000, 2000, 4000, 8000]) {
+        polls.fail(new Error("too large"))
+        await flush()
+        expect(states.at(-1)).toBe(ConnectionState.CONNECTING)
+        expect(onConnectionError).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(calls.length).toBeLessThan(5)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      expect(calls).toHaveLength(5)
+
+      polls.fail(new Error("too large"))
+      await flush()
+
+      expect(states.at(-1)).toBe(ConnectionState.DISCONNECTED_FOREVER)
+      expect(onConnectionError).toHaveBeenCalledTimes(1)
+      expect(onConnectionError).toHaveBeenCalledWith({ message: "too large" })
+
+      // Nothing is asked for after that.
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(calls).toHaveLength(5)
+    })
+
+    it("counts only consecutive failures: a success resets the count", async () => {
+      const polls = pollQueue()
+      const { calls, states, onConnectionError } = setup(polls.handler)
+      await flush()
+
+      // Four failures, then a result with more to load.
+      for (const delay of [1000, 2000, 4000, 8000]) {
+        polls.fail(new Error("network"))
+        await flush()
+        await vi.advanceTimersByTimeAsync(delay)
+      }
+      expect(calls).toHaveLength(5)
+      polls.answer(loaded("2"))
+      await flush()
+      expect(calls).toHaveLength(6)
+
+      // The count started over, so four more failures still retry, and the
+      // wait is the first one again.
+      polls.fail(new Error("network"))
+      await flush()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls).toHaveLength(7)
+      for (const delay of [2000, 4000, 8000]) {
+        polls.fail(new Error("network"))
+        await flush()
+        await vi.advanceTimersByTimeAsync(delay)
+      }
+      expect(calls).toHaveLength(10)
+      expect(states.at(-1)).toBe(ConnectionState.CONNECTING)
+      expect(onConnectionError).not.toHaveBeenCalled()
+
+      polls.answer(loaded(null))
+      await flush()
+      expect(states.at(-1)).toBe(ConnectionState.CONNECTED)
+    })
+
+    it("ends at once on a tool error, after earlier failed calls", async () => {
+      const polls = pollQueue()
+      const { calls, states, onConnectionError } = setup(polls.handler)
+      await flush()
+      polls.fail(new Error("network"))
+      await flush()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls).toHaveLength(2)
+
+      polls.fail(new McpToolError("invalid_request", "refused cursor"))
+      await flush()
+
+      expect(states.at(-1)).toBe(ConnectionState.DISCONNECTED_FOREVER)
+      expect(onConnectionError).toHaveBeenCalledWith({
+        message: "refused cursor",
+      })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(calls).toHaveLength(2)
+    })
+
     it("stops loading and reports disconnected after disconnect", async () => {
       const polls = pollQueue()
       const { connection, calls, states } = setup(polls.handler)
