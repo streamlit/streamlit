@@ -485,11 +485,13 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: boundContextUrl(stripQueryString(window.location.href)),
+      contextPageUrl: boundContextUrl(
+        stripQueryAndFragment(window.location.href)
+      ),
       contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
       contextPageReferrer: boundContextUrl(
-        stripQueryString(document.referrer)
+        stripQueryAndFragment(document.referrer)
       ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
@@ -544,19 +546,20 @@ export class MetricsManager {
 }
 
 /**
- * Remove the query string from a URL, because URLs can carry tokens, session
- * state, or user identifiers. Page profile events report embed state in
- * dedicated fields instead. Returns unparseable URLs unchanged.
+ * Remove the query string and fragment from a URL, because URLs can carry
+ * tokens, session state, or user identifiers. Page profile events report
+ * embed state in dedicated fields instead. Returns unparseable URLs unchanged.
  */
-function stripQueryString(url: string): string {
-  // Skips parsing the common query-less URLs, including the empty referrer
-  // of a direct page load, which `new URL` would throw on.
-  if (!url.includes("?")) {
+function stripQueryAndFragment(url: string): string {
+  // Skips parsing the common URLs without a query or fragment, including the
+  // empty referrer of a direct page load, which `new URL` would throw on.
+  if (!/[?#]/.test(url)) {
     return url
   }
   try {
     const parsed = new URL(url)
     parsed.search = ""
+    parsed.hash = ""
     return parsed.href
   } catch {
     return url

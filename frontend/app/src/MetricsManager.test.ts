@@ -1241,27 +1241,27 @@ describe("page context bounds", () => {
   })
 
   it("sends normal-sized values unchanged", async () => {
-    window.history.replaceState(null, "", "/app/page#section")
+    window.history.replaceState(null, "", "/app/page")
     setReferrer("https://example.com/from")
     document.title = "My app"
 
     const event = await buildViewReport()
 
-    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
+    expect(event.contextPageUrl).toBe(`${origin}/app/page`)
     expect(event.contextPageReferrer).toBe("https://example.com/from")
     expect(event.contextPageTitle).toBe("My app")
   })
 
-  it("drops all query params from the page URL", async () => {
+  it("drops the query string and fragment from the page URL", async () => {
     window.history.replaceState(
       null,
       "",
-      "/app/page?token=secret&userid=42&embed=true&embed_options=dark_theme#section"
+      "/app/page?token=secret&userid=42&embed=true&embed_options=dark_theme#access_token=secret"
     )
 
     const event = await buildViewReport()
 
-    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
+    expect(event.contextPageUrl).toBe(`${origin}/app/page`)
     expect(event.contextPagePath).toBe("/app/page")
   })
 
@@ -1274,15 +1274,15 @@ describe("page context bounds", () => {
   })
 
   it.each([
-    [`${origin}/other?token=secret#top`, `${origin}/other#top`],
+    [`${origin}/other?token=secret#top`, `${origin}/other`],
     ["https://example.com/other?token=secret", "https://example.com/other"],
-    [`${origin}/other?state=${longState}#top`, `${origin}/other#top`],
+    [`${origin}/other?state=${longState}#top`, `${origin}/other`],
     [
       `https://example.com/other?state=${longState}`,
       "https://example.com/other",
     ],
   ])(
-    "drops the query string from the referrer %#",
+    "drops the query string and fragment from the referrer %#",
     async (referrer, expected) => {
       setReferrer(referrer)
 
@@ -1302,13 +1302,14 @@ describe("page context bounds", () => {
   })
 
   it("truncates a URL that is still too long without its query string", async () => {
-    window.history.replaceState(null, "", `/app?x=1#${longState}`)
+    window.history.replaceState(null, "", `/app/${longState}?x=1#top`)
 
     const event = await buildViewReport()
 
     expect(event.contextPageUrl).toHaveLength(MAX_CONTEXT_URL_LENGTH)
-    expect(event.contextPageUrl.startsWith(`${origin}/app#aaa`)).toBe(true)
+    expect(event.contextPageUrl.startsWith(`${origin}/app/aaa`)).toBe(true)
     expect(event.contextPageUrl).not.toContain("?x=1")
+    expect(event.contextPageUrl).not.toContain("#top")
   })
 
   it("truncates a long title", async () => {
