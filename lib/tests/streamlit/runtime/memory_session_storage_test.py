@@ -15,10 +15,14 @@
 from __future__ import annotations
 
 import unittest
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 from streamlit.runtime.caching.ttl_cache import TTLCache
 from streamlit.runtime.memory_session_storage import MemorySessionStorage
+
+if TYPE_CHECKING:
+    from streamlit.runtime.session_manager import SessionInfo
 
 
 class MemorySessionStorageTest(unittest.TestCase):
@@ -147,6 +151,58 @@ def test_timer_does_not_shut_down_resumed_session(
     resumed.session.shutdown.assert_not_called()
     # No new timer is scheduled while the storage is empty.
     loop.call_later.assert_called_once()
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_timer_that_fires_early_reschedules_until_session_expires(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """A timer that fires just before the session expires schedules another one,
+    also when the session expires right after the expiry check.
+    """
+    loop = mock_get_running_loop.return_value
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    session_info = _create_session_info("expiring")
+    store.save(session_info)
+    original_expire = store._cache.expire
+
+    def expire_then_pass_expiry(
+        at_time: float | None = None,
+    ) -> list[tuple[str, SessionInfo]]:
+        removed = original_expire(at_time)
+        clock.now = 110.001
+        return removed
+
+    clock.now = 109.999
+    with patch.object(store._cache, "expire", side_effect=expire_then_pass_expiry):
+        store._expire_sessions()
+
+    session_info.session.shutdown.assert_not_called()
+    assert loop.call_later.call_count == 2
+    assert loop.call_later.call_args.args == (0, store._expire_sessions)
+
+    store._expire_sessions()
+    session_info.session.shutdown.assert_called_once()
+
+
+def test_get_shuts_down_expired_sessions() -> None:
+    """A lookup shuts down expired sessions, so a caller can reuse an ID it doesn't
+    find without a later expiry clearing the new session's files and caches.
+    """
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    expired = _create_session_info("expired")
+    store.save(expired)
+    clock.now += 5
+    live = _create_session_info("live")
+    store.save(live)
+
+    clock.now += 6
+    assert store.get("expired") is None
+
+    expired.session.shutdown.assert_called_once()
+    live.session.shutdown.assert_not_called()
 
 
 def _advance_clock_on_shutdown(

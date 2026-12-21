@@ -70,6 +70,10 @@ class MemorySessionStorage(SessionStorage):
         self._expiry_timer: asyncio.TimerHandle | None = None
 
     def get(self, session_id: str) -> SessionInfo | None:
+        # Shut down expired sessions first. A caller that finds no session under
+        # an ID may reuse the ID, and shutting the old session down later would
+        # clear the uploads and caches the new session keeps under it.
+        _shut_down_sessions(self._cache.expire())
         return self._cache.get(session_id, None)
 
     def save(self, session_info: SessionInfo) -> None:
@@ -82,7 +86,7 @@ class MemorySessionStorage(SessionStorage):
         if session_id not in self._cache and len(self._cache) >= self._cache.maxsize:
             removed.append(self._cache.popitem())
         self._cache[session_id] = session_info
-        self._schedule_expiry(saved_session_id=session_id)
+        self._schedule_expiry()
         _shut_down_sessions(removed)
 
     def delete(self, session_id: str) -> None:
@@ -91,26 +95,22 @@ class MemorySessionStorage(SessionStorage):
     def list(self) -> list[SessionInfo]:  # ty: ignore[invalid-type-form]
         return list(self._cache.values())
 
-    def _schedule_expiry(self, saved_session_id: str | None = None) -> None:
+    def _schedule_expiry(self) -> None:
         """Schedule a timer that shuts down the oldest session once it expires.
 
-        Reads skip expired entries without removing them, so without this timer,
-        an expired session would keep its uploaded files and session-scoped caches
-        until another session disconnects. ``saved_session_id`` is the session
-        that ``save()`` just stored, which iterating the cache skips once it has
-        expired.
+        An expired session stays stored until a save or lookup removes it, so
+        without this timer, it would keep its uploaded files and session-scoped
+        caches until the next connection or disconnection.
         """
         # Every entry has the same TTL, so a pending timer fires no later than the
         # oldest entry expires.
         if self._expiry_timer is not None:
             return
-        # Iterating the cache skips expired entries, so fall back to the session
-        # that was just saved: with a TTL of 0, it has already expired.
-        oldest_session_id = next(iter(self._cache), saved_session_id)
-        if oldest_session_id is None:
-            return
-        expires_at = self._cache.expiration(oldest_session_id)
-        if expires_at is None:  # pragma: no cover - defensive
+        # This includes an expired session that is still stored: a timer can fire
+        # just before the session expires, and a TTL of 0 stores sessions that
+        # have already expired.
+        expires_at = self._cache.next_expiration()
+        if expires_at is None:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -125,8 +125,8 @@ class MemorySessionStorage(SessionStorage):
     def _expire_sessions(self) -> None:
         """Shut down expired sessions, then schedule the next expiry timer."""
         self._expiry_timer = None
-        # More sessions can expire while these shut down, and scheduling the timer
-        # skips expired sessions, so repeat until none are left.
+        # More sessions can expire while these shut down, so repeat until none
+        # are left.
         while expired := self._cache.expire():
             _shut_down_sessions(expired)
         self._schedule_expiry()
