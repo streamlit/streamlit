@@ -1385,9 +1385,9 @@ class EChartsMixin:
             colors uses ``theme.chartSequentialColors``, or
             ``theme.chartDivergingColors`` when every such ``visualMap`` in
             the chart has a ``min`` and ``max`` centered on zero (for example
-            ``-1`` and ``1``). Sankey nodes skip
-            sequential colors with less than 3:1 contrast against the
-            background. Selected items are outlined in the theme's text color.
+            ``-1`` and ``1``). Sankey nodes skip sequential colors with less
+            than 3:1 contrast against the background but keep at least two
+            colors. Selected items are outlined in the theme's text color.
             Font configuration options are also applied, and long tooltip
             numbers are shortened unless you set ``tooltip.valueFormatter`` or
             ``tooltip.formatter`` (see the formatting note above). Time, value,
@@ -1469,13 +1469,16 @@ class EChartsMixin:
             reported in ``areas`` and survive resizes. A brush without an
             axis, grid, or geo target only has pixel geometry, so its regions
             are omitted from ``areas`` and dropped when the chart resizes.
-            ECharts selects points by item name, and names items on a category
-            axis after their category. In a heatmap or a scatter plot on a
-            category axis, a click then selects every item of that category.
-            To select single items, add a column with a unique name per row,
-            point ``encode.itemName`` at it, and set ``visualMap.dimension``
-            to your value column (a ``visualMap`` maps the last column by
-            default).
+
+            In a heatmap or a scatter plot on a category axis, a click selects
+            every item in that category, for example a whole column of a
+            heatmap, because ECharts selects points by item name and names
+            category-axis items after their category. To select single items,
+            add a column with a unique name per row and point
+            ``encode.itemName`` at it. If the chart has a ``visualMap``, also
+            set ``visualMap.dimension`` to your value column, since a
+            ``visualMap`` maps the last column by default.
+
             Selected data is grouped by series in ``EChartsState.selection.selected``,
             and brush geometry is returned in ``EChartsState.selection.areas``.
             Selections are re-applied visually after reruns. Double-click the

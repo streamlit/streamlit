@@ -306,8 +306,8 @@ const ECHARTS_TITLE_ITEM_GAP_PX = 10
 const ECHARTS_BREADCRUMB_HEIGHT_PX = 22
 
 /**
- * Outline width of a selected item that ECharts would otherwise outline thinly
- * or not at all. Matches ECharts' own select outline on bars.
+ * Outline width for selected items whose ECharts outline is too thin to see or
+ * missing. Matches ECharts' own select outline on bars.
  */
 const SELECTED_OUTLINE_WIDTH_PX = 2
 
@@ -436,7 +436,8 @@ export function buildStreamlitEChartsTheme(
   // dark background, and doesn't outline a selected pie slice, sunburst
   // segment, or treemap tile at all. Body text stays near-black in light mode
   // and turns light in dark mode, so the outline stays visible in both.
-  // `selectStyle` keeps ECharts' own outline width.
+  // `selectStyle` sets only the color and keeps ECharts' own outline width;
+  // `separatedSelectStyle` below widens it.
   const selectStyle = {
     select: {
       itemStyle: {

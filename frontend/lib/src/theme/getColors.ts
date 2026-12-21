@@ -304,8 +304,8 @@ function defaultCategoricalColorsArray(
 
 /**
  * Color for falling values in charts, such as falling candles and waterfall
- * decreases. It is the theme's `redColor`, which `st.metric` sparklines use
- * too, so a configured red reaches charts.
+ * decreases: the theme's `redColor`, the same red `st.metric` sparklines use,
+ * so `theme.redColor` also recolors charts.
  */
 export function getDecreasingRed(theme: EmotionTheme): string {
   return theme.colors.redColor
@@ -313,8 +313,8 @@ export function getDecreasingRed(theme: EmotionTheme): string {
 
 /**
  * Color for rising values in charts, such as rising candles and waterfall
- * increases. It is the theme's `greenColor`, which `st.metric` sparklines use
- * too, so a configured green reaches charts.
+ * increases: the theme's `greenColor`, the same green `st.metric` sparklines
+ * use, so `theme.greenColor` also recolors charts.
  */
 export function getIncreasingGreen(theme: EmotionTheme): string {
   return theme.colors.greenColor

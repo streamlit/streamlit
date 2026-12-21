@@ -251,8 +251,9 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
   `redColor` (falling), like `st.plotly_chart` and `st.metric` sparklines.
   - The diverging palette's first entry maps to `min` and its last to `max`, matching
     `st.plotly_chart` and `st.vega_lite_chart`.
-  - A spec `gradientColor`, a `pieces` or `categories` map, a mix with another range, or a
-    timeline or `media` visualMap override keeps the sequential palette.
+  - A spec `gradientColor` takes precedence over both palettes. Without one, a `pieces` or
+    `categories` map, a mix with another range, or a timeline or `media` visualMap override
+    keeps the sequential palette.
   - ECharts has no visualMap midpoint, so an asymmetric signed range (for example `-0.2` to
     `1`) stays sequential.
   - Sankey nodes use the sequential palette without the entries below 3:1 contrast against

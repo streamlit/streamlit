@@ -3000,7 +3000,8 @@ _create_theme_options(
 
         The ten colors create a diverging color scale, typically used for data
         with a meaningful midpoint. These colors apply to Plotly, Altair, and
-        Vega-Lite charts.
+        Vega-Lite charts. ECharts charts with the Streamlit theme use them for
+        visual maps whose range is centered on zero.
 
         Invalid color strings are skipped. If there are not exactly ten
         valid colors specified, Streamlit uses a default set of colors.

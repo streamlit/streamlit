@@ -216,6 +216,13 @@ export interface UseEChartsSelectionsOutput {
    * a restored brush hits, it commits the new hits.
    */
   restoreSelection: (chart: EChartsSelectionInstance) => void
+  /**
+   * Run ``run`` without treating the selection events it fires as user
+   * gestures. ``setTheme`` rebuilds the brush model and fires
+   * ``brushSelected`` with no areas, which would otherwise commit as a
+   * cleared brush before ``restoreSelection`` redraws it.
+   */
+  runWithoutSelectionEvents: (run: () => void) => void
   /** Clear the selection (widget state + persisted selection element state). */
   onFormCleared: () => void
   /**
@@ -514,6 +521,15 @@ export function useEChartsSelections(
       writeSelection,
     ]
   )
+
+  const runWithoutSelectionEvents = useCallback((run: () => void): void => {
+    isRestoringRef.current = true
+    try {
+      run()
+    } finally {
+      isRestoringRef.current = false
+    }
+  }, [])
 
   const clearSelection = useCallback(
     (chart: EChartsSelectionInstance | null): void => {
@@ -1010,6 +1026,7 @@ export function useEChartsSelections(
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
   }

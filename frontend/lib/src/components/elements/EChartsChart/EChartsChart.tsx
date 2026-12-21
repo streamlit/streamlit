@@ -408,8 +408,8 @@ export function EChartsChart({
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
 
-  // Memoized as a boolean, so a new spec calls `setTheme` only when it flips
-  // the default visualMap scale.
+  // A boolean, so `themeArg` (and the `setTheme` effect) changes only when a
+  // new spec flips the default visualMap scale, not on every spec change.
   const usesDivergingScale = useMemo(
     () =>
       element.theme === STREAMLIT_THEME &&
@@ -439,6 +439,7 @@ export function EChartsChart({
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
   } = useEChartsSelections(element, widgetMgr, fragmentId, disabled, option)
@@ -591,7 +592,7 @@ export function EChartsChart({
 
   // Re-theme in place when the app switches between light and dark, or when a
   // new spec flips the default visualMap scale between sequential and
-  // diverging. ECharts 6's `setTheme` keeps the current option model, so this
+  // diverging. ECharts 6's `setTheme` keeps the current option, so this
   // avoids the dispose/re-init flash and the entry-animation replay a recreate
   // would cause. On a spec change it runs before the option effect below, in
   // the same effect flush, so only the new spec is painted. `"default"` is
@@ -609,16 +610,25 @@ export function EChartsChart({
     }
 
     try {
-      chartInstance.setTheme(themeArg ?? "default")
+      // Re-theming rebuilds the models, which drops the native select and
+      // brush state and fires an empty `brushSelected`. Ignore that event and
+      // put the persisted selection back.
+      runWithoutSelectionEvents(() => {
+        chartInstance.setTheme(themeArg ?? "default")
+      })
       appliedThemeRef.current = themeArg
       setOpError("theme", null)
-      // Re-theming re-runs the render pipeline, which drops the native
-      // select/brush visuals, so put them back.
       restoreSelection(chartInstance)
     } catch (error) {
       setOpError("theme", error)
     }
-  }, [chartInstance, themeArg, restoreSelection, setOpError])
+  }, [
+    chartInstance,
+    themeArg,
+    runWithoutSelectionEvents,
+    restoreSelection,
+    setOpError,
+  ])
 
   // Apply the option whenever it (or the underlying instance) changes. Skips
   // no-op setOption calls so unrelated reruns don't replay entry animations,
