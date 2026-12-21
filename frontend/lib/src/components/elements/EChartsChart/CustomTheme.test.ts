@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { getContrast, parseToRgba, transparentize } from "color2k"
+import { parseToRgba, transparentize } from "color2k"
 import * as echarts from "echarts"
 import type { EChartsOption, EChartsType } from "echarts"
 
@@ -205,77 +205,15 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(radar.axisName.color).toBe(theme.colors.fadedText70)
   })
 
-  it.each([
-    // The light ramp runs from near-white to dark blue, so its light end goes.
-    ["light", lightTheme.emotion, 6],
-    // The dark ramp runs from dark blue to near-white, so its dark end goes.
-    ["dark", darkTheme.emotion, 2],
-  ] as const)(
-    "seeds %s sankey nodes from the sequential palette entries that contrast with the background",
-    (_name, emotionTheme, droppedEntries) => {
-      const { colors } = emotionTheme
-      const echartsTheme = buildStreamlitEChartsTheme(emotionTheme)
+  it("themes sankey links and seeds nodes from the sequential palette", () => {
+    const echartsTheme = buildStreamlitEChartsTheme(theme)
 
-      const sankey = echartsTheme.sankey as {
-        color: string[]
-        lineStyle: Record<string, unknown>
-      }
-      expect(sankey.color).toEqual(
-        colors.chartSequentialColors.slice(droppedEntries)
-      )
-      for (const color of sankey.color) {
-        expect(getContrast(color, colors.bgColor)).toBeGreaterThanOrEqual(3)
-      }
-      // Must NOT happen: the visualMap scale loses its low end too.
-      expect(echartsTheme.gradientColor).toEqual([
-        ...colors.chartSequentialColors,
-      ])
-      expect(sankey.lineStyle.color).toBe(colors.fadedText70)
-    }
-  )
-
-  it.each([
-    [
-      "keeps the two highest-contrast entries when only one passes",
-      lightTheme.emotion,
-      ["#fff7ec", "#fee8c8", "#fdd49e", "#fdbb84", "#fc8d59", "#e34a33"],
-      ["#fc8d59", "#e34a33"],
-    ],
-    [
-      "keeps the two highest-contrast entries when none passes",
-      lightTheme.emotion,
-      ["#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6"],
-      ["#9ecae1", "#6baed6"],
-    ],
-    [
-      "drops the dark end of a ramp on a dark background",
-      darkTheme.emotion,
-      ["#08306b", "#08519c", "#2171b5", "#4292c6", "#6baed6", "#9ecae1"],
-      ["#2171b5", "#4292c6", "#6baed6", "#9ecae1"],
-    ],
-    [
-      "keeps a ramp it can't parse as configured",
-      lightTheme.emotion,
-      ["#f7fbff", "color-mix(in srgb, #f7fbff, #08306b)", "#08306b"],
-      ["#f7fbff", "color-mix(in srgb, #f7fbff, #08306b)", "#08306b"],
-    ],
-  ] as const)(
-    "sankey contrast floor %s",
-    (_name, emotionTheme, sequential, expected) => {
-      const customTheme = {
-        ...emotionTheme,
-        colors: {
-          ...emotionTheme.colors,
-          chartSequentialColors: [...sequential],
-        },
-      }
-
-      const sankey = buildStreamlitEChartsTheme(customTheme).sankey as {
-        color: string[]
-      }
-      expect(sankey.color).toEqual(expected)
-    }
-  )
+    const sankey = echartsTheme.sankey as Record<string, unknown>
+    expect(sankey.color).toEqual([...theme.colors.chartSequentialColors])
+    const lineStyle = sankey.lineStyle as Record<string, unknown>
+    expect(lineStyle.color).toBe(theme.colors.fadedText70)
+    expect(lineStyle.opacity).toBe(0.2)
+  })
 
   it.each([
     ["Light", lightTheme.emotion, false, 0.2],

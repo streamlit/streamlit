@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { getContrast, transparentize } from "color2k"
+import { transparentize } from "color2k"
 import * as echarts from "echarts"
 import { get, isPlainObject, omit } from "lodash-es"
 
@@ -311,31 +311,6 @@ const ECHARTS_BREADCRUMB_HEIGHT_PX = 22
  */
 const SELECTED_OUTLINE_WIDTH_PX = 2
 
-/** WCAG 2.2's minimum contrast for graphical objects (SC 1.4.11). */
-const MIN_GRAPHIC_CONTRAST = 3
-
-/**
- * Drop the colors with less than 3:1 contrast against ``background``, but keep
- * at least the two highest-contrast ones so a value gradient keeps two ends.
- * Kept colors stay in order.
- */
-function withoutLowContrastColors(
-  colors: string[],
-  background: string
-): string[] {
-  let contrasts: number[]
-  try {
-    contrasts = colors.map(color => getContrast(color, background))
-  } catch {
-    // The theme accepts any CSS color, and color2k can't parse all of them
-    // (for example `color-mix()`). Keep the ramp as configured.
-    return [...colors]
-  }
-  const secondHighest = contrasts.toSorted((a, b) => b - a)[1] ?? 0
-  const floor = Math.min(MIN_GRAPHIC_CONTRAST, secondHighest)
-  return colors.filter((_, index) => contrasts[index] >= floor)
-}
-
 /** The entry animation of marker lines and points in the Streamlit theme. */
 const MARKER_ENTRY_ANIMATION = {
   animationDuration: 300,
@@ -612,13 +587,8 @@ export function buildStreamlitEChartsTheme(
     // instead of muddy interpolations between categorical hues, and theme the
     // link ribbons so they stay legible (ECharts' default gray is too faint in
     // dark mode). The ribbon `opacity` multiplies `labelColor`'s 0.7 alpha.
-    // The smallest node takes the first entry, which in the default ramps
-    // nearly matches the background, so drop entries with too little contrast.
     sankey: {
-      color: withoutLowContrastColors(
-        colors.chartSequentialColors,
-        colors.bgColor
-      ),
+      color: [...colors.chartSequentialColors],
       lineStyle: {
         color: labelColor,
         opacity: hasLightBackgroundColor(theme) ? 0.2 : 0.35,

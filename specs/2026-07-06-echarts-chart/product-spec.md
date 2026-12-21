@@ -256,8 +256,6 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
     keeps the sequential palette.
   - ECharts has no visualMap midpoint, so an asymmetric signed range (for example `-0.2` to
     `1`) stays sequential.
-  - Sankey nodes use the sequential palette without the entries below 3:1 contrast against
-    the background, so the smallest nodes stay visible (at least two entries are kept).
 - **Separators and selection** — pie slices, sunburst segments, funnel stages, and heatmap cells
   are separated by the app background. Selected items are outlined in `textColor`, 2px on
   sunburst segments, funnel stages, heatmap cells, and treemap tiles. A selected pie slice keeps
