@@ -133,7 +133,8 @@ def expected_demand(product: Product, weeks: pd.DatetimeIndex) -> np.ndarray:
         distance = np.abs(week_of_year - peak)
         distance = np.minimum(distance, 52 - distance)
         season += height * np.exp(-0.5 * (distance / width) ** 2)
-    return product.base_units * season
+    demand: np.ndarray = product.base_units * season
+    return demand
 
 
 def marketing_lift(spend: float) -> float:
