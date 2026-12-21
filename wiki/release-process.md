@@ -162,8 +162,13 @@ member who can to run it with the same parameters.
    ```
 
 3. Run the production job with the same parameters.
-4. Verify that the production files return HTTP 200 (same commands with the
-   `app.snowflake.com` host). Before the job runs, they return HTTP 403.
+4. Verify that both production files return HTTP 200 (before the job runs,
+   they return HTTP 403):
+
+   ```bash
+   curl -sI "https://app.snowflake.com/static/streamlit/<version>/static/css/index.css"
+   curl -sI "https://app.snowflake.com/static/streamlit/<version>/static/js/index.js"
+   ```
 
 Continue to [Build and publish](#6-build-and-publish) only after step 4 passes.
 
