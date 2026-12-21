@@ -166,10 +166,17 @@ export class McpBridgeConnection {
       }
       failures = 0
 
-      for (const encoded of load.messages) {
-        this.props.onMessage(ForwardMsg.decode(fromBase64(encoded)), {
-          byteLength: encoded.length,
+      try {
+        for (const encoded of load.messages) {
+          this.props.onMessage(ForwardMsg.decode(fromBase64(encoded)), {
+            byteLength: encoded.length,
+          })
+        }
+      } catch (error) {
+        this.setState(ConnectionState.DISCONNECTED_FOREVER, {
+          message: error instanceof Error ? error.message : String(error),
         })
+        return
       }
       if (load.cursor === null) {
         // Connected once the whole snapshot is delivered, so the app knows

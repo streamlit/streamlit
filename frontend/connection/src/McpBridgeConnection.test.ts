@@ -196,6 +196,26 @@ describe("McpBridgeConnection", () => {
       })
     })
 
+    it("fails without retrying when a message cannot be decoded", async () => {
+      const polls = pollQueue()
+      const { calls, onMessage, states, onConnectionError } = setup(
+        polls.handler
+      )
+      await flush()
+      polls.answer({ cursor: "2", messages: ["not base64!"] })
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(onMessage).not.toHaveBeenCalled()
+      expect(states).toEqual([
+        ConnectionState.CONNECTING,
+        ConnectionState.DISCONNECTED_FOREVER,
+      ])
+      expect(onConnectionError).toHaveBeenCalledWith({
+        message: expect.any(String),
+      })
+      expect(calls).toHaveLength(1)
+    })
+
     it("ends without an error when the session no longer exists", async () => {
       const polls = pollQueue()
       const { states, onConnectionError } = setup(polls.handler)
