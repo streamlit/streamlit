@@ -170,20 +170,16 @@ jobs:
                 }
               }
 
-              // `filter: 'latest'` still returns one check run per check suite, and each
-              // workflow run has its own suite. Skip the suites of superseded runs.
-              const supersededSuites = new Set(
-                runs.filter((run) => newestRuns.get(run.workflow_id) !== run).map((run) => run.check_suite_id)
-              );
-              const checkRuns = (
-                await github.paginate(github.rest.checks.listForRef, {
-                  owner,
-                  repo,
-                  ref: sha,
-                  filter: 'latest',
-                  per_page: 100,
-                })
-              ).filter((check) => !supersededSuites.has(check.check_suite?.id));
+              // `filter: 'latest'` still returns one check run per check suite, so a failure in
+              // an older run of a workflow counts too: a newer label-triggered run may have
+              // skipped that work instead of rerunning it.
+              const checkRuns = await github.paginate(github.rest.checks.listForRef, {
+                owner,
+                repo,
+                ref: sha,
+                filter: 'latest',
+                per_page: 100,
+              });
               const unfinishedCheck = checkRuns.find((check) => check.status !== 'completed');
               if (unfinishedCheck) {
                 return { action: 'wait', reason: `check ${unfinishedCheck.name} is still ${unfinishedCheck.status}` };
