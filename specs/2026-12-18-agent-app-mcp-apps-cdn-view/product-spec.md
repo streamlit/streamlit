@@ -77,9 +77,9 @@ runs Streamlit's own frontend.
 That frontend normally loads its bundle, media, and WebSocket from the app's origin. A
 chat host's sandbox can reach none of them with the user's credentials. The bundle does
 not need them: every release of Streamlit publishes the same files to static assets that
-need no credentials, such as `https://app.snowflake.com/static/streamlit/1.68.0/`. Where an app's
-origin requires authentication, as in Streamlit in Snowflake, where the host page posts a
-token into the app's frame, nothing in a chat host can supply it. The one channel that
+need no credentials, such as `https://app.snowflake.com/static/streamlit/1.68.0/`.
+Where an app's origin requires authentication, as in Streamlit in Snowflake, where the
+host page posts a token into the app's frame, nothing in a chat host can supply it. The one channel that
 already carries an identity is the host's proxied tool call on the model's MCP connection.
 The view therefore has to talk to the session through tool calls only.
 
@@ -267,9 +267,9 @@ Claude (web and Desktop), VS Code GitHub Copilot, Microsoft 365 Copilot, Goose, 
 Cursor, Postman, MCPJam, and Archestra.AI among the clients that support it, and some
 entries are partial. The matrix is community-maintained and changes, so check it, and each
 host's own sandbox, before promising a client. Cursor currently shows the view only for
-servers in the user's global MCP configuration, not for servers configured per project. A client without
-support ignores the view's metadata and uses the tool's text result, which is why
-`show_view` always returns text.
+servers in the user's global MCP configuration, not for servers configured per project.
+A client without support ignores the view's metadata and uses the tool's text result,
+which is why `show_view` always returns text.
 
 ### Security
 

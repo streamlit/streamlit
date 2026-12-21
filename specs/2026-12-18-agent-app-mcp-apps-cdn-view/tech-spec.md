@@ -147,11 +147,11 @@ keeps loading while the bridge retries a call the host failed on its own.
   between two calls, the next call is refused with `invalid_request`, and the view shows
   the error rather than mixing two runs. A load that overlaps a run that has not finished
   yet shows what a browser shows during that run.
-- **No lock and no event-loop work.** The call runs no app code, so it takes no lock. It
-  reads the messages and widget states on the event loop, where the runtime writes them,
-  and encodes them in a worker thread.
-
-What differs from a browser's server:
+- **No lock and no app code on the event loop.** The call runs no script and no
+  callback, so it takes no lock. It reads the buffered messages on the event loop, where
+  the runtime writes them. It reads the widget values and encodes everything in a worker
+  thread, because serializing a widget's value can call app code, such as the
+  `format_func` of an `st.selectbox`, and a slow one must not hold up other sessions.
 
 #### The view resource
 
@@ -215,11 +215,12 @@ Nightly builds and release candidates are not on the CDN, so they need the optio
 
 #### `view_media(session_id, name, part)`
 
-An app-only tool that replaces `view_asset`. `name` is the URL of a media file of the
-session, as the frontend requests it. The server takes the file ID from it and reads the
-file from the media file manager, the lookup that the `/media/` route and `get_data` use,
-and returns `{mime_type, part, parts, data}` with the file as base64, in parts of at most
-1,000,000 characters. The lookup does not check which session holds the file. A file ID
+An app-only tool that takes the place of `view_asset`, for the session's media files
+only. `name` is the URL of a media file of the session, as the frontend requests it. The
+server takes the file ID from it and reads the file from the media file manager, the
+lookup that the `/media/` route and `get_data` use, and returns
+`{mime_type, part, parts, data}` with the file as base64, in parts of at most 1,000,000
+characters. The lookup does not check which session holds the file. A file ID
 is derived from the file's content, so a caller can only name a file it already knows,
 as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, and any file when a deployment
 plugs in its own media storage, which cannot return files, is refused with an error.
@@ -231,15 +232,16 @@ assets URL.
 #### Starting the view
 
 `index.tsx` renders the app as before, unless `globalThis.__stMcpView` is true. Then it
-first imports `agent/view/startMcpView`, which is a separate chunk that a browser never loads,
-runs it, and renders. `startMcpView` does these things, in this order, before the app
-creates its `ConnectionManager`:
+first imports `agent/view/startMcpView`, which is a separate chunk that a browser never
+loads, runs it, and renders. `startMcpView` does these things, in this order, before the
+app creates its `ConnectionManager`:
 
 1. `connectToMcpViewHost()` completes the MCP Apps handshake, and `registerMcpViewHost`
    makes the host available to `ConnectionManager`, which then connects through
-   `McpBridgeConnection` and not a WebSocket. The bridge calls `view_load` until the last result, reports connected
-   then, and has the base URI `http://streamlit-view.invalid/`. It drops
-   every message the app sends, and `ConnectionManager.isReadOnly()` is true for it.
+   `McpBridgeConnection` and not a WebSocket. The bridge calls `view_load` until the last
+   result, reports connected then, and has the base URI `http://streamlit-view.invalid/`.
+   It drops every message the app sends, and `ConnectionManager.isReadOnly()` is true for
+   it.
    `App` then passes `widgetsDisabled`, the flag that disables the widgets when the app
    is disconnected, so the user sees the widgets, and cannot change them.
 2. `overrideEmbedSearch("?embed=true")` makes the app embedded, because the view's frame
