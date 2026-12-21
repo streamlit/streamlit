@@ -1473,9 +1473,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/core@npm:^5.0.9":
-  version: 5.0.9
-  resolution: "@loaders.gl/core@npm:5.0.9"
+"@loaders.gl/core@npm:^5.0.10":
+  version: 5.0.10
+  resolution: "@loaders.gl/core@npm:5.0.10"
   dependencies:
     "@math.gl/core": "npm:^5.0.6"
     "@math.gl/geometry": "npm:^5.0.6"
@@ -1491,7 +1491,7 @@ __metadata:
   peerDependenciesMeta:
     sharp:
       optional: true
-  checksum: 10c0/eb8ac8140bff09a6f627cda372d0a20f2475c2fbf438249e4a9941c3b63f70da51f9e56920c69e7c2729767c1ee14ff35679cc4672a03f6fb5dedba31fbf76ab
+  checksum: 10c0/ad53d31f2f65ce3016cf3cf9dddffa72d5a7a062411ae766dc3c1d02f4c39527e1964ef1cecb06cc32aa0c81c2c3385067ed6a016eec2e7c3e921d3bb1353e90
   languageName: node
   linkType: hard
 
@@ -3462,7 +3462,7 @@ __metadata:
     "@glideapps/glide-data-grid-cells": "npm:6.0.4-alpha24"
     "@glideapps/glide-data-grid-source": "npm:6.0.4-alpha24"
     "@internationalized/date": "npm:^3.12.4"
-    "@loaders.gl/core": "npm:^5.0.9"
+    "@loaders.gl/core": "npm:^5.0.10"
     "@loaders.gl/csv": "npm:^4.5.5"
     "@loaders.gl/gltf": "npm:^4.5.5"
     "@luma.gl/core": "npm:^9.4.3"
