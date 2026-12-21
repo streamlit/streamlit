@@ -515,9 +515,10 @@ describe("Widget State Manager", () => {
         triggerRerun: false,
       })
 
-      // No immediate rerun; the form is marked as having pending changes.
       expect(sendBackMsg).not.toHaveBeenCalled()
-      expect(formsData.formsWithPendingChanges).toEqual(new Set([formId]))
+      expect(widgetMgr.getStringValue({ id: "formWidget", formId })).toBe(
+        "buffered"
+      )
 
       // The batched value is delivered on submit.
       widgetMgr.submitForm(formId, undefined)
@@ -722,6 +723,40 @@ describe("Widget State Manager", () => {
   })
 
   describe("submitForm", () => {
+    it("buffers repeated form edits without notifying the app", async () => {
+      const { formId, id } = MOCK_FORM_WIDGET
+      widgetMgr.addSubmitButton(
+        formId,
+        new ButtonProto({ id: "submitButton", formId, isFormSubmitter: true })
+      )
+      onFormsDataChanged.mockClear()
+
+      const update = { formId, fragmentId: undefined, fromUser: true }
+      widgetMgr.setStringValue(id, "draft", update)
+      widgetMgr.setStringValue(id, "final", update)
+
+      await new Promise(resolve => {
+        setTimeout(resolve, 0)
+      })
+      expect(sendBackMsg).not.toHaveBeenCalled()
+      expect(onFormsDataChanged).not.toHaveBeenCalled()
+
+      widgetMgr.submitForm(formId, undefined)
+
+      expect(sendBackMsg).toHaveBeenCalledExactlyOnceWith(
+        {
+          widgets: [
+            { id, stringValue: "final" },
+            { id: "submitButton", triggerValue: true },
+          ],
+        },
+        undefined,
+        undefined,
+        undefined
+      )
+      expect(onFormsDataChanged).not.toHaveBeenCalled()
+    })
+
     it("calls sendBackMsg with expected data", () => {
       const formId = "mockFormId"
       widgetMgr.addSubmitButton(
@@ -741,9 +776,6 @@ describe("Widget State Manager", () => {
         fromUser: true,
       })
 
-      // We have a single pending form.
-      expect(formsData.formsWithPendingChanges).toEqual(new Set([formId]))
-
       widgetMgr.submitForm(formId, undefined)
 
       // Our backMsg should be populated with our two widget values,
@@ -760,9 +792,6 @@ describe("Widget State Manager", () => {
         undefined,
         undefined
       )
-
-      // We have no more pending form.
-      expect(formsData.formsWithPendingChanges).toEqual(new Set())
     })
 
     it("calls sendBackMsg with fragmentId", () => {
@@ -794,9 +823,6 @@ describe("Widget State Manager", () => {
         undefined,
         undefined
       )
-
-      // We have no more pending form.
-      expect(formsData.formsWithPendingChanges).toEqual(new Set())
     })
 
     it("throws on invalid formId", () => {
@@ -869,7 +895,7 @@ describe("Widget State Manager", () => {
 
       expect(validator).toHaveBeenCalledTimes(1)
       expect(sendBackMsg).not.toHaveBeenCalled()
-      expect(formsData.formsWithPendingChanges).toEqual(new Set([formId]))
+      expect(widgetMgr.getStringValue({ id: "widget1", formId })).toBe("foo")
     })
 
     it("runs all validators even when an earlier one fails", () => {
@@ -1106,10 +1132,10 @@ describe("Widget State Manager", () => {
       })
     })
 
-    it("checks that there are two pending forms", () => {
-      expect(formsData.formsWithPendingChanges).toEqual(
-        new Set([FORM_1.formId, FORM_2.formId])
-      )
+    it("buffers values for both forms", () => {
+      expect(widgetMgr.getStringValue(FORM_1)).toBe("foo")
+      expect(widgetMgr.getStringValue(FORM_2)).toBe("bar")
+      expect(sendBackMsg).not.toHaveBeenCalled()
     })
 
     it("calls sendBackMsg with the first form data", () => {
@@ -1136,13 +1162,6 @@ describe("Widget State Manager", () => {
       )
     })
 
-    it("checks that only the second form is pending after the first is submitted", () => {
-      widgetMgr.submitForm(FORM_1.formId, undefined)
-      expect(formsData.formsWithPendingChanges).toEqual(
-        new Set([FORM_2.formId])
-      )
-    })
-
     it("calls sendBackMsg with data from both forms", () => {
       // Submit the first form and then the second form.
       widgetMgr.submitForm(FORM_1.formId, undefined)
@@ -1166,12 +1185,6 @@ describe("Widget State Manager", () => {
         undefined,
         undefined
       )
-    })
-
-    it("checks that no more pending forms exist after both are submitted", () => {
-      widgetMgr.submitForm(FORM_1.formId, undefined)
-      widgetMgr.submitForm(FORM_2.formId, undefined)
-      expect(formsData.formsWithPendingChanges).toEqual(new Set())
     })
 
     it("supports two submit buttons and can submitForm on the second one", () => {
@@ -1416,21 +1429,13 @@ describe("WidgetStateDict", () => {
     expect(widgetStateDict.getState(widgetId)).toBeUndefined()
   })
 
-  it("checks that widget state dict is empty after creation", () => {
-    expect(widgetStateDict.isEmpty).toBeTruthy()
-  })
-
-  it("checks that widget state dict is not empty if there is at least one element in it", () => {
+  it("clears all widget states", () => {
     widgetStateDict.createState(widgetId)
+    widgetStateDict.createState("anotherWidget")
 
-    expect(widgetStateDict.isEmpty).toBeFalsy()
-  })
+    widgetStateDict.clear()
 
-  it("checks that widget state dict is empty if all elements have been deleted", () => {
-    widgetStateDict.createState(widgetId)
-    widgetStateDict.deleteState(widgetId)
-
-    expect(widgetStateDict.isEmpty).toBeTruthy()
+    expect(widgetStateDict.createWidgetStatesMsg().widgets).toEqual([])
   })
 
   it("cleans states of widgets that are not contained in `activeIds`", () => {
