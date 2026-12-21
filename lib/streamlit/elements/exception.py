@@ -182,7 +182,7 @@ def marshall(
     # Some exceptions (like UserHashError) have an alternate_name attribute so
     # we can pretend to the user that the exception is called something else.
     if getattr(exception, "alternate_name", None) is not None:
-        exception_proto.type = exception.alternate_name  # type: ignore[attr-defined] # ty: ignore[unresolved-attribute]
+        exception_proto.type = exception.alternate_name  # type: ignore[attr-defined] # ty: ignore[missing-attribute]
     else:
         exception_proto.type = type(exception).__name__
 
@@ -202,7 +202,7 @@ def marshall(
     exception_proto.is_warning = isinstance(exception, Warning)
 
     # Flag exceptions Streamlit itself raised (subclasses of streamlit.errors.Error)
-    # so the frontend can scope the in-error "Install skills" callout to Streamlit
+    # so the frontend can scope the in-error "Enable skills" callout to Streamlit
     # API misuse — the class of mistake the agent skills can actually fix — rather
     # than arbitrary user/runtime errors like ZeroDivisionError.
     exception_proto.is_streamlit_exception = isinstance(exception, Error)

@@ -842,7 +842,9 @@ def test_iso_time(text: str, expected: dt.time | None) -> None:
     ("text", "expected"),
     [
         ("2026-10-29T10:15", dt.datetime(2026, 10, 29, 10, 15)),
-        ("2026-10-29T10:15:00", None),
+        # A step that is not a whole number of minutes adds the seconds.
+        ("2026-10-29T10:15:30", dt.datetime(2026, 10, 29, 10, 15, 30)),
+        ("2026-10-29T10:15:30.5", None),
         ("2026-10-29 10:15", None),
         ("2026/10/29, 10:15", None),
         ("2026-10-29", None),
@@ -852,9 +854,9 @@ def test_iso_time(text: str, expected: dt.time | None) -> None:
         ("2026-10-29T24:00", None),
     ],
 )
-def test_iso_datetime_minutes(text: str, expected: dt.datetime | None) -> None:
-    """Only the YYYY-MM-DDTHH:MM layout the browser sends is read."""
-    result = widget_checks.iso_datetime_minutes(text)
+def test_iso_datetime(text: str, expected: dt.datetime | None) -> None:
+    """Only the layouts the browser sends are read, with or without seconds."""
+    result = widget_checks.iso_datetime(text)
     if expected is None:
         assert isinstance(result, Violation)
         assert result.kind == "malformed"

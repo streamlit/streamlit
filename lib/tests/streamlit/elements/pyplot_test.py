@@ -28,6 +28,7 @@ from parameterized import parameterized
 import streamlit as st
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitInvalidParameterTypeError,
     StreamlitMissingRequiredParameterError,
 )
 from streamlit.web.server.server import MEDIA_ENDPOINT
@@ -108,6 +109,16 @@ class PyplotTest(DeltaGeneratorTestCase):
 
         assert "The `fig` parameter is required." in str(exc_info.value)
         assert "st.pyplot(fig)" in str(exc_info.value)
+
+    def test_st_pyplot_rejects_axes_with_figure_hint(self) -> None:
+        """Passing an Axes raises a typed error that points to its figure."""
+        _, ax = plt.subplots()
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
+            st.pyplot(ax)  # type: ignore[arg-type]
+
+        assert "Provided type: Axes." in str(exc_info.value)
+        assert "pass `ax.get_figure()`" in str(exc_info.value)
+        assert self.get_all_deltas_from_queue() == []
 
     @parameterized.expand([(True, "use_stretch"), (False, "use_content")])
     def test_st_pyplot_use_container_width(
@@ -289,6 +300,28 @@ class PyplotTest(DeltaGeneratorTestCase):
         assert savefig_kwargs["transparent"] is True
         assert savefig_kwargs["bbox_inches"] == "tight"
         assert savefig_kwargs["format"] == "png"
+
+    @parameterized.expand([("eps", "eps"), ("ps", "ps")])
+    @patch("streamlit.elements.pyplot.show_deprecation_warning")
+    def test_st_pyplot_rejects_postscript_format(
+        self, _, fmt: str, show_warning_mock: Mock
+    ):
+        """PostScript output from the deprecated ``format`` kwarg is rejected.
+
+        Pillow would hand the PostScript to Ghostscript to render it, so
+        Streamlit must raise before that happens.
+        """
+        fig, ax = plt.subplots()
+        ax.plot([1, 2, 3], [1, 2, 3])
+
+        with (
+            patch("PIL.EpsImagePlugin.Ghostscript") as ghostscript,
+            pytest.raises(StreamlitAPIException, match="EPS images are not supported"),
+        ):
+            st.pyplot(fig, format=fmt)
+
+        show_warning_mock.assert_called_once()
+        ghostscript.assert_not_called()
 
     @parameterized.expand([("lowercase", "svg"), ("uppercase", "SVG")])
     @patch("streamlit.elements.pyplot.show_deprecation_warning")

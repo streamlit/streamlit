@@ -92,6 +92,9 @@ ViolationKind: TypeAlias = Literal[
     # The value is outside the widget's bounds, such as a number above
     # `max_value` or a date before `min_value`.
     "out_of_range",
+    # The value is a date that the widget's `enabled_dates` or `disabled_dates`
+    # leave unavailable.
+    "unavailable",
     # The value has the wrong number of items, such as one end of a range, or
     # the ends of a range are reversed.
     "bad_shape",
@@ -154,6 +157,7 @@ _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
         "not_an_option",
         "too_many_items",
         "out_of_range",
+        "unavailable",
         "empty_required",
     }
 )
@@ -172,7 +176,9 @@ _NOT_FINITE: Final = _malformed("a finite number")
 _NOT_WHOLE: Final = _malformed("a whole number")
 _NOT_ISO_DATE: Final = _malformed("a date as YYYY-MM-DD")
 _NOT_ISO_TIME: Final = _malformed("a time as HH:MM or HH:MM:SS")
-_NOT_ISO_DATETIME: Final = _malformed("a date and time as YYYY-MM-DDTHH:MM")
+_NOT_ISO_DATETIME: Final = _malformed(
+    "a date and time as YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS"
+)
 _NOT_HEX_COLOR: Final = _malformed("a hex color as #rgb or #rrggbb")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
 _EMPTY_REQUIRED: Final = Violation("empty_required")
@@ -197,8 +203,8 @@ _ECMASCRIPT_WHITESPACE: Final = (
 _ISO_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _HOUR: Final = r"(?:[01][0-9]|2[0-3])"
 _ISO_TIME: Final = re.compile(rf"{_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
-_ISO_DATETIME_MINUTES: Final = re.compile(
-    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T{_HOUR}:[0-9]{{2}}"
+_ISO_DATETIME: Final = re.compile(
+    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T{_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?"
 )
 _HEX_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
 
@@ -243,6 +249,10 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
     "out_of_range": (
         "It is outside the widget's bounds. A rerun can change the bounds just "
         "before a user's change arrives."
+    ),
+    "unavailable": (
+        "It is a date the widget's enabled_dates or disabled_dates leave "
+        "unavailable. A rerun can change them just before a user's change arrives."
     ),
     "bad_shape": (
         "It has the wrong number of items, or the ends of its range are "
@@ -517,15 +527,19 @@ def iso_time(text: str) -> dt.time | Violation:
     return _NOT_ISO_TIME
 
 
-def iso_datetime_minutes(text: str) -> dt.datetime | Violation:
-    """Read a date and time in the layout the browser sends, ``YYYY-MM-DDTHH:MM``.
+def iso_datetime(text: str) -> dt.datetime | Violation:
+    """Read a date and time in a layout the browser sends.
+
+    The browser sends ``YYYY-MM-DDTHH:MM``, and adds the seconds when ``step``
+    is not a whole number of minutes. Either layout is accepted for any
+    ``step``.
 
     Returns
     -------
     datetime or Violation
         The naive datetime, or ``malformed``.
     """
-    if _ISO_DATETIME_MINUTES.fullmatch(text):
+    if _ISO_DATETIME.fullmatch(text):
         try:
             return dt.datetime.fromisoformat(text)
         except ValueError:

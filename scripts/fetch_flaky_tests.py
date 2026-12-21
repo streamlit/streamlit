@@ -72,7 +72,9 @@ def _fetch_successful_workflow_runs(
     runs = json.loads(output)
 
     return [
-        run for run in runs if datetime.fromisoformat(run["createdAt"]) >= since_date
+        run
+        for run in runs
+        if datetime.fromisoformat(run["createdAt"]).astimezone(UTC) >= since_date
     ]
 
 

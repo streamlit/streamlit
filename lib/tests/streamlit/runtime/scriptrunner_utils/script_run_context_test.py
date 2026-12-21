@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import threading
 import unittest
 from typing import TYPE_CHECKING
@@ -479,6 +480,69 @@ class ScriptRunContextTest(unittest.TestCase):
         assert parent_ts.delta_path == (1, 2, 3)
         assert parent_ts.active_script_hash == "parent_hash"
 
+    def test_add_script_run_ctx_does_not_copy_command_tracking_deactivated(self):
+        """Helper threads start with tracking on even if the parent is nested.
+
+        ``command_tracking_deactivated`` and ``in_listed_command`` are per
+        execution stack. Copying a parent's ``True`` would leave helper-thread
+        commands untracked for the thread's life because the snapshot is not
+        live-shared.
+        """
+        pages_manager = PagesManager("/main/script/path")
+        enable_mpa_v2_mode(pages_manager)
+        ctx = _create_script_run_context(lambda _msg: None, pages_manager=pages_manager)
+
+        ThreadState.initialize(
+            command_tracking_deactivated=True, in_listed_command=True
+        )
+        captured: dict[str, object] = {}
+        try:
+
+            def child_target() -> None:
+                captured["flag"] = ThreadState.get().command_tracking_deactivated
+                captured["listed"] = ThreadState.get().in_listed_command
+
+            t = threading.Thread(target=child_target)
+            add_script_run_ctx(t, ctx)
+            t.start()
+            t.join(timeout=5)
+
+            assert not t.is_alive()
+            assert captured["flag"] is False
+            assert captured["listed"] is False
+            assert ThreadState.get().command_tracking_deactivated is True
+            assert ThreadState.get().in_listed_command is True
+        finally:
+            ThreadState.initialize()
+
+    def test_add_script_run_ctx_self_attach_clears_inherited_command_tracking(
+        self,
+    ):
+        """Self-attach in a copied context starts tracking even if the parent is nested."""
+        pages_manager = PagesManager("/main/script/path")
+        enable_mpa_v2_mode(pages_manager)
+        ctx = _create_script_run_context(lambda _msg: None, pages_manager=pages_manager)
+
+        ThreadState.initialize(
+            command_tracking_deactivated=True, in_listed_command=True
+        )
+        copied = contextvars.copy_context()
+        captured: dict[str, object] = {}
+        try:
+
+            def in_copied_context() -> None:
+                add_script_run_ctx(ctx=ctx)
+                captured["flag"] = ThreadState.get().command_tracking_deactivated
+                captured["listed"] = ThreadState.get().in_listed_command
+
+            copied.run(in_copied_context)
+
+            assert captured["flag"] is False
+            assert captured["listed"] is False
+            assert ThreadState.get().command_tracking_deactivated is True
+        finally:
+            ThreadState.initialize()
+
     def test_ctx_construction_creates_shared(self):
         """A freshly constructed ScriptRunContext owns its own SharedRunState."""
         ctx_a = _create_script_run_context(lambda _msg: None)
@@ -497,7 +561,9 @@ class ScriptRunContextTest(unittest.TestCase):
         ctx.shared.widget_user_keys_this_run.check_and_add("key")
         ctx.shared.form_ids_this_run.check_and_add("form")
         ctx.shared.new_fragment_ids.check_and_add("fragment")
-        ctx.shared.track_command(_make_command("markdown"), max_per_command=5)
+        ctx.shared.track_command(
+            _make_command("markdown"), max_per_command=5, max_total=10
+        )
 
         ctx.reset(page_script_hash=pages_manager.main_script_hash)
 

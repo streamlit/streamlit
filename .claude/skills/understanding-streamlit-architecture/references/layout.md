@@ -78,9 +78,10 @@ When the height on an element is set to "stretch", the element should expand to 
 
 - The element's display height should not exceed the height of its parent container.
 - Exception: stretch-height containers and forms fill the parent but grow to fit taller content instead of letting it spill past their border. Tabs keep the cap and scroll inside the active panel. A stretch element with a specified width inside that container is size-contained, so it scrolls instead of growing the container to its content.
-- Vega and Plotly stretch charts fall back to their default height when `FlexContext.hasDefiniteHeight` is false (see `hasStretchHeightFallback()` in `FlexContext.tsx`).
+- Vega, Plotly, and ECharts stretch charts, and stretch dataframes, fall back to their default height when `FlexContext.hasDefiniteHeight` is false (see `hasStretchHeightFallback()` in `FlexContext.tsx`).
   - No definite height: top level, content-height containers, and content-height rows.
-  - Definite height: a pixel-height container or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll.
+  - Definite height: a pixel-height grid cell, container, card, or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll.
+  - Print stacks the children of a definite-height horizontal container and releases its height, so a chart that drops its fallback there needs a print height. Vega and Plotly switch to `contain: inline-size` in print, so they keep their rendered height. A stretch ECharts chart directly in that container keeps its default height as a print-only min-height instead.
 
 Examples:
 
@@ -360,6 +361,8 @@ When an element with `width="stretch"` is inside a content-width container (trac
 The min-width respects parent container constraints (via `calculateMinWidthWithParentConstraint`) to avoid overflow issues.
 
 **Element-Specific Overrides:** Some elements modify these defaults by creating custom `ElementContainerConfig` instances in their case blocks (see Layout Wrapper examples above for specific cases like `textArea` stretch mode, `arrowVegaLiteChart` width handling, etc.).
+
+Pixel-height dataframes outside horizontal layouts use `height: auto` on their element container so it follows drag-resizes. `DataFrame/LazyDataFrame.tsx` reserves the configured pixel height while the DataFrame chunk loads; the generic `ElementContainer` fallback is only `minElementHeight` tall.
 
 **Backwards Compatibility:** Supports older proto formats through `subElement` parameter for cached messages.
 

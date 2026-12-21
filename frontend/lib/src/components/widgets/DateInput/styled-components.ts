@@ -154,11 +154,11 @@ export const StyledDateSegment = styled(DateSegment)(({ theme }) => {
     fontWeight: theme.fontWeights.normal,
     whiteSpace: "pre",
     "&[data-type=literal]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
       padding: 0,
     },
     "&[data-placeholder]": {
-      color: theme.colors.fadedText60,
+      color: theme.colors.fadedText70,
     },
     // Must come after placeholder so focused contrast always wins.
     "&[data-focused]": {
@@ -176,7 +176,7 @@ export const StyledDateSegment = styled(DateSegment)(({ theme }) => {
 })
 
 export const StyledRangeSeparator = styled.span(({ theme }) => ({
-  color: theme.colors.fadedText60,
+  color: theme.colors.fadedText70,
   paddingLeft: theme.spacing.twoXS,
   paddingRight: theme.spacing.twoXS,
   flexShrink: 0,
@@ -340,6 +340,11 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  gap: theme.spacing.md,
+  // Zero intrinsic width so a long preset label can't widen the calendar; the
+  // row stretches to the calendar's width instead.
+  width: 0,
+  minWidth: "100%",
   paddingTop: theme.spacing.twoXS,
   marginTop: theme.spacing.sm,
   borderTop: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
@@ -348,19 +353,30 @@ export const StyledQuickSelectRow = styled.div(({ theme }) => ({
 export const StyledQuickSelectLabel = styled.div(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  flexShrink: 0,
+  whiteSpace: "nowrap",
 }))
+
+/** Selected preset label inside the trigger; truncated when it doesn't fit. */
+export const StyledQuickSelectTriggerText = styled.span({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+})
 
 export const StyledQuickSelectTrigger = styled(Button, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
 })<{ $isPlaceholder?: boolean }>(({ theme, $isPlaceholder = false }) => ({
   appearance: "none",
+  minWidth: 0,
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.threeXS,
   border: "none",
   borderRadius: theme.radii.sm,
   backgroundColor: "transparent",
-  color: $isPlaceholder ? theme.colors.fadedText60 : theme.colors.bodyText,
+  color: $isPlaceholder ? theme.colors.fadedText70 : theme.colors.bodyText,
   fontSize: theme.fontSizes.sm,
   fontWeight: theme.fontWeights.normal,
   cursor: "pointer",
@@ -384,6 +400,9 @@ export const StyledQuickSelectTrigger = styled(Button, {
 /** Popover shell shared by quick-select and calendar header pickers. */
 export const StyledDropdownPopover = styled(Popover)(({ theme }) => ({
   ...getPopoverContainerStyle(theme),
+  // Never wider than the viewport minus React Aria's 12px container padding,
+  // so a long quick-select label can't overflow the page.
+  maxWidth: `calc(100vw - 2 * ${theme.spacing.md})`,
   // Same as StyledCalendarPopover: sidebar overlays use the widget surface.
   backgroundColor: theme.inSidebar
     ? theme.colors.secondaryBg
@@ -411,6 +430,7 @@ export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
   cursor: "pointer",
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
+  overflowWrap: "anywhere",
   outline: "none",
   // Interactive fills exclude disabled items rather than relying on the rule
   // below coming last, matching how BaseButton gates its own states.
@@ -460,7 +480,23 @@ export const StyledCalendarHeaderSelectTrigger = styled(Button)(
 
 export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
   display: "flex",
+  flexShrink: 0,
   color: theme.colors.fadedText60,
+}))
+
+/**
+ * Plain month or year text when min/max leave at most one choice.
+ * Uses the select trigger's type size, weight, and padding so the text
+ * lines up with a neighboring dropdown.
+ */
+export const StyledCalendarHeaderStaticLabel = styled.span(({ theme }) => ({
+  display: "inline-flex",
+  alignItems: "center",
+  padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+  fontWeight: theme.fontWeights.semiBold,
+  maxWidth: "100%",
 }))
 
 export const StyledCalendarHeadingFallback = styled.div(visuallyHiddenStyle)
@@ -648,10 +684,20 @@ export const StyledCalendarCell = styled(CalendarCell, {
       boxShadow: `inset 0 0 0 ${borderWidth} ${primary}`,
     },
 
-    "&[data-disabled], &[data-unavailable]": {
+    "&[data-disabled]": {
       color: theme.colors.fadedText40,
       cursor: "not-allowed",
       boxShadow: "none",
+    },
+
+    // Availability-blocked cells: strike-through at full contrast, still
+    // focusable (keep the focus ring). Out-of-range cells can also carry
+    // data-unavailable; :not([data-disabled]) leaves them to the style above.
+    "&[data-unavailable]:not([data-disabled])": {
+      color: theme.colors.bodyText,
+      textDecoration: "line-through",
+      textDecorationThickness: "1px",
+      cursor: "not-allowed",
     },
 
     "&[data-outside-month]": {
@@ -661,8 +707,9 @@ export const StyledCalendarCell = styled(CalendarCell, {
     // React Aria sets data-today; :not([data-outside-month]) keeps the
     // mark on the visible month only. Underline intentionally blends with
     // the primary fill when today is also selected. Hardcoded px because
-    // text-decoration has no related theme token.
-    "&[data-today]:not([data-outside-month])": {
+    // text-decoration has no related theme token. Keep line-through when
+    // today itself is unavailable.
+    "&[data-today]:not([data-outside-month]):not([data-unavailable])": {
       textDecorationLine: "underline",
       textDecorationColor: primary,
       textDecorationThickness: "2px",

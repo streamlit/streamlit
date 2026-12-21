@@ -52,7 +52,7 @@ Run the `reviewing-local-changes` subagent to review the changes. Wait for compl
 Review the recommendations from step 6. For each recommendation:
 
 - If valid and improves code quality: implement the change
-- If not applicable or would over-engineer: skip with brief reasoning
+- If not applicable or would over-engineer: skip with brief reasoning. This includes fixes for rare, low-impact edge cases that would add new state, abstractions, or long special-case branches (see the proportionality check in `/addressing-pr-review-comments`)
 
 ### 8. Run checks (second pass)
 
@@ -60,50 +60,7 @@ Run the /checking-changes skill in a subagent with `E2E_CHECK=true make check` t
 
 ### 9. Create or update PR
 
-> **Note:** If currently on `develop`, create a new branch first following the naming conventions in `wiki/pull-requests.md`.
-
-Check if a PR exists for the current branch:
-
-```bash
-gh pr view --json number,title,url
-```
-
-**If no PR exists**, create one following the guidelines in `wiki/pull-requests.md` (please read!) and the title/description guidance in the `/reviewing-pr-description` skill. Add appropriate labels and fill in the body based on `.github/pull_request_template.md`.
-
-**Link related issues:** Add `- Closes #12345` to the PR description for any known GitHub issues this PR resolves.
-
-**Required labels:**
-
-| Category    | Options                                                                                                            |
-| ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| Impact      | `impact:users` (affects user behavior) OR `impact:internal` (no user behavior change)                              |
-| Change type | `change:feature`, `change:bugfix`, `change:chore`, `change:refactor`, `change:docs`, `change:spec`, `change:other` |
-
-Note: PRs labeled `change:spec` (for spec/design documents only) are exempt from Impact label requirements.
-
-```bash
-# Push branch to origin first (required for gh pr create in non-interactive mode)
-git push -u origin HEAD
-
-# Create the PR
-gh pr create --base develop --title "[type] Description" --body "$(cat <<'EOF'
-## Describe your changes
-
-- Change 1
-- Change 2
-
-## GitHub Issue Link (if applicable)
-
-- Closes #12345
-
-## Testing Plan
-
-- [x] Unit Tests (JS and/or Python)
-EOF
-)" --label "impact:users,change:feature"
-```
-
-**If PR exists**, check if description needs updating based on current changes.
+Run the `/creating-pull-requests` skill to create or update the PR. Steps 11 and 12 rely on the `impact:*` and `change:*` labels it sets.
 
 ### 10. Upload intermediate files
 
@@ -155,7 +112,14 @@ Do not start another iteration after an `APPROVED` verdict, even if `fixing-pr` 
 
 ### 12. Final AI review
 
-After the review loop, apply `ai-final-review` once. Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
+When the PR has both `change:feature` and `impact:users` (and `qa-approved` is not already set), apply `ai-qa-test` first and wait for `ai-qa-testing.yml` to finish so `qa-approved` is applied before `ai-final-review` checks auto-approval eligibility. If AI QA does not pass, address the QA findings before applying `ai-final-review` (or stop and report them if human input is needed):
+
+```bash
+# Only when the PR has both change:feature and impact:users (and qa-approved is not already set):
+gh pr edit --add-label "ai-qa-test"
+```
+
+After the review loop (and AI QA, when applicable), apply `ai-final-review` once. Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
 
 ```bash
 gh pr edit --add-label "ai-final-review"
@@ -164,12 +128,4 @@ gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml 
 gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml --status in_progress
 ```
 
-Run `/fixing-pr` once so it can wait for CI and address comments. Do this exactly once, whether step 11 was approved or ran out of iterations. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
-
-### 13. Post agent metrics
-
-Post the agent metrics to the PR body:
-
-```bash
-uv run python scripts/log_agent_metrics.py --post
-```
+Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI and address comments. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.

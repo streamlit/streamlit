@@ -57,6 +57,7 @@ import {
   StyledCalendarHeaderSelect,
   StyledCalendarHeaderSelectChevron,
   StyledCalendarHeaderSelectTrigger,
+  StyledCalendarHeaderStaticLabel,
   StyledCalendarHeadingFallback,
   StyledDropdownListBox,
   StyledDropdownListBoxItem,
@@ -91,6 +92,12 @@ const renderPickerItem = (item: unknown): ReactElement => {
  * RAC marks the rest of the page (including the outer calendar) as inert.
  * `useOverlayDismissal` provides the outside-click dismissal that isNonModal
  * disables.
+ *
+ * Renders a static label instead of a Select when min/max leave at most one
+ * enabled option, so no chevron suggests choices that do not exist. Counts
+ * enabled items rather than `items.length` because month items keep all 12
+ * months and mark out-of-bounds ones `isDisabled`. `enabled_dates` /
+ * `disabled_dates` never collapse or disable a month here.
  */
 function HeaderPickerSelect({
   ariaLabel,
@@ -105,6 +112,7 @@ function HeaderPickerSelect({
 }): ReactElement {
   const theme = useEmotionTheme()
   const selectedLabel = items.find(item => item.id === value)?.formatted ?? ""
+  const selectableCount = items.filter(item => item.isDisabled !== true).length
 
   const [isOpen, setIsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -137,6 +145,19 @@ function HeaderPickerSelect({
     },
     [onChange]
   )
+
+  if (selectableCount <= 1) {
+    return (
+      // Visible text only — the visually hidden Heading below names the grid
+      // for assistive tech, so hide this label to avoid a duplicate announcement.
+      <StyledCalendarHeaderStaticLabel
+        aria-hidden="true"
+        data-testid="stDateInputHeaderPickerStatic"
+      >
+        {selectedLabel}
+      </StyledCalendarHeaderStaticLabel>
+    )
+  }
 
   return (
     <StyledCalendarHeaderSelect
@@ -366,9 +387,8 @@ export function CalendarPopoverHeader(): ReactElement {
             />
           )}
         </CalendarYearPicker>
-        {/* Visually-hidden Heading kept for the accessible name RAC otherwise
-            derives from it (screen readers still announce month/year via the
-            selects above); avoids two duplicate announcements. */}
+        {/* React Aria names the grid from this visually hidden Heading.
+            The month and year controls above are the visible text. */}
         <StyledCalendarHeadingFallback>
           <Heading />
         </StyledCalendarHeadingFallback>

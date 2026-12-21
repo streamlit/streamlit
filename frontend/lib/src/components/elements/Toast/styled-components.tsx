@@ -26,6 +26,13 @@ import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 
 /**
+ * Brightness of the toast card's ``filter``: it dims the card slightly on a
+ * light background and lifts it off a dark one.
+ */
+export const getToastCardBrightness = (theme: EmotionTheme): number =>
+  hasLightBackgroundColor(theme) ? 0.98 : 1.2
+
+/**
  * The shared visual "card" for the toast surface: width, padding, elevation
  * (brightness filter + popover shadow), radius, and colors. Extracted so the
  * react-aria ``StyledToast`` (which backs ``st.toast``) and the standalone,
@@ -45,9 +52,7 @@ export const getToastCardStyle = (theme: EmotionTheme): CSSObject => ({
   paddingLeft: theme.spacing.twoXL,
   paddingRight: theme.spacing.twoXL,
   backgroundColor: theme.colors.bgColor,
-  filter: hasLightBackgroundColor(theme)
-    ? "brightness(0.98)"
-    : "brightness(1.2)",
+  filter: `brightness(${getToastCardBrightness(theme)})`,
   color: theme.colors.bodyText,
   boxShadow: theme.shadows.popover,
   outline: "none",
@@ -110,7 +115,7 @@ export const StyledCloseButton = styled(Button)(({ theme }) => ({
 export const StyledViewButton = styled.button(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.base,
-  color: theme.colors.fadedText60,
+  color: theme.colors.fadedText70,
   backgroundColor: theme.colors.transparent,
   fontFamily: "inherit",
   margin: theme.spacing.none,
@@ -161,6 +166,7 @@ export const StyledClampedText = styled.div<StyledClampedTextProps>(
     ...(clamped && {
       display: "-webkit-box",
       WebkitLineClamp: 3,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
       WebkitBoxOrient: "vertical",
       overflow: "hidden",
     }),

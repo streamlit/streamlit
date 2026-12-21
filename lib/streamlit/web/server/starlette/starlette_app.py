@@ -17,6 +17,9 @@
 from __future__ import annotations
 
 import copy
+import functools
+import inspect
+import os
 import sys
 from collections.abc import Mapping as MappingABC
 from contextlib import asynccontextmanager
@@ -97,6 +100,115 @@ _RESERVED_ROUTE_PREFIXES: Final[tuple[str, ...]] = (
     f"/{BASE_ROUTE_COMPONENT}/",  # Custom component serving
     f"/{BASE_ROUTE_STATIC}/",  # Frontend assets (JS/CSS bundles)
 )
+
+
+def _unwrap_partial(obj: Any) -> Any:
+    """Return the callable under nested ``functools.partial`` wrappers.
+
+    Subclasses are left as-is because they may override ``__call__``.
+    """
+    current = obj
+    while type(current) is functools.partial:
+        current = current.func
+    return current
+
+
+def _validate_callable_entrypoint(entrypoint: Callable[[], None]) -> None:
+    """Validate that a callable entrypoint is synchronous and accepts zero arguments."""
+    target = _unwrap_partial(entrypoint)
+    candidates: list[Any] = [target]
+    # Callable instances define async/generator behavior on __call__, not on
+    # the instance itself.
+    if (
+        not inspect.isroutine(target)
+        and not isinstance(target, type)
+        and callable(target)
+    ):
+        candidates.append(target.__call__)
+
+    for candidate in candidates:
+        if inspect.iscoroutinefunction(candidate) or inspect.isasyncgenfunction(
+            candidate
+        ):
+            raise StreamlitAPIException(
+                "st.App does not support async callables as entrypoints. "
+                "Pass a synchronous zero-argument callable instead.",
+                error_id="app-async-callable-not-supported",
+            )
+        if inspect.isgeneratorfunction(candidate):
+            raise StreamlitAPIException(
+                "st.App does not support generator functions as entrypoints. "
+                "Pass a regular synchronous zero-argument callable instead.",
+                error_id="app-generator-callable-not-supported",
+            )
+
+    try:
+        if sys.version_info >= (3, 14):
+            from annotationlib import Format
+
+            # Read annotations as strings so names imported only under
+            # TYPE_CHECKING don't raise NameError (PEP 649).
+            signature = inspect.signature(
+                entrypoint, follow_wrapped=False, annotation_format=Format.STRING
+            )
+        else:
+            signature = inspect.signature(entrypoint, follow_wrapped=False)
+    except (ValueError, TypeError):
+        # Some callables (e.g., C builtins) have no inspectable signature;
+        # avoid falsely rejecting them here.
+        return
+
+    try:
+        signature.bind()
+    except TypeError as exc:
+        raise StreamlitAPIException(
+            "st.App callable entrypoints must be invokable with no arguments. "
+            "Bind any required parameters with `functools.partial` or a wrapper "
+            "function.",
+            error_id="app-callable-requires-arguments",
+        ) from exc
+
+
+def _resolve_callable_source_path(entrypoint: Callable[[], None]) -> Path:
+    """Resolve the filesystem source file for a callable entrypoint."""
+    target = _unwrap_partial(entrypoint)
+    try:
+        unwrapped = _unwrap_partial(inspect.unwrap(target))
+    except Exception:
+        # Fall back to target if a custom __wrapped__ descriptor raises or cycles.
+        unwrapped = target
+
+    base_candidates = [unwrapped] if unwrapped is target else [unwrapped, target]
+    candidates: list[Any] = []
+    for candidate in base_candidates:
+        candidates.append(candidate)
+        if not inspect.isroutine(candidate) and not isinstance(candidate, type):
+            # Callable instances have no source file of their own; fall back to
+            # their class's file.
+            candidates.append(type(candidate))
+
+    for candidate in candidates:
+        try:
+            source_file = inspect.getsourcefile(candidate)
+        except (TypeError, OSError):
+            continue
+
+        # Skip synthetic filenames such as <string> or <stdin>.
+        if not source_file or (
+            source_file.startswith("<") and source_file.endswith(">")
+        ):
+            continue
+
+        resolved_path = Path(source_file).resolve()
+        if resolved_path.is_file():
+            return resolved_path
+
+    raise StreamlitAPIException(
+        "Could not determine a source file for the st.App callable entrypoint. "
+        "Define the callable in a Python source file on disk instead of an "
+        "interactive session, `python -c`, or dynamically evaluated code.",
+        error_id="app-callable-missing-source-file",
+    )
 
 
 def _validate_run_config(
@@ -317,11 +429,37 @@ class App:
 
     Parameters
     ----------
-    script_path : str | Path
-        Path to the main Streamlit script. Can be absolute or relative. Relative
-        paths are resolved based on context: when started via ``streamlit run``,
-        they resolve relative to the main script; when started directly via uvicorn
-        or another ASGI server, they resolve relative to the current working directory.
+    script_path : str | Path | Callable[[], None]
+        The app entrypoint: either a path to a Streamlit script or a
+        zero-argument synchronous callable defined in a Python source file on
+        disk.
+
+        - If a path (``str`` or ``Path``), relative paths are resolved based on
+          context: when started via ``streamlit run`` or ``App.run()``, they
+          resolve relative to the launcher script; when started directly via
+          uvicorn or another ASGI server, they resolve relative to the current
+          working directory.
+        - If a callable, Streamlit invokes it directly on every full app rerun
+          without re-executing the launcher's top-level code (so
+          ``if __name__ == "__main__":`` guards do not re-enter). Relative
+          ``st.Page`` paths and static files resolve next to the callable's
+          source file. Script-level config and secrets follow the launched file
+          under ``streamlit run`` and ``App.run()``, and the callable's source
+          file under other ASGI servers. Callable entrypoints differ from
+          script paths in a few ways:
+
+          - Streamlit rejects async functions, generators, and callables that
+            require arguments.
+          - Local source file auto-reload is disabled (restart the process
+            after edits, or use ``uvicorn app:app --reload``).
+          - Streamlit ignores legacy ``pages/`` directories; use
+            ``st.navigation`` and create ``st.Page`` objects inside the
+            callable.
+          - Streamlit magic does not rewrite bare expressions inside the
+            callable.
+          - Module globals and closure state persist across reruns and
+            concurrent sessions; store per-session state in
+            ``st.session_state``.
     secrets : Mapping[str, SecretsValue] | None
         A dictionary of secrets to make available via ``st.secrets``. Supported
         value types are: ``str``, ``int``, ``float``, ``bool``, ``list``, and nested
@@ -370,7 +508,7 @@ class App:
 
     Examples
     --------
-    Basic usage:
+    Basic path-based usage:
 
     >>> import streamlit as st
     >>> app = st.App("main.py")
@@ -436,11 +574,28 @@ class App:
     ...     return True  # Suppress default exception display
     >>>
     >>> app = st.App("main.py", on_script_error=custom_error_handler)
+
+    Single-file app with a callable entrypoint:
+
+    .. code-block:: python
+       :filename: app.py
+
+       import streamlit as st
+
+
+       def main():
+           st.title("Hello from a single file")
+
+
+       app = st.App(main)
+
+       if __name__ == "__main__":
+           app.run()
     """
 
     def __init__(
         self,
-        script_path: str | Path,
+        script_path: str | Path | Callable[[], None],
         *,
         secrets: Mapping[str, SecretsValue] | None = None,
         lifespan: (
@@ -454,7 +609,29 @@ class App:
     ) -> None:
         from streamlit.runtime.secrets import _validate_secrets_value
 
-        self._script_path = Path(script_path)
+        self._script_entrypoint: Callable[[], None] | None = None
+        # Check PathLike before callable so objects implementing both stay on the path branch.
+        if isinstance(script_path, (str, os.PathLike)):
+            raw_path = os.fspath(script_path)
+            if not isinstance(raw_path, str):
+                raise StreamlitInvalidParameterTypeError(
+                    "script_path",
+                    type(script_path).__name__,
+                    ["str", "Path", "Callable"],
+                )
+            self._script_path = (
+                script_path if isinstance(script_path, Path) else Path(raw_path)
+            )
+        elif callable(script_path):
+            _validate_callable_entrypoint(script_path)
+            self._script_path = _resolve_callable_source_path(script_path)
+            self._script_entrypoint = script_path
+        else:
+            raise StreamlitInvalidParameterTypeError(
+                "script_path",
+                type(script_path).__name__,
+                ["str", "Path", "Callable"],
+            )
         self._user_lifespan = lifespan
         self._user_routes = list(routes) if routes else []
         self._user_middleware = list(middleware) if middleware else []
@@ -528,7 +705,7 @@ class App:
 
     @property
     def script_path(self) -> Path:
-        """The entry point script path."""
+        """The configured script path, or the callable's resolved source path."""
         return self._script_path
 
     @property
@@ -539,13 +716,14 @@ class App:
     def run(self, *, config: Mapping[str, Any] | None = None) -> None:
         """Start a local Streamlit server for this app and block until stopped.
 
-        Intended for launching an st.App launcher module directly, e.g.
-        ``python app.py``, ``uv run app.py``, or
-        ``uvx --with streamlit python app.py``. Reuses the same embedded ASGI
-        server runner that ``streamlit run`` uses for st.App scripts.
+        Intended for launching a single-file ``st.App(main)`` script or
+        ``st.App`` launcher module directly, e.g. ``python app.py``,
+        ``uv run app.py``, or ``uvx --with streamlit python app.py``. Reuses
+        the same embedded ASGI server runner that ``streamlit run`` uses for
+        ``st.App`` scripts.
 
-        ``uv run app.py`` is useful for shareable launcher scripts that declare
-        their dependencies inline with PEP 723 script metadata.
+        ``uv run app.py`` is useful for self-contained apps that declare their
+        dependencies inline with PEP 723 script metadata.
 
         Parameters
         ----------
@@ -558,41 +736,67 @@ class App:
 
         Examples
         --------
-        Launch a launcher module directly with ``python app.py``:
+        Launch a single-file callable app directly with ``python app.py``:
 
-        >>> import streamlit as st
-        >>>
-        >>> app = st.App("dashboard.py")
-        >>>
-        >>> if __name__ == "__main__":
-        ...     app.run()
+        .. code-block:: python
+           :filename: app.py
 
-        Pin server settings so the launcher is fully self-contained:
+           import streamlit as st
+
+
+           def main():
+               st.title("Hello from a single file")
+
+
+           app = st.App(main)
+
+           if __name__ == "__main__":
+               app.run()
+
+        Pin server settings so the script is fully self-contained:
 
         >>> if __name__ == "__main__":
         ...     app.run(config={"server.port": 8502, "server.address": "0.0.0.0"})
 
-        A launcher run with ``uv run app.py`` can include its dependencies in
-        the script:
+        A single-file app run with ``uv run app.py`` can include its
+        dependencies inline using PEP 723 metadata:
 
-        # /// script
-        # dependencies = [
-        #   "streamlit",
-        # ]
-        # ///
-        import streamlit as st
+        .. code-block:: python
+           :filename: app.py
 
-        app = st.App("dashboard.py")
+           # /// script
+           # dependencies = [
+           #   "streamlit",
+           # ]
+           # ///
+           import streamlit as st
 
-        if __name__ == "__main__":
-            app.run()
+
+           def main():
+               st.title("Self-contained Streamlit app")
+
+
+           app = st.App(main)
+
+           if __name__ == "__main__":
+               app.run()
         """
+        import click
+
         from streamlit import config as streamlit_config
         from streamlit import runtime
         from streamlit.web import bootstrap
         from streamlit.web.server.starlette.starlette_server import UvicornRunner
 
         config_overrides = _validate_run_config(config)
+
+        # Fail like `streamlit run` does when an environment variable for a
+        # config option has an invalid value.
+        try:
+            streamlit_config._validate_env_vars(config_overrides)
+        except click.ClickException as exc:
+            exc.show()
+            raise SystemExit(exc.exit_code) from None
 
         if runtime.exists():
             raise StreamlitAPIException(
@@ -739,6 +943,7 @@ class App:
                     ttl_seconds=config.get_option("server.disconnectedSessionTTL")
                 ),
                 on_script_error=self._on_script_error,
+                script_entrypoint=self._script_entrypoint,
             ),
         )
 

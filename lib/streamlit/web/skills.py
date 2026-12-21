@@ -16,21 +16,27 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import hashlib
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import click
 
 import streamlit
 from streamlit import env_util
 from streamlit.logger import get_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -486,6 +492,32 @@ def are_skills_installed() -> bool:
     return _install_completeness() in {"complete", "unknown"}
 
 
+def should_recommend_skills_in_console() -> bool:
+    """Whether console output should recommend installing the skills.
+
+    Unlike the in-app nudge, this covers headless mode too: coding agents start
+    apps headless to skip the browser, and they read the console. It returns
+    False:
+
+    - In browser hosts such as stlite.
+    - In headless mode on Linux or BSD, where deployed apps run (Community
+      Cloud, Docker, Snowflake).
+    - When the welcome message is hidden.
+    - Once the skills are installed, or when none of their install locations
+      can be read.
+    """
+    from streamlit import config
+
+    if env_util.IS_EMSCRIPTEN:
+        # Pyodide has no terminal to run ``streamlit skills`` in.
+        return False
+    if env_util.IS_LINUX_OR_BSD and config.get_option("server.headless"):
+        return False
+    if config.get_option("logger.hideWelcomeMessage"):
+        return False
+    return not are_skills_installed()
+
+
 def _skill_present_in(target_dir: Path) -> bool | None:
     """Whether the bundled skill path exists in ``target_dir``.
 
@@ -773,54 +805,91 @@ def _install_skill_copy(
         result.write_reasons.add(classify_write_error(e))
 
 
+def _safe_echo(
+    message: str = "",
+    *,
+    fg: str | None = None,
+    bold: bool | None = None,
+    nl: bool = True,
+) -> None:
+    """Print a line of install output without ever raising.
+
+    Prints characters stdout cannot encode as ``?`` and drops the line on any
+    other write error.
+    """
+    # Never let printing fail the install: the output only describes it. The
+    # one-click install prints to the server's stdout, which can refuse text:
+    # - a Windows pipe (an IDE run panel, or an agent that launched
+    #   `streamlit run`) uses the ANSI code page, which has no ✓/⚠/→
+    # - a launcher that exited leaves a broken pipe
+    # - an app that redirects stdout into an element raises NoSessionContext,
+    #   since the install runs outside the script thread
+    # Plain lines skip click.style so they get no trailing reset code, as with
+    # click.echo.
+    styled = fg is not None or bold is not None
+    text = click.style(message, fg=fg, bold=bold) if styled else message
+    try:
+        try:
+            click.echo(text, nl=nl)
+        except UnicodeEncodeError:
+            # Click writes through sys.stdout (except on a Windows console), so
+            # re-encode in its codec. Not the error's own encoding: cp1252
+            # reports the generic "charmap" codec (Latin-1), which would also
+            # replace cp1252-only characters such as € or —.
+            encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+            click.echo(text.encode(encoding, "replace").decode(encoding), nl=nl)
+    except Exception as ex:
+        _LOGGER.debug("Could not print skills install output", exc_info=ex)
+
+
 def _print_result(result: _InstallResult) -> None:
     """Print the installation result summary."""
     if result.installed:
-        click.secho("\n✓ Installed:", fg="green", bold=True)
+        _safe_echo("\n✓ Installed:", fg="green", bold=True)
         for path in result.installed:
-            click.echo(
+            _safe_echo(
                 f"  {click.style('→', fg='green')} {click.style(path, fg='cyan')}"
             )
 
     if result.up_to_date:
-        click.secho("\n● Up to date:", fg="blue", bold=True)
+        _safe_echo("\n● Up to date:", fg="blue", bold=True)
         for path in result.up_to_date:
-            click.echo(
+            _safe_echo(
                 f"  {click.style('→', fg='blue')} {click.style(path, fg='cyan')}"
             )
 
     if result.skipped:
-        click.secho("\n⚠ Skipped due to conflicts:", fg="yellow", bold=True)
+        _safe_echo("\n⚠ Skipped due to conflicts:", fg="yellow", bold=True)
         for path in result.skipped:
-            click.echo(f"  {click.style('→', fg='yellow')} {path}")
+            _safe_echo(f"  {click.style('→', fg='yellow')} {path}")
 
     if result.errored:
-        click.secho("\n✗ Failed to write:", fg="red", bold=True)
+        _safe_echo("\n✗ Failed to write:", fg="red", bold=True)
         for path in result.errored:
-            click.echo(f"  {click.style('→', fg='red')} {path}")
+            _safe_echo(f"  {click.style('→', fg='red')} {path}")
 
 
 def _prompt_install_mode() -> str:
     """Prompt user to select install mode."""
-    click.echo()
-    click.secho(
+    _safe_echo()
+    _safe_echo(
         "Install skills to enable agents to build better Streamlit apps",
         fg="magenta",
         bold=True,
     )
-    click.echo()
-    click.echo("Install mode:")
-    click.echo(
+    _safe_echo()
+    _safe_echo("Install mode:")
+    _safe_echo(
         f"  {click.style('[p]', fg='cyan', bold=True)} "
         f"Project {click.style('(recommended)', fg='green')} - "
         "skills available in this project only"
     )
-    click.echo(
+    _safe_echo(
         f"  {click.style('[g]', fg='cyan', bold=True)} "
         f"Global - "
         "skills available across all projects"
     )
-    click.echo()
+    _safe_echo()
 
     while True:
         choice = click.prompt("Choice", default="p", show_default=True).strip().lower()
@@ -828,7 +897,7 @@ def _prompt_install_mode() -> str:
             return "project"
         if choice in {"g", "global"}:
             return "global"
-        click.echo("Invalid choice. Enter 'p' for project or 'g' for global install.")
+        _safe_echo("Invalid choice. Enter 'p' for project or 'g' for global install.")
 
 
 def _confirm_project_installation(
@@ -837,62 +906,62 @@ def _confirm_project_installation(
     target_dirs: list[Path],
 ) -> bool:
     """Show project installation plan and confirm with user."""
-    click.echo()
-    click.echo(
+    _safe_echo()
+    _safe_echo(
         f"Installing to project: {click.style(str(project_root), fg='bright_blue')}"
     )
 
-    click.secho("\nSkills to install:", bold=True)
+    _safe_echo("\nSkills to install:", bold=True)
     for skill in skills:
-        click.echo(
+        _safe_echo(
             f"  {click.style('•', fg='magenta')} {click.style(skill, fg='cyan')}"
         )
 
-    click.secho("\nTarget directories:", bold=True)
+    _safe_echo("\nTarget directories:", bold=True)
     for target_dir in target_dirs:
         try:
             rel_path = target_dir.relative_to(project_root)
         except ValueError:
             rel_path = target_dir
-        click.echo(
+        _safe_echo(
             f"  {click.style('•', fg='magenta')} "
             f"{click.style(str(rel_path) + '/', fg='cyan')}"
         )
 
-    click.echo()
+    _safe_echo()
     return click.confirm("Proceed with installation?", default=True)
 
 
 def _confirm_global_installation(target_dirs: list[Path]) -> bool:
     """Show global installation plan and confirm with user."""
-    click.echo()
-    click.echo("Installing globally")
+    _safe_echo()
+    _safe_echo("Installing globally")
 
-    click.secho("\nSource:", bold=True)
-    click.echo(
+    _safe_echo("\nSource:", bold=True)
+    _safe_echo(
         f"  {click.style('•', fg='magenta')} "
         f"{click.style(str(_get_meta_skill_dir() / _GLOBAL_SKILL_NAME), fg='cyan')}"
     )
 
-    click.secho("\nSkill to install:", bold=True)
-    click.echo(
+    _safe_echo("\nSkill to install:", bold=True)
+    _safe_echo(
         f"  {click.style('•', fg='magenta')} "
         f"{click.style(_GLOBAL_SKILL_NAME, fg='cyan')}"
     )
 
-    click.secho("\nTarget directories:", bold=True)
+    _safe_echo("\nTarget directories:", bold=True)
     home = Path.home()
     for target_dir in target_dirs:
         try:
             rel_path = Path("~") / target_dir.relative_to(home)
         except ValueError:
             rel_path = target_dir
-        click.echo(
+        _safe_echo(
             f"  {click.style('•', fg='magenta')} "
             f"{click.style(str(rel_path) + '/', fg='cyan')}"
         )
 
-    click.echo()
+    _safe_echo()
     return click.confirm("Proceed with installation?", default=True)
 
 
@@ -1004,20 +1073,20 @@ def _install_project_skills(
     symlink_blocker = _symlink_blocker(project_root, source_skills_dir / skills[0])
     if symlink_blocker is not None:
         if fallback_to_global:
-            click.secho(
+            _safe_echo(
                 "\n⚠ Symlinks not supported on this system.",
                 fg="yellow",
                 bold=True,
             )
-            click.echo(
+            _safe_echo(
                 "Project install uses symlinks so skills stay matched to your "
                 "active Streamlit environment."
             )
-            click.echo(
+            _safe_echo(
                 "Falling back to global installation. On Windows, enable "
                 "Developer Mode to use project installs."
             )
-            click.echo()
+            _safe_echo()
             global_result = _install_global_skills(yes=yes)
             global_result.fallback_reason = symlink_blocker
             return global_result
@@ -1029,7 +1098,7 @@ def _install_project_skills(
 
     # Confirm installation
     if not yes and not _confirm_project_installation(project_root, skills, target_dirs):
-        click.echo("Installation cancelled.")
+        _safe_echo("Installation cancelled.")
         raise click.Abort()
 
     # Install skills
@@ -1053,13 +1122,13 @@ def _install_project_skills(
         # Don't clean up partial project symlinks - they're in a different location
         # than global install (~/.agents vs project/.agents) and serve as fallback
         # if global install fails.
-        click.secho(
+        _safe_echo(
             "\n⚠ Symlinks not supported on this system.",
             fg="yellow",
             bold=True,
         )
-        click.echo("Falling back to global installation mode...")
-        click.echo()
+        _safe_echo("Falling back to global installation mode...")
+        _safe_echo()
         try:
             global_result = _install_global_skills(yes=yes)
             # The pre-check said symlinks work here, yet laying one still failed -
@@ -1087,27 +1156,27 @@ def _install_project_skills(
     _print_result(result)
 
     if result.installed or result.up_to_date:
-        click.echo()
-        click.secho("✨ Successfully installed to ", fg="green", bold=True, nl=False)
-        click.secho(str(project_root), fg="bright_blue")
+        _safe_echo()
+        _safe_echo("✨ Successfully installed to ", fg="green", bold=True, nl=False)
+        _safe_echo(str(project_root), fg="bright_blue")
         if result.installed:
-            click.echo()
-            click.secho("Note: ", fg="bright_black", bold=True, nl=False)
-            click.secho(
+            _safe_echo()
+            _safe_echo("Note: ", fg="bright_black", bold=True, nl=False)
+            _safe_echo(
                 "Installed skills are symlinks to your local Streamlit environment.",
                 fg="bright_black",
             )
-            click.secho(
+            _safe_echo(
                 "      They generally should not be committed to git.",
                 fg="bright_black",
             )
-        click.echo()
-        click.secho("Recommended .gitignore snippet:", fg="bright_black", bold=True)
+        _safe_echo()
+        _safe_echo("Recommended .gitignore snippet:", fg="bright_black", bold=True)
         gitignore_snippet = _generate_gitignore_snippet(
             skills, target_dirs, project_root
         )
         for line in gitignore_snippet.splitlines():
-            click.secho(f"  {line}", fg="bright_black")
+            _safe_echo(f"  {line}", fg="bright_black")
     elif result.skipped:
         raise _conflict_error(result.skipped)
 
@@ -1130,7 +1199,7 @@ def _install_global_skills(*, yes: bool = False) -> _InstallResult:
 
     # Confirm installation
     if not yes and not _confirm_global_installation(target_dirs):
-        click.echo("Installation cancelled.")
+        _safe_echo("Installation cancelled.")
         raise click.Abort()
 
     # The meta-skill ships in the wheel; copy it from local disk (no network).
@@ -1222,20 +1291,20 @@ def _install_global_skills(*, yes: bool = False) -> _InstallResult:
         )
 
     if result.installed or result.up_to_date:
-        click.echo()
-        click.secho(
+        _safe_echo()
+        _safe_echo(
             "✨ Successfully installed globally",
             fg="green",
             bold=True,
         )
         if result.installed:
-            click.echo()
-            click.secho("Note: ", fg="bright_black", bold=True, nl=False)
-            click.secho(
+            _safe_echo()
+            _safe_echo("Note: ", fg="bright_black", bold=True, nl=False)
+            _safe_echo(
                 "Global skills include a discover.py script that finds",
                 fg="bright_black",
             )
-            click.secho(
+            _safe_echo(
                 "      project-specific bundled skills at runtime.",
                 fg="bright_black",
             )
@@ -1374,6 +1443,9 @@ _HARNESSES: Final = (
     ("copilot", ".github/skills", ".copilot/skills", ".copilot"),
     ("cortex", ".cortex/skills", ".snowflake/cortex/skills", ".snowflake/cortex"),
     ("cursor", ".cursor/skills", ".cursor/skills", ".cursor"),
+    # Devin Desktop (formerly Windsurf) still creates ~/.codeium/windsurf, but
+    # reads global skills from ~/.config/devin/skills.
+    ("devin", ".devin/skills", ".config/devin/skills", ".codeium/windsurf"),
     ("gemini", ".gemini/skills", ".gemini/skills", ".gemini"),
     ("opencode", ".opencode/skills", ".config/opencode/skills", ".config/opencode"),
 )
@@ -1409,9 +1481,9 @@ def detect_installed_skills(app_dir: str | None) -> list[str]:
     tokens. ``location`` is ``home``, ``app``, ``repo``, or ``project`` (the
     in-app installer's resolved root, when distinct from ``app``/``repo``);
     ``harness`` is one of ``agents``, ``claude``, ``codex``, ``copilot``,
-    ``cortex``, ``cursor``, ``gemini``, or ``opencode``; ``skill`` is one of
-    ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are swallowed
-    and produce an empty list.
+    ``cortex``, ``cursor``, ``devin``, ``gemini``, or ``opencode``; ``skill``
+    is one of ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are
+    swallowed and produce an empty list.
 
     The result is cached per ``app_dir`` for the lifetime of the process.
     """
@@ -1477,9 +1549,10 @@ def detect_installed_agents() -> list[str]:
     """Detect agent harnesses installed under the user's home directory.
 
     Returns a sorted, deduplicated list of harness name tokens (``agents``,
-    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``gemini``, ``opencode``)
-    for each harness whose home-level config directory exists. Independent
-    of whether Streamlit-specific skills are installed for that harness.
+    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``devin``,
+    ``gemini``, ``opencode``) for each harness whose home-level config directory
+    exists. Independent of whether Streamlit-specific skills are installed for
+    that harness.
 
     The result is cached for the lifetime of the process. Never raises:
     filesystem errors are swallowed and produce an empty list.
@@ -1706,3 +1779,277 @@ def nudge_suppression_reason(app_dir: str | None = None) -> _NudgeSuppressionRea
         return ""
     except Exception:  # pragma: no cover - defensive
         return "check_failed"
+
+
+# SHA-256 digests of every file in every official release of the global
+# meta-skill, hashed after normalizing line endings to LF, keyed by path inside
+# the skill folder. The update replaces a global copy only when all its files are
+# listed here, so it leaves alone:
+# - a copy the user edited
+# - another author's skill with the same name
+# - a copy of the full bundled skill
+# - a copy from a newer release, so an older Streamlit never downgrades it
+# When you change a meta-skill file, add its new digest and keep the old ones;
+# test_shipped_meta_skill_files_are_listed_as_official fails and prints the
+# digest to add. Label new digests on `develop` with the next unreleased minor
+# version (`lib/pyproject.toml` stays on the latest released version until the
+# next release is cut). When you remove a file, keep its path and digests here:
+# the update never deletes files, so existing copies keep it and would otherwise
+# stop counting as official. Never revert a file to an earlier release's exact
+# content, or an older Streamlit could take the newer copy for an outdated one
+# and replace it.
+_META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
+    "SKILL.md": frozenset(
+        {
+            # streamlit/agent-skills v1, and Streamlit 1.60-1.66.
+            "e4db5baf3eab471482e0f76f20b78f1e7994e405df6181c90f8c3efb1537bdc8",
+            # Streamlit 1.67.
+            "af871722576bc982344b9515dfddb337ce272fad0b84ad8f5919c6dae64b8e84",
+            # Streamlit 1.68.
+            "e6a7880da2778ac4f86cea79c333fd5b0798fa8a03cf6a9939cd1945c6d7b5e2",
+            # Streamlit 1.69.
+            "e92ac0972d71fed2cef47a12c7074ae95764373c7d5c3efa04de26a93ee87028",
+        }
+    ),
+    "scripts/discover.py": frozenset(
+        {
+            # streamlit/agent-skills v1.
+            "6a037302c69e678f50b075ebec1ea3845c59737c20135acdcb1907153f1d5bf3",
+            # Streamlit 1.60-1.65.
+            "e2a5a018b50616ab857958b00465136263e3ac83ba08e1aa7d5fa69c6c9ec0b8",
+            # Streamlit 1.66.
+            "63f5c1079f3540dd636536244058726d76f6528bbc6e3dfd3cdb18fd1fe56d3d",
+            # Streamlit 1.67-1.68.
+            "a6959d8d38e30ab5cbf7f3582a2b56e46504abe9505f685db77f2cc3d73d252f",
+            # Streamlit 1.69.
+            "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
+        }
+    ),
+}
+
+# No official meta-skill file is this large, so the update treats a copy with a
+# larger file as unofficial without reading it.
+_MAX_META_SKILL_FILE_BYTES: Final = 256 * 1024
+
+
+def _skill_files(folder: Path) -> Iterator[Path]:
+    """Yield the paths of a skill folder's files, relative to it.
+
+    Names are sorted within each folder, and a folder's files come before its
+    subfolders' files. Skips hidden files and folders and ``__pycache__``, which
+    are not part of a skill. Does not descend into symlinked folders, but does
+    descend into Windows junctions, which ``_writes_follow_no_symlinks`` then
+    rejects. Raises ``OSError`` when a folder cannot be listed, so a partial
+    listing never passes for the whole skill.
+    """
+
+    def raise_error(error: OSError) -> None:
+        raise error
+
+    for root, dirs, names in os.walk(folder, onerror=raise_error):
+        dirs[:] = sorted(
+            name for name in dirs if not name.startswith(".") and name != "__pycache__"
+        )
+        for name in sorted(names):
+            if not name.startswith("."):
+                yield Path(root, name).relative_to(folder)
+
+
+def _meta_skill_digest(path: Path) -> str:
+    """Return the SHA-256 digest of a file with its line endings normalized to LF."""
+    # SHA-256 rather than util.calc_hash, whose algorithm differs on FIPS
+    # builds: the digests in _META_SKILL_DIGESTS must match on every machine.
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _is_real_directory_stat(info: os.stat_result) -> bool:
+    """Whether an ``lstat`` result is a directory rather than a link to one.
+
+    A symlink reports a link mode, but a Windows junction reports a directory
+    mode, so a reparse tag also counts as a link. Skill managers such as
+    ``npx skills`` link agent folders with junctions on Windows.
+    """
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_reparse_tag", 0)
+
+
+def _is_real_directory(path: Path) -> bool:
+    """Whether ``path`` is a directory and not a symlink or junction to one.
+
+    Reports ``False`` when the path is missing or cannot be read.
+    """
+    try:
+        return _is_real_directory_stat(path.lstat())
+    except OSError:
+        return False
+
+
+def _digests_if_official(folder: Path) -> dict[str, str] | None:
+    """Map each file of an installed copy to its digest, if all are official.
+
+    Returns ``None`` at the first file that is not a regular file, is too large,
+    or is in no official release, so an unrelated folder is never read in full.
+    Raises ``OSError`` when a file or folder cannot be read, so a copy that is
+    only partly visible is never taken for official.
+    """
+    digests: dict[str, str] = {}
+    for relative in _skill_files(folder):
+        name = relative.as_posix()
+        official = _META_SKILL_DIGESTS.get(name)
+        if official is None:
+            return None
+        path = folder / relative
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_META_SKILL_FILE_BYTES:
+            return None
+        digest = _meta_skill_digest(path)
+        if digest not in official:
+            return None
+        digests[name] = digest
+    return digests
+
+
+def _writes_follow_no_symlinks(target: Path, files: list[Path]) -> bool:
+    """Whether writing ``files`` into ``target`` follows no symlink or junction.
+
+    Each destination must be missing or a regular file, and each parent folder
+    missing or a real directory, so an update never writes outside the skill
+    folder.
+    """
+    for relative in files:
+        parts = relative.parts
+        for depth in range(1, len(parts) + 1):
+            try:
+                info = target.joinpath(*parts[:depth]).lstat()
+            except FileNotFoundError:
+                # Nothing below exists either; the update creates it.
+                break
+            if depth == len(parts):
+                if not stat.S_ISREG(info.st_mode):
+                    return False
+            elif not _is_real_directory_stat(info):
+                return False
+    return True
+
+
+def _replace_file(source: Path, destination: Path) -> None:
+    """Replace ``destination`` with a copy of ``source`` in a single rename.
+
+    A reader sees either the old or the new file, never a partial one. An
+    existing file keeps its permissions; a new one gets the source's, plus
+    owner write.
+    """
+    try:
+        mode = stat.S_IMODE(destination.lstat().st_mode)
+    except FileNotFoundError:
+        mode = stat.S_IMODE(source.stat().st_mode) | stat.S_IWUSR
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
+    )
+    try:
+        with os.fdopen(fd, "wb") as temp_file:
+            temp_file.write(source.read_bytes())
+        os.chmod(temp_name, mode)
+        os.replace(temp_name, destination)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
+        raise
+
+
+def _update_meta_skill_copy(
+    source: Path, target: Path, bundled: dict[str, str]
+) -> bool:
+    """Update the meta-skill copy at ``target`` if it is an older official release.
+
+    Returns whether it updated the copy. ``bundled`` maps each bundled file to
+    its digest, in write order. Skips a copy that is, or contains, a symlink or
+    Windows junction, because whoever created the link, such as another skill
+    manager, owns its target. A linked folder above the copy, such as a
+    ``~/.claude/skills`` kept in a dotfiles repository, is followed like a real
+    one.
+    """
+    if not _is_real_directory(target):
+        return False
+    # A copy that an interrupted update left half-replaced still counts as
+    # official, because each file's digests are listed separately, so the next
+    # start finishes the update.
+    installed = _digests_if_official(target)
+    if installed is None or "SKILL.md" not in installed:
+        return False
+    if all(installed.get(name) == digest for name, digest in bundled.items()):
+        return False
+    files = [Path(name) for name in bundled]
+    if not _writes_follow_no_symlinks(target, files):
+        return False
+    for relative in files:
+        _replace_file(source / relative, target / relative)
+    return True
+
+
+def update_global_skills() -> None:
+    """Update outdated official copies of the meta-skill in the home directory.
+
+    Checks the ``developing-with-streamlit`` folder in every agent harness's
+    home-level skills directory (``~/.agents/skills``, ``~/.claude/skills``,
+    and so on) and replaces it with the bundled meta-skill when every file in
+    it is from an official release listed in :data:`_META_SKILL_DIGESTS`.
+    Prints one line when it updated a copy, unless ``logger.hideWelcomeMessage``
+    is set.
+
+    Never raises. Logs a failure at debug level and leaves that copy as it was,
+    so the next start tries again.
+    """
+    try:
+        source = _get_meta_skill_dir() / _GLOBAL_SKILL_NAME
+        names = [relative.as_posix() for relative in _skill_files(source)]
+        if "SKILL.md" not in names:
+            return
+        bundled = {
+            name: _meta_skill_digest(source / name)
+            for name in names
+            if name != "SKILL.md"
+        }
+        # The update writes files in this order, with SKILL.md last, so agents
+        # only see the new instructions once the scripts they call are in place.
+        bundled["SKILL.md"] = _meta_skill_digest(source / "SKILL.md")
+        home = Path.home()
+    except Exception as ex:
+        _LOGGER.debug("Could not read the bundled Streamlit meta-skill", exc_info=ex)
+        return
+    if any(
+        digest not in _META_SKILL_DIGESTS.get(name, frozenset())
+        for name, digest in bundled.items()
+    ):
+        # Writing unlisted files, such as a meta-skill edited in a development
+        # checkout, would leave copies that no later release can update.
+        _LOGGER.debug("Not updating global Streamlit skills: unlisted bundled files")
+        return
+
+    updated: list[Path] = []
+    for _harness, _project_dir, home_skills_dir, _agent_home_dir in _HARNESSES:
+        skills_dir = home / home_skills_dir
+        try:
+            if _update_meta_skill_copy(
+                source, skills_dir / _GLOBAL_SKILL_NAME, bundled
+            ):
+                updated.append(skills_dir)
+        except Exception as ex:
+            _LOGGER.debug(
+                "Could not update the Streamlit skill in %s", skills_dir, exc_info=ex
+            )
+
+    if not updated:
+        return
+    try:
+        from streamlit import config
+
+        if config.get_option("logger.hideWelcomeMessage"):
+            return
+        locations = ", ".join(
+            str(_get_display_path(path, home, use_tilde=True)) for path in updated
+        )
+        _safe_echo(f"  Updated the global Streamlit agent skills ({locations}).")
+        _safe_echo()
+    except Exception as ex:
+        _LOGGER.debug("Could not report the updated Streamlit skills", exc_info=ex)

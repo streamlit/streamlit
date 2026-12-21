@@ -20,22 +20,21 @@ def load_data(path):
     return pd.read_csv(path)
 ```
 
-### @st.cache_resource for connections
+### conn.query for databases, @st.cache_resource for clients and models
 
-Use for connections, API clients, ML models—objects that can't be serialized.
+For SQL databases and Snowflake, use `st.connection` and `conn.query` instead of a raw connector. `st.connection` is already cached, so don't wrap it in `@st.cache_resource`. `conn.query` caches results by SQL and parameters, like `@st.cache_data`. Without `ttl`, results never expire; for changing data, pass `ttl` as seconds or a `timedelta` (`0` disables caching).
+
+Use `@st.cache_resource` for API clients and ML models—objects that can't be serialized and that `st.connection` doesn't cover.
 
 ```python
+conn = st.connection("snowflake")
+df = conn.query("SELECT * FROM orders", ttl=600)  # Cached for up to 10 minutes
+
+
 @st.cache_resource
 def get_client():
     return OpenAI(api_key=st.secrets["openai_key"])
-
-
-@st.cache_resource
-def load_model():
-    return torch.load("model.pt")
 ```
-
-Note: `st.connection()` already handles caching internally — don't wrap it in `@st.cache_resource`.
 
 ### TTL for fresh data
 
@@ -101,9 +100,9 @@ Do not cache live async clients or connections bound to the event loop that crea
 
 ### Bound cache growth
 
-**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. Use `ttl` to expire stale results.
-Use `max_entries` when the workload gives a practical entry-count bound. For `st.cache_resource`, this is the available count-based limit.
-For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determine a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. Combine limits when they address different risks. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
+**Important:** `st.cache_data` and `st.cache_resource` are unbounded by default. One limit (`ttl`, `max_entries`, or `max_size` on `st.cache_data`) is usually enough. By default, don't add `max_entries` to a cached function that already sets `ttl`; combine limits only when they address different risks (for example, `ttl` for freshness plus `max_entries` for high-cardinality arguments growing within a long `ttl`).
+Use `ttl` to expire stale results and `max_entries` when the workload gives a practical entry-count bound. `st.cache_resource` supports `ttl` and `max_entries`, not `max_size`.
+For `st.cache_data`, use `max_size` only when the user provides a byte budget or deployment memory constraints and the intended allocation across caches determines a per-cache budget. It limits serialized bytes for one decorated function, not total process memory or RSS. Do not guess it from source dataset size, representative or example values, or arbitrary constants; ask the user when the memory budget is unknown. `max_size` integers are bytes; strings use binary units (`"500MB"` and `"500MiB"` are equal):
 
 ```python
 # BAD: No growth bound
@@ -112,8 +111,8 @@ def get_user_data(user_id):
     return fetch_user(user_id)
 
 
-# GOOD: Bound by age and the app's 1,000-entry cache budget
-@st.cache_data(ttl="1h", max_entries=1000)
+# GOOD: Keep the 1,000 most recently used user records (add ttl if records change)
+@st.cache_data(max_entries=1000)
 def get_user_data(user_id):
     return fetch_user(user_id)
 
@@ -153,7 +152,7 @@ live_metrics()
 live_search()
 ```
 
-For auto-refreshing metrics, use `run_every` instead of a `while True` loop or `time.sleep()` followed by `st.rerun()`:
+For auto-refreshing metrics, use `@st.fragment(run_every=...)` instead of a `while True` loop or `time.sleep()` followed by `st.rerun()` (use `st.set_page_config(run_every=...)` only when the whole page must refresh):
 
 ```python
 @st.fragment(run_every="30s")
@@ -164,8 +163,7 @@ def auto_refresh_metrics():
 auto_refresh_metrics()
 ```
 
-Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state.
-
+Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state, and buttons that only open a dialog from their callback (see [Dialogs for focused interactions](layouts.md#dialogs-for-focused-interactions)).
 
 ### Keyed reruns — target a fragment from a callback
 
@@ -174,7 +172,7 @@ Use this when a widget *outside* a fragment should trigger only that fragment's 
 ```python
 @st.fragment(key="charts")
 def charts():
-    st.line_chart(st.session_state.data)
+    st.line_chart(st.session_state.data, alt="Data over time")
 
 
 charts()
@@ -195,7 +193,7 @@ st.button("Refresh all", on_click=lambda: st.rerun(["charts", "table"]))
 
 ### Parallel fragments
 
-Use `parallel=True` to run independent fragments concurrently during full app reruns. Each parallel fragment is dispatched to a thread pool, so multiple slow operations overlap instead of running sequentially.
+Use `parallel=True` to run independent fragments concurrently during full app reruns. Each parallel fragment is dispatched to a thread pool, so multiple slow operations overlap instead of running sequentially. To paint the page's layout and every card's size first, call each fragment inside `with st.skeleton(height=...)` from the main script. That block covers only full-app runs, so if a fragment's own reruns, such as `run_every` refreshes, can be slow, also wrap its body in `with st.skeleton()` (see "Layout-first loading" in `dashboards.md`).
 
 ```python
 # BAD: Three slow queries run sequentially (~9s total)
@@ -248,6 +246,7 @@ orders()
 **When NOT to use:**
 
 - Fragments that depend on each other's Session State writes
+- Pure-Python CPU-bound work on standard (GIL) Python builds: threads share the GIL, so it doesn't overlap, and busy workers can delay the page's first paint
 
 **Thread safety rules:**
 
@@ -260,7 +259,7 @@ orders()
 - A main-script widget starts a new full-app run and preempts the in-progress one, so every card refreshes together.
 - Once the app is idle, an in-fragment widget reruns just that fragment; when cards load in a similar time, per-card controls are fine.
 
-Note: `parallel=True` applies to full-app reruns; `run_every` triggers fragment-scoped reruns, which execute sequentially.
+Note: `parallel=True` applies to full-app reruns; fragment `run_every` triggers fragment-scoped reruns, which execute sequentially.
 
 ## Forms to batch interactions
 
@@ -331,7 +330,7 @@ Use client-side validation and limits whenever the widget already supports them.
 - `st.text_input`: `validate`, `required`, `max_chars`, and `type` (`type="email"` and `type="url"` check the format by default).
 - `st.text_area`: `required` and `max_chars`. `st.selectbox`: `required`. `st.chat_input`: `max_chars`.
 - `st.number_input`: `min_value`, `max_value`, `step`, and `required`.
-- `st.date_input`: `min_value`, `max_value`, and `required`. `st.time_input`: `required`. `st.datetime_input`: `min_value`, `max_value`, `step`, and `required`.
+- `st.date_input`: `min_value`, `max_value`, and `required`. `st.time_input`: `required`. `st.datetime_input`: `min_value`, `max_value`, and `required`.
 - `required=True` does not change the default: `st.selectbox` still starts on its first option, `st.date_input` still starts at today, and `st.time_input` and `st.datetime_input` still start at the current time. For an empty required field, pass `value=None` (`index=None` for `st.selectbox`) together with `required=True`. For an empty required date range, pass `value=[]` together with `required=True`.
 - `st.data_editor`: the same kinds of limits via `st.column_config`.
 - `st.file_uploader`: `type` rejects a disallowed file before upload.
@@ -345,9 +344,7 @@ The server also refuses values that break most of these limits, but not `validat
 
 ## Conditional rendering
 
-**This is critical and often missed.**
-
-By default, the app script enters every tab, expander, and popover body on each rerun, even when hidden, collapsed, or closed. When a body contains expensive work, use `on_change="rerun"` with an `.open` guard, as shown below.
+**This is critical and often missed.** By default, the app script enters every tab, expander, and popover body on each rerun, even when hidden, collapsed, or closed. When a body contains expensive work, use `on_change="rerun"` with an `.open` guard, as shown below.
 
 ### Tabs with expensive content
 
@@ -422,6 +419,10 @@ Move expensive work outside the main flow:
 - Pre-compute metrics in scheduled jobs
 - Use materialized views for complex queries
 
+## Charts with large data
+
+Charts process every row in the browser, which outweighs the Python side from about 10,000 points. Aggregate first and pick the chart command by size; see [charts.md](charts.md#large-datasets).
+
 ## Render stable UI before slow work
 
 Streamlit runs your script top to bottom and emits a UI delta as each `st.*` command runs. During a rerun, the elements from the _previous_ run stay on screen and are marked **stale** (faded to ~33% opacity after a short delay) until the new run reaches the same delta paths or finishes and clears the leftovers. So if slow code runs before the app has recreated its downstream layout, users can temporarily see faded old elements, duplicate-looking content, or a stale UI branch from a previous run.
@@ -444,7 +445,7 @@ account = st.selectbox("Account", accounts)
 
 report = load_report(account)  # Slow query/API/model call
 
-st.line_chart(report.history)  # Depends on report
+st.line_chart(report.history, alt="Account history")  # Depends on report
 st.dataframe(report.transactions)  # Depends on report
 
 with st.sidebar:  # Independent of the report, but stuck behind it
@@ -469,14 +470,14 @@ chart_slot = st.container()  # Reserve the chart's position up front
 
 st.caption("Data refreshes hourly. Email support@example.com for access.")
 
-with chart_slot.skeleton():  # Skeleton fills the reserved slot while the work runs
+with chart_slot.skeleton(height=300):  # The skeleton holds the reserved slot
     report = load_report(account)  # Slow work runs after the page is painted
-    chart_slot.line_chart(report.history)  # Renders into the reserved slot; keeps state
+    st.line_chart(report.history, alt="Account history")  # Fills the slot; keeps state
 ```
 
-`st.container()` claims the chart's position up front, so the caption paints immediately instead of waiting behind `load_report`. The chart then renders into that reserved slot at a stable position, so it goes **stale** (greyed) and updates in place rather than remounting — keeping its scroll, sort, and selection. `chart_slot.skeleton()` (context manager) shows a skeleton while the block runs; write results explicitly to the container (`chart_slot.line_chart(...)`), since the block doesn't redirect bare `st.*` calls into it.
+`st.container()` claims the chart's position up front, so the caption paints immediately instead of waiting behind `load_report`. Inside `with chart_slot.skeleton():`, bare `st.*` calls fill the skeleton's slot. On reruns the previous chart stays mounted there and updates in place rather than remounting — keeping its scroll, sort, and selection. The skeleton only covers it if the new data takes longer than half a second, so cached reruns don't flash it.
 
-Avoid standalone `st.empty()`/`st.skeleton()` placeholders you fill later here: they clear the slot at the top of the rerun, so a slow fill commits the cleared state and the old element unmounts and loses its state (a fast fill may skip the visible clear). Reserve them for swapping in a _different_ element or stateless content. Give stateful elements a stable `key` — without one, a dataframe's identity includes its data, so it remounts when the data changes. See `layouts.md` for placeholder details.
+Avoid `st.empty()` placeholders you fill later here: they clear the slot at the top of the rerun, so a slow fill commits the cleared state and the old element unmounts and loses its state (a fast fill may skip the visible clear). Reserve them for swapping in a _different_ element or stateless content. Give stateful elements a stable `key` — without one, a dataframe's identity includes its data, so it remounts when the data changes. See `layouts.md` for placeholder details.
 
 For independent slow sections, prefer `@st.fragment(parallel=True)` and keep its output inside its own body; it cannot write to containers created outside it.
 
@@ -485,7 +486,7 @@ For independent slow sections, prefer `@st.fragment(parallel=True)` and keep its
 The techniques above keep the UI fresh and responsive during slow work. When a wait is unavoidable, give immediate loading feedback so the app _feels_ responsive instead of showing greyed, stale content. These don't speed up computation — pair them with caching and fragments to cut the _actual_ work. See `layouts.md` for details:
 
 - `st.spinner` — lightweight indicator wrapped around a block of slow work.
-- `st.skeleton` — animated placeholder that reserves layout space while content loads.
+- `st.skeleton` — animated placeholder that reserves layout space while content loads. Prefer it over a spinner for charts, tables, and metrics: cached reruns update the content in place without flashing the skeleton, and custom spinner text from a cached function inside the block labels the skeleton.
 - `st.progress` — determinate progress bar when you can report percent complete (e.g., looping over a known number of steps).
 - `st.status` — progress and intermediate output for multi-step, long-running tasks.
 

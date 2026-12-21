@@ -19,17 +19,22 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.auth_util import (
+    COOKIE_HEADER_SEPARATOR,
     build_logout_url,
     decode_provider_token,
     generate_default_provider_section,
     get_cookie_with_chunks,
+    get_logout_params,
     get_origin_from_redirect_uri,
     get_redirect_uri,
     get_secrets_auth_section,
+    get_tokens_to_store,
     get_validated_redirect_uri,
     set_cookie_with_chunks,
 )
@@ -60,6 +65,40 @@ _ROUTE_AUTH_LOGOUT: Final = "auth/logout"
 _ROUTE_OAUTH_CALLBACK: Final = "oauth2callback"
 _AUTH_COOKIE_SAMESITE: Final = "lax"
 _AUTH_COOKIE_NAMES: Final = (USER_COOKIE_NAME, TOKENS_COOKIE_NAME)
+# Cookie header bytes left for cookies other than the auth cookies. The
+# WebSocket handshake fails (HTTP 431, or 400 before websockets 17) when the
+# Cookie line exceeds WEBSOCKETS_MAX_LINE_LENGTH (8192 by default; websockets
+# 13+ honors the variable), so the app never connects. The reserve covers:
+# - "Cookie: " and CRLF (10 bytes)
+# - the _streamlit_xsrf cookie (about 70 bytes)
+# - other small cookies on the domain. The OAuth _streamlit_session cookie is
+#   usually gone after the callback; each login still pending in another tab
+#   adds about 1 KB.
+_COOKIE_HEADER_RESERVE_BYTES: Final = 512
+_COOKIE_LIMIT_REMEDY: Final = (
+    "Reduce the claims in the identity provider's tokens (for example, filter "
+    "group claims), or raise the Cookie header limits of your reverse proxy "
+    "and of the WebSocket server (the WEBSOCKETS_MAX_LINE_LENGTH environment "
+    "variable, websockets 13+)."
+)
+# Both warnings take two %s arguments: the StreamlitAuthError message and
+# _COOKIE_LIMIT_REMEDY.
+_ACCESS_NOT_STORED_WARNING: Final = (
+    "The access token isn't stored for this login because the auth cookies "
+    "would exceed the Cookie header limit, so st.user.tokens won't include "
+    '"access". %s %s'
+)
+_NO_TOKENS_STORED_WARNING: Final = (
+    "No tokens are stored for this login because the auth cookies would "
+    "exceed the Cookie header limit. Logout won't send id_token_hint, and "
+    "st.user.tokens won't include any configured tokens. %s %s"
+)
+# Microsoft Entra ID's multi-tenant metadata ("common" and "organizations")
+# gives the issuer as a template with this placeholder for the tenant ID.
+_ENTRA_TENANT_ID_PLACEHOLDER: Final = "{tenantid}"
+_GUID_PATTERN: Final = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
 
 
 def _normalize_nested_config(value: Any) -> Any:
@@ -84,6 +123,37 @@ def _looks_like_provider_section(value: dict[str, Any]) -> bool:
     return any(key in value for key in provider_keys)
 
 
+def _is_valid_entra_tenant_issuer(
+    claims: Any, iss: Any, issuer_template: str, jwks: dict[str, Any] | None
+) -> bool:
+    """Return whether ``iss`` is valid for Entra's ``{tenantid}`` issuer template.
+
+    Follows Microsoft's rules for multi-tenant apps:
+
+    - The ``tid`` claim is a GUID.
+    - ``iss`` equals the metadata issuer with ``{tenantid}`` replaced by ``tid``.
+    - The signing key is in ``jwks``. If it has an ``issuer`` (Entra's v1.0
+      keys don't), that issuer matches ``iss`` the same way.
+
+    See https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-the-issuer
+    """
+    tid = claims.get("tid")
+    if not isinstance(tid, str) or not _GUID_PATTERN.fullmatch(tid):
+        return False
+    if iss != issuer_template.replace(_ENTRA_TENANT_ID_PLACEHOLDER, tid):
+        return False
+    kid = claims.header.get("kid")
+    signing_key = next(
+        (key for key in (jwks or {}).get("keys", []) if key.get("kid") == kid), None
+    )
+    if signing_key is None:
+        return False
+    key_issuer = signing_key.get("issuer")
+    return key_issuer is None or (
+        key_issuer.replace(_ENTRA_TENANT_ID_PLACEHOLDER, tid) == iss
+    )
+
+
 @lru_cache(maxsize=1)
 def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
     """Create a Starlette OAuth class with Streamlit-specific OIDC behavior."""
@@ -100,6 +170,43 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
             if "S256" in (metadata.get("code_challenge_methods_supported") or []):
                 self.client_kwargs["code_challenge_method"] = "S256"
             return metadata
+
+        async def parse_id_token(
+            self,
+            token: dict[str, Any],
+            nonce: str | None,
+            claims_options: dict[str, Any] | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            """Validate Entra multi-tenant ID tokens against the token's tenant.
+
+            Entra's ``common`` and ``organizations`` metadata give the issuer
+            as the ``{tenantid}`` template, and Authlib compares ``iss`` to it
+            literally, so it rejects every token. Authlib leaves this to the
+            client (https://github.com/authlib/authlib/issues/605). Other
+            issuers keep Authlib's exact match, and caller-provided
+            ``claims_options`` are passed through unchanged.
+            """
+            metadata = await self.load_server_metadata()
+            issuer = metadata.get("issuer")
+            if (
+                claims_options is None
+                and isinstance(issuer, str)
+                and _ENTRA_TENANT_ID_PLACEHOLDER in issuer
+            ):
+                claims_options = {
+                    "iss": {
+                        # Read the key set when the hook runs: Authlib fetches
+                        # it from jwks_uri inside parse_id_token, and refetches
+                        # it for an unknown key ID.
+                        "validate": lambda claims, iss: _is_valid_entra_tenant_issuer(
+                            claims, iss, issuer, self.server_metadata.get("jwks")
+                        )
+                    }
+                }
+            return await super().parse_id_token(
+                token, nonce, claims_options=claims_options, **kwargs
+            )
 
     class StreamlitStarletteOAuth(starlette_client.OAuth):  # type: ignore[misc]
         oauth2_client_cls = StreamlitStarletteOAuth2App
@@ -162,34 +269,85 @@ def _get_cookie_path() -> str:
 
 
 async def _set_auth_cookie(
-    response: Response, user_info: dict[str, Any], tokens: dict[str, Any]
+    response: Response,
+    user_info: dict[str, Any],
+    tokens: dict[str, Any],
+    *,
+    request: Request,
 ) -> None:
-    """Set the auth cookies with signed user info and tokens.
+    """Set signed user and token cookies within the Cookie header limit.
 
-    This cookie uses itsdangerous signing. Cookies may be split into multiple
-    chunks if they exceed browser limits.
+    Cookies use itsdangerous signing and are compressed or split into chunks
+    when they exceed browser limits.
+
+    - Writes the identity cookie first, using up to the full limit from
+      ``_get_cookie_header_limit``.
+    - Gives the tokens cookie the remaining bytes and falls back from all
+      selected tokens to the ID token only, then to no tokens (deleting the
+      tokens cookie).
+    - Deletes numbered chunk cookies left over from a previous login so they
+      don't inflate the Cookie header.
+
+    Raises
+    ------
+    StreamlitAuthError
+        If the identity cookie does not fit in the Cookie header limit.
     """
 
     def set_single_cookie(cookie_name: str, value: str) -> None:
         _set_single_cookie(response, cookie_name, value)
 
     _delete_legacy_root_auth_cookies(response)
+    # Delete leftover chunks before writing: browsers apply Set-Cookie headers
+    # in order, so a chunk name this login rewrites keeps its new value.
+    _clear_cookie_chunk_siblings(response, request, USER_COOKIE_NAME)
+    _clear_cookie_chunk_siblings(response, request, TOKENS_COOKIE_NAME)
 
     cookie_attr_size = _get_auth_cookie_attribute_size()
-    set_cookie_with_chunks(
+    header_limit = _get_cookie_header_limit()
+    user_cookie_bytes = set_cookie_with_chunks(
         set_single_cookie,
         _create_signed_value_wrapper,
         USER_COOKIE_NAME,
         user_info,
         cookie_attr_size=cookie_attr_size,
+        max_header_bytes=header_limit,
     )
-    set_cookie_with_chunks(
-        set_single_cookie,
-        _create_signed_value_wrapper,
-        TOKENS_COOKIE_NAME,
-        tokens,
-        cookie_attr_size=cookie_attr_size,
+    tokens_header_limit = (
+        header_limit - user_cookie_bytes - len(COOKIE_HEADER_SEPARATOR)
     )
+
+    # Each candidate payload is paired with the warning logged if it doesn't fit.
+    token_candidates: list[tuple[dict[str, Any], str]] = []
+    if "access_token" in tokens and "id_token" in tokens:
+        token_candidates = [
+            (tokens, _ACCESS_NOT_STORED_WARNING),
+            ({"id_token": tokens["id_token"]}, _NO_TOKENS_STORED_WARNING),
+        ]
+    elif tokens:
+        token_candidates = [(tokens, _NO_TOKENS_STORED_WARNING)]
+
+    for payload, warning in token_candidates:
+        try:
+            set_cookie_with_chunks(
+                set_single_cookie,
+                _create_signed_value_wrapper,
+                TOKENS_COOKIE_NAME,
+                payload,
+                cookie_attr_size=cookie_attr_size,
+                max_header_bytes=tokens_header_limit,
+            )
+            break
+        except StreamlitAuthError as ex:
+            _LOGGER.warning(warning, ex, _COOKIE_LIMIT_REMEDY)
+    else:  # No payload fit, or there were no tokens to store.
+        _delete_cookie_at_current_and_legacy_paths(response, TOKENS_COOKIE_NAME)
+
+
+def _get_cookie_header_limit() -> int:
+    """Return the Cookie request-header bytes available to the auth cookies."""
+    max_line_length = int(os.environ.get("WEBSOCKETS_MAX_LINE_LENGTH", "8192"))
+    return max_line_length - _COOKIE_HEADER_RESERVE_BYTES
 
 
 def _get_auth_cookie_attribute_size() -> int:
@@ -270,6 +428,20 @@ def _delete_legacy_root_auth_cookies(response: Response) -> None:
         response.delete_cookie(cookie_name, path="/")
 
 
+def _clear_cookie_chunk_siblings(
+    response: Response, request: Request, cookie_name: str
+) -> None:
+    """Delete the numbered ``{cookie_name}_<n>`` chunk cookies sent with the request.
+
+    The ``.isdigit()`` check matches only numeric siblings, so clearing
+    ``_streamlit_user`` does not delete ``_streamlit_user_tokens``.
+    """
+    chunk_prefix = f"{cookie_name}_"
+    for name in request.cookies:
+        if name.startswith(chunk_prefix) and name[len(chunk_prefix) :].isdigit():
+            _delete_cookie_at_current_and_legacy_paths(response, name)
+
+
 def _clear_single_auth_cookie_and_chunks(
     response: Response, request: Request, cookie_name: str
 ) -> None:
@@ -282,15 +454,7 @@ def _clear_single_auth_cookie_and_chunks(
     can no longer be decoded to read its chunk count.
     """
     _delete_cookie_at_current_and_legacy_paths(response, cookie_name)
-
-    # The `.isdigit()` check matches only numeric chunk siblings, so clearing
-    # `_streamlit_user` does not accidentally delete the separate
-    # `_streamlit_user_tokens` cookie (or its `_streamlit_user_tokens_<n>`
-    # chunks), even though the latter shares the `_streamlit_user_` prefix.
-    chunk_prefix = f"{cookie_name}_"
-    for name in request.cookies:
-        if name.startswith(chunk_prefix) and name[len(chunk_prefix) :].isdigit():
-            _delete_cookie_at_current_and_legacy_paths(response, name)
+    _clear_cookie_chunk_siblings(response, request, cookie_name)
 
 
 def _clear_auth_cookie(response: Response, request: Request) -> None:
@@ -503,11 +667,27 @@ async def _get_provider_logout_url(request: Request) -> str | None:
                 _LOGGER.exception("Error, invalid tokens cookie value.")
                 return None
 
+        try:
+            logout_params = get_logout_params(get_secrets_auth_section(), provider)
+        except StreamlitAuthError as ex:
+            # The message names the misconfigured section; a traceback adds nothing.
+            _LOGGER.error(  # noqa: TRY400
+                "Logging out without redirecting to the identity provider. %s", ex
+            )
+            return None
+
         return build_logout_url(
             end_session_endpoint=end_session_endpoint,
             client_id=client.client_id,
             post_logout_redirect_uri=redirect_uri,
             id_token=id_token,
+            logout_params=logout_params,
+            # Match how st.user reads this cookie (see starlette_websocket.py):
+            # it drops the origin and replaces any "tokens" claim with the
+            # exposed tokens.
+            user_claims={
+                k: v for k, v in user_info.items() if k not in {"origin", "tokens"}
+            },
         )
 
     except Exception as e:
@@ -614,9 +794,20 @@ async def _auth_callback(request: Request, base_url: str) -> Response:
     response = await _redirect_to_base_clearing_invalid_cookies(request, base_url)
 
     cookie_value = dict(user, origin=origin, is_logged_in=True, provider=provider)
-    tokens = {k: token[k] for k in ["id_token", "access_token"] if k in token}
+    tokens = get_tokens_to_store(token)
     if user:
-        await _set_auth_cookie(response, cookie_value, tokens)
+        try:
+            await _set_auth_cookie(response, cookie_value, tokens, request=request)
+        except StreamlitAuthError as ex:
+            _LOGGER.warning(
+                "Login with provider '%s' failed: %s %s",
+                provider,
+                ex,
+                _COOKIE_LIMIT_REMEDY,
+            )
+            response = await _redirect_to_base(base_url)
+            _clear_auth_cookie(response, request)
+            return response
     else:  # pragma: no cover - error path
         _LOGGER.error(
             "OAuth provider '%s' did not return user information during callback.",

@@ -20,7 +20,12 @@ import weakref
 from typing import TYPE_CHECKING
 
 from streamlit.logger import get_logger
-from streamlit.runtime.caching import cache_utils
+from streamlit.runtime.caching import cache_metrics, cache_utils
+from streamlit.runtime.caching.cache_miss_reason import (
+    CacheMissClassification,
+    RemovedKeyLog,
+)
+from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.global_cache_budget import get_global_cache_budget
 from streamlit.runtime.caching.storage.cache_storage_protocol import (
     CacheStorage,
@@ -92,6 +97,22 @@ class InMemoryCacheStorageWrapper(CacheStorage):
         self._generations: dict[str, int] = {}
         self._next_generation = 0
         self._oversized_warning_emitted = False
+        # Entries persisted to disk are reloaded on their next read, so dropping
+        # them from memory does not remove them from the cache.
+        self._eviction_metrics = (
+            cache_metrics.get_cache_metrics().get_function_metrics(
+                CacheType.DATA, self.function_display_name
+            )
+            if context.persist is None
+            else None
+        )
+        # Disk persistence reloads an entry on its next read, so a memory drop
+        # is not a cache miss and is not recorded.
+        self._removal_log: RemovedKeyLog | None = (
+            None
+            if context.persist is not None
+            else RemovedKeyLog(storage_ttl=self.ttl_seconds)
+        )
         self._mem_cache: TTLCache[str, bytes] = TTLCache[str, bytes](
             maxsize=self.max_entries,
             ttl=self.ttl_seconds,
@@ -99,6 +120,17 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             max_total_size=self._max_size_bytes,
             getsizeof=None if self._max_size_bytes is None else len,
             on_remove=_create_on_remove_callback(self),
+            on_evict=(
+                self._eviction_metrics.record_evictions
+                if self._eviction_metrics is not None
+                else None
+            ),
+            # Bound to the log, which holds no reference back to this wrapper.
+            on_automatic_removal=(
+                self._removal_log.record_automatic_removal
+                if self._removal_log is not None
+                else None
+            ),
         )
         self._mem_cache_lock = threading.Lock()
         self._persist_storage = persist_storage
@@ -156,6 +188,8 @@ class InMemoryCacheStorageWrapper(CacheStorage):
             self._mem_cache.clear()
             removals = self._take_pending_removals()
             self._report_removals(removals)
+            if self._removal_log is not None:
+                self._removal_log.clear()
         self._persist_storage.clear()
 
     def get_stats(
@@ -223,6 +257,10 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 self._oversized_warning_emitted = True
                 should_warn = True
             self._mem_cache[key] = entry_bytes
+            # The write reaps expired entries first and may have just recorded
+            # this key. Drop that record now that the key is stored again.
+            if self._removal_log is not None:
+                self._removal_log.forget(key)
             removals = self._take_pending_removals()
             if self._global_budget.is_enabled:
                 self._next_generation += 1
@@ -248,10 +286,15 @@ class InMemoryCacheStorageWrapper(CacheStorage):
 
     def _remove_from_mem_cache(self, key: str) -> None:
         with self._mem_cache_lock:
+            # del removes an expired entry too, then raises KeyError. Swallow
+            # that so an explicit delete still drops it, and don't record the
+            # drop: the next miss is new.
             with contextlib.suppress(KeyError):
                 del self._mem_cache[key]
             removals = self._take_pending_removals()
             self._report_removals(removals)
+            if self._removal_log is not None:
+                self._removal_log.forget(key)
 
     def _on_mem_cache_remove(self, key: str, _value: bytes) -> None:
         generation = self._generations.pop(key, None)
@@ -282,6 +325,24 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 self._global_storage_id, entries
             )
 
+    def classify_miss(
+        self,
+        key: str,
+        *,
+        fresh_ttl: float | None,
+    ) -> CacheMissClassification:
+        """Classify a miss for ``key``. Disk caches have no removal log."""
+        removal_log = self._removal_log
+        if removal_log is None:
+            return CacheMissClassification("new")
+        with self._mem_cache_lock:
+            return removal_log.classify(
+                key,
+                now=cache_utils.TTLCACHE_TIMER(),
+                fresh_ttl=fresh_ttl,
+                stored_expiry=self._mem_cache.expiration(key),
+            )
+
     def _evict_from_mem_cache(
         self,
         key: str,
@@ -293,9 +354,23 @@ class InMemoryCacheStorageWrapper(CacheStorage):
                 return False
             if not self._global_budget.can_evict_reserved(self._global_storage_id, key):
                 return False
+            expiry = self._mem_cache.expiration(key)
             is_live = key in self._mem_cache
             with contextlib.suppress(KeyError):
                 del self._mem_cache[key]
             removals = self._take_pending_removals()
             self._report_removals(removals)
+            if self._removal_log is not None and expiry is not None:
+                # A matching generation that is no longer live had expired
+                # without being reaped. That removal is an expiry, not an
+                # eviction, matching the metric recorded below.
+                self._removal_log.record(
+                    key, "evicted" if is_live else "expired", expiry
+                )
+        if self._eviction_metrics is not None:
+            # A matching generation means the entry was still stored, so a
+            # non-live entry had expired without being reaped yet.
+            self._eviction_metrics.record_evictions(
+                "global_budget" if is_live else "ttl"
+            )
         return is_live

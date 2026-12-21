@@ -23,7 +23,7 @@ import threading
 import time
 import unittest
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 from parameterized import parameterized
@@ -32,7 +32,6 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.delta_generator_singletons import context_dg_stack
 from streamlit.elements.exception import _GENERIC_UNCAUGHT_EXCEPTION_TEXT
-from streamlit.proto.ClientState_pb2 import ClientState
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime import Runtime
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
@@ -51,6 +50,7 @@ from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
 from streamlit.runtime.scriptrunner import (
     RerunData,
     RerunException,
+    RunDescriptor,
     ScriptRunner,
     ScriptRunnerEvent,
     StopException,
@@ -60,6 +60,7 @@ from streamlit.runtime.scriptrunner.script_cache import ScriptCache
 from streamlit.runtime.scriptrunner.script_runner import (
     _clean_problem_modules,
     _log_if_error,
+    _recording_parallel_fragment_wait,
 )
 from streamlit.runtime.scriptrunner_utils.script_requests import (
     ScriptRequest,
@@ -74,11 +75,13 @@ from streamlit.runtime.state.session_state import SessionState
 from tests import testutil
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from streamlit.proto.Delta_pb2 import Delta
     from streamlit.proto.Element_pb2 import Element
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+    from streamlit.proto.PageProfile_pb2 import PageProfile
 
 text_utf = "complete! 👨‍🎤"
 text_utf2 = "complete2! 👨‍🎤"
@@ -90,6 +93,9 @@ text_latin = "complete! ð\x9f\x91¨â\x80\x8dð\x9f\x8e¤"
 # and can outlast these tests' waits under coverage. This timeout is only
 # slack for a busy runner.
 _CACHE_WAITER_THREAD_TIMEOUT_SECS = 5
+# CPU clocks advance in steps of about 15.6 ms on Windows, so readings from
+# different clocks can differ by a step.
+_CPU_CLOCK_SLACK_US = 20_000
 
 
 def _create_widget(id: str, states: WidgetStates) -> WidgetState:
@@ -147,6 +153,27 @@ class ScriptRunnerTest(unittest.TestCase):
         self._assert_no_exceptions(scriptrunner)
         self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
         self._assert_text_deltas(scriptrunner, [])
+
+    def test_stop_during_source_watcher_hook_skips_the_run(self) -> None:
+        """A runner stopped while the source watcher's hook waits doesn't start its run.
+
+        A fastRerun replacement may already be running by then, so the stopped
+        runner must not clear the session's media references. Its context was
+        never filled, so SHUTDOWN reports no client state.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        watcher = MagicMock()
+        watcher.on_script_run.side_effect = scriptrunner.request_stop
+        scriptrunner._local_sources_watcher = watcher
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        watcher.on_script_run.assert_called_once()
+        self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
+        assert scriptrunner.event_data[-1]["client_state"] is None
+        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
 
     def test_script_thread_is_daemon(self) -> None:
         """The script thread must be a daemon so the process can exit when the
@@ -292,7 +319,11 @@ class ScriptRunnerTest(unittest.TestCase):
         assert run_script_mock.call_count == 3
 
     def test_internal_base_exception_emits_shutdown_once(self):
-        """An unexpected BaseException emits exactly one SHUTDOWN."""
+        """An unexpected BaseException emits exactly one SHUTDOWN.
+
+        It fails before any run fills the context, so SHUTDOWN reports no
+        client state.
+        """
         scriptrunner = TestScriptRunner("not_a_script.py")
         primary_error = BaseException("internal failure")
         scriptrunner._requests.on_scriptrunner_ready = MagicMock(
@@ -305,7 +336,7 @@ class ScriptRunnerTest(unittest.TestCase):
 
             assert scriptrunner.script_thread_exceptions == [primary_error]
             assert scriptrunner.events == [ScriptRunnerEvent.SHUTDOWN]
-            assert isinstance(scriptrunner.event_data[0]["client_state"], ClientState)
+            assert scriptrunner.event_data[0]["client_state"] is None
         finally:
             scriptrunner._test_event_loop.close()
 
@@ -519,7 +550,10 @@ class ScriptRunnerTest(unittest.TestCase):
             ],
         )
         script_started_event_data = scriptrunner.event_data[0]
-        script_started_event_data["fragment_ids_this_run"] = ["my_fragment"]
+        assert script_started_event_data["fragment_ids_this_run"] == ["my_fragment"]
+        assert script_started_event_data["run_descriptor"].fragment_ids == (
+            "my_fragment",
+        )
 
         fragment.assert_called_once()
 
@@ -552,12 +586,14 @@ class ScriptRunnerTest(unittest.TestCase):
                 ScriptRunnerEvent.SHUTDOWN,
             ],
         )
+        expected_fragment_ids = ["my_fragment1", "my_fragment2", "my_fragment3"]
         script_started_event_data = scriptrunner.event_data[0]
-        script_started_event_data["fragment_ids_this_run"] = [
-            "my_fragment1",
-            "my_fragment2",
-            "my_fragment3",
-        ]
+        assert (
+            script_started_event_data["fragment_ids_this_run"] == expected_fragment_ids
+        )
+        assert script_started_event_data["run_descriptor"].fragment_ids == tuple(
+            expected_fragment_ids
+        )
 
         fragment.assert_has_calls([call(), call(), call()])
         Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
@@ -600,6 +636,130 @@ class ScriptRunnerTest(unittest.TestCase):
         assert raised_exception["called"]
         fragment.assert_has_calls([call(), call()])
         Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
+
+    def test_run_descriptor_uses_ordered_fragment_ids(self):
+        """SCRIPT_STARTED's run descriptor lists fragments in execution order."""
+        scriptrunner = TestScriptRunner(
+            "good_script.py", RerunData(fragment_id_queue=["inner", "outer"])
+        )
+        scriptrunner._fragment_storage.register(
+            "outer", MagicMock(), parent_fragment_id=None
+        )
+        scriptrunner._fragment_storage.register(
+            "inner", MagicMock(), parent_fragment_id="outer"
+        )
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        assert scriptrunner.events[0] == ScriptRunnerEvent.SCRIPT_STARTED
+        script_started_event_data = scriptrunner.event_data[0]
+        assert script_started_event_data["fragment_ids_this_run"] == ["outer", "inner"]
+        run_descriptor = script_started_event_data["run_descriptor"]
+        assert isinstance(run_descriptor, RunDescriptor)
+        assert run_descriptor.fragment_ids == ("outer", "inner")
+        assert run_descriptor.script_run_id
+
+    def test_full_app_run_descriptor_has_no_fragment_ids(self):
+        """A full-app run's descriptor has no fragment IDs."""
+        scriptrunner = TestScriptRunner("good_script.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        scriptrunner.join()
+
+        assert scriptrunner.events[0] == ScriptRunnerEvent.SCRIPT_STARTED
+        script_started_event_data = scriptrunner.event_data[0]
+        assert script_started_event_data["fragment_ids_this_run"] is None
+        assert script_started_event_data["run_descriptor"].fragment_ids == ()
+
+    def test_each_run_gets_a_new_run_descriptor(self):
+        """Every rerun loop iteration sends a distinct run descriptor."""
+        scriptrunner = TestScriptRunner("rerun_once_then_finish.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        run_descriptors = [
+            data["run_descriptor"]
+            for event, data in zip(
+                scriptrunner.events, scriptrunner.event_data, strict=True
+            )
+            if event == ScriptRunnerEvent.SCRIPT_STARTED
+        ]
+        assert len(run_descriptors) == 2
+        assert run_descriptors[0].script_run_id != run_descriptors[1].script_run_id
+
+    @parameterized.expand(
+        [
+            (
+                "success",
+                "good_script.py",
+                None,
+                [ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS],
+            ),
+            (
+                "fragment_success",
+                "good_script.py",
+                ["my_fragment"],
+                [ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS],
+            ),
+            (
+                "stopped_for_rerun",
+                "rerun_once_then_finish.py",
+                None,
+                [
+                    ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
+                    ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ],
+            ),
+            (
+                "compile_error",
+                "compile_error.py.txt",
+                None,
+                [ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR],
+            ),
+        ]
+    )
+    @patch("streamlit.runtime.scriptrunner.script_runner._LOGGER.exception")
+    def test_finish_event_carries_its_runs_descriptor(
+        self,
+        _name: str,
+        script_name: str,
+        fragment_id_queue: list[str] | None,
+        expected_finish_events: list[ScriptRunnerEvent],
+        _patched_logger_exception: MagicMock,
+    ):
+        """Each finish event sends the descriptor of the run's SCRIPT_STARTED."""
+        scriptrunner = TestScriptRunner(
+            script_name, RerunData(fragment_id_queue=fragment_id_queue or [])
+        )
+        if fragment_id_queue:
+            for fragment_id in fragment_id_queue:
+                scriptrunner._fragment_storage.register(fragment_id, MagicMock())
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        finish_events: list[ScriptRunnerEvent] = []
+        current_run_descriptor: RunDescriptor | None = None
+        for event, data in zip(
+            scriptrunner.events, scriptrunner.event_data, strict=True
+        ):
+            if event == ScriptRunnerEvent.SCRIPT_STARTED:
+                current_run_descriptor = data["run_descriptor"]
+            elif event in {
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
+            }:
+                assert current_run_descriptor is not None
+                assert data["run_descriptor"] is current_run_descriptor
+                finish_events.append(event)
+                current_run_descriptor = None
+
+        assert finish_events == expected_finish_events
 
     @parameterized.expand(
         [
@@ -1294,6 +1454,161 @@ class ScriptRunnerTest(unittest.TestCase):
             assert call_kwargs["uncaught_exception"] == "AttributeError"
 
     @parameterized.expand([(True,), (False,)])
+    @patch("streamlit.runtime.scriptrunner.script_runner.create_page_profile_message")
+    def test_server_uptime_is_read_only_when_gathering_usage_stats(
+        self,
+        gather_usage_stats: bool,
+        patched_create_page_profile_message: MagicMock,
+    ):
+        """The run reads the server uptime only when it sends a page profile."""
+        uptime_seconds = PropertyMock(return_value=42)
+        # Runtime._instance is a MagicMock here, and a PropertyMock only records
+        # reads when it is set on the class.
+        with (
+            patch.object(
+                type(Runtime._instance),
+                "uptime_seconds",
+                new=uptime_seconds,
+                create=True,
+            ),
+            testutil.patch_config_options(
+                {"browser.gatherUsageStats": gather_usage_stats}
+            ),
+        ):
+            scriptrunner = TestScriptRunner("good_script.py")
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        if gather_usage_stats:
+            uptime_seconds.assert_called_once()
+            call_kwargs = patched_create_page_profile_message.call_args.kwargs
+            assert call_kwargs["server_uptime_seconds"] == 42
+        else:
+            uptime_seconds.assert_not_called()
+            patched_create_page_profile_message.assert_not_called()
+
+    def _run_and_get_page_profile(self, script_name: str) -> PageProfile:
+        """Run the script with usage stats on and return its page profile."""
+        with testutil.patch_config_options({"browser.gatherUsageStats": True}):
+            scriptrunner = TestScriptRunner(script_name)
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        (page_profile,) = (
+            msg.page_profile
+            for msg in scriptrunner.forward_msgs()
+            if msg.HasField("page_profile")
+        )
+        return page_profile
+
+    def test_cpu_bound_script_reports_script_cpu_time(self) -> None:
+        """A busy loop's CPU time counts toward the script and the process."""
+        profile = self._run_and_get_page_profile("cpu_busy_loop.py")
+        script_wall_time = profile.exec_time - profile.prep_time
+
+        assert profile.script_cpu_time >= 200_000
+        # A thread can't use more CPU time than the wall-clock time it ran for.
+        assert profile.script_cpu_time <= script_wall_time + _CPU_CLOCK_SLACK_US
+        assert profile.process_cpu_time >= profile.script_cpu_time - _CPU_CLOCK_SLACK_US
+        assert profile.command_cpu_time == 0
+        assert profile.HasField("parallel_fragment_cpu_time")
+        assert profile.parallel_fragment_cpu_time == 0
+
+    def test_command_cpu_time_is_separate_from_user_code(self) -> None:
+        """CPU time inside a listed command counts as command CPU time, so
+        user code CPU time (script minus command) leaves it out.
+        """
+        profile = self._run_and_get_page_profile("cpu_in_command.py")
+
+        assert [command.name for command in profile.commands] == [
+            "external:__main__:burn_cpu"
+        ]
+        assert profile.command_cpu_time >= 200_000
+        assert profile.script_cpu_time >= profile.command_cpu_time
+        assert profile.script_cpu_time - profile.command_cpu_time < 50_000
+
+    def test_attached_thread_cpu_time_is_only_in_process_cpu_time(self) -> None:
+        """A listed command on an attached thread isn't in command_cpu_time,
+        because its thread's CPU time isn't in script_cpu_time either. The
+        script thread, which only waits for it, reports almost no CPU time.
+        """
+        profile = self._run_and_get_page_profile("cpu_in_attached_thread.py")
+
+        assert [command.name for command in profile.commands] == [
+            "external:__main__:burn_cpu"
+        ]
+        assert profile.commands[0].time >= 200_000
+        assert profile.HasField("command_cpu_time")
+        assert profile.command_cpu_time == 0
+        assert profile.script_cpu_time < 50_000
+        assert profile.process_cpu_time >= 200_000 - _CPU_CLOCK_SLACK_US
+
+    def test_parallel_fragment_cpu_time_is_reported_per_run(self) -> None:
+        """Each parallel fragment run reports its worker's CPU time, including a
+        nested fragment it runs inline, and the runs add up to
+        parallel_fragment_cpu_time, which the script thread leaves out.
+        """
+        profile = self._run_and_get_page_profile("cpu_parallel_fragments.py")
+        runs = profile.parallel_fragment_usage.runs
+
+        assert len(runs) == 2
+        for run in runs:
+            assert run.cpu_time >= 100_000
+            assert run.cpu_time <= run.exec_time + _CPU_CLOCK_SLACK_US
+        # Each run rounds down to whole microseconds on its own.
+        assert sum(run.cpu_time for run in runs) == pytest.approx(
+            profile.parallel_fragment_cpu_time, abs=len(runs)
+        )
+        assert profile.script_cpu_time < 50_000
+        assert (
+            profile.process_cpu_time
+            >= profile.script_cpu_time
+            + profile.parallel_fragment_cpu_time
+            - _CPU_CLOCK_SLACK_US
+        )
+
+    @patch("streamlit.runtime.scriptrunner_utils.run_stats._thread_cpu_clock")
+    def test_cpu_clocks_are_not_read_without_usage_stats(
+        self, patched_thread_cpu_clock: MagicMock
+    ) -> None:
+        """With usage stats off, neither the script thread nor parallel
+        fragment workers read the CPU clock.
+        """
+        with testutil.patch_config_options({"browser.gatherUsageStats": False}):
+            scriptrunner = TestScriptRunner("cpu_parallel_fragments.py")
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        patched_thread_cpu_clock.assert_not_called()
+
+    @parameterized.expand([(True,), (False,)])
+    @patch(
+        "streamlit.runtime.scriptrunner.script_runner.query_telemetry.install_hooks_for_run"
+    )
+    def test_query_hooks_are_installed_only_when_gathering_usage_stats(
+        self,
+        gather_usage_stats: bool,
+        patched_install_hooks_for_run: MagicMock,
+    ):
+        """Each run that sends a page profile installs the query hooks for the
+        libraries the app has imported.
+        """
+        with testutil.patch_config_options(
+            {"browser.gatherUsageStats": gather_usage_stats}
+        ):
+            scriptrunner = TestScriptRunner("good_script.py")
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        assert patched_install_hooks_for_run.call_count == int(gather_usage_stats)
+
+    @parameterized.expand([(True,), (False,)])
     @patch("streamlit.runtime.runtime.Runtime.exists", MagicMock(return_value=True))
     def test_runtime_error(self, show_error_details: bool):
         """Tests that we correctly handle scripts with runtime errors."""
@@ -1570,6 +1885,7 @@ class ScriptRunnerTest(unittest.TestCase):
             _finished_run_ctx(has_script_started=False),
             ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
             premature_stop=False,
+            run_descriptor=RunDescriptor.create(),
         )
 
         Runtime._instance.media_file_mgr.remove_orphaned_files.assert_not_called()
@@ -1588,6 +1904,7 @@ class ScriptRunnerTest(unittest.TestCase):
             _finished_run_ctx(has_script_started=True),
             ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
             premature_stop=False,
+            run_descriptor=RunDescriptor.create(),
         )
 
         Runtime._instance.media_file_mgr.remove_orphaned_files.assert_called_once()
@@ -1609,6 +1926,7 @@ class ScriptRunnerTest(unittest.TestCase):
                 _finished_run_ctx(has_script_started=True),
                 ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
                 premature_stop=False,
+                run_descriptor=RunDescriptor.create(),
             )
 
         mock_get_instance.assert_not_called()
@@ -1627,6 +1945,7 @@ class ScriptRunnerTest(unittest.TestCase):
                 _finished_run_ctx(has_script_started=True),
                 ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
                 premature_stop=False,
+                run_descriptor=RunDescriptor.create(),
             )
 
         mock_on_script_finished.assert_called_once()
@@ -1652,6 +1971,7 @@ class ScriptRunnerTest(unittest.TestCase):
                 _finished_run_ctx(has_script_started=True),
                 event,
                 premature_stop=False,
+                run_descriptor=RunDescriptor.create(),
             )
 
         mock_on_script_finished.assert_called_once()
@@ -1671,7 +1991,10 @@ class ScriptRunnerTest(unittest.TestCase):
             patch.object(SessionState, "prune_rendered_widgets") as prune,
         ):
             scriptrunner._on_script_finished(
-                ctx, ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS, premature_stop=True
+                ctx,
+                ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                premature_stop=True,
+                run_descriptor=RunDescriptor.create(),
             )
 
         on_finished.assert_not_called()
@@ -1697,6 +2020,7 @@ class ScriptRunnerTest(unittest.TestCase):
                 _finished_run_ctx(has_script_started=has_script_started),
                 ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
                 premature_stop=True,
+                run_descriptor=RunDescriptor.create(),
             )
 
         prune.assert_not_called()
@@ -1879,6 +2203,68 @@ class ScriptRunnerTest(unittest.TestCase):
 
         self._assert_no_exceptions(scriptrunner)
         assert len(join_calls) == 1
+
+    @testutil.patch_config_options({"browser.gatherUsageStats": True})
+    def test_page_profile_reports_each_parallel_fragment(self) -> None:
+        """Each parallel fragment run reports its own times, which are also in
+        the run's commands and cache usage.
+        """
+        st.cache_resource.clear()
+        scriptrunner = TestScriptRunner("parallel_fragment_usage.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        (page_profile,) = (
+            msg.page_profile
+            for msg in scriptrunner.forward_msgs()
+            if msg.HasField("page_profile")
+        )
+        usage = page_profile.parallel_fragment_usage
+        assert usage.run_count == 2
+        assert not usage.HasField("overflow")
+        slow, fast = sorted(usage.runs, key=lambda run: -run.cache_time)
+
+        # The slow fragment computes the cached value for 0.1s, then sleeps 0.1s.
+        assert slow.cache_time >= 100_000
+        assert slow.exec_time >= 200_000
+        assert fast.cache_time == 0
+        for run in (slow, fast):
+            assert 0 < run.command_time <= run.exec_time
+            assert 0 <= run.start_time <= page_profile.exec_time
+        # The main script ends long before the slow fragment.
+        assert usage.wait_time >= 100_000
+        assert slow.start_time + slow.exec_time <= page_profile.exec_time
+
+        assert usage.cache_usage.cache_resource.misses == 1
+        assert page_profile.cache_usage.cache_resource.misses == 1
+        assert sum(command.time for command in page_profile.commands) >= (
+            slow.command_time + fast.command_time
+        )
+
+    @testutil.patch_config_options({"browser.gatherUsageStats": True})
+    def test_page_profile_wait_time_includes_drain_after_early_stop(self) -> None:
+        """When the script stops early, the time spent draining running
+        parallel fragments counts as wait time.
+        """
+        scriptrunner = TestScriptRunner("parallel_fragment_stop.py")
+        scriptrunner.request_rerun(RerunData())
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        (page_profile,) = (
+            msg.page_profile
+            for msg in scriptrunner.forward_msgs()
+            if msg.HasField("page_profile")
+        )
+        usage = page_profile.parallel_fragment_usage
+        assert usage.run_count == 1
+        # st.stop() runs right after dispatch, so the drain waits for most of the
+        # fragment's 0.2s sleep.
+        assert usage.wait_time >= 100_000
+        assert usage.wait_time <= page_profile.exec_time
 
     def _start_cache_compute_owner_and_create_waiter(
         self,
@@ -2099,6 +2485,25 @@ class ScriptRunnerTest(unittest.TestCase):
             "ScriptRunner event loop is no longer available"
         )
 
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_event_loop_is_neither_installed_nor_cleared_on_emscripten(self) -> None:
+        """On Emscripten (Pyodide), the runner leaves the host's loop policy alone.
+
+        Pyodide's loop policy treats ``set_event_loop`` as replacing its default
+        loop, so neither the install nor the shutdown detach may call it.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        with patch(
+            "streamlit.runtime.scriptrunner.script_runner.asyncio.set_event_loop"
+        ) as mock_set_event_loop:
+            scriptrunner.request_rerun(RerunData())
+            scriptrunner.start()
+            scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in scriptrunner.events
+        mock_set_event_loop.assert_not_called()
+
     def test_event_loop_persists_across_reruns(self):
         """The same loop object is current on every rerun of a session."""
         scriptrunner = TestScriptRunner("asyncio_event_loop.py")
@@ -2251,6 +2656,10 @@ class TestScriptRunner(ScriptRunner):
         script_name: str,
         initial_rerun_data: RerunData | None = None,
         event_loop: asyncio.AbstractEventLoop | None = None,
+        *,
+        main_script_path_override: str | None = None,
+        script_entrypoint: Callable[[], None] | None = None,
+        on_script_error: Callable[[Exception], bool | None] | None = None,
     ):
         """Initialize the ScriptRunner for the given script_name.
 
@@ -2263,8 +2672,10 @@ class TestScriptRunner(ScriptRunner):
         # DeltaGenerator deltas will be enqueued into self.forward_msg_queue.
         self.forward_msg_queue = ForwardMsgQueue()
 
-        main_script_path = os.path.join(
-            os.path.dirname(__file__), "test_data", script_name
+        main_script_path = (
+            main_script_path_override
+            if main_script_path_override is not None
+            else os.path.join(os.path.dirname(__file__), "test_data", script_name)
         )
 
         self._owns_test_event_loop = event_loop is None
@@ -2284,8 +2695,14 @@ class TestScriptRunner(ScriptRunner):
             else RerunData(),
             user_info={"email": "test@example.com"},
             fragment_storage=MemoryFragmentStorage(),
-            pages_manager=PagesManager(main_script_path, script_cache),
+            pages_manager=PagesManager(
+                main_script_path,
+                script_cache,
+                disable_pages_directory=script_entrypoint is not None,
+            ),
             event_loop=event_loop,
+            on_script_error=on_script_error,
+            script_entrypoint=script_entrypoint,
         )
 
         # Accumulates uncaught exceptions thrown by our run thread.
@@ -2488,3 +2905,408 @@ def test_log_if_error_logs_exception_and_does_not_raise() -> None:
         _log_if_error(raises)
 
     mock_logger.warning.assert_called_once()
+
+
+def test_parallel_fragment_wait_errors_dont_replace_the_scripts_exception() -> None:
+    """A failure while recording the fragment wait never replaces the exception
+    the wait block is re-raising, and never raises on its own.
+    """
+    ctx = MagicMock()
+    ctx.gather_usage_stats = True
+    ctx.shared.parallel_fragments.add_wait_time.side_effect = RuntimeError("bug")
+
+    with _recording_parallel_fragment_wait(ctx):
+        pass
+    with (
+        pytest.raises(StopException),
+        _recording_parallel_fragment_wait(ctx),
+    ):
+        raise StopException
+
+    assert ctx.shared.parallel_fragments.add_wait_time.call_count == 2
+
+
+@pytest.fixture
+def mock_runtime() -> Iterator[MagicMock]:
+    """Install a mocked Runtime singleton, which script runs read."""
+    runtime_instance = MagicMock(spec=Runtime)
+    runtime_instance.media_file_mgr = MediaFileManager(
+        MemoryMediaFileStorage("/mock/media")
+    )
+    Runtime._instance = runtime_instance
+    yield runtime_instance
+    Runtime._instance = None
+
+
+def test_get_script_run_ctx_raises_without_a_context_on_the_script_thread() -> None:
+    """_get_script_run_ctx raises when the script thread has no ScriptRunContext."""
+    runner = TestScriptRunner("not_a_script.py")
+
+    with (
+        patch.object(runner, "_is_in_script_thread", return_value=True),
+        patch.object(script_runner_module, "get_script_run_ctx", return_value=None),
+        pytest.raises(RuntimeError, match="null ScriptRunContext"),
+    ):
+        runner._get_script_run_ctx()
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_shutdown_is_sent_when_building_the_final_client_state_fails() -> None:
+    """A failure while snapshotting the client state at shutdown is logged and
+    SHUTDOWN is still sent, without a client state.
+    """
+    runner = TestScriptRunner("good_script.py")
+    # Pretend an earlier run filled the context so SHUTDOWN tries to snapshot it.
+    runner._has_reset_context = True
+    runner.request_stop()
+
+    with (
+        patch.object(
+            script_runner_module, "ClientState", side_effect=RuntimeError("boom")
+        ),
+        patch.object(script_runner_module, "_LOGGER") as mock_logger,
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    assert runner.events == [ScriptRunnerEvent.SHUTDOWN]
+    assert runner.event_data[-1]["client_state"] is None
+    mock_logger.exception.assert_called_once_with(
+        "Failed to build client state during ScriptRunner shutdown"
+    )
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_unresolved_page_sends_page_not_found_and_runs_main_script() -> None:
+    """When no script matches the requested page, the runner tells the frontend
+    the page was not found and runs the main script instead.
+    """
+    runner = TestScriptRunner("good_script.py")
+    runner.request_rerun(RerunData(page_name="missing_page"))
+
+    with patch.object(
+        runner._pages_manager, "get_initial_active_script", return_value=None
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    page_not_found_names = [
+        msg.page_not_found.page_name
+        for msg in runner.forward_msgs()
+        if msg.HasField("page_not_found")
+    ]
+    assert page_not_found_names == ["missing_page"]
+    assert runner.text_deltas() == [text_utf]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_page_profile_failure_does_not_affect_the_script_run() -> None:
+    """A failure while creating the page profile is logged and the run still
+    finishes successfully without a page profile message.
+    """
+    runner = TestScriptRunner("good_script.py")
+    runner.request_rerun(RerunData())
+
+    with (
+        testutil.patch_config_options({"browser.gatherUsageStats": True}),
+        patch.object(
+            script_runner_module,
+            "create_page_profile_message",
+            side_effect=RuntimeError("telemetry bug"),
+        ),
+        patch.object(script_runner_module, "_LOGGER") as mock_logger,
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.script_thread_exceptions == []
+    assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in runner.events
+    assert not any(msg.HasField("page_profile") for msg in runner.forward_msgs())
+    assert runner.text_deltas() == [text_utf]
+    assert "Failed to create page profile" in [
+        logged.args[0] for logged in mock_logger.debug.call_args_list
+    ]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_runs_across_reruns_without_compiling_or_mutating_main(
+    tmp_path: Path,
+) -> None:
+    """Callable entrypoints skip bytecode compile, fake __main__, and modified_sys_path."""
+    # Point main_script_path to a distinct dir with an unparseable file to prove
+    # neither ScriptCache.get_bytecode nor modified_sys_path runs.
+    fake_dir = tmp_path / "callable_pkg"
+    fake_dir.mkdir()
+    fake_script = fake_dir / "app.py"
+    fake_script.write_text("def syntax_error(:\n")
+
+    original_main = sys.modules["__main__"]
+    original_sys_path = list(sys.path)
+    shared_runs: list[int] = []
+    observed_main_is_original: list[bool] = []
+    observed_dir_in_sys_path: list[bool] = []
+
+    def entrypoint() -> None:
+        local_counter = 0
+        local_counter += 1
+        shared_runs.append(local_counter)
+        observed_main_is_original.append(sys.modules["__main__"] is original_main)
+        observed_dir_in_sys_path.append(str(fake_dir) in sys.path)
+        st.text(f"run={len(shared_runs)} local={local_counter}")
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(fake_script),
+        script_entrypoint=entrypoint,
+    )
+    with patch.object(
+        runner._script_cache,
+        "get_bytecode",
+        side_effect=AssertionError("get_bytecode must not be called"),
+    ):
+        runner.start()
+        runner.join()
+
+        # Run a second time on a fresh runner sharing the same callable to
+        # verify locals reset while module/closure state persists.
+        runner2 = TestScriptRunner(
+            "unused.py",
+            main_script_path_override=str(fake_script),
+            script_entrypoint=entrypoint,
+        )
+        with patch.object(
+            runner2._script_cache,
+            "get_bytecode",
+            side_effect=AssertionError("get_bytecode must not be called"),
+        ):
+            runner2.start()
+            runner2.join()
+
+    assert runner.script_thread_exceptions == []
+    assert runner2.script_thread_exceptions == []
+    assert runner.text_deltas() == ["run=1 local=1"]
+    assert runner2.text_deltas() == ["run=2 local=1"]
+    assert observed_main_is_original == [True, True]
+    assert observed_dir_in_sys_path == [False, False]
+    assert sys.modules["__main__"] is original_main
+    assert sys.path == original_sys_path
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_fragment_rerun_does_not_reinvoke_top_level(
+    tmp_path: Path,
+) -> None:
+    """Fragment reruns invoke only the fragment and not the top-level callable."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+
+    top_level_calls = 0
+    fragment_calls = 0
+    captured_fragment_id: list[str] = []
+
+    def entrypoint() -> None:
+        nonlocal top_level_calls
+        top_level_calls += 1
+
+        @_fragment
+        def my_fragment() -> None:
+            nonlocal fragment_calls
+            fragment_calls += 1
+            st.text(f"fragment={fragment_calls}")
+
+        my_fragment()
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        captured_fragment_id.extend(ctx.shared.new_fragment_ids.snapshot())
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    runner.start()
+    runner.join()
+
+    assert top_level_calls == 1
+    assert fragment_calls == 1
+    assert len(captured_fragment_id) == 1
+
+    # Run a fragment-only rerun reusing the runner's fragment storage.
+    fragment_runner = TestScriptRunner(
+        "unused.py",
+        initial_rerun_data=RerunData(fragment_id_queue=[captured_fragment_id[0]]),
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    fragment_runner._fragment_storage = runner._fragment_storage
+    fragment_runner.start()
+    fragment_runner.join()
+
+    assert fragment_runner.script_thread_exceptions == []
+    assert top_level_calls == 1
+    assert fragment_calls == 2
+    assert fragment_runner.text_deltas() == ["fragment=2"]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_supports_stop_rerun_and_on_script_error(
+    tmp_path: Path,
+) -> None:
+    """st.stop(), st.rerun(), and on_script_error work with callable entrypoints."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+
+    # 1. st.stop() halts execution without triggering on_script_error.
+    handled_errors: list[Exception] = []
+
+    def stop_entrypoint() -> None:
+        st.text("before stop")
+        st.stop()
+        st.text("after stop")
+
+    stop_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=stop_entrypoint,
+        on_script_error=lambda exc: handled_errors.append(exc) or True,
+    )
+    stop_runner.start()
+    stop_runner.join()
+    assert stop_runner.text_deltas() == ["before stop"]
+    assert handled_errors == []
+
+    # 2. st.rerun() triggers a second invocation of the callable.
+    rerun_count = 0
+
+    def rerun_entrypoint() -> None:
+        nonlocal rerun_count
+        rerun_count += 1
+        st.text(f"attempt={rerun_count}")
+        if rerun_count == 1:
+            st.rerun()
+
+    rerun_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=rerun_entrypoint,
+    )
+    rerun_runner.start()
+    rerun_runner.join()
+    assert rerun_count == 2
+    assert rerun_runner.text_deltas() == ["attempt=2"]
+
+    # 3. Uncaught exceptions reach on_script_error and can be suppressed.
+    def failing_entrypoint() -> None:
+        raise ValueError("callable error")
+
+    def suppress_error(exc: Exception) -> bool:
+        handled_errors.append(exc)
+        st.text(f"handled={exc}")
+        return True
+
+    error_runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=failing_entrypoint,
+        on_script_error=suppress_error,
+    )
+    error_runner.start()
+    error_runner.join()
+    assert len(handled_errors) == 1
+    assert isinstance(handled_errors[0], ValueError)
+    assert error_runner.text_deltas() == ["handled=callable error"]
+    assert not any(
+        msg.HasField("delta") and msg.delta.new_element.HasField("exception")
+        for msg in error_runner.forward_msgs()
+    )
+
+
+@pytest.mark.usefixtures("mock_runtime")
+@pytest.mark.parametrize("kind", ["coroutine", "sync_gen", "async_gen", "future"])
+def test_callable_entrypoint_rejects_awaitable_and_generator_returns(
+    tmp_path: Path, kind: str
+) -> None:
+    """Sync wrappers returning awaitables or generators are cleaned up and rejected."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+    caught: list[Exception] = []
+    returned_obj: list[Any] = []
+
+    async def _coro() -> None:
+        return None
+
+    def _sync_gen():
+        yield 1
+
+    async def _async_gen():
+        yield 1
+
+    def wrapper() -> Any:
+        if kind == "coroutine":
+            obj: Any = _coro()
+        elif kind == "sync_gen":
+            obj = _sync_gen()
+        elif kind == "async_gen":
+            obj = _async_gen()
+        else:
+            obj = asyncio.get_event_loop().create_future()
+        returned_obj.append(obj)
+        return obj
+
+    def record_error(exc: Exception) -> bool:
+        caught.append(exc)
+        return True
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=wrapper,
+        on_script_error=record_error,
+    )
+    runner.start()
+    runner.join()
+
+    assert len(caught) == 1
+    assert getattr(caught[0], "error_id", None) == (
+        "app-callable-returns-awaitable-or-generator"
+    )
+    if kind == "coroutine":
+        assert returned_obj[0].cr_frame is None
+    elif kind == "sync_gen":
+        assert returned_obj[0].gi_frame is None
+    elif kind == "future":
+        assert returned_obj[0].cancelled() is True
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_callable_entrypoint_takes_precedence_over_pages_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Callable entrypoints run directly even when pages/ exists, without mutating class state."""
+    (tmp_path / "pages").mkdir()
+    script_file = tmp_path / "app.py"
+    script_file.write_text("import streamlit as st\nst.text('from file')\n")
+
+    monkeypatch.setattr(PagesManager, "uses_pages_directory", None)
+
+    def entrypoint() -> None:
+        st.text("from callable")
+
+    runner = TestScriptRunner(
+        "unused.py",
+        main_script_path_override=str(script_file),
+        script_entrypoint=entrypoint,
+    )
+    with patch.object(
+        script_runner_module,
+        "_mpa_v1",
+        side_effect=AssertionError("_mpa_v1 must not run for callable entrypoints"),
+    ):
+        runner.start()
+        runner.join()
+
+    assert runner.text_deltas() == ["from callable"]
+    assert PagesManager.uses_pages_directory is None

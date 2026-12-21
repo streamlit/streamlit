@@ -68,6 +68,7 @@ import math
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
+from streamlit.runtime.agent import snapshot
 from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.runtime.state import widget_checks
 from streamlit.runtime.state.common import (
@@ -92,6 +93,18 @@ _UNSETTABLE_VALUE_TYPES: Final[frozenset[str]] = frozenset(
 )
 
 _MAX_LISTED_OPTIONS: Final = 20
+
+# Why an element with a `support` reason cannot be set or fired, worded for the
+# `unsupported_element` refusal.
+_SUPPORT_REFUSALS: Final[dict[str, str]] = {
+    "browser_required": (
+        "it renders through JavaScript that this interface does not run"
+    ),
+    "action_unsupported": (
+        "a browser user can act on it, and this interface only reports that "
+        "action, such as an edit, an upload, a selection, or a deferred download"
+    ),
+}
 
 # Inputs whose wire form is ISO text in one fixed layout, and the type their
 # value parses as.
@@ -177,8 +190,8 @@ def resolve_element_id(
 def _unknown_key(key: str) -> AgentRequestError:
     return AgentRequestError(
         "unknown_key",
-        f"No element with key {key!r} is registered in this session. Read the "
-        "keys from the latest snapshot.",
+        f"No element with key {key!r} is registered in this session, or it "
+        "has left the page. Read the keys from the latest snapshot.",
     )
 
 
@@ -192,7 +205,8 @@ def _disabled(key: str) -> AgentRequestError:
     return AgentRequestError(
         "disabled_widget",
         f"The element with key {key!r} is on the page but disabled. It "
-        "accepts nothing until the app enables it.",
+        "accepts nothing until the app enables it, so send what enables it "
+        "in one request, then use it in the next.",
     )
 
 
@@ -301,6 +315,15 @@ def _out_of_range(violation: Violation, sent: _Sent) -> AgentRequestError:
     )
 
 
+def _unavailable(violation: Violation, sent: _Sent) -> AgentRequestError:
+    return AgentRequestError(
+        "invalid_value",
+        f"{sent.key!r} does not offer that date: its "
+        f"`{violation.detail.get('parameter')}` in `props` says which dates it "
+        "takes. A range checks only its two ends.",
+    )
+
+
 def _bad_shape(violation: Violation, sent: _Sent) -> AgentRequestError:
     if violation.detail.get("order"):
         return AgentRequestError(
@@ -362,6 +385,7 @@ _VIOLATION_ERRORS: Final[
     "duplicate_items": _duplicate_items,
     "ambiguous_option": _ambiguous_option,
     "out_of_range": _out_of_range,
+    "unavailable": _unavailable,
     "bad_shape": _bad_shape,
     "malformed": _malformed,
     "too_long": _too_long,
@@ -469,7 +493,9 @@ def _require_actionable(
         raise AgentRequestError(
             "unsupported_element",
             f"The element with key {key!r} is on the page, but this interface "
-            f"cannot set or fire it ({state.support}).",
+            "cannot set or fire it: "
+            f"{_SUPPORT_REFUSALS.get(state.support, 'its `support` says why')} "
+            f"(`support: {state.support}`).",
         )
     # Checked before `disabled` for the same reason: enabling the element
     # would not make it usable.
@@ -691,11 +717,21 @@ def build_widget_states(
     # worked while the form stays uncommitted.
     form = next(iter(touched_forms), "")
     if form and submitted_form != form:
+        submit_keys = [
+            snapshot.public_key(element_id)
+            for element_id, state in element_states.items()
+            if state.form_id == form and state.action == "trigger" and state.actionable
+        ]
+        listed = (
+            f": {', '.join(repr(submit_key) for submit_key in submit_keys)}"
+            if submit_keys
+            else ""
+        )
         raise AgentRequestError(
             "missing_form_submit",
             f"These fields belong to the form {form!r}, which defers its "
             "values until submitted. Send them together with one of that "
-            "form's submit triggers.",
+            f"form's submit triggers{listed}.",
         )
 
     return states
@@ -930,12 +966,14 @@ def _iso_text_to_wire(
 ) -> Any:
     """Turn any ISO 8601 form into the one layout a date-time or time input reads.
 
-    `st.datetime_input` reads only `YYYY-MM-DDTHH:MM` and `st.time_input` only
-    `HH:MM` or `HH:MM:SS`, and each replaces anything else with its default
-    without an error. So a value with seconds, a fraction, or a space would
-    change nothing while the request succeeded. The widget's own serializer
-    writes the layout it reads. These widgets hold no offset, so a value with
-    one is refused rather than converted to some time zone.
+    `st.datetime_input` reads `YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`
+    (keeping the seconds only when ``step`` is sub-minute) and
+    `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each replaces anything else
+    with its default without an error.
+    So a value with a fraction or a space would change nothing while the
+    request succeeded. The widget's own serializer writes the layout it reads.
+    These widgets hold no offset, so a value with one is refused rather than
+    converted to some time zone.
     """
     kind = _ISO_TEXT_INPUTS.get(command)
     if kind is None or not isinstance(value, str):
@@ -1144,8 +1182,15 @@ def _encode_trigger(
                 f"The element with key {key!r} is fired with a string `value`, "
                 "the text to submit.",
             )
-        # Empty text is accepted although the browser keeps send disabled
-        # without it. `st.chat_input` has no `required` to refuse it.
+        # The browser sends an empty prompt only with attachments, which a
+        # request cannot carry, so empty text is refused. Whitespace-only text
+        # is sendable in the browser, so it is accepted.
+        if not payload:
+            raise AgentRequestError(
+                "invalid_value",
+                f"The element with key {key!r} cannot be fired with empty text: "
+                "send the text to submit.",
+            )
         state.chat_input_value.data = payload
     else:  # pragma: no cover - a trigger's description matches its wire type
         raise AgentRequestError("not_a_trigger", f"{key!r} is not a trigger.")

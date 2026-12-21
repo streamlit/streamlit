@@ -590,3 +590,60 @@ if st.button(
     help="Help for the dialog trigger",
 ):
     help_button_dialog()
+
+
+# Regression coverage: a dialog the main script opened, and the user dismissed,
+# must reopen when a fragment declared below that call opens it. The fragment
+# rerun writes the dialog to a later event-container slot than the full run did.
+@st.dialog("Dialog shared by main and fragment")
+def dialog_shared_by_main_and_fragment() -> None:
+    st.write("Shared dialog content")
+
+
+if st.button("Open shared dialog from main"):
+    dialog_shared_by_main_and_fragment()
+
+
+@st.fragment
+def shared_dialog_fragment() -> None:
+    if st.button("Open shared dialog from fragment"):
+        dialog_shared_by_main_and_fragment()
+
+
+shared_dialog_fragment()
+
+
+# A widget callback can open a dialog. A trigger inside a fragment opens it
+# without a full-app rerun.
+@st.dialog("Dialog opened from a callback")
+def callback_dialog(source: str) -> None:
+    st.session_state.callback_dialog_runs = (
+        st.session_state.get("callback_dialog_runs", 0) + 1
+    )
+    st.write(f"Opened from {source}")
+    st.write(f"Callback dialog runs: {st.session_state.callback_dialog_runs}")
+    # Shows the app run count before the script body increments it, because the
+    # callback that opens the dialog runs first.
+    st.write(f"App runs seen by dialog: {st.session_state.callback_dialog_app_runs}")
+    st.button("Rerun callback dialog")
+    if st.button("Close callback dialog"):
+        st.rerun()
+
+
+st.session_state.callback_dialog_app_runs = (
+    st.session_state.get("callback_dialog_app_runs", 0) + 1
+)
+st.write(f"Callback dialog app runs: {st.session_state.callback_dialog_app_runs}")
+st.button("Open dialog from callback", on_click=callback_dialog, args=("main",))
+
+
+@st.fragment
+def callback_dialog_fragment() -> None:
+    st.button(
+        "Open dialog from fragment callback",
+        on_click=callback_dialog,
+        args=("fragment",),
+    )
+
+
+callback_dialog_fragment()

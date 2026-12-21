@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
@@ -33,16 +34,20 @@ from e2e_playwright.shared.app_utils import expect_markdown, get_button
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+# Filled in with str.format, so literal braces are doubled.
 AUTH_SECRETS_TEMPLATE = """
 [auth]
 redirect_uri = "{redirect_uri}"
 cookie_secret = "your_cookie_secret_here"
 expose_tokens = ["id", "access"]
+# The provider's own table below replaces this one, so it is never sent.
+logout_params = {{ federated = "true" }}
 
 [auth.testprovider]
 client_id = "test-client-id"
 client_secret = "test-client-secret"
 server_metadata_url = "{server_metadata_url}"
+logout_params = {{ logout_hint = "{{email}}", id_token_hint = "" }}
 """
 
 
@@ -88,18 +93,18 @@ def fake_oidc_server(
 ) -> Generator[AsyncSubprocess, None, None]:
     """Fixture that starts and stops the OIDC app server."""
 
-    is_success = getattr(request, "param", "success")
+    scenario = getattr(request, "param", "success")
+    cmd = [
+        "python",
+        "shared/oidc_mock_server.py",
+        "--port",
+        str(oidc_server_port),
+        "--failure" if scenario == "failure" else "--success",
+    ]
+    if scenario == "success_large_tokens":
+        cmd.append("--large-tokens")
 
-    oidc_server_proc = AsyncSubprocess(
-        [
-            "python",
-            "shared/oidc_mock_server.py",
-            "--port",
-            str(oidc_server_port),
-            "--success" if is_success == "success" else "--failure",
-        ],
-        cwd=".",
-    )
+    oidc_server_proc = AsyncSubprocess(cmd, cwd=".")
 
     oidc_server_proc.start()
     if not wait_for_oidc_server_to_start(oidc_server_port):
@@ -174,6 +179,23 @@ def test_login_successful(app: Page, app_base_url: str):
     expect_markdown(app, "HAS ACCESS TOKEN")
 
 
+@pytest.mark.parametrize("fake_oidc_server", ["success_large_tokens"], indirect=True)
+@pytest.mark.usefixtures("fake_oidc_server", "prepare_secrets_file")
+def test_login_successful_with_large_oidc_tokens(app: Page, app_base_url: str):
+    """Login still completes when the IdP returns large, compressible OIDC tokens."""
+    _click_and_wait_for_oauth_redirect(app, "TEST LOGIN", app_base_url)
+
+    expect_markdown(app, "authtest@example.com")
+    expect_markdown(app, "John Doe")
+    expect_markdown(app, "TOKENS AVAILABLE")
+    expect_markdown(app, "HAS ID TOKEN")
+    expect_markdown(app, "HAS ACCESS TOKEN")
+    not_logged_in = app.get_by_test_id("stMarkdownContainer").filter(
+        has_text="NOT LOGGED IN"
+    )
+    expect(not_logged_in).not_to_be_attached()
+
+
 @pytest.mark.parametrize("fake_oidc_server", ["failure"], indirect=True)
 @pytest.mark.usefixtures("fake_oidc_server", "prepare_secrets_file")
 def test_login_failure(app: Page, app_base_url: str):
@@ -186,20 +208,43 @@ def test_login_failure(app: Page, app_base_url: str):
 
 @pytest.mark.parametrize("fake_oidc_server", ["success"], indirect=True)
 @pytest.mark.usefixtures("fake_oidc_server", "prepare_secrets_file")
-def test_logout_with_end_session_endpoint(app: Page, app_base_url: str):
-    """Test logout flow using OIDC end_session_endpoint.
+def test_logout_with_end_session_endpoint(
+    app: Page, app_base_url: str, oidc_server_port: int
+):
+    """Test that logout redirects through the provider's end_session_endpoint.
 
-    This tests PR #12693: logout should redirect to provider's end_session_endpoint.
+    The provider's ``logout_params`` from the secrets template shape the query.
     """
     # First login
     _click_and_wait_for_oauth_redirect(app, "TEST LOGIN", app_base_url)
 
-    # Verify we're logged in
+    # Verify we're logged in, with an ID token that id_token_hint could send
     expect_markdown(app, "YOU ARE LOGGED IN")
     expect_markdown(app, "John Doe")
+    expect_markdown(app, "HAS ID TOKEN")
 
     # Now logout (also goes through OIDC end_session_endpoint redirect)
-    _click_and_wait_for_oauth_redirect(app, "TEST LOGOUT", app_base_url)
+    provider_logout_url = f"http://localhost:{oidc_server_port}/logout?"
+    with app.expect_request(
+        lambda request: request.url.startswith(provider_logout_url)
+    ) as logout_request:
+        _click_and_wait_for_oauth_redirect(app, "TEST LOGOUT", app_base_url)
+
+    # Keep blank values so the absence checks below also catch an empty
+    # id_token_hint= or federated= parameter.
+    logout_query = parse_qs(
+        urlparse(logout_request.value.url).query, keep_blank_values=True
+    )
+    # Logout fills {email} from the user's claim and keeps untouched defaults.
+    assert logout_query["logout_hint"] == ["authtest@example.com"]
+    assert logout_query["client_id"] == ["test-client-id"]
+    assert logout_query["post_logout_redirect_uri"] == [
+        build_app_url(app_base_url, path="/oauth2callback")
+    ]
+    # The ID token is stored, but id_token_hint = "" removes it.
+    assert "id_token_hint" not in logout_query
+    # The provider's table replaces the one in [auth].
+    assert "federated" not in logout_query
 
     # Verify we're logged out
     expect_markdown(app, "NOT LOGGED IN")

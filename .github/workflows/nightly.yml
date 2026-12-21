@@ -52,7 +52,8 @@ jobs:
           # Unset UV_LOCKED (set by make_init) so this relock can proceed.
           env -u UV_LOCKED uv lock
 
-          git add pyproject.toml lib/pyproject.toml frontend/package.json lib/streamlit/__init__.py lib/streamlit/version.py uv.lock
+          git add pyproject.toml lib/pyproject.toml frontend/package.json lib/streamlit/__init__.py lib/streamlit/version.py uv.lock \
+            lib/streamlit/.agents/skills/developing-with-streamlit/SKILL.md
 
           git commit -m "Update version and project name in files"
 
@@ -71,6 +72,11 @@ jobs:
       # Additional permissions for py-coverage-report
       actions: read
       pull-requests: write
+      # upload-coverage-python requests these. GitHub rejects a called
+      # workflow whose jobs request more than the caller grants, even
+      # when those jobs are skipped for this event.
+      contents: read
+      code-quality: write
     uses: ./.github/workflows/python-tests.yml
     with:
       ref: ${{needs.create-nightly-tag.outputs.tag}}
@@ -87,6 +93,11 @@ jobs:
       # Additional permissions for coverage-comment
       actions: read
       pull-requests: write
+      # upload-coverage-typescript requests these. GitHub rejects a called
+      # workflow whose jobs request more than the caller grants, even
+      # when those jobs are skipped for this event.
+      contents: read
+      code-quality: write
 
   run-playwright-tests:
     needs: create-nightly-tag

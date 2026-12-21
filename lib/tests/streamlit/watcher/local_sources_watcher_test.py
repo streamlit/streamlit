@@ -16,14 +16,26 @@
 
 from __future__ import annotations
 
+import _imp
 import contextlib
+import importlib
+import importlib.abc
+import importlib.util
 import os
+import pathlib
 import pickle
 import sys
+import tempfile
 import threading
+import time
 import types
 import unittest
+from concurrent.futures import Future
+from importlib import _bootstrap
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, call, patch
+
+import pytest
 
 import tests.streamlit.watcher.test_data.dummy_module1 as DUMMY_MODULE_1
 import tests.streamlit.watcher.test_data.dummy_module2 as DUMMY_MODULE_2
@@ -34,6 +46,10 @@ from streamlit import config
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.watcher import local_sources_watcher
 from streamlit.watcher.path_watcher import NoOpPathWatcher, _is_watchdog_available
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterator
+    from importlib.machinery import ModuleSpec
 
 SCRIPT_PATH = os.path.join(
     os.path.dirname(__file__), "test_data", "not_a_real_script.py"
@@ -49,6 +65,14 @@ def NOOP_CALLBACK(_filepath):
     pass
 
 
+@pytest.fixture(autouse=True)
+def _clear_shared_module_paths() -> Iterator[None]:
+    """Isolate the process-wide module path cache per test."""
+    local_sources_watcher._watchable_module_paths.clear()
+    yield
+    local_sources_watcher._watchable_module_paths.clear()
+
+
 @patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
 class LocalSourcesWatcherTest(unittest.TestCase):
     def setUp(self):
@@ -61,6 +85,15 @@ class LocalSourcesWatcherTest(unittest.TestCase):
         ]
 
         the_globals = globals()
+
+        # The eviction queue and its change record are process-wide, so
+        # isolate them per test.
+        for shared in (
+            local_sources_watcher._pending_evictions,
+            local_sources_watcher._queued_evictions_by_path,
+        ):
+            shared.clear()
+            self.addCleanup(shared.clear)
 
         for name in modules:
             with contextlib.suppress(Exception):
@@ -759,6 +792,465 @@ class LocalSourcesWatcherTest(unittest.TestCase):
             pickle.dumps(obj)
             lsw.flush_pending_evictions()
 
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_watcher_created_after_change_flushes_evictions(self, fob):
+        """A session created after a file change evicts the stale modules."""
+        old_session_lsw = local_sources_watcher.LocalSourcesWatcher(
+            PagesManager(SCRIPT_PATH)
+        )
+        key = os.path.realpath(DUMMY_MODULE_1_FILE)
+        old_session_lsw._watched_modules = {
+            key: local_sources_watcher.WatchedModule(MagicMock(), "DUMMY_MODULE_1"),
+        }
+        with patch.dict(sys.modules, {"DUMMY_MODULE_1": DUMMY_MODULE_1}):
+            old_session_lsw.on_path_changed(DUMMY_MODULE_1_FILE)
+            new_session_lsw = local_sources_watcher.LocalSourcesWatcher(
+                PagesManager(SCRIPT_PATH)
+            )
+            new_session_lsw.on_script_run()
+            assert "DUMMY_MODULE_1" not in sys.modules
+
+            # Because the shared set is empty, the old session's next run
+            # leaves the module imported by the new session in sys.modules.
+            sys.modules["DUMMY_MODULE_1"] = DUMMY_MODULE_1
+            old_session_lsw.on_script_run()
+            assert "DUMMY_MODULE_1" in sys.modules
+
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_close_keeps_evictions_for_other_sessions(self, fob):
+        """Closing the watcher that saw the change keeps its queued evictions."""
+        old_session_lsw = local_sources_watcher.LocalSourcesWatcher(
+            PagesManager(SCRIPT_PATH)
+        )
+        key = os.path.realpath(DUMMY_MODULE_1_FILE)
+        old_session_lsw._watched_modules = {
+            key: local_sources_watcher.WatchedModule(MagicMock(), "DUMMY_MODULE_1"),
+        }
+        with patch.dict(sys.modules, {"DUMMY_MODULE_1": DUMMY_MODULE_1}):
+            old_session_lsw.on_path_changed(DUMMY_MODULE_1_FILE)
+            old_session_lsw.close()
+            local_sources_watcher.LocalSourcesWatcher(
+                PagesManager(SCRIPT_PATH)
+            ).on_script_run()
+            assert "DUMMY_MODULE_1" not in sys.modules
+
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_flush_holds_lock_until_modules_are_removed(self, fob):
+        """A concurrent flush cannot return before the removal finishes."""
+        lock_held_during_pop: list[bool] = []
+
+        class LockCheckingModules(dict):
+            def pop(self, *args: Any) -> Any:
+                lock_held_during_pop.append(
+                    local_sources_watcher._pending_evictions_lock.locked()
+                )
+                return super().pop(*args)
+
+        fake_modules = LockCheckingModules(
+            {"DUMMY_MODULE_1": DUMMY_MODULE_1, "DUMMY_MODULE_1.child": MagicMock()}
+        )
+        local_sources_watcher._pending_evictions.add("DUMMY_MODULE_1")
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        with patch.object(
+            local_sources_watcher, "sys", types.SimpleNamespace(modules=fake_modules)
+        ):
+            lsw.flush_pending_evictions()
+
+        assert fake_modules == {}
+        assert lock_held_during_pop == [True, True]
+
+    def _make_watcher_for_module(
+        self,
+        path: str,
+        on_changed: MagicMock | None = None,
+        extra_module_names: tuple[str, ...] = (),
+    ) -> local_sources_watcher.LocalSourcesWatcher:
+        """Return a watcher that watches ``DUMMY_MODULE_1``, at ``path``.
+
+        Each name in ``extra_module_names`` is also watched, at a placeholder path.
+        """
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        lsw._watched_modules = {
+            os.path.realpath(path): local_sources_watcher.WatchedModule(
+                MagicMock(), "DUMMY_MODULE_1"
+            ),
+        }
+        for name in extra_module_names:
+            lsw._watched_modules[f"/placeholder/{name}.py"] = (
+                local_sources_watcher.WatchedModule(MagicMock(), name)
+            )
+        if on_changed is not None:
+            lsw.register_file_change_callback(on_changed)
+        return lsw
+
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_later_report_of_same_change_keeps_reimported_module(
+        self, fob: MagicMock
+    ) -> None:
+        """A second session's report of a change does not evict the module again."""
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        module_path = os.path.join(tmp_dir.name, "dummy.py")
+        pathlib.Path(module_path).write_text("VALUE = 1\n", encoding="utf-8")
+        os.utime(module_path, (1_000, 1_000))
+
+        first_session_lsw = self._make_watcher_for_module(module_path)
+        second_session_callback = MagicMock()
+        second_session_lsw = self._make_watcher_for_module(
+            module_path, second_session_callback
+        )
+        with patch.dict(sys.modules, {"DUMMY_MODULE_1": DUMMY_MODULE_1}):
+            first_session_lsw.on_path_changed(module_path)
+            first_session_lsw.on_script_run()
+            assert "DUMMY_MODULE_1" not in sys.modules
+
+            # The first session reimports the module before the second
+            # session's watcher reports the same change.
+            sys.modules["DUMMY_MODULE_1"] = DUMMY_MODULE_1
+            second_session_lsw.on_path_changed(module_path)
+            second_session_lsw.on_script_run()
+            assert "DUMMY_MODULE_1" in sys.modules
+            second_session_callback.assert_called_once_with(module_path)
+
+            # A later edit to the same file queues the module again.
+            os.utime(module_path, (2_000, 2_000))
+            second_session_lsw.on_path_changed(module_path)
+            second_session_lsw.on_script_run()
+            assert "DUMMY_MODULE_1" not in sys.modules
+
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_later_report_of_same_change_queues_only_new_names(
+        self, fob: MagicMock
+    ) -> None:
+        """A later report queues only names the earlier report didn't cover.
+
+        Children of a package the earlier report queued count as covered,
+        because the flush evicted them with the package.
+        """
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        module_path = os.path.join(tmp_dir.name, "dummy.py")
+        pathlib.Path(module_path).write_text("VALUE = 1\n", encoding="utf-8")
+        os.utime(module_path, (1_000, 1_000))
+
+        package = types.ModuleType("dummy_pkg")
+        child = types.ModuleType("dummy_pkg.child")
+        other = types.ModuleType("dummy_other")
+        first_session_lsw = self._make_watcher_for_module(
+            module_path, extra_module_names=("dummy_pkg",)
+        )
+        second_session_lsw = self._make_watcher_for_module(
+            module_path,
+            extra_module_names=("dummy_pkg", "dummy_pkg.child", "dummy_other"),
+        )
+        with patch.dict(
+            sys.modules,
+            {
+                "DUMMY_MODULE_1": DUMMY_MODULE_1,
+                "dummy_pkg": package,
+                "dummy_pkg.child": child,
+                "dummy_other": other,
+            },
+        ):
+            first_session_lsw.on_path_changed(module_path)
+            first_session_lsw.on_script_run()
+            assert "dummy_pkg.child" not in sys.modules
+            assert sys.modules["dummy_other"] is other
+
+            sys.modules["DUMMY_MODULE_1"] = DUMMY_MODULE_1
+            sys.modules["dummy_pkg"] = package
+            sys.modules["dummy_pkg.child"] = child
+            second_session_lsw.on_path_changed(module_path)
+            second_session_lsw.on_script_run()
+            assert "dummy_other" not in sys.modules
+            assert sys.modules["dummy_pkg.child"] is child
+            assert sys.modules["DUMMY_MODULE_1"] is DUMMY_MODULE_1
+
+    @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+    def test_unusable_modification_time_always_queues_evictions(
+        self, fob: MagicMock
+    ) -> None:
+        """A file with modification time 0.0, or a missing file, queues every report."""
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        zero_mtime_path = os.path.join(tmp_dir.name, "zero_mtime.py")
+        pathlib.Path(zero_mtime_path).write_text("VALUE = 1\n", encoding="utf-8")
+        os.utime(zero_mtime_path, (0, 0))
+        missing_path = os.path.join(tmp_dir.name, "missing.py")
+
+        for path in (zero_mtime_path, missing_path):
+            with (
+                self.subTest(path=os.path.basename(path)),
+                patch.dict(sys.modules, {"DUMMY_MODULE_1": DUMMY_MODULE_1}),
+            ):
+                lsw = self._make_watcher_for_module(path)
+                lsw.on_path_changed(path)
+                lsw.on_script_run()
+                sys.modules["DUMMY_MODULE_1"] = DUMMY_MODULE_1
+
+                lsw.on_path_changed(path)
+                lsw.on_script_run()
+                assert "DUMMY_MODULE_1" not in sys.modules
+
+
+_RACE_MODULE_PREFIX = "_st_import_race"
+
+
+class _BlockingLoader(importlib.abc.Loader):
+    """Loads an empty module, blocking the import until ``release`` is set.
+
+    The import blocks for at most 5 seconds, so a failing test can't hang.
+    With ``before_sys_modules``, the import blocks before the module is added
+    to ``sys.modules``. Otherwise it blocks where the module's code would run.
+    """
+
+    def __init__(self, *, before_sys_modules: bool = False) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._before_sys_modules = before_sys_modules
+
+    def create_module(self, spec: ModuleSpec) -> None:
+        if self._before_sys_modules:
+            self._block()
+
+    def exec_module(self, module: types.ModuleType) -> None:
+        if not self._before_sys_modules:
+            self._block()
+
+    def _block(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+
+
+@pytest.fixture
+def isolated_evictions() -> Iterator[None]:
+    """Isolate the shared eviction queue and the test's modules in ``sys.modules``."""
+
+    def clear() -> None:
+        local_sources_watcher._pending_evictions.clear()
+        local_sources_watcher._queued_evictions_by_path.clear()
+        # An importer of a failed test can finish after its teardown, so clear
+        # the test modules before each test too.
+        for name in [n for n in sys.modules if n.startswith(_RACE_MODULE_PREFIX)]:
+            del sys.modules[name]
+
+    clear()
+    yield
+    clear()
+
+
+@pytest.fixture
+def blocking_loaders(
+    isolated_evictions: None, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[dict[str, _BlockingLoader]]:
+    """Map module names to the loaders that import them; all are released at teardown."""
+    loaders: dict[str, _BlockingLoader] = {}
+
+    def find_spec(name: str, path: object, target: object = None) -> ModuleSpec | None:
+        loader = loaders.get(name)
+        return None if loader is None else importlib.util.spec_from_loader(name, loader)
+
+    finder = types.SimpleNamespace(find_spec=find_spec)
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    yield loaders
+    for loader in loaders.values():
+        loader.release.set()
+
+
+def _import_on_another_thread(name: str) -> Future[types.ModuleType]:
+    future: Future[types.ModuleType] = Future()
+
+    def run() -> None:
+        try:
+            future.set_result(importlib.import_module(name))
+        except Exception as ex:
+            future.set_exception(ex)
+
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
+def _queue_and_flush(*names: str) -> None:
+    local_sources_watcher._pending_evictions.update(names)
+    with patch.object(local_sources_watcher, "PathWatcher"):
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+    lsw.flush_pending_evictions()
+
+
+@contextlib.contextmanager
+def _release_when_flush_waits(
+    loader: _BlockingLoader,
+) -> Generator[None, None, None]:
+    """Release ``loader`` when the flush first waits.
+
+    The import then can't finish before the flush checks for it, so a flush
+    that doesn't wait leaves the import blocked and makes it fail.
+    """
+
+    def release_and_sleep(seconds: float) -> None:
+        loader.release.set()
+        time.sleep(seconds)
+
+    with patch.object(local_sources_watcher, "time", wraps=time) as clock:
+        clock.sleep.side_effect = release_and_sleep
+        yield
+
+
+def test_flush_waits_for_another_thread_importing_an_evicted_module(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush lets another thread finish importing a module before removing it.
+
+    Removing the module while its code runs makes that import raise KeyError.
+    """
+    name = f"{_RACE_MODULE_PREFIX}_slow"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(name)
+
+    assert future.result(timeout=5).__name__ == name
+    assert name not in sys.modules
+
+
+def test_flush_waits_for_a_submodule_import_under_an_evicted_package(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush waits for a submodule import that hasn't reached ``sys.modules`` yet.
+
+    After loading ``package.leaf``, the import reads ``package`` from
+    ``sys.modules``, which raises KeyError if the package was removed. The
+    importing thread holds only the submodule's import lock then.
+    """
+    package = f"{_RACE_MODULE_PREFIX}_pkg"
+    leaf = f"{package}.leaf"
+    sys.modules[package] = types.ModuleType(package)
+    sys.modules[package].__path__ = []
+    loader = blocking_loaders[leaf] = _BlockingLoader(before_sys_modules=True)
+    future = _import_on_another_thread(leaf)
+    assert loader.entered.wait(5)
+
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(package)
+
+    assert future.result(timeout=5).__name__ == leaf
+    assert package not in sys.modules
+    assert leaf not in sys.modules
+
+
+def test_flush_does_not_wait_for_imports_of_other_modules(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush doesn't wait for an import outside the evicted modules.
+
+    The imported module's name starts with the evicted name, but it isn't a
+    submodule.
+    """
+    evicted = f"{_RACE_MODULE_PREFIX}_mod"
+    other = f"{evicted}_helper"
+    sys.modules[evicted] = types.ModuleType(evicted)
+    loader = blocking_loaders[other] = _BlockingLoader()
+    future = _import_on_another_thread(other)
+    assert loader.entered.wait(5)
+
+    with patch.object(local_sources_watcher, "time", wraps=time) as clock:
+        _queue_and_flush(evicted)
+
+    clock.sleep.assert_not_called()
+    assert evicted not in sys.modules
+    loader.release.set()
+    assert future.result(timeout=5).__name__ == other
+
+
+def test_flush_evicts_after_waiting_too_long_for_an_import(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """After the timeout, a flush removes the modules anyway and logs a warning."""
+    name = f"{_RACE_MODULE_PREFIX}_stuck"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with (
+        patch.object(local_sources_watcher, "_IMPORT_WAIT_TIMEOUT_SECONDS", 0.05),
+        patch.object(local_sources_watcher, "_LOGGER") as logger,
+    ):
+        _queue_and_flush(name)
+
+    assert name not in sys.modules
+    assert not local_sources_watcher._pending_evictions
+    logger.warning.assert_called_once()
+    assert name in logger.warning.call_args.args
+    loader.release.set()
+    assert isinstance(future.exception(timeout=5), KeyError)
+
+
+def test_flush_does_not_wait_without_the_import_lock_internals(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """Without CPython's module lock registry, a flush removes modules at once."""
+    name = f"{_RACE_MODULE_PREFIX}_no_internals"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with (
+        patch.object(local_sources_watcher, "_bootstrap", types.SimpleNamespace()),
+        patch.object(local_sources_watcher, "time", wraps=time) as clock,
+    ):
+        _queue_and_flush(name)
+
+    clock.sleep.assert_not_called()
+    assert name not in sys.modules
+    loader.release.set()
+    assert isinstance(future.exception(timeout=5), KeyError)
+
+
+@pytest.mark.usefixtures("isolated_evictions")
+def test_flush_waits_one_poll_for_an_unowned_lock_and_ignores_its_own_lock() -> None:
+    """A flush waits one poll for a lock nobody owns and ignores this thread's lock.
+
+    A lock nobody owns delays the flush by one check only, in case an importer
+    is about to acquire it. Python 3.15 keeps a failed import's lock alive,
+    unowned, while the exception is referenced.
+    """
+    held = f"{_RACE_MODULE_PREFIX}_held"
+    unowned = f"{_RACE_MODULE_PREFIX}_unowned"
+    for name in (held, unowned):
+        sys.modules[name] = types.ModuleType(name)
+    # Keep a reference, as a retained failed-import exception does on 3.15.
+    unowned_lock = _bootstrap._get_module_lock(unowned)
+
+    with (
+        patch.object(local_sources_watcher, "_IMPORT_WAIT_TIMEOUT_SECONDS", 5.0),
+        patch.object(local_sources_watcher, "time", wraps=time) as clock,
+        _bootstrap._ModuleLockManager(held),
+    ):
+        _queue_and_flush(held, unowned)
+
+    assert clock.sleep.call_count == 1
+    assert held not in sys.modules
+    assert unowned not in sys.modules
+    del unowned_lock
+
+
+def test_import_lock_internals_used_by_the_flush_exist() -> None:
+    """The CPython import internals that the flush reads work as it expects.
+
+    Without them the flush can't see imports in progress and removes modules
+    without waiting, so a Python version that changes them fails here.
+    """
+    name = f"{_RACE_MODULE_PREFIX}_lock_check"
+    assert isinstance(_bootstrap._module_locks, dict)
+    with _bootstrap._ModuleLockManager(name):
+        lock = _bootstrap._module_locks[name]()
+        assert lock.owner == threading.get_ident()
+    assert lock.owner is None
+    _imp.acquire_lock()
+    _imp.release_lock()
+
 
 def test_get_module_paths_outputs_abs_paths():
     mock_module = MagicMock()
@@ -904,6 +1396,281 @@ def test_deregister_watcher_keeps_main_script(
         main_watcher_entry.watcher.close.assert_not_called()
     finally:
         lsw.close()
+
+
+def _watched_module_paths(lsw: local_sources_watcher.LocalSourcesWatcher) -> set[str]:
+    return {
+        path for path, wm in lsw._watched_modules.items() if wm.module_name is not None
+    }
+
+
+@contextlib.contextmanager
+def _count_module_path_scans() -> Generator[MagicMock, None, None]:
+    with patch.object(
+        local_sources_watcher,
+        "get_module_paths",
+        wraps=local_sources_watcher.get_module_paths,
+    ) as scan:
+        yield scan
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_new_session_reuses_module_paths_found_by_earlier_session(
+    mock_path_watcher: MagicMock,
+) -> None:
+    """A new session registers the same watchers without rescanning modules."""
+    modules = {"DUMMY_MODULE_1": DUMMY_MODULE_1, "DUMMY_MODULE_2": DUMMY_MODULE_2}
+    with patch("sys.modules", modules), _count_module_path_scans() as scan:
+        first = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        first.update_watched_modules()
+        assert scan.call_count == 2
+
+        second = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        second.update_watched_modules()
+        assert scan.call_count == 2
+
+    expected = {DUMMY_MODULE_1_FILE, DUMMY_MODULE_2_FILE}
+    assert _watched_module_paths(first) == expected
+    assert _watched_module_paths(second) == expected
+    module_1_callbacks = [
+        c.args[1]
+        for c in mock_path_watcher.call_args_list
+        if c.args[0] == DUMMY_MODULE_1_FILE
+    ]
+    assert module_1_callbacks == [first.on_path_changed, second.on_path_changed]
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_newly_imported_module_is_scanned_once_for_all_sessions(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """Existing and new sessions both watch a later import, which is scanned once."""
+    modules: dict[str, Any] = {"DUMMY_MODULE_1": DUMMY_MODULE_1}
+    with patch("sys.modules", modules), _count_module_path_scans() as scan:
+        existing = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        existing.update_watched_modules()
+
+        modules["DUMMY_MODULE_2"] = DUMMY_MODULE_2
+        existing.update_watched_modules()
+        new = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        new.update_watched_modules()
+
+        assert [c.args[0] for c in scan.call_args_list] == [
+            DUMMY_MODULE_1,
+            DUMMY_MODULE_2,
+        ]
+
+    expected = {DUMMY_MODULE_1_FILE, DUMMY_MODULE_2_FILE}
+    assert _watched_module_paths(existing) == expected
+    assert _watched_module_paths(new) == expected
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_reimported_module_is_scanned_again(_mock_path_watcher: MagicMock) -> None:
+    """A different module object under a cached name doesn't reuse its paths."""
+    reimported = types.ModuleType("DUMMY_MODULE_1")
+    reimported.__file__ = DUMMY_MODULE_2_FILE
+    modules: dict[str, Any] = {"DUMMY_MODULE_1": DUMMY_MODULE_1}
+    with patch("sys.modules", modules), _count_module_path_scans() as scan:
+        local_sources_watcher.LocalSourcesWatcher(
+            PagesManager(SCRIPT_PATH)
+        ).update_watched_modules()
+
+        modules["DUMMY_MODULE_1"] = reimported
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        lsw.update_watched_modules()
+
+        assert scan.call_count == 2
+
+    assert _watched_module_paths(lsw) == {DUMMY_MODULE_2_FILE}
+    assert lsw._watched_modules[DUMMY_MODULE_2_FILE].module_name == "DUMMY_MODULE_1"
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_evicted_module_is_dropped_from_shared_paths(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """Modules removed from sys.modules stop contributing paths to new sessions."""
+    modules: dict[str, Any] = {
+        "DUMMY_MODULE_1": DUMMY_MODULE_1,
+        "DUMMY_MODULE_2": DUMMY_MODULE_2,
+    }
+    with patch("sys.modules", modules):
+        first = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        first.update_watched_modules()
+        first.on_path_changed(DUMMY_MODULE_2_FILE)
+        first.flush_pending_evictions()
+        assert modules == {}
+
+        modules["DUMMY_MODULE_1"] = DUMMY_MODULE_1
+        second = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        second.update_watched_modules()
+
+    assert local_sources_watcher._watchable_module_paths._entries.keys() == {
+        "DUMMY_MODULE_1"
+    }
+    assert _watched_module_paths(second) == {DUMMY_MODULE_1_FILE}
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_deleted_module_file_is_not_watched_by_new_session(
+    mock_path_watcher: MagicMock,
+) -> None:
+    """A new session skips a cached path whose file has been deleted."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        script_path = os.path.join(tmp_dir, "app.py")
+        module_path = os.path.realpath(os.path.join(tmp_dir, "helper.py"))
+        for path in (script_path, module_path):
+            pathlib.Path(path).touch()
+        helper = types.ModuleType("helper")
+        helper.__file__ = module_path
+
+        with patch("sys.modules", {"helper": helper}):
+            first = local_sources_watcher.LocalSourcesWatcher(PagesManager(script_path))
+            first.update_watched_modules()
+            assert _watched_module_paths(first) == {module_path}
+
+            os.remove(module_path)
+            mock_path_watcher.reset_mock()
+            second = local_sources_watcher.LocalSourcesWatcher(
+                PagesManager(script_path)
+            )
+            second.update_watched_modules()
+
+    assert _watched_module_paths(second) == set()
+    assert module_path not in [c.args[0] for c in mock_path_watcher.call_args_list]
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_module_scanned_while_its_file_is_missing_is_watched_once_restored(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """A file missing mid-save during the first scan is picked up when it returns."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        script_path = os.path.join(tmp_dir, "app.py")
+        module_path = os.path.realpath(os.path.join(tmp_dir, "helper.py"))
+        pathlib.Path(script_path).touch()
+        helper = types.ModuleType("helper")
+        helper.__file__ = module_path
+
+        with (
+            patch("sys.modules", {"helper": helper}),
+            _count_module_path_scans() as scan,
+        ):
+            first = local_sources_watcher.LocalSourcesWatcher(PagesManager(script_path))
+            first.update_watched_modules()
+            assert _watched_module_paths(first) == set()
+
+            pathlib.Path(module_path).touch()
+            second = local_sources_watcher.LocalSourcesWatcher(
+                PagesManager(script_path)
+            )
+            second.update_watched_modules()
+
+            assert scan.call_count == 2
+
+    assert _watched_module_paths(second) == {module_path}
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_entry_without_weakref_support_is_rescanned_by_each_session(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """A sys.modules entry that can't be weakly referenced doesn't break the cache."""
+    modules = {"blocked": None, "DUMMY_MODULE_1": DUMMY_MODULE_1}
+    with patch("sys.modules", modules), _count_module_path_scans() as scan:
+        sessions = [
+            local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+            for _ in range(2)
+        ]
+        for lsw in sessions:
+            lsw.update_watched_modules()
+
+        assert [c.args[0] for c in scan.call_args_list] == [
+            None,
+            DUMMY_MODULE_1,
+            None,
+        ]
+
+    for lsw in sessions:
+        assert _watched_module_paths(lsw) == {DUMMY_MODULE_1_FILE}
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_shared_paths_respect_changed_folder_blacklist(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """Sessions created after a blacklist change don't reuse paths it excludes."""
+    with patch("sys.modules", {"DUMMY_MODULE_1": DUMMY_MODULE_1}):
+        first = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        first.update_watched_modules()
+
+        prev_blacklist = config.get_option("server.folderWatchBlacklist")
+        config.set_option(
+            "server.folderWatchBlacklist", [os.path.dirname(DUMMY_MODULE_1_FILE)]
+        )
+        try:
+            second = local_sources_watcher.LocalSourcesWatcher(
+                PagesManager(SCRIPT_PATH)
+            )
+            second.update_watched_modules()
+        finally:
+            config.set_option("server.folderWatchBlacklist", prev_blacklist)
+
+    assert _watched_module_paths(first) == {DUMMY_MODULE_1_FILE}
+    assert _watched_module_paths(second) == set()
+
+
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_shared_paths_respect_changed_pythonpath(
+    _mock_path_watcher: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A module outside the script folder is watched once PYTHONPATH includes it."""
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        patch("sys.modules", {"DUMMY_MODULE_1": DUMMY_MODULE_1}),
+    ):
+        script_path = os.path.join(tmp_dir, "app.py")
+        pathlib.Path(script_path).touch()
+
+        first = local_sources_watcher.LocalSourcesWatcher(PagesManager(script_path))
+        first.update_watched_modules()
+
+        monkeypatch.setenv("PYTHONPATH", os.path.dirname(DUMMY_MODULE_1_FILE))
+        second = local_sources_watcher.LocalSourcesWatcher(PagesManager(script_path))
+        second.update_watched_modules()
+
+    assert _watched_module_paths(first) == set()
+    assert _watched_module_paths(second) == {DUMMY_MODULE_1_FILE}
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_namespace_package_is_rescanned_by_each_session(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """Namespace packages are rescanned because their __path__ can change."""
+    import tests.streamlit.watcher.test_data.namespace_package as pkg
+
+    try:
+        with patch("sys.modules", {"pkg": pkg}), _count_module_path_scans() as scan:
+            for _ in range(2):
+                local_sources_watcher.LocalSourcesWatcher(
+                    PagesManager(SCRIPT_PATH)
+                ).update_watched_modules()
+
+            assert scan.call_count == 2
+    finally:
+        sys.modules.pop("tests.streamlit.watcher.test_data.namespace_package", None)
 
 
 def sort_args_list(args_list):

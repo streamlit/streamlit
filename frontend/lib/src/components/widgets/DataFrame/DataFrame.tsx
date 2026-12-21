@@ -45,12 +45,13 @@ import {
   type Rectangle,
 } from "@glideapps/glide-data-grid"
 import { Resizable } from "re-resizable"
-import { createPortal } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 
 import {
   Dataframe as DataframeProto,
   type streamlit,
 } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { BackendOperationContext } from "~lib/components/core/BackendOperationContext"
 import {
@@ -70,7 +71,7 @@ import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
 import useTimeout from "~lib/hooks/useTimeout"
 import { convertRemToPx } from "~lib/theme/utils"
-import { isNullOrUndefined } from "~lib/util/utils"
+import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -105,6 +106,13 @@ import useWidgetState, { DEBOUNCE_TIME_MS } from "./hooks/useWidgetState"
 import ButtonActionMenu from "./menus/ButtonActionMenu"
 import ColumnMenu from "./menus/ColumnMenu"
 import ColumnVisibilityMenu from "./menus/ColumnVisibilityMenu"
+import { DATAFRAME_PRINT_SLOT_CLASS } from "./printClassNames"
+import {
+  clearDataFramePrintSlot,
+  fillDataFramePrintSlot,
+  isHiddenFromPrint,
+  visibleRowsFromRegion,
+} from "./printDataFrame"
 import { StyledResizableContainer } from "./styled-components"
 import Tooltip from "./Tooltip"
 
@@ -117,6 +125,30 @@ import "@glideapps/glide-data-grid-cells/dist/index.css"
 // a scrollbar size of ~8px to prevent clicks on the scrollbar to be applied
 // in the data grid.
 const SCROLLBAR_FALLBACK_SIZE_REM = "0.5rem"
+
+/**
+ * True when `target` is inside the toolbar that belongs to `container`.
+ * A beside toolbar is portaled outside the container, so `contains()` cannot
+ * see it. The container's in-tree toolbar anchor and the toolbar's buttons
+ * share a `data-st-toolbar-id`, which this matches. Other elements' toolbars
+ * have different ids.
+ */
+function isInOwnToolbar(
+  container: Element,
+  target: EventTarget | null
+): boolean {
+  if (!(target instanceof Element)) {
+    return false
+  }
+  const ownToolbarId = container
+    .querySelector("[data-st-toolbar-id]")
+    ?.getAttribute("data-st-toolbar-id")
+  return (
+    notNullOrUndefined(ownToolbarId) &&
+    target.closest(`[data-st-toolbar-id="${CSS.escape(ownToolbarId)}"]`) !==
+      null
+  )
+}
 
 export interface DataFrameProps {
   element: DataframeProto
@@ -201,6 +233,11 @@ function DataFrame({
 
   const resizableRef = useRef<Resizable>(null)
   const dataEditorRef = useRef<DataEditorRef>(null)
+  const printSlotRef = useRef<HTMLDivElement>(null)
+  // Rows currently painted in the grid viewport. Printing builds an HTML
+  // table of this range so the page can split instead of leaving a blank
+  // strip behind a non-fragmenting canvas.
+  const visibleRegionRef = useRef<Rectangle | null>(null)
   // Stores original data row indices that need remapping after a sort operation.
   // Used to preserve row selections (single-row, multi-row, and
   // single-row-required modes) when columns are sorted on the frontend.
@@ -254,8 +291,6 @@ function DataFrame({
   const editingMode =
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- legacy messages omit editingMode
     element.editingMode ?? DataframeProto.EditingMode.READ_ONLY
-  const isReadOnly = editingMode === DataframeProto.EditingMode.READ_ONLY
-  const isClipboardCopyDisabled = disableDataExport && isReadOnly
 
   // Number of rows of the table minus 1 for the header row. For lazy
   // dataframes the total row count comes from the lazy metadata, not from the
@@ -672,7 +707,7 @@ function DataFrame({
    * selectionState is absent so a later identical value can apply.
    */
   useEffect(() => {
-    if (!element.selectionState) {
+    if (isNullOrEmptyString(element.selectionState)) {
       processedSelectionStateRef.current = null
       return
     }
@@ -948,8 +983,68 @@ function DataFrame({
   // Name the grid (not the toolbar wrapper) only when alt is non-blank.
   // role="region" (not "img") exposes the name without making Glide's
   // operable canvas presentational.
-  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank alt must not become an accessible name
-  const accessibleName = element.alt?.trim() || undefined
+  const trimmedAlt = element.alt?.trim()
+  const accessibleName = isNullOrEmptyString(trimmedAlt)
+    ? undefined
+    : trimmedAlt
+
+  // A canvas cannot fragment across pages, so beforeprint fills an HTML
+  // table of the rows on screen and afterprint clears it again.
+  useEffect(() => {
+    const slot = printSlotRef.current
+    if (!slot) {
+      return
+    }
+
+    const handleBeforePrint = (): void => {
+      const frame = slot.closest(".stDataFrame")
+      if (
+        isEmptyTable ||
+        (frame instanceof HTMLElement && isHiddenFromPrint(frame))
+      ) {
+        clearDataFramePrintSlot(slot)
+        return
+      }
+      fillDataFramePrintSlot(
+        slot,
+        columns,
+        getCellContent,
+        visibleRowsFromRegion(visibleRegionRef.current, numRows),
+        {
+          missingPlaceholder: element.placeholder ?? undefined,
+          accessibleName,
+        }
+      )
+    }
+    const handleAfterPrint = (): void => {
+      clearDataFramePrintSlot(slot)
+    }
+
+    window.addEventListener("beforeprint", handleBeforePrint)
+    window.addEventListener("afterprint", handleAfterPrint)
+    return () => {
+      window.removeEventListener("beforeprint", handleBeforePrint)
+      window.removeEventListener("afterprint", handleAfterPrint)
+      clearDataFramePrintSlot(slot)
+    }
+  }, [
+    accessibleName,
+    columns,
+    element.placeholder,
+    getCellContent,
+    isEmptyTable,
+    numRows,
+  ])
+
+  const handleVisibleRegionChanged = useCallback(
+    (range: Rectangle): void => {
+      visibleRegionRef.current = range
+      if (isLazy) {
+        onVisibleRegionChanged(range)
+      }
+    },
+    [isLazy, onVisibleRegionChanged]
+  )
 
   return (
     <StyledResizableContainer
@@ -993,14 +1088,18 @@ function DataFrame({
         // If the container loses focus, clear the current selection.
         // Touch screen devices have issues with this, so we don't clear
         // the selection on those devices.
-        // We also don't want to clear the selection if the user clicks on
-        // on the toolbar by checking that relatedTarget is not a children of
-        // this element. Unfortunately, this check isn't working reliably in Safari.
+        // Keep the selection when focus moves to this dataframe's own toolbar,
+        // which a beside toolbar portals outside the container. Safari can
+        // report a null `relatedTarget`, and neither check can see where focus
+        // went in that case. The toolbar lookup runs last, only once the
+        // cheaper checks say the selection would be cleared.
+        const relatedTarget = event.relatedTarget
         if (
           !isFocused &&
           !isTouchDevice &&
-          !event.currentTarget.contains(event.relatedTarget) &&
-          !isCellSelectionActivated
+          !event.currentTarget.contains(relatedTarget) &&
+          !isCellSelectionActivated &&
+          !isInOwnToolbar(event.currentTarget, relatedTarget)
         ) {
           // Clear cell selections, but keep row & column selections.
           clearSelection(true, true)
@@ -1117,10 +1216,11 @@ function DataFrame({
         )}
       </Toolbar>
       <Resizable
+        className="stDataFrameResizable"
         data-testid="stDataFrameResizable"
         ref={resizableRef}
         aria-label={accessibleName}
-        {...(accessibleName ? { role: "region" } : {})}
+        {...(accessibleName !== undefined ? { role: "region" } : {})}
         defaultSize={resizableSize}
         style={{
           border: `${gridTheme.tableBorderWidth}px solid ${gridTheme.glideTheme.borderColor}`,
@@ -1147,6 +1247,32 @@ function DataFrame({
         }}
         grid={[1, rowHeight]}
         snapGap={rowHeight / 3}
+        onResizeStart={event => {
+          // Stop the mousedown from starting a text selection or a native drag
+          // of selected text: re-resizable adds its page-covering drag overlay
+          // only after the first mouse move, and during a native drag WebKit
+          // stops sending the mousemove and mouseup events the resize needs.
+          // Touch is skipped because React registers touchstart as passive.
+          if (event.type === "mousedown") {
+            event.preventDefault()
+          }
+          // Start the drag in pixels. re-resizable resizes in the unit of the
+          // size prop, and a percentage height ("100%" for stretch) can't grow
+          // the parent, so the table would overflow it during the drag.
+          if (
+            resizableRef.current &&
+            typeof resizableSize.height === "string"
+          ) {
+            const { height } = resizableRef.current.size
+            /* eslint-disable-next-line @eslint-react/dom-no-flush-sync --
+             * re-resizable reads the size prop right after this callback
+             * returns and uses that unit for the drag. Render the pixel height
+             * before returning. This runs once per drag. */
+            flushSync(() => {
+              setResizableSize(prev => ({ ...prev, height }))
+            })
+          }
+        }}
         onResizeStop={(_event, _direction, _ref, _delta) => {
           if (resizableRef.current) {
             const borderThreshold = 2 * gridTheme.tableBorderWidth
@@ -1207,7 +1333,11 @@ function DataFrame({
           // Activate keybindings:
           keybindings={{
             downFill: true,
-            copy: !isClipboardCopyDisabled,
+            copy: !disableDataExport,
+            // Disable cut together with copy: otherwise Ctrl/Cmd+X clears the
+            // cells without putting anything on the clipboard, and the editor
+            // has no undo.
+            cut: !disableDataExport,
             ...(isCellSelectionActivated || isLargeTable || isLazy
               ? {
                   // Deactivate select all to prevent potential performance issues
@@ -1218,9 +1348,9 @@ function DataFrame({
                 }
               : {}),
           }}
-          // Request chunks for the visible range (plus a small buffer) when the
-          // user scrolls a lazy dataframe.
-          onVisibleRegionChanged={isLazy ? onVisibleRegionChanged : undefined}
+          // Track the painted viewport for print, and request chunks for a
+          // lazy dataframe when the user scrolls.
+          onVisibleRegionChanged={handleVisibleRegionChanged}
           // Search needs to be activated manually, to support search
           // via the toolbar. Disabled for lazy dataframes since search would
           // only operate on loaded chunks.
@@ -1421,7 +1551,8 @@ function DataFrame({
           })}
         />
       </Resizable>
-      {tooltip?.content && (
+      <div className={DATAFRAME_PRINT_SLOT_CLASS} ref={printSlotRef} />
+      {tooltip !== undefined && (
         <Tooltip
           top={tooltip.top}
           left={tooltip.left}

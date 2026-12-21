@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from datetime import date
+from datetime import date, time
 from uuid import uuid4
 
 import streamlit as st
@@ -41,7 +41,7 @@ def my_big_fragment():
     st.slider("a slider")
     st.text_area("a text area")
     st.text_input("a text input")
-    st.time_input("a time input")
+    st.time_input("a time input", time(12, 0))
 
     st.write(f"inside fragment: {uuid4()}")
 

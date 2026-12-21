@@ -132,20 +132,7 @@ class CustomComponent(BaseCustomComponent):
                     "tab_index", ["None", "-1", "a non-negative integer"]
                 )
 
-        try:
-            import pyarrow  # noqa: F401, ICN001
-
-            from streamlit.components.v1 import component_arrow
-        except ImportError:  # pragma: no cover - optional dep
-            raise StreamlitAPIException(
-                """To use Custom Components in Streamlit, you need to install
-PyArrow. To do so locally:
-
-`pip install pyarrow`
-
-And if you're using Streamlit Cloud, add "pyarrow" to your requirements.txt.""",
-                error_id="custom-component-missing-pyarrow",
-            )
+        from streamlit.components.v1 import component_arrow
 
         check_cache_replay_rules()
         # In addition to the custom kwargs passed to the component, we also

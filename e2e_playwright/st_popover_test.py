@@ -15,6 +15,7 @@
 
 import re
 
+import pytest
 from playwright.sync_api import Locator, Page, ViewportSize, expect
 
 from e2e_playwright.conftest import (
@@ -30,6 +31,7 @@ from e2e_playwright.shared.app_utils import (
     expect_markdown,
     get_element_by_key,
     get_popover,
+    get_text_input,
     open_popover,
     reset_hovering,
 )
@@ -40,7 +42,7 @@ def test_popover_button_rendering(
 ):
     """Test that the popover buttons are correctly rendered via screenshot matching."""
     popover_elements = themed_app.get_by_test_id("stPopover")
-    expect(popover_elements).to_have_count(30)
+    expect(popover_elements).to_have_count(39)
 
     assert_snapshot(
         get_popover(themed_app, "popover 5 (in sidebar)"), name="st_popover-sidebar"
@@ -569,6 +571,11 @@ def test_popover_menu_style_icons_hide_chevron(
     expect(more_vert_popover.get_by_text("expand_more")).not_to_be_visible()
     expect(more_horiz_popover.get_by_text("expand_more")).not_to_be_visible()
 
+    # A menu-style `icon` with an empty label also hides the chevron
+    icon_param_popover = get_element_by_key(app, "more_vert_icon_param_popover")
+    expect(icon_param_popover.get_by_text("more_vert", exact=True)).to_be_visible()
+    expect(icon_param_popover.get_by_text("expand_more")).not_to_be_visible()
+
     # Verify that regular popovers DO have the chevron (for contrast)
     regular_popover = get_popover(app, "popover 3 (with widgets)")
     expect(regular_popover.get_by_text("expand_more")).to_be_visible()
@@ -652,13 +659,12 @@ def test_selectbox_selection_does_not_dismiss_popover(app: Page):
     """Selecting an option in a React Aria selectbox opened inside a popover must
     not dismiss the popover.
 
-    The selectbox dropdown (migrated to React Aria Components) portals to
-    document.body and is not tagged as a Streamlit overlay root, so it is not
-    matched by the popover's outside-click exclusions. It still does not dismiss
-    the popover because React Aria commits the selection via press events and
-    closes its own dropdown without an outside `click` reaching the popover's
-    document-level handler. This guards that contract for
-    https://github.com/streamlit/streamlit/issues/15959.
+    The selectbox dropdown (React Aria Components) portals to document.body and
+    is not tagged as a Streamlit overlay root, so the popover's DOM-based
+    outside-click exclusions don't match it. It still does not dismiss the
+    popover because the dropdown stays in the popover body's React subtree,
+    and the body marks presses from that subtree as inside. This guards that
+    contract for https://github.com/streamlit/streamlit/issues/15959.
     """
     popover_container = open_popover(app, "popover 3 (with widgets)")
     selectbox = popover_container.get_by_test_id("stSelectbox")
@@ -674,6 +680,31 @@ def test_selectbox_selection_does_not_dismiss_popover(app: Page):
     # The popover must still be open, with the selection committed.
     expect(popover_container).to_be_visible()
     expect(selectbox.locator("input")).to_have_value("b")
+
+
+def test_popover_in_tab_closes_on_tab_switch(app: Page):
+    """Clicking another tab closes a popover opened in the current tab and
+    commits a pending text input value from inside it.
+
+    Regression test for https://github.com/streamlit/streamlit/issues/17901:
+    React Aria stops the tab click's propagation, which must not leave the
+    popover open and pinned to the page corner once its trigger is hidden.
+    """
+    popover_container = open_popover(app, "popover in tab")
+    # Type without pressing Enter, so the value commits only on blur.
+    get_text_input(popover_container, "Tab popover text").locator("input").fill("typed")
+
+    app.get_by_role("tab", name="Other tab").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Other tab content")).to_be_visible()
+    expect(popover_container).not_to_be_attached()
+    expect_markdown(app, "Tab popover text value: typed")
+
+    # Returning to the tab must not bring the popover back.
+    app.get_by_role("tab", name="Popover tab").click()
+    expect(get_popover(app, "popover in tab")).to_be_visible()
+    expect(popover_container).not_to_be_attached()
 
 
 def test_programmatic_close_does_not_reopen_other_popover(app: Page):
@@ -730,3 +761,51 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
         )
     ).to_be_visible()
     expect(container.get_by_test_id("stPopoverButton")).to_contain_text("expand_more")
+
+
+def test_popover_size_presets_match_snapshot(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """Capture all size presets together so relative-height regressions are visible."""
+    size_row = get_element_by_key(themed_app, "popover_sizes")
+    expect(size_row.get_by_test_id("stPopover")).to_have_count(3)
+    assert_snapshot(size_row, name="st_popover-sizes")
+
+
+def test_compact_popover_container_matches_button_height(app: Page):
+    """Compact popovers must not add wrapper height that misaligns horizontal rows."""
+    for key in ["compact_plain", "compact_icon", "compact_help"]:
+        popover = get_element_by_key(app, key).get_by_test_id("stPopover")
+        popover_box = popover.bounding_box()
+        # A help tooltip renders a hidden mobile copy of the button too.
+        button = popover.get_by_test_id("stPopoverButton").locator("visible=true")
+        button_box = button.bounding_box()
+        assert popover_box is not None
+        assert button_box is not None
+        assert popover_box["height"] == pytest.approx(button_box["height"], abs=0.5)
+
+
+def test_compact_popover_grows_to_fit_wrapped_label(app: Page):
+    """A compact popover's height is a minimum, so a wrapped label stays visible."""
+    short_button = get_element_by_key(app, "compact_plain").get_by_test_id(
+        "stPopoverButton"
+    )
+    wrapped_button = get_element_by_key(app, "compact_wrapped").get_by_test_id(
+        "stPopoverButton"
+    )
+    label = wrapped_button.get_by_text("A long label that wraps onto several lines")
+    expect(label).to_be_visible()
+
+    short_box = short_button.bounding_box()
+    wrapped_box = wrapped_button.bounding_box()
+    label_box = label.bounding_box()
+    assert short_box is not None
+    assert wrapped_box is not None
+    assert label_box is not None
+    assert wrapped_box["height"] > short_box["height"]
+    # The wrapped label sits fully inside the button instead of being clipped.
+    assert label_box["y"] >= wrapped_box["y"] - 0.5
+    assert (
+        label_box["y"] + label_box["height"]
+        <= wrapped_box["y"] + wrapped_box["height"] + 0.5
+    )

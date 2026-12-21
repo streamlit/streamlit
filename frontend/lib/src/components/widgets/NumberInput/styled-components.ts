@@ -103,7 +103,7 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
   paddingBottom: theme.spacing.sm,
   paddingLeft: theme.spacing.md,
   paddingRight: theme.spacing.sm,
-  "::placeholder": { color: theme.colors.fadedText60 },
+  "::placeholder": { color: theme.colors.fadedText70 },
   // Suppress the native spin buttons — NumberInput renders its own controls.
   MozAppearance: "textfield",
   "&::-webkit-inner-spin-button, &::-webkit-outer-spin-button": {
@@ -116,6 +116,7 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
     // Override browser's -webkit-text-fill-color which takes precedence over color
     WebkitTextFillColor: theme.colors.fadedText40,
     backgroundColor: "transparent",
+    "::placeholder": { color: theme.colors.fadedText40 },
   },
   "&[aria-invalid='true']": {
     color: theme.colors.redTextColor,
@@ -192,7 +193,7 @@ export const StyledVisuallyHidden = styled.span({
   padding: 0,
   margin: "-1px",
   overflow: "hidden",
-  clip: "rect(0, 0, 0, 0)",
+  clipPath: "inset(50%)",
   whiteSpace: "nowrap",
   border: 0,
 })

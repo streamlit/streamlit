@@ -2,7 +2,8 @@
 
 This is the research behind the [product spec](product-spec.md): every constraint the
 browser enforces, what the server does with a client value that violates it as of
-`develop` on 2026-10-28, and the plan item that covers it.
+`develop` on 2026-10-28, and the plan item that covers it. Rows for later changes on
+`develop` give their date.
 
 **How it was checked**
 
@@ -30,9 +31,9 @@ browser enforces, what the server does with a client value that violates it as o
 
 | Constraint | Server today | Item |
 | --- | --- | --- |
-| Wire field matches the registered type | pass or raises (stuck). `WStates.__getitem__` overwrites `value_type` with whatever arrived. | 1 |
+| Wire field is one the widget's frontend sends | pass or raises (stuck). `WStates.__getitem__` in `session_state.py` overwrites `value_type` with whatever arrived. | 1 |
 | Deserializer can read the value | raises (stuck): `_compact_state` and `__contains__` only catch `KeyError` | 1 |
-| `disabled` | done (#16209), with three holes: a wrong field still crashes, a flip within a run splits the callback from the return value, and a bound widget's URL parameter still sets it *(code)* | 1 |
+| `disabled` | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)), with three holes: a wrong field still crashes, a widget that becomes disabled in the run its own change caused fires its callback but returns its previous value, and a bound widget's URL parameter still sets it *(code)* | 1 |
 | Widget registered by the latest run that covered it | pass: metadata is never pruned, so callbacks of hidden, closed-dialog, or other-page widgets fire | 3 |
 | Size of the message | done: `server.maxWidgetStateSize`, 25 MB total, no per-widget limit | — |
 
@@ -44,6 +45,7 @@ browser enforces, what the server does with a client value that violates it as o
 | `text_input` | `validate` regex, and the defaults of `type="email"`/`"url"` | `RegExp(p, "us").test`; blocks the commit and the form submit | pass | out |
 | `text_input`, `text_area` | `required` | Blocks an empty or whitespace-only commit and the form submit | pass | 5, 7 |
 | `chat_input` | `max_chars` | Refuses past the limit | deser: truncated | 4 |
+| `chat_input` | Text, unless a file or audio is attached | Send stays disabled until there is text or an attachment | pass: empty text fires `on_submit`. The agent API already refuses it. | 4 |
 | `chat_input` | `accept_file`, `file_type`, `max_upload_size` | Filters files | Files sent when not accepted are ignored. In single mode, N files are all returned. A type violation raises *(code)*. Size is not checked. | 1 (the raise), 11 |
 | `chat_input` | `submit_mode` | Blocks new submits while a run is going | pass | out |
 
@@ -59,8 +61,10 @@ browser enforces, what the server does with a client value that violates it as o
 | `slider` | Range order | Thumbs cannot cross | pass: `(80, 20)` returned | 4 |
 | `slider` | `step` | Snapped to `min + n·step` or `max` | pass | out |
 | `date_input` | `min_value`, `max_value`, ISO text | Refuses out of range | deser: reset to default | 4 |
-| `date_input` | Range: at most 2, ordered | Reorders to start ≤ end | pass: a 3-tuple and a reversed range are returned | 4 |
-| `datetime_input`, `time_input` | Bounds, ISO layout | Refuses | deser: reset to default | 4 |
+| `date_input` | Range: at most 2, ordered | Reorders to start ≤ end | pass: a 3-tuple is returned. deser: a reversed range resets to the default (since 2026-11-10, [#17960](https://github.com/streamlit/streamlit/pull/17960)) | 4 |
+| `date_input` | `enabled_dates`, `disabled_dates` (added on 2026-12-02, [#18144](https://github.com/streamlit/streamlit/pull/18144), [#18163](https://github.com/streamlit/streamlit/pull/18163)) | Refuses an unavailable date or range end | deser: reset to default | 4 |
+| `datetime_input` | Bounds, ISO layout | Refuses | deser: reset to default | 4 |
+| `time_input` | ISO layout (no bounds) | Picker and field send valid times only | deser: reset to default | 4 |
 | `color_picker` | `#rrggbb` | Hex from the picker | deser: reset, but `"#ffffff\n"` is accepted (`$` matches before a newline) | 4 |
 | `pagination` | Integer in `1..num_pages` | Range-checked | deser: reset. `2.5` reaches the callback, then a late reset. A string raises. | 1, 4 |
 
@@ -72,11 +76,11 @@ browser enforces, what the server does with a client value that violates it as o
 | `selectbox`, `multiselect` | `accept_new_options` | Any non-empty text | Any string, by design | 2: non-empty text stays legal |
 | `multiselect` | `options` | Closed list | late reset: filtered after the callback | 2 |
 | `multiselect` | `max_selections` | Refuses more | raises after the callback, with a message blaming `default` | 2 |
-| `multiselect`, multi `pills` | No duplicates | Impossible in the UI, beyond a label several options share, which the browser sends once per selected option (the multiselect's "Select all" does), and the repeats a held value has, which a multiselect keeps when options are added | pass | 2: a shared label may repeat as often as options share it, and a multiselect accepts the held value's repeats |
+| `multiselect`, multi `pills` and `segmented_control` | No duplicates | Impossible in the UI, except: a label several options share (sent once per option, as "Select all" does), a `default`'s repeats (restored by `clear_on_submit`), and a multiselect's held repeats (kept when options are added) | pass | 2 (see the product spec's [guarantees](product-spec.md#what-streamlit-guarantees)) |
 | `select_slider` | `options`, range | Index mapped to a label | deser: an unknown label falls back to the default; a reversed range is sorted | 2, 4 |
 | `pills`, `segmented_control` | `options` | Closed list | deser in single mode; unknown values dropped in multi mode | 2 |
 | `pills`, `segmented_control` | `required` in single mode | Cannot deselect. Does not block the form submit while empty, so a form with `clear_on_submit` submits the empty default it restores. | pass: the callback fires with `None` | 5; 7 needs a browser submit gate first |
-| `selectbox` | `required` (added on 2026-10-29, #17676) | Cannot clear; blocks the form submit while empty | pass: AppTest can set `None` | 5, 7 |
+| `selectbox` | `required` (added on 2026-10-29, [#17676](https://github.com/streamlit/streamlit/pull/17676)) | Cannot clear; blocks the form submit while empty | pass: AppTest can set `None` | 5, 7 |
 | `feedback` | Index range, or `""` to clear | Fixed icons; clicking the selected face again sends `""` | deser: reset; a non-numeric value raises | 1, 2 |
 | `menu_button` | `options` | Closed list | done: an unknown option is no click | — |
 | `tabs` | Tab labels | Closed list | late reset: an unknown label reaches `on_change`, then the widget code replaces it with the default | 2 |
@@ -90,9 +94,10 @@ browser enforces, what the server does with a client value that violates it as o
 | Fields change only with their form's submit | Edits stage in a pending map until submit; `clear_on_submit` defaults stage too | pass: applied at once | 7 |
 | Submit blocked by `required`, `validate`, or an invalid number or date | Validators run before anything is sent | pass | 7 (`validate`: out) |
 | Disabled submit button | Not clickable | The trigger is dropped, but the form's fields still apply | 7 |
-| `clear_on_submit` | Performed by each widget in the browser | Not applied, apart from `AppTest`'s emulation | Agent follow-up #8, using item 7 |
+| `clear_on_submit` | Performed by each widget in the browser | Not applied, apart from `AppTest`'s emulation | [Agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups), using item 7 |
 | `fragment_id` of a rerun | Only fragments on the page | Unknown IDs are dropped. A stale fragment left by a run that ended in `st.stop()` or an exception still runs. | 9 |
 | Widgets in a dialog a full rerun closed | Unmounted | pass: callbacks fire | 3 |
+| Dialog with `dismissible=False` and an `on_dismiss` callback | Cannot be closed | pass: a forged dismiss trigger fires `on_dismiss`, because the dialog registers its trigger without `disabled` | 1, once the dialog registers it as disabled |
 | Dialog the browser dismissed (`on_dismiss="ignore"`) | Unmounted | The server does not know | out |
 | Page excluded from `st.navigation` | Not listed | done: falls back to the default page. `hidden` pages are routable by design. | — |
 
@@ -100,7 +105,7 @@ browser enforces, what the server does with a client value that violates it as o
 
 | Constraint | Browser | Server today | Item |
 | --- | --- | --- | --- |
-| Whole editor `disabled=True` | Read-only | done (#16209) | — |
+| Whole editor `disabled=True` | Read-only | done ([#16209](https://github.com/streamlit/streamlit/pull/16209)) | — |
 | `disabled=[cols]`, auto-disabled columns, types that cannot be edited | Edits dropped | pass | 6 |
 | `num_rows` (`fixed`, `dynamic`, `add`, `delete`) | Gates adding and deleting | pass | 6 |
 | Row and column existence | — | Negative rows pass; out-of-range rows and unknown columns raise | 6 |
@@ -115,7 +120,7 @@ browser enforces, what the server does with a client value that violates it as o
 | Value types | Typed cells | pass, coerced: 3.9 becomes 3, `"false"` becomes `True`; huge integers raise | 10 |
 | `ButtonColumn` click | Real rows | Shape and `row >= 0` checked; `row < num_rows` not checked | 8 |
 | Dataframe `selection_mode`, bounds | Gated by mode | pass: `_validate_selection_state` exists but runs only for programmatic selections | 8 |
-| Chart selections (Plotly, Vega-Lite, Deck.gl) | Mode and parameters | pass; bad JSON raises | 12 |
+| Chart selections (Plotly, Vega-Lite, Deck.gl, ECharts) | Mode and parameters | pass; bad JSON raises | 12 |
 
 Hiding a column does not protect it. The toolbar's column menu can show a column hidden
 with `column_order`, `hidden` or `None` in `column_config`, or `hide_index`, and the user

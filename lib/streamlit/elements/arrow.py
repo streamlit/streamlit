@@ -719,8 +719,9 @@ class ArrowMixin:
         This command works with a wide variety of collection-like and
         dataframe-like object types.
 
-        To disable data export (CSV download and clipboard copy), set the
-        ``client.disableDataExport`` configuration option to ``True``.
+        To disable CSV download and clipboard copy, set the
+        ``client.disableDataExport`` configuration option to ``True``. This
+        also hides other built-in export and copy controls across the app.
 
         Parameters
         ----------
@@ -966,10 +967,10 @@ class ArrowMixin:
               and uses the capped preview for unevaluated data objects.
 
             .. note::
-                When rows are loaded lazily, search, CSV download, selections
-                (``on_select``), and ``pandas.Styler`` styling are not
-                supported. Server-side sorting is supported. To use these
-                features, set ``lazy=False``.
+                When rows are loaded lazily, search, CSV download, column
+                statistics, selections (``on_select``), and ``pandas.Styler``
+                styling are not supported. Server-side sorting is supported.
+                To use these features, set ``lazy=False``.
 
         alt : str or None
             A short, plain-text accessible name for the dataframe. If this is
@@ -1090,7 +1091,7 @@ class ArrowMixin:
         ...             "Total": np.random.randint(1000, 5000, size=3),
         ...         }
         ...     )
-        >>>     df.set_index("Date", inplace=True)
+        >>>     df = df.set_index("Date")
         >>>     return df
         >>>
         >>> df = load_data()

@@ -101,7 +101,7 @@ The following pytest **fixtures** are available within `conftest.py`:
 
 ## Common ways to reduce flakiness
 
-Adding additional `except(element).to_X` checks often reduces flakiness. Especially before running any interaction on the element. Sometimes, increasing and adding timeouts can also help to reduce flakiness but its more of an anti-pattern that hides flakiness instead of actually fully solving it.
+Adding additional `expect(...)` assertions, such as `expect(status).to_have_text("Ready")`, often reduces flakiness. Actions like `click()` already wait for the element to be actionable, so use these assertions to wait for app-specific readiness before interacting. Sometimes, increasing and adding timeouts can also help to reduce flakiness but it's more of an anti-pattern that hides flakiness instead of actually fully solving it.
 
 If there isn't an obvious fix for the flakiness and the flakiness does not indicate a reproducible bug, you can use:
 

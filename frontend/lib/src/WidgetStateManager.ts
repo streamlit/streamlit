@@ -1178,6 +1178,13 @@ export class WidgetStateManager {
   }
 
   /**
+   * Returns whether a batched widget-state flush is queued to run.
+   */
+  public hasPendingFlush(): boolean {
+    return this.flushScheduled
+  }
+
+  /**
    * Schedule a macrotask-level flush of pending widget updates (triggers and
    * regular value changes). Multiple calls within the same macrotask will be
    * coalesced into a single `updateWidgets` message.

@@ -1367,7 +1367,7 @@ _LEGAL_TEMPORAL: dict[str, dict[str, Any]] = {
         ("trip", {"string_array_value": _labels("2026-04-01", "2027-01-01")}),
         ("when", {"string_array_value": _labels("2027-01-01T00:00")}),
         ("when", {"string_array_value": _labels("2026/02/02, 10:15")}),
-        ("when", {"string_array_value": _labels("2026-02-01T10:15:00")}),
+        ("when", {"string_array_value": _labels("2026-02-01T10:15:00.5")}),
         (
             "when",
             {"string_array_value": _labels("2026-02-03T10:15", "2026-02-04T10:15")},

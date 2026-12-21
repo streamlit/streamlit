@@ -199,22 +199,6 @@ def _get_websocket_settings() -> tuple[int, int]:
     return DEFAULT_WEBSOCKET_PING_INTERVAL, DEFAULT_WEBSOCKET_PING_TIMEOUT
 
 
-def _get_websocket_protocol() -> str:
-    """Get the WebSocket protocol to use based on uvicorn version.
-
-    Returns "websockets-sansio" for uvicorn >= 0.44.0, otherwise "auto".
-    "websockets-sansio" is the newer implementation that provides a cleaner
-    separation between I/O and protocol logic. "auto" chooses the legacy
-    websockets implementation. Full ping interval/timeout support was added
-    in uvicorn 0.44.0.
-    """
-    import uvicorn
-
-    if is_version_less_than(uvicorn.__version__, "0.44.0"):
-        return "auto"
-    return "websockets-sansio"
-
-
 def _websockets_uses_latin1_header_decode(websockets_version: str) -> bool:
     """Return True for websockets versions that decode headers as ISO-8859-1.
 
@@ -265,7 +249,11 @@ def _get_uvicorn_config_kwargs() -> dict[str, Any]:
     return {
         "ssl_certfile": cert_file,
         "ssl_keyfile": key_file,
-        "ws": _get_websocket_protocol(),
+        # Let uvicorn choose the WebSocket protocol so `App.run()` and `streamlit run`
+        # match `uvicorn.run(app)`. Don't force "websockets-sansio": before uvicorn
+        # 0.50.1 it passes a comma-separated Sec-WebSocket-Protocol header to mounted
+        # ASGI apps as one subprotocol, breaking apps like BokehASGI (#18389).
+        "ws": "auto",
         "ws_ping_interval": ws_ping_interval,
         "ws_ping_timeout": ws_ping_timeout,
         "ws_max_size": ws_max_size,
@@ -464,7 +452,8 @@ class UvicornServer:
                 cancelled or an exception occurs.
                 """
                 nonlocal startup_exception
-                if self._server is None or self._socket is None:
+                # Defensive: run() assigns both before scheduling serve_with_signal.
+                if self._server is None or self._socket is None:  # pragma: no cover
                     raise RuntimeError("Server or socket not initialized")
 
                 try:
@@ -522,7 +511,7 @@ class UvicornServer:
             return
 
         if last_exception is not None:
-            raise last_exception
+            raise last_exception  # pragma: no cover - the port loop returns or raises
 
     def stop(self) -> None:
         """Signal the server to stop."""
@@ -637,6 +626,7 @@ class UvicornRunner:
 
                     # Print the app URL now that the final port is known.
                     bootstrap._print_url(is_running_hello=False)
+                    bootstrap._maybe_print_skills_recommendation()
 
                     server = uvicorn.Server(uvicorn_config)
                     server.run(sockets=[server_socket])

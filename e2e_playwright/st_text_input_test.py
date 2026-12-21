@@ -77,6 +77,10 @@ def test_text_input_widget_rendering(
         name="st_text_input-disabled",
     )
     assert_snapshot(
+        get_text_input(themed_app, "text input 6b (disabled empty placeholder)"),
+        name="st_text_input-disabled_empty_placeholder",
+    )
+    assert_snapshot(
         get_text_input(themed_app, "text input 7 (hidden label)"),
         name="st_text_input-hidden_label",
     )

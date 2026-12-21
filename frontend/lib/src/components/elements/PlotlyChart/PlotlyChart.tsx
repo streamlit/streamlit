@@ -31,6 +31,7 @@ import {
   PlotlyChart as PlotlyChartProto,
   type streamlit,
 } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
 import {
   FlexContext,
@@ -40,6 +41,7 @@ import {
   shouldHeightStretch,
   shouldWidthStretch,
 } from "~lib/components/core/Layout/utils"
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
 import { FormClearHelper } from "~lib/components/widgets/Form/FormClearHelper"
@@ -122,6 +124,7 @@ export function PlotlyChart({
   heightConfig,
 }: Readonly<PlotlyChartProps>): ReactElement {
   const theme = useEmotionTheme()
+  const { disableDataExport = false } = useContext(LibConfigContext)
   const {
     expanded: isFullScreen,
     width: elWidth,
@@ -254,6 +257,10 @@ export function PlotlyChart({
       removeModeBarButton("sendChartToCloud")
     }
 
+    if (disableDataExport) {
+      removeModeBarButton("toImage")
+    }
+
     config.modeBarButtonsToRemove = modeBarButtonsToRemove
     return config
     // We want to reload the plotlyConfig object whenever the element id changes
@@ -268,6 +275,7 @@ export function PlotlyChart({
     isBoxSelectionActivated,
     collapse,
     expand,
+    disableDataExport,
   ])
 
   useEffect(() => {
@@ -549,8 +557,10 @@ export function PlotlyChart({
   // accessible name, which is worse than none. role="figure" (not "img")
   // is required to legally expose aria-label on this otherwise-generic div
   // without making Plotly's focusable modebar presentational.
-  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank alt is absent
-  const accessibleName = element.alt?.trim() || undefined
+  const trimmedAlt = element.alt?.trim()
+  const accessibleName = isNullOrEmptyString(trimmedAlt)
+    ? undefined
+    : trimmedAlt
 
   return (
     <StyledPlotlyChartContainer
@@ -559,7 +569,7 @@ export function PlotlyChart({
       fallbackHeight={hasFallbackHeight ? fallbackHeight : undefined}
       className="stPlotlyChart"
       data-testid="stPlotlyChart"
-      role={accessibleName ? "figure" : undefined}
+      role={accessibleName !== undefined ? "figure" : undefined}
       aria-label={accessibleName}
     >
       <Plot

@@ -18,6 +18,7 @@ import {
   memo,
   type ReactElement,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -25,7 +26,12 @@ import {
   useState,
 } from "react"
 
-import { FileDownload } from "@emotion-icons/material-outlined"
+import {
+  FileDownload,
+  FullscreenExit,
+  InsertChart,
+  TableChart,
+} from "@emotion-icons/material-outlined"
 import * as echarts from "echarts"
 import { isPlainObject } from "lodash-es"
 import { getLogger } from "loglevel"
@@ -34,12 +40,20 @@ import {
   EChartsChart as EChartsChartProto,
   type streamlit,
 } from "@streamlit/protobuf"
+import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  hasStretchHeightFallback,
+} from "~lib/components/core/Layout/FlexContext"
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
 import { StyledToolbarElementContainer } from "~lib/components/shared/Toolbar/styled-components"
 import Toolbar, { ToolbarAction } from "~lib/components/shared/Toolbar/Toolbar"
+import { LazyReadOnlyGrid } from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
 import { FormClearHelper } from "~lib/components/widgets/Form/FormClearHelper"
+import type { Quiver } from "~lib/dataframes/Quiver"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
@@ -48,14 +62,19 @@ import { ensureError } from "~lib/util/ErrorHandling"
 import { isNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { hydrateArrowDatasetSources } from "./arrowDataset"
+import { applyBarRounding } from "./barRounding"
 import {
   applyAltToOption,
   applyStreamlitOptionDefaults,
   buildStreamlitEChartsTheme,
   type EChartsOptionObject,
+  mapOptionSeries,
   STREAMLIT_THEME,
 } from "./CustomTheme"
 import { useInsideDataZoomWheelGuard } from "./insideDataZoomWheel"
+import { applyLargeDataDefaults } from "./largeDataDefaults"
+import { withoutMarkerEntryAnimations } from "./markerAnimation"
 import {
   StyledEChartsChartContainer,
   StyledEChartsChartFill,
@@ -64,12 +83,59 @@ import {
   StyledEChartsError,
   StyledEChartsErrorOverlay,
 } from "./styled-components"
-import { applyTooltipFormatters } from "./tooltipFormatters"
+import {
+  applyLabelNumberFormats,
+  applyTimeLabelFormatters,
+  applyTooltipFormatters,
+} from "./tooltipFormatters"
+import { useChartFontsReady } from "./useChartFontsReady"
 import { useEChartsSelections } from "./useEChartsSelections"
 
 const LOG = getLogger("EChartsChart")
 
-type ChartErrorSource = "theme" | "option" | "resize"
+type ChartErrorSource = "init" | "theme" | "option" | "resize"
+
+/** What each chart operation does, for the console message when it fails. */
+const OPERATION_DESCRIPTIONS: Readonly<Record<ChartErrorSource, string>> = {
+  init: "initialize",
+  theme: "apply the theme",
+  option: "render its option",
+  resize: "resize",
+}
+
+/** Names a chart in console messages by its `alt`, if it has one. */
+function describeChart(alt: string | null | undefined): string {
+  const label = alt?.trim()
+  return isNullOrEmptyString(label)
+    ? "ECharts chart"
+    : `ECharts chart "${label}"`
+}
+
+/**
+ * The series ``type`` values in the option that ECharts has no chart for.
+ *
+ * ECharts skips such a series and reports it only in development builds, so
+ * in a release the chart is silently missing that series.
+ */
+function findUnknownSeriesTypes(option: EChartsOptionObject): string[] {
+  // ECharts registers each chart type's model here. The class registry's
+  // `getClass` exists at runtime, but ECharts' typings leave it out.
+  const registry = echarts.ComponentModel as unknown as {
+    getClass?: (mainType: string, subType: string) => unknown
+  }
+  if (typeof registry.getClass !== "function") {
+    return []
+  }
+  const unknownTypes = new Set<string>()
+  mapOptionSeries(option, series => {
+    const { type } = series
+    if (typeof type === "string" && !registry.getClass?.("series", type)) {
+      unknownTypes.add(type)
+    }
+    return series
+  })
+  return [...unknownTypes]
+}
 
 interface EChartsChartProps {
   element: EChartsChartProto
@@ -167,7 +233,10 @@ function reconcileEChartsAria(
     }
     return
   }
-  if (dom.getAttribute("role") === "img" && !dom.getAttribute("aria-label")) {
+  if (
+    dom.getAttribute("role") === "img" &&
+    isNullOrEmptyString(dom.getAttribute("aria-label"))
+  ) {
     dom.removeAttribute("role")
   }
 }
@@ -182,6 +251,9 @@ export function EChartsChart({
 }: Readonly<EChartsChartProps>): ReactElement {
   const theme = useEmotionTheme()
   const isStretchHeight = heightConfig?.useStretch === true
+  const flexContext = useContext(FlexContext)
+  const hasFallbackHeight = hasStretchHeightFallback(flexContext)
+  const { disableDataExport = false } = useContext(LibConfigContext)
 
   const {
     expanded: isFullScreen,
@@ -207,13 +279,48 @@ export function EChartsChart({
   const [chartInstance, setChartInstance] = useState<echarts.ECharts | null>(
     null
   )
+  // The instance whose last `setOption` threw. ECharts doesn't reset its
+  // update-cycle flag when building the option model throws (for example,
+  // `yAxis "0" not found`), so that instance ignores every later `setOption`,
+  // `setTheme`, and `resize`. Bumping `instanceGeneration` replaces it.
+  const failedInstanceRef = useRef<echarts.ECharts | null>(null)
+  const [instanceGeneration, setInstanceGeneration] = useState(0)
   const [opErrors, setOpErrors] = useState<
     Partial<Record<ChartErrorSource, string>>
   >({})
   const [hasRendered, setHasRendered] = useState(false)
 
+  // Read by the error logging below without making `setOpError` depend on
+  // `alt`; the create effect depends on `setOpError`, and an `alt` change
+  // must not recreate the instance.
+  const altRef = useRef(element.alt)
+  useLayoutEffect(() => {
+    altRef.current = element.alt
+  }, [element.alt])
+  // The message logged for each failing operation. A bad option also fails on
+  // every resize, so each message is logged once while it is unresolved.
+  const loggedOpErrorsRef = useRef(new Map<ChartErrorSource, string>())
+
+  // Records one operation's error, or clears it with `null` once the operation
+  // succeeds. The chart shows the message; it is also logged with the stack so
+  // it reaches the browser console, where it can be found without viewing the
+  // page.
   const setOpError = useCallback(
-    (op: ChartErrorSource, message: string | null): void => {
+    (op: ChartErrorSource, error: unknown): void => {
+      const message = error === null ? null : ensureError(error).message
+      const logged = loggedOpErrorsRef.current
+      if (message === null) {
+        logged.delete(op)
+      } else {
+        const isRepeat = [...logged.values()].includes(message)
+        logged.set(op, message)
+        if (!isRepeat) {
+          LOG.error(
+            `${describeChart(altRef.current)} failed to ${OPERATION_DESCRIPTIONS[op]}: ${message}`,
+            error
+          )
+        }
+      }
       setOpErrors(prev => {
         if (message === null) {
           if (prev[op] === undefined) {
@@ -230,18 +337,26 @@ export function EChartsChart({
     },
     []
   )
-  // An option error is the most actionable; a resize failure is usually a
-  // downstream symptom of the same bad option.
+  // An init or option error is the most actionable: it explains why nothing
+  // rendered. Theme and resize errors come from a chart that did render.
   const renderError =
-    opErrors.option ?? opErrors.theme ?? opErrors.resize ?? null
+    opErrors.init ??
+    opErrors.option ??
+    opErrors.theme ??
+    opErrors.resize ??
+    null
 
-  // Parse the spec, memoized on the spec string.
-  const { option, parseError } = useMemo<{
+  // Parse the spec and replace its Arrow `dataset.source` placeholders with
+  // rows. Memoized on the spec string, which embeds each dataset's content
+  // hash. An unreadable dataset is reported as a spec error, so ECharts never
+  // receives a placeholder.
+  const { option, parseError, dataViewData } = useMemo<{
     option: EChartsOptionObject | null
     parseError: string | null
+    dataViewData: Quiver | null
   }>(() => {
     if (!element.spec) {
-      return { option: {}, parseError: null }
+      return { option: {}, parseError: null, dataViewData: null }
     }
     try {
       const parsed: unknown = JSON.parse(element.spec)
@@ -249,13 +364,45 @@ export function EChartsChart({
         return {
           option: null,
           parseError: "The ECharts option must be a JSON object.",
+          dataViewData: null,
         }
       }
-      return { option: parsed as EChartsOptionObject, parseError: null }
+      const parsedOption = parsed as EChartsOptionObject
+      const dataViewData = hydrateArrowDatasetSources(
+        parsedOption,
+        element.datasets
+      )
+      return { option: parsedOption, parseError: null, dataViewData }
     } catch (error) {
-      return { option: null, parseError: ensureError(error).message }
+      return {
+        option: null,
+        parseError: ensureError(error).message,
+        dataViewData: null,
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the spec embeds each dataset's content hash, so element.datasets only changes when element.spec does
   }, [element.spec])
+
+  // Log spec problems that would otherwise only show on the page: a spec
+  // error replaces the chart, and an unknown series type leaves it blank. The
+  // ref keeps a repeated effect run from logging the same problem twice.
+  const loggedSpecProblemRef = useRef<string | null>(null)
+  useEffect(() => {
+    let problem: string | null = null
+    if (parseError !== null) {
+      problem = `has an invalid spec: ${parseError}`
+    } else if (option !== null) {
+      const unknownTypes = findUnknownSeriesTypes(option)
+      if (unknownTypes.length > 0) {
+        const typeList = unknownTypes.map(type => `"${type}"`).join(", ")
+        problem = `has series with an unknown type, which ECharts doesn't draw: ${typeList}`
+      }
+    }
+    if (problem !== null && problem !== loggedSpecProblemRef.current) {
+      LOG.error(`${describeChart(altRef.current)} ${problem}`)
+    }
+    loggedSpecProblemRef.current = problem
+  }, [option, parseError])
 
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
@@ -285,36 +432,56 @@ export function EChartsChart({
   } = useEChartsSelections(element, widgetMgr, fragmentId, disabled, option)
 
   // The option handed to setOption:
+  // - Large-data rendering defaults (`large`, `showSymbol`) for dense series.
+  // - Under the Streamlit theme, rounded outer bar corners.
   // - Streamlit theme defaults.
-  // - Tooltip string formatters turned into functions.
+  // - Tooltip and label string formatters turned into functions.
+  // - Under the Streamlit theme, time axis labels that show midnight values
+  //   as dates.
   // - On display-only charts, a non-pointer series cursor so they don't look
   //   clickable. Selection widgets keep the author's cursor.
   // Grid insets are rem-derived, so they must rebuild when the spacing tokens
   // or configured base font size change — not on every new theme object (a
   // light/dark switch would re-apply the option and replay entry animations).
-  const { spacing, fontSizes } = theme
+  const { spacing, fontSizes, radii } = theme
   const preparedOption = useMemo(() => {
     if (!option) {
       return null
     }
+    const withSeriesDefaults = applyBarRounding(
+      applyLargeDataDefaults(option, element.selectionActivated),
+      element.theme,
+      theme
+    )
     let prepared = configureSelectionOption(
-      applyTooltipFormatters(
-        applyStreamlitOptionDefaults(option, element.theme, theme)
+      applyTimeLabelFormatters(
+        applyLabelNumberFormats(
+          applyTooltipFormatters(
+            applyStreamlitOptionDefaults(
+              withSeriesDefaults,
+              element.theme,
+              theme
+            )
+          )
+        ),
+        element.theme
       )
     )
     // Proto `alt` wins over generated / author aria.label.description and
     // forces aria.enabled so the chart stays named.
-    if (element.alt) {
+    if (!isNullOrEmptyString(element.alt)) {
       prepared = applyAltToOption(prepared, element.alt)
     }
     return prepared
     // Rebuild only when layout tokens change. `theme` is read for rem→px insets
-    // (spacing, title size, baseFontSize) and for the inside funnel and pie
-    // label colors, which are the same in light and dark mode.
+    // (spacing, title size, baseFontSize), the bar corner radius, and the
+    // inside funnel and pie label colors, which are the same in light and dark
+    // mode.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- color-only theme copies must not re-apply the option
   }, [
     option,
     element.theme,
+    element.selectionActivated,
     configureSelectionOption,
     element.alt,
     spacing.sm,
@@ -323,6 +490,7 @@ export function EChartsChart({
     spacing.twoXL,
     fontSizes.sm,
     fontSizes.baseFontSize,
+    radii.sm,
   ])
 
   const hasValidSpec = option !== null
@@ -352,6 +520,13 @@ export function EChartsChart({
     }
   }, [hasValidDimensions])
 
+  // ECharts caches text widths per font for the whole page, so the first
+  // layout waits for the theme fonts (see `useChartFontsReady`).
+  const areFontsReady = useChartFontsReady(
+    theme,
+    element.theme === STREAMLIT_THEME
+  )
+
   // Create (and dispose) the ECharts instance. Only the renderer is fixed at
   // init time, so only a renderer change recreates the instance; a theme change
   // is applied in place by the effect below. The theme is read through a ref so
@@ -361,7 +536,7 @@ export function EChartsChart({
   // measurement.
   useEffect(() => {
     const dom = containerRef.current
-    if (!dom || !hasValidSpec || !hasBeenSized) {
+    if (!dom || !hasValidSpec || !hasBeenSized || !areFontsReady) {
       return
     }
 
@@ -375,14 +550,16 @@ export function EChartsChart({
       })
     } catch (error) {
       // Uncaught throws trip the error boundary and replace the element.
-      setOpError("option", ensureError(error).message)
+      setOpError("init", error)
       return
     }
     appliedThemeRef.current = themeArgRef.current
+    failedInstanceRef.current = null
     // Force the setOption effect to re-apply against the fresh instance.
     appliedOptionRef.current = null
     setHasRendered(false)
     setOpErrors({})
+    loggedOpErrorsRef.current.clear()
     setChartInstance(chart)
 
     return () => {
@@ -390,7 +567,15 @@ export function EChartsChart({
       setChartInstance(null)
       setHasRendered(false)
     }
-  }, [containerRef, rendererStr, hasValidSpec, hasBeenSized, setOpError])
+  }, [
+    containerRef,
+    rendererStr,
+    hasValidSpec,
+    hasBeenSized,
+    areFontsReady,
+    setOpError,
+    instanceGeneration,
+  ])
 
   // Re-theme in place when the app switches between light and dark. ECharts
   // 6's `setTheme` keeps the current option model, so this avoids the
@@ -400,7 +585,11 @@ export function EChartsChart({
     if (!chartInstance || chartInstance.isDisposed()) {
       return
     }
-    if (appliedThemeRef.current === themeArg) {
+    // A replacement instance is created with the current theme.
+    if (
+      appliedThemeRef.current === themeArg ||
+      failedInstanceRef.current === chartInstance
+    ) {
       return
     }
 
@@ -412,7 +601,7 @@ export function EChartsChart({
       // select/brush visuals, so put them back.
       restoreSelection(chartInstance)
     } catch (error) {
-      setOpError("theme", ensureError(error).message)
+      setOpError("theme", error)
     }
   }, [chartInstance, themeArg, restoreSelection, setOpError])
 
@@ -432,6 +621,18 @@ export function EChartsChart({
     if (appliedOptionRef.current === preparedOption) {
       return
     }
+    // A new option for an instance that can no longer update: replace the
+    // instance, and this effect applies the option to the new one.
+    if (failedInstanceRef.current === chartInstance) {
+      setInstanceGeneration(generation => generation + 1)
+      return
+    }
+    // Only a fresh instance plays the marker entry animations. A replacing
+    // option would replay them, because `notMerge` rebuilds the marker views.
+    const isInstanceFirstOption = appliedOptionRef.current === null
+    const optionToApply = isInstanceFirstOption
+      ? preparedOption
+      : withoutMarkerEntryAnimations(preparedOption)
     // Mark this option as attempted up front so a rendering error isn't cleared
     // by a redundant retry against the same option.
     appliedOptionRef.current = preparedOption
@@ -442,10 +643,10 @@ export function EChartsChart({
       // (it sets role="img" then returns). Clear before setOption when
       // Streamlit is not applying alt so a removed name cannot stick;
       // ECharts rewrites the label when it has series data or a description.
-      if (containerRef.current && !element.alt) {
+      if (containerRef.current && isNullOrEmptyString(element.alt)) {
         containerRef.current.removeAttribute("aria-label")
       }
-      chartInstance.setOption(preparedOption as echarts.EChartsOption, {
+      chartInstance.setOption(optionToApply as echarts.EChartsOption, {
         notMerge: true,
       })
       if (containerRef.current) {
@@ -456,7 +657,8 @@ export function EChartsChart({
       // A full replacement clears the selected/brushed state, so restore it.
       restoreSelection(chartInstance)
     } catch (error) {
-      setOpError("option", ensureError(error).message)
+      failedInstanceRef.current = chartInstance
+      setOpError("option", error)
     }
   }, [
     chartInstance,
@@ -481,7 +683,13 @@ export function EChartsChart({
   // Resize the chart when its container dimensions change. Entering/exiting
   // fullscreen changes the measured width/height, so this covers it too.
   useEffect(() => {
-    if (!chartInstance || chartInstance.isDisposed()) {
+    // An instance whose option failed has nothing to resize; the next option
+    // replaces it at the current size.
+    if (
+      !chartInstance ||
+      chartInstance.isDisposed() ||
+      failedInstanceRef.current === chartInstance
+    ) {
       return
     }
     if (width <= 0 || height <= 0) {
@@ -521,11 +729,11 @@ export function EChartsChart({
         prunePixelOnlyBrushAfterResize(chartInstance)
       }
     } catch (error) {
-      // `resize` re-runs the full render pipeline, so an option that already
-      // failed in `setOption` throws again here. Surface it as an in-chart
-      // error; letting it escape the effect would trip the error boundary and
-      // replace the element with an unrecoverable stack trace.
-      setOpError("resize", ensureError(error).message)
+      // `resize` re-runs the full render pipeline, which can throw. Surface it
+      // as an in-chart error; letting it escape the effect would trip the
+      // error boundary and replace the element with an unrecoverable stack
+      // trace.
+      setOpError("resize", error)
     }
   }, [
     chartInstance,
@@ -591,67 +799,159 @@ export function EChartsChart({
     element.theme,
   ])
 
-  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank alt is absent
-  const labelContext = element.alt?.trim() || undefined
+  // "Show data" swaps the chart for a read-only table when the option uses
+  // exactly one dataframe. The chart is hidden, not unmounted, so ECharts keeps
+  // its zoom, legend, and timeline state.
+  const [isShowingData, setIsShowingData] = useState(false)
+  const [dataViewHeight, setDataViewHeight] = useState<number | undefined>()
+  // Close the table when a rerun drops its dataset:
+  // - The chart shows instead of an empty slot.
+  // - A later rerun that restores the data leaves the table closed.
+  if (isShowingData && dataViewData === null) {
+    setIsShowingData(false)
+  }
+  const isDataViewOpen = isShowingData && dataViewData !== null
+
+  // The open table uses the chart's inline height:
+  // - A pixel height, including resolved "content", comes from the layout
+  //   config, so a rerun that changes it resizes the table.
+  // - Stretch height uses the last inline measurement, because the hidden
+  //   chart measures 0 and the fullscreen chart measures the screen.
+  const pixelHeight = heightConfig?.pixelHeight ?? undefined
+  const inlineHeightRef = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!isFullScreen && height > 0) {
+      inlineHeightRef.current = height
+    }
+  }, [isFullScreen, height])
+
+  const handleShowData = useCallback((): void => {
+    setDataViewHeight(inlineHeightRef.current)
+    setIsShowingData(true)
+  }, [])
+
+  const handleShowChart = useCallback((): void => {
+    setIsShowingData(false)
+  }, [])
+
+  // Hide a stretch chart that its siblings squeeze to 0px in a
+  // definite-height parent, and drop its toolbar so the hidden buttons leave
+  // the tab order. The resize effect skips zero sizes, so ECharts would
+  // otherwise keep painting its last canvas over the next element. The
+  // instance stays mounted and shows again once it has room.
+  const isCollapsed = isStretchHeight && !hasFallbackHeight && height <= 0
+
+  const trimmedAlt = element.alt?.trim()
+  const labelContext = isNullOrEmptyString(trimmedAlt) ? undefined : trimmedAlt
 
   return (
-    <StyledEChartsChartRoot isStretchHeight={isStretchHeight}>
-      <StyledEChartsChartFill isStretchHeight={isStretchHeight}>
-        <StyledToolbarElementContainer
-          height={isFullScreen ? fullScreenHeight : "100%"}
-          useContainerWidth={true}
-          useContainerHeight={true}
-        >
-          <Toolbar
-            target={StyledToolbarElementContainer}
-            isFullScreen={isFullScreen}
-            onExpand={expand}
-            onCollapse={collapse}
-            disableFullscreenMode={disableFullscreenMode}
-            labelContext={labelContext}
+    <>
+      {isDataViewOpen && (
+        <LazyReadOnlyGrid
+          data={dataViewData}
+          height={fullScreenHeight ?? pixelHeight ?? dataViewHeight}
+          alt={labelContext}
+          customToolbarActions={[
+            <ToolbarAction
+              key="show-chart"
+              label="Show chart"
+              icon={InsertChart}
+              onClick={handleShowChart}
+              labelContext={labelContext}
+            />,
+            // The grid hides its own fullscreen controls, so without this the
+            // table would only leave fullscreen through Escape.
+            ...(isFullScreen
+              ? [
+                  <ToolbarAction
+                    key="close-fullscreen"
+                    label="Close fullscreen"
+                    icon={FullscreenExit}
+                    onClick={collapse}
+                    labelContext={labelContext}
+                  />,
+                ]
+              : []),
+          ]}
+        />
+      )}
+      <StyledEChartsChartRoot
+        isStretchHeight={isStretchHeight}
+        hasFallbackHeight={hasFallbackHeight}
+        isInHorizontalLayout={flexContext?.isInHorizontalLayout}
+        isHidden={isDataViewOpen}
+      >
+        <StyledEChartsChartFill isStretchHeight={isStretchHeight}>
+          <StyledToolbarElementContainer
+            height={isFullScreen ? fullScreenHeight : "100%"}
+            useContainerWidth={true}
+            useContainerHeight={true}
           >
-            {chartInstance !== null && (
-              <ToolbarAction
-                label={`Download as ${downloadType.toUpperCase()}`}
-                icon={FileDownload}
-                onClick={handleDownloadChart}
+            {!isCollapsed && (
+              <Toolbar
+                target={StyledToolbarElementContainer}
+                isFullScreen={isFullScreen}
+                onExpand={expand}
+                onCollapse={collapse}
+                disableFullscreenMode={disableFullscreenMode}
                 labelContext={labelContext}
-              />
+              >
+                {dataViewData !== null && (
+                  <ToolbarAction
+                    label="Show data"
+                    icon={TableChart}
+                    onClick={handleShowData}
+                    labelContext={labelContext}
+                  />
+                )}
+                {chartInstance !== null && !disableDataExport && (
+                  <ToolbarAction
+                    label={`Download as ${downloadType.toUpperCase()}`}
+                    icon={FileDownload}
+                    onClick={handleDownloadChart}
+                    labelContext={labelContext}
+                  />
+                )}
+              </Toolbar>
             )}
-          </Toolbar>
-          {parseError !== null ? (
-            <StyledEChartsError role="alert" data-testid="stEChartsChartError">
-              ECharts chart error: {parseError}
-            </StyledEChartsError>
-          ) : (
-            <StyledEChartsChartStack>
-              {/*
-                No `role` here on purpose. ECharts sets `role="img"` plus a
-                generated `aria-label` on this same element (`zr.dom`) whenever
-                `aria.enabled` is on, which is the default. Declaring the role
-                here too would leave it behind as an image with no accessible
-                name for users who opt out with `aria: {enabled: false}`.
-              */}
-              <StyledEChartsChartContainer
-                ref={containerRef}
-                className="stEChartsChart"
-                data-testid="stEChartsChart"
-                aria-busy={!hasRendered && renderError === null}
-                isDisabled={disabled && element.selectionActivated}
-              />
-              {renderError !== null && (
-                <StyledEChartsErrorOverlay
-                  role="alert"
-                  data-testid="stEChartsChartError"
-                >
-                  ECharts chart error: {renderError}
-                </StyledEChartsErrorOverlay>
-              )}
-            </StyledEChartsChartStack>
-          )}
-        </StyledToolbarElementContainer>
-      </StyledEChartsChartFill>
-    </StyledEChartsChartRoot>
+            {parseError !== null ? (
+              <StyledEChartsError
+                role="alert"
+                data-testid="stEChartsChartError"
+              >
+                ECharts chart error: {parseError}
+              </StyledEChartsError>
+            ) : (
+              <StyledEChartsChartStack>
+                {/*
+                  No `role` here on purpose. ECharts sets `role="img"` plus a
+                  generated `aria-label` on this same element (`zr.dom`) whenever
+                  `aria.enabled` is on, which is the default. Declaring the role
+                  here too would leave it behind as an image with no accessible
+                  name for users who opt out with `aria: {enabled: false}`.
+                */}
+                <StyledEChartsChartContainer
+                  ref={containerRef}
+                  className="stEChartsChart"
+                  data-testid="stEChartsChart"
+                  aria-busy={!hasRendered && renderError === null}
+                  isDisabled={disabled && element.selectionActivated}
+                  isCollapsed={isCollapsed}
+                />
+                {renderError !== null && (
+                  <StyledEChartsErrorOverlay
+                    role="alert"
+                    data-testid="stEChartsChartError"
+                  >
+                    ECharts chart error: {renderError}
+                  </StyledEChartsErrorOverlay>
+                )}
+              </StyledEChartsChartStack>
+            )}
+          </StyledToolbarElementContainer>
+        </StyledEChartsChartFill>
+      </StyledEChartsChartRoot>
+    </>
   )
 }
 

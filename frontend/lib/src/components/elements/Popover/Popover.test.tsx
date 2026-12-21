@@ -14,12 +14,23 @@
  * limitations under the License.
  */
 
-import { screen } from "@testing-library/react"
-import { userEvent } from "@testing-library/user-event"
+import { type ReactElement, useContext } from "react"
 
-import { Block as BlockProto } from "@streamlit/protobuf"
+import { act, screen, waitFor } from "@testing-library/react"
+import { userEvent } from "@testing-library/user-event"
+import {
+  Button as RACButton,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+} from "react-aria-components"
+import { createPortal } from "react-dom"
+
+import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { iconSizes } from "~lib/theme/primitives/iconSizes"
@@ -48,6 +59,17 @@ const getProps = (
   widgetMgr: createWidgetMgr(),
   ...props,
 })
+
+/**
+ * Waits past the 50 ms open guard and any pending 0 ms timers. Runs inside
+ * act() so a deferred close renders before the next assertion.
+ */
+const waitForShortTimers = (): Promise<void> =>
+  act(async () => {
+    await new Promise(resolve => {
+      setTimeout(resolve, 60)
+    })
+  })
 
 describe("Popover container", () => {
   it("renders without crashing", () => {
@@ -89,6 +111,61 @@ describe("Popover container", () => {
       )
     }
   )
+
+  describe("size", () => {
+    it("keeps the default height when size is unset", () => {
+      render(
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 2.5rem"
+      )
+    })
+
+    it.each([
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.5rem"],
+      ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
+      ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
+    ])("applies the %s height from the proto", (_name, size, minHeight) => {
+      render(
+        <Popover {...getProps({ size })}>
+          <div>test</div>
+        </Popover>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        `min-height: ${minHeight}`
+      )
+    })
+
+    it("uses a parent default for the trigger but resets it inside the body", async () => {
+      const user = userEvent.setup()
+      const SizeProbe = (): ReactElement => (
+        <span data-testid="popover-body-size">
+          {useContext(DefaultButtonSizeContext) ?? "unset"}
+        </span>
+      )
+
+      render(
+        <DefaultButtonSizeContext.Provider value="small">
+          <Popover {...getProps()}>
+            <SizeProbe />
+          </Popover>
+        </DefaultButtonSizeContext.Provider>
+      )
+
+      expect(screen.getByTestId("stPopoverButton")).toHaveStyle(
+        "min-height: 1.5rem"
+      )
+      await user.click(screen.getByText("label"))
+      expect(screen.getByTestId("popover-body-size")).toHaveTextContent(
+        "unset"
+      )
+    })
+  })
 
   describe("wrap=false", () => {
     mockEllipsizedLabels()
@@ -171,6 +248,188 @@ describe("Popover container", () => {
     expect(screen.queryByText("test")).not.toBeInTheDocument()
   })
 
+  it("closes when an outside React Aria press target is clicked", async () => {
+    // React Aria's usePress stops click propagation, so the click never
+    // bubbles to the document. Regression test for
+    // https://github.com/streamlit/streamlit/issues/17901.
+    const user = userEvent.setup()
+    const handlePress = vi.fn()
+    render(
+      <div>
+        <RACButton onPress={handlePress}>outside</RACButton>
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      </div>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitForShortTimers()
+
+    await user.click(screen.getByRole("button", { name: "outside" }))
+    expect(handlePress).toHaveBeenCalledOnce()
+    await waitFor(() => {
+      expect(screen.queryByText("test")).not.toBeInTheDocument()
+    })
+  })
+
+  it("closes when another tab is pressed", async () => {
+    // Regression test for https://github.com/streamlit/streamlit/issues/17901.
+    const user = userEvent.setup()
+    render(
+      <Tabs>
+        <TabList aria-label="tabs">
+          <Tab id="a">A</Tab>
+          <Tab id="b">B</Tab>
+        </TabList>
+        <TabPanel id="a" shouldForceMount>
+          <Popover {...getProps()}>
+            <div>test</div>
+          </Popover>
+        </TabPanel>
+        <TabPanel id="b" shouldForceMount>
+          b content
+        </TabPanel>
+      </Tabs>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitForShortTimers()
+
+    const tabA = screen.getByRole("tab", { name: "A" })
+    const tabB = screen.getByRole("tab", { name: "B" })
+    // jsdom has no checkVisibility, so report the trigger wrapper visible
+    // while its tab is selected. The press starts before the tab switches.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
+      configurable: true,
+      value: () => tabA.getAttribute("aria-selected") === "true",
+    })
+    await user.click(tabB)
+    expect(tabB).toHaveAttribute("aria-selected", "true")
+    await waitFor(() => {
+      expect(screen.queryByText("test")).not.toBeInTheDocument()
+    })
+  })
+
+  it("hides the body while its trigger is hidden", async () => {
+    // A tab switch hides the trigger before the click closes the popover;
+    // the body must not jump to the viewport corner in between.
+    const user = userEvent.setup()
+    render(
+      <Popover {...getProps()}>
+        <div>test</div>
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    const body = screen.getByTestId("stPopoverBody")
+    expect(body).toBeVisible()
+
+    // jsdom has no checkVisibility, so stub it on the trigger wrapper (the
+    // positioning reference). A scroll event reruns the middleware.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    let isTriggerVisible = false
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
+      configurable: true,
+      value: () => isTriggerVisible,
+    })
+    window.dispatchEvent(new Event("scroll"))
+    await waitFor(() => {
+      expect(body).not.toBeVisible()
+    })
+    // Hidden, not closed: the popover stays open until a click dismisses it.
+    expect(body).toBeInTheDocument()
+    expect(screen.getByTestId("stPopoverButton")).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    )
+
+    isTriggerVisible = true
+    window.dispatchEvent(new Event("scroll"))
+    await waitFor(() => {
+      expect(body).toBeVisible()
+    })
+  })
+
+  it("stays open when clicking a child portaled outside any overlay root", async () => {
+    // React Aria portals widget dropdowns (e.g. selectbox options) to
+    // document.body without an overlay root. The popover counts presses in
+    // its React subtree as inside. The option commits on pointerup like a
+    // selectbox option, so the click takes the immediate-close path, which
+    // only the pointerdown marking prevents.
+    const user = userEvent.setup()
+    const widgetMgr = createWidgetMgr()
+    const handleOptionClick = vi.fn()
+    render(
+      <Popover {...getProps({}, { widgetMgr })}>
+        <div>test</div>
+        {createPortal(
+          <button
+            type="button"
+            onPointerUp={() => {
+              widgetMgr.setStringValue("selectbox-widget-id", "b", {
+                formId: undefined,
+                fragmentId: undefined,
+                fromUser: true,
+              })
+            }}
+            onClick={handleOptionClick}
+          >
+            portaled option
+          </button>,
+          document.body
+        )}
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitForShortTimers()
+
+    await user.click(screen.getByRole("button", { name: "portaled option" }))
+    expect(handleOptionClick).toHaveBeenCalledOnce()
+    // Wait so a deferred close, if any, would have run.
+    await waitForShortTimers()
+    expect(screen.getByText("test")).toBeVisible()
+  })
+
+  it("stays open when a portaled child gets a click with no pointerdown", async () => {
+    // Screen-reader virtual clicks and element.click() dispatch a click with
+    // no preceding pointerdown. The body's click capture handler counts it as
+    // inside when it lands on a child portaled outside the body.
+    const user = userEvent.setup()
+    const handlePress = vi.fn()
+    render(
+      <Popover {...getProps()}>
+        <div>test</div>
+        {createPortal(
+          <RACButton onPress={handlePress}>portaled option</RACButton>,
+          document.body
+        )}
+      </Popover>
+    )
+
+    await user.click(screen.getByText("label"))
+    expect(screen.getByText("test")).toBeVisible()
+    await waitForShortTimers()
+
+    const option = screen.getByRole("button", { name: "portaled option" })
+    act(() => {
+      option.click()
+    })
+    expect(handlePress).toHaveBeenCalledOnce()
+    // Wait so a deferred close, if any, would have run.
+    await waitForShortTimers()
+    expect(screen.getByTestId("stPopoverBody")).toBeVisible()
+    expect(screen.getByTestId("stPopoverButton")).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    )
+  })
+
   it("stays open when interacting with a Streamlit overlay root", async () => {
     // A widget inside the popover (e.g. multiselect) renders its dropdown in a
     // shared overlay host portalled outside the popover body. Clicking it must
@@ -213,8 +472,8 @@ describe("Popover container", () => {
   it("stays open when a close-on-select overlay detaches the clicked node", async () => {
     // Some overlays (date picker calendar, single-select dropdown) close
     // synchronously on selection, detaching the clicked node before the
-    // document click handler runs. Capturing the target on pointerdown keeps
-    // the popover open. Regression test for
+    // follow-up click, whose target is then orphaned. Recording the origin on
+    // pointerdown (capture phase) keeps the popover open. Regression test for
     // https://github.com/streamlit/streamlit/issues/15959.
     const user = userEvent.setup()
     const props = getProps()
@@ -225,8 +484,6 @@ describe("Popover container", () => {
     overlayOption.textContent = "day 15"
     overlayHost.appendChild(overlayOption)
     document.body.appendChild(overlayHost)
-    // Simulate the overlay detaching the clicked node on selection.
-    overlayOption.addEventListener("click", () => overlayHost.remove())
 
     try {
       render(
@@ -237,15 +494,19 @@ describe("Popover container", () => {
 
       await user.click(screen.getByText("label"))
       expect(screen.queryByText("test")).toBeVisible()
+      await waitForShortTimers()
 
-      await new Promise(resolve => {
-        setTimeout(resolve, 60)
-      })
-
-      await user.click(screen.getByText("day 15"))
-      // pointerdown captured the click as inside an overlay root before the
-      // node detached, so the popover stays open.
-      expect(screen.queryByText("test")).toBeVisible()
+      // pointerdown inside the overlay records the origin before the overlay
+      // detaches the option node (jsdom has no PointerEvent)...
+      overlayOption.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true })
+      )
+      overlayHost.remove()
+      // ...so the follow-up click with an orphaned target does not dismiss.
+      document.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      // Wait so a deferred close, if any, would have run.
+      await waitForShortTimers()
+      expect(screen.getByText("test")).toBeVisible()
     } finally {
       if (overlayHost.parentNode) {
         document.body.removeChild(overlayHost)
@@ -278,10 +539,7 @@ describe("Popover container", () => {
 
       await user.click(screen.getByText("label"))
       expect(screen.queryByText("test")).toBeVisible()
-
-      await new Promise(resolve => {
-        setTimeout(resolve, 60)
-      })
+      await waitForShortTimers()
 
       // Enter keydown inside the overlay records the interaction origin before
       // the overlay detaches the option node...
@@ -291,7 +549,9 @@ describe("Popover container", () => {
       overlayHost.remove()
       // ...so the follow-up click with an orphaned target does not dismiss.
       document.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-      expect(screen.queryByText("test")).toBeVisible()
+      // Wait so a deferred close, if any, would have run.
+      await waitForShortTimers()
+      expect(screen.getByText("test")).toBeVisible()
     } finally {
       if (overlayHost.parentNode) {
         document.body.removeChild(overlayHost)
@@ -543,9 +803,137 @@ describe("Dynamic popover (widget mode)", () => {
         formId: undefined,
         fragmentId,
         fromUser: true,
+        triggerRerun: true,
       })
     }
   )
+
+  it.each([
+    { commitOn: "pointerup", outsideFragmentId: undefined },
+    { commitOn: "pointerup", outsideFragmentId: "dialog-fragment" },
+    { commitOn: "click", outsideFragmentId: undefined },
+    { commitOn: "click", outsideFragmentId: "dialog-fragment" },
+  ] as const)(
+    "joins an outside widget's $commitOn commit in one rerun scoped to fragment $outsideFragmentId",
+    async ({ commitOn, outsideFragmentId }) => {
+      // The close must ride along in the clicked widget's rerun and keep its
+      // scope: an app-level widget keeps its full rerun, and a widget in a
+      // dialog opened from this popover keeps its fragment rerun. A slider
+      // commits on pointerup, before the click; a button commits in its
+      // click handler, after the document listener.
+      const user = userEvent.setup()
+      const sendRerunBackMsg = vi.fn()
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg,
+        formsDataChanged: vi.fn(),
+      })
+      const props = getProps(
+        { id: "popover-widget-id" },
+        { widgetMgr, fragmentId: "popover-fragment" }
+      )
+      const commitOutside = (): void => {
+        widgetMgr.setStringValue("outside-widget-id", "5", {
+          formId: undefined,
+          fragmentId: outsideFragmentId,
+          fromUser: true,
+        })
+      }
+
+      render(
+        <div>
+          <button
+            type="button"
+            onPointerUp={commitOn === "pointerup" ? commitOutside : undefined}
+            onClick={commitOn === "click" ? commitOutside : undefined}
+          >
+            outside
+          </button>
+          <Popover {...props}>
+            <div>content</div>
+          </Popover>
+        </div>
+      )
+
+      await user.click(screen.getByText("label"))
+      expect(screen.getByText("content")).toBeVisible()
+      await waitForShortTimers()
+      sendRerunBackMsg.mockClear()
+
+      await user.click(screen.getByText("outside"))
+      await waitFor(() => {
+        expect(screen.queryByText("content")).not.toBeInTheDocument()
+      })
+      // Wait so a second rerun, if any, would have been sent.
+      await waitForShortTimers()
+
+      expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+      const [widgetStates, fragmentId] = sendRerunBackMsg.mock.calls[0]
+      expect(fragmentId).toBe(outsideFragmentId)
+      const widgets = widgetStates.widgets as {
+        id: string
+        boolValue?: boolean
+        stringValue?: string
+      }[]
+      expect(
+        widgets.find(w => w.id === "outside-widget-id")?.stringValue
+      ).toBe("5")
+      expect(widgets.find(w => w.id === "popover-widget-id")?.boolValue).toBe(
+        false
+      )
+    }
+  )
+
+  it("stays open when a click on its inactive tab reveals it", async () => {
+    // An app can open a popover through Session State while its tab is
+    // inactive. The press on that tab starts while the trigger is hidden, so
+    // it reveals the popover instead of dismissing it.
+    const user = userEvent.setup()
+    const widgetMgr = createWidgetMgr()
+    const setBoolValueSpy = vi.spyOn(widgetMgr, "setBoolValue")
+    render(
+      <Tabs>
+        <TabList aria-label="tabs">
+          <Tab id="a">A</Tab>
+          <Tab id="b">B</Tab>
+        </TabList>
+        <TabPanel id="a" shouldForceMount>
+          a content
+        </TabPanel>
+        <TabPanel id="b" shouldForceMount>
+          <Popover
+            {...getProps(
+              { id: "popover-widget-id", open: true },
+              { widgetMgr }
+            )}
+          >
+            <div>test</div>
+          </Popover>
+        </TabPanel>
+      </Tabs>
+    )
+
+    const tabB = screen.getByRole("tab", { name: "B" })
+    // jsdom has no checkVisibility, so report the trigger wrapper hidden
+    // while its tab is inactive.
+    const triggerWrapper = screen.getByTestId("stPopover").firstElementChild
+    Object.defineProperty(triggerWrapper, "checkVisibility", {
+      configurable: true,
+      value: () => tabB.getAttribute("aria-selected") === "true",
+    })
+    setBoolValueSpy.mockClear()
+
+    await user.click(tabB)
+    expect(tabB).toHaveAttribute("aria-selected", "true")
+    await waitForShortTimers()
+
+    // A scroll event reruns the middleware that hid the body (browsers rerun
+    // it when the revealed trigger resizes).
+    window.dispatchEvent(new Event("scroll"))
+    await waitFor(() => {
+      expect(screen.getByText("test")).toBeVisible()
+    })
+    expect(setBoolValueSpy).not.toHaveBeenCalled()
+  })
 
   it("does NOT sync element.open for non-widget popovers", () => {
     const widgetMgr = createWidgetMgr()
@@ -829,6 +1217,27 @@ describe("Popover chevron visibility", () => {
     expect(button).not.toHaveTextContent("expand_less")
   })
 
+  it.each([
+    ":material/menu:",
+    ":material/more_vert:",
+    ":material/more_horiz:",
+  ])("hides chevron when icon is %s and label is empty", async icon => {
+    const user = userEvent.setup()
+    const props = getProps({ label: "", icon })
+    render(
+      <Popover {...props}>
+        <div>content</div>
+      </Popover>
+    )
+
+    const button = screen.getByTestId("stPopoverButton")
+    expect(button).toHaveTextContent(icon.slice(":material/".length, -1))
+    expect(button).not.toHaveTextContent("expand_more")
+
+    await user.click(button)
+    expect(button).not.toHaveTextContent("expand_less")
+  })
+
   it("shows chevron for regular labels", () => {
     const props = getProps({ label: "Actions" })
     render(
@@ -854,7 +1263,37 @@ describe("Popover chevron visibility", () => {
 
     const button = screen.getByTestId("stPopoverButton")
     expect(button).toHaveTextContent("expand_more")
+    expect(button).not.toHaveAttribute("aria-label")
   })
+
+  it.each([
+    [":material/more_vert:", "", "More options"],
+    [":material/more_horiz:", "", "More options"],
+    [":material/menu:", "", "Menu"],
+    [undefined, ":material/more_vert:", "More options"],
+  ])(
+    "names the trigger and dialog by purpose when icon is %s and label is %s",
+    async (icon, label, expectedName) => {
+      const user = userEvent.setup()
+      const props = getProps({ label, icon })
+      render(
+        <Popover {...props}>
+          <div>content</div>
+        </Popover>
+      )
+
+      const button = screen.getByRole("button", { name: expectedName })
+      expect(button).toBeVisible()
+      expect(
+        screen.queryByRole("button", {
+          name: /more_vert|more_horiz|menu icon/,
+        })
+      ).not.toBeInTheDocument()
+
+      await user.click(button)
+      expect(screen.getByRole("dialog", { name: expectedName })).toBeVisible()
+    }
+  )
 })
 
 describe("clampPopoverSize", () => {
@@ -968,7 +1407,10 @@ describe("Popover floating overlay options", () => {
       padding: UseFloatingOverlay.SHIFT_VIEWPORT_PADDING,
     })
     // Size middleware still applies for narrow embeds.
-    expect(options.extraMiddleware).toHaveLength(1)
+    expect(options.extraMiddleware?.map(m => m.name)).toEqual([
+      "size",
+      "hideWhileTriggerHidden",
+    ])
   })
 
   it("omits flip/shift boundaries outside the sidebar", () => {
@@ -985,6 +1427,9 @@ describe("Popover floating overlay options", () => {
     expect(options.flipOptions).toBeUndefined()
     expect(options.shiftOptions).toBeUndefined()
     // Size middleware still applies for narrow embeds.
-    expect(options.extraMiddleware).toHaveLength(1)
+    expect(options.extraMiddleware?.map(m => m.name)).toEqual([
+      "size",
+      "hideWhileTriggerHidden",
+    ])
   })
 })

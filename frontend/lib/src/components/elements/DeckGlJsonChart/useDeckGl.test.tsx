@@ -190,6 +190,11 @@ describe("useDeckGl", () => {
         expected: "<b>Elevation Value:</b> {elevationValue}",
       },
       {
+        description: "properties missing the variable (no interpolation)",
+        object: { properties: { otherValue: 10 } },
+        expected: "<b>Elevation Value:</b> {elevationValue}",
+      },
+      {
         description: "inherited properties getter (no interpolation)",
         object: Object.create({
           get properties() {
@@ -555,8 +560,59 @@ describe("useDeckGl", () => {
               pickable: true,
               // Scalar triggers such as 0 and false must be wrapped before
               // selection state is added. getFillColor runs first, so 0 must
-              // not be spread as a non-array.
-              updateTriggers: { getFillColor: 0, getLineColor: false },
+              // not be spread as a non-array. getRadius must survive as an
+              // unrelated key when fill triggers are rewritten.
+              updateTriggers: {
+                getFillColor: 0,
+                getLineColor: false,
+                getRadius: ["user"],
+              },
+            },
+          ],
+        }
+      )
+
+      const { result } = renderHook(hookProps => useDeckGl(hookProps), {
+        initialProps: props,
+      })
+
+      const layer = result.current.deck.layers?.[0] as {
+        props: { updateTriggers?: Record<string, unknown> }
+      }
+      const primary = mockTheme.emotion.colors.primary
+      // Every Scatterplot fill accessor keeps its trigger; earlier ones must
+      // not be dropped when later accessors rewrite updateTriggers.
+      expect(layer.props.updateTriggers?.getFillColor).toEqual([
+        0,
+        [],
+        false,
+        primary,
+      ])
+      expect(layer.props.updateTriggers?.getLineColor).toEqual([
+        false,
+        [],
+        false,
+        primary,
+      ])
+      expect(layer.props.updateTriggers?.getRadius).toEqual(["user"])
+    })
+
+    it("appends selection state to array update triggers", () => {
+      const props = getUseDeckGlProps(
+        {
+          id: "test-element-id",
+          selectionMode: [DeckGlJsonChartProto.SelectionMode.SINGLE_OBJECT],
+        },
+        {},
+        {
+          layers: [
+            {
+              "@@type": "ScatterplotLayer",
+              id: "points",
+              data: [{ lng: 1, lat: 1 }],
+              getPosition: "@@=[lng, lat]",
+              pickable: true,
+              updateTriggers: { getLineColor: ["user-trigger", 1] },
             },
           ],
         }
@@ -570,9 +626,11 @@ describe("useDeckGl", () => {
         props: { updateTriggers?: Record<string, unknown> }
       }
       expect(layer.props.updateTriggers?.getLineColor).toEqual([
-        false,
+        "user-trigger",
+        1,
         [],
         false,
+        mockTheme.emotion.colors.primary,
       ])
     })
 
@@ -933,6 +991,43 @@ describe("useDeckGl", () => {
       ])
     })
 
+    it("should preserve URL-data layer selections when the spec changes", () => {
+      const elementProps = {
+        selectionMode: [DeckGlJsonChartProto.SelectionMode.SINGLE_OBJECT],
+        id: "test-element-id",
+      }
+      const initialProps = getUseDeckGlProps(elementProps)
+
+      const { result, rerender } = renderHook(props => useDeckGl(props), {
+        initialProps,
+      })
+
+      const layerId = "0533490f-fcf9-4dc0-8c94-ae4fbd42eb6f"
+      const objects = [{ elevationValue: 1 }, { elevationValue: 2 }]
+      act(() => {
+        result.current.setSelection({
+          fromUser: true,
+          value: {
+            selection: {
+              indices: { [layerId]: [5, 10] },
+              objects: { [layerId]: objects },
+            },
+          },
+        })
+      })
+
+      rerender({
+        ...initialProps,
+        element: getUseDeckGlProps(elementProps, { zoom: 9 }).element,
+      })
+
+      expect(result.current.viewState).toEqual(
+        expect.objectContaining({ zoom: 9 })
+      )
+      expect(result.current.data.selection.indices[layerId]).toEqual([5, 10])
+      expect(result.current.data.selection.objects[layerId]).toEqual(objects)
+    })
+
     it("should clear all selections when data shrinks to empty", () => {
       // Start with data
       const initialData = [
@@ -1009,6 +1104,169 @@ describe("useDeckGl", () => {
         result.current.data.selection.objects["object-layer"]?.[0]
       ).toEqual(updatedData[1])
     })
+  })
+
+  describe("selection fill colors", () => {
+    type FillAccessor = (
+      object: unknown,
+      objectInfo: { index: number }
+    ) => unknown
+
+    const data = [
+      { lng: 1, lat: 1 },
+      { lng: 2, lat: 2 },
+      { lng: 3, lat: 3 },
+    ]
+
+    const getFillColorAfterSelecting = (
+      layerOverrides: Record<string, unknown>,
+      selectedIndices: number[]
+    ): unknown => {
+      const props = getUseDeckGlProps(
+        {
+          id: "test-element-id",
+          selectionMode: [DeckGlJsonChartProto.SelectionMode.MULTI_OBJECT],
+        },
+        {},
+        {
+          layers: [
+            {
+              "@@type": "ScatterplotLayer",
+              id: "points",
+              data,
+              getPosition: "@@=[lng, lat]",
+              pickable: true,
+              ...layerOverrides,
+            },
+          ],
+        }
+      )
+
+      const { result } = renderHook(hookProps => useDeckGl(hookProps), {
+        initialProps: props,
+      })
+
+      act(() => {
+        result.current.setSelection({
+          fromUser: true,
+          value: {
+            selection: {
+              indices: { points: selectedIndices },
+              objects: { points: selectedIndices.map(i => data[i]) },
+            },
+          },
+        })
+      })
+
+      const layer = result.current.deck.layers?.[0] as {
+        props: { getFillColor?: unknown }
+      }
+      return layer.props.getFillColor
+    }
+
+    it("keeps the original fill color for selected objects and dims the rest", () => {
+      const getFillColor = getFillColorAfterSelecting(
+        { getFillColor: [200, 30, 0, 160] },
+        [1]
+      ) as FillAccessor
+
+      expect(typeof getFillColor).toBe("function")
+      expect(getFillColor(data[1], { index: 1 })).toEqual([200, 30, 0, 255])
+      expect(getFillColor(data[0], { index: 0 })).toEqual([200, 30, 0, 102])
+      expect(getFillColor(data[2], { index: 2 })).toEqual([200, 30, 0, 102])
+    })
+
+    it("falls back to theme colors when the original fill color cannot be parsed", () => {
+      const getFillColor = getFillColorAfterSelecting(
+        { getFillColor: "not-a-color" },
+        [0]
+      ) as FillAccessor
+
+      const [pr, pg, pb] = parseToRgba(mockTheme.emotion.colors.primary)
+      const [gr, gg, gb] = parseToRgba(mockTheme.emotion.colors.gray20)
+      expect(getFillColor(data[0], { index: 0 })).toEqual([pr, pg, pb, 255])
+      expect(getFillColor(data[1], { index: 1 })).toEqual([gr, gg, gb, 102])
+    })
+
+    it("does not rewrite the fill color when the selection is out of bounds", () => {
+      const getFillColor = getFillColorAfterSelecting(
+        { getFillColor: [200, 30, 0, 160] },
+        [10]
+      )
+
+      expect(getFillColor).toEqual([200, 30, 0, 160])
+    })
+  })
+
+  describe("form clear", () => {
+    const layerId = "0533490f-fcf9-4dc0-8c94-ae4fbd42eb6f"
+    const userSelection = {
+      selection: {
+        indices: { [layerId]: [3] },
+        objects: { [layerId]: [{ elevationValue: 3 }] },
+      },
+    }
+    const storedSelection = {
+      selection: {
+        indices: { [layerId]: [1] },
+        objects: { [layerId]: [{ elevationValue: 1 }] },
+      },
+    }
+    const emptySelection = { selection: { indices: {}, objects: {} } }
+
+    it.each([
+      {
+        description: "the stored element state when the element has an id",
+        id: "test-element-id",
+        storedState: storedSelection,
+        expected: storedSelection,
+      },
+      {
+        description: "an empty selection when no element state is stored",
+        id: "test-element-id",
+        storedState: undefined,
+        expected: emptySelection,
+      },
+      {
+        description: "an empty selection when the element has no id",
+        id: "",
+        storedState: undefined,
+        expected: emptySelection,
+      },
+    ])(
+      "resets the selection to $description",
+      ({ id, storedState, expected }) => {
+        const props = getUseDeckGlProps({
+          id,
+          formId: "form",
+          selectionMode: [DeckGlJsonChartProto.SelectionMode.SINGLE_OBJECT],
+        })
+        props.widgetMgr.setFormSubmitBehaviors("form", true)
+        if (storedState) {
+          props.widgetMgr.setElementState(id, "selection", storedState)
+        }
+
+        const { result } = renderHook(hookProps => useDeckGl(hookProps), {
+          initialProps: props,
+        })
+
+        act(() => {
+          result.current.setSelection({
+            fromUser: true,
+            value: userSelection,
+          })
+        })
+
+        expect(result.current.data).toEqual(userSelection)
+
+        act(() => {
+          props.widgetMgr.submitForm("form", undefined)
+        })
+
+        expect(result.current.data).toEqual(expected)
+        expect(result.current.hasActiveSelection).toBe(!!storedState)
+      }
+    )
   })
 
   describe("width configuration", () => {
@@ -1133,6 +1391,35 @@ describe("useDeckGl", () => {
       expect(result.current.deck.views).toBeUndefined()
       expect(result.current.deck.mapStyle).toBe(CARTO_DARK)
     })
+
+    it.each([
+      {
+        description: "the Streamlit key when mapProvider is carto",
+        jsonOverrides: { mapProvider: "carto" },
+        expected: "x7g2plm9yq8vfrc",
+      },
+      {
+        description: "the Streamlit key when mapStyle points to cartocdn",
+        jsonOverrides: { mapStyle: CARTO_DARK },
+        expected: "x7g2plm9yq8vfrc",
+      },
+      {
+        description: "a user-provided key",
+        jsonOverrides: { mapProvider: "carto", cartoKey: "user-key" },
+        expected: "user-key",
+      },
+      {
+        description: "no key for non-Carto map styles",
+        jsonOverrides: {},
+        expected: undefined,
+      },
+    ])("uses $description", ({ jsonOverrides, expected }) => {
+      const { result } = renderHook(props => useDeckGl(props), {
+        initialProps: getUseDeckGlProps({}, {}, jsonOverrides),
+      })
+
+      expect(result.current.deck.cartoKey).toBe(expected)
+    })
   })
 
   describe("st.map primary fill placeholder", () => {
@@ -1186,6 +1473,170 @@ describe("useDeckGl", () => {
         props: { getFillColor?: unknown }
       }
       expect(layer.props.getFillColor).toEqual(concrete)
+    })
+  })
+
+  describe("pydeck missing solid color defaults", () => {
+    it("injects theme primary for ScatterplotLayer when getFillColor is omitted", () => {
+      const { result } = renderHook(props => useDeckGl(props), {
+        initialProps: getUseDeckGlProps(
+          {},
+          {},
+          {
+            layers: [
+              {
+                "@@type": "ScatterplotLayer",
+                id: "omit-fill",
+                data: [{ lon: 1, lat: 2 }],
+                getPosition: "@@=[lon, lat]",
+              },
+            ],
+          }
+        ),
+      })
+
+      const layer = result.current.deck.layers?.[0] as {
+        props: { getFillColor?: unknown }
+      }
+      const [r, g, b] = parseToRgba(mockTheme.emotion.colors.primary)
+      expect(layer.props.getFillColor).toEqual([r, g, b, 160])
+    })
+
+    it("preserves HexagonLayer's multi-stop colorRange gradient", () => {
+      const { result } = renderHook(props => useDeckGl(props), {
+        initialProps: getUseDeckGlProps(
+          {},
+          {},
+          {
+            layers: [
+              {
+                "@@type": "HexagonLayer",
+                id: "hex",
+                data: [{ lon: 1, lat: 2 }],
+                getPosition: "@@=[lon, lat]",
+              },
+            ],
+          }
+        ),
+      })
+
+      const layer = result.current.deck.layers?.[0] as {
+        props: { colorRange?: number[][]; getFillColor?: unknown }
+      }
+      // Deck.gl's default HexagonLayer colorRange is a multi-stop gradient.
+      // It must not become copies of the theme primary.
+      const [r, g, b] = parseToRgba(mockTheme.emotion.colors.primary)
+      const colorRange = layer.props.colorRange ?? []
+      expect(colorRange.length).toBeGreaterThan(1)
+      expect(
+        colorRange.every(c => c[0] === r && c[1] === g && c[2] === b)
+      ).toBe(false)
+      expect(layer.props.getFillColor).toBeUndefined()
+    })
+
+    it("wraps injected Scatterplot fill colors when a selection is active", () => {
+      const data = [
+        { lon: 1, lat: 2 },
+        { lon: 3, lat: 4 },
+      ]
+      const props = getUseDeckGlProps(
+        {
+          id: "test-element-id",
+          selectionMode: [DeckGlJsonChartProto.SelectionMode.MULTI_OBJECT],
+        },
+        {},
+        {
+          layers: [
+            {
+              "@@type": "ScatterplotLayer",
+              id: "omit-fill-select",
+              data,
+              getPosition: "@@=[lon, lat]",
+              pickable: true,
+            },
+          ],
+        }
+      )
+
+      const { result } = renderHook(hookProps => useDeckGl(hookProps), {
+        initialProps: props,
+      })
+
+      act(() => {
+        result.current.setSelection({
+          fromUser: true,
+          value: {
+            selection: {
+              indices: { "omit-fill-select": [0] },
+              objects: { "omit-fill-select": [data[0]] },
+            },
+          },
+        })
+      })
+
+      const layer = result.current.deck.layers?.[0] as {
+        props: {
+          getFillColor?: (
+            object: unknown,
+            objectInfo: { index: number }
+          ) => unknown
+          updateTriggers?: Record<string, unknown>
+        }
+      }
+      expect(typeof layer.props.getFillColor).toBe("function")
+      const [r, g, b] = parseToRgba(mockTheme.emotion.colors.primary)
+      expect(layer.props.getFillColor?.(data[0], { index: 0 })).toEqual([
+        r,
+        g,
+        b,
+        255,
+      ])
+      expect(layer.props.getFillColor?.(data[1], { index: 1 })).toEqual([
+        r,
+        g,
+        b,
+        Math.floor(255 * 0.4),
+      ])
+      // getFillColor's trigger must survive later Scatterplot accessors so
+      // selection changes recompute the injected fill.
+      expect(layer.props.updateTriggers?.getFillColor).toEqual([
+        [0],
+        true,
+        mockTheme.emotion.colors.primary,
+      ])
+
+      act(() => {
+        result.current.setSelection({
+          fromUser: true,
+          value: {
+            selection: {
+              indices: { "omit-fill-select": [1] },
+              objects: { "omit-fill-select": [data[1]] },
+            },
+          },
+        })
+      })
+
+      const afterReselect = result.current.deck.layers?.[0] as {
+        props: {
+          getFillColor?: (
+            object: unknown,
+            objectInfo: { index: number }
+          ) => unknown
+          updateTriggers?: Record<string, unknown>
+        }
+      }
+      expect(
+        afterReselect.props.getFillColor?.(data[0], { index: 0 })
+      ).toEqual([r, g, b, Math.floor(255 * 0.4)])
+      expect(
+        afterReselect.props.getFillColor?.(data[1], { index: 1 })
+      ).toEqual([r, g, b, 255])
+      expect(afterReselect.props.updateTriggers?.getFillColor).toEqual([
+        [1],
+        true,
+        mockTheme.emotion.colors.primary,
+      ])
     })
   })
 })

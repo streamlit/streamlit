@@ -477,7 +477,13 @@ class NumberInputMixin:
             initializes with a value of ``0.0`` or ``0``.
 
             If ``value`` is ``None``, the widget will initialize with no value
-            and return ``None`` until the user provides input.
+            and return ``None`` until the user provides input. In that case,
+            the widget uses floats unless ``min_value``, ``max_value``, or
+            ``step`` is an integer.
+
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
         step : int, float, or None
             The stepping interval.
@@ -663,7 +669,10 @@ class NumberInputMixin:
         -------
         int or float or None
             The current value of the numeric input widget or ``None`` if the widget
-            is empty. The return type will match the data type of the value parameter.
+            is empty. The return type is ``int`` if you pass integers to
+            ``value``, ``min_value``, ``max_value``, or ``step``, and ``float``
+            if you pass floats or omit all numeric arguments. Those numeric
+            arguments must be all integers or all floats.
 
         Examples
         --------

@@ -213,3 +213,6 @@ st.metric(
     chart_data=generate_sparkline_data() if show_sparkline else None,
     chart_type="bar",
 )
+
+# A string delta that contains a 0 and no other digits is neutral.
+st.metric("Zero string delta", "1.2%", "+0.0 pts", delta_color="inverse")
