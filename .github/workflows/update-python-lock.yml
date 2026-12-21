@@ -12,11 +12,9 @@ on:
         required: false
         default: false
 
+# publish-bot-prs.yml pushes the branch and opens the PR, so this workflow only reads.
 permissions:
-  contents: write
-  pull-requests: write
-  # Required by github-script for issues.addLabels/issues.createComment on PRs.
-  issues: write
+  contents: read
 
 # Only one lock refresh at a time; a scheduled and a manual run should not race.
 concurrency:
@@ -34,7 +32,7 @@ jobs:
         with:
           ref: develop
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -89,101 +87,34 @@ jobs:
           echo "branch_name=$branch_name" >> "$GITHUB_OUTPUT"
           git checkout -b "$branch_name"
 
-      - name: Commit and push lock update
+      - name: Commit lock update
         if: ${{ steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
         run: |
           git add uv.lock
           git commit -m "[chore] Update Python lock"
-          git push --set-upstream origin "$BRANCH_NAME"
 
-      - name: Close superseded lock-update PRs
+      - name: Request pull request
         if: ${{ steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          NEW_BRANCH: ${{ steps.create-branch.outputs.branch_name }}
+        uses: ./.github/actions/request_bot_pr
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            // Close any still-open lock-update PRs so only the latest one accumulates.
-            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
-            const openPrs = await github.paginate(github.rest.pulls.list, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: 'open',
-              base: 'develop',
-              per_page: 100,
-            });
-            for (const pr of openPrs) {
-              // Restrict to our own automation branches; a fork PR could share
-              // the update-python-lock- prefix but must never be closed here.
-              if (
-                pr.head.ref !== process.env.NEW_BRANCH &&
-                pr.head.ref.startsWith('update-python-lock-') &&
-                pr.head.repo?.full_name === repoFullName
-              ) {
-                await github.rest.issues.createComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: pr.number,
-                  body: 'Superseded by a newer automated Python lock update.',
-                });
-                await github.rest.pulls.update({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  pull_number: pr.number,
-                  state: 'closed',
-                });
-              }
-            }
+          branch: ${{ steps.create-branch.outputs.branch_name }}
+          title: "[chore] Update Python lock"
+          body: |
+            Automated weekly refresh of all direct and transitive Python dependencies in `uv.lock`.
 
-      - name: Create pull request
-        id: create-pr
-        if: ${{ steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
-          UPGRADE_LOG: ${{ steps.upgrade-lock.outputs.upgrade_log }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const upgradeLog = (process.env.UPGRADE_LOG || '').trim();
-            const packageUpdatesSection = [
-              '## Package updates',
-              '',
-              upgradeLog || '- No package updates reported by uv.',
-            ].join('\n');
+            The project-level 24-hour package cooldown remains in effect.
 
-            const created = await github.rest.pulls.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: '[chore] Update Python lock',
-              head: process.env.BRANCH_NAME,
-              base: 'develop',
-              body: [
-                'Automated weekly refresh of all direct and transitive Python dependencies in `uv.lock`.',
-                '',
-                'The project-level 24-hour package cooldown remains in effect.',
-                '',
-                packageUpdatesSection,
-              ].join('\n'),
-              draft: false,
-            });
+            ## Package updates
 
-            core.setOutput('pr_url', created.data.html_url);
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: created.data.number,
-              labels: ['change:chore', 'impact:internal', 'bot-pr'],
-            });
+            ${{ steps.upgrade-lock.outputs.upgrade_log || '- No package updates reported by uv.' }}
+          labels: change:chore,impact:internal,bot-pr
+          # Only the latest lock update stays open.
+          supersedes_branch_prefix: update-python-lock-
 
       - name: Write workflow summary
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           LOCK_CHANGED: ${{ steps.check-lock.outputs.lock_changed }}
-          PR_URL: ${{ steps.create-pr.outputs.pr_url }}
           UPGRADE_LOG: ${{ steps.upgrade-lock.outputs.upgrade_log }}
         run: |
           {
@@ -192,7 +123,7 @@ jobs:
             if [[ "$DRY_RUN" == "true" ]]; then
               echo "- Dry run: true (no branch or PR created)"
             elif [[ "$LOCK_CHANGED" == "true" ]]; then
-              echo "- PR: ${PR_URL:-n/a}"
+              echo "- PR: requested; Publish Bot PRs opens it after this run"
             else
               echo "- No compatible updates found; no PR created"
             fi

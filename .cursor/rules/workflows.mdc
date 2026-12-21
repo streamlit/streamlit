@@ -61,6 +61,14 @@ GitHub issue and pull request titles, bodies, and comments can be written by any
 - `workflow_run` triggers match workflows by their `name:`. When you rename a workflow, or add one that runs on pushes to `develop`, update the workflow lists in `ai-fix-develop-ci.yml`. `snapshot-autofix.yml` also listens for `Playwright E2E Tests`, and `ai-fix-nightly.yml` for `Nightly Build`.
 - `ai-fix-ci-annotations.yml` looks up the `py-unit-tests (max)` and `js-unit-tests` jobs by name. Update it when you rename them.
 
+### Bot PRs
+
+Don't open PRs or push branches with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`, and `automerge-bot-prs.yml` merges it once CI passed and the AI final review approved it.
+
+- A new bot workflow must be added to both lists in `publish-bot-prs.yml`: the `workflow_run` trigger (by `name:`) and `botWorkflowPaths` (by file path).
+- The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` and `automerge-bot-prs.yml` on `develop` by file name and event, so renaming either file, or adding a trigger to it, needs a matching policy change by an org owner.
+- The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
+
 ## Shared Composite Actions
 
 Reusable composite actions in `.github/actions/` encapsulate common setup steps. Use these instead of duplicating logic.
@@ -74,6 +82,7 @@ Reusable composite actions in `.github/actions/` encapsulate common setup steps.
 | `apt_mirror_fix` | Fixes slow Azure apt mirrors on Ubuntu runners. Called automatically by `playwright_install`. |
 | `preview_branch` | Sets `PREVIEW_BRANCH` and `BRANCH` env vars for PR preview deployments. Uses action inputs to mitigate script injection. |
 | `find_latest_workflow_artifact` | Selects the newest unexpired artifact from a successful branch push. Avoids GitHub REST run filters, which can return stale results. |
+| `request_bot_pr` | Uploads the commits on HEAD as a git bundle, plus the PR title, body, and labels, so `publish-bot-prs.yml` opens the PR. See [Bot PRs](#bot-prs). |
 
 ### Typical Usage Pattern
 
@@ -152,6 +161,8 @@ runner's system Python.
 | `cleanup-orphaned-fix-prs.yml` | Daily (8:00 UTC), PR closed, or manual with a dry run | Closes autofix and snapshot PRs whose target PR is merged or closed, or whose target branch was deleted |
 | `fork-pr-welcome.yml` | PR opened from fork | Posts welcome comment with contribution guidelines |
 | `autoapprove-dependabot-prs.yml` | Daily at 11:30 and 16:00 UTC, or manual with a dry run | Approves open Dependabot PRs whose CI passed, whose commits all come from Dependabot or `github-actions[bot]`, and that change no E2E snapshots; merging stays manual |
+| `publish-bot-prs.yml` | A bot workflow run finished, or manual with a run ID (no run ID only checks the App token) | Pushes the branches that bot workflows request with `request_bot_pr` and opens their PRs as `streamlit-automation[bot]`, adding `autofix`; closes superseded bot PRs |
+| `automerge-bot-prs.yml` | Every 15 minutes, or manual with a dry run | Moves each `streamlit-automation[bot]` PR one step: merges its `[autofix]` PR, adds `ai-final-review` once CI passed, then squash-merges it once its head commit is approved. Leaves PRs with `do-not-merge`, E2E snapshot changes, failing checks, or a non-approving AI review for a maintainer |
 
 ### AI-Assisted Workflows
 

@@ -1,0 +1,102 @@
+name: "Request bot PR"
+description: >-
+  Hands the commits on HEAD to publish-bot-prs.yml, which pushes them and opens the PR as
+  streamlit-automation[bot]. Call it after committing on a local branch. The job needs no
+  write permissions: this action only uploads a git bundle and the PR details as an artifact.
+
+inputs:
+  branch:
+    description: "Name of the branch the publisher creates. It must not exist yet."
+    required: true
+  title:
+    description: "PR title"
+    required: true
+  body:
+    description: "PR body (Markdown)"
+    required: true
+  labels:
+    description: "Comma-separated PR labels. The publisher accepts change:*, impact:*, bot-pr, and update-snapshots."
+    required: true
+  base:
+    description: "Base branch of the PR. HEAD must be based on it."
+    required: false
+    default: "develop"
+  supersedes_branch_prefix:
+    description: "When set, the publisher closes open bot PRs whose branch starts with this prefix after opening the new PR."
+    required: false
+    default: ""
+  slack_notification:
+    description: "When set, the publisher posts this scripts/slack_notifications.py success notification with the PR link (assets or browserslist)."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Bundle commits and write PR request
+      id: request
+      shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
+        TITLE: ${{ inputs.title }}
+        BODY: ${{ inputs.body }}
+        LABELS: ${{ inputs.labels }}
+        BASE: ${{ inputs.base }}
+        SUPERSEDES_BRANCH_PREFIX: ${{ inputs.supersedes_branch_prefix }}
+        SLACK_NOTIFICATION: ${{ inputs.slack_notification }}
+      run: |
+        set -euo pipefail
+
+        # The publisher enforces the same pattern. Checking it here fails the bot
+        # workflow itself, which is where the branch name comes from.
+        if [[ ! "$BRANCH" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
+          echo "::error::Invalid bot PR branch name: $BRANCH"
+          exit 1
+        fi
+
+        request_dir="${RUNNER_TEMP}/bot-pr-request-${BRANCH}"
+        mkdir -p "$request_dir"
+
+        git fetch --no-tags --quiet origin "refs/heads/${BASE}"
+        base_sha="$(git merge-base HEAD FETCH_HEAD)"
+        head_sha="$(git rev-parse HEAD)"
+        if [[ "$base_sha" == "$head_sha" ]]; then
+          echo "::error::HEAD has no commits on top of ${BASE}; commit the changes before requesting a PR."
+          exit 1
+        fi
+
+        git bundle create "${request_dir}/changes.bundle" "${base_sha}..HEAD"
+
+        jq -n \
+          --arg branch "$BRANCH" \
+          --arg base "$BASE" \
+          --arg base_sha "$base_sha" \
+          --arg head_sha "$head_sha" \
+          --arg title "$TITLE" \
+          --arg body "$BODY" \
+          --arg labels "$LABELS" \
+          --arg supersedes_branch_prefix "$SUPERSEDES_BRANCH_PREFIX" \
+          --arg slack_notification "$SLACK_NOTIFICATION" \
+          '{
+            version: 1,
+            branch: $branch,
+            base: $base,
+            base_sha: $base_sha,
+            head_sha: $head_sha,
+            title: $title,
+            body: $body,
+            labels: ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))),
+            supersedes_branch_prefix: $supersedes_branch_prefix,
+            slack_notification: $slack_notification
+          }' > "${request_dir}/request.json"
+
+        echo "dir=${request_dir}" >> "$GITHUB_OUTPUT"
+        echo "Requested PR for ${BRANCH}: ${base_sha:0:10}..${head_sha:0:10} on ${BASE}"
+
+    - name: Upload PR request
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: bot-pr-request-${{ inputs.branch }}
+        path: ${{ steps.request.outputs.dir }}
+        if-no-files-found: error
+        retention-days: 7

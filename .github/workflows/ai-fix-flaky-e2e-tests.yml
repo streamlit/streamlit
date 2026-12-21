@@ -166,9 +166,9 @@ jobs:
     needs: [check-secrets, ai-fix-flaky-tests]
     if: always() && needs.check-secrets.outputs.has_key == 'true' && needs.ai-fix-flaky-tests.result == 'success'
     runs-on: ubuntu-latest
+    # publish-bot-prs.yml pushes the branch and opens the PR, so this job only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     defaults:
       run:
@@ -180,7 +180,7 @@ jobs:
         with:
           ref: ${{ needs.ai-fix-flaky-tests.outputs.develop_sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Download artifacts
         id: download
@@ -224,31 +224,24 @@ jobs:
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 
-      - name: Commit and push
+      - name: Commit
         if: steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
         run: |
           git add -A
           git commit -m "[chore] AI-assisted flaky E2E test fixes"
-          git push origin "$BRANCH_NAME"
 
-      - name: Create PR
-        id: create_pr
+      - name: Prepare PR body
+        id: pr_details
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
           MODEL_NAME: ${{ env.MODEL }}
           CHANGES_SUMMARY: ${{ steps.apply-patch.outputs.changes_summary }}
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const head = process.env.BRANCH_NAME;
             const model = process.env.MODEL_NAME;
             const changesSummary = process.env.CHANGES_SUMMARY;
 
-            const title = `[chore] AI-assisted flaky E2E test fixes`;
             const body = `## Summary
 
             Automated PR to fix flaky E2E tests identified from recent CI runs.
@@ -262,27 +255,20 @@ jobs:
             ---
             *This is an automated flaky test fix by \`${model}\`.*`.replace(/^ +/gm, '');
 
-            const { data: pr } = await github.rest.pulls.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              head,
-              base: 'develop',
-              body,
-            });
-            core.setOutput('pr_url', pr.html_url);
+            core.setOutput('body', body);
 
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              labels: ['change:other', 'impact:internal', 'bot-pr'],
-            });
+      - name: Request PR
+        if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
+        uses: ./.github/actions/request_bot_pr
+        with:
+          branch: ${{ steps.create-branch.outputs.branch_name }}
+          title: "[chore] AI-assisted flaky E2E test fixes"
+          body: ${{ steps.pr_details.outputs.body }}
+          labels: change:other,impact:internal,bot-pr
 
       - name: Write step summary
         env:
           CHANGES_FOUND: ${{ steps.apply-patch.outputs.changes_found }}
-          PR_URL: ${{ steps.create_pr.outputs.pr_url }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
@@ -294,7 +280,7 @@ jobs:
             if [ "${DRY_RUN}" = "true" ]; then
               echo "- Dry run: true (no PR created)";
             elif [ "${CHANGES_FOUND}" = "true" ]; then
-              echo "- PR: ${PR_URL:-n/a}";
+              echo "- PR: requested; Publish Bot PRs opens it after this run";
             else
               echo "- No fixes needed, no PR created";
             fi
