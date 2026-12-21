@@ -703,7 +703,7 @@ def test_None_session_state_value_retained():
     assert at.date_input[0].value is None
 
 
-def _prefilled_date_input_script(value: Any, prefill: Any) -> None:
+def _prefilled_date_input_script(value: "Any", prefill: "Any") -> None:
     import streamlit as st
 
     if "d" not in st.session_state:
@@ -727,7 +727,7 @@ def _prefilled_date_input_script(value: Any, prefill: Any) -> None:
 def test_session_state_prefill_warns_only_for_non_empty_value(
     patched_logger: MagicMock, value: Any, prefill: Any, warns: bool
 ) -> None:
-    """Prefilling an empty ``value`` through Session State logs no warning."""
+    """Prefilling through Session State warns only when ``value`` is a non-empty default."""
     at = AppTest.from_function(
         _prefilled_date_input_script, args=(value, prefill)
     ).run()
