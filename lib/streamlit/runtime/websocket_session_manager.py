@@ -202,6 +202,15 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
             self._log_logged_out_reconnect(session_id_override)
             session_id_override = None
 
+        if (
+            session_id_override is not None
+            and self._session_storage.get(session_id_override) is not None
+        ):
+            # Shut down a stored session with this ID before reusing the ID. An
+            # override never resumes a stored session, and shutting it down later
+            # would clear the uploads and caches the new session keeps under the ID.
+            self.close_session(session_id_override)
+
         session = AppSession(
             script_data=script_data,
             uploaded_file_manager=self._uploaded_file_mgr,
@@ -319,7 +328,8 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
 
             session.request_script_stop()
             session.disconnect_file_watchers()
-            session.clear_session_caches()
+            # Keep session-scoped caches for a reconnect. session.shutdown() clears
+            # them when the session ends.
 
             # A logged-out session is shut down instead of stored for reconnect.
             # Logout can run on the script thread while this method runs, so:

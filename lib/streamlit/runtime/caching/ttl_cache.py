@@ -185,6 +185,14 @@ class TTLCache(MutableMapping[K, V]):
         """
         return self._expirations.get(key)
 
+    def next_expiration(self) -> float | None:
+        """Return the soonest expiry timestamp of a stored entry, or None if empty.
+
+        Includes an entry that is expired but not yet reaped. Does not reorder
+        or remove entries.
+        """
+        return next(iter(self._expirations.values()), None)
+
     def __contains__(self, key: object) -> bool:
         # Membership never reorders entries and never reaps expired ones, which
         # matches cachetools (and keeps `in` checks free of LRU side effects).

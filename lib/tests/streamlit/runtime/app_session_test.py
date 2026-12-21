@@ -490,6 +490,27 @@ class AppSessionTest(unittest.TestCase):
         assert loop.is_closed()
 
     @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
+    def test_shutdown_completes_when_clearing_caches_fails(
+        self, mock_stop: MagicMock
+    ) -> None:
+        """A failing cache clear, such as an on_release hook that raises, is logged
+        and doesn't skip the rest of the shutdown."""
+        session = _create_test_session()
+        loop = session._script_event_loop
+
+        with (
+            patch.object(
+                session, "clear_session_caches", side_effect=RuntimeError("boom")
+            ),
+            patch("streamlit.runtime.app_session._LOGGER") as mock_logger,
+        ):
+            session.shutdown()
+
+        mock_logger.exception.assert_called_once()
+        assert session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert loop.is_closed()
+
+    @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
     def test_script_event_loop_not_closed_during_shutdown_with_runner(
         self, mock_stop: MagicMock
     ):
@@ -3544,6 +3565,24 @@ def test_set_run_on_save_decides_whether_a_file_change_reruns(enabled: bool) -> 
     with patch.object(session, "request_rerun") as request_rerun:
         session._on_source_file_changed()
     assert request_rerun.called is enabled
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (AppSessionState.APP_IS_RUNNING, True),
+        (AppSessionState.APP_NOT_RUNNING, False),
+        (AppSessionState.SHUTDOWN_REQUESTED, False),
+    ],
+)
+def test_is_script_running_only_while_a_run_is_in_progress(
+    state: AppSessionState, expected: bool
+) -> None:
+    """is_script_running is true only while a script run is in progress."""
+    session = _create_test_session()
+    session._state = state
+
+    assert session.is_script_running is expected
 
 
 @pytest.mark.parametrize(

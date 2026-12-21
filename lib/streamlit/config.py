@@ -1318,6 +1318,15 @@ _create_option(
         The interval (in seconds) at which the server pings the client to keep
         the websocket connection alive.
 
+        If this is not set, the server pings every 30 seconds. The pings keep
+        proxies and load balancers from closing an idle connection, so the
+        interval must be shorter than their idle timeouts. Pings don't extend
+        a limit on the total duration of a request or connection.
+
+        This option applies to Streamlit's built-in server. An `st.App` served
+        by another ASGI server, such as `uvicorn`, uses that server's ping
+        setting.
+
         The default value should work for most deployments. However, if you're
         experiencing frequent disconnections in certain proxy setups (e.g.,
         "Connection error" messages), you may want to try adjusting this value.
@@ -1344,12 +1353,21 @@ _create_option(
     description="""
         TTL in seconds for sessions whose websockets have been disconnected.
 
-        The server may choose to clean up session state, uploaded files, etc
-        for a given session with no active websocket connection at any point
-        after this time has passed. If you are using load balancing or
-        replication in your deployment, you must enable session stickiness
-        in your proxy to guarantee reconnection to the existing session. For
-        more information, see https://docs.streamlit.io/replication.
+        A browser that reconnects within this time keeps its session state,
+        uploaded files, and session-scoped caches. The server asks a script run
+        that was in progress when the connection closed to stop, which takes
+        effect at its next Streamlit command, and the script reruns after the
+        browser reconnects.
+
+        Once this time has passed, the server shuts the session down and
+        releases its session state, uploaded files, and session-scoped caches.
+        The server keeps at most 128 disconnected sessions. When it's full, it
+        shuts down the least recently used one before its time is up.
+
+        If you are using load balancing or replication in your deployment, you
+        must enable session stickiness in your proxy to guarantee reconnection
+        to the existing session. For more information, see
+        https://docs.streamlit.io/replication.
     """,
     default_val=120,
     type_=int,
