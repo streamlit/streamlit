@@ -106,17 +106,20 @@ function getLineage(
 }
 
 /**
- * Whether the extent of `other` always contains the extent of `lineage`: both
- * read the same field from the same root, `lineage` applies every filter of
- * `other`, and `other` drops non-finite values. Vega discards a field's whole
- * extent when it holds ±Infinity, so a field that keeps them can't stand in
- * for one that drops them.
+ * Whether the extent of `container` always contains the extent of
+ * `candidate`: both read the same field from the same root, `candidate`
+ * applies every filter of `container`, and `container` drops non-finite
+ * values. Vega discards a field's whole extent when it holds ±Infinity, so a
+ * field that keeps them can't stand in for one that drops them.
  */
-const coversExtentOf = (other: FieldLineage, lineage: FieldLineage): boolean =>
-  other.dropsNonFinite &&
-  other.field === lineage.field &&
-  other.root === lineage.root &&
-  other.filters.every(filter => lineage.filters.includes(filter))
+const coversExtentOf = (
+  container: FieldLineage,
+  candidate: FieldLineage
+): boolean =>
+  container.dropsNonFinite &&
+  container.field === candidate.field &&
+  container.root === candidate.root &&
+  container.filters.every(filter => candidate.filters.includes(filter))
 
 /**
  * Drops the fields of a continuous scale's domain whose extent another field
@@ -132,8 +135,9 @@ function pruneScale(scale: Scale, datasets: ReadonlyMap<string, Data>): Scale {
   ) {
     return scale
   }
-  // Only data refs can be pruned. Fields given by name
-  // (`{data, fields: ["a", "b"]}`) all read one dataset under distinct names.
+  // Only `{data, field}` entries can be redundant. In the
+  // `{data, fields: ["a", "b"]}` form, each entry is a distinct field of one
+  // dataset.
   const fields: unknown[] = domain.fields
   const lineages = fields.map(entry =>
     isFieldRef(entry) ? getLineage(entry, datasets) : undefined
@@ -179,8 +183,10 @@ function pruneScope<T extends Scope>(
 }
 
 /**
- * Returns a copy of a Vega spec without the continuous-scale domain fields
- * whose extent another field of the same domain always contains.
+ * Removes redundant fields from continuous-scale domains, so Vega doesn't log
+ * "Infinite extent" warnings for layers that stay empty until a selection is
+ * set. Returns a copy of the spec without the domain fields whose extent
+ * another field of the same domain always contains.
  *
  * Vega-Lite unions every layer's dataset into a shared scale's domain. A layer
  * that filters its rows by a selection, such as a hover highlight with

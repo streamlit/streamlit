@@ -79,8 +79,8 @@ const getProps = (elementProps: Partial<MetricProto> = {}): MetricProps => ({
 
 /**
  * Runs a compiled sparkline spec headlessly and returns the number of
- * "Infinite extent" warnings on the first run and on a hover-out, which clears
- * the `hoverParam` selection.
+ * "Infinite extent" warnings on the first run and over a hover-in and
+ * hover-out, which set and clear the `hoverParam` selection.
  */
 async function countInfiniteExtentWarnings(
   vgSpec: VgSpec,

@@ -44,7 +44,10 @@ const ENCODING = {
  * `st.metric` sparklines: invisible points select the nearest x, and a third
  * layer draws only the selected points.
  */
-const withHoverHighlight = (layer: object, values = VALUES): TopLevelSpec =>
+const withHoverHighlight = (
+  layer: object,
+  values: object[] = VALUES
+): TopLevelSpec =>
   ({
     data: { values },
     layer: [
@@ -185,6 +188,21 @@ describe("pruneRedundantDomainFields", () => {
       [0, 4],
     ])
     expect(pruned.domainsPerStep).toEqual(original.domainsPerStep)
+  })
+
+  it("still warns when no row has the encoded field", async () => {
+    // Like a misspelled column name: no row has a `y` value.
+    const spec = withHoverHighlight(
+      { mark: "line", encoding: ENCODING },
+      VALUES.map(({ x, c }) => ({ x, c }))
+    )
+    const pruned = await runChart(
+      pruneRedundantDomainFields(compile(spec).spec)
+    )
+
+    expect(pruned.warningsPerStep[0]).toBeGreaterThan(0)
+    // The data swap adds `y` values, which ends the warnings.
+    expect(pruned.warningsPerStep.slice(1)).toEqual([0, 0])
   })
 
   /** The validity filter Vega-Lite adds for a continuous `x` field. */

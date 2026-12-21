@@ -407,8 +407,9 @@ export function useVegaEmbed(
           specForEmbed = objectSpec
         }
 
-        // The unnamed Arrow rows are built on first use, normally in `patch`,
-        // which vega-embed calls after this layout effect has returned.
+        // Build the unnamed Arrow rows on first use, normally in `patch`, which
+        // vega-embed calls after this layout effect has returned, so the
+        // conversion doesn't block React's commit.
         let inlineData: ReturnType<typeof getInlineData> | undefined
         const getRows = (): ReturnType<typeof getInlineData> => {
           if (inlineData === undefined) {
@@ -420,7 +421,8 @@ export function useVegaEmbed(
         // vega-embed applies `patch` to the compiled Vega spec before the
         // view's first run. It adds the unnamed Arrow rows and drops domain
         // fields that can't change a domain (see pruneRedundantDomainFields),
-        // so a chart with data logs no "Infinite extent" warnings.
+        // so Vega logs "Infinite extent" only for charts whose data is empty,
+        // invalid, or loaded from a URL.
         let isInlineDataInSpec = false
         const patch = (compiledSpec: VgSpec): VgSpec => {
           const rows = getRows()
@@ -481,14 +483,14 @@ export function useVegaEmbed(
         )
 
         // Insert the unnamed Arrow rows that `patch` couldn't add to the spec.
-        // Named datasets on object specs are already in spec.datasets, so
-        // inserting them again would duplicate rows. String specs are URLs, so
-        // named Arrow rows must be inserted here.
         const rowsToInsert = getRows()
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- patch sets isInlineDataInSpec during embed
         if (rowsToInsert && !isInlineDataInSpec) {
           createdView.insert(defaultDataNameRef.current, rowsToInsert)
         }
+        // Named datasets on object specs are already in spec.datasets, so
+        // inserting them again would duplicate rows. String specs are URLs, so
+        // named Arrow rows must be inserted here.
         if (typeof spec === "string") {
           for (const [name, rows] of Object.entries(dataArrays)) {
             createdView.insert(name || defaultDataNameRef.current, rows)
