@@ -3894,6 +3894,33 @@ def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
     request_rerun.assert_called_once_with(msg.rerun_script)
 
 
+@pytest.mark.anyio
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_heartbeat_reply_survives_full_rerun() -> None:
+    """Deliver a queued heartbeat reply once after a full rerun starts."""
+    session = _create_test_session(asyncio.get_running_loop())
+    session.handle_backmsg(BackMsg(app_heartbeat=True))
+    runner = _start_runner(session)
+
+    try:
+        session._handle_scriptrunner_event_on_event_loop(
+            sender=runner,
+            event=ScriptRunnerEvent.SCRIPT_STARTED,
+            page_script_hash=session.page_script_hash,
+            run_descriptor=RunDescriptor.create(),
+        )
+
+        assert [
+            msg.heartbeat_ack
+            for msg in session.flush_browser_queue()
+            if msg.HasField("heartbeat_ack")
+        ] == [True]
+        assert not session.flush_browser_queue()
+    finally:
+        _handle_shutdown(session, runner)
+        session.shutdown()
+
+
 def test_enqueue_forward_msg_notifies_message_enqueued_callback() -> None:
     """Enqueuing a message invokes the session's message_enqueued_callback."""
     callback = MagicMock()
