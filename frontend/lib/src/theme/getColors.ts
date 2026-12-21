@@ -302,16 +302,20 @@ function defaultCategoricalColorsArray(
       ]
 }
 
+/**
+ * Color for falling values in charts, such as falling candles and waterfall
+ * decreases. It is the theme's `redColor`, so charts match `st.metric` deltas.
+ */
 export function getDecreasingRed(theme: EmotionTheme): string {
-  return hasLightBackgroundColor(theme)
-    ? theme.colors.red80
-    : theme.colors.red40
+  return theme.colors.redColor
 }
 
+/**
+ * Color for rising values in charts, such as rising candles and waterfall
+ * increases. It is the theme's `greenColor`, so charts match `st.metric` deltas.
+ */
 export function getIncreasingGreen(theme: EmotionTheme): string {
-  return hasLightBackgroundColor(theme)
-    ? theme.colors.blueGreen80
-    : theme.colors.green40
+  return theme.colors.greenColor
 }
 
 // WeakMap allows garbage collection when themes are no longer referenced.

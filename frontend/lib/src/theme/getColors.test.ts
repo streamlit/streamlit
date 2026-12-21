@@ -16,11 +16,16 @@
 
 import { transparentize } from "color2k"
 
+import { CustomThemeConfig } from "@streamlit/protobuf"
+
 import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
+import { createTheme, CUSTOM_THEME_NAME } from "~lib/theme/utils"
 
 import {
   computeDerivedColors,
+  getDecreasingRed,
   getDividerColors,
+  getIncreasingGreen,
   getMarkdownTextColors,
   getThemeBackgroundColors,
   hasLightBackgroundColor,
@@ -292,6 +297,43 @@ describe("getMarkdownTextColors", () => {
     expect(result.purple).toBe(colors.purple80)
     expect(result.gray).toBe(colors.grayTextColor)
     expect(result.primary).toBe(colors.primary)
+  })
+})
+
+describe("getIncreasingGreen and getDecreasingRed", () => {
+  it.each([
+    ["light", lightTheme],
+    ["dark", darkTheme],
+  ])("return the named green and red of the %s theme", (_, theme) => {
+    const { greenColor, redColor } = theme.emotion.colors
+
+    expect(getIncreasingGreen(theme.emotion)).toBe(greenColor)
+    expect(getDecreasingRed(theme.emotion)).toBe(redColor)
+  })
+
+  it("follow a configured greenColor and redColor", () => {
+    const customTheme = createTheme(
+      CUSTOM_THEME_NAME,
+      new CustomThemeConfig({ greenColor: "#1a7f37", redColor: "#cf222e" })
+    )
+
+    expect(getIncreasingGreen(customTheme.emotion)).toBe("#1a7f37")
+    expect(getDecreasingRed(customTheme.emotion)).toBe("#cf222e")
+  })
+
+  it("keep the base theme's red when only greenColor is configured", () => {
+    const customTheme = createTheme(
+      CUSTOM_THEME_NAME,
+      new CustomThemeConfig({
+        base: CustomThemeConfig.BaseTheme.DARK,
+        greenColor: "#1a7f37",
+      })
+    )
+
+    expect(getIncreasingGreen(customTheme.emotion)).toBe("#1a7f37")
+    expect(getDecreasingRed(customTheme.emotion)).toBe(
+      darkTheme.emotion.colors.redColor
+    )
   })
 })
 

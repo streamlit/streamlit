@@ -245,7 +245,8 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
   `theme.chartSequentialColors`. These are the same palettes used by `st.plotly_chart`,
   `st.vega_lite_chart`, and `st.altair_chart`, and they are partially customizable through the
   config options `theme.chartCategoricalColors` and `theme.chartSequentialColors`. Candlesticks
-  use the same rising green and falling red as `st.plotly_chart`.
+  use the theme's `greenColor` (rising) and `redColor` (falling), like `st.plotly_chart` and
+  `st.metric` deltas.
 - **Typography** — title, axis labels, legend, and tooltip use Streamlit's font family and sizes.
 - **Time labels** — on a `type: "time"` `xAxis`/`yAxis`, the axis tooltip header and axis
   pointer labels show a midnight value as a date (`2026-08-18`). ECharts picks one precision

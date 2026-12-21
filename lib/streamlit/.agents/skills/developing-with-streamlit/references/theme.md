@@ -205,10 +205,10 @@ Choose a `primaryColor` dark enough for white primary-button text.
 
 ```toml
 [theme]
-redColor = "#cf222e"
+redColor = "#cf222e"               # Also falling candles and waterfall steps
 orangeColor = "#bf8700"
 yellowColor = "#dbab09"
-greenColor = "#1a7f37"
+greenColor = "#1a7f37"             # Also rising candles and waterfall steps
 blueColor = "#0969da"
 violetColor = "#8250df"
 grayColor = "#57606a"

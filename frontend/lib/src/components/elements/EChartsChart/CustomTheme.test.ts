@@ -378,6 +378,22 @@ describe("buildStreamlitEChartsTheme", () => {
     }
   )
 
+  it("colors candles with the theme's configured greenColor and redColor", () => {
+    const customColorsTheme = {
+      ...theme,
+      colors: { ...theme.colors, greenColor: "#1a7f37", redColor: "#cf222e" },
+    }
+    const candlestick = buildStreamlitEChartsTheme(customColorsTheme)
+      .candlestick as { itemStyle: Record<string, unknown> }
+
+    expect(candlestick.itemStyle).toEqual({
+      color: "#1a7f37",
+      borderColor: "#1a7f37",
+      color0: "#cf222e",
+      borderColor0: "#cf222e",
+    })
+  })
+
   it("fills line markers on a dark background only", () => {
     // ECharts fills its hollow default marker with white, which reads as a
     // white dot in dark mode but as hollow on a light background.

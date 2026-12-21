@@ -1787,7 +1787,9 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Red color used in the basic color palette.
+        Red color used in the basic color palette. Charts also use it for
+        falling candlesticks in `st.echarts_chart` and `st.plotly_chart` and
+        for decreasing steps in Plotly waterfall charts.
 
         By default, this is #d94a57 for the light theme and #f2919a for the
         dark theme.
@@ -1879,7 +1881,9 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Green color used in the basic color palette.
+        Green color used in the basic color palette. Charts also use it for
+        rising candlesticks in `st.echarts_chart` and `st.plotly_chart` and
+        for increasing steps in Plotly waterfall charts.
 
         By default, this is #079464 for the light theme and #7ed5b0 for the
         dark theme.
