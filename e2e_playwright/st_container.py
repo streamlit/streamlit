@@ -111,35 +111,6 @@ with st.container(
     with st.container(height="content", border=True):
         st.write("content height container")
 
-# Side-by-side comparison of the page theme and a scoped theme. The `light` and
-# `dark` sections follow the page's color mode.
-with st.container(border=True, key="container_theme_compare"):
-    default_col, themed_col = st.columns(2)
-    scoped_theme: ThemeConfig = {
-        "primary_color": "#d6336c",
-        "base_radius": "full",
-        "light": {
-            "background_color": "#fff0f6",
-            "secondary_background_color": "#ffd6e7",
-            "text_color": "#4a1d33",
-        },
-        "dark": {
-            "background_color": "#2b1020",
-            "secondary_background_color": "#4a1d33",
-            "text_color": "#ffd6e7",
-        },
-    }
-    for column, theme in ((default_col, None), (themed_col, scoped_theme)):
-        with column:
-            with st.container(theme=theme, border=True):
-                st.write("Default theme" if theme is None else "Scoped theme")
-                st.button(
-                    "Primary", type="primary", key=f"compare_button_{theme is None}"
-                )
-                st.text_input("Text", "Value", key=f"compare_text_{theme is None}")
-                st.checkbox("Checked", True, key=f"compare_check_{theme is None}")
-                st.slider("Slider", 0, 10, 4, key=f"compare_slider_{theme is None}")
-
 col1, col2 = st.columns(2)
 
 with col1:
@@ -189,3 +160,32 @@ with st.container(
     theme={"base": "dark"} if theme_toggle else None, key="container_theme_toggled"
 ):
     st.text_input("Toggled input", key="container_theme_toggled_input")
+
+# Side-by-side comparison of the page theme and a scoped theme. The `light` and
+# `dark` sections follow the page's color mode.
+with st.container(border=True, key="container_theme_compare"):
+    default_col, themed_col = st.columns(2)
+    scoped_theme: ThemeConfig = {
+        "primary_color": "#d6336c",
+        "base_radius": "full",
+        "light": {
+            "background_color": "#fff0f6",
+            "secondary_background_color": "#ffd6e7",
+            "text_color": "#4a1d33",
+        },
+        "dark": {
+            "background_color": "#2b1020",
+            "secondary_background_color": "#4a1d33",
+            "text_color": "#ffd6e7",
+        },
+    }
+    for column, theme in ((default_col, None), (themed_col, scoped_theme)):
+        with column:
+            with st.container(theme=theme, border=True):
+                st.write("Default theme" if theme is None else "Scoped theme")
+                st.button(
+                    "Primary", type="primary", key=f"compare_button_{theme is None}"
+                )
+                st.text_input("Text", "Value", key=f"compare_text_{theme is None}")
+                st.checkbox("Checked", True, key=f"compare_check_{theme is None}")
+                st.slider("Slider", 0, 10, 4, key=f"compare_slider_{theme is None}")

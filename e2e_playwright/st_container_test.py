@@ -195,7 +195,9 @@ def test_nested_containers(app: Page, assert_snapshot: ImageCompareFunction):
 def test_containers_in_columns(app: Page, assert_snapshot: ImageCompareFunction):
     """Test that containers render correctly within columns."""
     # Get the columns container and snapshot the entire columns layout
-    columns_container = app.get_by_test_id("stHorizontalBlock").last
+    columns_container = app.get_by_test_id("stHorizontalBlock").filter(
+        has_text="Inside container 5"
+    )
     columns_container.scroll_into_view_if_needed()
     assert_snapshot(columns_container, name="st_container-columns")
 
