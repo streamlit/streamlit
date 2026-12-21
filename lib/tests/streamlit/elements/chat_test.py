@@ -1061,6 +1061,46 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
         assert serde.validate(ChatInputValueProto()) is None
         assert serde.validate(None) is None
 
+    @parameterized.expand(
+        [
+            ("no_attachment", True, True, {}, False),
+            ("accepted_file", True, False, {"file": True}, True),
+            ("accepted_audio", False, True, {"audio": True}, True),
+            # A file or audio the widget does not accept is ignored.
+            ("ignored_file", False, True, {"file": True}, False),
+            ("ignored_audio", True, False, {"audio": True}, False),
+        ]
+    )
+    def test_validate_refuses_empty_text_without_an_attachment(
+        self,
+        _name: str,
+        accept_files: bool,
+        accept_audio: bool,
+        attached: dict[str, bool],
+        accepted: bool,
+    ) -> None:
+        """The browser sends no text only with a file or audio it accepts."""
+        serde = ChatInputSerde(accept_files=accept_files, accept_audio=accept_audio)
+        value = ChatInputValueProto(data="")
+        if attached.get("file"):
+            value.file_uploader_state.uploaded_file_info.add(file_id="f", name="a.txt")
+        if attached.get("audio"):
+            value.audio_file_info.file_id = "a"
+
+        violation = serde.validate(value)
+
+        if accepted:
+            assert violation is None
+        else:
+            assert violation == Violation(
+                "malformed",
+                {"expected": "text, unless the message carries a file or audio"},
+            )
+
+    def test_validate_accepts_whitespace_only_text(self) -> None:
+        """Text of only whitespace can be sent, as in the browser."""
+        assert ChatInputSerde().validate(ChatInputValueProto(data=" \n")) is None
+
     def test_deserialize_keeps_text_past_max_chars_with_files(self) -> None:
         """A submission that accepts files keeps its text whole too."""
         serde = ChatInputSerde(accept_files=True, max_chars=2)

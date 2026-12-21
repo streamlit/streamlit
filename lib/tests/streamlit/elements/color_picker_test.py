@@ -393,3 +393,29 @@ class ColorPickerOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.color_picker
         assert c.ignore_rerun is True
+
+
+@pytest.mark.parametrize(
+    ("text", "is_color"),
+    [
+        ("#fff", True),
+        ("#FFF", True),
+        ("#a1B2c3", True),
+        ("#ffffff\n", False),
+        ("red", False),
+        ("ffffff", False),
+        ("#ffff", False),
+        ("##fff", False),
+        ("", False),
+    ],
+)
+def test_validate_accepts_only_the_colors_the_picker_sends(
+    text: str, is_color: bool
+) -> None:
+    """#rgb and #rrggbb in either case, matched in full."""
+    violation = ColorPickerSerde("#000000").validate(text)
+    assert (violation is None) is is_color
+    if not is_color:
+        assert violation == Violation(
+            "malformed", {"expected": "a hex color as #rgb or #rrggbb"}
+        )

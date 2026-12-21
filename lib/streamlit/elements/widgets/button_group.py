@@ -29,7 +29,7 @@ from typing import (
 )
 
 from streamlit.dataframe_util import convert_anything_to_list
-from streamlit.elements.lib import agent_spec
+from streamlit.elements.lib import agent_spec, browser_text
 from streamlit.elements.lib.form_utils import current_form_id, is_in_form
 from streamlit.elements.lib.layout_utils import (
     ButtonLikeSize,
@@ -121,14 +121,14 @@ def _browser_label(label: str) -> str:
     icon arrives as it is.
     """
     first = label.split(" ", 1)[0]
-    if first == first.strip() and widget_checks.browser_trim(label) == label:
+    if first == first.strip() and browser_text.browser_trim(label) == label:
         # Rebuilding the label around its first space changes nothing, so the
         # icon lookup, which is slow for emoji, is skipped.
         return label
     icon, rest = _split_leading_icon(label)
     if not icon:
         return label
-    return widget_checks.browser_trim(f"{icon} {rest}")
+    return browser_text.browser_trim(f"{icon} {rest}")
 
 
 class _SingleSelectButtonGroupSerde(Generic[T]):

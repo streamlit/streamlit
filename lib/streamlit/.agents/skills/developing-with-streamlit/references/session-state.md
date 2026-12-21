@@ -84,11 +84,11 @@ Notes:
 
 ## Widget input constraints
 
-The server checks every value a client sends against the widget as the app rendered it, and drops a value that breaks a constraint before any callback runs, so the widget keeps its previous value. A bound URL parameter that breaks one is repaired where it can be (a reversed range is sorted, text past `max_chars` is cut) and cleared otherwise. This holds for a modified client too, so app code doesn't need to re-check these:
+The server checks every value a client sends against the widget as the app rendered it, and drops a value that breaks a constraint before any callback runs, so the widget keeps its previous value. A bound URL parameter that breaks one is repaired where it can be (a reversed `st.slider` range is sorted, text past `max_chars` is cut) and cleared otherwise. This holds for a modified client too, so app code doesn't need to re-check these:
 
 - `options` (`st.selectbox`, `st.radio`, `st.multiselect`, `st.pills`, `st.select_slider`, …), unless `accept_new_options=True` lets the user type any non-empty text, and `max_selections`
-- `min_value`/`max_value`, `max_chars`, and the shape of a date, time, color, or range
-- `required`: a client can't empty a required widget
+- `min_value`/`max_value`, `max_chars`, `st.date_input`'s `enabled_dates`/`disabled_dates`, and the shape of a date, time, color, or range
+- `required`: a client can't empty a required widget, and an `st.chat_input` message has text unless it carries a file or audio
 - `disabled`: a disabled widget accepts nothing
 - Rendering: a widget the latest run didn't render, such as a button behind `if is_admin:`, after `st.stop()`, or in a closed dialog, accepts no click or change
 
@@ -99,7 +99,7 @@ Still not enforced on the server, so check these yourself when they matter:
 - `st.data_editor` edits and column constraints, and dataframe or chart selections.
 - Custom component values: a component declares no constraints, so any value it can send is accepted.
 - Uploads to `st.file_uploader`, `st.camera_input`, `st.audio_input`, and `st.chat_input`: a file's contents, the MIME type the client reports, and a widget's own `max_upload_size`. The server checks only the file name's extension against `type`, and the size against `server.maxUploadSize`.
-- An untouched required widget: it returns its empty default (`None`, `""`, or `[]`) until the user fills it. Only the browser blocks a form submit while a required field is empty, and a required `st.pills` or `st.segmented_control` without a default can return to empty inside a form.
+- An untouched required widget: it returns its empty default (`None`, `""`, or `()`) until the user fills it. Only the browser blocks a form submit while a required field is empty, and a required `st.pills` or `st.segmented_control` without a default can return to empty inside a form.
 - Authorization, file contents, and business rules, such as whether *this* user may pick an option:
 
 ```python

@@ -198,6 +198,12 @@ class WidgetValidator(Protocol):
         """
 
 
+# Repairs the wire form of a bound widget's URL value that its validator
+# refused, usually a serde's `repair` method. It returns the repaired wire value,
+# which URL seeding validates again, or None when the value cannot be repaired.
+WidgetUrlRepairer: TypeAlias = Callable[[Any, "Violation"], Any]
+
+
 # Optional hook that allows a widget to customize how its value should be
 # presented in `st.session_state` without altering the underlying stored value
 # or callback semantics. The presenter receives the widget's base value and the
@@ -288,6 +294,11 @@ class WidgetMetadata(Generic[T]):
     # callbacks run (see `widget_checks`). None accepts anything the
     # deserializer reads.
     validator: WidgetValidator | None = field(default=None, repr=False)
+
+    # How a bound widget repairs a URL value its validator refuses, such as
+    # text cut to `max_chars`. None repairs nothing, so URL seeding clears such
+    # a parameter.
+    url_repairer: WidgetUrlRepairer | None = field(default=None, repr=False)
 
     # The wire fields a client may send. None means only `value_type`. Only a
     # widget whose frontend sends more than one field sets it, such as a

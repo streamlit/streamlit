@@ -184,9 +184,9 @@ function useStatefulWaveformControllerMock(): WaveformController {
 
 /**
  * Strings and their length in UTF-16 code units, which the browser counts as
- * `value.length` and the server as `widget_checks.utf16_length`. The same
+ * `value.length` and the server as `browser_text.utf16_length`. The same
  * strings are in `_MAX_CHARS_PARITY` in
- * lib/tests/streamlit/runtime/state/widget_checks_test.py, which checks the
+ * lib/tests/streamlit/elements/lib/browser_text_test.py, which checks the
  * server's count, and in `MAX_CHARS_PARITY` in useOnInputChange.test.ts.
  * Change all three together.
  */

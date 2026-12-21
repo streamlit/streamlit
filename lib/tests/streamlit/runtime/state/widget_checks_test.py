@@ -783,230 +783,12 @@ def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("2026-10-29", dt.date(2026, 10, 29)),
-        ("0001-01-01", dt.date(1, 1, 1)),
-        # The legacy URL layout is read by the deserializer, never sent.
-        ("2026/10/29", None),
-        ("2026-1-5", None),
-        ("20261029", None),
-        ("2026-02-30", None),
-        ("2026-10-29\n", None),
-        ("2026-10-29T00:00", None),
-        # Arabic-Indic digits, which `\d` would match.
-        (
-            "2026-10-29".translate({ord("0") + d: 0x0660 + d for d in range(10)}),
-            None,
-        ),
-    ],
-)
-def test_iso_date(text: str, expected: dt.date | None) -> None:
-    """Only the YYYY-MM-DD layout the browser sends is read."""
-    result = widget_checks.iso_date(text)
-    if expected is None:
-        assert result == Violation("malformed", {"expected": "a date as YYYY-MM-DD"})
-    else:
-        assert result == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("10:00", dt.time(10, 0)),
-        # Seconds are accepted for any step, such as step=60.
-        ("10:00:00", dt.time(10, 0)),
-        ("23:59:59", dt.time(23, 59, 59)),
-        # Python 3.14 reads hour 24 as midnight.
-        ("24:00", None),
-        ("24:00:00", None),
-        ("10:60", None),
-        ("10:00:60", None),
-        ("1:00", None),
-        ("10:00:00.5", None),
-        ("10:00\n", None),
-        ("10:00+01:00", None),
-    ],
-)
-def test_iso_time(text: str, expected: dt.time | None) -> None:
-    """HH:MM and HH:MM:SS are read; nothing else is."""
-    result = widget_checks.iso_time(text)
-    if expected is None:
-        assert isinstance(result, Violation)
-        assert result.kind == "malformed"
-    else:
-        assert result == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("2026-10-29T10:15", dt.datetime(2026, 10, 29, 10, 15)),
-        # A step that is not a whole number of minutes adds the seconds.
-        ("2026-10-29T10:15:30", dt.datetime(2026, 10, 29, 10, 15, 30)),
-        ("2026-10-29T10:15:30.5", None),
-        ("2026-10-29 10:15", None),
-        ("2026/10/29, 10:15", None),
-        ("2026-10-29", None),
-        ("2026-10-29T10:15+01:00", None),
-        ("2026-10-29T25:00", None),
-        # Python 3.14 reads hour 24 as midnight of the next day.
-        ("2026-10-29T24:00", None),
-    ],
-)
-def test_iso_datetime(text: str, expected: dt.datetime | None) -> None:
-    """Only the layouts the browser sends are read, with or without seconds."""
-    result = widget_checks.iso_datetime(text)
-    if expected is None:
-        assert isinstance(result, Violation)
-        assert result.kind == "malformed"
-    else:
-        assert result == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "is_color"),
-    [
-        ("#fff", True),
-        ("#FFF", True),
-        ("#a1B2c3", True),
-        ("#ffffff\n", False),
-        ("red", False),
-        ("ffffff", False),
-        ("#ffff", False),
-        ("##fff", False),
-        ("", False),
-    ],
-)
-def test_hex_color(text: str, is_color: bool) -> None:
-    """#rgb and #rrggbb in either case, matched in full."""
-    assert (widget_checks.hex_color(text) is None) is is_color
-
-
-@pytest.mark.parametrize(
-    ("text", "max_chars", "fits"),
-    [
-        ("abc", 3, True),
-        ("abcd", 3, False),
-        # An emoji is two UTF-16 code units, as the browser counts it.
-        ("😀", 1, False),
-        ("😀", 2, True),
-        ("😀😀", 3, False),
-        ("é", 1, True),
-        # 0 and None mean no limit, as in the browser.
-        ("x" * 100, 0, True),
-        ("x" * 100, None, True),
-        ("", 1, True),
-    ],
-)
-def test_text_length(text: str, max_chars: int | None, fits: bool) -> None:
-    """max_chars counts UTF-16 code units."""
-    result = widget_checks.text_length(text, max_chars)
-    if fits:
-        assert result is None
-    else:
-        assert result == Violation("too_long", {"max_chars": max_chars})
-
-
-# Strings and their length in UTF-16 code units, which the browser counts as
-# `value.length` and the server as `utf16_length`. The frontend's parity tables
-# check the same strings: `MAX_CHARS_PARITY` in
-# frontend/lib/src/hooks/useOnInputChange.test.ts and
-# frontend/lib/src/components/widgets/ChatInput/ChatInput.test.tsx. Change all
-# three together.
-_MAX_CHARS_PARITY: Final = [
-    pytest.param("abcde", 5, id="ascii"),
-    # 漢字のテスト, in the Basic Multilingual Plane.
-    pytest.param("\u6f22\u5b57\u306e\u30c6\u30b9\u30c8", 6, id="cjk"),
-    # Three grinning faces, each a surrogate pair.
-    pytest.param("\U0001f600\U0001f600\U0001f600", 6, id="astral_emoji"),
-    # "e" and a combining acute accent, twice.
-    pytest.param("e\u0301e\u0301", 4, id="combining_marks"),
-    # A family: woman, zero-width joiner, woman, zero-width joiner, girl.
-    pytest.param("\U0001f469\u200d\U0001f469\u200d\U0001f467", 8, id="zwj_sequence"),
-    # The German flag, two regional indicator symbols.
-    pytest.param("\U0001f1e9\U0001f1ea", 4, id="flag"),
-    pytest.param("a\nb\nc", 5, id="line_breaks"),
-    pytest.param("a\U0001f600e\u0301\n\u6f22", 7, id="mixed"),
-]
-
-
-@pytest.mark.parametrize(("text", "units"), _MAX_CHARS_PARITY)
-def test_max_chars_counts_as_the_browser_does(text: str, units: int) -> None:
-    """Text of exactly max_chars UTF-16 code units passes, and one unit more does not.
-
-    A link's text past the limit is cut without splitting a character.
-    """
-    assert widget_checks.utf16_length(text) == units
-    assert widget_checks.text_length(text, units) is None
-    assert widget_checks.text_length(text, units - 1) == Violation(
-        "too_long", {"max_chars": units - 1}
-    )
-    assert widget_checks.truncate_utf16(text, units) == text
-    cut = widget_checks.truncate_utf16(text, units - 1)
-    assert text.startswith(cut)
-    assert widget_checks.text_length(cut, units - 1) is None
-    # Only a character that does not fit is left out.
-    assert widget_checks.utf16_length(cut) >= units - 2
-
-
-def test_utf16_length_counts_astral_characters_twice() -> None:
-    """A character outside the Basic Multilingual Plane counts as two units."""
-    assert widget_checks.utf16_length("a😀é") == 4
-    assert widget_checks.utf16_length("") == 0
-
-
-@pytest.mark.parametrize(
-    ("text", "max_chars", "expected"),
-    [
-        ("abcd", 3, "abc"),
-        ("abc", 3, "abc"),
-        # The emoji does not fit in what is left, so it is left out whole.
-        ("a😀b", 2, "a"),
-        ("a😀b", 3, "a😀"),
-        ("😀😀", 3, "😀"),
-        # Short in code points, but past the limit in UTF-16 code units.
-        ("😀😀😀", 4, "😀😀"),
-    ],
-)
-def test_truncate_utf16_never_splits_a_character(
-    text: str, max_chars: int, expected: str
-) -> None:
-    """Truncated text is valid text within max_chars."""
-    truncated = widget_checks.truncate_utf16(text, max_chars)
-
-    assert truncated == expected
-    assert widget_checks.utf16_length(truncated) <= max_chars
-
-
-@pytest.mark.parametrize("max_chars", [0, None])
-def test_truncate_utf16_reads_zero_or_none_as_no_limit(max_chars: int | None) -> None:
-    """0 and None mean no limit, as in the browser, so nothing is cut."""
-    assert widget_checks.truncate_utf16("a😀" * 100, max_chars) == "a😀" * 100
-
-
-# The characters JavaScript's `trim()` removes, from Node: every code point `c`
-# with `String.fromCodePoint(c).trim() === ""`.
-_BROWSER_WHITESPACE: Final = [
-    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, *range(0x2000, 0x200B),
-    0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
-]  # fmt: skip
-
-
-@pytest.mark.parametrize(
     ("value", "empty"),
     [
         (None, True),
         ("", True),
-        (" ", True),
-        (" \t\n ", True),
-        ("".join(map(chr, _BROWSER_WHITESPACE)), True),
-        # Python's `strip()` removes these, but the browser keeps them.
-        (chr(0x1C), False),
-        (chr(0x1F), False),
-        (chr(0x85), False),
-        # The byte order mark, which the browser removes and `strip()` keeps.
-        (chr(0xFEFF), True),
+        # A widget that treats whitespace as empty trims it first.
+        (" ", False),
         (" a ", False),
         ([], True),
         ((), True),
@@ -1017,7 +799,7 @@ _BROWSER_WHITESPACE: Final = [
     ],
 )
 def test_is_empty(value: Any, empty: bool) -> None:
-    """Emptiness follows the browser: None, no items, or whitespace it trims."""
+    """None, empty text, and no items are empty; anything else is not."""
     assert widget_checks.is_empty(value) is empty
 
 
@@ -1030,17 +812,10 @@ def test_is_empty_reads_a_protobuf_array() -> None:
     assert widget_checks.is_empty(filled) is False
 
 
-def test_whitespace_matches_the_browser_trim() -> None:
-    """The whitespace set is exactly what the browser's `trim()` removes."""
-    assert sorted(map(ord, widget_checks._ECMASCRIPT_WHITESPACE)) == sorted(
-        _BROWSER_WHITESPACE
-    )
-
-
 @pytest.mark.parametrize(
     ("value", "required", "expected"),
     [
-        ("   ", True, Violation("empty_required")),
+        ("", True, Violation("empty_required")),
         (None, True, Violation("empty_required")),
         ([], True, Violation("empty_required")),
         ("a", True, None),
@@ -1066,7 +841,7 @@ def test_an_empty_required_value_is_refused_only_when_changed() -> None:
         _state(string_value=""), metadata=metadata, previous="", is_rendered=True
     )
     emptied = check_client_value(
-        _state(string_value=" "), metadata=metadata, previous="Ada", is_rendered=True
+        _state(string_value=""), metadata=metadata, previous="Ada", is_rendered=True
     )
 
     assert unchanged.violation is None

@@ -153,6 +153,24 @@ class SelectSliderSerde(Generic[T]):
         )
         return order or violation
 
+    def repair(self, wire: list[str], violation: Violation) -> list[str] | None:
+        """Replace a link's labels that name no option with the default's.
+
+        A select slider is never empty, so it holds a value of its default's
+        shape: each unknown label takes the default's label at its position.
+        Any other violation clears the parameter.
+        """
+        positions = violation.detail.get("positions")
+        if violation.kind != "not_an_option" or positions is None:
+            return None
+        default_wire = self.serialize(self.deserialize(None))
+        if len(default_wire) != len(wire):
+            return None
+        return [
+            default_wire[position] if position in positions else item
+            for position, item in enumerate(wire)
+        ]
+
     def _get_default(self, is_range: bool) -> T | tuple[T, T]:
         """Return the default value based on default_indices."""
         if is_range or len(self.default_indices) >= 2:
@@ -649,6 +667,7 @@ class SelectSliderMixin:
             deserializer=serde.deserialize,
             serializer=serde.serialize,
             validator=serde.validate,
+            url_repairer=serde.repair,
             ctx=ctx,
             value_type="string_array_value",
             disabled=disabled,

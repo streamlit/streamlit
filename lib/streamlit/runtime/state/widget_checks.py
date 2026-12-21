@@ -30,16 +30,16 @@ The checks run in this order, and the first violation wins:
 6. The widget's own validator, ``WidgetMetadata.validator``.
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
-widget with a closed set of options, ``within`` for bounds, ``iso_date`` for the
-layouts the browser sends, ``text_length`` for ``max_chars``, and ``filled`` for
-``required``.
+widget with a closed set of options, ``within`` for bounds, ``item_count`` and
+``ordered`` for ranges, and ``filled`` for ``required``. A rule only one widget
+family needs, such as the date layouts the browser sends, lives with that
+widget, and the UTF-16 count for ``max_chars`` is in
+``streamlit.elements.lib.browser_text``.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import math
-import re
 import traceback
 from collections import Counter
 from collections.abc import Sized
@@ -174,39 +174,11 @@ def _malformed(expected: str) -> Violation:
 # `expected` says what the widget takes, never what was sent.
 _NOT_FINITE: Final = _malformed("a finite number")
 _NOT_WHOLE: Final = _malformed("a whole number")
-_NOT_ISO_DATE: Final = _malformed("a date as YYYY-MM-DD")
-_NOT_ISO_TIME: Final = _malformed("a time as HH:MM or HH:MM:SS")
-_NOT_ISO_DATETIME: Final = _malformed(
-    "a date and time as YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS"
-)
-_NOT_HEX_COLOR: Final = _malformed("a hex color as #rgb or #rrggbb")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
 _EMPTY_REQUIRED: Final = Violation("empty_required")
 _UNREADABLE: Final = Violation("unreadable")
 _NOT_RENDERED: Final = Violation("not_rendered")
 _DISABLED: Final = Violation("disabled")
-
-# The characters JavaScript's `String.prototype.trim()` removes, which is how
-# the browser decides that text is empty. Python's `str.strip()` also removes
-# U+001C to U+001F and U+0085, which the browser keeps, and keeps U+FEFF, which
-# the browser removes, so it would refuse text the browser accepts.
-_ECMASCRIPT_WHITESPACE: Final = (
-    "\t\n\v\f\r \u00a0\u1680"
-    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
-    "\u2028\u2029\u202f\u205f\u3000\ufeff"
-)
-
-# The layouts the browser sends. `[0-9]` rather than `\d`, which also matches
-# the digits of other scripts. Each is matched in full, so a trailing newline
-# is refused too. The hour stops at 23 here because Python 3.14's
-# `fromisoformat` reads hour 24 as midnight, which the browser never sends.
-_ISO_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
-_ISO_TIME: Final = re.compile(rf"{_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
-_ISO_DATETIME: Final = re.compile(
-    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T{_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?"
-)
-_HEX_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
 
 # The fixed text that starts every refusal log line. The e2e parity gate looks
 # for it in the server output, through copies in e2e_playwright/conftest.py and
@@ -492,139 +464,15 @@ def ordered(values: Sequence[Any]) -> Violation | None:
     return _UNORDERED
 
 
-def iso_date(text: str) -> dt.date | Violation:
-    """Read a date in the one layout the browser sends, ``YYYY-MM-DD``.
-
-    Returns
-    -------
-    date or Violation
-        The date, or ``malformed``.
-    """
-    if _ISO_DATE.fullmatch(text):
-        try:
-            return dt.date.fromisoformat(text)
-        except ValueError:
-            pass
-    return _NOT_ISO_DATE
-
-
-def iso_time(text: str) -> dt.time | Violation:
-    """Read a time in a layout the browser sends, ``HH:MM`` or ``HH:MM:SS``.
-
-    The browser adds the seconds when ``step`` is not a whole number of
-    minutes. Either layout is accepted for any ``step``.
-
-    Returns
-    -------
-    time or Violation
-        The time, or ``malformed``.
-    """
-    if _ISO_TIME.fullmatch(text):
-        try:
-            return dt.time.fromisoformat(text)
-        except ValueError:
-            pass
-    return _NOT_ISO_TIME
-
-
-def iso_datetime(text: str) -> dt.datetime | Violation:
-    """Read a date and time in a layout the browser sends.
-
-    The browser sends ``YYYY-MM-DDTHH:MM``, and adds the seconds when ``step``
-    is not a whole number of minutes. Either layout is accepted for any
-    ``step``.
-
-    Returns
-    -------
-    datetime or Violation
-        The naive datetime, or ``malformed``.
-    """
-    if _ISO_DATETIME.fullmatch(text):
-        try:
-            return dt.datetime.fromisoformat(text)
-        except ValueError:
-            pass
-    return _NOT_ISO_DATETIME
-
-
-def hex_color(text: str) -> Violation | None:
-    """Check a hex color, ``#rgb`` or ``#rrggbb`` in either case.
-
-    Returns
-    -------
-    Violation or None
-        ``malformed``, or ``None``.
-    """
-    return None if _HEX_COLOR.fullmatch(text) else _NOT_HEX_COLOR
-
-
-def utf16_length(text: str) -> int:
-    """The length of ``text`` as a browser counts it, in UTF-16 code units.
-
-    A character outside the Basic Multilingual Plane, such as most emoji,
-    counts as two.
-    """
-    return len(text.encode("utf-16-le", "surrogatepass")) // 2
-
-
-def text_length(text: str, max_chars: int | None) -> Violation | None:
-    """Check text against a widget's ``max_chars``, counted as a browser counts it.
-
-    Parameters
-    ----------
-    text : str
-        The text the client sent.
-    max_chars : int or None
-        The most UTF-16 code units the widget takes. ``0`` or ``None`` means
-        no limit, as in the browser.
-
-    Returns
-    -------
-    Violation or None
-        ``too_long`` with ``max_chars``, or ``None``.
-    """
-    # No character takes more than two code units, so short text needs no count.
-    if not max_chars or len(text) * 2 <= max_chars:
-        return None
-    if utf16_length(text) <= max_chars:
-        return None
-    return Violation("too_long", MappingProxyType({"max_chars": max_chars}))
-
-
-def truncate_utf16(text: str, max_chars: int | None) -> str:
-    """Cut text to at most ``max_chars`` UTF-16 code units, as a browser counts them.
-
-    ``0`` or ``None`` means no limit, as in the browser. Text within the limit
-    is returned as is, after the length check ``text_length`` makes, so most
-    calls cost one comparison. A character is never split, so the result is
-    valid text that ``text_length`` accepts.
-    """
-    if not max_chars or text_length(text, max_chars) is None:
-        return text
-    units = 0
-    for index, char in enumerate(text):
-        units += 2 if ord(char) > 0xFFFF else 1
-        if units > max_chars:
-            return text[:index]
-    return text
-
-
-def browser_trim(text: str) -> str:
-    """Remove whitespace from both ends of text, as JavaScript's ``trim()`` does."""
-    return text.strip(_ECMASCRIPT_WHITESPACE)
-
-
 def is_empty(value: Any) -> bool:
     """Whether a value is empty as a ``required`` widget counts it.
 
-    ``None``, an empty list, tuple, or protobuf array, and text of only
-    whitespace are empty. Whitespace is what the browser's ``trim()`` removes,
-    so text the browser lets a user submit is never empty here.
+    ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
+    widget whose browser also treats text of only whitespace as empty, such as
+    ``st.text_input``, trims it before the check.
     """
     if value is None:
         return True
-    if isinstance(value, str):
-        return not browser_trim(value)
     if isinstance(value, Sized):
         return len(value) == 0
     return False

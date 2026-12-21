@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.proto.Common_pb2 import ChatInputValue
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
 from streamlit.testing.v1 import AppTest
@@ -1386,6 +1387,161 @@ def test_a_date_or_time_outside_its_layout_or_bounds_is_refused(
     _assert_refused_and_resynced(at, key, field, _LEGAL_TEMPORAL)
 
 
+def _available_dates_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    # 2026-03-07 and 2026-03-08 are a Saturday and a Sunday.
+    st.date_input(
+        "Weekday",
+        dt.date(2026, 3, 2),
+        disabled_dates=["saturday", "sunday"],
+        key="weekday",
+        on_change=on_change,
+        args=["weekday"],
+    )
+    st.date_input(
+        "Stay",
+        (dt.date(2026, 3, 2), dt.date(2026, 3, 6)),
+        enabled_dates=["monday", "friday"],
+        key="stay",
+        on_change=on_change,
+        args=["stay"],
+    )
+    st.datetime_input(
+        "Meeting",
+        dt.datetime(2026, 3, 2, 9, 0),
+        step=30,
+        key="meeting",
+        on_change=on_change,
+        args=["meeting"],
+    )
+
+
+_LEGAL_AVAILABLE: dict[str, dict[str, Any]] = {
+    "weekday": {"string_array_value": _labels("2026-03-04")},
+    # Monday to the next Friday: only the ends must be enabled.
+    "stay": {"string_array_value": _labels("2026-03-09", "2026-03-13")},
+    # A sub-minute step sends the seconds.
+    "meeting": {"string_array_value": _labels("2026-03-02T09:00:30")},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"),
+    [
+        ("weekday", {"string_array_value": _labels("2026-03-07")}),
+        ("stay", {"string_array_value": _labels("2026-03-09", "2026-03-10")}),
+        # A range that holds only its start checks that start.
+        ("stay", {"string_array_value": _labels("2026-03-10")}),
+    ],
+)
+def test_a_date_that_enabled_or_disabled_dates_exclude_is_refused(
+    key: str, field: dict[str, Any]
+) -> None:
+    """An unavailable date or range end runs no callback and re-syncs the browser."""
+    at = AppTest.from_function(_available_dates_app).run()
+    _send_legal_values(at, _LEGAL_AVAILABLE)
+
+    _assert_refused_and_resynced(at, key, field, _LEGAL_AVAILABLE)
+
+
+def test_a_bound_url_date_that_disabled_dates_exclude_is_cleared() -> None:
+    """A link to an unavailable date leaves the default and drops the param."""
+    script = (
+        "import datetime as dt\n"
+        "import streamlit as st\n"
+        "st.date_input('Weekday', dt.date(2026, 3, 2), "
+        "disabled_dates=['saturday', 'sunday'], key='weekday', "
+        "bind='query-params')\n"
+    )
+    at = AppTest.from_string(script)
+    at.query_params["weekday"] = "2026-03-07"
+    at.run()
+
+    assert at.session_state.weekday == dt.date(2026, 3, 2)
+    assert "weekday" not in at.query_params
+
+
+def _empty_chat_app() -> None:
+    import streamlit as st
+
+    def on_submit() -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), "chat"]
+
+    st.chat_input("Say", key="chat", on_submit=on_submit)
+    st.chat_input("Ask", key="files_chat", accept_file=True, on_submit=on_submit)
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "submitted"),
+    [
+        ("chat", "", False),
+        # The browser sends text of only whitespace.
+        ("chat", "  ", True),
+        ("files_chat", "", False),
+    ],
+)
+def test_an_empty_chat_message_is_refused(key: str, text: str, submitted: bool) -> None:
+    """The browser never sends a message with no text and no attachment."""
+    at = AppTest.from_function(_empty_chat_app).run()
+
+    at._run(
+        widget_state=forged(
+            _widget_id(at, key), chat_input_value=ChatInputValue(data=text)
+        )
+    )
+
+    assert not at.exception
+    assert at.session_state.get("calls", []) == (["chat"] if submitted else [])
+
+
+def _dismiss_app() -> None:
+    import streamlit as st
+
+    def on_dismiss() -> None:
+        st.session_state.dismissed = True
+
+    @st.dialog("Locked", dismissible=False, on_dismiss=on_dismiss)
+    def locked() -> None:
+        st.write("Choose an option to continue.")
+
+    @st.dialog("Closable", on_dismiss=on_dismiss)
+    def closable() -> None:
+        st.write("Close me.")
+
+    if st.session_state.get("which") == "locked":
+        locked()
+    else:
+        closable()
+
+
+@pytest.mark.parametrize(("which", "fires"), [("locked", False), ("closable", True)])
+def test_a_dialog_the_browser_cannot_dismiss_refuses_a_dismiss(
+    which: str, fires: bool
+) -> None:
+    """A forged dismiss of a dialog with dismissible=False runs no on_dismiss."""
+    at = AppTest.from_function(_dismiss_app)
+    at.session_state.which = which
+    at.run()
+    widget_metadata = at.session_state._state._state._new_widget_state.widget_metadata
+    trigger_ids = [
+        widget_id
+        for widget_id, metadata in widget_metadata.items()
+        if metadata.value_type == "trigger_value"
+    ]
+    assert len(trigger_ids) == 1
+
+    at._run(widget_state=forged(trigger_ids[0], trigger_value=True))
+
+    assert not at.exception
+    assert at.session_state.get("dismissed", False) is fires
+
+
 @pytest.mark.parametrize(
     ("key", "field", "expected"),
     [
@@ -1428,12 +1584,12 @@ def test_a_date_or_time_the_browser_sends_is_accepted(
         ("day", "2026/02/02", dt.date(2026, 2, 2), "2026-02-02"),
         ("day", "2027-01-01", dt.date(2026, 1, 15), None),
         ("day", "not-a-date", dt.date(2026, 1, 15), None),
-        # A reversed range is sorted, as the browser sends it.
+        # A reversed range clears the param, unlike a slider's, which is sorted.
         (
             "trip",
             ["2026-04-10", "2026-04-01"],
-            (dt.date(2026, 4, 1), dt.date(2026, 4, 10)),
-            ["2026-04-01", "2026-04-10"],
+            (dt.date(2026, 3, 1), dt.date(2026, 3, 5)),
+            None,
         ),
         (
             "trip",

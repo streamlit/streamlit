@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast, overload
 
-from streamlit.elements.lib import agent_spec
+from streamlit.elements.lib import agent_spec, browser_text
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
     Height,
@@ -83,12 +83,24 @@ def _validate_text(
     it, so a form that clears to it sends text within the limit.
     """
     # An unset value reads as the default.
+    text = value if ui_value is None else ui_value
     violation = widget_checks.filled(
-        value if ui_value is None else ui_value, required=required
+        None if text is None else browser_text.browser_trim(text), required=required
     )
     if violation is not None or ui_value is None:
         return violation
-    return widget_checks.text_length(ui_value, max_chars)
+    return browser_text.text_length(ui_value, max_chars)
+
+
+def _repair_text(wire: str | None, violation: Violation) -> str | None:
+    """Cut a link's text past ``max_chars``, as the browser counts it.
+
+    The cut never splits a character, so the repaired text passes the check.
+    Any other violation clears the parameter.
+    """
+    if violation.kind == "too_long" and isinstance(wire, str):
+        return browser_text.truncate_utf16(wire, violation.detail["max_chars"])
+    return None
 
 
 def _cut_to_max_chars(
@@ -110,7 +122,7 @@ def _cut_to_max_chars(
     text = widget_state.value
     if text is None:
         return widget_state
-    cut = widget_checks.truncate_utf16(text, max_chars)
+    cut = browser_text.truncate_utf16(text, max_chars)
     if len(cut) == len(text):
         return widget_state
     if key is not None:
@@ -146,9 +158,12 @@ class TextInputSerde:
             required=self.required,
         )
 
+    def repair(self, wire: str | None, violation: Violation) -> str | None:
+        return _repair_text(wire, violation)
+
     def deserialize(self, ui_value: str | None) -> str | None:
         # Never cuts text to max_chars: validate refuses longer text from a
-        # client, URL seeding cuts a link's text, and the widget cuts its
+        # client, repair cuts a link's text, and the widget cuts its
         # default and text app code wrote when it registers.
         return ui_value if ui_value is not None else self.value
 
@@ -169,6 +184,9 @@ class TextAreaSerde:
             max_chars=self.max_chars,
             required=self.required,
         )
+
+    def repair(self, wire: str | None, violation: Violation) -> str | None:
+        return _repair_text(wire, violation)
 
     def deserialize(self, ui_value: str | None) -> str | None:
         # Never cuts text to max_chars, as TextInputSerde.deserialize explains.
@@ -459,7 +477,11 @@ class TextWidgetsMixin:
             return ``None`` until the user provides input. Defaults to empty string.
 
         max_chars : int or None
-            Max number of characters allowed in text input.
+            The maximum number of characters that can be entered. If this is
+            ``None`` (default) or ``0``, there is no maximum. As in the
+            browser, a character outside the Basic Multilingual Plane, such as
+            most emoji, counts as two. Longer text from ``value``, Session
+            State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -938,7 +960,7 @@ class TextWidgetsMixin:
         # app code writes is after registration. The element ID above hashes
         # the default as written.
         if value is not None:
-            value = widget_checks.truncate_utf16(value, max_chars)
+            value = browser_text.truncate_utf16(value, max_chars)
 
         session_state = get_session_state().filtered_state
         if key is not None and key in session_state and session_state[key] is None:
@@ -1008,6 +1030,7 @@ class TextWidgetsMixin:
             deserializer=serde.deserialize,
             serializer=serde.serialize,
             validator=serde.validate,
+            url_repairer=serde.repair,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,
@@ -1183,7 +1206,11 @@ class TextWidgetsMixin:
             pixels. Otherwise, the minimum height is 96 pixels.
 
         max_chars : int or None
-            Maximum number of characters allowed in text area.
+            The maximum number of characters that can be entered. If this is
+            ``None`` (default) or ``0``, there is no maximum. As in the
+            browser, a character outside the Basic Multilingual Plane, such as
+            most emoji, counts as two. Longer text from ``value``, Session
+            State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -1432,7 +1459,7 @@ class TextWidgetsMixin:
         # A default past max_chars is cut before the browser shows it, as in
         # text_input. The element ID above hashes the default as written.
         if value is not None:
-            value = widget_checks.truncate_utf16(value, max_chars)
+            value = browser_text.truncate_utf16(value, max_chars)
 
         session_state = get_session_state().filtered_state
         if key is not None and key in session_state and session_state[key] is None:
@@ -1475,6 +1502,7 @@ class TextWidgetsMixin:
             deserializer=serde.deserialize,
             serializer=serde.serialize,
             validator=serde.validate,
+            url_repairer=serde.repair,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,

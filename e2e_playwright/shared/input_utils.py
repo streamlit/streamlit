@@ -42,9 +42,9 @@ _COMMON_TYPED_CHARACTERS = (
 
 # Text exactly `MAX_CHARS_PARITY_LIMIT` UTF-16 code units long, made of astral
 # emoji and combining sequences. `max_chars` counts that unit in the browser
-# (`value.length`) and on the server (`widget_checks.utf16_length`). The unit
+# (`value.length`) and on the server (`browser_text.utf16_length`). The unit
 # tables that pin each side's count are `_MAX_CHARS_PARITY` in
-# lib/tests/streamlit/runtime/state/widget_checks_test.py and `MAX_CHARS_PARITY`
+# lib/tests/streamlit/elements/lib/browser_text_test.py and `MAX_CHARS_PARITY`
 # in frontend/lib/src/hooks/useOnInputChange.test.ts.
 MAX_CHARS_PARITY_LIMIT: Final = 8
 MAX_CHARS_PARITY_TEXTS: Final = (

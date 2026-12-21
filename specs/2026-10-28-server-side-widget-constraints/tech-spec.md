@@ -14,7 +14,9 @@ a structured violation instead of acting on it. `SessionState` drops violating v
 re-syncs the browser. The agent API calls the same function before it queues a run and
 refuses the request. What a widget accepts stays inside its own implementation: a
 `validate` method on its serde, next to `serialize` and `deserialize`, registered through a
-new `WidgetMetadata.validator` callback.
+new `WidgetMetadata.validator` callback. A bound widget that can fix a link's value it
+refuses, such as text past `max_chars`, also has a `repair` method, registered as
+`WidgetMetadata.url_repairer`.
 
 ## Problem
 
@@ -276,14 +278,15 @@ class CheckResult(NamedTuple):
 | `wrong_type`, `unreadable` | integrity | drop, warning | `invalid_value` |
 | `not_an_option`, `too_many_items`, `duplicate_items` | options | drop | `invalid_value`, with the options listed |
 | `ambiguous_option` | options | **accepted**: duplicate `format_func` labels are legal, the browser sends the shared label, and the widget resolves it as today: `st.multiselect` to the first option with that label, the other option widgets to the last (`create_mappings`) | `invalid_value`, as today |
-| `out_of_range`, `bad_shape`, `malformed`, `too_long` | bounds, shapes, length | drop | `invalid_value`, with the bound |
+| `out_of_range`, `unavailable`, `bad_shape`, `malformed`, `too_long` | bounds, available dates, shapes, length | drop | `invalid_value`, with the bound or the parameter |
 | `empty_required` | `required` | drop | `invalid_value` |
 | `form_not_submitted`, `form_invalid` | forms (item 7) | drop the form's changes | `missing_form_submit`, `invalid_value` |
 
 A rejection is logged at debug level when a correct browser can cause it in a sync race:
 `not_rendered`, `disabled` (a `run_every` rerun disables the widget before the click
-lands), `not_an_option`, `too_many_items`, `out_of_range`, and `empty_required`
-(`required` is outside keyed identity). A forged value of these kinds cannot be told
+lands), `not_an_option`, `too_many_items`, `out_of_range`, `unavailable` (a keyed
+`st.date_input`'s identity is only its `format`, so a rerun can change `enabled_dates`
+under the user), and `empty_required` (`required` is outside keyed identity). A forged value of these kinds cannot be told
 apart from a race, so it is logged at debug level too. Any other rejection is logged at
 warning level, once per widget per session: `wrong_type`, `unreadable`,
 `duplicate_items`, `bad_shape`, `malformed`, and `too_long`, which a correct browser
@@ -326,6 +329,10 @@ class WidgetValidator(Protocol):
         """
 
 
+# Returns the repaired wire value of a refused URL value, or None.
+WidgetUrlRepairer: TypeAlias = Callable[[Any, Violation], Any]
+
+
 class WidgetMetadata(Generic[T]):
     deserializer: WidgetDeserializer[T]
     serializer: WidgetSerializer[T]
@@ -333,6 +340,9 @@ class WidgetMetadata(Generic[T]):
     # of a changed entry, before callbacks run, and URL seeding calls it too.
     # None accepts anything the deserializer reads.
     validator: WidgetValidator | None = None
+    # How a bound widget repairs a URL value its validator refuses. None
+    # repairs nothing, so URL seeding clears the parameter.
+    url_repairer: WidgetUrlRepairer | None = None
 ```
 
 ```python
@@ -383,9 +393,9 @@ register_widget(
 ```
 
 **`deserialize` converts and never replaces.** It keeps its conversions, such as `int()`
-or sorting a reversed range, but it no longer falls back to the default for a value
-`validate` refuses. The text serdes drop their `max_chars` slice entirely: URL seeding
-cuts a link's text, and the widget cuts its default and text app code wrote when it
+or `st.select_slider` sorting a reversed range, but it no longer falls back to the default
+for a value `validate` refuses. The text serdes drop their `max_chars` slice entirely: their
+`repair` cuts a link's text, and the widget cuts its default and text app code wrote when it
 registers (see [Other value sources](#other-value-sources-url-binding-and-session-state)).
 Check 3 compares its result with the stored
 value, so a replaced value would read as unchanged whenever the widget holds its default,
@@ -417,21 +427,29 @@ URL seeding relies on today's fallback and truncation, so it
 takes both over. It calls `validate` itself, on the deserialized value serialized again,
 after the array repairs it already makes (`_sanitize_url_array` filters, deduplicates,
 and truncates a multiselect's or button group's array until the URL-binding refactor
-below), and repairs what today's deserializers repair: text is truncated to `max_chars`,
-and an unknown `select_slider` label falls back to that position's default, because a
-widget that is never empty keeps its default's shape. It also sorts a range whose ends are
-reversed, as the browser sends it: the `st.slider` and `st.date_input` deserializers
-never sorted, so such a link used to seed the reversed range unchecked. A wrong number of
-items clears the parameter. Truncation counts
-UTF-16 code units, as the check does, and never splits a character, so a repaired value
-is valid text that always passes the check, including when a reconnect to a new session
-checks it at registration. For text with astral characters, such as emoji, that keeps
-fewer characters than today's code-point slicing, which the product spec lists as a
-behavior change. `ambiguous_option` is accepted, as at the boundary, and any other
-violation clears the parameter. So `?q=abcd` for `max_chars=3` still seeds `"abc"`,
-`?n=2.9` still seeds `2`, and an out-of-range value is still cleared. As today, a
-repaired value that equals the default clears the parameter instead of seeding it. Each
-widget makes this change in the item that gives it a validator (items 2 and 4).
+below). A refused value goes to the widget's own `repair` method, which returns the
+repaired wire value or `None`, and a repaired value is validated again. Three serdes have
+one, each repairing what its widget can:
+
+- `TextInputSerde` and `TextAreaSerde` cut text to `max_chars`, as today's deserializers
+  did. The cut counts UTF-16 code units, as the check does, and never splits a character,
+  so the repaired text always passes the check, including when a reconnect to a new
+  session checks it at registration. For text with astral characters, such as emoji, that
+  keeps fewer characters than today's code-point slicing, which the product spec lists as
+  a behavior change.
+- `SelectSliderSerde` replaces an unknown label with the default's label at that
+  position, as today's deserializer did, because a widget that is never empty keeps its
+  default's shape.
+- `SliderSerde` sorts a range whose ends are reversed, as the browser sends it. Its
+  deserializer never sorted, so such a link used to seed the reversed range unchecked.
+
+Every other violation clears the parameter, including a reversed `st.date_input` range,
+which [#17960](https://github.com/streamlit/streamlit/pull/17960) made clear the
+parameter, and a wrong number of items. `ambiguous_option` is accepted, as at the
+boundary. So `?q=abcd` for `max_chars=3` still seeds `"abc"`, `?n=2.9` still seeds `2`,
+and an out-of-range value is still cleared. As today, a repaired value that equals the
+default clears the parameter instead of seeding it. Each widget makes this change in the
+item that gives it a validator (items 2 and 4).
 
 **Why the serde is the right home:**
 
@@ -467,21 +485,32 @@ None of these differs per widget, and putting them in each serde would copy them
 times.
 
 **Shared helpers** keep serdes from repeating the same comparisons. They are small pure
-functions that return a `Violation` with its details:
+functions in `widget_checks` that return a `Violation` with its details:
 
 - `one_of(counts, value, accept_new)`,
   `items_of(counts, values, max_items, unique, accept_new, held)`
 - `within(value, min, max)`, `finite`, `whole_number`, `item_count(values, allowed)`,
   `ordered(values)`
-- `iso_date`, `iso_time`, `iso_datetime_minutes`, `hex_color`, each a full match of
-  the one layout the browser sends
-- `text_length(text, max_chars)`, `truncate_utf16(text, max_chars)`
 - `is_empty(value)`, and `filled(value, required)`, which refuses an empty value for a
   required widget
 
+A rule that only one widget family needs stays with that widget, following the
+element self-containment rule in `lib/streamlit/AGENTS.md`:
+
+- `time_widgets.py` reads the date and time layouts the browser sends, each a full
+  match, and checks `enabled_dates` and `disabled_dates`.
+- `color_picker.py` checks for `#rgb` or `#rrggbb`.
+- `elements/lib/browser_text.py` holds the text rules the browser applies, which the text
+  inputs, `st.chat_input`, and the button groups share: `text_length(text, max_chars)`
+  and `truncate_utf16(text, max_chars)` count UTF-16 code units, and `browser_trim`
+  removes what JavaScript's `trim()` removes. The text inputs trim before `filled`, so a
+  required one refuses text of only whitespace, and the button groups rebuild the label
+  the browser sends.
+
 Bound and shape details name the constraint, never the value: `out_of_range` carries
-`min_value` and `max_value`, `bad_shape` the allowed `item_counts` or `order`,
-`malformed` what the widget `expected`, and `too_long` its `max_chars`.
+`min_value` and `max_value`, `unavailable` the parameter, `enabled_dates` or
+`disabled_dates`, that excludes the date, `bad_shape` the allowed `item_counts` or
+`order`, `malformed` what the widget `expected`, and `too_long` its `max_chars`.
 
 An options serde builds its label counts (a `Counter`) lazily with a `cached_property`, so
 a browser session whose widgets never change pays nothing. Counts rather than a set,
@@ -634,6 +663,11 @@ registration-time discard of client values goes away, apart from the check of
 
 A widget that was disabled when shown and is enabled during the run is still refused.
 
+A `st.dialog` with `dismissible=False` and an `on_dismiss` callback registers its
+dismiss trigger with `disabled=True`. The browser gives the user no way to close such a
+dialog, so a forged dismiss is refused and `on_dismiss` never runs. The agent API
+already reports that trigger without an action.
+
 **A disabled widget accepts no client input from any channel.** The URL parameter of a
 disabled bound widget is ignored on initial load and on back/forward navigation, and the
 widget keeps its default or previous value. The server rewrites the parameter to the
@@ -750,11 +784,13 @@ widget ignores it, so the URL cannot be used to get around the drop. The securit
 should spell this out.
 
 **Text past `max_chars`: cut at registration, whatever its source.** Today the
-deserializer cuts text past `max_chars` from any source, so the app gets the cut text,
-but the browser shows the full text that app code wrote or the author passed as
-`value`, and its echo of that text reads as a change and fires `on_change`. Once
-deserializers stop cutting (item 4), the widgets cut it themselves, with
-`truncate_utf16`, the helper URL seeding uses:
+deserializer cuts text past `max_chars`, but only text it reads: the author's `value`
+and a link's text, so the app gets those cut at once. Text app code wrote is not
+deserialized on the run that wrote it, so the widget returns it uncut. The browser shows
+the full text, and its echo reaches the deserializer on a later rerun, which cuts it,
+reads as a change, and fires `on_change`. Once deserializers stop cutting (item 4), the
+widgets cut it themselves, with `truncate_utf16`, the helper the text serdes' `repair`
+uses:
 
 - `st.text_input` and `st.text_area` cut the author's `value` before it fills the
   proto's `default` and the serde, after the element ID has hashed it as written, so no
@@ -851,11 +887,19 @@ Items 1–3 are covered above.
   so such a range is ordered if some choice of those options is. With
   `format_func=lambda o: o[:3]` over `["jan1", "feb1", "mar1", "jan2"]`, the range Jan
   to Mar arrives as `["jan", "mar"]`, and `"jan"` resolves to `jan2`, after `mar1`.
+- `date_input` `enabled_dates` and `disabled_dates`: a date, or each end of a range, must
+  be one they leave available (`_DateAvailability.is_available`), as the browser's
+  calendar enforces. The dates between a range's ends may be unavailable, as in the
+  browser. The violation, `unavailable`, names the parameter. URL seeding clears a link
+  to an unavailable date, as the deserializer's fallback did.
 - The layouts the browser sends:
   - `date_input`: `YYYY-MM-DD`.
-  - `datetime_input`: `YYYY-MM-DDTHH:MM`, with no seconds (`calendarDateTimeToIso`).
+  - `datetime_input`: `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DDTHH:MM:SS` when `step` is not a
+    whole number of minutes (`calendarDateTimeToIso`).
   - `time_input`: `HH:MM`, or `HH:MM:SS` when `step` is not a whole number of minutes
-    (`timeToString`). Both are accepted for any `step`.
+    (`timeToString`).
+  - Both layouts are accepted for any `step`. A minute step drops the seconds when it
+    deserializes them.
   - The deserializers also read the legacy `YYYY/MM/DD` and `YYYY/MM/DD, HH:MM`, which
     only URL values use. URL seeding validates them after deserializing, so those links
     keep working.
@@ -885,6 +929,12 @@ Items 1–3 are covered above.
   when it registers (see [Other value sources](#other-value-sources-url-binding-and-session-state)),
   so `validate` has no exemption for the author's `value`: a form with
   `clear_on_submit` restores the cut default, which is within the limit.
+- `chat_input`: a message has text unless it carries a file or audio, as the browser's
+  send button requires (`value !== ""` or files attached; recorded audio is sent at
+  once). Text of only whitespace can be sent. A file or audio the widget does not
+  accept is ignored by its deserializer, so it does not count. The agent API's own
+  empty-text check goes away: a request cannot carry an attachment, so the shared check
+  refuses its empty text, naming what the widget takes.
 - The deserializers stop replacing refused values and keep their conversions, such as
   `int()`, and the text serdes stop slicing to `max_chars`. See
   [above](#where-constraints-live-in-each-widgets-serde).
@@ -1036,11 +1086,12 @@ The snapshot-based addressing checks stay first, so the existing error codes win
 they apply. Each item deletes the agent's own copy of its constraint, as listed in the
 [product spec](product-spec.md#agent-interaction-api). Item 2 deletes
 `_validate_options` and the `max_selections` half of `ElementState.max_items`, and item 4
-deletes the rest of it, the length of a range. A value a widget used to reset, sort, or
-cut is refused instead, and the error names the constraint: the `min_value` and
-`max_value` the author set, written as a request sends them (a time of day to the
-minute unless it has seconds), the item count or order of a range, the layout, such as
-`YYYY-MM-DD` or a whole number, or `max_chars`. A `required` refusal says why only where
+deletes the rest of it, the length of a range, and the agent's empty-text check for an
+`st.chat_input` message. A value a widget used to reset, sort, or cut is refused instead,
+and the error names the constraint: the `min_value` and `max_value` the author set,
+written as a request sends them (a time of day to the minute unless it has seconds), the
+`enabled_dates` or `disabled_dates` that exclude a date, the item count or order of a
+range, the layout, such as `YYYY-MM-DD` or a whole number, or `max_chars`. A `required` refusal says why only where
 the value is not plainly empty: text of only whitespace, or a date range without both
 ends.
 `ElementState.options` stays, but only as an encoding fact: for a widget with a closed
@@ -1087,7 +1138,7 @@ a client value no longer rebuilds the widget's metadata.
   repeated by "Select all", a new option on an `accept_new_options` widget, `max_chars=0`,
   and each date and time layout above.
 - **`max_chars` parity**: the same table of strings, each at its length in UTF-16 code
-  units, is checked on both sides. `_MAX_CHARS_PARITY` in `widget_checks_test.py` checks
+  units, is checked on both sides. `_MAX_CHARS_PARITY` in `browser_text_test.py` checks
   the server's count, and `MAX_CHARS_PARITY` in `useOnInputChange.test.ts` and
   `ChatInput.test.tsx` checks that the frontend accepts each string at the limit and
   refuses it one unit past. The table holds ASCII, CJK, astral emoji, combining marks,
@@ -1140,10 +1191,10 @@ a client value no longer rebuilds the widget's metadata.
   the new e2e tests cover only what a correct browser can produce: re-sync, values that
   survive a reconnect to a new session (`websocket_reconnects_test.py` only resumes the
   same session), a click, form submit, and chat message that land as the first
-  interaction after such a reconnect, a self-disabling button that returns `True`, and a
-  link that names a
-  disabled bound widget. The `run_every` hide race is timing-dependent, so a
-  session-state test replays its message order instead.
+  interaction after such a reconnect, a self-disabling button that returns `True`, a
+  link that names a disabled bound widget, and a keyed form field whose staged option a
+  rerun outside the form removed, which carries the marker. The `run_every` hide race is
+  timing-dependent, so a session-state test replays its message order instead.
 
 ## Alternatives considered
 
@@ -1171,8 +1222,8 @@ a client value no longer rebuilds the widget's metadata.
   to paper over a race we should fix instead. A hidden kill switch such as
   `server.enforceWidgetConstraints` only helps once someone has noticed a bug, so the
   plan mitigates bugs directly: the e2e parity gate, wire fields taken from what the
-  frontend sends, and items 1, 3, and 7 in separate releases. See the product spec's
-  [Rollout](product-spec.md#rollout).
+  frontend sends, and a dedicated QA pass before the one release that ships Phases 1
+  and 2. See the product spec's [Rollout](product-spec.md#rollout).
 
 ## Open questions
 

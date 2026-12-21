@@ -708,6 +708,37 @@ class WidgetWritesTest(SnapshotCase):
                     "2026-12-31T18:30, inclusive."
                 ),
             ),
+            # 2026-03-07 is a Saturday. The message names the parameter only.
+            (
+                "date_disabled_dates_exclude",
+                "weekday",
+                "2026-03-07",
+                _Refused(
+                    "'weekday' does not offer that date: its `disabled_dates` in "
+                    "`props` says which dates it takes."
+                ),
+            ),
+            ("date_disabled_dates_allow", "weekday", "2026-03-06", dt.date(2026, 3, 6)),
+            # Only a range's ends are checked, not the dates between them.
+            (
+                "range_end_enabled_dates_exclude",
+                "stay",
+                ["2026-03-09", "2026-03-10"],
+                _Refused("`enabled_dates`"),
+            ),
+            (
+                "range_across_excluded_dates",
+                "stay",
+                ["2026-03-09", "2026-03-13"],
+                (dt.date(2026, 3, 9), dt.date(2026, 3, 13)),
+            ),
+            # A sub-minute step keeps the seconds a request sends.
+            (
+                "datetime_with_seconds",
+                "meeting",
+                "2026-03-02T09:00:30",
+                dt.datetime(2026, 3, 2, 9, 0, 30),
+            ),
         ]
     )
     def test_bounds_shapes_and_lengths(
@@ -730,6 +761,21 @@ class WidgetWritesTest(SnapshotCase):
             min_value=dt.datetime(2026, 1, 1),
             max_value=dt.datetime(2026, 12, 31, 18, 30),
             key="window",
+        )
+        st.date_input(
+            "Weekday",
+            dt.date(2026, 3, 2),
+            disabled_dates=["saturday", "sunday"],
+            key="weekday",
+        )
+        st.date_input(
+            "Stay",
+            (dt.date(2026, 3, 2), dt.date(2026, 3, 6)),
+            enabled_dates=["monday", "friday"],
+            key="stay",
+        )
+        st.datetime_input(
+            "Meeting", dt.datetime(2026, 3, 2, 9, 0), step=30, key="meeting"
         )
         self._check({key: sent}, expected)
 
@@ -1137,7 +1183,9 @@ class WidgetWritesTest(SnapshotCase):
             (
                 "chat_empty_text",
                 {"key": "prompt", "value": ""},
-                _Refused("cannot be fired with empty text"),
+                _Refused(
+                    "'prompt' takes text, unless the message carries a file or audio"
+                ),
             ),
             ("chat_whitespace_is_fired", {"key": "prompt", "value": "  "}, "  "),
             ("chat_without_text", {"key": "prompt"}, _Refused("string `value`")),

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
@@ -59,6 +60,13 @@ if TYPE_CHECKING:
 # Compiled regex for validating hex colors (#RGB or #RRGGBB format)
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}){1,2}$")
 
+# The colors the picker sends, matched in full: `$` in `_HEX_COLOR_RE` also
+# matches before a trailing newline, which the picker never sends.
+_PICKER_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
+_NOT_PICKER_COLOR: Final = widget_checks.Violation(
+    "malformed", MappingProxyType({"expected": "a hex color as #rgb or #rrggbb"})
+)
+
 
 def _normalize_hex_color(color: str) -> str:
     """Add the # prefix a hex color may leave out. An empty string is kept."""
@@ -81,7 +89,7 @@ class ColorPickerSerde:
         # empty string is a value the picker never sends, so it is refused.
         if ui_value is None or ui_value == self.value:
             return None
-        return widget_checks.hex_color(ui_value)
+        return None if _PICKER_COLOR.fullmatch(ui_value) else _NOT_PICKER_COLOR
 
     def serialize(self, v: str) -> str:
         return str(v)

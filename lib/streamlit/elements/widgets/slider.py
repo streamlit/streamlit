@@ -397,6 +397,15 @@ class SliderSerde:
                 )
         return widget_checks.ordered(ui_value)
 
+    def repair(self, wire: list[float], violation: Violation) -> list[float] | None:
+        """Sort a link's reversed range, as the browser sends it.
+
+        Any other violation clears the parameter.
+        """
+        if violation.kind == "bad_shape" and violation.detail.get("order"):
+            return sorted(wire)
+        return None
+
     def deserialize(self, ui_value: list[float] | None) -> Any:
         # Converts a value, but never swaps an invalid one for the default:
         # the boundary compares the result with the stored value, and
@@ -1398,6 +1407,7 @@ class SliderMixin:
             deserializer=serde.deserialize,
             serializer=serde.serialize,
             validator=serde.validate,
+            url_repairer=serde.repair,
             ctx=ctx,
             value_type="double_array_value",
             disabled=disabled,
