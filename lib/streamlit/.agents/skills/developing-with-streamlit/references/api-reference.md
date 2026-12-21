@@ -70,7 +70,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.exception` | Display an exception. Use it to surface caught exceptions and traceback information during debugging or diagnostics. |
 | `st.expander` | Insert a multi-element container that can be expanded/collapsed. Use it for optional details that should not dominate the main page. |
 | `st.feedback` | Display a feedback widget. It supports compact user reactions such as thumbs, faces, or stars depending on configuration. |
-| `st.file_uploader` | Display a file uploader widget. It returns uploaded file objects and can support multiple files and type filtering. |
+| `st.file_uploader` | Display a file uploader widget. It returns uploaded file objects and can support multiple files and type filtering. Each returned file has a `path` attribute for libraries that only accept file paths. |
 | `st.form` | Create a form that batches elements together with a "Submit" button. Use it when several inputs should update the app together instead of on every widget change. Every form must contain at least one `st.form_submit_button`, otherwise it's non-functional. |
 | `st.form_submit_button` | Display a form submit button. It must be used inside `st.form` and triggers the form's batched submission. A form needs at least one submit button to be functional. |
 | `st.fragment` | Decorator to turn a function into a fragment which can rerun independently of the full app. Use it to reduce rerun cost for isolated interactive sections or run independent, slow sections in parallel during full app reruns. |

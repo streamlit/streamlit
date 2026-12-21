@@ -14,10 +14,15 @@
 
 from __future__ import annotations
 
+import atexit
+import os
+import re
+import shutil
+import tempfile
 import threading
 import uuid
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from streamlit import util
 from streamlit.runtime.stats import CACHE_MEMORY_FAMILY, CacheStat, group_cache_stats
@@ -30,10 +35,75 @@ from streamlit.runtime.uploaded_file_manager import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+_COPY_ROOT_PREFIX: Final = "streamlit-uploads-"
+_FALLBACK_FILE_STEM: Final = "upload"
+# Keeps file names under the 255-byte limit of common Linux file systems, and
+# full copy paths under Windows' 260-character limit once the temp directory is
+# prepended.
+_MAX_FILE_NAME_BYTES: Final = 128
+_MAX_SUFFIX_LENGTH: Final = 16
+_PATH_SEPARATORS: Final = re.compile(r"[/\\]")
+# ASCII control characters and characters Windows forbids in file names.
+_UNSAFE_FILE_NAME_CHARS: Final = re.compile(r'[\x00-\x1f\x7f<>:"|?*]')
+_WINDOWS_RESERVED_NAMES: Final = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{device}{digit}" for device in ("COM", "LPT") for digit in "0123456789¹²³"}
+)
+
+
+def _safe_file_name(name: str) -> str:
+    """Return the last segment of an upload's name as a file name valid on every OS."""
+    base = _PATH_SEPARATORS.split(name)[-1]
+    # Windows drops trailing spaces and dots. Stripping them also empties "."
+    # and "..".
+    base = _UNSAFE_FILE_NAME_CHARS.sub("_", base).rstrip(" .")
+    stem, suffix = os.path.splitext(base)
+    # A longer suffix, as in "notes.2024-final-version", isn't treated as an
+    # extension, so it counts toward the stem and can be shortened.
+    if len(suffix) > _MAX_SUFFIX_LENGTH:
+        stem, suffix = base, ""
+    max_stem_bytes = _MAX_FILE_NAME_BYTES - len(suffix.encode())
+    # Ignoring decode errors drops a multibyte character that the cut split.
+    stem = stem.encode()[:max_stem_bytes].decode(errors="ignore")
+    if not suffix:
+        # The cut can leave a trailing space or dot again.
+        stem = stem.rstrip(" .")
+    # Windows reserves device names with any extension, so "con.tar.gz" is
+    # reserved too.
+    if not stem or stem.split(".")[0].strip().upper() in _WINDOWS_RESERVED_NAMES:
+        stem = _FALLBACK_FILE_STEM
+    return stem + suffix
+
+
+def _write_file_copy(root: str, name: str, data: bytes) -> str:
+    """Write data into a new private directory under root and return the file's path."""
+    copy_dir = tempfile.mkdtemp(dir=root)
+    path = os.path.join(copy_dir, _safe_file_name(name))
+    try:
+        with open(path, "xb") as file:
+            file.write(data)
+    except BaseException:
+        shutil.rmtree(copy_dir, ignore_errors=True)
+        raise
+    return path
+
+
+def _remove_file_copy(path: str) -> None:
+    """Delete a copy together with its directory.
+
+    Removing the directory also deletes files that a library created next to
+    the copy, such as SQLite journals.
+    """
+    shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+
 
 class MemoryUploadedFileManager(UploadedFileManager):
     """Holds files uploaded by users of the running Streamlit app.
     This class can be used safely from multiple threads simultaneously.
+
+    Files are kept in memory. ``get_file_path`` also writes a copy of a file to
+    a private temporary directory on first request, and deletes the copy when
+    the file is removed or replaced, or when its session ends.
     """
 
     def __init__(self, upload_endpoint: str) -> None:
@@ -42,6 +112,9 @@ class MemoryUploadedFileManager(UploadedFileManager):
         self._total_bytes = 0
         self._file_count = 0
         self._lock = threading.Lock()
+        # Paths of the copies written by get_file_path, by session and file ID.
+        self._file_copies: dict[str, dict[str, str]] = {}
+        self._file_copy_root: str | None = None
 
     @property
     def stats_families(self) -> Sequence[str]:
@@ -87,6 +160,10 @@ class MemoryUploadedFileManager(UploadedFileManager):
                     len(file.data) for file in session_storage.values()
                 )
                 self._file_count -= len(session_storage)
+            session_copies = self._file_copies.pop(session_id, {})
+
+        for copy_path in session_copies.values():
+            _remove_file_copy(copy_path)
 
     def __repr__(self) -> str:
         return util.repr_(self)
@@ -116,6 +193,13 @@ class MemoryUploadedFileManager(UploadedFileManager):
 
             session_storage[file.file_id] = file
             self._total_bytes += len(file.data)
+            # A copy of the previous contents must not outlive them.
+            stale_copy_path = self._file_copies.get(session_id, {}).pop(
+                file.file_id, None
+            )
+
+        if stale_copy_path is not None:
+            _remove_file_copy(stale_copy_path)
 
     def remove_file(self, session_id: str, file_id: str) -> None:
         """Remove file with given file_id associated with a given session."""
@@ -123,13 +207,91 @@ class MemoryUploadedFileManager(UploadedFileManager):
             # Use `.get` instead of indexing so that removing a file for an
             # unknown session does not create an empty entry in the defaultdict.
             session_storage = self.file_storage.get(session_id)
-            if session_storage is None:
-                return
+            if session_storage is not None:
+                file = session_storage.pop(file_id, None)
+                if file is not None:
+                    self._total_bytes -= len(file.data)
+                    self._file_count -= 1
+            copy_path = self._file_copies.get(session_id, {}).pop(file_id, None)
 
-            file = session_storage.pop(file_id, None)
-            if file is not None:
-                self._total_bytes -= len(file.data)
-                self._file_count -= 1
+        if copy_path is not None:
+            _remove_file_copy(copy_path)
+
+    def get_file_path(
+        self, session_id: str, file_id: str, *, name: str, data: bytes
+    ) -> str | None:
+        """Return the path of a copy of an uploaded file on disk.
+
+        The first call for a file writes ``data`` into a new private directory,
+        to a file named after the last segment of ``name``. Later calls return
+        the same path without rewriting the file, unless the copy was deleted
+        from disk. ``remove_file``, ``add_file`` with the same file ID, and
+        ``remove_session_files`` delete the copy.
+
+        Safe to call from any thread.
+
+        Parameters
+        ----------
+        session_id
+            The ID of the session that owns the file.
+        file_id
+            The ID of the file. It identifies the copy but is never part of
+            its path.
+        name
+            The name of the file, used to name the copy.
+        data
+            The contents to write to the copy.
+
+        Returns
+        -------
+        str or None
+            The absolute path of the copy, or ``None`` if the session is unknown
+            or has ended.
+        """
+        # Check the session, not the record: st.chat_input removes its records
+        # right after reading them, and their files still need copies.
+        with self._lock:
+            if session_id not in self.file_storage:
+                return None
+            known_path = self._file_copies.get(session_id, {}).get(file_id)
+
+        if known_path is not None and os.path.isfile(known_path):
+            return known_path
+
+        # Write without holding the lock, so a large file doesn't block other
+        # sessions' uploads.
+        new_path = _write_file_copy(self._get_file_copy_root(), name, data)
+
+        stale_path: str | None
+        result: str | None
+        with self._lock:
+            current_path = self._file_copies.get(session_id, {}).get(file_id)
+            if session_id not in self.file_storage:
+                # The session ended while the copy was written.
+                stale_path, result = new_path, None
+            elif current_path is not None and current_path != known_path:
+                # Another thread published a copy first.
+                stale_path, result = new_path, current_path
+            else:
+                # The first copy, or the replacement for one deleted from disk.
+                self._file_copies.setdefault(session_id, {})[file_id] = new_path
+                stale_path, result = known_path, new_path
+
+        if stale_path is not None:
+            _remove_file_copy(stale_path)
+        return result
+
+    def _get_file_copy_root(self) -> str:
+        """Return the private temporary directory that holds this manager's copies."""
+        with self._lock:
+            # Recreate the directory if a temp cleaner on a long-running server
+            # deleted it. Session shutdown deletes the copies and atexit deletes
+            # this directory; after a hard kill, the OS temp cleaner removes
+            # what's left.
+            if self._file_copy_root is None or not os.path.isdir(self._file_copy_root):
+                self._file_copy_root = tempfile.mkdtemp(prefix=_COPY_ROOT_PREFIX)
+                atexit.register(shutil.rmtree, self._file_copy_root, ignore_errors=True)
+            return self._file_copy_root
 
     def get_upload_urls(
         self, session_id: str, file_names: Sequence[str]

@@ -16,13 +16,34 @@
 
 from __future__ import annotations
 
+import pickle
+import tempfile
 import unittest
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+from unittest.mock import MagicMock, patch
 
+import pytest
+
+from streamlit import util
+from streamlit.errors import StreamlitAPIException
 from streamlit.proto.Common_pb2 import FileURLs as FileURLsProto
+from streamlit.runtime.caching.hashing import update_hash
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 from streamlit.runtime.stats import CACHE_MEMORY_FAMILY, CacheStat
-from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
+from streamlit.runtime.uploaded_file_manager import (
+    UploadedFile,
+    UploadedFileManager,
+    UploadedFileRec,
+)
 from tests.exception_capturing_thread import call_on_threads
+from tests.testutil import script_run_ctx_and_cleared_cache
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from streamlit.runtime.scriptrunner import ScriptRunContext
 
 FILE_1 = UploadedFileRec(file_id="url1", name="file1", type="type", data=b"file1")
 FILE_2 = UploadedFileRec(file_id="url2", name="file2", type="type", data=b"file222")
@@ -311,3 +332,117 @@ def test_uploaded_file_repr_includes_class_name() -> None:
     """repr() includes the class name."""
     uploaded = _make_uploaded_file("id-1")
     assert "UploadedFile" in repr(uploaded)
+
+
+@pytest.fixture
+def script_run_ctx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ScriptRunContext]:
+    """Attach a mock script run context whose file copies go below tmp_path."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with script_run_ctx_and_cleared_cache():
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        yield ctx
+
+
+def _add_uploaded_file(ctx: ScriptRunContext) -> UploadedFile:
+    """Add a record to the context's manager and return an UploadedFile for it."""
+    file_mgr = cast("MemoryUploadedFileManager", ctx.uploaded_file_mgr)
+    file_mgr.add_file(
+        ctx.session_id,
+        UploadedFileRec(file_id="id-1", name="file.txt", type="type", data=b"abc"),
+    )
+    return _make_uploaded_file("id-1", b"abc")
+
+
+def test_path_is_stable_across_uploaded_file_instances(
+    script_run_ctx: ScriptRunContext,
+) -> None:
+    """Each rerun creates a new UploadedFile, and all of them share one copy."""
+    first = _add_uploaded_file(script_run_ctx)
+    rerun_instance = _make_uploaded_file(first.file_id, first.getvalue())
+
+    path = first.path
+
+    assert rerun_instance.path == path
+    assert Path(path).name == "file.txt"
+    assert Path(path).read_bytes() == b"abc"
+
+
+def test_path_reflects_contents_at_first_access(
+    script_run_ctx: ScriptRunContext,
+) -> None:
+    """The copy holds the contents from the first read, independent of later writes."""
+    uploaded = _add_uploaded_file(script_run_ctx)
+    uploaded.write(b"X")
+
+    path = uploaded.path
+    uploaded.write(b"Y")
+    assert Path(path).read_bytes() == b"Xbc"
+
+    Path(path).write_bytes(b"changed on disk")
+    assert uploaded.path == path
+    assert uploaded.getvalue() == b"XYc"
+
+
+def test_repr_pickle_and_hash_do_not_write_a_copy(
+    script_run_ctx: ScriptRunContext, tmp_path: Path
+) -> None:
+    """Common object protocols don't read ``path``, and unpickling keeps the copy."""
+    uploaded = _add_uploaded_file(script_run_ctx)
+
+    repr(uploaded)
+    # The hashing that st.cache_data applies to UploadedFile arguments.
+    update_hash(uploaded, util.create_fast_hasher(), cache_type=MagicMock())
+    unpickled = pickle.loads(pickle.dumps(uploaded))
+    assert list(tmp_path.iterdir()) == []
+
+    assert unpickled.path == uploaded.path
+
+
+def test_path_raises_without_script_run_context() -> None:
+    """Reading ``path`` without a script run context raises a tagged error."""
+    uploaded = _make_uploaded_file("id-1")
+
+    with (
+        patch(
+            "streamlit.runtime.uploaded_file_manager.get_script_run_ctx",
+            return_value=None,
+        ),
+        pytest.raises(StreamlitAPIException) as exc_info,
+    ):
+        _ = uploaded.path
+
+    assert exc_info.value.error_id == "uploaded-file-path-no-script-context"
+    assert "pass the returned string to other threads" in str(exc_info.value)
+
+
+def test_path_raises_for_unsupported_file_manager(
+    script_run_ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A custom uploaded file manager can't provide paths."""
+    monkeypatch.setattr(
+        script_run_ctx, "uploaded_file_mgr", MagicMock(spec=UploadedFileManager)
+    )
+    uploaded = _make_uploaded_file("id-1")
+
+    with pytest.raises(StreamlitAPIException) as exc_info:
+        _ = uploaded.path
+
+    assert exc_info.value.error_id == "uploaded-file-path-unsupported"
+    assert "getvalue()" in str(exc_info.value)
+
+
+def test_path_raises_after_session_ended(
+    script_run_ctx: ScriptRunContext, tmp_path: Path
+) -> None:
+    """No copy is written once the session's files have been removed."""
+    uploaded = _add_uploaded_file(script_run_ctx)
+    script_run_ctx.uploaded_file_mgr.remove_session_files(script_run_ctx.session_id)
+
+    with pytest.raises(StreamlitAPIException) as exc_info:
+        _ = uploaded.path
+
+    assert exc_info.value.error_id == "uploaded-file-path-session-ended"
+    assert list(tmp_path.iterdir()) == []

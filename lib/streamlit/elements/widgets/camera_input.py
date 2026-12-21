@@ -235,8 +235,9 @@ class CameraInputMixin:
         None or UploadedFile
             The ``UploadedFile`` class is a subclass of ``BytesIO``, and
             therefore is "file-like". This means you can pass an instance of it
-            anywhere a file is expected. To use this type in an annotation,
-            import it from ``streamlit.typing``.
+            anywhere a file is expected. To pass the picture to a library that
+            only accepts file paths, use its ``path`` attribute. To use this
+            type in an annotation, import it from ``streamlit.typing``.
 
         Examples
         --------
