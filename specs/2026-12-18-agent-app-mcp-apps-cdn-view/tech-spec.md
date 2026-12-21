@@ -134,8 +134,10 @@ on:
 With the setting off, nothing changes: the tools are not listed, a call to one names an
 unknown tool, and `resources/list` and `resources/read` are refused with `-32601`. The
 setting counts as on only when `server.enableAgentApi` is on too. With the agent API off,
-the endpoint refuses every request with `not_available` as before, and Streamlit starts
-without a warning about the view setting.
+the endpoint refuses every request with `not_available` as before. Streamlit still
+starts, and the startup config checks (`_check_conflicts` in `config.py`) log a warning
+that `server.enableAgentMcpApps` has no effect without `server.enableAgentApi`, as they
+do for `server.xsrfCookieSameSite="none"` without XSRF protection.
 
 #### `view_load(session_id, cursor)`
 
@@ -155,9 +157,26 @@ connection error, see [Starting the view](#starting-the-view).
   their defaults.
 - **What is sent.** The session's buffer holds the latest message of each standing kind,
   such as `new_session`, the page config, the page list, session events and
-  `script_finished`, and the deltas of the current page. `view_load` sends exactly
-  these, unchanged except for the widget values above and the fields below. Tool
-  results can be logged by the host, so it blanks what the view does not need:
+  `script_finished`, and the deltas of the current page. `view_load` sends these,
+  unchanged except for the widget values above and the changes below.
+  - The view starts as a full-app load. After a `@st.fragment` rerun, the buffered
+    `new_session` and `script_finished` are the fragment run's, and a `new_session` with
+    `metadata.run.fragment_ids` makes `App.handleNewSession` skip the full-run setup:
+    the theme, the config, and the page state. So `view_load` clears
+    `metadata.run.fragment_ids` on both, clears `metadata.delivery` on
+    `script_finished`, and reports a `FINISHED_FRAGMENT_RUN_SUCCESSFULLY` as
+    `FINISHED_SUCCESSFULLY`. No other buffered message carries run metadata.
+
+  Tool results can be logged by the host, so `view_load` also leaves out or blanks what
+  the view does not need:
+  - `page_profile` is not sent. The session buffers it while
+    `browser.gatherUsageStats` is on, the default. It is Streamlit's usage telemetry,
+    such as installed agents and skills, the OS, the timezone, Snowflake query records
+    and the agent API's usage counts, and the frontend uses it only for metrics.
+  - `metadata.agent_props` is cleared on every delta. It is the JSON description of the
+    element that the agent API builds its snapshots from, and the frontend never reads
+    it. Clearing it costs one copy of each delta in the worker thread, which encoding
+    already copies twice (serialized and base64).
   - A password `st.text_input` is replayed without its `default` and value, as the
     agent API never reports a password.
   - `new_session` is replayed without `main_script_path` and the installation IDs in
@@ -249,15 +268,21 @@ same way, see [Starting the view](#starting-the-view).
 `server.agentViewAssetsUrl` is a string option, empty by default. Empty means
 `https://app.snowflake.com/static/streamlit/<version>/`, with the running version from
 `STREAMLIT_VERSION_STRING`. Any other value must be an absolute `https` URL, or an `http`
-URL whose host is `localhost`, `127.0.0.1`, or `[::1]`. Streamlit checks this at startup,
-with its other config checks, and refuses to start otherwise. A chat host served over
-`https` blocks module scripts and stylesheets from a plain `http` origin as mixed
-content, even with valid CORS and CSP, so an `http` mirror on another host could never
-load. The value is used as given, with a trailing slash added.
+URL whose host is `localhost`, `127.0.0.1`, or `[::1]`, and it must have no userinfo
+(`user:pass@`), query string, or fragment. Streamlit checks this at startup, with its
+other config checks, and refuses to start otherwise. A chat host served over `https`
+blocks module scripts and stylesheets from a plain `http` origin as mixed content, even
+with valid CORS and CSP, so an `http` mirror on another host could never load. The
+shell appends `static/js/index.js` and the like to the URL, which a query string or
+fragment would break, and userinfo would put credentials into the shell that
+`resources/read` returns. The value is used as given, with a trailing slash added.
 
 The files at that URL must be the output of a frontend build made with
-`OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1`, and the server must send CORS
-headers for module scripts, `fetch` and fonts. The wheel's `lib/streamlit/static/` does
+`OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1`, and the server must send
+`Access-Control-Allow-Origin: *` for module scripts, `fetch` and fonts, as the CDN does.
+The view's requests come from the host's sandbox origin, which is a host-specific domain
+or `null` for an opaque sandbox, so a mirror that allows a list of origins fails. The
+requests carry no credentials, so `*` is enough. The wheel's `lib/streamlit/static/` does
 not qualify: `make frontend` builds it without those flags, so its entry files carry
 content hashes, such as `static/js/index.<hash>.js`, which the shell cannot name. A
 deployment without access to the CDN mirrors the CDN's folder for its version,
@@ -286,10 +311,19 @@ characters, since a host may refuse a result of several megabytes. `part` is 0-b
 it defaults to `0`, and a part outside `0` to `parts - 1` is refused with
 `invalid_request`. The lookup does not check which session holds the file. A file ID
 is derived from the file's content, so a caller can only name a file it already knows,
-as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, a new constant of
-200,000,000 bytes, is refused with `invalid_request`. So is any file when a
-deployment plugs in its own media storage, which cannot return files, and a URL that
-names no file the app still has.
+as with the `/media/` route. Refusals reuse the codes of `get_data` on the same
+endpoint, each with a message of its own:
+
+- `result_too_large` for a file over `MAX_MEDIA_BYTES`, a new constant of 200,000,000
+  bytes.
+- `read_unsupported` for any file when a deployment plugs in its own media storage,
+  which cannot return files.
+- `unknown_file` for a `name` that is not a media URL, or names a file the app no
+  longer stores.
+
+A large file takes many calls: 200 MB is about 267 parts of 750,000 bytes each. The
+view reads the parts of one file in parallel, with no budget across files, and a large
+video or audio file loads slowly. That is a known limitation of v1.
 Nothing else is served through it: not the frontend, fonts, or icons, which load from the
 assets URL.
 
@@ -321,7 +355,12 @@ this order, before the app creates its `ConnectionManager`:
    `AutoRerun` from `st.fragment(run_every=...)` nor the page's `run_every` from
    `st.set_page_config`, since every rerun it would request is dropped.
 2. `overrideEmbedSearch("?embed=true")` makes the app embedded, because the view's frame
-   has no URL to carry the option.
+   has no URL to carry the option. For the same reason, `startMcpView` replaces
+   `window.history.pushState` and `replaceState` with functions that do nothing, so the
+   app keeps its page and query params in its own state only. A frame such as
+   `about:srcdoc` cannot rewrite its URL, and `App.tsx`'s URL updates
+   (`maybeUpdatePageUrl`, `applyQueryStringToUrl`) and widgets bound to query params
+   would otherwise throw a `SecurityError`.
 3. `overrideMapStyle(rasterBasemap)` swaps the default basemap, see [Maps](#maps).
 4. `reportSize` tells the host the content's height with `ui/notifications/size-changed`,
    and the host sizes the frame from it. The product spec's expand control is a
@@ -372,7 +411,10 @@ the Mapbox hosts.
 Elements that cannot work in the sandbox fail as they do in a browser that blocks them:
 GraphViz (WebAssembly), custom components v1 (nested frames from the app's origin), and
 bidirectional components (module URLs from the app's origin). Uploads, `st.login`, and
-page navigation need paths the view does not have yet. Plotly map traces
+page navigation need paths the view does not have yet. External links, from Markdown,
+`st.link_button` and `LinkColumn` cells, open a new browsing context with
+`target="_blank"` or `window.open`, which a host sandbox without `allow-popups` blocks
+without a message. v1 does not route them through `ui/open-link`. Plotly map traces
 (`scattermap`, `choroplethmap`, `densitymap`, and the `*mapbox` traces that
 `mapboxCompat.ts` rewrites to them) draw their Carto vector basemap and their data
 through plotly.js's bundled MapLibre. That needs the blocked worker, and
