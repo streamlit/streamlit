@@ -44,10 +44,13 @@ function loaded(cursor: string | null, messages: ForwardMsg[] = []): unknown {
   return { cursor, messages: messages.map(encodeForward) }
 }
 
-function makeHost(handler: Handler): { host: McpViewHost; calls: Call[] } {
+function makeHost(
+  handler: Handler,
+  sessionId: Promise<string> = Promise.resolve(SESSION_ID)
+): { host: McpViewHost; calls: Call[] } {
   const calls: Call[] = []
   const host: McpViewHost = {
-    sessionId: Promise.resolve(SESSION_ID),
+    sessionId,
     callTool: async (name, args) => {
       const call = { name, args }
       calls.push(call)
@@ -96,8 +99,8 @@ interface Setup {
   onConnectionError: Mock
 }
 
-function setup(handler: Handler): Setup {
-  const { host, calls } = makeHost(handler)
+function setup(handler: Handler, sessionId?: Promise<string>): Setup {
+  const { host, calls } = makeHost(handler, sessionId)
   const onMessage = vi.fn()
   const states: ConnectionState[] = []
   const onConnectionError = vi.fn()
@@ -167,13 +170,30 @@ describe("McpBridgeConnection", () => {
       await flush()
       polls.answer(loaded(null, [new ForwardMsg({ newSession: {} })]))
       await flush()
-      connection.disconnect()
 
       expect(order).toEqual([
         "state:CONNECTING",
         "message:newSession",
         "state:CONNECTED",
       ])
+      connection.disconnect()
+    })
+
+    it("fails without loading when the host does not accept the view", async () => {
+      const { calls, states, onConnectionError } = setup(
+        pollQueue().handler,
+        Promise.reject(new Error("The host did not accept the view: no"))
+      )
+      await flush()
+
+      expect(calls).toHaveLength(0)
+      expect(states).toEqual([
+        ConnectionState.CONNECTING,
+        ConnectionState.DISCONNECTED_FOREVER,
+      ])
+      expect(onConnectionError).toHaveBeenCalledWith({
+        message: "The host did not accept the view: no",
+      })
     })
 
     it("ends without an error when the session no longer exists", async () => {
@@ -201,15 +221,19 @@ describe("McpBridgeConnection", () => {
       expect(calls).toHaveLength(2)
     })
 
-    it("stops loading after disconnect", async () => {
+    it("stops loading and reports disconnected after disconnect", async () => {
       const polls = pollQueue()
-      const { connection, calls } = setup(polls.handler)
+      const { connection, calls, states } = setup(polls.handler)
       await flush()
       connection.disconnect()
       polls.answer(loaded("1"))
       await flush()
 
       expect(calls).toHaveLength(1)
+      expect(states).toEqual([
+        ConnectionState.CONNECTING,
+        ConnectionState.DISCONNECTED_FOREVER,
+      ])
     })
 
     it.each([
@@ -240,7 +264,10 @@ describe("McpBridgeConnection", () => {
 
       expect(onMessage).not.toHaveBeenCalled()
       expect(onConnectionError).not.toHaveBeenCalled()
-      expect(states).toEqual([ConnectionState.CONNECTING])
+      expect(states).toEqual([
+        ConnectionState.CONNECTING,
+        ConnectionState.DISCONNECTED_FOREVER,
+      ])
     })
   })
 

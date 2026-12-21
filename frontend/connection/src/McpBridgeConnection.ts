@@ -101,6 +101,7 @@ export class McpBridgeConnection {
 
   public disconnect(): void {
     this.stopped = true
+    this.setState(ConnectionState.DISCONNECTED_FOREVER)
   }
 
   private setState(state: ConnectionState, error?: ErrorDetails): void {
@@ -116,7 +117,17 @@ export class McpBridgeConnection {
   /** Load the session's messages, a result at a time, until the last. */
   private async receive(): Promise<void> {
     this.setState(ConnectionState.CONNECTING)
-    const sessionId = await this.props.host.sessionId
+    let sessionId: string
+    try {
+      sessionId = await this.props.host.sessionId
+    } catch (error) {
+      if (!this.stopped) {
+        this.setState(ConnectionState.DISCONNECTED_FOREVER, {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+      return
+    }
     let cursor: string | null = null
     let failures = 0
 

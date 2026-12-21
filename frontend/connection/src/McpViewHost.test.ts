@@ -88,6 +88,20 @@ describe("connectToMcpViewHost", () => {
     })
   })
 
+  it("rejects the session id when the host refuses the handshake", async () => {
+    const { win, posted, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+
+    fromHost({ jsonrpc: "2.0", id: 1, error: { message: "unsupported" } })
+
+    await expect(host.sessionId).rejects.toThrow(
+      "The host did not accept the view: unsupported"
+    )
+    expect(posted.map(message => message.method)).not.toContain(
+      "ui/notifications/initialized"
+    )
+  })
+
   it("settles the session id from the tool input", async () => {
     const { win, fromHost } = fakeWindow()
     const host = connectToMcpViewHost(win)

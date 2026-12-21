@@ -38,7 +38,8 @@ export class McpToolError extends Error {
 export interface McpViewHost {
   /**
    * The `session_id` the host passed to the tool call that the view shows.
-   * It settles when the host sends that tool call's input.
+   * It settles when the host sends that tool call's input, and rejects when
+   * the host does not accept the view.
    */
   readonly sessionId: Promise<string>
 
@@ -125,9 +126,13 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
   let sessionEnded = false
   const sessionEndedListeners: (() => void)[] = []
   let resolveSessionId: (sessionId: string) => void = () => {}
-  const sessionId = new Promise<string>(resolve => {
+  let rejectSessionId: (error: Error) => void = () => {}
+  const sessionId = new Promise<string>((resolve, reject) => {
     resolveSessionId = resolve
+    rejectSessionId = reject
   })
+  // Nothing awaits the session id of a view that is not connected yet.
+  sessionId.catch(() => {})
 
   const post = (message: JsonRpcMessage): void => {
     host.postMessage({ jsonrpc: "2.0", ...message }, "*")
@@ -212,6 +217,11 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
       if (!closed) {
         LOG.error("The host did not accept the view:", error)
       }
+      rejectSessionId(
+        new Error(
+          `The host did not accept the view: ${error instanceof Error ? error.message : String(error)}`
+        )
+      )
     }
   }
   void handshake()
