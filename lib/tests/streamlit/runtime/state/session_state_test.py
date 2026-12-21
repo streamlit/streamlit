@@ -32,6 +32,7 @@ from hypothesis import strategies as hst
 import streamlit as st
 import tests.streamlit.runtime.state.strategies as stst
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.components.v2.presentation import make_bidi_component_presenter
 from streamlit.elements.widgets.chat import ChatInputSerde, ChatInputValue
 from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
@@ -6706,6 +6707,41 @@ def test_a_refused_components_v2_value_runs_no_key_callback() -> None:
 
     assert calls == []
     assert ss["component"] == {"value": {"a": 1, "b": 2}}
+
+
+def test_a_single_callback_setting_components_v2_state_runs_its_key_callback() -> None:
+    """A Components v2 state set by an earlier callback runs that key's callback.
+
+    A reset button's callback sets the state through ``st.session_state``,
+    which the presenter writes straight into the new widget states.
+    """
+    calls: list[str] = []
+    ss: SessionState
+
+    def reset_component() -> None:
+        ss["component_key"]["value"] = 0
+
+    ss = _session_with(
+        _boundary_metadata(
+            "button", value_type="trigger_value", callback=reset_component
+        ),
+        WidgetMetadata(
+            id="component",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="json_value",
+            callbacks={"value": lambda: calls.append("value")},
+            presenter=make_bidi_component_presenter("events", "component", {"value"}),
+        ),
+        _boundary_metadata("events", value_type="json_trigger_value"),
+        old_state={"button": False, "component": {"value": 5}},
+    )
+    ss._key_id_mapper["component_key"] = "component"
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+
+    assert calls == ["value"]
+    assert ss["component_key"] == {"value": 0}
 
 
 def test_replay_capture_skips_a_refused_trigger() -> None:

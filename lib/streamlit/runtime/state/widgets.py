@@ -135,7 +135,8 @@ def register_widget(
         Checks a changed client value against the widget's own rules, usually
         the serde's ``validate`` method. It is called with the unpacked wire
         value before any callback runs, and a violation it returns drops the
-        value. If None, any value the deserializer can read is accepted.
+        value. If None, a value still has to arrive in an accepted field and
+        be readable by the deserializer, and no widget-specific rule applies.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
         whose frontend uses more than one. If None, it is only ``value_type``.

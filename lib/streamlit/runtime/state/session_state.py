@@ -149,10 +149,12 @@ class Value:
     """A widget value that's not serialized. Immutable."""
 
     value: Any
-    # The WidgetState field a client value arrived in, which serializing it
-    # again writes to. None means the widget's registered `value_type`, as for
-    # a value the server set, one that arrived with no field set, or a number
-    # sent for a numeric `value_type` (see WStates.cache_value).
+    # The WidgetState field the client sent this value in. get_serialized
+    # writes the value back to that field. None means the registered
+    # `value_type`, used for:
+    # - a value the server set,
+    # - a value sent with no field set,
+    # - a number sent for a numeric `value_type` (see WStates.cache_value).
     wire_field: ValueFieldName | None = None
 
 
@@ -986,15 +988,16 @@ class SessionState:
 
         Returns
         -------
-        tuple[tuple[str, ...], frozenset[str]]
+        changed : tuple of str
             The IDs of accepted values that changed, in the order each ID first
-            appears in the message, judged on its last entry, and the IDs of
-            refused values.
+            appears in the message, judged on its last entry.
+        refused : frozenset of str
+            The IDs of refused values.
         """
         widget_state = self._new_widget_state
         metadata_by_id = widget_state.widget_metadata
         changed: list[str] = []
-        rejected: set[str] = set()
+        refused: set[str] = set()
         # The states hold this message only, with the last entry of a repeated
         # ID at the position of its first, so each ID is judged on its last
         # entry. Copied because refused entries are dropped while iterating.
@@ -1012,7 +1015,7 @@ class SessionState:
             violation = result.violation
             if violation is not None:
                 widget_state.drop(widget_id)
-                rejected.add(widget_id)
+                refused.add(widget_id)
                 widget_checks.log_violation(
                     widget_id, violation, warned=self._warned_widget_ids
                 )
@@ -1023,7 +1026,7 @@ class SessionState:
             widget_state.cache_value(widget_id, result.value, state.WhichOneof("value"))
             if result.changed:
                 changed.append(widget_id)
-        return tuple(changed), frozenset(rejected)
+        return tuple(changed), frozenset(refused)
 
     def _call_callbacks(
         self,
@@ -1037,7 +1040,8 @@ class SessionState:
 
         ``changed_widget_ids`` are the accepted client values that changed, in
         the order each ID first appears in the message. Single callbacks run in
-        that order, and then the multi-callback widgets do, again in that order.
+        that order. The multi-callback widgets then dispatch on every stored
+        value, including one a single callback set.
         ``refused_widget_ids`` are the values the boundary check refused, which
         replay capture leaves out.
         """
@@ -1075,10 +1079,11 @@ class SessionState:
                 functools.partial(self._new_widget_state.call_callback, wid),
             )
 
-        # Path 2: multiple callbacks. Only changed values reach it: a refused
-        # Components v2 value is dropped, so diffing what is left against the
-        # old map would fire every key's callback.
-        for wid in changed_widget_ids:
+        # Path 2: multiple callbacks. Read after Path 1, because a single
+        # callback can set a Components v2 state through st.session_state, and
+        # that change runs the state key's callback. A refused value was
+        # dropped, so it is not here.
+        for wid in list(self._new_widget_state.states.keys()):
             metadata = self._new_widget_state.widget_metadata.get(wid)
             if metadata is None or metadata.callbacks is None or metadata.disabled:
                 continue

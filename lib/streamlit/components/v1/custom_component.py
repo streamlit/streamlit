@@ -41,7 +41,8 @@ if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
     from streamlit.runtime.state.common import ValueFieldName, WidgetCallback
 
-# The wire fields a component's frontend may send its value in.
+# The wire fields a component's frontend sends its value in: JSON, bytes, or
+# an Arrow table, chosen per message by the type of the component's value.
 _COMPONENT_VALUE_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
     {"json_value", "bytes_value", "arrow_value"}
 )
@@ -200,8 +201,6 @@ class CustomComponent(BaseCustomComponent):
                 ctx=get_script_run_ctx(),
                 on_change_handler=on_change,
                 value_type="json_value",
-                # The frontend sends JSON, bytes, or an Arrow table, chosen per
-                # message by the type of the component's value.
                 accepted_value_fields=_COMPONENT_VALUE_FIELDS,
             )
             widget_value = component_state.value

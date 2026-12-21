@@ -157,10 +157,9 @@ def pack_widget_state_value(
 ) -> WidgetStateProto:
     """Return the ``WidgetState`` that carries a serialized widget value.
 
-    This is the inverse of ``unpack_widget_state_value``: ``serialized`` is what
-    a widget's serializer returns, and ``field_name`` is the wire field to write
-    it to. With no field, or ``None`` for a scalar field, the state carries no
-    value, which is the unset form.
+    Write a widget serializer's output, ``serialized``, to ``field_name``. If
+    ``field_name`` is None, or ``serialized`` is None for a scalar field, leave
+    the value unset.
     """
     state = WidgetStateProto(id=widget_id)
     if field_name is None:
@@ -280,8 +279,8 @@ class WidgetMetadata(Generic[T]):
 
     # Checks a changed client value against the widget's own rules, usually the
     # serde's `validate` method. The boundary check calls it with the unpacked
-    # wire value before callbacks run (see `widget_checks`). None accepts any
-    # value the deserializer can read.
+    # wire value before callbacks run (see `widget_checks`). None adds no rule
+    # beyond the accepted fields and the deserializer.
     validator: WidgetValidator | None = field(default=None, repr=False)
 
     # The wire fields a client may send. None means only `value_type`. Only a
