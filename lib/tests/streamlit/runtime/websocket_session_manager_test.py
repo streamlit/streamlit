@@ -485,6 +485,18 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         assert stored_session_info.session is session_info.session
         clear.assert_not_called()
 
+    @patch(
+        "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.request_script_stop",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.register_file_watchers",
+        new=MagicMock(),
+    )
     def test_disconnect_shuts_down_logged_out_session(self) -> None:
         """disconnect_session shuts down a logged-out session instead of saving it."""
         alice = {"email": "alice@example.com"}
