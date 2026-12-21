@@ -131,14 +131,38 @@ before building the release. This ensures that Streamlit in Snowflake on
 Snowpark Container Services (SPCS) loads static assets from the CDN instead of
 serving them locally.
 
-Follow the Snowflake-internal
-[Static Assets Workflow for SiS instructions](https://docs.google.com/document/d/1iyvW4mWsUvt3G9W9CbuhvrOkNAoKsRi7yfBoZzQI6dw/edit?tab=t.0#heading=h.hgtyabu854x3)
-before continuing:
+The assets are built by the Snowflake-internal Jenkins job `Streamlit/streamlit-build`
+("Pipeline Streamlit Static Assets Build"). There is one job per environment:
 
-1. Run the workflow in preprod.
-2. Verify that the preprod `index.css` and `index.js` URLs listed in the
-   instructions return HTTP 200.
-3. Run the workflow in production.
+| Environment | Jenkins job | Asset host |
+|-------------|-------------|------------|
+| Preprod | [`streamlit-build`](https://snowpark-python-001.jenkinsdev1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `preprod.app.snowflake.com` |
+| Production | [`streamlit-build`](https://prod-001.jenkins.jenkinsprod1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `app.snowflake.com` |
+
+The production job requires access that not everyone has. If you cannot open
+it, ask a release-team member who can to run it with the same parameters.
+
+1. In the preprod job, click **Build** with:
+   - `streamlit_release_version`: the release tag, such as `1.60.0`.
+   - `is_internal_patch`: unchecked. It builds from the private
+     `snowflake-eng/streamlit-static-asset-patches` repo instead of the public
+     repo and is only for internal patch versions.
+   - `dangerous_overwrite_existing_static_assets`: unchecked. Only use it in an
+     emergency, because the CDN serves the files with `cache-control: immutable`.
+
+   Run the job only after the tag is final (see [step 4](#4-create-the-tag-and-merge-back-pr)).
+2. Verify that both preprod files return HTTP 200, replacing `<version>`:
+
+   ```bash
+   curl -sI "https://preprod.app.snowflake.com/static/streamlit/<version>/static/css/index.css"
+   curl -sI "https://preprod.app.snowflake.com/static/streamlit/<version>/static/js/index.js"
+   ```
+
+3. Run the production job with the same parameters.
+4. Verify that the production files return HTTP 200 (same commands with the
+   `app.snowflake.com` host). Before the job runs, they return HTTP 403.
+
+Continue to [Build and publish](#6-build-and-publish) only after step 4 passes.
 
 ### 6. Build and publish
 
