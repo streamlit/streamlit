@@ -289,6 +289,12 @@ sitemap PR (steps 4–10).
 
    The Anaconda team will publish the package to the default Conda channel,
    which may take a day or two.
+6. Open the sync PR in the Snowflake-internal `snowflake-eng/cortex-code-skills`
+   repo, which refreshes its bundled copy of the `developing-with-streamlit`
+   skill from the new PyPI release. Run `scripts/sync-streamlit-pypi-skills.py --version <version>`
+   there and open a PR titled `chore(streamlit): sync bundled OSS sub-skill to streamlit==<version>`.
+   That repo's docs and recent sync PRs describe the details. Patch releases
+   need this too.
 
 ## Patch release
 
