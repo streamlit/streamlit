@@ -554,9 +554,8 @@ def _watch_active_snowpark_session() -> None:
             return
         # Session.get_active_session() only reads Snowpark's in-memory session
         # list. Don't use snowflake.snowpark.context.get_active_session():
-        # Streamlit in Snowflake containers replace it with one that checks the
-        # session over the network and logs in again when there are no sessions
-        # or several.
+        # hosting environments can replace it with one that makes network
+        # calls, which would slow down every run start.
         from snowflake.snowpark.session import Session  # type: ignore[import]
 
         session = Session.get_active_session()

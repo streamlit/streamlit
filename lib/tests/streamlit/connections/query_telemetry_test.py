@@ -921,9 +921,8 @@ def test_run_start_watches_the_active_snowpark_session(
     """The active session is watched at run start, and having none is fine.
 
     ``snowflake.snowpark.context.get_active_session()`` is never called,
-    because Streamlit in Snowflake containers replace it with one that checks
-    the session over the network and logs in again when there are no sessions
-    or several.
+    because hosting environments can replace it with one that makes network
+    calls.
     """
     query_telemetry.install_hooks_for_run()
 
@@ -1397,10 +1396,9 @@ def test_real_snowpark_run_start_doesnt_call_a_replaced_get_active_session(
     ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch, session_count: int
 ) -> None:
     """Run start watches Snowpark's only session, and skips several, without
-    calling ``snowflake.snowpark.context.get_active_session()``. Streamlit in
-    Snowflake containers replace that with one that checks the session over the
-    network, runs ``USE WAREHOUSE`` and logs in again when there are no sessions
-    or several, which would delay every run start.
+    calling ``snowflake.snowpark.context.get_active_session()``. Hosting
+    environments can replace that with one that makes network calls, which
+    would delay every run start.
     """
     from snowflake.snowpark import Session, context
 
