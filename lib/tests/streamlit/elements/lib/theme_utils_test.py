@@ -22,7 +22,10 @@ from typing import Any
 import pytest
 
 from streamlit.elements.lib.color_util import is_theme_api_color
-from streamlit.elements.lib.theme_utils import serialize_theme_override
+from streamlit.elements.lib.theme_utils import (
+    serialize_theme_override,
+    theme_override_to_mapping,
+)
 from streamlit.errors import StreamlitInvalidParameterTypeError, StreamlitValueError
 from streamlit.proto.NewSession_pb2 import CustomThemeConfig
 
@@ -245,3 +248,26 @@ def test_invalid_palette_length_raises(key: str, palette: list[str]) -> None:
 def test_palette_colors_are_validated() -> None:
     with pytest.raises(StreamlitValueError, match="chart_sequential_colors"):
         serialize_theme_override({"chart_sequential_colors": ["red"] * 10})
+
+
+@pytest.mark.parametrize("theme", [None, {}])
+def test_empty_theme_maps_to_none(theme: Any) -> None:
+    assert theme_override_to_mapping(serialize_theme_override(theme)) is None
+
+
+@pytest.mark.parametrize(
+    "theme",
+    [
+        {"base": "light"},
+        {"base": "dark", "primary_color": "#ff4b4b", "link_underline": False},
+        {"show_widget_border": True, "base_radius": "8px"},
+        {
+            "background_color": "#ffffff",
+            "light": {"text_color": "#111111"},
+            "dark": {"background_color": "#000000", "button_radius": "full"},
+            "chart_categorical_colors": ["#ff0000", "#00ff00"],
+        },
+    ],
+)
+def test_theme_mapping_round_trips(theme: dict[str, Any]) -> None:
+    assert theme_override_to_mapping(serialize_theme_override(theme)) == theme

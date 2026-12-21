@@ -4891,3 +4891,33 @@ def test_container_excludes_card_internals() -> None:
     assert {node.key for node in at.container} == {"nested"}
     assert len(at.card) == 1
     assert [t.value for t in at.card[0].text] == ["inside", "nested"]
+
+
+def test_container_theme_round_trips() -> None:
+    """``Block.theme`` returns the mapping passed to ``st.container``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.container(key="plain"):
+            st.text("plain")
+        with st.container(key="empty", theme={}):
+            st.text("empty")
+        with st.container(
+            key="themed",
+            theme={
+                "base": "dark",
+                "primary_color": "#ff4b4b",
+                "light": {"text_color": "#111"},
+            },
+        ):
+            st.text("themed")
+
+    at = AppTest.from_function(script).run()
+    assert at.get_by_key("plain").theme is None
+    assert at.get_by_key("empty").theme is None
+    assert at.get_by_key("themed").theme == {
+        "base": "dark",
+        "primary_color": "#ff4b4b",
+        "light": {"text_color": "#111"},
+    }

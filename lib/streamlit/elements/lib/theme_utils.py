@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Final, Literal, TypedDict
+from typing import Final, Literal, TypedDict, cast
 
 from streamlit.elements.lib.color_util import is_theme_api_color
 from streamlit.errors import StreamlitInvalidParameterTypeError, StreamlitValueError
@@ -82,7 +82,10 @@ class ThemeConfig(ThemeVariantConfig, total=False):
     dark: ThemeVariantConfig
 
 
-_VARIANT_KEYS: Final[frozenset[str]] = frozenset(ThemeVariantConfig.__annotations__)
+_VARIANT_KEYS_IN_ORDER: Final[tuple[str, ...]] = tuple(
+    ThemeVariantConfig.__annotations__
+)
+_VARIANT_KEYS: Final[frozenset[str]] = frozenset(_VARIANT_KEYS_IN_ORDER)
 _ROOT_ONLY_KEYS: Final[frozenset[str]] = frozenset({"base", "light", "dark"})
 _ALLOWED_ROOT_KEYS: Final[frozenset[str]] = _VARIANT_KEYS | _ROOT_ONLY_KEYS
 _COLOR_KEYS: Final[frozenset[str]] = frozenset(
@@ -143,6 +146,34 @@ def serialize_theme_override(mapping: object) -> ThemeOverride:
         else:
             _set_variant_field(override.values, key, value)
     return override
+
+
+def theme_override_to_mapping(override: ThemeOverride) -> ThemeConfig | None:
+    """Return the author-facing mapping encoded in a ``ThemeOverride`` proto.
+
+    This is the inverse of ``serialize_theme_override``. An empty message
+    returns ``None``, matching ``theme=None`` and ``theme={}``.
+    """
+    result: dict[str, object] = {}
+    if override.HasField("base"):
+        result["base"] = "dark" if override.base == CustomThemeConfig.DARK else "light"
+    result.update(_variant_to_mapping(override.values))
+    for section_name in ("light", "dark"):
+        if override.values.HasField(section_name):
+            result[section_name] = _variant_to_mapping(
+                getattr(override.values, section_name)
+            )
+    return cast("ThemeConfig", result) if result else None
+
+
+def _variant_to_mapping(msg: CustomThemeConfig) -> dict[str, object]:
+    """Collect the variant keys that are set on ``msg``, in declaration order."""
+    set_fields = {field.name: value for field, value in msg.ListFields()}
+    return {
+        key: list(set_fields[key]) if key in _CHART_KEYS else set_fields[key]
+        for key in _VARIANT_KEYS_IN_ORDER
+        if key in set_fields
+    }
 
 
 def _require_string_key(parameter: str, key: object) -> str:

@@ -14,12 +14,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, assert_type, cast
+from typing import TYPE_CHECKING, Any, Literal, assert_type, cast
 
 # Perform type checking tests for the public ``streamlit.typing`` namespace.
 # Each export must resolve to the same type as its internal definition, so the
 # public import path type-checks identically for attribute and item access.
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from streamlit.typing import (
         ButtonColumnClickState,
         ChatInputValue,
@@ -28,6 +30,8 @@ if TYPE_CHECKING:
         EChartsState,
         PlotlyState,
         PydeckState,
+        ThemeConfig,
+        ThemeVariantConfig,
         UploadedFile,
         VegaLiteState,
     )
@@ -140,3 +144,18 @@ if TYPE_CHECKING:
     assert_type(button_column_click_state["row"], int)
     assert_type(button_column_click_state.label, str)
     assert_type(button_column_click_state["label"], str)
+
+    # =====================================================================
+    # ThemeConfig / ThemeVariantConfig: st.container(theme=...) mapping
+    # =====================================================================
+
+    theme_config = cast("ThemeConfig", object())
+    assert_type(theme_config["base"], Literal["light", "dark"])
+    assert_type(theme_config["primary_color"], str)
+    assert_type(theme_config["show_widget_border"], bool)
+    assert_type(theme_config["chart_categorical_colors"], Sequence[str])
+    assert_type(theme_config["dark"], ThemeVariantConfig)
+
+    theme_variant_config = cast("ThemeVariantConfig", object())
+    assert_type(theme_variant_config["background_color"], str)
+    assert_type(theme_variant_config["link_underline"], bool)

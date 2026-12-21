@@ -43,6 +43,7 @@ from typing import (
 from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
+from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
 from streamlit.elements.widgets.select_slider import SelectSliderSerde
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
@@ -3472,6 +3473,17 @@ class Block:
         if self.type == "form" and proto is not None:
             return cast("str", proto.form.form_id)
         return None
+
+    @property
+    def theme(self) -> ThemeConfig | None:
+        """The ``theme`` mapping passed to ``st.container``, or ``None``.
+
+        ``None`` is also returned when the mapping was empty.
+        """
+        proto = self.proto
+        if proto is None or not proto.HasField("theme"):
+            return None
+        return theme_override_to_mapping(proto.theme)
 
     def get_by_key(self, key: str) -> Node:
         """Return the unique current node with this user key.
