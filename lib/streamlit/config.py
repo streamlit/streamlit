@@ -26,6 +26,7 @@ import threading
 from collections import OrderedDict
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final, Literal
+from urllib.parse import urlsplit
 
 from streamlit import byte_util, config_util, development, env_util, file_util, util
 from streamlit.config_option import ConfigOption
@@ -1487,6 +1488,10 @@ _create_option(
         frontend's main files under fixed names, `static/js/index.js` and
         `static/css/index.css`, and allow cross-origin requests. Set it to
         use a frontend that is not on the CDN, such as a development build.
+
+        The URL must be an absolute `https` URL, or an `http` URL whose host is
+        `localhost`, `127.0.0.1` or `[::1]`. A chat application served over
+        `https` blocks files from any other `http` origin.
     """,
     default_val="",
     type_=str,
@@ -3675,13 +3680,21 @@ WebSocket connection.
     # The view declares this URL's origin to the chat host, which lets it load
     # from nowhere else, so a relative URL would leave the view blank.
     agent_view_assets_url = get_option("server.agentViewAssetsUrl")
-    if agent_view_assets_url and not re.match(
-        r"https?://[^/?#]+", str(agent_view_assets_url)
-    ):
-        raise RuntimeError(
-            "Invalid value for config option server.agentViewAssetsUrl: "
-            f'"{agent_view_assets_url}". It must be an absolute http or https URL.'
-        )
+    if agent_view_assets_url:
+        assets_parts = urlsplit(str(agent_view_assets_url))
+        # A chat host served over https blocks scripts and stylesheets from a
+        # plain http origin as mixed content, so http is only usable for a
+        # loopback host.
+        is_loopback = assets_parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        if not assets_parts.hostname or not (
+            assets_parts.scheme == "https"
+            or (assets_parts.scheme == "http" and is_loopback)
+        ):
+            raise RuntimeError(
+                "Invalid value for config option server.agentViewAssetsUrl: "
+                f'"{agent_view_assets_url}". It must be an absolute https URL, '
+                "or an http URL whose host is localhost, 127.0.0.1 or [::1]."
+            )
 
     # Warn about combinations where SameSite="none" silently has no effect or
     # requires additional setup, to avoid hard-to-debug misconfigurations.

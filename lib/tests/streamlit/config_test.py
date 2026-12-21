@@ -905,17 +905,35 @@ class ConfigTest(unittest.TestCase):
             config._check_conflicts()
 
     @parameterized.expand(
-        ["/assets/", "localhost:8600/dev", "ftp://host/x", "https://"]
+        [
+            "/assets/",
+            "localhost:8600/dev",
+            "ftp://host/x",
+            "https://",
+            "http://assets.example/dev",
+            "http://localhost.example/dev",
+            "http://10.0.0.1:8600/dev",
+        ]
     )
-    def test_check_conflicts_agent_view_assets_url_must_be_absolute(self, value):
+    def test_check_conflicts_agent_view_assets_url_must_be_https_or_loopback(
+        self, value
+    ):
         config._set_option("server.agentViewAssetsUrl", value, "test")
         with pytest.raises(RuntimeError, match=r"server.agentViewAssetsUrl"):
             config._check_conflicts()
 
-    def test_check_conflicts_agent_view_assets_url_accepts_http_urls(self):
-        config._set_option(
-            "server.agentViewAssetsUrl", "http://localhost:8600/dev", "t"
-        )
+    @parameterized.expand(
+        [
+            "https://assets.example/dev",
+            "http://localhost:8600/dev",
+            "http://127.0.0.1:8600/dev/",
+            "http://[::1]:8600/dev",
+        ]
+    )
+    def test_check_conflicts_agent_view_assets_url_accepts_https_and_loopback(
+        self, value
+    ):
+        config._set_option("server.agentViewAssetsUrl", value, "test")
         config._check_conflicts()
 
     @patch("streamlit.logger.get_logger")

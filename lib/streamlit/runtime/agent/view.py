@@ -113,6 +113,13 @@ _MAP_DOMAINS: Final = ("https://basemaps.cartocdn.com",)
 # host that embeds it (`__stMcpView`). `__WEBPACK_PUBLIC_PATH_OVERRIDE` is where
 # the build looks for the files it loads later. Both files are the build's
 # main files, which a CDN folder serves under fixed names.
+#
+# The inline script comes first, so its capture-phase `error` listener sees
+# either file fail to load (a 404, a network error or a CSP block) and shows
+# static text that names the assets URL, in place of a blank frame. Only the two
+# elements marked `data-st-shell` count, so a lazy chunk that fails once the app
+# runs fails in place, as in a browser. The text is set with `textContent`, so
+# the URL cannot add markup.
 _VIEW_HTML: Final = """\
 <!doctype html>
 <html lang="en">
@@ -120,15 +127,22 @@ _VIEW_HTML: Final = """\
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streamlit</title>
-<link rel="stylesheet" href="{assets_url}static/css/index.css">
 </head>
 <body>
 <div id="root"></div>
 <script>
 globalThis.__stMcpView = true;
 globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE = {assets_url_json};
+addEventListener("error", event => {{
+  if (event.target instanceof Element && event.target.hasAttribute("data-st-shell")) {{
+    document.getElementById("root").textContent =
+      "Streamlit could not load its frontend from " +
+      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE;
+  }}
+}}, true);
 </script>
-<script type="module" src="{assets_url}static/js/index.js"></script>
+<link rel="stylesheet" href="{assets_url}static/css/index.css" data-st-shell>
+<script type="module" src="{assets_url}static/js/index.js" data-st-shell></script>
 </body>
 </html>
 """

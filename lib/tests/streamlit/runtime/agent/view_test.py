@@ -119,6 +119,40 @@ def test_the_assets_url_cannot_break_out_of_the_view_document() -> None:
     assert "<script>1</script>" not in content["text"]
 
 
+def test_the_shell_script_precedes_the_files_it_watches() -> None:
+    [content] = view.read_resource("https://cdn.example/static/")["contents"]
+    text = content["text"]
+
+    inline = text.index("<script>")
+    stylesheet = text.index('<link rel="stylesheet"')
+    entry = text.index('<script type="module"')
+    assert text.index("<body>") < inline < stylesheet < entry
+    # Only the two files of the shell are watched, not lazy chunks.
+    assert text.count("data-st-shell") == 3  # the listener's check and both tags
+    assert (
+        'href="https://cdn.example/static/static/css/index.css" data-st-shell' in text
+    )
+    assert (
+        'src="https://cdn.example/static/static/js/index.js" data-st-shell></script>'
+        in text
+    )
+    assert 'addEventListener("error"' in text
+    assert "}, true);" in text
+    assert (
+        '"Streamlit could not load its frontend from " +\n'
+        "      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE" in text
+    )
+    # The failure text is set as text, never as markup.
+    assert "innerHTML" not in text
+
+
+def test_the_assets_url_in_the_shell_script_cannot_end_the_script() -> None:
+    [content] = view.read_resource("https://x.example/</script><b>/")["contents"]
+
+    assert content["text"].count("</script>") == 2
+    assert '"https://x.example/<\\/script><b>/"' in content["text"]
+
+
 _MEDIA_ID = "0123456789abcdef0123456789abcdef"
 
 
