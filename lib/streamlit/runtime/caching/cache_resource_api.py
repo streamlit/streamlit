@@ -425,7 +425,7 @@ class CacheResourceAPI:
 
         Cached objects can be global or session-scoped. Global resources are
         shared across all users, sessions, and reruns. Session-scoped resources are
-        scoped to the current session and are removed when the session disconnects.
+        scoped to the current session and are removed when the session ends.
         Global resources must be thread-safe. If thread safety is an issue,
         consider using a session-scoped cache or storing the resource in
         ``st.session_state`` instead.
@@ -565,13 +565,13 @@ class CacheResourceAPI:
         scope : "global" or "session"
             The scope for the resource cache. If this is ``"global"`` (default),
             the resource is cached globally. If this is ``"session"``, the
-            resource is removed from the cache when the session disconnects.
+            resource is removed from the cache when the session ends.
 
-            Because a session-scoped cache is cleared when a session disconnects,
-            an unstable network connection can cause the cache to populate
-            multiple times in a single session. If this is a problem, you might
-            consider adjusting the ``server.websocketPingInterval``
-            configuration option.
+            A session ends when its browser connection has been closed for
+            longer than the ``server.disconnectedSessionTTL`` configuration
+            option. If the browser reconnects to the session before then, the
+            cache is kept. A session-scoped resource can outlive a closed
+            browser tab by up to that duration.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cached resource once its ``ttl`` expires. This can be

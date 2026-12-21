@@ -876,6 +876,82 @@ class TestWebsocketHandlerMessageSize:
         )
 
 
+class TestWebsocketHandlerInterruptedRunWarning:
+    """Tests for the warning logged when a dropped connection stops a script run."""
+
+    @patch_config_options(
+        {"server.enableCORS": False, "server.enableXsrfProtection": False}
+    )
+    @pytest.mark.parametrize(
+        ("close_code", "is_script_running", "is_current_client", "expect_warning"),
+        [
+            (1006, True, True, True),
+            (1011, True, True, True),
+            (1001, True, True, False),
+            (1012, True, True, False),
+            (1006, False, True, False),
+            (1006, True, False, False),
+        ],
+        ids=[
+            "abnormal-close-during-run",
+            "ping-timeout-during-run",
+            "browser-left-page",
+            "server-restart",
+            "no-run-in-progress",
+            "newer-connection-took-over",
+        ],
+    )
+    def test_warns_only_when_dropped_connection_stops_run(
+        self,
+        close_code: int,
+        is_script_running: bool,
+        is_current_client: bool,
+        expect_warning: bool,
+    ) -> None:
+        """A warning names the close code when a dropped connection stops a run."""
+        mock_websocket = MagicMock()
+        mock_websocket.headers = MagicMock()
+        mock_websocket.headers.get.return_value = None
+        mock_websocket.headers.getlist.return_value = []
+        mock_websocket.cookies = {}
+        mock_websocket.accept = AsyncMock()
+        mock_websocket.receive_bytes = AsyncMock(
+            side_effect=WebSocketDisconnect(code=close_code)
+        )
+
+        mock_runtime = MagicMock()
+        mock_runtime.connect_session = MagicMock(return_value="test-session-id")
+        mock_runtime.get_app_session.return_value.is_script_running = is_script_running
+
+        handler = create_websocket_handler(mock_runtime)
+        with (
+            patch(
+                "streamlit.web.server.starlette.starlette_websocket.StarletteSessionClient"
+            ) as mock_client_class,
+            patch(
+                "streamlit.web.server.starlette.starlette_websocket._LOGGER"
+            ) as mock_logger,
+        ):
+            mock_client = MagicMock()
+            mock_client.aclose = AsyncMock()
+            mock_client_class.return_value = mock_client
+            mock_runtime.get_client.return_value = (
+                mock_client if is_current_client else MagicMock()
+            )
+
+            asyncio.run(handler(mock_websocket))
+
+        if expect_warning:
+            mock_logger.warning.assert_called_once()
+            assert mock_logger.warning.call_args.args[1] == close_code
+        else:
+            mock_logger.warning.assert_not_called()
+        # The session is disconnected whether or not the warning is logged.
+        mock_runtime.disconnect_session.assert_called_once_with(
+            "test-session-id", client=mock_client
+        )
+
+
 class TestGetSignedCookieWithChunks:
     """Tests for _get_signed_cookie_with_chunks function."""
 

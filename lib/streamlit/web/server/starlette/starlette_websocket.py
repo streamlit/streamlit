@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
@@ -62,6 +63,10 @@ _LOGGER: Final = get_logger(__name__)
 
 # WebSocket stream route path (without base URL prefix).
 _ROUTE_WEBSOCKET_STREAM: Final = "_stcore/stream"
+
+# Close codes that don't point to a connection problem: 1001 when the browser
+# leaves the page, and 1012 when the server restarts.
+_EXPECTED_CLOSE_CODES: Final = frozenset({1001, 1012})
 
 
 def _parse_subprotocols(
@@ -404,6 +409,38 @@ class StarletteSessionClient(SessionClient):
             await self._sender_task
 
 
+def _warn_if_close_stops_script_run(
+    runtime: Runtime,
+    session_id: str,
+    client: StarletteSessionClient,
+    close_code: int,
+    connected_seconds: float,
+) -> None:
+    """Warn when a dropped connection is about to stop the session's script run.
+
+    Disconnecting a session stops its script run, and the browser reruns the
+    script after it reconnects. A browser leaving the page and a server restart
+    are expected, so only other close codes are reported.
+    """
+    if close_code in _EXPECTED_CLOSE_CODES:
+        return
+    # A newer connection may have taken over the session already.
+    if runtime.get_client(session_id) is not client:
+        return
+    session = runtime.get_app_session(session_id)
+    if session is None or not session.is_script_running:
+        return
+    _LOGGER.warning(
+        "The browser connection closed (code %s) after %d seconds while a script "
+        "run was in progress. The run was stopped, and the script reruns from the "
+        "top when the browser reconnects. If connections close at a regular "
+        "interval, check the idle and connection timeouts of any proxy or load "
+        "balancer in front of Streamlit.",
+        close_code,
+        connected_seconds,
+    )
+
+
 def create_websocket_handler(runtime: Runtime) -> Any:
     """Create the WebSocket endpoint handler for client-server communication.
 
@@ -451,6 +488,9 @@ def create_websocket_handler(runtime: Runtime) -> Any:
 
         client = StarletteSessionClient(websocket)
         session_id: str | None = None
+        # Set only when the browser or the network closes the connection.
+        close_code: int | None = None
+        connected_at = time.monotonic()
 
         try:
             user_info: dict[str, Any] = {}
@@ -518,7 +558,8 @@ def create_websocket_handler(runtime: Runtime) -> Any:
             while True:
                 try:
                     data = await websocket.receive_bytes()
-                except WebSocketDisconnect:
+                except WebSocketDisconnect as exc:
+                    close_code = exc.code
                     break
                 except RuntimeError:
                     # Starlette raises RuntimeError when a text frame is received
@@ -590,13 +631,21 @@ def create_websocket_handler(runtime: Runtime) -> Any:
 
                 runtime.handle_backmsg(session_id, back_msg, client=client)
 
-        except WebSocketDisconnect:
+        except WebSocketDisconnect as exc:
             # The websocket was closed by the client,
             # we are handling it in the finally block.
-            pass
+            close_code = exc.code
         finally:
             try:
                 if session_id is not None:
+                    if close_code is not None:
+                        _warn_if_close_stops_script_run(
+                            runtime,
+                            session_id,
+                            client,
+                            close_code,
+                            time.monotonic() - connected_at,
+                        )
                     runtime.disconnect_session(session_id, client=client)
             finally:
                 # Ensure client cleanup happens even if disconnect_session raises.

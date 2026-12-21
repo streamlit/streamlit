@@ -456,6 +456,20 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         "streamlit.runtime.app_session.AppSession.register_file_watchers",
         new=MagicMock(),
     )
+    def test_disconnect_keeps_session_caches_for_reconnect(self) -> None:
+        """disconnect_session leaves session-scoped caches to the session's shutdown."""
+        session_id = self.connect_session()
+        session_info = self.session_mgr.get_session_info(session_id)
+        assert session_info is not None
+
+        with patch.object(session_info.session, "clear_session_caches") as clear:
+            self.session_mgr.disconnect_session(session_id)
+
+        stored_session_info = self.session_mgr._session_storage.get(session_id)
+        assert stored_session_info is not None
+        assert stored_session_info.session is session_info.session
+        clear.assert_not_called()
+
     def test_disconnect_shuts_down_logged_out_session(self) -> None:
         """disconnect_session shuts down a logged-out session instead of saving it."""
         alice = {"email": "alice@example.com"}

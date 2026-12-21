@@ -825,6 +825,11 @@ class AppSession:
         return self._session_state
 
     @property
+    def is_script_running(self) -> bool:
+        """Whether a script run is in progress."""
+        return self._state == AppSessionState.APP_IS_RUNNING
+
+    @property
     def page_script_hash(self) -> PageHash:
         """The script hash of the page the latest run is on, or "" before any run."""
         return self._client_state.page_script_hash

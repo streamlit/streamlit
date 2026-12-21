@@ -553,7 +553,7 @@ class CacheDataAPI:
         Cached objects can be global or session-scoped. Global cached data is
         available across all users, sessions, and reruns. Session-scoped cached
         data is only available in the current session and removed when the
-        session disconnects.
+        session ends.
 
         Cached objects are stored in "pickled" form, which means that the return
         value of a cached function must be pickleable. Each caller of the cached
@@ -676,13 +676,12 @@ class CacheDataAPI:
         scope : "global" or "session"
             The scope for the data cache. If this is ``"global"`` (default),
             the data is cached globally. If this is ``"session"``, the data is
-            removed from the cache when the session disconnects.
+            removed from the cache when the session ends.
 
-            Because a session-scoped cache is cleared when a session disconnects,
-            an unstable network connection can cause the cache to populate
-            multiple times in a single session. If this is a problem, you might
-            consider adjusting the ``server.websocketPingInterval``
-            configuration option.
+            A session ends when its browser connection has been closed for
+            longer than the ``server.disconnectedSessionTTL`` configuration
+            option. If the browser reconnects to the session before then, the
+            cache is kept.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cache entry once its ``ttl`` expires. This can be one of

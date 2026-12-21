@@ -14,21 +14,25 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+from typing import Final
 
+from streamlit.logger import get_logger
 from streamlit.runtime.caching.ttl_cache import TTLCache
 from streamlit.runtime.session_manager import SessionInfo, SessionStorage
 
-if TYPE_CHECKING:
-    from collections.abc import MutableMapping
+_LOGGER: Final = get_logger(__name__)
 
 
 class MemorySessionStorage(SessionStorage):
     """A SessionStorage that stores sessions in memory.
 
-    At most maxsize sessions are stored with a TTL of ttl seconds. This class is really
-    just a thin wrapper around a TTLCache that complies with the SessionStorage
-    protocol.
+    At most maxsize sessions are stored with a TTL of ttl seconds. This class is a
+    thin wrapper around a TTLCache that complies with the SessionStorage protocol,
+    and it shuts down each session whose TTL runs out.
+
+    Like the session manager that uses it, it must only be used on the event loop
+    thread.
     """
 
     # NOTE: The defaults for maxsize and ttl are chosen arbitrarily for now. These
@@ -56,21 +60,62 @@ class MemorySessionStorage(SessionStorage):
         ttl_seconds
             The time in seconds for an entry added to a MemorySessionStorage to live.
             After this amount of time has passed for a given entry, it becomes
-            inaccessible and will be removed eventually.
+            inaccessible and its session is shut down.
         """
 
-        self._cache: MutableMapping[str, SessionInfo] = TTLCache(
+        self._cache: TTLCache[str, SessionInfo] = TTLCache(
             maxsize=maxsize, ttl=ttl_seconds
         )
+        self._expiry_timer: asyncio.TimerHandle | None = None
 
     def get(self, session_id: str) -> SessionInfo | None:
         return self._cache.get(session_id, None)
 
     def save(self, session_info: SessionInfo) -> None:
+        _shut_down_sessions(self._cache.expire())
         self._cache[session_info.session.id] = session_info
+        self._schedule_expiry()
 
     def delete(self, session_id: str) -> None:
         del self._cache[session_id]
 
     def list(self) -> list[SessionInfo]:  # ty: ignore[invalid-type-form]
         return list(self._cache.values())
+
+    def _schedule_expiry(self) -> None:
+        """Shut down the oldest stored session when its TTL runs out.
+
+        The cache only removes expired entries when it is written to, so without
+        this timer, an expired session would keep its uploaded files and
+        session-scoped caches until another session disconnects.
+        """
+        if self._expiry_timer is not None:
+            return
+        oldest_session_id = next(iter(self._cache), None)
+        if oldest_session_id is None:
+            return
+        expires_at = self._cache.expiration(oldest_session_id)
+        if expires_at is None:  # pragma: no cover - defensive
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Without a running event loop, the next save shuts down expired
+            # sessions.
+            return
+        self._expiry_timer = loop.call_later(
+            max(expires_at - self._cache.timer(), 0), self._expire_sessions
+        )
+
+    def _expire_sessions(self) -> None:
+        self._expiry_timer = None
+        _shut_down_sessions(self._cache.expire())
+        self._schedule_expiry()
+
+
+def _shut_down_sessions(expired: list[tuple[str, SessionInfo]]) -> None:
+    for _, session_info in expired:
+        try:
+            session_info.session.shutdown()
+        except Exception:
+            _LOGGER.exception("Failed to shut down expired session")

@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from streamlit.runtime.caching.ttl_cache import TTLCache
 from streamlit.runtime.memory_session_storage import MemorySessionStorage
@@ -68,3 +68,101 @@ class MemorySessionStorageTest(unittest.TestCase):
         store._cache["baz"] = "qux"
 
         assert store.list() == ["bar", "qux"]
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _create_storage(clock: _FakeClock) -> MemorySessionStorage:
+    store = MemorySessionStorage()
+    store._cache = TTLCache(maxsize=128, ttl=10, timer=clock)
+    return store
+
+
+def _create_session_info(session_id: str) -> MagicMock:
+    session_info = MagicMock()
+    session_info.session.id = session_id
+    return session_info
+
+
+def test_save_shuts_down_expired_sessions() -> None:
+    """Saving a session shuts down stored sessions whose TTL has run out."""
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    expired = _create_session_info("expired")
+    store.save(expired)
+
+    clock.now += 11
+    current = _create_session_info("current")
+    store.save(current)
+
+    expired.session.shutdown.assert_called_once()
+    current.session.shutdown.assert_not_called()
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_timer_shuts_down_oldest_session_when_it_expires(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """One timer shuts down the oldest session at expiry, then waits for the next."""
+    loop = mock_get_running_loop.return_value
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    first = _create_session_info("first")
+    second = _create_session_info("second")
+
+    store.save(first)
+    clock.now += 4
+    store.save(second)
+
+    loop.call_later.assert_called_once_with(10, store._expire_sessions)
+
+    clock.now += 7
+    store._expire_sessions()
+
+    first.session.shutdown.assert_called_once()
+    second.session.shutdown.assert_not_called()
+    assert loop.call_later.call_args.args[0] == 3
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_timer_does_not_shut_down_resumed_session(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """A session that a reconnect removed from storage is not shut down."""
+    loop = mock_get_running_loop.return_value
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    resumed = _create_session_info("resumed")
+    store.save(resumed)
+    store.delete("resumed")
+
+    clock.now += 11
+    store._expire_sessions()
+
+    resumed.session.shutdown.assert_not_called()
+    # No new timer is scheduled while the storage is empty.
+    loop.call_later.assert_called_once()
+
+
+def test_failed_shutdown_does_not_skip_other_expired_sessions() -> None:
+    """An error shutting down one session is logged, and the others still shut down."""
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    failing = _create_session_info("failing")
+    failing.session.shutdown.side_effect = RuntimeError("boom")
+    other = _create_session_info("other")
+    store.save(failing)
+    store.save(other)
+
+    clock.now += 11
+    with patch("streamlit.runtime.memory_session_storage._LOGGER") as mock_logger:
+        store.save(_create_session_info("new"))
+
+    other.session.shutdown.assert_called_once()
+    mock_logger.exception.assert_called_once()

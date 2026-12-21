@@ -1318,6 +1318,11 @@ _create_option(
         The interval (in seconds) at which the server pings the client to keep
         the websocket connection alive.
 
+        If this is not set, the server pings every 30 seconds. The pings keep
+        proxies and load balancers from closing an idle connection, so the
+        interval must be shorter than their idle timeouts. Pings don't extend
+        a limit on the total duration of a request or connection.
+
         The default value should work for most deployments. However, if you're
         experiencing frequent disconnections in certain proxy setups (e.g.,
         "Connection error" messages), you may want to try adjusting this value.
@@ -1343,6 +1348,11 @@ _create_option(
     "server.disconnectedSessionTTL",
     description="""
         TTL in seconds for sessions whose websockets have been disconnected.
+
+        A browser that reconnects within this time keeps its session state,
+        uploaded files, and session-scoped caches. A script run that was in
+        progress when the connection closed is stopped, and the script reruns
+        after the browser reconnects.
 
         The server may choose to clean up session state, uploaded files, etc
         for a given session with no active websocket connection at any point
