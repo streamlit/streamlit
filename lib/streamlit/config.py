@@ -1805,7 +1805,10 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Red color used in the basic color palette.
+        Red color used in the basic color palette. Charts with the default
+        Streamlit theme also use it for falling candlesticks in
+        `st.echarts_chart` and `st.plotly_chart` and for decreasing steps in
+        Plotly waterfall charts.
 
         By default, this is #d94a57 for the light theme and #f2919a for the
         dark theme.
@@ -1897,7 +1900,10 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Green color used in the basic color palette.
+        Green color used in the basic color palette. Charts with the default
+        Streamlit theme also use it for rising candlesticks in
+        `st.echarts_chart` and `st.plotly_chart` and for increasing steps in
+        Plotly waterfall charts.
 
         By default, this is #079464 for the light theme and #7ed5b0 for the
         dark theme.
@@ -3012,7 +3018,8 @@ _create_theme_options(
 
         The ten colors create a diverging color scale, typically used for data
         with a meaningful midpoint. These colors apply to Plotly, Altair, and
-        Vega-Lite charts.
+        Vega-Lite charts. ECharts charts with the Streamlit theme use them for
+        visual maps whose range is centered on zero.
 
         Invalid color strings are skipped. If there are not exactly ten
         valid colors specified, Streamlit uses a default set of colors.

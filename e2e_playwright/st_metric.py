@@ -216,3 +216,10 @@ st.metric(
 
 # A string delta that contains a 0 and no other digits is neutral.
 st.metric("Zero string delta", "1.2%", "+0.0 pts", delta_color="inverse")
+
+# NaN and infinite sparkline values are shown as gaps.
+st.metric(
+    "Sparkline gaps",
+    4,
+    chart_data=[1, 2, float("nan"), float("inf"), 3, 4],
+)

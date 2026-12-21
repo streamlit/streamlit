@@ -50,8 +50,8 @@ from streamlit.runtime.state.common import (
 from streamlit.string_util import to_str
 
 if TYPE_CHECKING:
-    from builtins import ellipsis
     from collections.abc import Iterable
+    from types import EllipsisType
 
     from streamlit.delta_generator import DeltaGenerator
 
@@ -72,7 +72,7 @@ SAFE_VALUES: TypeAlias = Union[
     time,
     datetime,
     timedelta,
-    "ellipsis",
+    "EllipsisType",
     Message,
     PROTO_SCALAR_VALUE,
     None,

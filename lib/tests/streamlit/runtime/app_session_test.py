@@ -4061,6 +4061,48 @@ async def test_shutdown_from_replaced_runner_is_ignored() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("state_before_shutdown", "expected_status_msgs"),
+    [
+        # The replaced runner's run was still going, and its replacement was
+        # stopped before its own run started, so no stop event reset the state.
+        (AppSessionState.APP_IS_RUNNING, 1),
+        # A run that finished already reported it, so no extra message is sent.
+        (AppSessionState.APP_NOT_RUNNING, 0),
+    ],
+)
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_shutdown_of_current_runner_reports_not_running(
+    state_before_shutdown: AppSessionState, expected_status_msgs: int
+) -> None:
+    """Handling the current runner's SHUTDOWN marks the session as not running.
+
+    A runner stopped before its first run sends no stop event, so this ends the
+    browser's "Stopping..." state. That runner reports no client state, so the
+    session keeps the one later run_on_save reruns start from.
+    """
+    session = _create_test_session(asyncio.get_running_loop())
+    session._client_state.query_string = "a=1"
+    with patch_config_options({"runner.fastReruns": True}):
+        _start_runner(session)
+        session._state = state_before_shutdown
+        runner = _start_runner(session)
+    session.request_script_stop()
+
+    _handle_shutdown(session, runner)
+
+    assert session._state == AppSessionState.APP_NOT_RUNNING
+    assert session._client_state.query_string == "a=1"
+    status_msgs = [
+        msg.session_status_changed
+        for msg in session.flush_browser_queue()
+        if msg.HasField("session_status_changed")
+    ]
+    assert len(status_msgs) == expected_status_msgs
+    assert not any(status.script_is_running for status in status_msgs)
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("distinct_scriptrunners")
 async def test_runner_created_before_the_send_cancels_the_pending_settle() -> None:
     """A new run cancels a pending settle, and its own SHUTDOWN arms a new one."""

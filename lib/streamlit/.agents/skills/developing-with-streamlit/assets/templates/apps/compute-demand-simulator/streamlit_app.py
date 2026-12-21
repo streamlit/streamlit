@@ -215,8 +215,9 @@ def reset_levers() -> None:
 
 def saved_scenarios(product: str) -> list[tuple[str, model.Levers]]:
     """Scenarios saved in this session for ``product``, starting with two examples."""
-    scenarios: dict[str, list[tuple[str, model.Levers]]]
-    scenarios = st.session_state.setdefault("scenarios", {})
+    scenarios: dict[str, list[tuple[str, model.Levers]]] = st.session_state.setdefault(
+        "scenarios", {}
+    )
     if product not in scenarios:
         plan = model.plan_for(product)
         push = replace(plan, promo=20, marketing=plan.marketing + 10, supply=115)
