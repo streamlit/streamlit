@@ -1553,7 +1553,7 @@ export class App extends PureComponent<Props, State> {
       ),
       browserInfo,
       receivedMessages: this.receivedMessagesTracker.getRunTotals(),
-      isEmbed: isEmbed(),
+      isEmbed: isInChildFrame(),
       embedOptions: getEmbedOptions(),
       isOembed: this.isLoadedViaOembed,
     })

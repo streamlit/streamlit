@@ -110,10 +110,10 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
-  // Embed state the browser reads from its URL.
-  // Whether the app is loaded with `?embed=true`.
+  // Whether the app runs inside an iframe, regardless of URL query params.
   bool is_embed = 65;
-  // Recognized `?embed_options=` values (e.g. "dark_theme").
+  // Recognized `?embed_options=` values (e.g. "dark_theme"), read from the
+  // browser's URL.
   repeated string embed_options = 66;
   // Whether the initial app URL had `?utm_medium=oembed` (value matched
   // case-insensitively).

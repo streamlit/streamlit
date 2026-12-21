@@ -820,6 +820,8 @@ describe("App", () => {
 
   it("adds the embed state to the pageProfile event", () => {
     const originalUrl = window.location.href
+    const originalParent = window.parent
+    // `?embed=true` alone does not make the app embedded.
     window.history.replaceState(
       null,
       "",
@@ -827,9 +829,6 @@ describe("App", () => {
     )
 
     try {
-      // `isEmbed` is mocked in this file; `getEmbedOptions` and `isOembed`
-      // read the real URL.
-      vi.mocked(isEmbed).mockReturnValue(true)
       renderApp(getProps())
       const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
       const newSession = {
@@ -842,26 +841,29 @@ describe("App", () => {
       expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
         "pageProfile",
         expect.objectContaining({
-          isEmbed: true,
+          isEmbed: false,
           embedOptions: ["dark_theme"],
           isOembed: true,
         })
       )
 
+      // Running inside an iframe counts as embedded without any query params.
       // The oEmbed state is read at load, so it survives URL changes.
-      vi.mocked(isEmbed).mockReturnValue(false)
+      // @ts-expect-error - parent is typed as Window, not a partial
+      window.parent = { postMessage: vi.fn() }
       window.history.replaceState(null, "", "/")
       sendForwardMessage("pageProfile", {}, null)
       expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
         "pageProfile",
         expect.objectContaining({
-          isEmbed: false,
+          isEmbed: true,
           embedOptions: [],
           isOembed: true,
         })
       )
     } finally {
-      vi.mocked(isEmbed).mockReset()
+      window.parent = originalParent
+      Reflect.deleteProperty(window, "iFrameResizer")
       window.history.replaceState(null, "", originalUrl)
     }
   })
