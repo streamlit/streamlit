@@ -913,9 +913,16 @@ class ConfigTest(unittest.TestCase):
             "http://assets.example/dev",
             "http://localhost.example/dev",
             "http://10.0.0.1:8600/dev",
+            "https://user:pass@assets.example/dev",
+            "https://user@assets.example/dev",
+            "http://user:pass@localhost:8600/dev",
+            "https://assets.example/dev?token=1",
+            "https://assets.example/dev#top",
+            "https://assets.example/dev?",
+            "https://assets.example/dev#",
         ]
     )
-    def test_check_conflicts_agent_view_assets_url_must_be_https_or_loopback(
+    def test_check_conflicts_agent_view_assets_url_is_a_plain_https_or_loopback_url(
         self, value
     ):
         config._set_option("server.agentViewAssetsUrl", value, "test")
@@ -935,6 +942,33 @@ class ConfigTest(unittest.TestCase):
     ):
         config._set_option("server.agentViewAssetsUrl", value, "test")
         config._check_conflicts()
+
+    @patch("streamlit.logger.get_logger")
+    def test_check_conflicts_warns_when_mcp_apps_is_on_without_the_agent_api(
+        self, get_logger
+    ):
+        config._set_option("server.enableAgentApi", False, "test")
+        config._set_option("server.enableAgentMcpApps", True, "test")
+        mock_logger = get_logger()
+
+        config._check_conflicts()
+
+        warnings = _warning_text(mock_logger)
+        assert "server.enableAgentMcpApps" in warnings
+        assert "server.enableAgentApi" in warnings
+
+    @parameterized.expand([(True, True), (False, False), (True, False)])
+    @patch("streamlit.logger.get_logger")
+    def test_check_conflicts_does_not_warn_about_mcp_apps_otherwise(
+        self, agent_api, mcp_apps, get_logger
+    ):
+        config._set_option("server.enableAgentApi", agent_api, "test")
+        config._set_option("server.enableAgentMcpApps", mcp_apps, "test")
+        mock_logger = get_logger()
+
+        config._check_conflicts()
+
+        assert "enableAgentMcpApps" not in _warning_text(mock_logger)
 
     @patch("streamlit.logger.get_logger")
     def test_check_conflicts_cors_disabled_does_not_claim_an_override(self, get_logger):

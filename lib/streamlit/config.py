@@ -1490,8 +1490,9 @@ _create_option(
         use a frontend that is not on the CDN, such as a development build.
 
         The URL must be an absolute `https` URL, or an `http` URL whose host is
-        `localhost`, `127.0.0.1` or `[::1]`. A chat application served over
-        `https` blocks files from any other `http` origin.
+        `localhost`, `127.0.0.1` or `[::1]`, and must have no credentials,
+        query string or fragment. A chat application served over `https`
+        blocks files from any other `http` origin.
     """,
     default_val="",
     type_=str,
@@ -3695,6 +3696,28 @@ WebSocket connection.
                 f'"{agent_view_assets_url}". It must be an absolute https URL, '
                 "or an http URL whose host is localhost, 127.0.0.1 or [::1]."
             )
+        # The view appends file names to the URL, which a query string or a
+        # fragment would break, and the view's document carries the URL, so
+        # credentials in it would reach every host that reads the document.
+        if (
+            "@" in assets_parts.netloc
+            or "?" in str(agent_view_assets_url)
+            or "#" in str(agent_view_assets_url)
+        ):
+            raise RuntimeError(
+                "Invalid value for config option server.agentViewAssetsUrl. It "
+                "must not contain credentials (user:password@), a query string "
+                "or a fragment."
+            )
+
+    if get_option("server.enableAgentMcpApps") and not get_option(
+        "server.enableAgentApi"
+    ):
+        logger.warning(
+            "The config option 'server.enableAgentMcpApps' has no effect "
+            "because 'server.enableAgentApi' is off. Enable "
+            "'server.enableAgentApi' to serve the MCP Apps view."
+        )
 
     # Warn about combinations where SameSite="none" silently has no effect or
     # requires additional setup, to avoid hard-to-debug misconfigurations.

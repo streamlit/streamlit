@@ -546,7 +546,9 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
         no app code, and `view_media` reads a file.
         """
 
-        def refusal(exc: errors.AgentRequestError) -> Response:
+        def refusal(
+            exc: errors.AgentRequestError | errors.ReadRefusedError,
+        ) -> Response:
             reason = exc.message
             if exc.code == "unknown_session":
                 reason = mcp.unknown_session_message()
@@ -613,7 +615,7 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                 text = await asyncio.to_thread(load)
             else:
                 text = view.shown_text()
-        except errors.AgentRequestError as exc:
+        except (errors.AgentRequestError, errors.ReadRefusedError) as exc:
             return refusal(exc)
         return _jsonrpc_response(
             200, mcp.jsonrpc_result(message.id, mcp.tool_result(text, is_error=False))

@@ -201,11 +201,13 @@ ERROR_CATALOG: Final[dict[AgentErrorCode, tuple[int, str]]] = {
 }
 
 
-# Codes only the MCP endpoint's `get_data` tool returns, as code -> meaning. No
-# HTTP route answers with them, so unlike `ERROR_CATALOG` they have no status,
-# and the OpenAPI document lists them apart from the `Error` schema's `code`
-# enum. A refused read also reuses `invalid_request`, `unknown_session`, and
-# `internal_error`.
+# Codes only the MCP endpoint's tools return when they read a file, as code ->
+# meaning. No HTTP route answers with them, so unlike `ERROR_CATALOG` they have
+# no status, and the OpenAPI document lists them apart from the `Error` schema's
+# `code` enum. The meanings are those of `get_data`, which the OpenAPI document
+# and the tool's description show. `view_media` reuses the codes with messages
+# of its own. A refused read also reuses `invalid_request`, `unknown_session`,
+# and `internal_error`.
 McpErrorCode: TypeAlias = Literal[
     "unknown_file", "result_too_large", "read_unsupported"
 ]
@@ -287,3 +289,16 @@ class AgentRequestError(Exception):
         # Machine-readable fields for errors whose remedy is a choice from a
         # list, so a client does not have to parse the message to recover.
         self.details = details or {}
+
+
+class ReadRefusedError(Exception):
+    """A refused read of a file by an MCP tool (``get_data`` or ``view_media``).
+
+    ``code`` is one of ``McpErrorCode``, or one of the agent API's codes such
+    as ``internal_error``. The tool returns it as the code of its result.
+    """
+
+    def __init__(self, code: AgentErrorCode | McpErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code: AgentErrorCode | McpErrorCode = code
+        self.message = message

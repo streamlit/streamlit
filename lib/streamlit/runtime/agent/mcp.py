@@ -194,17 +194,6 @@ class GetDataArguments(NamedTuple):
     limit: Any
 
 
-class _ReadRefusedError(Exception):
-    """A refused ``get_data`` read, with the error code its result carries."""
-
-    def __init__(
-        self, code: errors.AgentErrorCode | errors.McpErrorCode, message: str
-    ) -> None:
-        super().__init__(message)
-        self.code: errors.AgentErrorCode | errors.McpErrorCode = code
-        self.message = message
-
-
 def classify(message: Any) -> Message:
     """Read what kind of JSON-RPC message a parsed body is.
 
@@ -484,7 +473,7 @@ def render_get_data(
     page_of: tuple[pa.Table, int] | None = None
     try:
         result, page_of = _read(media, arguments)
-    except (AgentRequestError, _ReadRefusedError) as exc:
+    except (AgentRequestError, errors.ReadRefusedError) as exc:
         result = tool_error(exc.code, exc.message)
     except Exception:
         _LOGGER.exception("The MCP endpoint's get_data tool failed to read a file.")
@@ -536,15 +525,15 @@ def _read(
     if not media.can_read_files:
         # The catalog's meaning is the whole message: nothing in the call
         # changes what the model should do.
-        raise _ReadRefusedError(
+        raise errors.ReadRefusedError(
             "read_unsupported", errors.MCP_ERROR_CATALOG["read_unsupported"]
         )
     file_id = media_file_id(arguments.url)
     if file_id is None:
-        raise _ReadRefusedError("unknown_file", _NOT_A_MEDIA_FILE_MESSAGE)
+        raise errors.ReadRefusedError("unknown_file", _NOT_A_MEDIA_FILE_MESSAGE)
     stored = media.read_file(file_id)
     if stored is None:
-        raise _ReadRefusedError("unknown_file", _FILE_GONE_MESSAGE)
+        raise errors.ReadRefusedError("unknown_file", _FILE_GONE_MESSAGE)
 
     # The type the file was stored with, compared as the content-type check
     # compares it: without regard to case, and without parameters.
@@ -636,7 +625,7 @@ def _encoded_rows(table: pa.Table, *, start: int, end: int) -> Iterator[str]:
 
     Raises
     ------
-    _ReadRefusedError
+    errors.ReadRefusedError
         ``internal_error`` for rows that cannot be converted, such as a
         timestamp in a time zone neither Python nor Arrow knows.
     """
@@ -651,7 +640,7 @@ def _encoded_rows(table: pa.Table, *, start: int, end: int) -> Iterator[str]:
             # same table is: every read of this table fails the same way, so
             # a traceback per call would only flood the log.
             _LOGGER.debug("Could not convert a table's rows.", exc_info=True)
-            raise _ReadRefusedError(
+            raise errors.ReadRefusedError(
                 "internal_error", _UNCONVERTIBLE_ROWS_MESSAGE
             ) from exc
         for row in chunk:
@@ -695,5 +684,5 @@ def _base64(content: bytes) -> str:
     # Base64's length is `4 * ceil(len / 3)`, computed with integers.
     encoded_size = 4 * -(-len(content) // 3)
     if encoded_size > MAX_RESULT_BYTES:
-        raise _ReadRefusedError("result_too_large", _FILE_TOO_LARGE_MESSAGE)
+        raise errors.ReadRefusedError("result_too_large", _FILE_TOO_LARGE_MESSAGE)
     return base64.b64encode(content).decode("ascii")

@@ -164,7 +164,7 @@ def test_the_view_reads_a_media_file_of_its_session(tmp_path: Path) -> None:
     assert media["mime_type"] == "audio/wav"
     assert base64.b64decode(media["data"]) == b"RIFFsound"
     assert refused["isError"] is True
-    assert _text(refused)["error"]["code"] == "invalid_request"
+    assert _text(refused)["error"]["code"] == "unknown_file"
     assert _text(no_session)["error"]["code"] == "unknown_session"
 
 

@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from streamlit.logger import get_logger
-from streamlit.runtime.agent.errors import AgentRequestError
+from streamlit.runtime.agent.errors import AgentRequestError, ReadRefusedError
 from streamlit.version import STREAMLIT_VERSION_STRING
 
 if TYPE_CHECKING:
@@ -293,25 +293,33 @@ def read_media(media: MediaFileManager, url: str, part: int = 0) -> str:
 
     Raises
     ------
+    ReadRefusedError
+        ``unknown_file`` for a URL that is no media URL, or names a file the
+        app no longer stores, ``result_too_large`` for a file over
+        ``MAX_MEDIA_BYTES``, and ``read_unsupported`` when the deployment's
+        media storage cannot return files. They are the codes of ``get_data``.
     AgentRequestError
-        ``invalid_request`` for a URL that names no media file the app still
-        has, for a file that is too large to return, for a part the file
-        does not have, or when the deployment's media storage cannot return
-        files.
+        ``invalid_request`` for a part the file does not have.
     """
     # Imported here, since the module that holds it does not import this one.
     from streamlit.runtime.agent.mcp import media_file_id
 
     if not media.can_read_files:
-        raise AgentRequestError(
-            "invalid_request", "This server cannot show the app's media in a view."
+        raise ReadRefusedError(
+            "read_unsupported", "This server cannot show the app's media in a view."
         )
     file_id = media_file_id(url)
-    stored = media.read_file(file_id) if file_id is not None else None
+    if file_id is None:
+        raise ReadRefusedError("unknown_file", "That is not a media URL.")
+    stored = media.read_file(file_id)
     if stored is None:
-        raise AgentRequestError("invalid_request", "That is not a media file.")
+        raise ReadRefusedError(
+            "unknown_file", "The app no longer stores that media file."
+        )
     if len(stored.content) > MAX_MEDIA_BYTES:
-        raise AgentRequestError("invalid_request", "That file is too large to return.")
+        raise ReadRefusedError(
+            "result_too_large", "That file is too large for a view to load."
+        )
     # A part is a multiple of 4 characters, so each decodes on its own.
     part_bytes = MEDIA_PART_CHARACTERS // 4 * 3
     parts = max(1, -(-len(stored.content) // part_bytes))
@@ -370,12 +378,16 @@ def load_text(
     """
     run = repr(finished_at)
     position = _parse_cursor(cursor, run)
-    ordered = _in_browser_order(messages)
+    # The page profile is Streamlit's usage telemetry, which a view does not
+    # need and a host could log.
+    ordered = _in_browser_order(
+        [msg for msg in messages if msg.WhichOneof("type") != "page_profile"]
+    )
     batch: list[str] = []
     characters = 0
     while position < len(ordered):
         replayed = _with_widget_values(
-            _without_installation_details(ordered[position]), session_state
+            _without_server_details(ordered[position]), session_state
         )
         encoded = base64.b64encode(replayed.SerializeToString()).decode("ascii")
         if batch and characters + len(encoded) > MAX_LOAD_CHARACTERS:
@@ -463,25 +475,45 @@ def _session_value(
     return metadata.value_type, serialized
 
 
-def _without_installation_details(msg: ForwardMsg) -> ForwardMsg:
-    """``msg``, or for a ``new_session`` a copy without the script's full path
-    and the installation IDs.
+def _without_server_details(msg: ForwardMsg) -> ForwardMsg:
+    """``msg``, or a copy changed to show a full-app load of the session, and
+    without what the view does not need.
 
-    The frontend only hashes them, and a host can log tool results. The copy
-    leaves the session's buffered message, which other consumers read, as it is.
+    A view starts as a full-app load, so a run's fragment IDs, which make the
+    frontend skip the setup of a full run, are cleared on ``new_session`` and
+    ``script_finished``, as is the delivery on ``script_finished``, and a
+    fragment run's end is reported as a full run's. A ``new_session`` also loses
+    the script's full path and the installation IDs, which the frontend only
+    hashes, and a delta loses ``agent_props``, which only the agent API reads.
+    A host can log tool results. The copy leaves the session's buffered message,
+    which other consumers read, as it is.
     """
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 
-    if msg.WhichOneof("type") != "new_session":
+    msg_type = msg.WhichOneof("type")
+    if msg_type == "delta":
+        if not msg.metadata.HasField("agent_props"):
+            return msg
+        changed = ForwardMsg()
+        changed.CopyFrom(msg)
+        changed.metadata.ClearField("agent_props")
+        return changed
+    if msg_type not in {"new_session", "script_finished"}:
         return msg
-    blanked = ForwardMsg()
-    blanked.CopyFrom(msg)
-    blanked.new_session.ClearField("main_script_path")
-    user_info = blanked.new_session.initialize.user_info
+    changed = ForwardMsg()
+    changed.CopyFrom(msg)
+    changed.metadata.run.ClearField("fragment_ids")
+    if msg_type == "script_finished":
+        changed.metadata.ClearField("delivery")
+        if changed.script_finished == ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY:
+            changed.script_finished = ForwardMsg.FINISHED_SUCCESSFULLY
+        return changed
+    changed.new_session.ClearField("main_script_path")
+    user_info = changed.new_session.initialize.user_info
     user_info.ClearField("installation_id")
     user_info.ClearField("installation_id_v3")
     user_info.ClearField("installation_id_v4")
-    return blanked
+    return changed
 
 
 def _with_widget_values(msg: ForwardMsg, session_state: SessionState) -> ForwardMsg:

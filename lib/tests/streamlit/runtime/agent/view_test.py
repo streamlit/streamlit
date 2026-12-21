@@ -27,7 +27,7 @@ import pytest
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.TextInput_pb2 import TextInput
 from streamlit.runtime.agent import view
-from streamlit.runtime.agent.errors import AgentRequestError
+from streamlit.runtime.agent.errors import AgentRequestError, ReadRefusedError
 from streamlit.runtime.media_file_storage import MediaFileKind
 from streamlit.runtime.memory_media_file_storage import MemoryFile
 from streamlit.version import STREAMLIT_VERSION_STRING
@@ -195,38 +195,52 @@ def test_a_large_media_file_comes_in_parts_that_join_to_the_file() -> None:
 @pytest.mark.parametrize(
     ("url", "part"),
     [
-        ("../../media/missing.png", 0),
-        (f"https://example.com/other/{_MEDIA_ID}.wav", 0),
         (_MEDIA_ID, 1),
         (_MEDIA_ID, -1),
     ],
 )
-def test_media_that_is_not_there_or_a_part_it_lacks_is_refused(
-    url: str, part: int
-) -> None:
+def test_a_part_the_file_lacks_is_an_invalid_request(url: str, part: int) -> None:
     with pytest.raises(AgentRequestError) as raised:
         view.read_media(_media(b"data"), url, part)
 
     assert raised.value.code == "invalid_request"
 
 
-def test_media_is_refused_when_the_storage_cannot_return_files() -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        # A file the app no longer stores.
+        "../../media/missing.png",
+        # Not a media URL.
+        f"https://example.com/other/{_MEDIA_ID}.wav",
+    ],
+)
+def test_media_that_is_not_there_is_an_unknown_file(url: str) -> None:
+    with pytest.raises(ReadRefusedError) as raised:
+        view.read_media(_media(b"data"), url)
+
+    assert raised.value.code == "unknown_file"
+
+
+def test_media_is_unsupported_when_the_storage_cannot_return_files() -> None:
     media = _media(b"data")
     media.can_read_files = False
 
-    with pytest.raises(AgentRequestError) as raised:
+    with pytest.raises(ReadRefusedError) as raised:
         view.read_media(media, _MEDIA_ID)
 
-    assert raised.value.code == "invalid_request"
+    assert raised.value.code == "read_unsupported"
     media.read_file.assert_not_called()
 
 
-def test_a_media_file_over_the_size_limit_is_refused() -> None:
+def test_a_media_file_over_the_size_limit_is_too_large() -> None:
     with (
         patch.object(view, "MAX_MEDIA_BYTES", 3),
-        pytest.raises(AgentRequestError, match="too large"),
+        pytest.raises(ReadRefusedError, match="too large") as raised,
     ):
         view.read_media(_media(b"four"), _MEDIA_ID)
+
+    assert raised.value.code == "result_too_large"
 
 
 class _SessionState:
@@ -423,6 +437,66 @@ def test_a_cleared_widget_is_replayed_empty_not_with_its_default() -> None:
     assert not selectbox_element.HasField("raw_value")
     assert number_element.set_value is True
     assert not number_element.HasField("value")
+
+
+def _fragment_run_messages() -> tuple[ForwardMsg, ForwardMsg, ForwardMsg]:
+    """The buffer after a ``@st.fragment`` rerun: its ``new_session`` and
+    ``script_finished`` carry the run's fragment IDs, and the delta its
+    ``agent_props``.
+    """
+    new_session, finished, delta = ForwardMsg(), ForwardMsg(), _delta("a")
+    new_session.new_session.page_script_hash = "page-hash"
+    new_session.metadata.run.fragment_ids.append("frag")
+    new_session.metadata.run.script_run_id = "run-1"
+    finished.script_finished = ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+    finished.metadata.run.fragment_ids.append("frag")
+    finished.metadata.run.script_run_id = "run-1"
+    finished.metadata.delivery.dropped_fragment_ids.append("frag")
+    delta.metadata.agent_props = '{"type": "text"}'
+    return new_session, finished, delta
+
+
+def test_a_replay_after_a_fragment_rerun_is_a_full_app_load() -> None:
+    new_session, finished, delta = _fragment_run_messages()
+    buffered = [new_session, finished, delta]
+    before = [msg.SerializeToString() for msg in buffered]
+
+    replayed_new_session, replayed_delta, replayed_finished = _decode(
+        _load(buffered)["messages"]
+    )
+
+    assert list(replayed_new_session.metadata.run.fragment_ids) == []
+    assert replayed_new_session.new_session.page_script_hash == "page-hash"
+    assert list(replayed_finished.metadata.run.fragment_ids) == []
+    assert not replayed_finished.metadata.HasField("delivery")
+    assert replayed_finished.script_finished == ForwardMsg.FINISHED_SUCCESSFULLY
+    assert not replayed_delta.metadata.HasField("agent_props")
+    assert replayed_delta.delta.new_element.text.body == "a"
+    # The session's buffered messages are shared with other consumers.
+    assert [msg.SerializeToString() for msg in buffered] == before
+    assert finished.script_finished == ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+    assert delta.metadata.agent_props == '{"type": "text"}'
+
+
+def test_a_full_run_replays_its_other_finish_states_and_identity() -> None:
+    finished = ForwardMsg()
+    finished.script_finished = ForwardMsg.FINISHED_EARLY_FOR_RERUN
+    finished.metadata.run.script_run_id = "run-1"
+
+    [replayed] = _decode(_load([finished])["messages"])
+
+    assert replayed.script_finished == ForwardMsg.FINISHED_EARLY_FOR_RERUN
+    assert replayed.metadata.run.script_run_id == "run-1"
+
+
+def test_the_page_profile_is_not_replayed() -> None:
+    profile, delta = ForwardMsg(), _delta("a")
+    profile.page_profile.SetInParent()
+
+    result = _load([profile, delta])
+
+    assert [_kind(msg) for msg in _decode(result["messages"])] == ["delta"]
+    assert result["cursor"] is None
 
 
 def test_a_multiselect_carries_the_sessions_choices() -> None:
