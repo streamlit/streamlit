@@ -104,7 +104,7 @@ class MemorySessionStorage(SessionStorage):
         return list(self._cache.values())
 
     def _schedule_expiry(self) -> None:
-        """Schedule a timer that shuts down the oldest session once it expires.
+        """Schedule a timer for the earliest stored expiration, even a past one.
 
         An expired session stays stored until a save, or a lookup that finds no
         session, removes it. Without this timer, it would keep its uploaded files

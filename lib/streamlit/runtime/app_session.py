@@ -387,10 +387,8 @@ class AppSession:
         self._stop_pages_listener = None
 
     def clear_session_caches(self) -> None:
-        """Clears session-level caches for this session.
-
-        This should be called when a session is shut down, since this ensures
-        memory is freed up and resource release hooks are called.
+        """Release this session's cached data and resources at shutdown, which
+        frees their memory and runs their release hooks.
         """
         caching.clear_session_data_cache(self.id)
         caching.clear_session_resource_cache(self.id)

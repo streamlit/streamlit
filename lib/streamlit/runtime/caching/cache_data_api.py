@@ -1005,7 +1005,13 @@ class DataCache(Cache[R]):
         The value must be pickleable.
         """
         pickled_entry = self._pickle_result(value_key, value, messages)
-        self.storage.set(value_key, pickled_entry)
+        with self._write_lock:
+            # A detached cache's storage is no longer cleared, for example after
+            # its session ended, so a write that finishes later would leave its
+            # entry behind, such as a file on disk.
+            if not self.is_active:
+                return
+            self.storage.set(value_key, pickled_entry)
 
     def _pickle_result(
         self, value_key: str, value: R, messages: list[MsgData]

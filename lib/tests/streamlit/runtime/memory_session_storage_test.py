@@ -33,9 +33,7 @@ class MemorySessionStorageTest(unittest.TestCase):
     """
 
     def test_uses_ttl_cache(self):
-        """Verify that the backing cache is a TTLCache. The module-level tests below
-        cover how the storage shuts down the sessions it drops.
-        """
+        """Verify that the backing cache is a TTLCache."""
         store = MemorySessionStorage()
         assert isinstance(store._cache, TTLCache)
 

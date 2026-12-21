@@ -1648,18 +1648,26 @@ def test_session_scoped_disk_cache_keeps_sessions_apart(tmp_path: Path) -> None:
             "get_cache_folder_path",
             return_value=str(tmp_path),
         ):
-            get_session_cache("first").write_result("vk", "first's data", [])
-            second = get_session_cache("second")
-            with pytest.raises(CacheKeyNotFoundError):
-                second.read_result("vk")
-            second.write_result("vk", "second's data", [])
-            assert len(list(tmp_path.glob("*.memo"))) == 2
+            try:
+                first = get_session_cache("first")
+                first.write_result("vk", "first's data", [])
+                second = get_session_cache("second")
+                with pytest.raises(CacheKeyNotFoundError):
+                    second.read_result("vk")
+                second.write_result("vk", "second's data", [])
+                assert len(list(tmp_path.glob("*.memo"))) == 2
 
-            clear_session_cache("first")
+                clear_session_cache("first")
+                # A miss that finishes after its session ended writes no file
+                # that nothing would clear.
+                first.write_result("late", "first's late data", [])
 
-            assert len(list(tmp_path.glob("*.memo"))) == 1
-            assert second.read_result("vk").value == "second's data"
-            clear_session_cache("second")
-            assert not list(tmp_path.glob("*.memo"))
+                assert len(list(tmp_path.glob("*.memo"))) == 1
+                assert second.read_result("vk").value == "second's data"
+                clear_session_cache("second")
+                assert not list(tmp_path.glob("*.memo"))
+            finally:
+                clear_session_cache("first")
+                clear_session_cache("second")
     finally:
         Runtime._instance = original_runtime
