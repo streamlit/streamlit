@@ -146,27 +146,24 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(legend.pageIconInactiveColor).toBe(colors.fadedText20)
   })
 
-  it("seeds the default visualMap color scale from the sequential palette", () => {
-    const echartsTheme = buildStreamlitEChartsTheme(theme)
+  it.each([
+    ["sequential", undefined, theme.colors.chartSequentialColors],
+    [
+      "diverging",
+      { divergingColorScale: true },
+      theme.colors.chartDivergingColors,
+    ],
+  ] as const)(
+    "seeds the default visualMap color scale from the %s palette",
+    (_name, themeOptions, palette) => {
+      const echartsTheme = buildStreamlitEChartsTheme(theme, themeOptions)
 
-    expect(echartsTheme.gradientColor).toEqual([
-      ...theme.colors.chartSequentialColors,
-    ])
-    // Must NOT happen: the theme sets an inRange, which ECharts would merge
-    // into every visualMap, including size-only ones.
-    expect(echartsTheme.visualMap).not.toHaveProperty("inRange")
-  })
-
-  it("seeds the default visualMap color scale from the diverging palette when asked", () => {
-    const echartsTheme = buildStreamlitEChartsTheme(theme, {
-      divergingColorScale: true,
-    })
-
-    expect(echartsTheme.gradientColor).toEqual([
-      ...theme.colors.chartDivergingColors,
-    ])
-    expect(echartsTheme.visualMap).not.toHaveProperty("inRange")
-  })
+      expect(echartsTheme.gradientColor).toEqual([...palette])
+      // Must NOT happen: the theme sets an inRange, which ECharts would merge
+      // into every visualMap, including size-only ones.
+      expect(echartsTheme.visualMap).not.toHaveProperty("inRange")
+    }
+  )
 
   it("themes the non-cartesian axes (polar, parallel, single)", () => {
     const echartsTheme = buildStreamlitEChartsTheme(theme)
@@ -435,13 +432,12 @@ describe("buildStreamlitEChartsTheme", () => {
       const treemap = buildStreamlitEChartsTheme(emotionTheme).treemap as {
         select: { itemStyle: Record<string, unknown> }
       }
+      // No select `borderColor`: it only fills the rect behind the tile,
+      // which the tile covers, so it would draw nothing.
       expect(treemap.select.itemStyle).toEqual({
         strokeColor: emotionTheme.colors.bodyText,
         strokeWidth: 2,
       })
-      // Must NOT happen: a select `borderColor` only fills the rect behind
-      // the tile, which the tile covers, so it would draw nothing.
-      expect(treemap.select.itemStyle).not.toHaveProperty("borderColor")
     }
   })
 

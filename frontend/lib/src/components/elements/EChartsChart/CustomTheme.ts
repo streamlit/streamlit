@@ -315,8 +315,8 @@ const SELECTED_OUTLINE_WIDTH_PX = 2
 const MIN_GRAPHIC_CONTRAST = 3
 
 /**
- * The colors with at least 3:1 contrast against ``background``, keeping at
- * least the two highest-contrast colors in their original order.
+ * Drop the colors with less than 3:1 contrast against ``background``, but keep
+ * at least the two highest-contrast ones. Kept colors stay in order.
  */
 function withoutLowContrastColors(
   colors: string[],
@@ -435,11 +435,7 @@ export function buildStreamlitEChartsTheme(
   // dark background, and doesn't outline a selected pie slice, sunburst
   // segment, or treemap tile at all. Body text stays near-black in light mode
   // and turns light in dark mode, so the outline stays visible in both.
-  // `selectStyle` keeps ECharts' own outline width. `separatedSelectStyle` is
-  // for heatmap cells, funnel stages, sunburst segments, and pie slices, which
-  // a 1px border in the app background color separates. A selected item's
-  // outline replaces that border, so at 1px it only recolors the gap, and 2px
-  // reads as an outline.
+  // `selectStyle` keeps ECharts' own outline width.
   const selectStyle = {
     select: {
       itemStyle: {
@@ -447,6 +443,9 @@ export function buildStreamlitEChartsTheme(
       },
     },
   }
+  // A 1px border in the app background color separates heatmap cells, funnel
+  // stages, sunburst segments, and pie slices. A selected item's outline
+  // replaces that border, so a 1px outline would only recolor the gap.
   const separatedSelectStyle = {
     select: {
       itemStyle: {
@@ -609,8 +608,8 @@ export function buildStreamlitEChartsTheme(
     // instead of muddy interpolations between categorical hues, and theme the
     // link ribbons so they stay legible (ECharts' default gray is too faint in
     // dark mode). The ribbon `opacity` multiplies `labelColor`'s 0.7 alpha.
-    // The smallest node takes the first entry, which sits next to the page
-    // background, so entries too close to the background are skipped.
+    // The smallest node takes the first entry, which in the default ramps
+    // nearly matches the background, so drop entries with too little contrast.
     sankey: {
       color: withoutLowContrastColors(
         colors.chartSequentialColors,
@@ -766,13 +765,12 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
-      // A leaf tile's `borderColor` only fills a rect behind the tile, which
-      // the tile covers unless its normal `borderWidth` insets it, and a
-      // select-state `borderWidth` doesn't move the layout. The tile's own
-      // stroke keys outline it instead. ECharts' TreemapView reads
-      // `strokeColor`/`strokeWidth`, but they aren't in its docs or typings;
-      // a CustomTheme test renders the outline to catch an upgrade that drops
-      // them.
+      // Outline a selected leaf tile with its own stroke. A select
+      // `borderColor` only fills a rect behind the tile, which the tile covers
+      // because a select-state `borderWidth` doesn't inset it. ECharts'
+      // TreemapView reads `strokeColor`/`strokeWidth`, though they aren't in
+      // its docs or typings; a CustomTheme test renders the outline to catch
+      // an upgrade that drops them.
       select: {
         itemStyle: {
           strokeColor: colors.bodyText,
@@ -1324,12 +1322,12 @@ function hasVisualMapOverride(option: EChartsOptionObject): boolean {
 /**
  * True when the chart's visualMaps should take the diverging palette: at
  * least one visualMap takes the theme's ``gradientColor``, and each one that
- * does maps a range centered on zero.
+ * does maps a range centered on zero. ECharts has one ``gradientColor`` per
+ * chart, so a single other range keeps all of them sequential.
  *
- * ECharts has one ``gradientColor`` per chart, so a single other range keeps
- * the sequential palette for all of them. A spec ``gradientColor`` wins, and
- * timeline ticks or ``media`` overrides that redefine a visualMap keep the
- * sequential palette, since they can change the range per tick.
+ * It is also false when the spec sets its own ``gradientColor``, or when a
+ * timeline tick or ``media`` override redefines a visualMap, which can change
+ * the range per tick.
  */
 export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
   // Timeline specs nest the chart under `baseOption`, which ECharts reads
