@@ -32,7 +32,7 @@ from e2e_playwright.shared.app_utils import (
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 43
+_EXPECTED_CHART_COUNT = 44
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -691,3 +691,15 @@ def test_wheel_over_treemap_scrolls_page(app: Page):
         app.mouse.wheel(0, -200)
 
     wait_until(app, lambda: main.evaluate("el => el.scrollTop") < scroll_before)
+
+
+def test_zero_centered_visual_map_uses_diverging_palette(app: Page):
+    """A visualMap from -1 to 1 without colors maps the diverging palette."""
+    chart = _get_chart(app, "c_diverging_visual_map")
+    chart.scroll_into_view_if_needed()
+    expect(chart).to_have_attribute("aria-busy", "false")
+    # Default chartDivergingColors: red100 at -1, the red30/blue30 blend at 0.
+    expect(chart.locator('path[fill="rgb(125,53,59)"]')).to_have_count(1)
+    expect(chart.locator('path[fill="rgb(211,210,227)"]')).to_have_count(1)
+    # Must NOT happen: the light sequential palette's low end (blue10) at -1.
+    expect(chart.locator('path[fill="rgb(228,245,255)"]')).to_have_count(0)

@@ -365,10 +365,13 @@ function belowTopTitlePx(
  * wins.
  *
  * @param theme The active Emotion theme from ``useEmotionTheme()``.
+ * @param divergingColorScale Use ``chartDivergingColors`` as the default
+ *   visualMap scale (see ``usesDivergingColorScale``).
  * @returns An ECharts theme object.
  */
 export function buildStreamlitEChartsTheme(
-  theme: EmotionTheme
+  theme: EmotionTheme,
+  { divergingColorScale = false }: { divergingColorScale?: boolean } = {}
 ): Record<string, unknown> {
   const { colors, genericFonts, fontSizes } = theme
   const bodyFontSize = convertRemToPx(fontSizes.twoSm)
@@ -739,10 +742,16 @@ export function buildStreamlitEChartsTheme(
       yearLabel: bodyTextStyle,
     },
     // Default color scale for a visualMap without `inRange` or `color` (e.g. a
-    // heatmap). ECharts deep-merges a component theme into every visualMap,
-    // so a themed `visualMap.inRange.color` would also recolor visualMaps
-    // that map only another channel, such as `symbolSize`.
-    gradientColor: [...colors.chartSequentialColors],
+    // heatmap): the diverging palette when the chart's scale is centered on
+    // zero (see `usesDivergingColorScale`), else the sequential one. ECharts
+    // deep-merges a component theme into every visualMap, so a themed
+    // `visualMap.inRange.color` would also recolor visualMaps that map only
+    // another channel, such as `symbolSize`.
+    gradientColor: [
+      ...(divergingColorScale
+        ? colors.chartDivergingColors
+        : colors.chartSequentialColors),
+    ],
     visualMap: {
       textStyle: bodyTextStyle,
     },
@@ -1160,6 +1169,23 @@ function verticalVisualMapRoom(
 }
 
 /**
+ * True when ECharts colors this visualMap's series with the global
+ * ``gradientColor``: it has no ``inRange`` (with any visual, even only
+ * ``symbolSize``), no ``target.inRange``, and no legacy ``color`` list. See
+ * ``completeVisualOption`` in ECharts' ``VisualMapModel``. ``outOfRange`` and
+ * ``controller`` don't change this.
+ */
+function usesGradientColorFallback(
+  visualMap: Record<string, unknown>
+): boolean {
+  return (
+    visualMap.inRange === undefined &&
+    get(visualMap, ["target", "inRange"]) === undefined &&
+    !Array.isArray(visualMap.color)
+  )
+}
+
+/**
  * Copy the spec's root ``gradientColor`` onto each ``visualMap`` whose series
  * would fall back to it. ECharts fills a shorter spec ``gradientColor`` with
  * the theme's palette entry by entry, so without the copy the scale would
@@ -1177,11 +1203,7 @@ function withSpecGradientColor(
       return item
     }
     const entry = item as Record<string, unknown>
-    const usesGradientFallback =
-      entry.inRange === undefined &&
-      get(entry, ["target", "inRange"]) === undefined &&
-      !Array.isArray(entry.color)
-    return usesGradientFallback
+    return usesGradientColorFallback(entry)
       ? { ...entry, inRange: { color: [...gradientColor] } }
       : entry
   }
@@ -1191,6 +1213,67 @@ function withSpecGradientColor(
       ? visualMap.map(withColor)
       : withColor(visualMap),
   }
+}
+
+/**
+ * True when a visualMap maps a numeric range centered on zero, such as -1 to
+ * 1. ``pieces`` and ``categories`` pick colors by piece index rather than by
+ * ``min``/``max``, so they don't count.
+ */
+function isZeroCenteredScale(visualMap: Record<string, unknown>): boolean {
+  const { min, max, pieces, categories } = visualMap
+  return (
+    typeof min === "number" &&
+    typeof max === "number" &&
+    min < 0 &&
+    max === -min &&
+    categories === undefined &&
+    !(Array.isArray(pieces) && pieces.length > 0)
+  )
+}
+
+/**
+ * True when a timeline tick (``options[*]``) or a ``media`` override, on the
+ * root or on ``baseOption``, declares a visualMap.
+ */
+function hasVisualMapOverride(option: EChartsOptionObject): boolean {
+  const ticks: unknown[] = Array.isArray(option.options) ? option.options : []
+  const mediaOptions = [option, option.baseOption].flatMap(level => {
+    const media: unknown = get(level, "media")
+    return Array.isArray(media)
+      ? media.map((entry: unknown): unknown => get(entry, "option"))
+      : []
+  })
+  return [...ticks, ...mediaOptions].some(
+    override =>
+      isPlainObject(override) &&
+      (override as EChartsOptionObject).visualMap !== undefined
+  )
+}
+
+/**
+ * True when the chart's visualMaps should take the diverging palette: at
+ * least one visualMap takes the theme's ``gradientColor``, and each one that
+ * does maps a range centered on zero.
+ *
+ * ECharts has one ``gradientColor`` per chart, so a single other range keeps
+ * the sequential palette for all of them. A spec ``gradientColor`` wins, and
+ * timeline ticks or ``media`` overrides that redefine a visualMap keep the
+ * sequential palette, since they can change the range per tick.
+ */
+export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
+  // Timeline specs nest the chart under `baseOption`, which ECharts reads
+  // instead of the chart keys on the root.
+  const chart = isPlainObject(option.baseOption)
+    ? (option.baseOption as EChartsOptionObject)
+    : option
+  if (chart.gradientColor !== undefined || hasVisualMapOverride(option)) {
+    return false
+  }
+  const colorMaps = toComponentList(chart.visualMap).filter(
+    usesGradientColorFallback
+  )
+  return colorMaps.length > 0 && colorMaps.every(isZeroCenteredScale)
 }
 
 /**

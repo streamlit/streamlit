@@ -242,11 +242,19 @@ invert this to an allowlist without breaking that pass-through promise.
 When `theme="streamlit"` (default), the chart automatically matches the active Streamlit theme:
 
 - **Colors** — series use `theme.chartCategoricalColors`; continuous scales (`visualMap`) use
-  `theme.chartSequentialColors`. These are the same palettes used by `st.plotly_chart`,
-  `st.vega_lite_chart`, and `st.altair_chart`, and they are partially customizable through the
-  config options `theme.chartCategoricalColors` and `theme.chartSequentialColors`. Candlesticks
-  use the theme's `greenColor` (rising) and `redColor` (falling), like `st.plotly_chart` and
-  `st.metric` deltas.
+  `theme.chartSequentialColors`, or `theme.chartDivergingColors` when every visualMap that
+  takes the theme's colors has `min` and `max` centered on zero (for example `-1` and `1`).
+  These are the same palettes used by `st.plotly_chart`, `st.vega_lite_chart`, and
+  `st.altair_chart`, and they are partially customizable through the config options
+  `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and
+  `theme.chartDivergingColors`. Candlesticks use the theme's `greenColor` (rising) and
+  `redColor` (falling), like `st.plotly_chart` and `st.metric` deltas.
+  - The diverging palette's first entry maps to `min` and its last to `max`, matching
+    `st.plotly_chart` and `st.vega_lite_chart`.
+  - A spec `gradientColor`, a `pieces` or `categories` map, a mix with another range, or a
+    timeline or `media` visualMap override keeps the sequential palette.
+  - ECharts has no visualMap midpoint, so an asymmetric signed range (for example `-0.2` to
+    `1`) stays sequential.
 - **Typography** — title, axis labels, legend, and tooltip use Streamlit's font family and sizes.
 - **Time labels** — on a `type: "time"` `xAxis`/`yAxis`, the axis tooltip header and axis
   pointer labels show a midnight value as a date (`2026-08-18`). ECharts picks one precision

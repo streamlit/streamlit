@@ -1013,3 +1013,19 @@ with st.container(key="c_stretch_bounded"):
         )
     bounded_grid.metric("A", "1", border=True, height="stretch")
     bounded_grid.metric("B", "2", border=True, height="stretch")
+
+# A visualMap centered on zero without its own colors takes the diverging
+# palette, first entry at -1 and last at 1. The SVG renderer puts the cell
+# fills in the DOM.
+with st.container(key="c_diverging_visual_map"):
+    st.echarts_chart(
+        {
+            "xAxis": {"type": "category", "data": ["neg", "zero", "pos"]},
+            "yAxis": {"type": "category", "data": ["r"]},
+            "visualMap": {"min": -1, "max": 1, "show": False},
+            "series": [{"type": "heatmap", "data": [[0, 0, -1], [1, 0, 0], [2, 0, 1]]}],
+            **_NO_ANIM,
+        },
+        renderer="svg",
+        height=_HEIGHT,
+    )

@@ -1379,12 +1379,16 @@ class EChartsMixin:
             ``"default"`` cursor so it doesn't look clickable.
 
             The ``"streamlit"`` theme can be partially customized through the
-            configuration options ``theme.chartCategoricalColors`` and
-            ``theme.chartSequentialColors``. Font configuration options are
-            also applied, and long tooltip numbers are shortened unless you set
-            ``tooltip.valueFormatter`` or ``tooltip.formatter`` (see the
-            formatting note above). Time, value, and log axes hide tick labels
-            that would overlap. To show every label on an axis, add
+            configuration options ``theme.chartCategoricalColors``,
+            ``theme.chartSequentialColors``, and
+            ``theme.chartDivergingColors``. A ``visualMap`` without its own
+            colors uses ``theme.chartSequentialColors``, or
+            ``theme.chartDivergingColors`` when its ``min`` and ``max`` are
+            centered on zero (for example ``-1`` and ``1``). Font configuration
+            options are also applied, and long tooltip numbers are shortened
+            unless you set ``tooltip.valueFormatter`` or ``tooltip.formatter``
+            (see the formatting note above). Time, value, and log axes hide
+            tick labels that would overlap. To show every label on an axis, add
             ``"hideOverlap": False`` to its ``axisLabel``. Unstacked bars
             without negative values get rounded outer corners that scale with
             the ``theme.baseRadius`` configuration option. To keep square bars,

@@ -71,6 +71,7 @@ import {
   type EChartsOptionObject,
   mapOptionSeries,
   STREAMLIT_THEME,
+  usesDivergingColorScale,
 } from "./CustomTheme"
 import { useInsideDataZoomWheelGuard } from "./insideDataZoomWheel"
 import { applyLargeDataDefaults } from "./largeDataDefaults"
@@ -407,12 +408,22 @@ export function EChartsChart({
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
 
+  // A boolean, so a spec change re-themes only when it flips the color scale.
+  const usesDivergingScale = useMemo(
+    () =>
+      element.theme === STREAMLIT_THEME &&
+      option !== null &&
+      usesDivergingColorScale(option),
+    [element.theme, option]
+  )
   const themeArg = useMemo(
     () =>
       element.theme === STREAMLIT_THEME
-        ? buildStreamlitEChartsTheme(theme)
+        ? buildStreamlitEChartsTheme(theme, {
+            divergingColorScale: usesDivergingScale,
+          })
         : undefined,
-    [element.theme, theme]
+    [element.theme, theme, usesDivergingScale]
   )
   // The create effect reads the theme through a ref so that re-theming doesn't
   // recreate the instance; `appliedThemeRef` tracks what the live instance has.
@@ -577,10 +588,13 @@ export function EChartsChart({
     instanceGeneration,
   ])
 
-  // Re-theme in place when the app switches between light and dark. ECharts
-  // 6's `setTheme` keeps the current option model, so this avoids the
-  // dispose/re-init flash and the entry-animation replay a recreate would
-  // cause. `"default"` is ECharts' way of reverting to its built-in theme.
+  // Re-theme in place when the app switches between light and dark, or when a
+  // new spec flips the default visualMap scale between sequential and
+  // diverging. ECharts 6's `setTheme` keeps the current option model, so this
+  // avoids the dispose/re-init flash and the entry-animation replay a recreate
+  // would cause. On a spec change it runs before the option effect below, in
+  // the same effect flush, so only the new spec is painted. `"default"` is
+  // ECharts' way of reverting to its built-in theme.
   useEffect(() => {
     if (!chartInstance || chartInstance.isDisposed()) {
       return
