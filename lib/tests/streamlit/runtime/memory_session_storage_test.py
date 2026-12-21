@@ -186,9 +186,10 @@ def test_timer_that_fires_early_reschedules_until_session_expires(
     session_info.session.shutdown.assert_called_once()
 
 
-def test_get_shuts_down_expired_sessions() -> None:
-    """A lookup shuts down expired sessions, so a caller can reuse an ID it doesn't
-    find without a later expiry clearing the new session's files and caches.
+def test_get_shuts_down_expired_sessions_when_it_finds_none() -> None:
+    """A lookup that finds no session shuts down expired sessions, so a caller can
+    reuse the ID without a later expiry clearing the new session's files and caches.
+    A lookup that finds a session returns it without shutting any down.
     """
     clock = _FakeClock()
     store = _create_storage(clock)
@@ -199,8 +200,10 @@ def test_get_shuts_down_expired_sessions() -> None:
     store.save(live)
 
     clock.now += 6
-    assert store.get("expired") is None
+    assert store.get("live") is live
+    expired.session.shutdown.assert_not_called()
 
+    assert store.get("expired") is None
     expired.session.shutdown.assert_called_once()
     live.session.shutdown.assert_not_called()
 
@@ -239,8 +242,8 @@ def test_timer_shuts_down_session_that_expires_during_another_shutdown(
 
 
 def test_get_shuts_down_session_that_expires_during_another_shutdown() -> None:
-    """A lookup also shuts down a session that expired while it shut down another,
-    instead of reporting it missing while it stays stored.
+    """A lookup that finds no session also shuts down a session that expired while
+    it shut down another, instead of leaving it stored.
     """
     clock = _FakeClock()
     store = _create_storage(clock)
@@ -252,7 +255,7 @@ def test_get_shuts_down_session_that_expires_during_another_shutdown() -> None:
     store.save(other)
 
     clock.now += 9.5
-    assert store.get("other") is None
+    assert store.get("slow") is None
 
     slow.session.shutdown.assert_called_once()
     other.session.shutdown.assert_called_once()

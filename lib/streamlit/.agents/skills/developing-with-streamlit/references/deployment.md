@@ -36,7 +36,7 @@ Every hop between the browser and Streamlit (CDN, load balancer, ingress, revers
 - **One Streamlit process per replica.** Don't run several workers on one port (for example `uvicorn --workers` or `gunicorn -w`): requests from one tab would reach processes that don't hold its session.
 - **Sticky sessions for every path.** Media and upload requests are plain HTTP and must reach the replica that holds the tab's WebSocket session. Prefer cookie-based affinity; IP-based affinity puts every user behind one NAT or VPN on the same replica.
 - **Affinity is best-effort.** Restarts, deploys, scale-in, and unhealthy instances move users to another replica, where they start a new session. Keep state that must survive this outside the process, for example in a database or object storage, or in `st.query_params` for small values.
-- **The same cookie secret on every replica:** `[auth] cookie_secret` in secrets when the app uses `st.login`, otherwise `server.cookieSecret`.
+- **The same cookie secret on every replica:** `[auth].cookie_secret` in secrets when the app uses `st.login`, otherwise `server.cookieSecret`.
 
 ## Health checks, restarts, and deploys
 
@@ -76,19 +76,22 @@ if st.button("Build report"):
 
 
 @st.fragment(run_every="5s")
-def report_status():
-    job_id = st.query_params.get("job_id")
-    if job_id is None:
-        return
+def report_progress(job_id):
+    job = get_job(job_id)
+    if job.done:
+        # Rerun the whole app, which shows the result and stops this polling
+        st.rerun()
+    st.progress(job.progress, text="Building report...")
+
+
+job_id = st.query_params.get("job_id")
+if job_id is not None:
     # Query parameters come from the browser: check that this user may see the job
     job = get_job(job_id)
     if job.done:
         st.dataframe(job.result)
     else:
-        st.progress(job.progress, text="Building report...")
-
-
-report_status()
+        report_progress(job_id)
 ```
 
 ## Diagnosing disconnects

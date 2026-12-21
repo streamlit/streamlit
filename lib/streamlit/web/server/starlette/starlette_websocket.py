@@ -427,7 +427,7 @@ def _warn_if_close_stops_script_run(
     if session is None or not session.is_script_running:
         return
     _LOGGER.warning(
-        "The browser connection closed (code %s) after %d seconds while a script "
+        "The browser connection closed (code %s) after %ds while a script "
         "run was in progress. Streamlit asked the run to stop, which takes effect "
         "at its next Streamlit command, and the script reruns from the top when "
         "the browser reconnects. If connections close after the same "

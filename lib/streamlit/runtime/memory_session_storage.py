@@ -70,11 +70,14 @@ class MemorySessionStorage(SessionStorage):
         self._expiry_timer: asyncio.TimerHandle | None = None
 
     def get(self, session_id: str) -> SessionInfo | None:
-        # Shut down expired sessions first. A caller that finds no session under
-        # an ID may reuse the ID, and shutting the old session down later would
-        # clear the uploads and caches the new session keeps under it.
-        self._shut_down_expired_sessions()
-        return self._cache.get(session_id, None)
+        session_info = self._cache.get(session_id, None)
+        if session_info is None:
+            # Shut down expired sessions, including one stored under this ID. A
+            # caller that finds no session under an ID may reuse the ID, and
+            # shutting the old session down later would clear the uploads and
+            # caches the new session keeps under it.
+            self._shut_down_expired_sessions()
+        return session_info
 
     def save(self, session_info: SessionInfo) -> None:
         # A plain write would drop expired and evicted sessions without shutting
@@ -98,9 +101,9 @@ class MemorySessionStorage(SessionStorage):
     def _schedule_expiry(self) -> None:
         """Schedule a timer that shuts down the oldest session once it expires.
 
-        An expired session stays stored until a save or lookup removes it, so
-        without this timer, it would keep its uploaded files and session-scoped
-        caches until the next connection or disconnection.
+        An expired session stays stored until a save, or a lookup that finds no
+        session, removes it. Without this timer, it would keep its uploaded files
+        and session-scoped caches until the next connection or disconnection.
         """
         # Every entry has the same TTL, so a pending timer fires no later than the
         # oldest entry expires.
@@ -115,8 +118,8 @@ class MemorySessionStorage(SessionStorage):
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # Without a running event loop, the next save shuts down expired
-            # sessions.
+            # Without a running event loop, the next save, or a lookup that finds
+            # no session, shuts down expired sessions.
             return
         self._expiry_timer = loop.call_later(
             max(expires_at - self._cache.timer(), 0), self._expire_sessions
