@@ -122,6 +122,8 @@ class AttrDict(Mapping[str, Any]):
     to provide dot access to nested secrets.
     """
 
+    __nested_secrets__: dict[str, Any]
+
     def __init__(self, value: Mapping[str, Any]) -> None:
         self.__dict__["__nested_secrets__"] = dict(value)
 

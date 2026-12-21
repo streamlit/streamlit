@@ -90,20 +90,16 @@ def is_url(
     """
     try:
         result = urlparse(str(url))
-        if result.scheme not in allowed_schemas:
-            return False
-
-        if result.scheme in {"http", "https"}:
-            return bool(result.netloc)
-        if result.scheme in {"mailto", "data"}:
-            return bool(result.path)
-
     except ValueError:
         return False
-    # Fallback for schemes accepted by allowed_schemas but not in our
-    # known scheme-handling branches above (e.g. off-spec callers passing
-    # a scheme outside the UrlSchema literal type).
-    return False
+
+    if result.scheme not in allowed_schemas:
+        return False
+    if result.scheme in {"http", "https"}:
+        return bool(result.netloc)
+    # Off-spec callers may allow a scheme outside the UrlSchema literal type,
+    # which is never a URL here.
+    return result.scheme in {"mailto", "data"} and bool(result.path)
 
 
 def make_url_path(base_url: str, path: str) -> str:
