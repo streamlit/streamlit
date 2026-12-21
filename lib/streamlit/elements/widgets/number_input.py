@@ -72,7 +72,7 @@ _LOGGER: Final = get_logger(__name__)
 # input's as double_value, and AppTest sends double_value for both. A keyed
 # input keeps its ID when its type changes, so the browser can still hold an
 # int_value for a float input.
-_ACCEPTED_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
+_ACCEPTED_VALUE_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
     {"double_value", "int_value"}
 )
 
@@ -924,7 +924,7 @@ class NumberInputMixin:
             serializer=serde.serialize,
             ctx=ctx,
             value_type="double_value",
-            accepted_value_fields=_ACCEPTED_FIELDS,
+            accepted_value_fields=_ACCEPTED_VALUE_FIELDS,
             disabled=disabled,
             bind=bind,
             persist_state=persist_state,

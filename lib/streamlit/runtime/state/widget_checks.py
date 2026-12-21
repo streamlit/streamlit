@@ -14,10 +14,11 @@
 
 """Check a widget value a client sent before the session acts on it.
 
-A browser sends ``WidgetState`` protos. Each one is checked once, when it
-enters the session and before any callback runs, against the metadata of the
-run that rendered the widget. ``check_client_value`` reports a violation and
-never acts on it: a browser session drops the value (``SessionState``).
+A browser sends ``WidgetState`` protos. ``SessionState`` checks each one
+once, when it enters the session and before any callback runs, against the
+metadata of the run that rendered the widget. A value for a widget the
+session has no metadata for is left unchecked. ``check_client_value`` reports
+a violation and never acts on it: a browser session drops the value.
 
 The checks run in this order, and the first violation wins:
 
@@ -82,10 +83,10 @@ class CheckResult(NamedTuple):
     changed: bool = False
 
 
-# The numeric fields. A widget that accepts a field besides the one it
-# registered, as st.number_input accepts int_value and double_value, gets a
-# numeric one only within ±2**53, where a double holds every integer exactly.
-_NUMERIC_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
+# Numeric wire fields. A value in one of these that is not the widget's
+# registered value_type (such as int_value for a float st.number_input) is
+# accepted only within ±2**53, where a double holds every integer exactly.
+NUMERIC_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
     {"int_value", "double_value", "int_array_value", "double_array_value"}
 )
 _MAX_EXACT_INTEGER: Final = 2**53
@@ -117,7 +118,7 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
 }
 
 
-def accepted_value_fields(metadata: WidgetMetadata[Any]) -> frozenset[ValueFieldName]:
+def _accepted_value_fields(metadata: WidgetMetadata[Any]) -> frozenset[ValueFieldName]:
     """Return the wire fields a widget accepts from a client.
 
     These are the fields the frontend sends for the widget, which for most
@@ -160,10 +161,10 @@ def check_client_value(
     # accepts.
     field = state.WhichOneof("value")
     if field is not None:
-        fields = accepted_value_fields(metadata)
+        fields = _accepted_value_fields(metadata)
         if field not in fields or (
             field != metadata.value_type
-            and field in _NUMERIC_FIELDS
+            and field in NUMERIC_FIELDS
             and not _within_double_precision(state, field)
         ):
             return CheckResult(
@@ -190,7 +191,7 @@ def check_client_value(
         try:
             violation = validator(ui_value, previous=previous, value=value)
         except Exception as exc:
-            # The message is left out: it may quote the value.
+            # Omit the exception message because it may quote the client value.
             frame = traceback.extract_tb(exc.__traceback__)[-1]
             _LOGGER.warning(
                 "The validator of widget %s raised %s (%s:%s), so its value was "
@@ -234,7 +235,10 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
 
 
 def _within_double_precision(state: WidgetStateProto, field: str) -> bool:
-    """Whether a numeric field converts to its paired field without loss."""
+    """Return whether every number in ``field`` is within ±2**53.
+
+    A double holds every integer in that range exactly.
+    """
     value = getattr(state, field)
     items = value.data if field.endswith("_array_value") else (value,)
     # NaN fails every comparison, so it is refused too.

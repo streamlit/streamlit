@@ -278,10 +278,10 @@ class WidgetMetadata(Generic[T]):
     # suppressed, guarding against forged BackMsg/WidgetState values.
     disabled: bool = False
 
-    # What a client may send, usually the serde's `validate` method. The boundary
-    # check calls it with the unpacked wire value of a changed entry, before
-    # callbacks run (see `widget_checks`). None accepts anything the
-    # deserializer reads.
+    # Checks a changed client value against the widget's own rules, usually the
+    # serde's `validate` method. The boundary check calls it with the unpacked
+    # wire value before callbacks run (see `widget_checks`). None accepts any
+    # value the deserializer can read.
     validator: WidgetValidator | None = field(default=None, repr=False)
 
     # The wire fields a client may send. None means only `value_type`. Only a

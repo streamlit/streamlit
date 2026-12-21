@@ -366,7 +366,7 @@ def test_a_validator_that_raises_is_logged_without_the_value(
     assert "secret-password" not in record.getMessage()
 
 
-def test_an_unreadable_value_is_logged_once_per_widget_at_warning(
+def test_a_refusal_is_logged_once_per_widget_at_warning(
     records: list[logging.LogRecord],
 ) -> None:
     """A protocol violation is logged once per widget per session, at warning."""

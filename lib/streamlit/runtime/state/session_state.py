@@ -151,7 +151,8 @@ class Value:
     value: Any
     # The WidgetState field a client value arrived in, which serializing it
     # again writes to. None means the widget's registered `value_type`, as for
-    # a value the server set or one that arrived with no field set.
+    # a value the server set, one that arrived with no field set, or a number
+    # sent for a numeric `value_type` (see WStates.cache_value).
     wire_field: ValueFieldName | None = None
 
 
@@ -249,9 +250,20 @@ class WStates(MutableMapping[str, Any]):
     ) -> None:
         """Replace a client value with its deserialized form.
 
-        ``wire_field`` is the field it arrived in, which serializing it again
-        writes to.
+        ``wire_field`` is the field it arrived in. Serializing the value again
+        writes to that field, such as a Components v1 value's bytes_value,
+        which the registered json_value cannot hold. A number sent for a
+        numeric ``value_type`` goes back to ``value_type`` instead, because the
+        deserializer can return a number the arrival field cannot hold, such as
+        the float default of a float ``st.number_input`` sent an int_value.
         """
+        metadata = self.widget_metadata.get(widget_id)
+        if (
+            metadata is not None
+            and wire_field in widget_checks.NUMERIC_FIELDS
+            and metadata.value_type in widget_checks.NUMERIC_FIELDS
+        ):
+            wire_field = None
         self.states[widget_id] = Value(value, wire_field)
 
     def drop(self, widget_id: str) -> None:
@@ -670,10 +682,6 @@ class SessionState:
         default=None, repr=False
     )
 
-    # Client values the boundary check refused in the current interaction. Replay
-    # capture skips them, so a refused trigger never comes back unchecked.
-    _rejected_client_values: frozenset[str] = frozenset()
-
     # Widgets whose client value was refused and whose browser still shows it.
     # The widget's next registration tells the browser the server's value.
     _pending_resync: set[str] = field(default_factory=set)
@@ -715,7 +723,6 @@ class SessionState:
         self._key_id_mapper.clear()
         self._query_param_bound_widget_ids.clear()
         self._persist_tracker.clear()
-        self._rejected_client_values = frozenset()
         self._pending_resync.clear()
         self._warned_widget_ids.clear()
 
@@ -927,8 +934,10 @@ class SessionState:
         """
         self._reset_triggers()
         self._compact_state()
-        self._rejected_client_values = frozenset()
         self._keys_set_by_callbacks = frozenset()
+        # Kept local, not on the session, so a session state clear while a
+        # callback runs cannot let a refused trigger into the replay.
+        refused_widget_ids: frozenset[str] = frozenset()
         if fresh_widget_states is not None:
             if is_history_navigation:
                 fresh_widget_states = self._omit_query_bound_widget_states(
@@ -938,13 +947,14 @@ class SessionState:
             # Check every browser value before a callback can read it. Replayed
             # triggers were checked when they first arrived, and are overlaid
             # after the callbacks.
-            changed_widget_ids, self._rejected_client_values = (
+            changed_widget_ids, refused_widget_ids = (
                 self._check_incoming_widget_states()
             )
             self._current_interaction_widget_states = fresh_widget_states
             try:
                 self._call_callbacks(
                     changed_widget_ids,
+                    refused_widget_ids=refused_widget_ids,
                     incoming_replay_trigger_states=replay_trigger_states,
                     incoming_replay_trigger_values=replay_trigger_values,
                 )
@@ -958,6 +968,7 @@ class SessionState:
                 replay_trigger_states,
                 replay_trigger_values,
                 fresh_widget_states,
+                refused_widget_ids=refused_widget_ids,
             )
 
     def _check_incoming_widget_states(self) -> tuple[tuple[str, ...], frozenset[str]]:
@@ -1018,14 +1029,17 @@ class SessionState:
         self,
         changed_widget_ids: Sequence[str],
         *,
+        refused_widget_ids: frozenset[str] = frozenset(),
         incoming_replay_trigger_states: WidgetStatesProto | None = None,
         incoming_replay_trigger_values: Mapping[str, Any] | None = None,
     ) -> None:
         """Run changed-widget callbacks, collect rerun votes, and submit reruns atomically.
 
         ``changed_widget_ids`` are the accepted client values that changed, in
-        the order each ID first appears in the message, which is the order
-        callbacks run in.
+        the order each ID first appears in the message. Single callbacks run in
+        that order, and then the multi-callback widgets do, again in that order.
+        ``refused_widget_ids`` are the values the boundary check refused, which
+        replay capture leaves out.
         """
         votes = _CallbackRerunVotes()
 
@@ -1133,7 +1147,7 @@ class SessionState:
                 current_replay_trigger_states = (
                     self._filter_active_trigger_widget_states(
                         self._current_interaction_widget_states,
-                        exclude=self._rejected_client_values,
+                        exclude=refused_widget_ids,
                     )
                 )
                 current_replay_trigger_values = self._capture_replay_trigger_values(
@@ -1276,14 +1290,17 @@ class SessionState:
         replay_trigger_states: WidgetStatesProto,
         replay_trigger_values: Mapping[str, Any] | None,
         fresh_widget_states: WidgetStatesProto | None,
+        *,
+        refused_widget_ids: frozenset[str] = frozenset(),
     ) -> None:
         """Apply replay triggers without replacing an active fresh trigger.
 
-        A fresh trigger the boundary check refused does not count, so it cannot
-        block a replay that was checked when it first arrived.
+        A fresh trigger the boundary check refused, listed in
+        ``refused_widget_ids``, does not count, so it cannot block a replay that
+        was checked when it first arrived.
         """
         active_fresh_states = self._filter_active_trigger_widget_states(
-            fresh_widget_states, exclude=self._rejected_client_values
+            fresh_widget_states, exclude=refused_widget_ids
         )
         active_fresh_ids = (
             {widget.id for widget in active_fresh_states.widgets}

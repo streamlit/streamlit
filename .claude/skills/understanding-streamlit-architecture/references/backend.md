@@ -168,14 +168,14 @@ register_widget(
 
 **Disabled widget enforcement**: `WidgetMetadata` carries a `disabled` flag (set via `register_widget(..., disabled=...)`). Because a disabled widget cannot be interacted with in the browser, this is enforced server-side to guard against a stale UI or a forged `BackMsg`: `SessionState.register_widget()` discards any incoming frontend value for a disabled widget (falling back to its previous value, or its default on first registration), and `_call_callbacks()` suppresses its `on_change`/`on_click` callback. Programmatic `st.session_state` assignments are still honored.
 
-**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks every `WidgetState` a client sent before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
+**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks every `WidgetState` a client sent for a widget with registered metadata before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
 
 - **Check order.** `check_client_value` applies these in order and reports the first violation without acting on it:
   1. The wire field is one the widget accepts (`wrong_type`). `st.number_input` also accepts `int_value` within ±2^53, as its frontend sends an integer input's value, and Components v1 also accepts bytes and Arrow.
   2. The deserializer can read it (`unreadable`).
   3. An unchanged value passes.
   4. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method.
-- **Refusals.** The widget keeps its previous value and no callback runs. Its next registration sets `value_changed`, so the browser shows the server's value. `_call_callbacks()` takes the changed IDs from the check, in the order each ID first appears in the message, and replay capture leaves refused triggers out.
+- **Refusals.** The widget keeps its previous value and no callback runs. Its next registration sets `value_changed`, so a widget that can receive a value from the server shows the server's value in the browser. `_call_callbacks()` takes the changed IDs from the check, in the order each ID first appears in the message, and replay capture leaves refused triggers out.
 - **Logging and the parity gate.** A refusal is logged at warning level, once per widget per session. Under `global.e2eTest` every refusal is logged, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
 - **Unregistered widgets.** A value or trigger for a widget this session never registered, such as the widget map a browser resends to a new session, has no metadata to check against. It stays serialized, runs no callback, and is read by its widget's registration.
 

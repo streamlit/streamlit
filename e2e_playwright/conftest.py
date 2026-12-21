@@ -315,12 +315,16 @@ class AsyncSubprocess:
 
         This reads through its own handle: the process shares the offset of the
         handle it writes to, so seeking that one would move where it writes.
+        While the process runs, a line it is still writing is left for the next
+        read, so a line is never split across two reads.
         """
         if self._stdout_path is None:
             return "", start
         with open(self._stdout_path, "rb") as output:
             output.seek(start)
             data = output.read()
+        if self.is_running:
+            data = data[: data.rfind(b"\n") + 1]
         return data.decode("utf-8", errors="replace"), start + len(data)
 
     def discard_output(self) -> None:

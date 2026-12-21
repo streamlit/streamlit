@@ -92,9 +92,11 @@ def register_widget(
     kwargs : WidgetKwargs or None
         Keyword arguments to pass to the `on_change_handler` or `callbacks`.
     value_type: ValueFieldName
-        The ``WidgetState`` field that holds the widget's value. The serializer's
-        result is written to it, and a client value arriving in any other field
-        is refused, apart from the fields in ``accepted_value_fields``.
+        The ``WidgetState`` field that holds the widget's value by default. A
+        client value arriving in any other field is refused, apart from the
+        fields in ``accepted_value_fields``. A value accepted in one of those is
+        serialized back to the field it arrived in, unless both fields are
+        numeric, in which case it goes to ``value_type``.
     presenter : WidgetValuePresenter or None
         An optional hook that allows a widget to customize how its value should be
         presented.
@@ -130,10 +132,10 @@ def register_widget(
         value) and its on-change callback is not invoked. This guards against
         forged widget values from a manipulated BackMsg. Defaults to False.
     validator : WidgetValidator or None
-        What a client may send, usually the serde's ``validate`` method. It is
-        called with the unpacked wire value of a changed client value before
-        any callback runs, and a violation it returns drops the value. If None,
-        any value the deserializer reads is accepted.
+        Checks a changed client value against the widget's own rules, usually
+        the serde's ``validate`` method. It is called with the unpacked wire
+        value before any callback runs, and a violation it returns drops the
+        value. If None, any value the deserializer can read is accepted.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
         whose frontend uses more than one. If None, it is only ``value_type``.

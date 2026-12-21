@@ -69,6 +69,7 @@ from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
     KeyIdMapper,
@@ -122,7 +123,7 @@ def _create_test_widget_metadata(
     formatted_options: list[str] | None = None,
     clearable: bool = False,
     max_array_length: int | None = None,
-    validator=None,
+    validator: WidgetValidator | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(
@@ -217,7 +218,8 @@ class WStateTests(unittest.TestCase):
     def test_getitem_serialized(self):
         assert isinstance(self.wstates.states["widget_id_1"], Serialized)
         assert self.wstates["widget_id_1"] == "5"
-        assert self.wstates.states["widget_id_1"] == Value("5", "int_value")
+        # A number for a numeric value_type keeps no arrival field.
+        assert self.wstates.states["widget_id_1"] == Value("5")
 
     def test_getitem_keeps_the_registered_value_type(self) -> None:
         """Reading a value that arrived in another field leaves value_type alone."""
@@ -226,16 +228,28 @@ class WStateTests(unittest.TestCase):
 
         assert self.wstates["widget_id_1"] == "5.0"
         assert self.wstates.widget_metadata["widget_id_1"].value_type == "int_value"
-        assert self.wstates.states["widget_id_1"] == Value("5.0", "double_value")
+        assert self.wstates.states["widget_id_1"] == Value("5.0")
 
-    def test_get_serialized_writes_the_field_the_value_arrived_in(self) -> None:
-        """A value is serialized back to its arrived field, not the registered one."""
-        self.wstates.cache_value("widget_id_2", 5, "double_value")
+    def test_get_serialized_writes_a_number_to_the_registered_field(self) -> None:
+        """A number sent in another numeric field is serialized to value_type.
 
-        serialized = self.wstates.get_serialized("widget_id_2")
+        An int_value field cannot hold the float a float number input's
+        deserializer returns for an out-of-range int.
+        """
+        self.wstates.set_widget_metadata(
+            WidgetMetadata(
+                id="number",
+                deserializer=lambda x: x,
+                serializer=identity,
+                value_type="double_value",
+            )
+        )
+        self.wstates.cache_value("number", 5.5, "int_value")
+
+        serialized = self.wstates.get_serialized("number")
 
         assert serialized.WhichOneof("value") == "double_value"
-        assert serialized.double_value == 5.0
+        assert serialized.double_value == 5.5
 
     def test_get_serialized_component_bytes(self) -> None:
         """A Components v1 value that arrived as bytes is serialized as bytes."""
@@ -3533,7 +3547,7 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
     ss.on_script_will_rerun(_message(ws))
 
     assert called == []
-    assert ss._rejected_client_values == frozenset({wid})
+    assert wid not in ss._new_widget_state.states
 
 
 def test_trigger_dispatch_ignores_widget_without_state() -> None:
@@ -6578,7 +6592,6 @@ def test_boundary_reports_only_changed_values() -> None:
         "b": Value("same", "string_value"),
         "a": Value("new", "string_value"),
     }
-    assert ss._rejected_client_values == frozenset()
 
 
 def test_boundary_drops_a_value_in_the_wrong_field(
@@ -6597,7 +6610,6 @@ def test_boundary_drops_a_value_in_the_wrong_field(
     callback.assert_not_called()
     assert "w" not in ss._new_widget_state.states
     assert ss["w"] == "previous"
-    assert ss._rejected_client_values == frozenset({"w"})
     assert ss._pending_resync == {"w"}
     # Logged once per widget, without the value.
     assert len(refusal_logs) == 1
@@ -6651,11 +6663,10 @@ def test_boundary_leaves_values_without_metadata_as_they_are(
 
     assert isinstance(ss._new_widget_state.states["button"], Serialized)
     assert isinstance(ss._new_widget_state.states["text"], Serialized)
-    assert ss._rejected_client_values == frozenset()
     assert refusal_logs == []
 
 
-def test_callbacks_run_in_message_order() -> None:
+def test_single_callbacks_run_in_message_order() -> None:
     """Accepted changes run their callbacks in the order the message lists them."""
     calls: list[str] = []
     ss = _session_with(
@@ -6734,6 +6745,44 @@ def test_replay_capture_skips_a_refused_trigger() -> None:
     ]
 
 
+def test_replay_capture_skips_a_refused_trigger_after_a_clear() -> None:
+    """A session state clear during a callback does not let a refused trigger replay.
+
+    A clear cache request clears session state on the event loop thread, so
+    it can land while the script thread runs a callback.
+    """
+    ss: SessionState
+
+    def clear_then_rerun() -> None:
+        ss.clear()
+        _raise_targeted_rerun()
+
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=clear_then_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(forged, WidgetStateProto(id="target", trigger_value=True))
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [state.id for state in replay.widgets] == ["target"]
+
+
 def test_a_refused_fresh_trigger_does_not_block_a_replayed_one() -> None:
     """A replayed trigger is overlaid when the fresh trigger for it was refused."""
     ss = _session_with(
@@ -6781,7 +6830,6 @@ def test_clear_resets_the_pending_client_value_sets() -> None:
 
     ss.clear()
 
-    assert ss._rejected_client_values == frozenset()
     assert ss._pending_resync == set()
     # A widget that registers again after a cache clear warns again.
     assert ss._warned_widget_ids == set()
