@@ -68,8 +68,8 @@ import { getAccept } from "~lib/components/widgets/FileUploader/utils"
 import type { FileUploadClient } from "~lib/FileUploadClient"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+import { useSubmittedRunScope } from "~lib/hooks/useSubmittedRunScope"
 import { useTextInputAutoExpand } from "~lib/hooks/useTextInputAutoExpand"
-import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementState"
 import { ScriptRunState } from "~lib/ScriptRunState"
 import { convertRemToPx } from "~lib/theme/utils"
 import { FileSize, sizeConverter } from "~lib/util/FileHelper"
@@ -101,33 +101,6 @@ import {
   StyledToolbarRow,
   StyledWaveformContainer,
 } from "./styled-components"
-
-/**
- * Identifies the script run that a submission triggered, so the widget can tell
- * when *that* run finishes and re-enable itself.
- *
- * Set when the user submits in "disable"/"stop" mode and cleared once the
- * matching run completes. While it's set, the widget is in "running mode" (input
- * disabled, stop button shown); `undefined` means no submission is in flight.
- *
- * The fields pin down which completion counts as "our run" versus an unrelated
- * run that happened to be in flight at submit time (see field docs below).
- */
-type SubmittedRunScope = {
-  /** The fragment that owns the chat input, or null for a page-level widget. */
-  fragmentId: string | null
-  /**
-   * scriptRunId active when the user submitted. The run we trigger gets a fresh
-   * id once it starts, so comparing against this id lets us skip an unrelated run
-   * that was already in flight at submit time and avoid re-enabling too early.
-   */
-  scriptRunIdAtSubmit: string
-  /**
-   * scriptRunFinishedSequence at submit time. We react only to completions the
-   * frontend reports after this baseline.
-   */
-  scriptRunFinishedSequence: number
-}
 
 export interface Props {
   disabled: boolean
@@ -185,22 +158,14 @@ function ChatInput({
 
   const acceptAudio = element.acceptAudio
 
-  const {
-    scriptRunFinishedFragmentIds,
-    scriptRunFinishedSequence,
-    scriptRunId,
-    scriptRunState,
-    stopScript,
-  } = useContext(ScriptRunContext)
-  // Tracks the run our last submission triggered; undefined when idle. Drives
-  // running mode and re-enable timing (see SubmittedRunScope).
-  const [submittedRunScope, setSubmittedRunScope] =
-    useWidgetManagerElementState<SubmittedRunScope | undefined>({
-      widgetMgr,
-      id: element.id,
-      key: "submittedRunScope",
-      defaultValue: undefined,
-    })
+  const { scriptRunState, stopScript } = useContext(ScriptRunContext)
+  // Tracks the run our last submission triggered so the widget stays in
+  // running mode from submit until the matching run completes.
+  const { isRunPending, markRunSubmitted } = useSubmittedRunScope({
+    widgetMgr,
+    id: element.id,
+    fragmentId,
+  })
   const submitMode = element.submitMode
 
   // Cleanup: abort any in-progress uploads on unmount
@@ -400,57 +365,9 @@ function ChatInput({
     ((acceptedFiles: File[], rejectedFiles: never[]) => void) | null
   >(null)
 
-  const submittedRunMatchesFragmentIds = useCallback(
-    (fragmentIds: Array<string>): boolean => {
-      if (submittedRunScope === undefined) {
-        return false
-      }
-
-      return submittedRunScope.fragmentId === null
-        ? fragmentIds.length === 0
-        : fragmentIds.includes(submittedRunScope.fragmentId)
-    },
-    [submittedRunScope]
-  )
-
-  // Stop tracking the submission once the run this chat input triggered
-  // finishes. We act on a scriptFinished only when it:
-  //   1. arrives after the submission (sequence guard), and
-  //   2. comes from a run that started after the submission. The run we trigger
-  //      gets a new scriptRunId when it starts, so ignoring the id that was
-  //      active at submit time keeps us from re-enabling the widget when an
-  //      unrelated run that was already in flight finishes.
-  // We then re-enable when the completion matches our run: the same fragment, or
-  // any full-script run (which supersedes pending fragment work and also covers
-  // st.rerun(), stops, and compile errors that report no fragment ids).
-  useEffect(() => {
-    if (
-      submittedRunScope === undefined ||
-      scriptRunFinishedSequence <=
-        submittedRunScope.scriptRunFinishedSequence ||
-      scriptRunId === submittedRunScope.scriptRunIdAtSubmit
-    ) {
-      return
-    }
-
-    if (
-      submittedRunMatchesFragmentIds(scriptRunFinishedFragmentIds) ||
-      scriptRunFinishedFragmentIds.length === 0
-    ) {
-      setSubmittedRunScope(undefined)
-    }
-  }, [
-    scriptRunFinishedFragmentIds,
-    scriptRunFinishedSequence,
-    scriptRunId,
-    submittedRunMatchesFragmentIds,
-    submittedRunScope,
-    setSubmittedRunScope,
-  ])
-
   // submit_mode state: determine if widget is in running mode and which button to show.
   // In "disable" and "stop" modes, the widget enters running mode the moment the
-  // user submits (submittedRunScope is set) and stays there until the run it
+  // user submits (`isRunPending` becomes true) and stays there until the run it
   // triggered completes. We intentionally do not wait for scriptRunState to flip
   // to RUNNING/RERUN_REQUESTED: widget submissions send the rerun request
   // directly without first moving the app into RERUN_REQUESTED, which would
@@ -459,7 +376,7 @@ function ChatInput({
   const stopRequested = scriptRunState === ScriptRunState.STOP_REQUESTED
   const isInRunningMode =
     !disabled &&
-    submittedRunScope !== undefined &&
+    isRunPending &&
     submitMode !== ChatInputProto.SubmitMode.SUBMIT_MODE_SUBMIT
   // Once the user has requested a stop, the stop button has done its job: revert
   // to the (disabled) send button so the click is acknowledged immediately,
@@ -712,14 +629,7 @@ function ChatInput({
         // A new submission starts a fresh run scope, so drop any stop intent
         // left over from a previous (never-started) run.
         pendingStopRef.current = false
-        // `fragmentId` is an empty string for top-level (non-fragment) widgets
-        // because it comes from a protobuf string field. Normalize empty values
-        // to null so the run-scope matcher treats them as full-script runs.
-        setSubmittedRunScope({
-          fragmentId: isNullOrEmptyString(fragmentId) ? null : fragmentId,
-          scriptRunIdAtSubmit: scriptRunId,
-          scriptRunFinishedSequence,
-        })
+        markRunSubmitted()
       }
 
       // Reset dropzone when files are cleared on submit
@@ -744,9 +654,7 @@ function ChatInput({
       fragmentId,
       autoExpand,
       submitMode,
-      scriptRunId,
-      scriptRunFinishedSequence,
-      setSubmittedRunScope,
+      markRunSubmitted,
     ]
   )
 

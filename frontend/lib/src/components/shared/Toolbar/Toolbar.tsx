@@ -71,6 +71,8 @@ export interface ToolbarActionProps {
   icon?: EmotionIcon
   show_label?: boolean
   onClick: () => void
+  /** Keep the button mounted and focusable while temporarily non-activatable. */
+  ariaDisabled?: boolean
   /** Element name composed into aria-label only (not the tooltip). */
   labelContext?: string
 }
@@ -80,6 +82,7 @@ export function ToolbarAction({
   show_label = false,
   icon,
   onClick,
+  ariaDisabled = false,
   labelContext,
 }: ToolbarActionProps): ReactElement {
   const theme = useEmotionTheme()
@@ -107,10 +110,13 @@ export function ToolbarAction({
       >
         <Button
           onClick={event => {
-            onClick()
+            if (!ariaDisabled) {
+              onClick()
+            }
             event.stopPropagation()
           }}
           kind={BaseButtonKind.ELEMENT_TOOLBAR}
+          aria-disabled={ariaDisabled || undefined}
           aria-label={toolbarActionAriaLabel(label, labelContext)}
         >
           {icon && (

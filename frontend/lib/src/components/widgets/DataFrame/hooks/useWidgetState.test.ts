@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { CompactSelection } from "@glideapps/glide-data-grid"
+import { CompactSelection, GridCellKind } from "@glideapps/glide-data-grid"
 import { act, renderHook } from "@testing-library/react"
 import { Field, Utf8 } from "apache-arrow"
 
@@ -29,9 +29,13 @@ import useWidgetState from "./useWidgetState"
 const createMockWidgetMgr = (): {
   getStringValue: ReturnType<typeof vi.fn>
   setStringValue: ReturnType<typeof vi.fn>
+  getElementState: ReturnType<typeof vi.fn>
+  setElementState: ReturnType<typeof vi.fn>
 } => ({
   getStringValue: vi.fn(),
   setStringValue: vi.fn(),
+  getElementState: vi.fn(),
+  setElementState: vi.fn(),
 })
 
 const createMockColumn = (
@@ -1769,5 +1773,653 @@ describe("useWidgetState hook", () => {
         expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
       }
     )
+  })
+
+  describe("clearEditingState and onEditBatchSubmitted", () => {
+    const EMPTY_STATE_JSON = JSON.stringify({
+      edited_rows: {},
+      added_rows: [],
+      deleted_rows: [],
+    })
+
+    const createTextCell = (
+      text: string
+    ): {
+      kind: GridCellKind.Text
+      data: string
+      displayData: string
+      allowOverlay: boolean
+    } => ({
+      kind: GridCellKind.Text,
+      data: text,
+      displayData: text,
+      allowOverlay: true,
+    })
+
+    it("resets editingState and writes empty JSON to widgetMgr when clearEditingState is true with unchanged originalNumRows", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            fragmentId: "frag-1",
+            originalNumRows: 3,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("edited")
+        )
+      })
+      expect(result.current.editingState.current.getCell(0, 0)).toBeDefined()
+
+      // Fresh element reference with clearEditingState=true clears synchronously during render
+      // and writes empty state to widgetMgr with fromUser: false.
+      const clearElement1 = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+      })
+      rerender({ element: clearElement1 })
+
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(result.current.numRows).toBe(3)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "commit-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: "frag-1", fromUser: false }
+      )
+
+      // Re-rendering with the SAME element reference does NOT wipe subsequent edits.
+      mockWidgetMgr.setStringValue.mockClear()
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          1,
+          createTextCell("next")
+        )
+      })
+      rerender({ element: clearElement1 })
+      expect(result.current.editingState.current.getCell(0, 1)).toBeDefined()
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+
+      // Back-to-back revert with a NEW element reference clears again.
+      const clearElement2 = DataframeProto.create({
+        id: "commit-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+      })
+      rerender({ element: clearElement2 })
+      expect(result.current.editingState.current.getCell(0, 1)).toBeUndefined()
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+    })
+
+    it("cancels a pending debounced syncEditState when clearEditingState arrives", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "cancel-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows: 2,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("pending")
+        )
+        result.current.syncEditState()
+      })
+
+      // Before debounce fires, clearEditingState arrives.
+      rerender({
+        element: DataframeProto.create({
+          id: "cancel-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+        }),
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+
+      // Only the clear write (fromUser: false) should have happened, never a user submit.
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "cancel-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
+      )
+    })
+
+    it("skips initial hydration from widgetMgr when mounted with clearEditingState=true", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "stale" } },
+          added_rows: [],
+          deleted_rows: [],
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element: DataframeProto.create({
+            id: "remount-clear-id",
+            formId: "",
+            editingMode: DataframeProto.EditingMode.FIXED,
+            clearEditingState: true,
+          }),
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+        })
+      )
+
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(result.current.editStateHydrationCount).toBe(0)
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "remount-clear-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
+      )
+    })
+
+    it("invokes onEditBatchSubmitted only when a changed edit batch is actually submitted", async () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const onEditBatchSubmitted = vi.fn()
+      const columns = [createMockColumn("col1", 0)]
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element: DataframeProto.create({
+            id: "submit-cb-id",
+            formId: "",
+            editingMode: DataframeProto.EditingMode.FIXED,
+            disableOnEdit: true,
+          }),
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+          onEditBatchSubmitted,
+        })
+      )
+
+      // No-op sync when editingState matches empty widgetMgr state -> does NOT call callback.
+      await act(async () => {
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+      expect(onEditBatchSubmitted).not.toHaveBeenCalled()
+
+      // Actual edit -> flushes on the next microtask (without waiting for the
+      // 150ms debounce) with a _submission_id and invokes onEditBatchSubmitted once.
+      await act(async () => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("changed")
+        )
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
+      const submittedPayload = JSON.parse(
+        mockWidgetMgr.setStringValue.mock.calls[0][1] as string
+      ) as Record<string, unknown>
+      expect(submittedPayload.edited_rows).toEqual({
+        "0": { col1: "changed" },
+      })
+      expect(typeof submittedPayload._submission_id).toBe("number")
+
+      // Calling syncEditState again with no further edits must NOT re-submit
+      // even though widgetMgr holds the _submission_id field.
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        mockWidgetMgr.setStringValue.mock.calls[0][1] as string
+      )
+      await act(async () => {
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      expect(onEditBatchSubmitted).toHaveBeenCalledTimes(1)
+    })
+
+    it("preserves local incomplete draft rows when clearEditingState clears a committed batch", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      const requiredCol = {
+        ...createMockColumn("required_col", 0),
+        isRequired: true,
+        isEditable: true,
+      }
+      const optionalCol = {
+        ...createMockColumn("optional_col", 1),
+        isRequired: false,
+        isEditable: true,
+      }
+      const columns = [requiredCol, optionalCol]
+
+      const initialElement = DataframeProto.create({
+        id: "draft-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.DYNAMIC,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({
+          element,
+          originalNumRows,
+          originalColumns: cols,
+          isDisabledDuringCommit,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+          originalColumns: typeof columns
+          isDisabledDuringCommit: boolean
+        }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows,
+            originalColumns: cols,
+            isDisabledDuringCommit,
+          }),
+        {
+          initialProps: {
+            element: initialElement,
+            originalNumRows: 2,
+            originalColumns: columns,
+            isDisabledDuringCommit: false,
+          },
+        }
+      )
+
+      // Add an incomplete local draft row (required_col missing, optional_col filled)
+      // alongside an edit to an existing row.
+      const draftRow = new Map([
+        [0, requiredCol.getCell(null)],
+        [1, optionalCol.getCell("draft note")],
+      ])
+      act(() => {
+        result.current.editingState.current.addRow(draftRow)
+        result.current.editingState.current.setCell(
+          1,
+          0,
+          createTextCell("committed edit")
+        )
+        result.current.updateNumRows()
+      })
+      expect(result.current.numRows).toBe(3)
+
+      // Backend commits the existing-row edit while isDisabledDuringCommit is
+      // STILL true (every column in originalColumns has isEditable: false),
+      // and even changes originalNumRows from 2 to 3.
+      const lockedColumns = columns.map(col => ({ ...col, isEditable: false }))
+      rerender({
+        element: DataframeProto.create({
+          id: "draft-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.DYNAMIC,
+          clearEditingState: true,
+        }),
+        originalNumRows: 3,
+        originalColumns: lockedColumns,
+        isDisabledDuringCommit: true,
+      })
+
+      // Existing-row edit is cleared, while the incomplete draft row is preserved
+      // at the bottom of the new baseline (row index 3 -> 4 total rows).
+      expect(result.current.editingState.current.getCell(1, 0)).toBeUndefined()
+      expect(result.current.numRows).toBe(4)
+      expect(result.current.editingState.current.getCell(1, 3)).toEqual(
+        optionalCol.getCell("draft note")
+      )
+    })
+
+    it("ignores a late repeat clearEditingState whose clearedSubmissionId belongs to an older batch", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      // WidgetStateManager currently holds newer batch B (_submission_id: 2).
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "stale-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({
+          element,
+          originalNumRows,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+        }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows,
+            originalColumns: columns,
+          }),
+        { initialProps: { element: initialElement, originalNumRows: 2 } }
+      )
+
+      act(() => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("batch_B")
+        )
+      })
+
+      // A late repeat clear for older batch A (clearedSubmissionId: "1") arrives
+      // even with a changed originalNumRows (2 -> 3).
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+          clearedSubmissionId: "1",
+        }),
+        originalNumRows: 3,
+      })
+
+      // Batch B must NOT be wiped locally or in WidgetStateManager, and
+      // EditingState must rebase to the 3 new source rows so row 3 is visible.
+      expect(result.current.numRows).toBe(3)
+      expect(result.current.editingState.current.getCell(0, 0)).toEqual(
+        columns[0].getCell("batch_B")
+      )
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+
+      // When batch B's own clear (clearedSubmissionId: "2") arrives, it clears.
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          clearEditingState: true,
+          clearedSubmissionId: "2",
+        }),
+        originalNumRows: 3,
+      })
+      expect(result.current.editingState.current.getCell(0, 0)).toBeUndefined()
+      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledWith(
+        "stale-clear-id",
+        EMPTY_STATE_JSON,
+        { formId: "", fragmentId: undefined, fromUser: false }
+      )
+    })
+
+    it("hydrates newer batch B on remount when stale clearEditingState belongs to older batch A", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { col1: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const columns = [createMockColumn("col1", 0)]
+      const element = DataframeProto.create({
+        id: "remount-stale-clear-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        clearEditingState: true,
+        clearedSubmissionId: "1",
+      })
+
+      const { result } = renderHook(() =>
+        useWidgetState({
+          element,
+          widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+          originalNumRows: 2,
+          originalColumns: columns,
+        })
+      )
+
+      expect(result.current.editingState.current.getCell(0, 0)).toEqual(
+        columns[0].getCell("batch_B")
+      )
+      expect(result.current.editStateHydrationCount).toBe(1)
+    })
+
+    it("does not duplicate incomplete draft rows when rebasing a stale clear while locked", () => {
+      const mockWidgetMgr = createMockWidgetMgr()
+      mockWidgetMgr.getStringValue.mockReturnValue(
+        JSON.stringify({
+          edited_rows: { "0": { note: "batch_B" } },
+          added_rows: [],
+          deleted_rows: [],
+          _submission_id: 2,
+        })
+      )
+      const unlockedRequiredCol = {
+        ...createMockColumn("req", 0),
+        isRequired: true,
+      }
+      const unlockedOptionalCol = createMockColumn("note", 1)
+      const unlockedColumns = [unlockedRequiredCol, unlockedOptionalCol]
+
+      const lockedColumns = [
+        { ...unlockedRequiredCol, isEditable: false },
+        { ...unlockedOptionalCol, isEditable: false },
+      ]
+
+      const initialElement = DataframeProto.create({
+        id: "stale-clear-draft-id",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.DYNAMIC,
+        clearEditingState: false,
+      })
+
+      const { result, rerender } = renderHook(
+        ({
+          element,
+          originalNumRows,
+          originalColumns,
+          isDisabled,
+          isDisabledDuringCommit,
+        }: {
+          element: DataframeProto
+          originalNumRows: number
+          originalColumns: typeof unlockedColumns
+          isDisabled: boolean
+          isDisabledDuringCommit: boolean
+        }) =>
+          useWidgetState({
+            element,
+            widgetMgr: mockWidgetMgr as unknown as WidgetStateManager,
+            originalNumRows,
+            originalColumns,
+            isDisabled,
+            isDisabledDuringCommit,
+          }),
+        {
+          initialProps: {
+            element: initialElement,
+            originalNumRows: 2,
+            originalColumns: unlockedColumns,
+            isDisabled: false,
+            isDisabledDuringCommit: false,
+          },
+        }
+      )
+
+      // Add a completed cell edit for batch B AND one incomplete draft row
+      // (explicitly holding null in required column 0 so isIncompleteAddedRow is true).
+      act(() => {
+        result.current.editingState.current.setCell(
+          1,
+          0,
+          createTextCell("batch_B")
+        )
+        result.current.editingState.current.addRow(
+          new Map<number, ReturnType<typeof unlockedRequiredCol.getCell>>([
+            [0, unlockedRequiredCol.getCell(null)],
+            [1, unlockedOptionalCol.getCell("draft")],
+          ])
+        )
+        result.current.updateNumRows()
+      })
+      expect(result.current.numRows).toBe(3)
+      expect(
+        result.current.editingState.current.getIncompleteAddedRows(
+          unlockedColumns
+        )
+      ).toHaveLength(1)
+
+      // Simulate an app-wide disconnect disable (isDisabled=true, isDisabledDuringCommit=false)
+      // so unlockedColumnsRef must NOT be overwritten with lockedColumns.
+      rerender({
+        element: initialElement,
+        originalNumRows: 2,
+        originalColumns: lockedColumns,
+        isDisabled: true,
+        isDisabledDuringCommit: false,
+      })
+
+      // While locked for batch B (all originalColumns have isEditable: false),
+      // a late repeat clear for batch A arrives with a new source row count (3).
+      rerender({
+        element: DataframeProto.create({
+          id: "stale-clear-draft-id",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.DYNAMIC,
+          clearEditingState: true,
+          clearedSubmissionId: "1",
+        }),
+        originalNumRows: 3,
+        originalColumns: lockedColumns,
+        isDisabled: true,
+        isDisabledDuringCommit: true,
+      })
+
+      // 3 source rows + 1 incomplete draft row = 4 rows (draft NOT duplicated!).
+      expect(result.current.numRows).toBe(4)
+      expect(result.current.editingState.current.getCell(1, 0)).toEqual(
+        unlockedOptionalCol.getCell("batch_B")
+      )
+      expect(result.current.editingState.current.getCell(1, 3)).toEqual(
+        unlockedOptionalCol.getCell("draft")
+      )
+      expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+    })
+
+    it("echoes _last_cleared_submission_id on the next commit_edits submission after applying a tokenized clear", async () => {
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg: vi.fn(),
+        formsDataChanged: vi.fn(),
+      })
+      const editableColumns = [createMockColumn("col1", 0)]
+      const initialElement = DataframeProto.create({
+        id: "ack-token-editor",
+        formId: "",
+        editingMode: DataframeProto.EditingMode.FIXED,
+        disableOnEdit: true,
+      })
+
+      const { result, rerender } = renderHook(
+        ({ element }: { element: DataframeProto }) =>
+          useWidgetState({
+            element,
+            widgetMgr,
+            originalNumRows: 2,
+            originalColumns: editableColumns,
+          }),
+        { initialProps: { element: initialElement } }
+      )
+
+      // Submit batch 1 (disableOnEdit syncs via microtask).
+      await act(async () => {
+        result.current.editingState.current.setCell(
+          0,
+          0,
+          createTextCell("first")
+        )
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      const firstPayload = JSON.parse(
+        widgetMgr.getStringValue({ id: "ack-token-editor", formId: "" }) ??
+          "{}"
+      ) as Record<string, unknown>
+      const firstSubmissionId = String(firstPayload._submission_id)
+      expect(firstSubmissionId).not.toBe("undefined")
+      expect(firstPayload._last_cleared_submission_id).toBeUndefined()
+
+      // Backend sends matching clearEditingState delta with clearedSubmissionId.
+      rerender({
+        element: DataframeProto.create({
+          id: "ack-token-editor",
+          formId: "",
+          editingMode: DataframeProto.EditingMode.FIXED,
+          disableOnEdit: true,
+          clearEditingState: true,
+          clearedSubmissionId: firstSubmissionId,
+        }),
+      })
+
+      // Submit batch 2 -> must echo _last_cleared_submission_id matching batch 1.
+      await act(async () => {
+        result.current.editingState.current.setCell(
+          0,
+          1,
+          createTextCell("second")
+        )
+        result.current.syncEditState()
+        await Promise.resolve()
+      })
+      const secondPayload = JSON.parse(
+        widgetMgr.getStringValue({ id: "ack-token-editor", formId: "" }) ??
+          "{}"
+      ) as Record<string, unknown>
+      expect(secondPayload._last_cleared_submission_id).toBe(firstSubmissionId)
+    })
   })
 })

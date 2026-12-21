@@ -65,6 +65,7 @@ export interface BaseButtonProps {
   autoFocus?: boolean
   "data-testid"?: string
   "aria-label"?: string
+  "aria-disabled"?: boolean
   "aria-haspopup"?: "menu" | "true" | "dialog" | "listbox" | "tree" | "grid"
   "aria-expanded"?: boolean
   "aria-controls"?: string
@@ -76,6 +77,7 @@ export interface BaseButtonProps {
 type RequiredBaseButtonProps = Required<
   Omit<
     BaseButtonProps,
+    | "aria-disabled"
     | "aria-haspopup"
     | "aria-expanded"
     | "aria-controls"
@@ -85,6 +87,7 @@ type RequiredBaseButtonProps = Required<
 > &
   Pick<
     BaseButtonProps,
+    | "aria-disabled"
     | "aria-haspopup"
     | "aria-expanded"
     | "aria-controls"
@@ -640,10 +643,15 @@ export const StyledElementToolbarButton = styled(
     "&:active": {
       backgroundColor: theme.colors.darkenedBgMix25,
     },
-    "&:disabled, &:disabled:hover, &:disabled:active": {
-      backgroundColor: theme.colors.gray30,
-      borderColor: theme.colors.transparent,
-      color: theme.colors.gray60,
+    "&:disabled, &:disabled:hover, &:disabled:active, &[aria-disabled='true'], &[aria-disabled='true']:hover, &[aria-disabled='true']:active":
+      {
+        backgroundColor: theme.colors.gray30,
+        borderColor: theme.colors.transparent,
+        color: theme.colors.gray60,
+        cursor: "not-allowed",
+      },
+    "&[aria-disabled='true']:focus-visible": {
+      boxShadow: theme.shadows.focusRingMuted,
     },
   }
 })

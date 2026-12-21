@@ -122,3 +122,72 @@ if TYPE_CHECKING:
     # Return type preserved with optional parameters for non-DataFrame types
     assert_type(data_editor(list_data, num_rows="dynamic"), list[dict[str, int]])
     assert_type(data_editor(dict_data, disabled=True), dict[str, list[str]])
+
+    # =====================================================================
+    # commit_edits callback typing tests
+    # =====================================================================
+
+    from streamlit.typing import DataEditorState
+
+    def _valid_commit(
+        source_df: pd.DataFrame,
+        edited_df: pd.DataFrame,
+        edits: DataEditorState,
+    ) -> pd.DataFrame:
+        assert_type(
+            edits.edited_rows,
+            dict[int, dict[str, str | int | float | bool | list[str] | None]],
+        )
+        assert_type(
+            edits["edited_rows"],
+            dict[int, dict[str, str | int | float | bool | list[str] | None]],
+        )
+        assert_type(
+            edits.added_rows,
+            list[dict[str, str | int | float | bool | list[str] | None]],
+        )
+        assert_type(
+            edits["added_rows"],
+            list[dict[str, str | int | float | bool | list[str] | None]],
+        )
+        assert_type(edits.deleted_rows, list[int])
+        assert_type(edits["deleted_rows"], list[int])
+        return edited_df
+
+    assert_type(
+        data_editor(df, key="k1", commit_edits=_valid_commit),
+        pd.DataFrame,
+    )
+    assert_type(
+        data_editor(df, key="k2", commit_edits=None),
+        pd.DataFrame,
+    )
+    assert_type(
+        data_editor(list_data, key="k3", commit_edits=_valid_commit),
+        list[dict[str, int]],
+    )
+    assert_type(
+        data_editor(dict_data, key="k4", commit_edits=_valid_commit),
+        dict[str, list[str]],
+    )
+    assert_type(
+        data_editor(set_data, key="k5", commit_edits=_valid_commit),
+        set[str],
+    )
+    assert_type(
+        data_editor(series_int, key="k6", commit_edits=_valid_commit),
+        pd.Series[int],
+    )
+
+    def _invalid_return_commit(
+        source_df: pd.DataFrame,
+        edited_df: pd.DataFrame,
+        edits: DataEditorState,
+    ) -> None:
+        return None
+
+    def _invalid_arity_commit(df_only: pd.DataFrame) -> pd.DataFrame:
+        return df_only
+
+    data_editor(df, key="bad1", commit_edits=_invalid_return_commit)  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]
+    data_editor(df, key="bad2", commit_edits=_invalid_arity_commit)  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]

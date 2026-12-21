@@ -109,6 +109,7 @@ const BaseButton = forwardRef(function BaseButton(
           ? undefined
           : props["aria-label"]
       }
+      aria-disabled={props["aria-disabled"]}
       aria-haspopup={props["aria-haspopup"]}
       aria-expanded={props["aria-expanded"]}
       aria-controls={props["aria-controls"]}

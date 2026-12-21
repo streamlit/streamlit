@@ -49,6 +49,7 @@ import {
   type NavigationContextProps,
 } from "./components/core/NavigationContext"
 import {
+  INITIAL_SCRIPT_RUN_ID,
   ScriptRunContext,
   type ScriptRunContextProps,
 } from "./components/core/ScriptRunContext"
@@ -125,6 +126,7 @@ const defaultScriptRunContextValue = {
   scriptRunId: "script run 123",
   fragmentIdsThisRun: [],
   scriptRunFinishedSequence: 0,
+  scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
   scriptRunFinishedFragmentIds: [],
 }
 
@@ -354,6 +356,7 @@ export const renderWithContexts = (
     scriptRunId: "script run 123",
     fragmentIdsThisRun: [],
     scriptRunFinishedSequence: 0,
+    scriptRunFinishedId: INITIAL_SCRIPT_RUN_ID,
     scriptRunFinishedFragmentIds: [],
     stopScript: vi.fn(),
     ...options.scriptRunContext,
