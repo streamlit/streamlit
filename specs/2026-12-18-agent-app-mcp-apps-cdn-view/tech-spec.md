@@ -111,7 +111,10 @@ outbox and no viewer on the session.
 `server.enableAgentApi`, so the tool list does not change during a connection. With it
 on:
 
-- `initialize` advertises `capabilities.resources` next to `capabilities.tools`.
+- `initialize` advertises `capabilities.resources` next to `capabilities.tools`. This
+  extends the [MCP endpoint spec](../2026-10-15-agent-app-mcp-endpoint/product-spec.md),
+  which advertises tools only and keeps `resources/list` out of scope. With the setting
+  off, the endpoint still advertises tools only.
 - `tools/list` adds `show_view`, `view_load` and `view_media`. `show_view` has
   `_meta.ui.resourceUri: "ui://streamlit/view"` and the read-only annotations. The two
   app-only tools have `_meta.ui.visibility: ["app"]` and no `resourceUri`, since a host
@@ -119,22 +122,30 @@ on:
   `_meta.ui.visibility: ["model"]`, so a host that follows the MCP Apps rules refuses them
   to the view.
 - `resources/list` returns the view as the only resource, and `resources/read` returns it
-  for `ui://streamlit/view`. Another URI is refused with `-32602`.
+  for `ui://streamlit/view`. Another URI is refused with `-32602`, including the
+  `urn:streamlit:media:<id>` URI of a file `get_data` returns as an embedded resource.
+  That URI only names the file, which `get_data` itself serves.
 - Each view tool checks `session_id` against the caller's identity, as `get_data` does,
   and refuses with `unknown_session` for a session that does not exist, has expired, or
   belongs to another identity. A malformed argument is `invalid_request`.
 
 With the setting off, nothing changes: the tools are not listed, a call to one names an
-unknown tool, and `resources/list` and `resources/read` are refused with `-32601`.
+unknown tool, and `resources/list` and `resources/read` are refused with `-32601`. The
+setting counts as on only when `server.enableAgentApi` is on too. With the agent API off,
+the endpoint refuses every request with `not_available` as before, and Streamlit starts
+without a warning about the view setting.
 
 #### `view_load(session_id, cursor)`
 
 `view_load` reads the messages the session already buffers for its snapshot, orders them
 as a browser receives them, and returns them base64-encoded in results of at most 4
 million characters. A single message larger than that, such as a very large eager
-dataframe, comes alone in its own result. A host that refuses a result that large fails
-the call, so the view never reports itself connected: it shows the connection error, or
-keeps loading while the bridge retries a call the host failed on its own.
+dataframe, comes alone in its own result. The limit is four times that of a
+[`view_media`](#view_mediasession_id-name-part) part, because messages cannot be cut and
+each result is a round trip through the host, so a large app loads in a few results. A
+media file can be cut at any byte, so its parts stay small. A host that refuses a result
+fails the call, which the bridge retries a bounded number of times before it shows the
+connection error, see [Starting the view](#starting-the-view).
 
 - **Widget values.** A browser that never held a value the agent set shows the widget's
   default, so each widget element whose proto has `set_value` and a `value`, `raw_value`
@@ -146,7 +157,10 @@ keeps loading while the bridge retries a call the host failed on its own.
   the load started from, which is when the session's last run finished. If a run finishes
   between two calls, the next call is refused with `invalid_request`, and the view shows
   the error rather than mixing two runs. A load that overlaps a run that has not finished
-  yet shows what a browser shows during that run.
+  yet shows what a browser shows during that run. The first call fixes the snapshot, so
+  the view shows the session as it was when the view opened. If the model finishes
+  another `interact` between `show_view` and that call, the view shows the newer state,
+  because `show_view` is not bound to a run.
 - **No lock and no app code on the event loop.** The call runs no script and no
   callback, so it takes no lock. It reads the buffered messages on the event loop, where
   the runtime writes them. It reads the widget values and encodes everything in a worker
@@ -155,7 +169,7 @@ keeps loading while the bridge retries a call the host failed on its own.
 
 #### The view resource
 
-`resources/read` for `ui://streamlit/view` returns a document of about 1 KB, generated
+`resources/read` for `ui://streamlit/view` returns a document of under 2 KB, generated
 from a template:
 
 ```html
@@ -164,15 +178,26 @@ from a template:
   <head>
     <meta charset="utf-8" />
     <title>Streamlit</title>
-    <link rel="stylesheet" href="{assets}static/css/index.css" />
   </head>
   <body>
     <div id="root"></div>
     <script>
       globalThis.__stMcpView = true
-      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE = { assets_json }
+      globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE = {assets_json}
+      addEventListener(
+        "error",
+        event => {
+          if (event.target instanceof Element && event.target.hasAttribute("data-st-shell")) {
+            document.getElementById("root").textContent =
+              "Streamlit could not load its frontend from " +
+              globalThis.__WEBPACK_PUBLIC_PATH_OVERRIDE
+          }
+        },
+        true
+      )
     </script>
-    <script type="module" src="{assets}static/js/index.js"></script>
+    <link rel="stylesheet" href="{assets}static/css/index.css" data-st-shell />
+    <script type="module" src="{assets}static/js/index.js" data-st-shell></script>
   </body>
 </html>
 ```
@@ -190,20 +215,35 @@ script. The result's `_meta.ui` carries:
 The CDN's files are the browser build, so the frontend renders the app in the view by the
 same code path as in a browser. The shell sets `__stMcpView` so the entry point can tell
 it from a browser page. The title is `Streamlit` for every app, and the frontend sets the
-app's page title once it runs, as in a browser. A frame whose assets fail to load stays
-blank. The model still has the text result of `show_view`.
+app's page title once it runs, as in a browser.
+
+The inline script comes before the stylesheet and the entry script, so its capture-phase
+`error` listener sees either fail: a 404, a network error, or a CSP block. It then shows
+static text that names the assets URL in place of a blank frame, which points at a
+missing build or a host that blocks the URL. The text is set with `textContent` from the
+JSON string, so the URL cannot add markup. The listener reacts only to the two elements
+marked `data-st-shell`, so a lazy chunk that fails once the app runs fails in place, as
+in a browser.
 
 #### The assets URL
 
 `server.agentViewAssetsUrl` is a string option, empty by default. Empty means
 `https://app.snowflake.com/static/streamlit/<version>/`, with the running version from
-`STREAMLIT_VERSION_STRING`. Any other value must be an absolute `http` or `https` URL, or
-Streamlit refuses to start, and is used as given, with a trailing slash added. The files
-at that URL must be the output of a frontend build made with
+`STREAMLIT_VERSION_STRING`. Any other value must be an absolute `https` URL, or an `http`
+URL whose host is `localhost`, `127.0.0.1`, or `[::1]`. Streamlit checks this at startup,
+with its other config checks, and refuses to start otherwise. A chat host served over
+`https` blocks module scripts and stylesheets from a plain `http` origin as mixed
+content, even with valid CORS and CSP, so an `http` mirror on another host could never
+load. The value is used as given, with a trailing slash added.
+
+The files at that URL must be the output of a frontend build made with
 `OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1`, and the server must send CORS
-headers for module scripts, `fetch` and fonts. A deployment without access to the CDN
-copies the files from the release and serves them itself, and a developer who changes the
-frontend builds them locally:
+headers for module scripts, `fetch` and fonts. The wheel's `lib/streamlit/static/` does
+not qualify: `make frontend` builds it without those flags, so its entry files carry
+content hashes, such as `static/js/index.<hash>.js`, which the shell cannot name. A
+deployment without access to the CDN mirrors the CDN's folder for its version,
+`https://app.snowflake.com/static/streamlit/<version>/`, or builds the frontend with the
+flags. A developer who changes the frontend builds it locally:
 
 ```shell
 OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1 yarn workspace @streamlit/app vite build --outDir /tmp/assets/dev
@@ -211,7 +251,10 @@ OVERRIDE_PUBLIC_PATH=1 OMIT_HASH_FROM_MAIN_FILES=1 yarn workspace @streamlit/app
 streamlit run app.py --server.agentViewAssetsUrl http://localhost:8600/dev
 ```
 
-Nightly builds and release candidates are not on the CDN, so they need the option as well.
+Nightly builds and release candidates are not on the CDN, so they need the option as
+well. The end-to-end tests do the same in CI, because the CDN has only released
+frontends: they build the frontend with these flags, serve the build with CORS on a
+loopback port, and set `server.agentViewAssetsUrl` to it.
 
 #### `view_media(session_id, name, part)`
 
@@ -220,7 +263,9 @@ only. `name` is the URL of a media file of the session, as the frontend requests
 server takes the file ID from it and reads the file from the media file manager, the
 lookup that the `/media/` route and `get_data` use, and returns
 `{mime_type, part, parts, data}` with the file as base64, in parts of at most 1,000,000
-characters. The lookup does not check which session holds the file. A file ID
+characters, since a host may refuse a result of several megabytes. `part` is 0-based:
+it defaults to `0`, and a part outside `0` to `parts - 1` is refused with
+`invalid_request`. The lookup does not check which session holds the file. A file ID
 is derived from the file's content, so a caller can only name a file it already knows,
 as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, and any file when a deployment
 plugs in its own media storage, which cannot return files, is refused with an error.
@@ -242,19 +287,29 @@ app creates its `ConnectionManager`:
    result, reports connected then, and has the base URI `http://streamlit-view.invalid/`.
    It drops every message the app sends, and `ConnectionManager.isReadOnly()` is true for
    it.
+   A tool error, such as `unknown_session` or a refused cursor, ends the load at once. A
+   call the host fails on its own, such as a result over the host's size limit, is
+   retried after 1, 2, 4 and 8 seconds. After five failed calls in a row, the bridge
+   stops and reports the connection error, so such a result fails visibly instead of
+   loading forever.
    `App` then passes `widgetsDisabled`, the flag that disables the widgets when the app
-   is disconnected, so the user sees the widgets, and cannot change them.
+   is disconnected, so the user sees the widgets, and cannot change them. While the
+   connection is read-only, `App` also arms no auto-rerun timer, neither a fragment's
+   `AutoRerun` from `st.fragment(run_every=...)` nor the page's `run_every` from
+   `st.set_page_config`, since every rerun it would request is dropped.
 2. `overrideEmbedSearch("?embed=true")` makes the app embedded, because the view's frame
    has no URL to carry the option.
 3. `overrideMapStyle(rasterBasemap)` swaps the default basemap, see [Maps](#maps).
 4. `reportSize` tells the host the content's height with `ui/notifications/size-changed`,
    and the host sizes the frame from it. The product spec's expand control is a
    follow-up.
-5. `showNoticeWhenSessionEnds` shows a notice and disables the app when a tool call
-   reports `unknown_session`.
+5. `showNoticeWhenSessionEnds` dims the app and puts a notice above it when a tool call
+   reports `unknown_session`. The notice has `role="alert"`, so screen readers announce
+   it when it appears.
 6. `loadBlobImagesAsDataUrls` gives a `data:` URL to an image that fails to load from a
    `blob:` URL of an SVG, which the sandbox blocks.
-7. `loadMediaThroughHost` takes the media files.
+7. `loadMediaThroughHost` fetches app media with `view_media` and replaces the original
+   media URLs with `data:` URLs, see [Media](#media).
 
 The two lib-level overrides, `overrideEmbedSearch` and `overrideMapStyle`, are small
 setters in `@streamlit/lib` that an embedder can call. The element code only reads them
@@ -311,7 +366,8 @@ One pull request per step, merged in order, as the product spec's rollout lists:
    and its CSP, `server.agentViewAssetsUrl`.
 3. **Bridge:** `McpBridgeConnection` and the host protocol in `@streamlit/connection`.
 4. **View:** `startMcpView`, `view_media` in the frontend, session end, blob images,
-   embed override.
+   embed override, and the Playwright tests with the stub host and a frontend built for
+   `server.agentViewAssetsUrl`.
 5. **Maps:** the raster basemap.
 
 The setting is experimental and off by default, so each merge changes nothing for an app

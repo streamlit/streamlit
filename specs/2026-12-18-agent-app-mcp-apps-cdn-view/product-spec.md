@@ -12,7 +12,7 @@ declare an HTML UI that the chat application renders in a sandboxed frame inside
 conversation. This spec adds one model-visible tool, `show_view`, to the
 [MCP endpoint](../2026-10-15-agent-app-mcp-endpoint/product-spec.md). When a chat host
 supports MCP Apps, the tool shows the user the real Streamlit app in the chat, as the
-agent session the model is driving looks at that moment. A view is a snapshot: later
+agent session the model is driving looks when the view opens. A view is a snapshot: later
 `interact` calls do not change it, and the model calls `show_view` again to show the new
 state. The first version is read-only: the user sees the app, with its widgets disabled,
 and changes it only by asking the model. All of the view's traffic travels as tool calls
@@ -66,7 +66,8 @@ through the host and can update the model's context
 - **`ui/update-model-context`** lets the view tell the model what changed. Support is
   optional, and the host may hold the update until the next user message.
 - **Hosts differ.** Which of them render views, what their sandbox allows, and how large a
-  tool result may be are theirs to decide and change often, so this spec names none.
+  tool result may be are theirs to decide and change often, so the design does not
+  depend on any one host's behavior.
 
 ### The view has to be the real frontend, without its own connection
 
@@ -78,9 +79,10 @@ That frontend normally loads its bundle, media, and WebSocket from the app's ori
 chat host's sandbox can reach none of them with the user's credentials. The bundle does
 not need them: every release of Streamlit publishes the same files to static assets that
 need no credentials, such as `https://app.snowflake.com/static/streamlit/1.68.0/`.
-Where an app's origin requires authentication, as in Streamlit in Snowflake, where the
-host page posts a token into the app's frame, nothing in a chat host can supply it. The one channel that
-already carries an identity is the host's proxied tool call on the model's MCP connection.
+Where an app's origin requires authentication, nothing in a chat host can supply it. In
+Streamlit in Snowflake, for example, the host page posts a token into the app's frame.
+The one channel that already carries an identity is the host's proxied tool call on the
+model's MCP connection.
 The view therefore has to talk to the session through tool calls only.
 
 ### Use cases
@@ -91,8 +93,8 @@ The view therefore has to talk to the session through tool calls only.
    quarter. The model changes the filter with `interact` and shows the app again, and the
    new view has the updated widgets and chart.
 3. **Check the model's steps.** Each view in the chat keeps the app as it was when the
-   model showed it, so the user can follow how the filters the model set led to the
-   answer.
+   view opened, normally right after the model showed it, so the user can follow how the
+   filters the model set led to the answer.
 
 ## Proposal
 
@@ -108,15 +110,20 @@ enableAgentMcpApps = true
 `server.enableAgentMcpApps` is `false` by default, which turns the feature off. When it is
 `true`, the MCP endpoint lists the tools in the next section and serves the view resource.
 It follows the agent API's rules: it requires `server.enableAgentApi`, it belongs to the
-deployment, and `st.set_option` cannot change it. The view loads nothing from the app's
-origin, so no address of the app is needed. The option is experimental, like the agent API,
-and may change or be removed.
+deployment, and `st.set_option` cannot change it. With `server.enableAgentApi` off, the
+MCP endpoint refuses every request with `not_available`, so `server.enableAgentMcpApps`
+has no effect: Streamlit starts normally and does not warn. The view loads nothing from
+the app's origin, so no address of the app is needed. The option is experimental, like
+the agent API, and may change or be removed.
 
 `server.agentViewAssetsUrl` names where the view loads Streamlit's frontend from. It is
 empty by default, which means the static assets of the running version on Snowflake's
 CDN. A deployment that cannot reach the CDN, or runs a build the CDN does not have, such
 as a nightly or a local build, points it at its own copy of the files, which must be
-served with CORS headers.
+served with CORS headers. The URL must use `https`, because a chat host served over
+`https` blocks scripts from a plain `http` origin as mixed content. Only a loopback host
+(`localhost`, `127.0.0.1`, or `[::1]`) may use `http`, for local development with hosts
+that allow it. Streamlit refuses to start with any other value.
 
 The setting, not the connecting client, decides the tool list. The MCP revision
 `2026-07-28` forbids a tool list that varies by connection, and the endpoint is stateless.
@@ -160,7 +167,8 @@ does:
 
 - **`view_load(session_id, cursor)`** returns the messages that show the session as it is
   now. A large session comes in several results, each with the `cursor` of the next, and
-  the last has none. The view calls it when it opens and never again, so it is a snapshot.
+  the last has none. The view calls it when it opens and never again, so it is a snapshot
+  of the session when the view opened.
   A cursor belongs to the run the load started from: if a run of the session finishes
   between two results, the next call is refused and the view shows the error, so it never
   mixes two runs. A password `st.text_input` comes back empty, because the agent API never
@@ -197,11 +205,16 @@ changes only with Streamlit's version and the assets URL.
 1. **Loading.** The view's `view_load` calls return the messages the session already
    holds for its snapshot, with the session's current widget values. Nothing reruns, so
    the view shows the model's last result exactly.
-2. **A view stays as it was.** The view receives nothing after it loaded. When the model
+2. **The snapshot is taken when the view opens**, at its first `view_load`, not when the
+   model calls `show_view`. The two are normally moments apart. If the host mounts the
+   view late, or the model finishes another `interact` before the view loads, the view
+   shows that newer state. `show_view` is not bound to a run of the session.
+3. **A view stays as it was.** The view receives nothing after it loaded. When the model
    calls `interact` again, or shows another view, earlier views in the chat keep what they
    showed, and only a view shown afterwards has the new state. The conversation then reads
-   as a history of what the app looked like when the model showed it.
-3. **The user cannot change the app.** The view only shows the session. Its widgets are
+   as a history of what the app looked like when each view opened. Timers, such as
+   `st.fragment(run_every=...)`, do not run in a view.
+4. **The user cannot change the app.** The view only shows the session. Its widgets are
    disabled, and nothing the user does in it reaches the session.
 
 A session can have any number of views, and the server keeps nothing for them: each
@@ -213,8 +226,8 @@ The view shows the agent session's identity, not the user's: `st.user` is whatev
 agent session has, which is anonymous unless a proxy maps identity into the agent API.
 Signing the agent in is the agent API's follow-up #10.
 
-The view is read-only, so the model's state of the session is always the session's
-state, and the view needs no report of the user's changes to the model.
+Because the view is read-only, only the model's `interact` calls change the session, so
+the model never needs a report of changes made in the view.
 
 ### What the user sees
 
@@ -240,10 +253,15 @@ state, and the view needs no report of the user's changes to the model.
 - **A clear note** when the session has expired and the view needs it for something it did
   not load yet, such as a media file. The model starts a new session with `interact` and
   shows that.
+- **An error instead of a blank frame.** If the frontend's files fail to load, the view
+  shows a short static note that names the assets URL, which points at a missing build
+  or a host that blocks the URL. If the host keeps failing the view's `view_load` calls,
+  for example because a result is over its size limit, the view stops after five
+  attempts in a row and shows the connection error.
 
 Accessibility: the view's document starts with the title `Streamlit`, and the frontend
-replaces it with the app's page title, as it does in a browser. The dead-state message is
-text the screen reader announces.
+replaces it with the app's page title, as it does in a browser. The notice that the
+session has ended is announced to screen readers.
 
 ### Platforms and embedding
 
@@ -287,25 +305,33 @@ into the session.
   `visibility: ["model"]`, so a host that follows the MCP Apps rules refuses them to the
   view. A host that ignores visibility lets the view call them, and the model holds the
   same session through `interact` already. Password inputs are replayed empty.
-- **App-authored HTML and JavaScript run in the view as in a browser.** `st.html` with
-  `unsafe_allow_javascript`, `st.markdown` with `unsafe_allow_html`, and similar content
-  run in the view's frame, and script there can post the same MCP Apps messages the view
-  can, such as `ui/message`. The app's author decides what the app shows the model through
-  `interact` already, and hosts decide how they treat a view's messages, so the view does
-  not filter them.
+- **App-authored scripts can post chat messages as the user. This is a known risk that
+  needs explicit security sign-off.** Scripts in app content, such as `st.html` with
+  `unsafe_allow_javascript` or `st.markdown` with `unsafe_allow_html`, run in the view's
+  frame as in a browser. A script there can post every MCP Apps message the view can,
+  including `ui/message`. The MCP Apps spec tells hosts to add that message to the
+  conversation with the role it names and leaves asking the user optional. A conforming
+  host can therefore put app-authored text into the chat as a `role: "user"` message.
+  That is not the same as app content in an `interact` result: the model reads a tool
+  result as untrusted data, but a user message as the user's instruction. Mitigations
+  are a host setting that asks the user before a view's message is sent, and a possible
+  follow-up that stops app scripts from running in the view
+  ([open question 7](#open-questions)).
 - **Little loads from outside.** The view declares the origin of the assets URL and the
   default basemap's host, so the host's policy lets it load from nothing else. The
   frontend comes from the version-pinned path of the assets URL, which Streamlit's
   release process publishes, as a browser's `index.html` would load it from the server.
-  By default these are Snowflake's CDN and Carto's tile servers, which see the user's IP
-  address and the Streamlit version, as they do for a browser that loads a map. A
-  deployment that distrusts the CDN sets `server.agentViewAssetsUrl` to its own copy.
+  Snowflake's CDN receives the viewer's IP address and the requested Streamlit version
+  when the view loads. When the app draws the default basemap, Carto receives the
+  viewer's IP address and the requested tile URLs. A deployment that distrusts the CDN
+  sets `server.agentViewAssetsUrl` to its own copy.
 - **Media by file ID.** `view_media` serves a media file by its ID, the lookup that the
   app's `/media/` paths and `get_data` use. It does not check which session holds the
   file, and a file's ID is derived from its content, so a caller can name only a file it
   already knows.
-- **Results stay untrusted.** The tools' text is Streamlit's own, and the model reads app
-  content only through `interact` and `get_data`.
+- **Tool results stay untrusted.** The view tools' text is Streamlit's own, and the
+  model reads app content in tool results only through `interact` and `get_data`. App
+  scripts that post `ui/message` are the exception described above.
 
 ### Rollout
 
@@ -315,7 +341,8 @@ The first version lands as five pull requests, which merge in order:
 2. **Server.** The setting, resources support in the MCP endpoint, `show_view`,
    `view_load`, `view_media`, and the view document.
 3. **Bridge.** The connection that loads the session through the host.
-4. **View.** The frontend's start as a view, its media, and the session-ended notice.
+4. **View.** The frontend's start as a view, its media, the session-ended notice, and the
+   end-to-end tests.
 5. **Maps.** The raster basemap.
 
 The setting is experimental and off by default, so a merged step changes nothing for
@@ -326,8 +353,11 @@ login and navigation.
 
 End-to-end tests drive a stub host page that implements the MCP Apps host side (a sandbox
 frame with the host's default CSP, the handshake, and tool proxying) in Playwright, since
-CI has no chat host. A manual pass uses the hosts that support MCP Apps at the time
-([open question 1](#open-questions)).
+CI has no chat host. They cannot load the CDN, which has only released frontends and not
+the pull request's code. CI builds the frontend once more with the flags of the CDN's
+build, serves it with CORS, and points `server.agentViewAssetsUrl` at it, as the
+[tech spec](./tech-spec.md#the-assets-url) describes. A manual pass uses the hosts that
+support MCP Apps at the time ([open question 1](#open-questions)).
 
 ## Key design decisions
 
@@ -338,9 +368,11 @@ CI has no chat host. A manual pass uses the hosts that support MCP Apps at the t
 - Pros: It is the app, with its elements, theme, and interactions as authored. It needs no
   address, nested frame, or credential beyond the MCP connection, so it works where the
   app's origin requires authentication. The view document is a few kilobytes and the
-  build produces nothing new. The frontend's own lazy loading brings in each library when
-  an element needs it, so no list of libraries, loader, or asset tool is needed. Browser
-  and view run the same files.
+  release build produces nothing new. Only CI's end-to-end tests build the frontend a
+  second time, with the CDN's flags (see [Rollout](#rollout)). The frontend's own lazy
+  loading brings in each library when an element needs it, so no list of libraries,
+  loader, or asset tool is needed. Browser and view run the same frontend code from the
+  same release.
 - Cons: The frontend needs a second transport, and elements that load from the app's
   origin or need WebAssembly or a web worker cannot render in the host's sandbox. A view
   does not update after it loaded, so an app that changes on its own, such as a timer,
@@ -443,7 +475,8 @@ This is the design of [#18262](https://github.com/streamlit/streamlit/pull/18262
 - **Uploads, login, page navigation, and custom components in the view.** Each needs its
   own path through tool calls and can follow once the view ships.
 - **Messages from the view to the chat**, such as an "ask about this chart" control that
-  sends `ui/message`.
+  sends `ui/message`. Streamlit's view sends none, though app scripts can, see
+  [Security](#security).
 - **Hosts' own approval flows for views and tools**, which are theirs to define.
 - **Other MCP Apps content types** than `text/html;profile=mcp-app`.
 - **WebMCP.** It is a separate spec and does not depend on this one.
@@ -465,19 +498,26 @@ This is the design of [#18262](https://github.com/streamlit/streamlit/pull/18262
 5. **Which versions does the CDN have?** Releases are published there. Nightly builds and
    release candidates are not, so their users set `server.agentViewAssetsUrl`. A fallback
    to the latest release would hide a version mismatch between the frontend and the server,
-   so the view does not do it.
+   so the view does not do it. A source or editable install reports the version in
+   `lib/pyproject.toml`, which is the last release, so it loads that release's frontend
+   against its own, possibly newer, protos unless the option is set.
 6. **Does `show_view` earn a place in every tool list?** The MCP Apps spec says servers
    should check the client's `io.modelcontextprotocol/ui` capability before registering UI
    tools. The revision rule against a per-connection tool list rules that out, so the tools
    are always listed, and a client without support gets only the text result.
+7. **Is the `ui/message` risk acceptable for v1?** App scripts in the view can post a
+   message that a conforming host adds to the chat as the user's, see
+   [Security](#security). This needs a decision by the maintainers and a security
+   sign-off: accept it with the host's consent setting as the mitigation, or stop app
+   scripts from running in the view, which would also break apps whose HTML needs them.
 
 ## Checklist
 
-| Item                       | ✅ or comment                                                                                                                                                                                 |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Works on SiS, Cloud, etc?  | ⚠️ Wherever the MCP endpoint is reachable, since the view uses only the MCP connection. Each host's sandbox decides which elements render ([open question 1](#open-questions)).               |
-| No breaking API changes    | ✅ Additive: two config options, three MCP tools, and one resource. No `st.*` changes. With the setting off, nothing changes for the MCP endpoint, the agent API, or browsers.                |
-| No new dependencies        | ✅ None. The endpoint is written by hand, as the MCP endpoint spec decided, and the view reuses the frontend's published files.                                                               |
-| Metrics collected          | The agent API's counts gain whether a view was shown and attached, without content.                                                                                                           |
-| Any security/legal impact? | ⚠️ See [Security](#security). A chat host's view reads an agent session's messages, authenticated as the MCP connection. It cannot change the session.                                        |
-| Any docs changes needed?   | A guide to showing an app in a chat: the setting, which hosts support it, the identity limit, and the elements the view cannot show. The MCP endpoint docs gain `show_view` and the resource. |
+| Item                       | ✅ or comment                                                                                                                                                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Works on SiS, Cloud, etc?  | ⚠️ Wherever the MCP endpoint is reachable, since the view uses only the MCP connection. Each host's sandbox decides which elements render ([open question 1](#open-questions)).                                              |
+| No breaking API changes    | ✅ Additive: two config options, three MCP tools, and one resource. No `st.*` changes. With the setting off, nothing changes for the MCP endpoint, the agent API, or browsers.                                                |
+| No new dependencies        | ✅ None. The endpoint is written by hand, as the MCP endpoint spec decided, and the view reuses the frontend's published files.                                                                                               |
+| Metrics collected          | The agent API's counts gain whether a view was shown and attached, without content.                                                                                                                                          |
+| Any security/legal impact? | ⚠️ See [Security](#security). The view reads an agent session's messages, authenticated as the MCP connection, and cannot change the session. App scripts in it can post chat messages ([open question 7](#open-questions)). |
+| Any docs changes needed?   | A guide to showing an app in a chat: the setting, which hosts support it, the identity limit, and the elements the view cannot show. The MCP endpoint docs gain `show_view` and the resource.                                |
