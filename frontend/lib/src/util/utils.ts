@@ -68,8 +68,6 @@ const EMBED_DISABLE_SCROLLING = "disable_scrolling"
 const EMBED_LIGHT_THEME = "light_theme"
 const EMBED_DARK_THEME = "dark_theme"
 const EMBED_TRUE = "true"
-const OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY = "utm_medium"
-const OEMBED_UTM_MEDIUM_VALUE = "oembed"
 const EMBED_HIDE_LOADING_SCREEN = "hide_loading_screen"
 const EMBED_SHOW_LOADING_SCREEN_V1 = "show_loading_screen_v1"
 const EMBED_SHOW_LOADING_SCREEN_V2 = "show_loading_screen_v2"
@@ -84,6 +82,9 @@ export const EMBED_QUERY_PARAM_VALUES = [
   EMBED_SHOW_LOADING_SCREEN_V2,
   EMBED_TRUE,
 ]
+
+const OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY = "utm_medium"
+const OEMBED_UTM_MEDIUM_VALUE = "oembed"
 
 export enum LoadingScreenType {
   NONE,

@@ -547,11 +547,16 @@ export class MetricsManager {
 
 /**
  * Remove the query string from a same-origin URL, because app URLs can carry
- * tokens, session state, or user identifiers. Embed state is reported
- * separately on page profile events. Returns cross-origin and unparseable
- * URLs unchanged.
+ * tokens, session state, or user identifiers. Page profile events report
+ * embed state in dedicated fields instead. Returns cross-origin and
+ * unparseable URLs unchanged.
  */
 function stripSameOriginQueryString(url: string): string {
+  // Skips parsing the common query-less URLs, including the empty referrer
+  // of a direct page load, which `new URL` would throw on.
+  if (!url.includes("?")) {
+    return url
+  }
   try {
     const parsed = new URL(url)
     if (parsed.origin !== window.location.origin) {

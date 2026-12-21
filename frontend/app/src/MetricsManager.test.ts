@@ -638,6 +638,26 @@ describe("metrics helpers", () => {
     expect(withoutData).not.toHaveProperty("receivedMessages")
   })
 
+  it("buildEventProto forwards the embed state through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const event = mm
+      .buildEventProto("pageProfile", {
+        ...decodedPageProfile({ execTime: 5 }),
+        isEmbed: true,
+        embedOptions: ["dark_theme", "show_padding"],
+        isOembed: true,
+      })
+      .toJSON()
+
+    expect(event).toMatchObject({
+      isEmbed: true,
+      embedOptions: ["dark_theme", "show_padding"],
+      isOembed: true,
+    })
+  })
+
   it("buildEventProto populates expected fields - menuClick", async () => {
     const mm = getMetricsManager()
     await mm.initialize({ gatherUsageStats: true })
