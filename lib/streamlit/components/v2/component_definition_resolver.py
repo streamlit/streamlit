@@ -91,24 +91,27 @@ def build_definition_with_validation(
       ``/_stcore/bidi-components/<component>/<relative_path>``.
     """
 
-    asset_root = manager.get_component_asset_root(component_key)
+    asset_root: Path | None = None
 
     def _resolve_entry(
         value: str | None, *, kind: str
     ) -> tuple[str | None, str | None]:
+        nonlocal asset_root
+
         # Inline content: None rel URL
         if value is None:
             return None, None
         if ComponentPathUtils.looks_like_inline_content(value):
             return value, None
 
-        # For path-like strings, asset_root must exist
         if asset_root is None:
-            raise StreamlitAPIException(
-                f"Component '{component_key}' must be declared in pyproject.toml with asset_dir "
-                f"to use file-backed {kind}.",
-                error_id="component-missing-asset-dir",
-            )
+            asset_root = manager.resolve_component_asset_root(component_key)
+            if asset_root is None:
+                raise StreamlitAPIException(
+                    f"Component '{component_key}' must be declared in pyproject.toml with asset_dir "
+                    f"to use file-backed {kind}.",
+                    error_id="component-missing-asset-dir",
+                )
 
         value_str = value
 
