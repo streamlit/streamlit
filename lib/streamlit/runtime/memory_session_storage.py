@@ -31,8 +31,7 @@ class MemorySessionStorage(SessionStorage):
     thin wrapper around a TTLCache that complies with the SessionStorage protocol,
     and it shuts down each session whose TTL runs out.
 
-    Like the session manager that uses it, it must only be used on the event loop
-    thread.
+    Call it only from the event loop thread, where its expiry timer also runs.
     """
 
     # NOTE: The defaults for maxsize and ttl are chosen arbitrarily for now. These
@@ -72,8 +71,13 @@ class MemorySessionStorage(SessionStorage):
         return self._cache.get(session_id, None)
 
     def save(self, session_info: SessionInfo) -> None:
+        # The write below would otherwise drop expired entries, and the least
+        # recently used one when the cache is full, without shutting them down.
         _shut_down_sessions(self._cache.expire())
-        self._cache[session_info.session.id] = session_info
+        session_id = session_info.session.id
+        if session_id not in self._cache and len(self._cache) >= self._cache.maxsize:
+            _shut_down_sessions([self._cache.popitem()])
+        self._cache[session_id] = session_info
         self._schedule_expiry()
 
     def delete(self, session_id: str) -> None:
@@ -83,12 +87,14 @@ class MemorySessionStorage(SessionStorage):
         return list(self._cache.values())
 
     def _schedule_expiry(self) -> None:
-        """Shut down the oldest stored session when its TTL runs out.
+        """Schedule a timer that shuts down the oldest session once it expires.
 
-        The cache only removes expired entries when it is written to, so without
-        this timer, an expired session would keep its uploaded files and
-        session-scoped caches until another session disconnects.
+        The cache removes expired entries only on writes, so without this timer,
+        an expired session would keep its uploaded files and session-scoped caches
+        until another session disconnects.
         """
+        # Every entry has the same TTL, so a pending timer fires no later than the
+        # oldest entry expires.
         if self._expiry_timer is not None:
             return
         oldest_session_id = next(iter(self._cache), None)
@@ -113,9 +119,9 @@ class MemorySessionStorage(SessionStorage):
         self._schedule_expiry()
 
 
-def _shut_down_sessions(expired: list[tuple[str, SessionInfo]]) -> None:
-    for _, session_info in expired:
+def _shut_down_sessions(removed: list[tuple[str, SessionInfo]]) -> None:
+    for _, session_info in removed:
         try:
             session_info.session.shutdown()
         except Exception:
-            _LOGGER.exception("Failed to shut down expired session")
+            _LOGGER.exception("Failed to shut down a session removed from storage")

@@ -78,9 +78,9 @@ class _FakeClock:
         return self.now
 
 
-def _create_storage(clock: _FakeClock) -> MemorySessionStorage:
+def _create_storage(clock: _FakeClock, maxsize: int = 128) -> MemorySessionStorage:
     store = MemorySessionStorage()
-    store._cache = TTLCache(maxsize=128, ttl=10, timer=clock)
+    store._cache = TTLCache(maxsize=maxsize, ttl=10, timer=clock)
     return store
 
 
@@ -166,3 +166,22 @@ def test_failed_shutdown_does_not_skip_other_expired_sessions() -> None:
 
     other.session.shutdown.assert_called_once()
     mock_logger.exception.assert_called_once()
+
+
+def test_save_shuts_down_session_evicted_from_full_storage() -> None:
+    """A full storage shuts down the least recently used session it evicts."""
+    clock = _FakeClock()
+    store = _create_storage(clock, maxsize=2)
+    oldest = _create_session_info("oldest")
+    middle = _create_session_info("middle")
+    store.save(oldest)
+    store.save(middle)
+    # Saving a session again replaces it, so it never evicts another session.
+    store.save(middle)
+    oldest.session.shutdown.assert_not_called()
+
+    store.save(_create_session_info("newest"))
+
+    oldest.session.shutdown.assert_called_once()
+    middle.session.shutdown.assert_not_called()
+    assert store.get("oldest") is None

@@ -1350,8 +1350,8 @@ _create_option(
         TTL in seconds for sessions whose websockets have been disconnected.
 
         A browser that reconnects within this time keeps its session state,
-        uploaded files, and session-scoped caches. A script run that was in
-        progress when the connection closed is stopped, and the script reruns
+        uploaded files, and session-scoped caches. The server stops a script run
+        that was in progress when the connection closed, and the script reruns
         after the browser reconnects.
 
         The server may choose to clean up session state, uploaded files, etc

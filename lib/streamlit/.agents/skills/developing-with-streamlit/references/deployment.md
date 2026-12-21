@@ -8,6 +8,7 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 - [Proxies and load balancers](#proxies-and-load-balancers)
 - [Multiple replicas](#multiple-replicas)
 - [Health checks, restarts, and deploys](#health-checks-restarts-and-deploys)
+- [Production settings](#production-settings)
 - [Long-running work](#long-running-work)
 - [Diagnosing disconnects](#diagnosing-disconnects)
 - [References](#references)
@@ -15,7 +16,7 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 ## How a session uses the network
 
 - The app's WebSocket is served at `/_stcore/stream`. Static files, media, file uploads, and the health check (`/_stcore/health`) are plain HTTP requests to the same origin.
-- The server pings every open WebSocket every 30 seconds (`server.websocketPingInterval`).
+- The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`).
 - When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress is stopped and reruns from the top.
 - A reconnect that reaches a different process, or arrives after the TTL, starts a new session with empty state.
 
@@ -42,6 +43,21 @@ Every hop between the browser and Streamlit (CDN, load balancer, ingress, revers
 - Point health checks at `/_stcore/health`, which returns `200` once the server accepts connections. With `server.baseUrlPath`, the path starts with that prefix.
 - Restarting the process ends every session on it, and a failing liveness check restarts the process. Give liveness checks a generous timeout and failure threshold: CPU-heavy script runs hold the GIL and can slow every response, including the health check. Use a readiness check to keep traffic away from a process that isn't ready, and a startup check or longer initial delay when imports are slow.
 - Deploys end every session too. Connection draining waits for in-flight requests, but a WebSocket never finishes, so it's cut when the drain period ends and the browser reconnects to a new process.
+
+## Production settings
+
+Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<OPTION>` environment variables (for example `STREAMLIT_CLIENT_SHOW_ERROR_DETAILS=type`):
+
+- **`client.showErrorDetails`:** the default `"full"` shows every viewer the exception message and traceback. Use `"type"` or `"none"` to keep those details in the server log only.
+- **`server.fileWatcherType = "none"`:** deployed code doesn't change while the process runs, so file watching only costs CPU and file handles.
+- **`server.headless = true`:** don't try to open a browser on startup. It's the default on Linux without a display, but setting it makes the intent explicit.
+- **`client.toolbarMode = "viewer"`:** always hides developer options such as rerun and clear cache. The default `"auto"` hides them unless the app is opened through `localhost`, which includes port forwarding.
+- **`browser.gatherUsageStats = false`:** turns off usage statistics when your policies require it.
+- **Security defaults:** keep `server.enableXsrfProtection` and `server.enableCORS` on, and fix proxy problems by forwarding headers or listing origins instead. Set `server.allowedHosts` to the public hostnames to guard against DNS rebinding. Terminate TLS at the proxy; `server.sslCertFile` isn't meant for production.
+- **Identity headers:** with `server.trustedUserHeaders`, the proxy must set those headers and strip copies the client sent. Anyone who can reach Streamlit directly can otherwise claim any identity.
+- **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `redirect_uri` to the public URL.
+- **Metrics:** `/_stcore/metrics` reports sessions, caches, and memory without authentication. Scrape it from inside your network, and block it at the public edge if those numbers shouldn't be public.
+- **Performance:** install `streamlit[performance]` for a faster HTTP parser and event loop, and bound cache growth (see `performance.md`).
 
 ## Long-running work
 

@@ -319,8 +319,8 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
 
             session.request_script_stop()
             session.disconnect_file_watchers()
-            # Session-scoped caches survive a disconnect so that a reconnect keeps
-            # them. session.shutdown() clears them once the session ends.
+            # Keep session-scoped caches for a reconnect. session.shutdown() clears
+            # them when the session ends.
 
             # A logged-out session is shut down instead of stored for reconnect.
             # Logout can run on the script thread while this method runs, so:

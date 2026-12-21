@@ -389,8 +389,8 @@ class AppSession:
     def clear_session_caches(self) -> None:
         """Clears session-level caches for this session.
 
-        This should be called when a session is disconnected or shut down, since this
-        ensures memory is freed up and resource release hooks are called.
+        This should be called when a session is shut down, since this ensures
+        memory is freed up and resource release hooks are called.
         """
         caching.clear_session_data_cache(self.id)
         caching.clear_session_resource_cache(self.id)

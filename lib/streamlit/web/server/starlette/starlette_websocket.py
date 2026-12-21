@@ -412,6 +412,7 @@ class StarletteSessionClient(SessionClient):
 def _warn_if_close_stops_script_run(
     runtime: Runtime,
     session_id: str,
+    *,
     client: StarletteSessionClient,
     close_code: int,
     connected_seconds: float,
@@ -419,8 +420,7 @@ def _warn_if_close_stops_script_run(
     """Warn when a dropped connection is about to stop the session's script run.
 
     Disconnecting a session stops its script run, and the browser reruns the
-    script after it reconnects. A browser leaving the page and a server restart
-    are expected, so only other close codes are reported.
+    script after it reconnects.
     """
     if close_code in _EXPECTED_CLOSE_CODES:
         return
@@ -642,9 +642,9 @@ def create_websocket_handler(runtime: Runtime) -> Any:
                         _warn_if_close_stops_script_run(
                             runtime,
                             session_id,
-                            client,
-                            close_code,
-                            time.monotonic() - connected_at,
+                            client=client,
+                            close_code=close_code,
+                            connected_seconds=time.monotonic() - connected_at,
                         )
                     runtime.disconnect_session(session_id, client=client)
             finally:
