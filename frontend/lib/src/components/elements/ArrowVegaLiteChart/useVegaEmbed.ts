@@ -24,7 +24,7 @@ import {
 
 import { isPlainObject } from "lodash-es"
 import { getLogger } from "loglevel"
-import { truthy, type View as VegaView } from "vega"
+import { truthy, type View as VegaView, type Spec as VgSpec } from "vega"
 import embed, { type VisualizationSpec } from "vega-embed"
 import { expressionInterpreter } from "vega-interpreter"
 import { varName } from "vega-lite"
@@ -41,6 +41,7 @@ import {
   type VegaLiteChartElement,
   type WrappedNamedDataset,
 } from "./arrowUtils"
+import { pruneRedundantDomainFields } from "./pruneRedundantDomainFields"
 import { bindVegaRangeProgress } from "./styled-components"
 import { useVegaLiteSelections } from "./useVegaLiteSelections"
 
@@ -87,6 +88,62 @@ function getZoomStores(
   }
   visit(spec)
   return [...stores]
+}
+
+/**
+ * Returns the name of the Vega dataset that receives the chart's unnamed
+ * Arrow rows:
+ * - the only named Arrow dataset, if there is exactly one.
+ * - Vega-Lite's default `source` dataset, if there are none and the compiled
+ *   spec has data.
+ * - `currentName` otherwise, for example when there are several named
+ *   datasets.
+ */
+function getDefaultDataName(
+  datasetNames: readonly string[],
+  vgSpec: VgSpec,
+  currentName: string
+): string {
+  if (datasetNames.length === 1) {
+    return datasetNames[0]
+  }
+  if (datasetNames.length === 0 && vgSpec.data) {
+    return DEFAULT_DATA_NAME
+  }
+  return currentName
+}
+
+/**
+ * Returns a copy of a compiled Vega spec with `rows` added to the values of
+ * dataset `name`, so the view's first run already has them. Returns
+ * `undefined` if the dataset doesn't hold inline values, for example when it
+ * loads a URL, derives from another dataset, or parses a format.
+ */
+function withInlineRows(
+  vgSpec: VgSpec,
+  name: string,
+  rows: readonly unknown[]
+): VgSpec | undefined {
+  const entry = vgSpec.data?.find(data => data.name === name)
+  if (!entry || "source" in entry || "url" in entry || "format" in entry) {
+    return undefined
+  }
+  const values: unknown = "values" in entry ? entry.values : []
+  if (!Array.isArray(values)) {
+    return undefined
+  }
+  return {
+    ...vgSpec,
+    data: vgSpec.data?.map(data =>
+      data === entry
+        ? {
+            ...entry,
+            // Skip copying the rows when there are no other values.
+            values: values.length > 0 ? [...values, ...rows] : rows,
+          }
+        : data
+    ),
+  }
 }
 
 interface UseVegaEmbedOutput {
@@ -356,10 +413,44 @@ export function useVegaEmbed(
           specForEmbed = objectSpec
         }
 
+        // Build the unnamed Arrow rows on first use, normally in `patch`, which
+        // vega-embed calls after this layout effect has returned, so the
+        // conversion doesn't block React's commit.
+        let inlineData: ReturnType<typeof getInlineData> | undefined
+        const getRows = (): ReturnType<typeof getInlineData> => {
+          if (inlineData === undefined) {
+            inlineData = getInlineData(compiledData)
+          }
+          return inlineData
+        }
+
+        // `patch` edits the compiled Vega spec before vega-embed first runs the
+        // view: it adds eligible unnamed Arrow rows and drops domain fields
+        // that can't change a domain (see pruneRedundantDomainFields). Charts
+        // whose rows can't go into the spec (see withInlineRows), or whose
+        // data is empty or invalid, can still log "Infinite extent".
+        let isInlineDataInSpec = false
+        const patch = (compiledSpec: VgSpec): VgSpec => {
+          const rows = getRows()
+          const specWithRows = rows
+            ? withInlineRows(
+                compiledSpec,
+                getDefaultDataName(
+                  datasetNames,
+                  compiledSpec,
+                  defaultDataNameRef.current
+                ),
+                rows
+              )
+            : undefined
+          isInlineDataInSpec = specWithRows !== undefined
+          return pruneRedundantDomainFields(specWithRows ?? compiledSpec)
+        }
+
         const { vgSpec, view, finalize } = await embed(
           container,
           specForEmbed,
-          options
+          { ...options, patch }
         )
 
         if (generation !== createGenerationRef.current) {
@@ -391,23 +482,21 @@ export function useVegaEmbed(
           generation !== createGenerationRef.current ||
           vegaViewRef.current !== createdView
 
-        // Heuristic to determine the default dataset name, from the named
-        // datasets collected above.
-        if (datasetNames.length === 1) {
-          const [datasetName] = datasetNames
-          defaultDataNameRef.current = datasetName
-        } else if (datasetNames.length === 0 && vgSpec.data) {
-          defaultDataNameRef.current = DEFAULT_DATA_NAME
-        }
+        defaultDataNameRef.current = getDefaultDataName(
+          datasetNames,
+          vgSpec,
+          defaultDataNameRef.current
+        )
 
-        // Unnamed Arrow table data is inserted after embed. Named datasets on
-        // object specs are already in spec.datasets, so inserting them again
-        // would duplicate rows. String specs are URLs, so named Arrow rows
-        // must be inserted here.
-        const dataObj = getInlineData(compiledData)
-        if (dataObj) {
-          createdView.insert(defaultDataNameRef.current, dataObj)
+        // Insert the unnamed Arrow rows that `patch` couldn't add to the spec.
+        const rowsToInsert = getRows()
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- patch sets isInlineDataInSpec during embed
+        if (rowsToInsert && !isInlineDataInSpec) {
+          createdView.insert(defaultDataNameRef.current, rowsToInsert)
         }
+        // Named datasets on object specs are already in spec.datasets, so
+        // inserting them again would duplicate rows. String specs are URLs, so
+        // named Arrow rows must be inserted here.
         if (typeof spec === "string") {
           for (const [name, rows] of Object.entries(dataArrays)) {
             createdView.insert(name || defaultDataNameRef.current, rows)
