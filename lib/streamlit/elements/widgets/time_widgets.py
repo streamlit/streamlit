@@ -3042,7 +3042,9 @@ class TimeWidgetsMixin:
             self.dg,
             key,
             on_change_callback,
-            default_value=value if value != "today" else None,
+            # An empty interval is the range-mode counterpart of `value=None`,
+            # so prefilling it through Session State is not a duplicate default.
+            default_value=None if value == "today" or value in ([], ()) else value,
         )
         label = maybe_raise_label_warnings(label, label_visibility)
 

@@ -82,14 +82,14 @@
     "globals": "^17.15.0",
     "jiti": "^2.7.0",
     "knip": "^6.56.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "react": "^18.2.0",
     "react-aria": "^3.54.0",
     "react-dom": "^18.2.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
-    "vite": "^8.4.2",
+    "vite": "^8.4.3",
     "vitest": "^5.1.2",
     "vitest-canvas-mock": "^1.2.0"
   }
