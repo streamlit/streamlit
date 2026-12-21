@@ -16,15 +16,22 @@
 
 from __future__ import annotations
 
+import _imp
 import contextlib
+import importlib
+import importlib.abc
+import importlib.util
 import os
 import pathlib
 import pickle
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
+from concurrent.futures import Future
+from importlib import _bootstrap
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, call, patch
 
@@ -42,6 +49,7 @@ from streamlit.watcher.path_watcher import NoOpPathWatcher, _is_watchdog_availab
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
+    from importlib.machinery import ModuleSpec
 
 SCRIPT_PATH = os.path.join(
     os.path.dirname(__file__), "test_data", "not_a_real_script.py"
@@ -983,6 +991,265 @@ class LocalSourcesWatcherTest(unittest.TestCase):
                 lsw.on_path_changed(path)
                 lsw.on_script_run()
                 assert "DUMMY_MODULE_1" not in sys.modules
+
+
+_RACE_MODULE_PREFIX = "_st_import_race"
+
+
+class _BlockingLoader(importlib.abc.Loader):
+    """Loads an empty module, blocking the import until ``release`` is set.
+
+    The import blocks for at most 5 seconds, so a failing test can't hang.
+    With ``before_sys_modules``, the import blocks before the module is added
+    to ``sys.modules``. Otherwise it blocks where the module's code would run.
+    """
+
+    def __init__(self, *, before_sys_modules: bool = False) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._before_sys_modules = before_sys_modules
+
+    def create_module(self, spec: ModuleSpec) -> None:
+        if self._before_sys_modules:
+            self._block()
+
+    def exec_module(self, module: types.ModuleType) -> None:
+        if not self._before_sys_modules:
+            self._block()
+
+    def _block(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+
+
+@pytest.fixture
+def isolated_evictions() -> Iterator[None]:
+    """Isolate the shared eviction queue and the test's modules in ``sys.modules``."""
+
+    def clear() -> None:
+        local_sources_watcher._pending_evictions.clear()
+        local_sources_watcher._queued_evictions_by_path.clear()
+        # An importer of a failed test can finish after its teardown, so clear
+        # the test modules before each test too.
+        for name in [n for n in sys.modules if n.startswith(_RACE_MODULE_PREFIX)]:
+            del sys.modules[name]
+
+    clear()
+    yield
+    clear()
+
+
+@pytest.fixture
+def blocking_loaders(
+    isolated_evictions: None, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[dict[str, _BlockingLoader]]:
+    """Map module names to the loaders that import them; all are released at teardown."""
+    loaders: dict[str, _BlockingLoader] = {}
+
+    def find_spec(name: str, path: object, target: object = None) -> ModuleSpec | None:
+        loader = loaders.get(name)
+        return None if loader is None else importlib.util.spec_from_loader(name, loader)
+
+    finder = types.SimpleNamespace(find_spec=find_spec)
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    yield loaders
+    for loader in loaders.values():
+        loader.release.set()
+
+
+def _import_on_another_thread(name: str) -> Future[types.ModuleType]:
+    future: Future[types.ModuleType] = Future()
+
+    def run() -> None:
+        try:
+            future.set_result(importlib.import_module(name))
+        except Exception as ex:
+            future.set_exception(ex)
+
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
+def _queue_and_flush(*names: str) -> None:
+    local_sources_watcher._pending_evictions.update(names)
+    with patch.object(local_sources_watcher, "PathWatcher"):
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+    lsw.flush_pending_evictions()
+
+
+@contextlib.contextmanager
+def _release_when_flush_waits(
+    loader: _BlockingLoader,
+) -> Generator[None, None, None]:
+    """Release ``loader`` when the flush first waits.
+
+    The import then can't finish before the flush checks for it, so a flush
+    that doesn't wait leaves the import blocked and makes it fail.
+    """
+
+    def release_and_sleep(seconds: float) -> None:
+        loader.release.set()
+        time.sleep(seconds)
+
+    with patch.object(local_sources_watcher, "time", wraps=time) as clock:
+        clock.sleep.side_effect = release_and_sleep
+        yield
+
+
+def test_flush_waits_for_another_thread_importing_an_evicted_module(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush lets another thread finish importing a module before removing it.
+
+    Removing the module while its code runs makes that import raise KeyError.
+    """
+    name = f"{_RACE_MODULE_PREFIX}_slow"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(name)
+
+    assert future.result(timeout=5).__name__ == name
+    assert name not in sys.modules
+
+
+def test_flush_waits_for_a_submodule_import_under_an_evicted_package(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush waits for a submodule import that hasn't reached ``sys.modules`` yet.
+
+    After loading ``package.leaf``, the import reads ``package`` from
+    ``sys.modules``, which raises KeyError if the package was removed. The
+    importing thread holds only the submodule's import lock then.
+    """
+    package = f"{_RACE_MODULE_PREFIX}_pkg"
+    leaf = f"{package}.leaf"
+    sys.modules[package] = types.ModuleType(package)
+    sys.modules[package].__path__ = []
+    loader = blocking_loaders[leaf] = _BlockingLoader(before_sys_modules=True)
+    future = _import_on_another_thread(leaf)
+    assert loader.entered.wait(5)
+
+    with _release_when_flush_waits(loader):
+        _queue_and_flush(package)
+
+    assert future.result(timeout=5).__name__ == leaf
+    assert package not in sys.modules
+    assert leaf not in sys.modules
+
+
+def test_flush_does_not_wait_for_imports_of_other_modules(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """A flush doesn't wait for an import outside the evicted modules.
+
+    The imported module's name starts with the evicted name, but it isn't a
+    submodule.
+    """
+    evicted = f"{_RACE_MODULE_PREFIX}_mod"
+    other = f"{evicted}_helper"
+    sys.modules[evicted] = types.ModuleType(evicted)
+    loader = blocking_loaders[other] = _BlockingLoader()
+    future = _import_on_another_thread(other)
+    assert loader.entered.wait(5)
+
+    with patch.object(local_sources_watcher, "time", wraps=time) as clock:
+        _queue_and_flush(evicted)
+
+    clock.sleep.assert_not_called()
+    assert evicted not in sys.modules
+    loader.release.set()
+    assert future.result(timeout=5).__name__ == other
+
+
+def test_flush_evicts_after_waiting_too_long_for_an_import(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """After the timeout, a flush removes the modules anyway and logs a warning."""
+    name = f"{_RACE_MODULE_PREFIX}_stuck"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with (
+        patch.object(local_sources_watcher, "_IMPORT_WAIT_TIMEOUT_SECONDS", 0.05),
+        patch.object(local_sources_watcher, "_LOGGER") as logger,
+    ):
+        _queue_and_flush(name)
+
+    assert name not in sys.modules
+    assert not local_sources_watcher._pending_evictions
+    logger.warning.assert_called_once()
+    assert name in logger.warning.call_args.args
+    loader.release.set()
+    assert isinstance(future.exception(timeout=5), KeyError)
+
+
+def test_flush_does_not_wait_without_the_import_lock_internals(
+    blocking_loaders: dict[str, _BlockingLoader],
+) -> None:
+    """Without CPython's module lock registry, a flush removes modules at once."""
+    name = f"{_RACE_MODULE_PREFIX}_no_internals"
+    loader = blocking_loaders[name] = _BlockingLoader()
+    future = _import_on_another_thread(name)
+    assert loader.entered.wait(5)
+
+    with (
+        patch.object(local_sources_watcher, "_bootstrap", types.SimpleNamespace()),
+        patch.object(local_sources_watcher, "time", wraps=time) as clock,
+    ):
+        _queue_and_flush(name)
+
+    clock.sleep.assert_not_called()
+    assert name not in sys.modules
+    loader.release.set()
+    assert isinstance(future.exception(timeout=5), KeyError)
+
+
+@pytest.mark.usefixtures("isolated_evictions")
+def test_flush_waits_one_poll_for_an_unowned_lock_and_ignores_its_own_lock() -> None:
+    """A flush waits one poll for a lock nobody owns and ignores this thread's lock.
+
+    A lock nobody owns delays the flush by one check only, in case an importer
+    is about to acquire it. Python 3.15 keeps a failed import's lock alive,
+    unowned, while the exception is referenced.
+    """
+    held = f"{_RACE_MODULE_PREFIX}_held"
+    unowned = f"{_RACE_MODULE_PREFIX}_unowned"
+    for name in (held, unowned):
+        sys.modules[name] = types.ModuleType(name)
+    # Keep a reference, as a retained failed-import exception does on 3.15.
+    unowned_lock = _bootstrap._get_module_lock(unowned)
+
+    with (
+        patch.object(local_sources_watcher, "_IMPORT_WAIT_TIMEOUT_SECONDS", 5.0),
+        patch.object(local_sources_watcher, "time", wraps=time) as clock,
+        _bootstrap._ModuleLockManager(held),
+    ):
+        _queue_and_flush(held, unowned)
+
+    assert clock.sleep.call_count == 1
+    assert held not in sys.modules
+    assert unowned not in sys.modules
+    del unowned_lock
+
+
+def test_import_lock_internals_used_by_the_flush_exist() -> None:
+    """The CPython import internals that the flush reads work as it expects.
+
+    Without them the flush can't see imports in progress and removes modules
+    without waiting, so a Python version that changes them fails here.
+    """
+    name = f"{_RACE_MODULE_PREFIX}_lock_check"
+    assert isinstance(_bootstrap._module_locks, dict)
+    with _bootstrap._ModuleLockManager(name):
+        lock = _bootstrap._module_locks[name]()
+        assert lock.owner == threading.get_ident()
+    assert lock.owner is None
+    _imp.acquire_lock()
+    _imp.release_lock()
 
 
 def test_get_module_paths_outputs_abs_paths():
