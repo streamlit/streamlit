@@ -121,6 +121,11 @@ class SafeSessionState:
         with self._lock:
             return self._state.filtered_state
 
+    def get_filtered_value(self, key: str) -> Any:
+        """Read one visible key or return ``MISSING_SESSION_STATE_VALUE``."""
+        with self._lock:
+            return self._state.get_filtered_value(key)
+
     def __getitem__(self, key: str) -> Any:
         self._yield_callback()
         with self._lock:

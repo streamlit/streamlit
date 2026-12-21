@@ -65,11 +65,13 @@ from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 from streamlit.runtime.state import SessionState, get_session_state
 from streamlit.runtime.state.common import (
     GENERATED_ELEMENT_ID_PREFIX,
+    TESTING_KEY,
     BindOption,
     PersistStateOption,
     WidgetMetadata,
 )
 from streamlit.runtime.state.session_state import (
+    MISSING_SESSION_STATE_VALUE,
     KeyIdMapper,
     Serialized,
     SessionStateStatProvider,
@@ -3660,6 +3662,90 @@ def test_filtered_state_excludes_internal_keyed_widgets() -> None:
     # The trigger widget should be filtered out even if it has a user key
     assert user_key not in filtered
     assert trigger_id not in filtered
+
+
+def test_get_filtered_value_distinguishes_empty_and_hidden_values() -> None:
+    """Return stored None for visible keys and the sentinel for other keys."""
+    state = SessionState()
+    state["empty"] = None
+    state[TESTING_KEY] = True
+    raw_id_key = f"{GENERATED_ELEMENT_ID_PREFIX}-raw"
+    state[raw_id_key] = True
+    unkeyed_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-None"
+    state._new_widget_state[unkeyed_id] = Value(None)
+    state._key_id_mapper["None"] = unkeyed_id
+
+    assert state.get_filtered_value("empty") is None
+    assert state.get_filtered_value("missing") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(TESTING_KEY) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(raw_id_key) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("None") is MISSING_SESSION_STATE_VALUE
+
+
+def test_get_filtered_value_uses_current_widget_id() -> None:
+    """Read the value and presenter for the currently mapped widget."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
+    state._old_state[old_id] = "old"
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+    state._set_widget_metadata(
+        WidgetMetadata(
+            id=current_id,
+            deserializer=identity,
+            serializer=identity,
+            value_type="string_value",
+            presenter=lambda value, _state: value.upper(),
+        )
+    )
+
+    assert state.get_filtered_value("entry") == "CURRENT"
+    assert state.get_filtered_value(current_id) is MISSING_SESSION_STATE_VALUE
+
+
+def test_widget_defaults_do_not_scan_session_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read widget defaults and shapes without building the full state snapshot."""
+    scans = 0
+    snapshot = SessionState.__dict__["filtered_state"]
+
+    def count_snapshot(state: SessionState) -> dict[str, Any]:
+        nonlocal scans
+        scans += 1
+        return snapshot.__get__(state)
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(count_snapshot))
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        for key in ("text", "area", "number", "radio", "select", "time", "datetime"):
+            st.session_state.setdefault(key, None)
+        date_range = (date(2025, 1, 1), date(2025, 1, 2))
+        st.session_state.setdefault("date", date_range)
+        st.session_state.setdefault("slider", (1, 2))
+
+        assert st.text_input("Text", key="text") is None
+        assert st.text_area("Text area", key="area") is None
+        assert st.number_input("Number", key="number") is None
+        assert st.radio("Radio", ["A", "B"], key="radio") is None
+        assert st.selectbox("Select", ["A", "B"], key="select") is None
+        assert st.time_input("Time", key="time") is None
+        assert st.datetime_input("Date and time", key="datetime") is None
+        assert st.date_input("Date", key="date") == date_range
+        assert st.slider("Slider", key="slider") == (1, 2)
+        assert st.text_input("No key", value="default") == "default"
+
+    at = AppTest.from_function(app).run()
+    assert not at.exception
+    at.run()
+    assert not at.exception
+    assert scans == 0
 
 
 def test_session_state_iteration_excludes_trigger_widgets() -> None:

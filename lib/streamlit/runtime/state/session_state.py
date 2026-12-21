@@ -92,6 +92,9 @@ if TYPE_CHECKING:
     from streamlit.runtime.session_manager import SessionManager
 
 
+MISSING_SESSION_STATE_VALUE: Final = object()
+
+
 STREAMLIT_INTERNAL_KEY_PREFIX: Final = "$$STREAMLIT_INTERNAL_KEY"
 SCRIPT_RUN_WITHOUT_ERRORS_KEY: Final = (
     f"{STREAMLIT_INTERNAL_KEY_PREFIX}_SCRIPT_RUN_WITHOUT_ERRORS"
@@ -737,6 +740,23 @@ class SessionState:
                     pass
 
         return state
+
+    def get_filtered_value(self, key: str) -> Any:
+        """Read one visible key or return ``MISSING_SESSION_STATE_VALUE``."""
+        widget_id = self._get_widget_id(key)
+        if _is_internal_key(widget_id):
+            return MISSING_SESSION_STATE_VALUE
+        if widget_id == key:
+            if is_element_id(key):
+                return MISSING_SESSION_STATE_VALUE
+        elif not is_keyed_element_id(widget_id):
+            return MISSING_SESSION_STATE_VALUE
+
+        try:
+            value = self._getitem(widget_id, key)
+        except KeyError:
+            return MISSING_SESSION_STATE_VALUE
+        return apply_presenter(self, widget_id, value)
 
     def _keys(self) -> set[str]:
         """All keys active in Session State, with widget keys converted

@@ -741,8 +741,7 @@ class NumberInputMixin:
                 value=value, min_value=min_value, max_value=max_value, step=step
             )
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if key is not None and get_session_state().get_filtered_value(key) is None:
             value = None
 
         if value == "min":
