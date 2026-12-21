@@ -91,11 +91,16 @@ jobs:
             ];
 
             core.setOutput('count', '0');
-            const runId = Number(process.env.SOURCE_RUN_ID || 0);
-            if (!runId) {
+            const rawRunId = process.env.SOURCE_RUN_ID || '';
+            if (!rawRunId) {
               core.info('No run ID given, so this run only checks the App token.');
               return;
             }
+            if (!/^[0-9]+$/.test(rawRunId)) {
+              core.setFailed(`The run ID must be a number, not ${JSON.stringify(rawRunId)}.`);
+              return;
+            }
+            const runId = Number(rawRunId);
 
             // Most bot runs, such as AI Fix Develop CI runs that only triage, request nothing.
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
@@ -263,15 +268,21 @@ jobs:
               const request = readValidatedRequest(dir);
               const { branch, base, base_sha: baseSha, head_sha: headSha } = request;
 
-              // Publishing a run again must not open a second PR. When an earlier attempt
-              // opened the PR but failed to label it, finish that PR instead.
-              const existingPrs = await github.rest.pulls.list({ owner, repo, state: 'open', head: `${owner}:${branch}` });
-              const existingPr = existingPrs.data[0];
+              // Publishing a run again must not open a second PR, or bring back one that a
+              // maintainer closed. When an earlier attempt opened the PR but failed to label
+              // it, finish that PR instead.
+              const existingPrs = await github.rest.pulls.list({ owner, repo, state: 'all', head: `${owner}:${branch}` });
+              const existingPr = existingPrs.data.find((pr) => pr.state === 'open') ?? existingPrs.data[0];
               if (existingPr) {
-                if (existingPr.user.login === appLogin && existingPr.head.sha === headSha && existingPr.labels.length === 0) {
+                if (
+                  existingPr.state === 'open' &&
+                  existingPr.user.login === appLogin &&
+                  existingPr.head.sha === headSha &&
+                  existingPr.labels.length === 0
+                ) {
                   return finishPr(request, existingPr);
                 }
-                return { branch, result: `Skipped: ${existingPr.html_url} is already open` };
+                return { branch, result: `Skipped: ${existingPr.html_url} is already ${existingPr.state}` };
               }
 
               const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({

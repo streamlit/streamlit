@@ -7,12 +7,13 @@
 #    check run or commit status failed or is still pending.
 # 3. Add `ai-final-review`, once per head commit. The AI review approves the PR as
 #    github-actions[bot] when it finds no blockers.
-# 4. Squash-merge the PR once someone approved its head commit and GitHub reports it as
-#    mergeable.
+# 4. Squash-merge the PR once a maintainer or that AI review approved its head commit and
+#    GitHub reports it as mergeable.
 #
 # A PR waits for a maintainer when it:
 # - is labeled do-not-merge
 # - changes E2E snapshots, which the AI review doesn't check
+# - changes CI config or agent instructions (.github/, .claude/, AGENTS.md, SKILL.md, ...)
 # - has failing checks or changes requested
 # - got an AI review for its head commit without an approval
 #
@@ -77,11 +78,39 @@ jobs:
             // failure.
             const passedRunConclusions = ['success', 'skipped', 'neutral'];
             const failedCheckConclusions = ['failure', 'timed_out', 'action_required', 'startup_failure'];
-            // GitHub ignores reviews from people without write access, and so does this
-            // workflow. The AI review approves as github-actions[bot].
+            // GitHub counts only reviews from people with write access. Org members and
+            // collaborators stand in for that here. The AI review approves as
+            // github-actions[bot], which aiFinalReviewApproved() verifies.
             const isTrustedReview = (review) =>
               review.user?.login === 'github-actions[bot]' ||
               ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association);
+            const isSensitivePath = (file) =>
+              /^\.(github|claude|codex|cursor)\//.test(file) ||
+              file.startsWith('lib/streamlit/.agents/') ||
+              /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$/.test(file);
+
+            // Every workflow's GITHUB_TOKEN acts as github-actions[bot], including jobs that
+            // run the PR's own code, so an approval from that account proves nothing by
+            // itself. ai-pr-review.yml runs its ai-final-approval job only after it approved,
+            // and only that run can complete the job. Accept the approval when an AI review
+            // that this workflow requested for the head commit completed that job.
+            async function aiFinalReviewApproved(runs) {
+              const appReviewRuns = runs.filter(
+                (run) => run.path === aiReviewPath && run.actor?.login === botLogin && run.conclusion === 'success'
+              );
+              for (const run of appReviewRuns) {
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                  owner,
+                  repo,
+                  run_id: run.id,
+                  per_page: 100,
+                });
+                if (jobs.some((job) => job.name === 'ai-final-approval' && job.conclusion === 'success')) {
+                  return true;
+                }
+              }
+              return false;
+            }
 
             const openPrs = await github.paginate(github.rest.pulls.list, {
               owner,
@@ -137,6 +166,12 @@ jobs:
               if (files.some((file) => file.filename.startsWith('e2e_playwright/__snapshots__/'))) {
                 return { action: 'wait', reason: 'changes E2E snapshots, which need a maintainer review' };
               }
+              // CI config and the instructions that agents follow need a maintainer review, so
+              // that an agent can't change them on its own.
+              const sensitiveFile = files.find((file) => isSensitivePath(file.filename));
+              if (sensitiveFile) {
+                return { action: 'wait', reason: `changes ${sensitiveFile.filename}, which needs a maintainer review` };
+              }
 
               // GitHub's REST run filters are not always reliable, so check them again locally.
               const runs = (
@@ -155,14 +190,18 @@ jobs:
               if (unfinishedRun) {
                 return { action: 'wait', reason: `${unfinishedRun.name} is still ${unfinishedRun.status}` };
               }
-              // Label changes start new runs for the same commit; only the newest run of
-              // each workflow counts.
+              // Label changes start new runs for the same commit, and label events cancel each
+              // other's runs, so the newest run of each workflow that wasn't cancelled counts.
               const newestRuns = new Map();
               for (const run of runs) {
                 const current = newestRuns.get(run.workflow_id);
-                if (!current || run.id > current.id) {
+                if (run.conclusion !== 'cancelled' && (!current || run.id > current.id)) {
                   newestRuns.set(run.workflow_id, run);
                 }
+              }
+              const cancelledRun = runs.find((run) => !newestRuns.has(run.workflow_id));
+              if (cancelledRun) {
+                return { action: 'wait', reason: `${cancelledRun.name} was cancelled` };
               }
               for (const run of newestRuns.values()) {
                 if (!passedRunConclusions.includes(run.conclusion)) {
@@ -231,7 +270,16 @@ jobs:
                 const reviewers = changesRequested.map((review) => review.user.login).join(', ');
                 return { action: 'wait', reason: `changes requested by ${reviewers}` };
               }
-              const approvals = decisions.filter((review) => review.state === 'APPROVED' && review.commit_id === sha);
+              const approvals = [];
+              for (const review of decisions) {
+                if (
+                  review.state === 'APPROVED' &&
+                  review.commit_id === sha &&
+                  (review.user.login !== 'github-actions[bot]' || (await aiFinalReviewApproved(runs)))
+                ) {
+                  approvals.push(review);
+                }
+              }
 
               if (approvals.length === 0) {
                 // Count only the final reviews this workflow requested, and only runs that
@@ -249,6 +297,7 @@ jobs:
                 return { action: 'request-review', reason: 'CI passed, so request the AI final review' };
               }
 
+              // `has_hooks` is `clean` on GitHub Enterprise Server with pre-receive hooks.
               const { data: details } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
               if (!['clean', 'has_hooks'].includes(details.mergeable_state)) {
                 return {
