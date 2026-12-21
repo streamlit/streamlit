@@ -4,7 +4,7 @@ description: "Use this skill before working on Streamlit apps (st., streamlit_ap
 license: Apache-2.0
 metadata:
   author: streamlit
-  version: "1.68"
+  version: "1.69"
 ---
 
 # Developing with Streamlit
