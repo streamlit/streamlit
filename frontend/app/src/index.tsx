@@ -23,6 +23,7 @@ import log from "loglevel"
 import { createRoot } from "react-dom/client"
 import { HelmetProvider } from "react-helmet-async"
 
+import { loadMcpView } from "./agent/view/loadMcpView"
 import ThemedApp from "./ThemedApp"
 import { preloadIconFont } from "./util/preloadIconFont"
 
@@ -56,16 +57,13 @@ function render(): void {
   )
 }
 
-async function renderInMcpView(): Promise<void> {
-  const { startMcpView } = await import("./agent/view/startMcpView")
-  startMcpView()
-  render()
-}
-
 if (globalThis.__stMcpView === true) {
   // The document of an MCP Apps host's view sets the flag. The view's code
   // loads on demand, so other pages do not carry it.
-  void renderInMcpView()
+  void loadMcpView({
+    importStartMcpView: () => import("./agent/view/startMcpView"),
+    render,
+  })
 } else {
   render()
 }
