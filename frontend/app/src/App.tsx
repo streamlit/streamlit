@@ -1556,6 +1556,7 @@ export class App extends PureComponent<Props, State> {
       isEmbed: isInChildFrame(),
       embedOptions: getEmbedOptions(),
       isOembed: this.isLoadedViaOembed,
+      pageUrlLength: window.location.href.length,
     })
   }
 

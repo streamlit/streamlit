@@ -120,8 +120,12 @@ message MetricsEvent {
   // Whether the initial app URL had `?utm_medium=oembed` (value matched
   // case-insensitively).
   bool is_oembed = 67;
+  // Length of the browser's full URL (`window.location.href`, including the
+  // query string and fragment, which are not sent otherwise). Tracks how
+  // close apps get to browsers' maximum URL length.
+  int64 page_url_length = 68;
 
-  // Next ID: 68
+  // Next ID: 69
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession

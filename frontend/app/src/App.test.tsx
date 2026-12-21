@@ -818,7 +818,7 @@ describe("App", () => {
     )
   })
 
-  describe("embed state in the pageProfile event", () => {
+  describe("URL and embed state in the pageProfile event", () => {
     const originalUrl = window.location.href
     const originalParent = window.parent
 
@@ -881,6 +881,23 @@ describe("App", () => {
           isOembed: false,
         })
       )
+    })
+
+    it("reports the length of the full URL before it is stripped", () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/page?token=${"a".repeat(100)}#section`
+      )
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({ pageUrlLength: window.location.href.length })
+      )
+      expect(window.location.href.length).toBeGreaterThan(100)
     })
 
     it("keeps the oEmbed state after the URL changes", () => {

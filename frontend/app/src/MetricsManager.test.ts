@@ -648,6 +648,7 @@ describe("metrics helpers", () => {
         isEmbed: true,
         embedOptions: ["dark_theme", "show_padding"],
         isOembed: true,
+        pageUrlLength: 2500,
       })
       .toJSON()
 
@@ -655,6 +656,8 @@ describe("metrics helpers", () => {
       isEmbed: true,
       embedOptions: ["dark_theme", "show_padding"],
       isOembed: true,
+      // int64 fields are encoded as decimal strings in the event JSON.
+      pageUrlLength: "2500",
     })
   })
 
