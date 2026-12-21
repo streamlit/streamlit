@@ -26,7 +26,7 @@ inputs:
     required: false
     default: ""
   slack_notification:
-    description: "When set, the publisher posts this scripts/slack_notifications.py success notification with the PR link (assets or browserslist)."
+    description: "The scripts/slack_notifications.py success notification (assets or browserslist) that the publisher posts with the PR link. Empty posts none."
     required: false
     default: ""
 
@@ -47,8 +47,7 @@ runs:
       run: |
         set -euo pipefail
 
-        # The publisher enforces the same pattern. Checking it here fails the bot
-        # workflow itself, which is where the branch name comes from.
+        # Fail in the bot workflow that chose the name; the publisher enforces the same pattern.
         if [[ ! "$BRANCH" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
           echo "::error::Invalid bot PR branch name: $BRANCH"
           exit 1

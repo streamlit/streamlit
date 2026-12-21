@@ -377,7 +377,7 @@ jobs:
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 
-      - name: Commit
+      - name: Commit changes
         if: inputs.dry_run != true
         run: |
           git add -A

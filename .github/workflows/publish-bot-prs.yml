@@ -9,14 +9,13 @@
 # Bot workflows need no write access. They upload a git bundle and the PR details as a
 # `bot-pr-request-*` artifact. When one of them finishes, this workflow checks that the
 # run comes from the develop version of a listed bot workflow, pushes the branch, opens
-# the PR, labels it, and closes PRs that the new one supersedes. Besides
-# automerge-bot-prs.yml, this is the only workflow that holds an App token.
+# the PR, labels it, and closes PRs that the new one supersedes.
 #
-# The token comes from OIDC workload federation, so there is no private key to store.
-# A federation policy on the App trusts this file on develop for the workflow_run and
-# workflow_dispatch events, so renaming the file breaks it. The App has no workflows
-# permission: a bundle that changes .github/workflows/ fails here, as it did when bot
-# workflows pushed with GITHUB_TOKEN.
+# The App token comes from OIDC workload federation, so there is no private key to store.
+# Only this workflow and automerge-bot-prs.yml can create one: a federation policy on the
+# App trusts this file on develop for the workflow_run and workflow_dispatch events, so
+# renaming the file breaks it. The App has no workflows permission, so this workflow
+# refuses bundles that change .github/workflows/; GITHUB_TOKEN can't push those either.
 name: Publish Bot PRs
 
 on:
@@ -346,8 +345,8 @@ jobs:
               };
             }
 
-            // download-artifact extracts each artifact into a folder named after it. Also
-            // accept a single request extracted directly into REQUESTS_DIR.
+            // download-artifact extracts a single matching artifact directly into
+            // REQUESTS_DIR, and several into one folder per artifact.
             const requestDirs = fs.existsSync(path.join(REQUESTS_DIR, 'request.json'))
               ? [REQUESTS_DIR]
               : fs

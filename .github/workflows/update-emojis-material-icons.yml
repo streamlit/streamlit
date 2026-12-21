@@ -81,7 +81,7 @@ jobs:
           git add lib/ frontend/app/src/assets/fonts/MaterialSymbols/ e2e_playwright/st_alert.py
           git commit -m "Update emojis/material icons"
 
-      - name: Request PR to merge changes into develop
+      - name: Request PR
         if: ${{ steps.check-updates.outputs.updates_needed == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/request_bot_pr
         with:

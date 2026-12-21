@@ -4,7 +4,7 @@
 # Every week it picks the latest successful develop push run of each watched job
 # and skips the agent when those jobs have no annotations from the tests. Runner
 # and workflow notices (annotations on paths under .github) don't count, because a
-# fix for them needs a workflow change that GITHUB_TOKEN cannot push.
+# fix for them needs a workflow change, which bot PRs can't contain.
 #
 # The agent runs with a read-only token and writes a decision. Later jobs act on it:
 # - fix: opens a PR against develop with the agent's changes.
@@ -337,7 +337,7 @@ jobs:
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 
-      - name: Commit
+      - name: Commit changes
         if: inputs.dry_run != true
         run: |
           git add -A

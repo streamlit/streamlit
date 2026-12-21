@@ -75,7 +75,7 @@ jobs:
           git add frontend/yarn.lock
           git commit -m "[chore] Update Browserslist DB"
 
-      - name: Request PR to merge changes into develop
+      - name: Request PR
         if: ${{ steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/request_bot_pr
         with:

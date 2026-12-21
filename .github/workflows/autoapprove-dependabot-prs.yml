@@ -23,8 +23,8 @@
 # The approval does not count as a code-owner review, so Dependabot PRs that change
 # code-owned paths, such as `.github/` or `lib/pyproject.toml`, still need one.
 #
-# Bot PRs (`bot-pr`) are opened by streamlit-automation[bot] and handled by
-# automerge-bot-prs.yml instead.
+# streamlit-automation[bot] opens bot PRs (`bot-pr`), and automerge-bot-prs.yml merges
+# them instead.
 name: Autoapprove Dependabot PRs
 
 on:

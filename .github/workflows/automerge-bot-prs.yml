@@ -10,16 +10,21 @@
 # 4. Squash-merge the PR once someone approved its head commit and GitHub reports it as
 #    mergeable.
 #
-# A PR waits for a maintainer when it is labeled do-not-merge, changes E2E snapshots (the
-# AI review doesn't check them), has failing checks, has changes requested, or got an AI
-# review for its head commit without an approval. Branch protection still applies to the
-# merge. For example, a PR that changes code-owned paths needs a code-owner review,
-# because GitHub doesn't count GITHUB_TOKEN approvals as one.
+# A PR waits for a maintainer when it:
+# - is labeled do-not-merge
+# - changes E2E snapshots, which the AI review doesn't check
+# - has failing checks or changes requested
+# - got an AI review for its head commit without an approval
 #
-# Planning uses GITHUB_TOKEN. Only the last step uses the App token, so a merge counts as
-# a push by streamlit-automation[bot] and starts the develop push workflows; a merge with
-# GITHUB_TOKEN wouldn't. A federation policy on the App trusts this file on develop for
-# the schedule and workflow_dispatch events, so renaming the file breaks it.
+# Branch protection still applies to the merge. For example, a PR that changes code-owned
+# paths needs a code-owner review, because GitHub doesn't count GITHUB_TOKEN approvals as
+# one.
+#
+# The plan step only reads, with GITHUB_TOKEN. The apply step writes with the App token
+# because events from GITHUB_TOKEN start no workflows: its label wouldn't start the AI
+# review, and its merges wouldn't start CI or the develop push workflows. A federation
+# policy on the App trusts this file on develop for the schedule and workflow_dispatch
+# events, so renaming the file breaks it.
 name: Automerge Bot PRs
 
 on:
@@ -105,9 +110,9 @@ jobs:
                 return {
                   action: 'merge-autofix',
                   reason: `merge autofix PR #${newest.number}`,
-                  autofix_number: newest.number,
-                  autofix_sha: newest.head.sha,
-                  close_numbers: older.map((fix) => fix.number),
+                  autofixNumber: newest.number,
+                  autofixSha: newest.head.sha,
+                  olderAutofixNumbers: older.map((fix) => fix.number),
                 };
               }
 
@@ -294,14 +299,14 @@ jobs:
                   await github.rest.pulls.merge({
                     owner,
                     repo,
-                    pull_number: step.autofix_number,
+                    pull_number: step.autofixNumber,
                     merge_method: 'squash',
-                    sha: step.autofix_sha,
+                    sha: step.autofixSha,
                   });
-                  for (const number of step.close_numbers) {
+                  for (const number of step.olderAutofixNumbers) {
                     await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
                   }
-                  core.info(`#${step.number}: merged autofix PR #${step.autofix_number}`);
+                  core.info(`#${step.number}: merged autofix PR #${step.autofixNumber}`);
                 } else if (step.action === 'request-review') {
                   // Labels added with the App token, unlike GITHUB_TOKEN, start the AI PR Review workflow.
                   await github.rest.issues.addLabels({

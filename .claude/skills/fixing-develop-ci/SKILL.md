@@ -83,7 +83,7 @@ Keep it short and factual:
 
 ## Running in CI
 
-The `ai-fix-develop-ci` workflow (`.github/workflows/ai-fix-develop-ci.yml`) runs this skill with a read-only token once every watched push run for the commit has finished. Later workflow jobs rerun the failed jobs and open the PR. In that mode, do not run `gh run rerun`, commit, push, or create PRs. Leave the fix as uncommitted changes and write the decision and summary files the workflow prompt asks for. `GITHUB_TOKEN` lacks the `workflows` permission, so later jobs cannot push changes under `.github/workflows/`. If the fix needs one, choose **report** and put the proposed diff in the summary.
+The `ai-fix-develop-ci` workflow (`.github/workflows/ai-fix-develop-ci.yml`) runs this skill with a read-only token once every watched push run for the commit has finished. Later workflow jobs rerun the failed jobs and open the PR. In that mode, do not run `gh run rerun`, commit, push, or create PRs. Leave the fix as uncommitted changes and write the decision and summary files the workflow prompt asks for. The bot that opens the PR lacks the `workflows` permission, so the PR cannot include changes under `.github/workflows/`. If the fix needs one, choose **report** and put the proposed diff in the summary.
 
 ## Rules
 

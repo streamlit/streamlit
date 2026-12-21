@@ -305,40 +305,25 @@ jobs:
           git add -A
           git commit -m "[chore] AI-assisted frontend test coverage improvements"
 
-      - name: Prepare PR body
-        id: pr_details
-        if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          MODEL_NAME: ${{ env.MODEL }}
-          CHANGES_SUMMARY: ${{ steps.apply-patch.outputs.changes_summary }}
-        with:
-          script: |
-            const model = process.env.MODEL_NAME;
-            const changesSummary = process.env.CHANGES_SUMMARY;
-
-            const body = `## Summary
-
-            Automated PR to improve frontend unit test coverage by ~0.2%.
-
-            This PR was created by the \`ai-test-coverage\` workflow using \`${model}\`.
-
-            ## Changes
-
-            ${changesSummary}
-
-            ---
-            *This is an automated test coverage improvement by \`${model}\`.*`.replace(/^ +/gm, '');
-
-            core.setOutput('body', body);
-
       - name: Request PR
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/request_bot_pr
         with:
           branch: ${{ steps.create-branch.outputs.branch_name }}
           title: "[chore] AI-assisted frontend test coverage improvements"
-          body: ${{ steps.pr_details.outputs.body }}
+          body: |
+            ## Summary
+
+            Automated PR to improve frontend unit test coverage by ~0.2%.
+
+            This PR was created by the `ai-test-coverage` workflow using `${{ env.MODEL }}`.
+
+            ## Changes
+
+            ${{ steps.apply-patch.outputs.changes_summary }}
+
+            ---
+            *This is an automated test coverage improvement by `${{ env.MODEL }}`.*
           labels: change:other,impact:internal,bot-pr
 
       - name: Write step summary
@@ -428,40 +413,25 @@ jobs:
           git add -A
           git commit -m "[chore] AI-assisted Python test coverage improvements"
 
-      - name: Prepare PR body
-        id: pr_details
-        if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          MODEL_NAME: ${{ env.MODEL }}
-          CHANGES_SUMMARY: ${{ steps.apply-patch.outputs.changes_summary }}
-        with:
-          script: |
-            const model = process.env.MODEL_NAME;
-            const changesSummary = process.env.CHANGES_SUMMARY;
-
-            const body = `## Summary
-
-            Automated PR to improve Python unit test coverage by ~0.2%.
-
-            This PR was created by the \`ai-test-coverage\` workflow using \`${model}\`.
-
-            ## Changes
-
-            ${changesSummary}
-
-            ---
-            *This is an automated test coverage improvement by \`${model}\`.*`.replace(/^ +/gm, '');
-
-            core.setOutput('body', body);
-
       - name: Request PR
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/request_bot_pr
         with:
           branch: ${{ steps.create-branch.outputs.branch_name }}
           title: "[chore] AI-assisted Python test coverage improvements"
-          body: ${{ steps.pr_details.outputs.body }}
+          body: |
+            ## Summary
+
+            Automated PR to improve Python unit test coverage by ~0.2%.
+
+            This PR was created by the `ai-test-coverage` workflow using `${{ env.MODEL }}`.
+
+            ## Changes
+
+            ${{ steps.apply-patch.outputs.changes_summary }}
+
+            ---
+            *This is an automated test coverage improvement by `${{ env.MODEL }}`.*
           labels: change:other,impact:internal,bot-pr
 
       - name: Write step summary
