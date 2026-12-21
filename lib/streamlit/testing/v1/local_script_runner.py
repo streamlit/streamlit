@@ -181,8 +181,8 @@ class LocalScriptRunner(ScriptRunner):
                 # An element the callbacks wrote, such as a placeholder's new
                 # value, replaces what was at its position, and a fragment they
                 # drew, such as a dialog's content, replaces its old content,
-                # as in the browser. Repeated clicks then don't grow the kept
-                # messages.
+                # as in the browser. A placeholder updated on each click then
+                # keeps only its latest value.
                 replaced = {
                     tuple(msg.metadata.delta_path)
                     for msg in written_by_callbacks

@@ -340,11 +340,14 @@ class AgentSessionClient(SessionClient):
 
         Nothing reran, so the rest of the page stays. An element the callbacks
         wrote, such as a toast or a placeholder's new value, replaces what was
-        at its position, so repeated clicks don't grow the buffer. A fragment
+        at its position, so its earlier values don't pile up. A fragment
         the callbacks drew, such as the content of a dialog they opened,
         replaces its old content, so a reopened dialog doesn't keep elements
         from its previous open. Keep the fragment rule in sync with
         ``cleanUpFragmentsWrittenInCallbacks`` in frontend/app/src/App.tsx.
+        Other containers the callbacks write stay next to the older deltas at
+        their position, because whether one keeps the children already there
+        depends on its type, which ``tree.merge_deltas`` decides.
         """
         replaced = {
             tuple(msg.metadata.delta_path)

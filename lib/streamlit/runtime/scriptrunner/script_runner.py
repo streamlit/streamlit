@@ -698,6 +698,17 @@ class ScriptRunner:
                 # runner.fastReruns replaced it). Its replacement may already
                 # have set them.
                 if self._requests.is_stop_requested():
+                    # A callback rerun can have left refs held for this run.
+                    # The page still shows those elements, and AppSession
+                    # ignores a replaced runner's SHUTDOWN, so put them back
+                    # instead of keeping them held until the session ends.
+                    instance = runtime.get_instance()
+                    instance.media_file_mgr.release_held_refs(
+                        holder=self._ref_holder, restore=True
+                    )
+                    instance.dataframe_source_mgr.release_held_refs(
+                        holder=self._ref_holder, restore=True
+                    )
                     return
 
             _LOGGER.debug("Running script")
