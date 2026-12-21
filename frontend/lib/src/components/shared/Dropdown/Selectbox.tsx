@@ -37,6 +37,7 @@ import {
   ComboBoxStateContext,
   I18nProvider,
   type Key,
+  ListBoxItem,
   ListLayout,
   Virtualizer,
 } from "react-aria-components"
@@ -79,7 +80,6 @@ import {
   StyledInput,
   StyledItemHighlight,
   StyledListBox,
-  StyledListBoxItem,
   StyledOpenButton,
   StyledPopover,
   StyledStartEnhancer,
@@ -206,6 +206,7 @@ DropdownController.displayName = "DropdownController"
 
 /**
  * Render a single option row for the virtualized ListBox collection.
+ * StyledListBox applies row styles through `data-selectbox-option`.
  *
  * The item is received untyped because emotion's `styled(ListBox)` erases
  * React Aria's generic item type, so we assert it back to `ComboOption`.
@@ -214,13 +215,13 @@ DropdownController.displayName = "DropdownController"
 const renderOption = (item: unknown): ReactElement => {
   const option = item as ComboOption
   return (
-    <StyledListBoxItem
+    <ListBoxItem
       id={option.id}
       textValue={option.label}
-      $isCreatable={option.isCreatable}
+      data-selectbox-option={option.isCreatable === true ? "creatable" : ""}
     >
       <StyledItemHighlight data-item-hl="">{option.label}</StyledItemHighlight>
-    </StyledListBoxItem>
+    </ListBoxItem>
   )
 }
 
