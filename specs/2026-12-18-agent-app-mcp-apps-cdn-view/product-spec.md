@@ -165,9 +165,11 @@ does:
   between two results, the next call is refused and the view shows the error, so it never
   mixes two runs. A password `st.text_input` comes back empty, because the agent API never
   reports a password.
-- **`view_media(session_id, name)`** returns one image, audio or video file of the
+- **`view_media(session_id, name, part)`** returns one image, audio or video file of the
   session, which the view cannot fetch because nothing in the host serves the app's
-  `/media/` paths. Large files come in parts.
+  `/media/` paths. Large files come in parts: `part` defaults to the first, and each
+  result reports its `part` and the number of `parts`, so the view asks for the rest
+  until it has them all.
 
 The MCP endpoint cannot enforce `visibility`, because the host does. A host that ignores it
 lets the model call these tools, and the model already holds the session. See
