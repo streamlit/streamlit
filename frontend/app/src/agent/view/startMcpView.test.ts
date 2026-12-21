@@ -67,6 +67,16 @@ describe("startMcpView", () => {
     expect(overrideEmbedSearch).toHaveBeenCalledWith("?embed=true")
   })
 
+  it("keeps the frame's URL out of the history", () => {
+    const url = window.location.href
+
+    startMcpView()
+    window.history.pushState({}, "", "/page?embed=true")
+    window.history.replaceState({}, "", "/other")
+
+    expect(window.location.href).toBe(url)
+  })
+
   it("connects the page's size, session end, images and media to the host", () => {
     startMcpView()
 

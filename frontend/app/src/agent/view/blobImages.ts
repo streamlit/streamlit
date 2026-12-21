@@ -55,6 +55,11 @@ export function loadBlobImagesAsDataUrls(): void {
     }
     return url
   }
+  const revokeObjectURL = URL.revokeObjectURL.bind(URL)
+  URL.revokeObjectURL = (url: string): void => {
+    dataUrls.delete(url)
+    revokeObjectURL(url)
+  }
 
   document.addEventListener(
     "error",

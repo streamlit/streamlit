@@ -17,15 +17,28 @@
 import type { McpViewHost } from "@streamlit/connection"
 
 const MAIN_CONTENT_SELECTOR = '[data-testid="stMainBlockContainer"]'
+const BOTTOM_CONTENT_SELECTOR = '[data-testid="stBottom"]'
 
 /**
  * The height of the app's content, or 0 while it cannot be told. The app sets
  * the method that measures it once it has mounted, for pages that embed it in
- * an iframe, and none exists when the app has a bottom container.
+ * an iframe. That method finds nothing to measure when the app has bottom
+ * content, such as a chat input, so the main and bottom content are measured
+ * directly then.
  */
 function measureContentHeight(): number {
   const app = window as Partial<Window>
-  return app.iFrameResizer?.heightCalculationMethod() ?? 0
+  const height = app.iFrameResizer?.heightCalculationMethod() ?? 0
+  const main = document.querySelector(MAIN_CONTENT_SELECTOR)
+  const bottom = document.querySelector(BOTTOM_CONTENT_SELECTOR)
+  if (height > 0 || main === null || bottom === null) {
+    return height
+  }
+  /* eslint-disable streamlit-custom/no-force-reflow-access -- Measuring the content is the point. */
+  return Math.ceil(
+    main.getBoundingClientRect().bottom + bottom.getBoundingClientRect().height
+  )
+  /* eslint-enable streamlit-custom/no-force-reflow-access */
 }
 
 /**

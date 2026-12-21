@@ -81,6 +81,30 @@ describe("reportSize", () => {
     expect(notifySizeChanged).toHaveBeenLastCalledWith(300)
   })
 
+  it("measures the main and bottom content when the app has bottom content", async () => {
+    vi.stubGlobal("iFrameResizer", { heightCalculationMethod: () => 0 })
+    reportSize(host)
+
+    const bottom = document.createElement("div")
+    bottom.dataset.testid = "stBottom"
+    vi.spyOn(bottom, "getBoundingClientRect").mockReturnValue({
+      height: 80.4,
+    } as DOMRect)
+    document.body.append(bottom)
+    addContent()
+    const content = document.querySelector(
+      '[data-testid="stMainBlockContainer"]'
+    ) as HTMLElement
+    vi.spyOn(content, "getBoundingClientRect").mockReturnValue({
+      bottom: 400,
+    } as DOMRect)
+    resizeCallback()
+
+    await vi.waitFor(() => {
+      expect(notifySizeChanged).toHaveBeenLastCalledWith(481)
+    })
+  })
+
   it("reports nothing while the height cannot be measured", async () => {
     reportSize(host, () => 0)
 

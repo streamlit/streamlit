@@ -39,16 +39,27 @@ describe("showNoticeWhenSessionEnds", () => {
     expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 
-  it("puts a notice above the app and disables the app", () => {
+  it("puts a notice over the app and dims the app", () => {
     const { end } = setup()
 
     end()
 
-    const notice = document.body.firstElementChild
+    const notice = document.body.firstElementChild as HTMLElement
     expect(notice).toHaveAttribute("role", "alert")
     expect(notice).toHaveTextContent("This session has ended")
+    expect(notice.style.position).toBe("fixed")
     const app = document.getElementById("root")
-    expect(app?.inert).toBe(true)
+    expect(app?.style.opacity).toBe("0.4")
     expect(app).toHaveTextContent("The app")
+  })
+
+  it("keeps the app readable to assistive technologies", () => {
+    const { end } = setup()
+
+    end()
+
+    const app = document.getElementById("root")
+    expect(app?.inert).toBeFalsy()
+    expect(app).not.toHaveAttribute("aria-hidden")
   })
 })

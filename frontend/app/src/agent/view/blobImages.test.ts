@@ -28,6 +28,8 @@ import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/agent/view/blobImag
 
 describe("loadBlobImagesAsDataUrls", () => {
   const original = URL.createObjectURL
+  const originalRevoke = URL.revokeObjectURL
+  const revoke = vi.fn()
   let created = 0
 
   beforeAll(() => {
@@ -40,11 +42,13 @@ describe("loadBlobImagesAsDataUrls", () => {
       })
     }
     URL.createObjectURL = vi.fn(() => `blob:https://host/${created++}`)
+    URL.revokeObjectURL = revoke
     loadBlobImagesAsDataUrls()
   })
 
   afterAll(() => {
     URL.createObjectURL = original
+    URL.revokeObjectURL = originalRevoke
   })
 
   afterEach(() => {
@@ -71,6 +75,20 @@ describe("loadBlobImagesAsDataUrls", () => {
         "data:image/svg+xml;charset=utf-8,%3Csvg%3Ea%20b%3C%2Fsvg%3E"
       )
     })
+  })
+
+  it("forgets the content of a revoked URL", async () => {
+    const image = showImage(
+      new Blob(["<svg></svg>"], { type: "image/svg+xml;charset=utf-8" })
+    )
+    const url = image.src
+
+    URL.revokeObjectURL(url)
+    image.dispatchEvent(new Event("error"))
+    await Promise.resolve()
+
+    expect(image.src).toBe(url)
+    expect(revoke).toHaveBeenCalledWith(url)
   })
 
   it("leaves an image of another type alone", async () => {

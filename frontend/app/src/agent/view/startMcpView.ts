@@ -38,6 +38,11 @@ export function startMcpView(): void {
   // footer and trims its padding, as it does when embedded in another page.
   // The view's frame has no URL to carry the option.
   overrideEmbedSearch("?embed=true")
+  // For the same reason, the app keeps its page and query params in its own
+  // state only. A frame such as `about:srcdoc` cannot rewrite its URL, so the
+  // history API would throw.
+  window.history.pushState = () => {}
+  window.history.replaceState = () => {}
 
   reportSize(host)
   showNoticeWhenSessionEnds(host)
