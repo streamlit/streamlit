@@ -611,8 +611,10 @@ class NumberInputMixin:
         -------
         int or float or None
             The current value of the numeric input widget or ``None`` if the widget
-            is empty. The return type is ``int`` if ``value``, ``min_value``,
-            ``max_value``, or ``step`` is an integer, and ``float`` otherwise.
+            is empty. The numbers you pass to ``value``, ``min_value``,
+            ``max_value``, and ``step`` must be all integers or all floats. The
+            return type is ``int`` if they are integers, and ``float``
+            otherwise.
 
         Examples
         --------
