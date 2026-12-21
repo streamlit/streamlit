@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import streamlit as st
+from streamlit.typing import ThemeConfig
 
 container = st.container(key="first container")
 
@@ -164,7 +165,7 @@ with st.container(
 # `dark` sections follow the page's color mode.
 with st.container(border=True, key="container_theme_compare"):
     default_col, themed_col = st.columns(2)
-    scoped_theme = {
+    scoped_theme: ThemeConfig = {
         "primary_color": "#d6336c",
         "base_radius": "full",
         "light": {
