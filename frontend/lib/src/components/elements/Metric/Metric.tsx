@@ -39,6 +39,7 @@ import { Metric as MetricProto, type streamlit } from "@streamlit/protobuf"
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
+import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
 import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
@@ -423,6 +424,9 @@ function Metric({
         renderer: "svg",
         ast: true,
         expr: expressionInterpreter,
+        // Drop the hover highlight layer from the x/y domains. It's empty
+        // until hovered, so Vega would log "Infinite extent" warnings for it.
+        patch: pruneRedundantDomainFields,
         tooltip: {
           theme: "custom",
           formatTooltip: (value: { y: number }) => {

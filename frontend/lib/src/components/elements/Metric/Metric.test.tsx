@@ -16,9 +16,14 @@
 
 import { screen, waitFor } from "@testing-library/react"
 import { getLogger } from "loglevel"
+import { logger, parse, type Spec as VgSpec, View, Warn } from "vega"
 import embed from "vega-embed"
 import { expressionInterpreter } from "vega-interpreter"
-import { type TopLevelSpec, version as vegaLiteVersion } from "vega-lite"
+import {
+  compile,
+  type TopLevelSpec,
+  version as vegaLiteVersion,
+} from "vega-lite"
 
 import {
   LabelVisibility as LabelVisibilityProto,
@@ -70,6 +75,39 @@ const getProps = (elementProps: Partial<MetricProto> = {}): MetricProps => ({
     ...elementProps,
   }),
 })
+
+/**
+ * Runs a compiled sparkline spec headlessly and returns the number of
+ * "Infinite extent" warnings on the first run and on a hover-out, which clears
+ * the `hoverParam` selection.
+ */
+async function countInfiniteExtentWarnings(
+  vgSpec: VgSpec,
+  hoverParam: string
+): Promise<number[]> {
+  const warn = vi.fn()
+  const view = new View(parse(vgSpec), {
+    renderer: "none",
+    logger: Object.assign(logger(Warn), { warn }),
+  })
+  const count = (): number =>
+    warn.mock.calls.filter(([message]) =>
+      String(message).includes("Infinite extent")
+    ).length
+  try {
+    await view.runAsync()
+    const firstRun = count()
+    // Hover the point at x = 1, then move away.
+    const fields = view.signal(`${hoverParam}_tuple_fields`)
+    view.insert(`${hoverParam}_store`, [{ fields, values: [1] }])
+    await view.runAsync()
+    view.remove(`${hoverParam}_store`, () => true)
+    await view.runAsync()
+    return [firstRun, count() - firstRun]
+  } finally {
+    view.finalize()
+  }
+}
 
 describe("Metric element", () => {
   beforeEach(() => {
@@ -858,6 +896,39 @@ describe("Metric element", () => {
       expect(tooltipOptions.formatTooltip({ y: 12.345 })).toBe("12.345")
       expect(tooltipOptions.formatTooltip({ y: 42 })).toBe("42")
     })
+
+    it.each([
+      ["line", MetricProto.ChartType.LINE],
+      ["bar", MetricProto.ChartType.BAR],
+      ["area", MetricProto.ChartType.AREA],
+    ])(
+      "patches %s sparklines so Vega logs no Infinite extent warnings",
+      async (_name, chartType) => {
+        render(
+          <Metric {...getProps({ chartData: [1, 4, 2, 5], chartType })} />
+        )
+        await waitFor(() => {
+          expect(vi.mocked(embed)).toHaveBeenCalled()
+        })
+        const [, spec, options] = vi.mocked(embed).mock.calls[0]
+        const { patch } = options as { patch: (spec: VgSpec) => VgSpec }
+        expect(patch).toBeInstanceOf(Function)
+        const [, pointsLayer] = (
+          spec as { layer: Array<{ params: [{ name: string }] }> }
+        ).layer
+        const hoverParam = pointsLayer.params[0].name
+
+        const compiled = compile(spec as TopLevelSpec).spec
+        const unpatchedWarnings = await countInfiniteExtentWarnings(
+          compiled,
+          hoverParam
+        )
+        expect(unpatchedWarnings.every(count => count > 0)).toBe(true)
+        expect(
+          await countInfiniteExtentWarnings(patch(compiled), hoverParam)
+        ).toEqual([0, 0])
+      }
+    )
   })
 
   describe("getMetricChartSpec function", () => {
