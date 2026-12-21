@@ -951,6 +951,40 @@ class TestWebsocketHandlerInterruptedRunWarning:
             "test-session-id", client=mock_client
         )
 
+    @patch_config_options(
+        {"server.enableCORS": False, "server.enableXsrfProtection": False}
+    )
+    def test_disconnects_session_when_warning_check_fails(self) -> None:
+        """A failure while checking for the warning doesn't skip the disconnect."""
+        mock_websocket = MagicMock()
+        mock_websocket.headers = MagicMock()
+        mock_websocket.headers.get.return_value = None
+        mock_websocket.headers.getlist.return_value = []
+        mock_websocket.cookies = {}
+        mock_websocket.accept = AsyncMock()
+        mock_websocket.receive_bytes = AsyncMock(
+            side_effect=WebSocketDisconnect(code=1006)
+        )
+
+        mock_runtime = MagicMock()
+        mock_runtime.connect_session = MagicMock(return_value="test-session-id")
+        mock_runtime.get_client.side_effect = RuntimeError("lookup failed")
+
+        handler = create_websocket_handler(mock_runtime)
+        with patch(
+            "streamlit.web.server.starlette.starlette_websocket.StarletteSessionClient"
+        ) as mock_client_class:
+            mock_client = MagicMock()
+            mock_client.aclose = AsyncMock()
+            mock_client_class.return_value = mock_client
+
+            asyncio.run(handler(mock_websocket))
+
+        mock_runtime.disconnect_session.assert_called_once_with(
+            "test-session-id", client=mock_client
+        )
+        mock_client.aclose.assert_awaited_once()
+
 
 class TestGetSignedCookieWithChunks:
     """Tests for _get_signed_cookie_with_chunks function."""

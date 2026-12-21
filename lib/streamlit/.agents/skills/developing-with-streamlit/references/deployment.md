@@ -18,14 +18,14 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 - The app's WebSocket is served at `/_stcore/stream`. Static files, media, file uploads, and the health check (`/_stcore/health`) are plain HTTP requests to the same origin.
 - The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`). An `st.App` served by another ASGI server uses that server's setting instead, such as uvicorn's `--ws-ping-interval`.
 - When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress is stopped and reruns from the top.
-- A reconnect that reaches a different process, or arrives after the TTL, starts a new session with empty state.
+- A reconnect starts a new session with empty state when it reaches a different process, arrives after the TTL, or comes after the process has stored 128 newer disconnected sessions (for example, when a proxy restart drops every connection on a busy replica).
 
 ## Proxies and load balancers
 
 Every hop between the browser and Streamlit (CDN, load balancer, ingress, reverse proxy, corporate proxy) must allow:
 
 - **WebSocket upgrades.** `Upgrade` and `Connection` are hop-by-hop headers, so each proxy must forward them explicitly and use HTTP/1.1 toward its upstream. Response caching on the app's route and TLS-inspecting corporate proxies often break the upgrade. Symptom: the page loads, but the app never connects.
-- **The browser's `Host` header.** The server rejects the WebSocket handshake (HTTP 403, with a "disallowed Origin or Host header" warning in its log) when the `Origin` hostname doesn't match `Host` and `server.corsAllowedOrigins` doesn't list it, or when `server.allowedHosts` is set and doesn't list `Host`. Forward the original `Host`, or list the public origin.
+- **The browser's `Host` header.** The server rejects the WebSocket handshake (HTTP 403, with a "disallowed Origin or Host header" warning in its log) when `server.allowedHosts` is set and doesn't list `Host`, or when the `Origin` host doesn't match `Host` and `server.corsAllowedOrigins` doesn't list it. Forward the original `Host`, and list it in `server.allowedHosts` if you set that option. If a hop must rewrite `Host`, list the public origin in `server.corsAllowedOrigins`.
 - **Idle timeouts longer than the ping interval.** Pings reset idle timers, so an idle timeout well above 30 seconds works with the default interval. Lower `server.websocketPingInterval` only when a hop's idle timeout can't be raised.
 - **No short limit on total duration.** Some hops cap how long one request or connection may last, however active it is: request timeouts on serverless and container platforms, backend or stream timeouts on load balancers, and periodic restarts of edge and proxy nodes. Pings don't help here. Raise the limit as far as the platform allows, and expect a reconnect at that interval.
 - **Request bodies up to `server.maxUploadSize`**, or file uploads fail.
@@ -64,7 +64,7 @@ A script run belongs to one browser connection. A dropped connection stops it, t
 
 - Hand work that takes longer than a few seconds to a job queue, a worker service, or the warehouse's asynchronous queries, and poll for the result in a fragment.
 - Keep the job ID in `st.query_params`, so that a new session after a restart or deploy can find the job again, or in `st.session_state` if a new session may start over.
-- Store results outside the session (a database, object storage, or a global `@st.cache_data` function) so a rerun or a new session reads them instead of recomputing.
+- Store results outside the session, so a rerun or a new session reads them instead of recomputing. A database or object storage survives restarts and serves every replica; a global `@st.cache_data` function only serves its own process.
 
 ```python
 import streamlit as st

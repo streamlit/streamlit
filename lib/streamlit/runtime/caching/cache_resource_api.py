@@ -569,9 +569,10 @@ class CacheResourceAPI:
 
             A session ends when its browser connection has been closed for
             longer than the ``server.disconnectedSessionTTL`` configuration
-            option. If the browser reconnects to the session before then, the
-            cache is kept. A session-scoped resource can outlive a closed
-            browser tab by up to that duration.
+            option, or sooner if the user logs out or the server holds too many
+            disconnected sessions. If the browser reconnects before the session
+            ends, the cache is kept. A session-scoped resource can outlive a
+            closed browser tab by up to that duration.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cached resource once its ``ttl`` expires. This can be

@@ -364,7 +364,7 @@ disrupt the newly reconnected client.
 
 **Configuration**:
 - TTL is set by `server.disconnectedSessionTTL` (default 120 seconds), which the server passes to `MemorySessionStorage`
-- `MemorySessionStorage` wraps Streamlit's `TTLCache` (`runtime/caching/ttl_cache.py`), which drops expired entries only on writes, so it also schedules an event-loop `call_later` timer for the oldest entry. Each session the storage drops, on TTL expiry or least-recently-used eviction once it holds 128 sessions, gets `AppSession.shutdown()`, which releases its uploaded files, media references, and session-scoped caches.
+- `MemorySessionStorage` wraps Streamlit's `TTLCache` (`runtime/caching/ttl_cache.py`), whose reads skip expired entries without removing them, so it also schedules an event-loop `call_later` timer for the oldest entry. Each session the storage drops, on TTL expiry or least-recently-used eviction once it holds 128 sessions, gets `AppSession.shutdown()`, which releases its uploaded files, media references, and session-scoped caches.
 - Custom `SessionStorage` implementations can use alternative storage strategies
 
 ## Media file management (`lib/streamlit/runtime/media_file_manager.py`)

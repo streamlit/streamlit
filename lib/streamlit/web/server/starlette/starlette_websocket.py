@@ -417,11 +417,7 @@ def _warn_if_close_stops_script_run(
     close_code: int,
     connected_seconds: float,
 ) -> None:
-    """Warn when a dropped connection is about to stop the session's script run.
-
-    Disconnecting a session stops its script run, and the browser reruns the
-    script after it reconnects.
-    """
+    """Warn when a dropped connection is about to stop the session's script run."""
     if close_code in _EXPECTED_CLOSE_CODES:
         return
     # A newer connection may have taken over the session already.
@@ -639,14 +635,17 @@ def create_websocket_handler(runtime: Runtime) -> Any:
         finally:
             try:
                 if session_id is not None:
+                    # The warning is only a diagnostic, so a failure in it must
+                    # never skip disconnecting the session.
                     if close_code is not None:
-                        _warn_if_close_stops_script_run(
-                            runtime,
-                            session_id,
-                            client=client,
-                            close_code=close_code,
-                            connected_seconds=time.monotonic() - connected_at,
-                        )
+                        with suppress(Exception):
+                            _warn_if_close_stops_script_run(
+                                runtime,
+                                session_id,
+                                client=client,
+                                close_code=close_code,
+                                connected_seconds=time.monotonic() - connected_at,
+                            )
                     runtime.disconnect_session(session_id, client=client)
             finally:
                 # Ensure client cleanup happens even if disconnect_session raises.

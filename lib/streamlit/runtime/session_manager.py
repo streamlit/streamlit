@@ -132,8 +132,9 @@ class SessionStorage(Protocol):
 
     An implementation that drops a stored session on its own, for example when the
     session expires or the storage is full, must call the session's ``shutdown()``
-    method. Otherwise, the session's uploaded files and session-scoped caches are
-    never released.
+    method, also when ``save()`` drops it. Otherwise, the session's uploaded files
+    and session-scoped caches are never released. ``delete()`` only removes the
+    entry, because its caller resumes the session or shuts it down.
     """
 
     @abstractmethod
