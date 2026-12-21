@@ -60,6 +60,8 @@ Scheduled and triage workflows that open PRs against `develop` must not push or 
 - `publish-bot-prs.yml` starts when a bot workflow run finishes, and only accepts runs on `develop` that a `schedule`, `workflow_dispatch`, or `workflow_run` event started. It lists the bot workflows twice, in the `workflow_run` trigger (by `name:`) and in `botWorkflowPaths` (by file path). Update both when you add or rename a bot workflow.
 - The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` and `automerge-bot-prs.yml` on `develop` by file name and event, so renaming either file, or adding a trigger to it, needs a matching policy change by an org owner.
 - The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
+- `publish-bot-prs.yml` skips a branch name that an earlier PR used, so bot workflows put the run number or run ID in their branch names.
+- Nothing notifies maintainers when a bot PR waits for them. The `automerge-bot-prs.yml` job summary lists why each PR waits. Maintainers merge PRs that change E2E snapshots, CI config, or agent instructions themselves. Automerge merges other PRs once a maintainer approves the head commit. Adding `ai-final-review` by hand only starts an extra review, because automerge counts only the AI final reviews that it requested.
 
 ## Shared Composite Actions
 

@@ -70,7 +70,8 @@ jobs:
         id: create-branch
         if: steps.check-updates.outputs.updates_needed == 'true'
         run: |
-          BRANCH_NAME="update-assets-$(date +%m-%d)"
+          # publish-bot-prs.yml skips a branch name that an earlier PR used.
+          BRANCH_NAME="update-assets-$(date +%Y-%m-%d)-${{ github.run_number }}"
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 

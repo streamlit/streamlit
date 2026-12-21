@@ -742,7 +742,9 @@ jobs:
   # only when the review run it requested completed this job, which no other run can do.
   ai-final-approval:
     needs: ai-pr-post-review
-    if: needs.ai-pr-post-review.outputs.approved == 'true'
+    # Without a status function, a skipped or failed earlier job, such as
+    # consolidate-reviews in a single-model review, would skip this job too.
+    if: ${{ !cancelled() && needs.ai-pr-post-review.outputs.approved == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

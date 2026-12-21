@@ -65,7 +65,8 @@ jobs:
         id: create-branch
         if: steps.check-lock.outputs.lock_changed == 'true'
         run: |
-          BRANCH_NAME="update-browserslist-db-$(date +%Y-%m-%d)"
+          # publish-bot-prs.yml skips a branch name that an earlier PR used.
+          BRANCH_NAME="update-browserslist-db-$(date +%Y-%m-%d)-${{ github.run_number }}"
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 

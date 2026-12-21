@@ -13,7 +13,8 @@
 # A PR waits for a maintainer when it:
 # - is labeled do-not-merge
 # - changes E2E snapshots, which the AI review doesn't check
-# - changes CI config or agent instructions (.github/, .claude/, AGENTS.md, SKILL.md, ...)
+# - changes CI config or agent instructions (.github/, .claude/, AGENTS.md, SKILL.md,
+#   the AI review instructions in scripts/assets/, ...)
 # - has failing checks or changes requested
 # - got an AI review for its head commit without an approval
 #
@@ -87,6 +88,8 @@ jobs:
             const isSensitivePath = (file) =>
               /^\.(github|claude|codex|cursor)\//.test(file) ||
               file.startsWith('lib/streamlit/.agents/') ||
+              // The instructions that the AI review follows.
+              file.startsWith('scripts/assets/code-review-') ||
               /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$/.test(file);
 
             // Every workflow's GITHUB_TOKEN acts as github-actions[bot], including jobs that
@@ -163,14 +166,16 @@ jobs:
                 pull_number: pr.number,
                 per_page: 100,
               });
-              if (files.some((file) => file.filename.startsWith('e2e_playwright/__snapshots__/'))) {
+              // A renamed file also lists its old path, which the PR removes.
+              const changedPaths = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
+              if (changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))) {
                 return { action: 'wait', reason: 'changes E2E snapshots, which need a maintainer review' };
               }
               // CI config and the instructions that agents follow need a maintainer review, so
               // that an agent can't change them on its own.
-              const sensitiveFile = files.find((file) => isSensitivePath(file.filename));
-              if (sensitiveFile) {
-                return { action: 'wait', reason: `changes ${sensitiveFile.filename}, which needs a maintainer review` };
+              const sensitivePath = changedPaths.find(isSensitivePath);
+              if (sensitivePath) {
+                return { action: 'wait', reason: `changes ${sensitivePath}, which needs a maintainer review` };
               }
 
               // GitHub's REST run filters are not always reliable, so check them again locally.
@@ -297,7 +302,7 @@ jobs:
                 return { action: 'request-review', reason: 'CI passed, so request the AI final review' };
               }
 
-              // `has_hooks` is `clean` on GitHub Enterprise Server with pre-receive hooks.
+              // GitHub reports `has_hooks` instead of `clean` when pre-receive hooks are active.
               const { data: details } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
               if (!['clean', 'has_hooks'].includes(details.mergeable_state)) {
                 return {

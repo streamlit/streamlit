@@ -136,6 +136,18 @@ jobs:
             if (run.status !== 'completed') {
               problems.push(`it is still ${run.status}`);
             }
+            if (problems.length === 0) {
+              // A run on a tag named develop also reports develop as its head_branch.
+              const { data: ancestry } = await github.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo,
+                basehead: `${run.head_sha}...refs/heads/develop`,
+                per_page: 1,
+              });
+              if (!['ahead', 'identical'].includes(ancestry.status)) {
+                problems.push(`${run.head_sha} is not on the develop branch`);
+              }
+            }
             if (problems.length > 0) {
               core.setFailed(`Run ${runId} can't request bot PRs: ${problems.join('; ')}.`);
               return;
@@ -288,7 +300,7 @@ jobs:
               const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
                 owner,
                 repo,
-                basehead: `${baseSha}...${base}`,
+                basehead: `${baseSha}...refs/heads/${base}`,
                 per_page: 1,
               });
               if (!['ahead', 'identical'].includes(comparison.status)) {

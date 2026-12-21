@@ -6,7 +6,7 @@ description: >-
 
 inputs:
   branch:
-    description: "Name of the branch the publisher creates. It must not exist yet."
+    description: "Name of the branch the publisher creates. Make it unique per run, for example with the date and run number: the publisher skips a name that an earlier PR used."
     required: true
   title:
     description: "PR title"
