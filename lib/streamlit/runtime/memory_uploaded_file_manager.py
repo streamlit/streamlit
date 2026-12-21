@@ -38,8 +38,7 @@ if TYPE_CHECKING:
 _COPY_ROOT_PREFIX: Final = "streamlit-uploads-"
 _FALLBACK_FILE_STEM: Final = "upload"
 # Keeps file names under the 255-byte limit of common Linux file systems, and
-# full copy paths under Windows' 260-character limit once the temp directory is
-# prepended.
+# leaves room for the temp directory within Windows' 260-character path limit.
 _MAX_FILE_NAME_BYTES: Final = 128
 _MAX_SUFFIX_LENGTH: Final = 16
 _PATH_SEPARATORS: Final = re.compile(r"[/\\]")
@@ -58,8 +57,8 @@ def _safe_file_name(name: str) -> str:
     # and "..".
     base = _UNSAFE_FILE_NAME_CHARS.sub("_", base).rstrip(" .")
     stem, suffix = os.path.splitext(base)
-    # A longer suffix, as in "notes.2024-final-version", isn't treated as an
-    # extension, so it counts toward the stem and can be shortened.
+    # Treat a longer suffix, as in "notes.2024-final-version", as part of the
+    # stem so it can be shortened.
     if len(suffix) > _MAX_SUFFIX_LENGTH:
         stem, suffix = base, ""
     max_stem_bytes = _MAX_FILE_NAME_BYTES - len(suffix.encode())
@@ -193,7 +192,8 @@ class MemoryUploadedFileManager(UploadedFileManager):
 
             session_storage[file.file_id] = file
             self._total_bytes += len(file.data)
-            # A copy of the previous contents must not outlive them.
+            # Delete the copy of the replaced contents so it's never returned
+            # for the new ones.
             stale_copy_path = self._file_copies.get(session_id, {}).pop(
                 file.file_id, None
             )
@@ -246,17 +246,20 @@ class MemoryUploadedFileManager(UploadedFileManager):
         -------
         str or None
             The absolute path of the copy, or ``None`` if the session is unknown
-            or has ended.
+            or has ended, or if the file was removed or replaced while the copy
+            was being written.
         """
         # Check the session, not the record: st.chat_input removes its records
         # right after reading them, and their files still need copies.
         with self._lock:
-            if session_id not in self.file_storage:
+            session_storage = self.file_storage.get(session_id)
+            if session_storage is None:
                 return None
-            known_path = self._file_copies.get(session_id, {}).get(file_id)
+            record = session_storage.get(file_id)
+            path_before_write = self._file_copies.get(session_id, {}).get(file_id)
 
-        if known_path is not None and os.path.isfile(known_path):
-            return known_path
+        if path_before_write is not None and os.path.isfile(path_before_write):
+            return path_before_write
 
         # Write without holding the lock, so a large file doesn't block other
         # sessions' uploads.
@@ -265,17 +268,21 @@ class MemoryUploadedFileManager(UploadedFileManager):
         stale_path: str | None
         result: str | None
         with self._lock:
-            current_path = self._file_copies.get(session_id, {}).get(file_id)
-            if session_id not in self.file_storage:
-                # The session ended while the copy was written.
+            session_storage = self.file_storage.get(session_id)
+            path_after_write = self._file_copies.get(session_id, {}).get(file_id)
+            if session_storage is None or (
+                record is not None and session_storage.get(file_id) is not record
+            ):
+                # The session ended, or the file was removed or replaced, while
+                # writing the copy.
                 stale_path, result = new_path, None
-            elif current_path is not None and current_path != known_path:
+            elif path_after_write is not None and path_after_write != path_before_write:
                 # Another thread published a copy first.
-                stale_path, result = new_path, current_path
+                stale_path, result = new_path, path_after_write
             else:
                 # The first copy, or the replacement for one deleted from disk.
                 self._file_copies.setdefault(session_id, {})[file_id] = new_path
-                stale_path, result = known_path, new_path
+                stale_path, result = path_before_write, new_path
 
         if stale_path is not None:
             _remove_file_copy(stale_path)
@@ -284,12 +291,13 @@ class MemoryUploadedFileManager(UploadedFileManager):
     def _get_file_copy_root(self) -> str:
         """Return the private temporary directory that holds this manager's copies."""
         with self._lock:
-            # Recreate the directory if a temp cleaner on a long-running server
-            # deleted it. Session shutdown deletes the copies and atexit deletes
-            # this directory; after a hard kill, the OS temp cleaner removes
-            # what's left.
+            # Recreate the root if a temp cleaner deleted it on a long-running
+            # server.
             if self._file_copy_root is None or not os.path.isdir(self._file_copy_root):
-                self._file_copy_root = tempfile.mkdtemp(prefix=_COPY_ROOT_PREFIX)
+                # Python 3.11 returns a relative path for a relative temp dir.
+                self._file_copy_root = os.path.abspath(
+                    tempfile.mkdtemp(prefix=_COPY_ROOT_PREFIX)
+                )
                 atexit.register(shutil.rmtree, self._file_copy_root, ignore_errors=True)
             return self._file_copy_root
 

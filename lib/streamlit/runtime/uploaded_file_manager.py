@@ -111,14 +111,19 @@ class UploadedFile(io.BytesIO):
         long names shortened. For directory uploads, the copy uses only the
         last segment of ``name``.
 
-        The copy holds this object's contents from when ``path`` was first
-        read; later changes to either one don't affect the other. Streamlit
-        deletes the copy when the user removes the file from the widget or when
-        the session ends, which can be a while after the user closes the app.
-        Don't store the path beyond that or share it between sessions, for
-        example by returning it from a function decorated with
-        ``st.cache_data``. Read ``path`` from the script thread; you can pass
+        The copy is a snapshot of this object's contents from the first time
+        you read ``path``. Later changes to the object or to the copy don't
+        affect each other. Streamlit deletes the copy when the user removes the
+        file from the widget or when the session ends, which can be a while
+        after the user closes the app. Don't store the path beyond that or
+        share it between sessions, for example by returning it from a function
+        decorated with ``st.cache_data``. If the server stops unexpectedly,
+        copies can remain in the temporary directory until the operating
+        system cleans it up. Read ``path`` from the script thread; you can pass
         the returned string to other threads.
+
+        Some hosting environments store uploads themselves and don't support
+        ``path``. Reading it there raises an error.
     """
 
     def __init__(self, record: UploadedFileRec, file_urls: FileURLsProto) -> None:
@@ -167,8 +172,9 @@ class UploadedFile(io.BytesIO):
         if path is None:
             raise StreamlitAPIException(
                 "`UploadedFile.path` can't create a copy of this file because the "
-                "current session has ended or has no uploaded files. Read `path` "
-                "only in the session that uploaded the file.",
+                "current session has ended or has no uploaded files, or the file "
+                "was removed while its copy was being written. Read `path` only "
+                "in the session that uploaded the file.",
                 error_id="uploaded-file-path-session-ended",
             )
         return path

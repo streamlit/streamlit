@@ -318,6 +318,35 @@ def test_copy_written_while_session_ends_is_discarded(
     assert mgr._file_copies == {}
 
 
+@pytest.mark.parametrize("change", ["remove", "replace"])
+def test_copy_written_while_file_is_removed_or_replaced_is_discarded(
+    mgr: MemoryUploadedFileManager, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """A copy finished after its file was removed or replaced isn't published."""
+    written_paths: list[str] = []
+    write_file_copy = memory_uploaded_file_manager._write_file_copy
+
+    def write_while_file_changes(root: str, name: str, data: bytes) -> str:
+        written_paths.append(write_file_copy(root, name, data))
+        if change == "remove":
+            mgr.remove_file(_SESSION_ID, _FILE.file_id)
+        else:
+            mgr.add_file(_SESSION_ID, _FILE._replace(data=b"replacement"))
+        return written_paths[-1]
+
+    monkeypatch.setattr(
+        memory_uploaded_file_manager, "_write_file_copy", write_while_file_changes
+    )
+
+    path = mgr.get_file_path(
+        _SESSION_ID, _FILE.file_id, name=_FILE.name, data=_FILE.data
+    )
+
+    assert path is None
+    assert not os.path.exists(written_paths[0])
+    assert mgr._file_copies.get(_SESSION_ID, {}) == {}
+
+
 def test_concurrent_first_access_publishes_one_copy(
     mgr: MemoryUploadedFileManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +408,19 @@ def test_copy_root_is_recreated_after_external_removal(
     assert Path(path).read_bytes() == _FILE.data
     assert _copy_root(mgr) != old_root
     assert atexit_register.call_count == 2
+
+
+def test_get_file_path_is_absolute_for_relative_temp_dir(
+    mgr: MemoryUploadedFileManager, temp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative temp directory still gives an absolute path."""
+    monkeypatch.chdir(temp_dir)
+    monkeypatch.setattr(tempfile, "tempdir", ".")
+
+    path = _get_file_path(mgr)
+
+    assert os.path.isabs(path)
+    assert Path(path).is_relative_to(temp_dir.resolve())
 
 
 def test_get_file_path_does_not_start_threads(

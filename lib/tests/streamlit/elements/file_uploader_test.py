@@ -676,7 +676,7 @@ class UploadedFilePathTest(DeltaGeneratorTestCase):
         assert isinstance(uploaded_file, UploadedFile)
         return uploaded_file
 
-    def test_uploaded_file_path_is_stable_across_reruns(self) -> None:
+    def test_deserialized_uploads_share_one_disk_copy(self) -> None:
         """Each rerun's UploadedFile points to one copy, deleted with the upload."""
         first_run = self._get_uploaded_file()
         second_run = self._get_uploaded_file()
