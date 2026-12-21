@@ -50,9 +50,10 @@ message MetricsEvent {
   string context_page_title = 16;
   string context_page_path = 17;
   string context_page_referrer = 18;
-  string context_page_search = 19;
   string context_locale = 20;
   string context_user_agent = 21;
+  reserved 19;
+  reserved "context_page_search";
 
   // Menu Click Event field:
   string label = 22;
@@ -109,8 +110,17 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
+  // Whether the app is loaded with `?embed=true`. Not in PageProfile, because
+  // only the browser knows the URL.
+  bool is_embed = 65;
+  // Recognized `?embed_options=` values (e.g. "dark_theme"). Not in
+  // PageProfile, because only the browser knows the URL.
+  repeated string embed_options = 66;
+  // Whether the app is loaded through oEmbed (`?utm_medium=oembed`). Not in
+  // PageProfile, because only the browser knows the URL.
+  bool is_oembed = 67;
 
-  // Next ID: 65
+  // Next ID: 68
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession

@@ -81,7 +81,6 @@ const DEFAULT_EVENT_DATA = {
   contextPageTitle: document.title,
   contextPagePath: window.location.pathname,
   contextPageReferrer: document.referrer,
-  contextPageSearch: window.location.search,
   // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank userLanguage falls through to language
   contextLocale: window.navigator.userLanguage || window.navigator.language,
   contextUserAgent: window.navigator.userAgent,
@@ -119,9 +118,6 @@ const checkDefaultEventData = (
   expect(generatedProto.contextPagePath).toEqual(expectedData.contextPagePath)
   expect(generatedProto.contextPageReferrer).toEqual(
     expectedData.contextPageReferrer
-  )
-  expect(generatedProto.contextPageSearch).toEqual(
-    expectedData.contextPageSearch
   )
   expect(generatedProto.contextLocale).toEqual(expectedData.contextLocale)
   expect(generatedProto.contextUserAgent).toEqual(
@@ -1225,30 +1221,36 @@ describe("page context bounds", () => {
   })
 
   it("sends normal-sized values unchanged", async () => {
-    window.history.replaceState(null, "", "/app/page?foo=bar#section")
+    window.history.replaceState(null, "", "/app/page#section")
     setReferrer("https://example.com/from?x=1")
     document.title = "My app"
 
     const event = await buildViewReport()
 
-    expect(event.contextPageUrl).toBe(`${origin}/app/page?foo=bar#section`)
-    expect(event.contextPageSearch).toBe("?foo=bar")
+    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
     expect(event.contextPageReferrer).toBe("https://example.com/from?x=1")
     expect(event.contextPageTitle).toBe("My app")
   })
 
-  it("drops the query string from an oversized URL and truncates the search", async () => {
-    const search = `?state=${longState}`
-    window.history.replaceState(null, "", `/app/page${search}#section`)
+  it("drops all query params from the page URL", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/app/page?token=secret&userid=42&embed=true&embed_options=dark_theme#section"
+    )
 
     const event = await buildViewReport()
 
     expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
     expect(event.contextPagePath).toBe("/app/page")
-    expect(event.contextPageSearch).toBe(
-      search.slice(0, MAX_CONTEXT_URL_LENGTH)
-    )
-    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+  })
+
+  it("does not send the raw query string", async () => {
+    window.history.replaceState(null, "", "/app/page?embed=true&token=secret")
+
+    const event = await buildViewReport()
+
+    expect(event).not.toHaveProperty("contextPageSearch")
   })
 
   it("drops the query string from an oversized same-origin referrer", async () => {
@@ -1279,7 +1281,6 @@ describe("page context bounds", () => {
     expect(event.contextPageUrl).toHaveLength(MAX_CONTEXT_URL_LENGTH)
     expect(event.contextPageUrl.startsWith(`${origin}/app#aaa`)).toBe(true)
     expect(event.contextPageUrl).not.toContain("?x=1")
-    expect(event.contextPageSearch).toBe("?x=1")
   })
 
   it("truncates a long title", async () => {
@@ -1302,7 +1303,6 @@ describe("page context bounds", () => {
     expect(mm.postMessageEvent).toHaveBeenCalledTimes(1)
     const event = mm.postMessageEvent.mock.calls[0][1]
     expect(event.contextPageUrl).toBe(`${origin}/app`)
-    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
     expect(event.contextPageTitle).toHaveLength(MAX_CONTEXT_TITLE_LENGTH)
   })
 })

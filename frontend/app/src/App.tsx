@@ -90,6 +90,7 @@ import {
   generateUID,
   getElementId,
   getEmbeddingIdClassName,
+  getEmbedOptions,
   getIFrameEnclosingApp,
   getLocaleLanguage,
   getPreferredTheme,
@@ -108,6 +109,7 @@ import {
   isEmbed,
   isInChildFrame,
   isKeyboardEventFromEditableTarget,
+  isOembed,
   isPaddingDisplayed,
   isPresetTheme,
   isScrollingHidden,
@@ -1544,6 +1546,9 @@ export class App extends PureComponent<Props, State> {
       ),
       browserInfo,
       receivedMessages: this.receivedMessagesTracker.getRunTotals(),
+      isEmbed: isEmbed(),
+      embedOptions: getEmbedOptions(),
+      isOembed: isOembed(),
     })
   }
 

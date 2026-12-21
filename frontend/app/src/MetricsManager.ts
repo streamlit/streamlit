@@ -485,14 +485,10 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: boundContextUrl(window.location.href),
+      contextPageUrl: boundContextUrl(stripQueryString(window.location.href)),
       contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
       contextPageReferrer: boundContextUrl(document.referrer),
-      contextPageSearch: window.location.search.slice(
-        0,
-        MAX_CONTEXT_URL_LENGTH
-      ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
     }
@@ -546,12 +542,25 @@ export class MetricsManager {
 }
 
 /**
+ * Remove the query string from a URL, because app URLs can carry tokens,
+ * session state, or user identifiers. Embed state is reported separately on
+ * page profile events. Returns an unparseable URL unchanged.
+ */
+function stripQueryString(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.search = ""
+    return parsed.href
+  } catch {
+    return url
+  }
+}
+
+/**
  * Cap a metrics page URL or referrer at `MAX_CONTEXT_URL_LENGTH`. Values
  * within the limit are returned unchanged.
  *
  * - Same-origin: drop the query string, then truncate if still too long.
- *   The current page's query stays in `contextPageSearch`; a referrer's
- *   query is discarded.
  * - Cross-origin or unparseable: truncate only.
  */
 function boundContextUrl(url: string): string {

@@ -68,6 +68,8 @@ const EMBED_DISABLE_SCROLLING = "disable_scrolling"
 const EMBED_LIGHT_THEME = "light_theme"
 const EMBED_DARK_THEME = "dark_theme"
 const EMBED_TRUE = "true"
+const OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY = "utm_medium"
+const OEMBED_UTM_MEDIUM_VALUE = "oembed"
 const EMBED_HIDE_LOADING_SCREEN = "hide_loading_screen"
 const EMBED_SHOW_LOADING_SCREEN_V1 = "show_loading_screen_v1"
 const EMBED_SHOW_LOADING_SCREEN_V2 = "show_loading_screen_v2"
@@ -107,6 +109,26 @@ export function getEmbedUrlParams(embedKey: string): Set<string> {
     }
   })
   return embedUrlParams
+}
+
+/**
+ * Returns the recognized `embed_options` values in the url (e.g.
+ * `["dark_theme", "show_padding"]`), lowercased and without duplicates.
+ */
+export function getEmbedOptions(): string[] {
+  return [...getEmbedUrlParams(EMBED_OPTIONS_QUERY_PARAM_KEY)]
+}
+
+/**
+ * Returns true if the app is loaded through oEmbed, which marks its iframe URL
+ * with `?utm_medium=oembed`. Is case insensitive.
+ */
+export function isOembed(): boolean {
+  return (
+    new URLSearchParams(window.location.search)
+      .get(OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY)
+      ?.toLowerCase() === OEMBED_UTM_MEDIUM_VALUE
+  )
 }
 
 /**

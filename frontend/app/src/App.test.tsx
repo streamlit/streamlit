@@ -818,6 +818,50 @@ describe("App", () => {
     )
   })
 
+  it("adds the embed state to the pageProfile event", () => {
+    const originalUrl = window.location.href
+    renderApp(getProps())
+    const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
+    const newSession = {
+      ...NEW_SESSION_JSON,
+      config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
+    }
+    sendForwardMessage("newSession", newSession, { run: RUN_IDENTITY_JSON })
+
+    try {
+      // `isEmbed` is mocked in this file; `getEmbedOptions` reads the real URL.
+      vi.mocked(isEmbed).mockReturnValue(false)
+      sendForwardMessage("pageProfile", {}, null)
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({
+          isEmbed: false,
+          embedOptions: [],
+          isOembed: false,
+        })
+      )
+
+      vi.mocked(isEmbed).mockReturnValue(true)
+
+      window.history.replaceState(
+        null,
+        "",
+        "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
+      )
+      sendForwardMessage("pageProfile", {}, null)
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({
+          isEmbed: true,
+          embedOptions: ["dark_theme"],
+          isOembed: true,
+        })
+      )
+    } finally {
+      window.history.replaceState(null, "", originalUrl)
+    }
+  })
+
   it("reruns when the user presses 'r'", async () => {
     const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
     renderApp(getProps())
