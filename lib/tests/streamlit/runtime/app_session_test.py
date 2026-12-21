@@ -4038,8 +4038,13 @@ async def test_shutdown_from_replaced_runner_is_ignored() -> None:
 async def test_shutdown_of_current_runner_reports_not_running(
     state_before_shutdown: AppSessionState, expected_status_msgs: int
 ) -> None:
-    """The current runner's SHUTDOWN reports the end of a run no stop event ended."""
+    """The current runner's SHUTDOWN reports the end of a run no stop event ended.
+
+    A runner stopped before its first run reports no client state, so the
+    session keeps the one later run_on_save reruns start from.
+    """
     session = _create_test_session(asyncio.get_running_loop())
+    session._client_state.query_string = "a=1"
     with patch_config_options({"runner.fastReruns": True}):
         _start_runner(session)
         session._state = state_before_shutdown
@@ -4049,6 +4054,7 @@ async def test_shutdown_of_current_runner_reports_not_running(
     _handle_shutdown(session, runner)
 
     assert session._state == AppSessionState.APP_NOT_RUNNING
+    assert session._client_state.query_string == "a=1"
     status_msgs = [
         msg.session_status_changed
         for msg in session.flush_browser_queue()

@@ -317,7 +317,7 @@ class ScriptRunner:
         # - SCRIPT_STOPPED_WITH_SUCCESS: run_descriptor
         # - FRAGMENT_STOPPED_WITH_SUCCESS: run_descriptor
         # - SCRIPT_STOPPED_FOR_RERUN: run_descriptor
-        # - SHUTDOWN: client_state (None if setup failed before context creation)
+        # - SHUTDOWN: client_state (None if no run set up the script context)
         # Each run creates one RunDescriptor and sends the same one on its start
         # and finish events, so AppSession can tag both messages with that run.
         self.on_event = Signal()
@@ -325,6 +325,10 @@ class ScriptRunner:
         # Set to true while we're executing. Used by
         # _maybe_handle_execution_control_request.
         self._execing = False
+
+        # Set once a run fills the script context with its client state. Until
+        # then, SHUTDOWN has no client state to report.
+        self._has_reset_context = False
 
         # This is initialized in the start() method
         self._script_thread: threading.Thread | None = None
@@ -500,10 +504,13 @@ class ScriptRunner:
                 finally:
                     self._event_loop = None
             finally:
-                # Save state for a future script run when enough context was
-                # created to provide an authoritative snapshot.
+                # Save state for a future script run when a run filled the
+                # context. A runner stopped before its first run, for example
+                # while the source watcher waited, holds only placeholder
+                # values that would wipe the session's query string and
+                # browser context.
                 client_state: ClientState | None = None
-                if ctx is not None:
+                if ctx is not None and self._has_reset_context:
                     try:
                         final_client_state = ClientState()
                         final_client_state.query_string = ctx.query_string
@@ -782,6 +789,7 @@ class ScriptRunner:
                 is_history_navigation=rerun_data.is_history_navigation,
                 yield_check=self._maybe_handle_execution_control_request,
             )
+            self._has_reset_context = True
             with self._join_wake_lock:
                 self._join_wake_coordinator = ctx.parallel_coordinator
 

@@ -1205,7 +1205,7 @@ def test_flush_does_not_wait_without_the_import_lock_internals(
     clock.sleep.assert_not_called()
     assert name not in sys.modules
     loader.release.set()
-    future.exception(timeout=5)
+    assert isinstance(future.exception(timeout=5), KeyError)
 
 
 @pytest.mark.usefixtures("isolated_evictions")

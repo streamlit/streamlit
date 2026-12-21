@@ -205,12 +205,12 @@ class LocalSourcesWatcher:
             cb(filepath)
 
     def on_script_run(self) -> None:
-        """Hook called by ``ScriptRunner`` at the start of each script run.
+        """Flush deferred ``sys.modules`` evictions before user code runs.
 
-        Runs on the script thread before any user code executes.  Currently
-        flushes deferred ``sys.modules`` evictions so that the watcher thread
-        never mutates ``sys.modules`` while user code is running. The flush can
-        first wait for another thread to finish importing one of those modules.
+        ``ScriptRunner`` calls this on the script thread at the start of each
+        run, so the file-watcher thread never mutates ``sys.modules`` during
+        user code. The flush may wait for another thread to finish importing an
+        evicted module.
         """
         self.flush_pending_evictions()
 
@@ -261,8 +261,7 @@ class LocalSourcesWatcher:
             _LOGGER.warning(
                 "Hot reload stopped waiting after %g seconds for another thread "
                 "to finish importing %s, so that import may fail with a "
-                "KeyError. Move slow top-level code in that module into a "
-                "function.",
+                "KeyError. Move slow top-level code into functions.",
                 _IMPORT_WAIT_TIMEOUT_SECONDS,
                 ", ".join(sorted(importing)),
             )
@@ -523,7 +522,9 @@ def _evict_unless_importing(
     # Imports fetch their module lock while holding the global import lock, so
     # holding it here stops new imports from starting between the check and
     # the removal. An import that fetched its lock just before gets one poll
-    # interval to acquire it (see _modules_being_imported).
+    # interval to acquire it (see _modules_being_imported). Import finders
+    # also hold this lock while they search, so the flush timeout doesn't
+    # bound this call.
     _imp.acquire_lock()
     try:
         importing = _modules_being_imported(names, prefixes, seen_unowned_locks)
