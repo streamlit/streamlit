@@ -320,10 +320,7 @@ export class AppRoot {
     const currentScriptRunId = this.main.scriptRunId
     const visitor = new FilterMainScriptElementsVisitor(mainScriptHash)
     const newChildren = this.root.children.map(child =>
-      this.ensureBlockNode(
-        child.accept(visitor) as BlockNode | undefined,
-        mainScriptHash
-      )
+      this.ensureBlockNode(child.accept(visitor), mainScriptHash)
     )
 
     const appLogo =
