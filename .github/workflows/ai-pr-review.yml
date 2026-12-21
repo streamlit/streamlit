@@ -617,8 +617,15 @@ jobs:
             echo "Adding 'do-not-merge' label"
             gh pr edit "$PR_NUMBER_ENV" --add-label "do-not-merge" --repo "$REPOSITORY"
           elif [ "$VERDICT" = "APPROVED" ]; then
-            echo "Removing 'do-not-merge' label if present"
-            gh pr edit "$PR_NUMBER_ENV" --remove-label "do-not-merge" --repo "$REPOSITORY" || true
+            # automerge-bot-prs.yml requests no review while do-not-merge is set, so on a
+            # bot PR the label is a maintainer's hold, which an approval must not lift.
+            labels=$(gh pr view "$PR_NUMBER_ENV" --repo "$REPOSITORY" --json labels --jq '.labels[].name')
+            if grep -qx 'bot-pr' <<< "$labels"; then
+              echo "Keeping 'do-not-merge' on a bot PR"
+            else
+              echo "Removing 'do-not-merge' label if present"
+              gh pr edit "$PR_NUMBER_ENV" --remove-label "do-not-merge" --repo "$REPOSITORY" || true
+            fi
           fi
 
       # Auto-approve ai-final-review PRs with an APPROVED verdict, except:
