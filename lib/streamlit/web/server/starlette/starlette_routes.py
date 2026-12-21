@@ -50,7 +50,7 @@ from streamlit.web.server.starlette.starlette_server_config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import AsyncIterator, Mapping, Sequence
 
     from starlette.requests import Request
     from starlette.responses import Response
@@ -75,6 +75,9 @@ _LOGGER: Final = get_logger(__name__)
 # are encoded conservatively because they have no place in a filename -- note that
 # RFC 7230 ``qdtext`` does in fact permit HTAB, which this class also encodes.
 _QUOTED_FILENAME_UNSAFE: Final = re.compile(r'["\\\x00-\x1f\x7f]')
+
+# Match Starlette's FileResponse chunk size for streamed media.
+_MEDIA_RANGE_CHUNK_SIZE: Final = 64 * 1024
 
 # TTL for the cached cache_memory_bytes result. Short enough that scrapers
 # (Prometheus default interval is 15 s) still see fresh data; long enough to
@@ -704,9 +707,18 @@ def create_media_routes(
     list[BaseRoute]
         List of Starlette Route objects for GET, HEAD, and OPTIONS methods.
     """
+    from anyio.lowlevel import checkpoint
     from starlette.exceptions import HTTPException
-    from starlette.responses import Response
+    from starlette.responses import Response, StreamingResponse
     from starlette.routing import Route
+
+    async def _iter_range_chunks(
+        content: bytes, start: int, stop: int
+    ) -> AsyncIterator[bytes]:
+        for offset in range(start, stop, _MEDIA_RANGE_CHUNK_SIZE):
+            # Yield before copying so the event loop can handle a queued disconnect.
+            await checkpoint()
+            yield content[offset : min(offset + _MEDIA_RANGE_CHUNK_SIZE, stop)]
 
     async def _media_endpoint(request: Request) -> Response:
         file_id = request.path_params["file_id"]
@@ -747,6 +759,8 @@ def create_media_routes(
 
         content = media_file.content
         content_length = len(content)
+        range_start = 0
+        range_stop = content_length
         status_code = 200
         range_header = request.headers.get("range")
         if range_header:
@@ -761,20 +775,40 @@ def create_media_routes(
                     headers={"Content-Range": f"bytes */{content_length}"},
                 )
             status_code = 206
-            content = content[range_start : range_end + 1]
+            range_stop = range_end + 1
             headers["Content-Range"] = (
                 f"bytes {range_start}-{range_end}/{content_length}"
             )
-            headers["Content-Length"] = str(len(content))
-        else:
-            headers["Content-Length"] = str(content_length)
 
-        response = Response(
-            content,
-            status_code=status_code,
-            media_type=media_file.mimetype or "text/plain",
-            headers=headers,
-        )
+        response_length = range_stop - range_start
+        headers["Content-Length"] = str(response_length)
+        media_type = media_file.mimetype or "text/plain"
+        response: Response
+        if (
+            range_header
+            and request.method == "GET"
+            and response_length > _MEDIA_RANGE_CHUNK_SIZE
+        ):
+            # A seek can request the rest of the file. Copy one chunk at a time.
+            response = StreamingResponse(
+                _iter_range_chunks(content, range_start, range_stop),
+                status_code=status_code,
+                media_type=media_type,
+                headers=headers,
+            )
+        else:
+            # A ranged HEAD can skip the body because gzip skips 206 responses.
+            # Full HEAD uses the content so gzip returns the GET headers.
+            if range_header and request.method == "HEAD":
+                content = b""
+            elif range_header:
+                content = content[range_start:range_stop]
+            response = Response(
+                content,
+                status_code=status_code,
+                media_type=media_type,
+                headers=headers,
+            )
         await _set_cors_headers(request, response)
         return response
 

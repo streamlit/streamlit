@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from starlette.routing import BaseRoute
+    from starlette.types import Message, Scope
 
 
 def _client_for(routes: list[BaseRoute]) -> TestClient:
@@ -718,6 +719,91 @@ def test_media_endpoint_missing_file_returns_404() -> None:
     response = _client_for(routes).get("/media/does-not-exist")
 
     assert response.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_media_endpoint_sends_large_ranges_in_bounded_chunks(method: str) -> None:
+    """Send large ranges in bounded chunks and omit the body for HEAD."""
+    chunk_size = 64 * 1024
+    content = b"".join(bytes([value]) * chunk_size for value in range(3))
+    range_end = 150_000
+    storage = MemoryMediaFileStorage("/media")
+    file_id = storage.load_and_get_id(content, "video/mp4", MediaFileKind.MEDIA)
+    app = Starlette(routes=create_media_routes(storage, ""))
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "method": method,
+        "path": storage.get_url(file_id),
+        "headers": [(b"range", f"bytes=1-{range_end}".encode())],
+    }
+    messages: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request"}
+
+    async def send(message: Message) -> None:
+        messages.append(message)
+
+    await app(scope, receive, send)
+
+    response_start, *body_messages = messages
+    assert response_start["status"] == 206
+    headers = dict(response_start["headers"])
+    assert headers[b"content-range"] == f"bytes 1-{range_end}/{len(content)}".encode()
+    assert headers[b"content-length"] == str(range_end).encode()
+    assert headers[b"content-type"] == b"video/mp4"
+    chunks = [message.get("body", b"") for message in body_messages]
+    assert all(len(chunk) <= chunk_size for chunk in chunks)
+    assert b"".join(chunks) == (content[1 : range_end + 1] if method == "GET" else b"")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("pause_write", "max_chunks_sent"),
+    [(True, 1), (False, 2)],
+    ids=["paused", "unpaused"],
+)
+async def test_media_endpoint_stops_streaming_range_after_disconnect(
+    pause_write: bool, max_chunks_sent: int
+) -> None:
+    """Stop sending range chunks when the client disconnects during a write."""
+    storage = MemoryMediaFileStorage("/media")
+    file_id = storage.load_and_get_id(
+        b"x" * (256 * 1024), "video/mp4", MediaFileKind.MEDIA
+    )
+    app = Starlette(routes=create_media_routes(storage, ""))
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "method": "GET",
+        "path": storage.get_url(file_id),
+        "headers": [(b"range", b"bytes=1-")],
+    }
+    disconnected = asyncio.Event()
+    write_resumed = asyncio.Event()
+    chunks_sent = 0
+
+    async def receive() -> Message:
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        nonlocal chunks_sent
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks_sent += 1
+            if chunks_sent == 1:
+                # Uvicorn wakes receive() and resumes a paused send() in the same turn.
+                loop = asyncio.get_running_loop()
+                loop.call_soon(disconnected.set)
+                if pause_write:
+                    loop.call_soon(write_resumed.set)
+                    await write_resumed.wait()
+
+    await app(scope, receive, send)
+
+    assert 1 <= chunks_sent <= max_chunks_sent
 
 
 def test_media_endpoint_downloadable_without_filename_uses_default() -> None:
