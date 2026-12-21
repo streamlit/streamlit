@@ -407,14 +407,24 @@ export function useVegaEmbed(
           specForEmbed = objectSpec
         }
 
+        // The unnamed Arrow rows are built on first use, normally in `patch`,
+        // which vega-embed calls after this layout effect has returned.
+        let inlineData: ReturnType<typeof getInlineData> | undefined
+        const getRows = (): ReturnType<typeof getInlineData> => {
+          if (inlineData === undefined) {
+            inlineData = getInlineData(compiledData)
+          }
+          return inlineData
+        }
+
         // vega-embed applies `patch` to the compiled Vega spec before the
         // view's first run. It adds the unnamed Arrow rows and drops domain
         // fields that can't change a domain (see pruneRedundantDomainFields),
         // so a chart with data logs no "Infinite extent" warnings.
-        const inlineData = getInlineData(compiledData)
         let isInlineDataInSpec = false
         const patch = (compiledSpec: VgSpec): VgSpec => {
-          const specWithRows = inlineData
+          const rows = getRows()
+          const specWithRows = rows
             ? withInlineRows(
                 compiledSpec,
                 getDefaultDataName(
@@ -422,7 +432,7 @@ export function useVegaEmbed(
                   compiledSpec,
                   defaultDataNameRef.current
                 ),
-                inlineData
+                rows
               )
             : undefined
           isInlineDataInSpec = specWithRows !== undefined
@@ -474,9 +484,10 @@ export function useVegaEmbed(
         // Named datasets on object specs are already in spec.datasets, so
         // inserting them again would duplicate rows. String specs are URLs, so
         // named Arrow rows must be inserted here.
+        const rowsToInsert = getRows()
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- patch sets isInlineDataInSpec during embed
-        if (inlineData && !isInlineDataInSpec) {
-          createdView.insert(defaultDataNameRef.current, inlineData)
+        if (rowsToInsert && !isInlineDataInSpec) {
+          createdView.insert(defaultDataNameRef.current, rowsToInsert)
         }
         if (typeof spec === "string") {
           for (const [name, rows] of Object.entries(dataArrays)) {

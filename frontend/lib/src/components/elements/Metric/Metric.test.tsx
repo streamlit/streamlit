@@ -37,6 +37,7 @@ import {
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
+import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
@@ -923,6 +924,8 @@ describe("Metric element", () => {
           compiled,
           hoverParam
         )
+        // Vega-Lite warns without the patch (vega/vega-lite#6922). If this
+        // fails after an upgrade, check whether the patch is still needed.
         expect(unpatchedWarnings.every(count => count > 0)).toBe(true)
         expect(
           await countInfiniteExtentWarnings(patch(compiled), hoverParam)
@@ -1025,6 +1028,11 @@ describe("Metric element", () => {
       // the data minimum rather than diverging around the zero line.
       { chartData: [-2, -1, 0], expectedBaseline: -2 },
       { chartData: [0, 5, 10], expectedBaseline: 0 },
+      // Non-finite values don't count because the chart draws them as gaps.
+      { chartData: [Number.NaN, 3, 1], expectedBaseline: 1 },
+      { chartData: [Number.NEGATIVE_INFINITY, 2, 3], expectedBaseline: 2 },
+      { chartData: [Number.NEGATIVE_INFINITY, -1], expectedBaseline: -1 },
+      { chartData: [Number.NaN, Number.NaN], expectedBaseline: 0 },
     ])(
       "sets area chart baseline to $expectedBaseline for $chartData",
       ({ chartData, expectedBaseline }) => {
@@ -1060,6 +1068,43 @@ describe("Metric element", () => {
 
       expect(spec.layer[0].encoding?.y2).toBeUndefined()
     })
+
+    it.each([
+      ["line", MetricProto.ChartType.LINE, [1, 3]],
+      ["bar", MetricProto.ChartType.BAR, [0, 3]],
+      ["area", MetricProto.ChartType.AREA, [1, 3]],
+    ])(
+      "maps non-finite values to null and keeps a finite y domain in %s charts",
+      async (_name, chartType, expectedYDomain) => {
+        const spec = getMetricChartSpec(
+          [
+            1,
+            Number.NaN,
+            Number.POSITIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+            3,
+          ],
+          chartType,
+          200,
+          mockTheme.emotion,
+          MetricProto.MetricColor.GRAY
+        )
+
+        const data = spec.data as { values: { y: number | null }[] }
+        expect(data.values.map(row => row.y)).toEqual([1, null, null, null, 3])
+        // Metric embeds the spec with the same patch.
+        const view = new View(
+          parse(pruneRedundantDomainFields(compile(spec).spec)),
+          { renderer: "none" }
+        )
+        try {
+          await view.runAsync()
+          expect(view.scale("y").domain()).toEqual(expectedYDomain)
+        } finally {
+          view.finalize()
+        }
+      }
+    )
 
     it("handles single value by duplicating it", () => {
       const chartData = [42]

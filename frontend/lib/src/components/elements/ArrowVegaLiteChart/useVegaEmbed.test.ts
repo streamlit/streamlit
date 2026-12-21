@@ -1040,6 +1040,13 @@ describe("useVegaEmbed hook", () => {
         "parses a format",
         { name: "source", values: [], format: { parse: { d: "date" } } },
       ],
+      [
+        "holds non-array values",
+        {
+          name: "source",
+          values: { type: "FeatureCollection", features: [] },
+        },
+      ],
     ])(
       "inserts unnamed rows after embed when the compiled spec %s",
       async (_description, dataEntry) => {
@@ -1058,8 +1065,18 @@ describe("useVegaEmbed hook", () => {
         data: [
           { name: "source" },
           {
-            name: "hovered",
+            name: "valid",
             source: "source",
+            transform: [
+              {
+                type: "filter",
+                expr: 'isValid(datum["x"]) && isFinite(+datum["x"])',
+              },
+            ],
+          },
+          {
+            name: "hovered",
+            source: "valid",
             transform: [{ type: "filter", expr: "hover" }],
           },
         ],
@@ -1068,7 +1085,7 @@ describe("useVegaEmbed hook", () => {
             name: "x",
             domain: {
               fields: [
-                { data: "source", field: "x" },
+                { data: "valid", field: "x" },
                 { data: "hovered", field: "x" },
               ],
             },
@@ -1077,7 +1094,7 @@ describe("useVegaEmbed hook", () => {
       })
 
       expect(patchedSpec?.scales?.[0].domain).toEqual({
-        fields: [{ data: "source", field: "x" }],
+        fields: [{ data: "valid", field: "x" }],
       })
     })
   })

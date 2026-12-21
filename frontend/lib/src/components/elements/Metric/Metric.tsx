@@ -79,27 +79,31 @@ const LARGE_DATASET_POINT_THRESHOLD = 1000
  * bottom of the visible range). A series that merely touches zero (e.g.
  * `[-2, -1, 0]`) does not cross it and still anchors to the data minimum. The
  * returned value is always within `[dataMin, dataMax]`, which keeps it from
- * expanding the `zero: false` y-scale.
+ * expanding the `zero: false` y-scale. It ignores non-finite values, which
+ * the chart draws as gaps.
  *
  * Uses a single pass instead of `Math.min(...chartData)` to avoid a potential
  * argument-spread `RangeError` on very large datasets.
  */
 function getAreaChartBaseline(chartData: number[]): number {
-  if (chartData.length === 0) {
-    // Defensive fallback: an empty dataset has no meaningful baseline, so
-    // return `0` to keep the `y2` datum a valid finite number.
-    return 0
-  }
-
-  let dataMin = chartData[0]
-  let dataMax = chartData[0]
+  let dataMin = Infinity
+  let dataMax = -Infinity
   for (const value of chartData) {
+    if (!Number.isFinite(value)) {
+      continue
+    }
     if (value < dataMin) {
       dataMin = value
     }
     if (value > dataMax) {
       dataMax = value
     }
+  }
+
+  if (dataMin > dataMax) {
+    // No finite values (e.g. all NaN): return `0`, because a non-finite `y2`
+    // datum breaks the chart. Vega's parser throws on ±Infinity.
+    return 0
   }
 
   return dataMin < 0 && dataMax > 0 ? 0 : dataMin
@@ -154,7 +158,13 @@ export function getMetricChartSpec(
     width: Math.round(availableWidth),
     height: Math.round(convertRemToPx(METRIC_CHART_HEIGHT)),
     data: {
-      values: data.map((value, index) => ({ x: index, y: value })),
+      // Non-finite values become `null`, which Vega-Lite draws as a gap.
+      // Infinite values would otherwise break the y-scale of line and area
+      // charts.
+      values: data.map((value, index) => ({
+        x: index,
+        y: Number.isFinite(value) ? value : null,
+      })),
     },
     layer: [
       {

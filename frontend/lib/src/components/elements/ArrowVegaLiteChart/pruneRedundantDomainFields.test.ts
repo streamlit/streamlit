@@ -44,9 +44,9 @@ const ENCODING = {
  * `st.metric` sparklines: invisible points select the nearest x, and a third
  * layer draws only the selected points.
  */
-const withHoverHighlight = (layer: object): TopLevelSpec =>
+const withHoverHighlight = (layer: object, values = VALUES): TopLevelSpec =>
   ({
-    data: { values: VALUES },
+    data: { values },
     layer: [
       layer,
       {
@@ -74,22 +74,29 @@ const withHoverHighlight = (layer: object): TopLevelSpec =>
   }) as TopLevelSpec
 
 /**
- * Runs a headless view through its first run, a same-shape data swap, and a
- * hover in and out. Returns the number of "Infinite extent" warnings per step
- * and the x and y domains after the first run.
+ * Runs a headless view through four steps: first run, same-shape data swap,
+ * hover-in, and hover-out. Returns:
+ * - `warningsPerStep`: "Infinite extent" warnings of the first run, the data
+ *   swap, and the hover-out (which also counts any from the hover-in).
+ * - `domainsPerStep`: the x and y domains after each of the four steps.
  */
 async function runChart(
   vgSpec: Spec
-): Promise<{ warningsPerStep: number[]; domains: unknown[] }> {
+): Promise<{ warningsPerStep: number[]; domainsPerStep: unknown[][] }> {
   const warn = vi.fn()
   const view = new View(parse(vgSpec), {
     renderer: "none",
     logger: Object.assign(logger(Warn), { warn }),
   })
   const warningsPerStep: number[] = []
+  const domainsPerStep: unknown[][] = []
+  const recordDomains = (): void => {
+    domainsPerStep.push(["x", "y"].map(name => view.scale(name).domain()))
+  }
   let warningCount = 0
   const runStep = async (): Promise<void> => {
     await view.runAsync()
+    recordDomains()
     const total = warn.mock.calls.filter(([message]) =>
       String(message).includes("Infinite extent")
     ).length
@@ -99,7 +106,6 @@ async function runChart(
 
   try {
     await runStep()
-    const domains = ["x", "y"].map(name => view.scale(name).domain())
 
     view.data(
       "source_0",
@@ -112,10 +118,11 @@ async function runChart(
       { fields: view.signal("hover_tuple_fields"), values: [1] },
     ])
     await view.runAsync()
+    recordDomains()
     view.remove("hover_store", () => true)
     await runStep()
 
-    return { warningsPerStep, domains }
+    return { warningsPerStep, domainsPerStep }
   } finally {
     view.finalize()
   }
@@ -152,12 +159,36 @@ describe("pruneRedundantDomainFields", () => {
         pruneRedundantDomainFields(compile(spec).spec)
       )
 
-      // The first run, the data swap, and the hover-out each warn unpruned.
+      // Vega-Lite warns without the prune (vega/vega-lite#6922). If this
+      // fails after an upgrade, check whether the prune is still needed.
       expect(original.warningsPerStep.every(count => count > 0)).toBe(true)
       expect(pruned.warningsPerStep).toEqual([0, 0, 0])
-      expect(pruned.domains).toEqual(original.domains)
+      expect(pruned.domainsPerStep).toEqual(original.domainsPerStep)
     }
   )
+
+  it("keeps the domains of a line chart whose data has infinite values", async () => {
+    // Vega discards the extent of the line layer, which holds the infinite
+    // value, so the invisible points supply the domains.
+    const spec = withHoverHighlight({ mark: "line", encoding: ENCODING }, [
+      ...VALUES,
+      { x: 2, y: Number.POSITIVE_INFINITY, c: "a" },
+    ])
+    const original = await runChart(compile(spec).spec)
+    const pruned = await runChart(
+      pruneRedundantDomainFields(compile(spec).spec)
+    )
+
+    // The y domain includes Vega-Lite's default zero baseline.
+    expect(original.domainsPerStep[0]).toEqual([
+      [0, 2],
+      [0, 4],
+    ])
+    expect(pruned.domainsPerStep).toEqual(original.domainsPerStep)
+  })
+
+  /** The validity filter Vega-Lite adds for a continuous `x` field. */
+  const VALID_X = 'isValid(datum["x"]) && isFinite(+datum["x"])'
 
   const DATA: Data[] = [
     { name: "source", values: VALUES },
@@ -165,12 +196,12 @@ describe("pruneRedundantDomainFields", () => {
     {
       name: "valid",
       source: "source",
-      transform: [{ type: "filter", expr: "isValid(datum.x)" }],
+      transform: [{ type: "filter", expr: VALID_X }],
     },
     {
       name: "validAgain",
       source: "source",
-      transform: [{ type: "filter", expr: "isValid(datum.x)" }],
+      transform: [{ type: "filter", expr: VALID_X }],
     },
     {
       name: "hovered",
@@ -179,17 +210,17 @@ describe("pruneRedundantDomainFields", () => {
     },
     {
       name: "formula",
-      source: "source",
+      source: "valid",
       transform: [{ type: "formula", expr: "datum.x * 2", as: "x" }],
     },
     {
       name: "merged",
-      source: ["source", "other"],
+      source: ["valid", "other"],
       transform: [{ type: "filter", expr: "hover" }],
     },
     {
       name: "triggered",
-      source: "source",
+      source: "valid",
       on: [{ trigger: "hover", insert: "hover" }],
       transform: [{ type: "filter", expr: "hover" }],
     },
@@ -204,7 +235,7 @@ describe("pruneRedundantDomainFields", () => {
       scales: [{ name: "x", type, domain } as Scale],
     }).scales?.[0].domain
 
-  it("drops only fields whose rows another field of the domain reads", () => {
+  it("drops only fields whose extent another field of the domain contains", () => {
     const domain = {
       fields: [
         { data: "source", field: "x" },
@@ -220,6 +251,8 @@ describe("pruneRedundantDomainFields", () => {
     expect(getPrunedDomain(domain)).toEqual({
       fields: [
         { data: "source", field: "x" },
+        // `source` keeps non-finite values, so it can't stand in for `valid`.
+        { data: "valid", field: "x" },
         { data: "hovered", field: "y" },
         [0],
         { signal: "extra" },
@@ -243,14 +276,14 @@ describe("pruneRedundantDomainFields", () => {
 
   const SUBSET_DOMAIN = {
     fields: [
-      { data: "source", field: "x" },
       { data: "valid", field: "x" },
+      { data: "hovered", field: "x" },
     ],
   }
 
   it("prunes the domain of a time scale", () => {
     expect(getPrunedDomain(SUBSET_DOMAIN, "time")).toEqual({
-      fields: [{ data: "source", field: "x" }],
+      fields: [{ data: "valid", field: "x" }],
     })
   })
 
@@ -269,20 +302,14 @@ describe("pruneRedundantDomainFields", () => {
     ["has several sources", "merged"],
     ["has triggers", "triggered"],
   ])("keeps the field of a dataset that %s", (_description, data) => {
-    expect(
-      getPrunedDomain({
-        fields: [
-          { data: "source", field: "x" },
-          { data, field: "x" },
-          { data: "valid", field: "x" },
-        ],
-      })
-    ).toEqual({
+    const domain = {
       fields: [
-        { data: "source", field: "x" },
+        { data: "valid", field: "x" },
         { data, field: "x" },
       ],
-    })
+    }
+
+    expect(getPrunedDomain(domain)).toEqual(domain)
   })
 
   it("prunes scales of nested group marks against their parent datasets", () => {
@@ -294,7 +321,7 @@ describe("pruneRedundantDomainFields", () => {
           data: [
             {
               name: "groupHovered",
-              source: "source",
+              source: "valid",
               transform: [{ type: "filter", expr: "hover" }],
             },
           ],
@@ -303,7 +330,7 @@ describe("pruneRedundantDomainFields", () => {
               name: "x",
               domain: {
                 fields: [
-                  { data: "source", field: "x" },
+                  { data: "valid", field: "x" },
                   { data: "groupHovered", field: "x" },
                 ],
               },
@@ -314,7 +341,7 @@ describe("pruneRedundantDomainFields", () => {
     })
 
     expect(spec.marks?.[0]).toMatchObject({
-      scales: [{ domain: { fields: [{ data: "source", field: "x" }] } }],
+      scales: [{ domain: { fields: [{ data: "valid", field: "x" }] } }],
     })
   })
 })

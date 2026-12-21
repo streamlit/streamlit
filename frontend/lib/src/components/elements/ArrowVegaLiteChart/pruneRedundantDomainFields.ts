@@ -48,12 +48,14 @@ type FieldRef = ScaleDataRef & { field: string }
 
 /**
  * A domain field traced back to its `root` dataset, with the filter
- * expressions applied on the way.
+ * expressions applied on the way and whether they drop non-finite values of
+ * the field.
  */
 interface FieldLineage {
   field: string
   root: string
   filters: string[]
+  dropsNonFinite: boolean
 }
 
 const isFieldRef = (entry: unknown): entry is FieldRef =>
@@ -93,21 +95,32 @@ function getLineage(
     filters.push(...transforms.map(transform => transform.expr))
     root = def.source
   }
-  return { field, root, filters }
+  // The validity filter Vega-Lite adds for continuous fields contains this.
+  const finiteCheck = `isFinite(+datum[${JSON.stringify(field)}])`
+  return {
+    field,
+    root,
+    filters,
+    dropsNonFinite: filters.some(filter => filter.includes(finiteCheck)),
+  }
 }
 
 /**
- * Whether `other` reads every row of `lineage`: both read the same field from
- * the same root, and `lineage` applies every filter of `other`.
+ * Whether the extent of `other` always contains the extent of `lineage`: both
+ * read the same field from the same root, `lineage` applies every filter of
+ * `other`, and `other` drops non-finite values. Vega discards a field's whole
+ * extent when it holds ±Infinity, so a field that keeps them can't stand in
+ * for one that drops them.
  */
-const readsAllRowsOf = (other: FieldLineage, lineage: FieldLineage): boolean =>
+const coversExtentOf = (other: FieldLineage, lineage: FieldLineage): boolean =>
+  other.dropsNonFinite &&
   other.field === lineage.field &&
   other.root === lineage.root &&
   other.filters.every(filter => lineage.filters.includes(filter))
 
 /**
- * Drops the fields of a continuous scale's domain whose rows another field of
- * the domain already reads.
+ * Drops the fields of a continuous scale's domain whose extent another field
+ * of the domain always contains.
  */
 function pruneScale(scale: Scale, datasets: ReadonlyMap<string, Data>): Scale {
   const { domain } = scale
@@ -133,9 +146,9 @@ function pruneScale(scale: Scale, datasets: ReadonlyMap<string, Data>): Scale {
         (other, otherIndex) =>
           other !== undefined &&
           otherIndex !== index &&
-          readsAllRowsOf(other, lineage) &&
+          coversExtentOf(other, lineage) &&
           // Of two fields that read the same rows, keep the first one.
-          (otherIndex < index || !readsAllRowsOf(lineage, other))
+          (otherIndex < index || !coversExtentOf(lineage, other))
       )
     )
   })
@@ -167,15 +180,17 @@ function pruneScope<T extends Scope>(
 
 /**
  * Returns a copy of a Vega spec without the continuous-scale domain fields
- * whose rows another field of the same domain already reads.
+ * whose extent another field of the same domain always contains.
  *
  * Vega-Lite unions every layer's dataset into a shared scale's domain. A layer
  * that filters its rows by a selection, such as a hover highlight with
  * `empty: false`, is empty until the selection is set. Vega computes one
  * extent per domain field and logs "Infinite extent" for each empty one: on
  * the first run, on each data change, and each time the selection clears.
- * The filtered rows are a subset of another layer's rows with the same field
- * values, so dropping their field leaves the domain unchanged.
+ * Its rows are a subset of a layer that only drops invalid and non-finite
+ * values, such as the invisible points that detect the hover. That layer's
+ * extent always contains the highlight's, so dropping the highlight's field
+ * leaves the domain unchanged.
  */
 export function pruneRedundantDomainFields(spec: Spec): Spec {
   return pruneScope(spec, new Map())

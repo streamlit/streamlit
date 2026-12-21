@@ -27,7 +27,7 @@ from e2e_playwright.shared.app_utils import (
 )
 
 # The number of metrics in the app with `chart_data`.
-SPARKLINE_COUNT = 6
+SPARKLINE_COUNT = 7
 
 
 def test_first_metric_in_first_row(app: Page):
