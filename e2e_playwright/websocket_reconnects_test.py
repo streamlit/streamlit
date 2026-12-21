@@ -78,13 +78,16 @@ def test_retain_session_state_when_websocket_connection_drops_and_reconnects(
         expected_count += INCREMENTS_PER_DISCONNECT
 
         # click disconnect button
-        for _ in range(INCREMENTS_PER_DISCONNECT):
+        for _ in range(INCREMENTS_PER_DISCONNECT - 1):
             click_button(app, "click me!")
 
         # disconnect and wait for status to change
         expect_connection_status(app, "CONNECTING", DISCONNECT_WEBSOCKET_ACTION)
 
         wait_for_app_run(app)
+        # A reconnect to an idle app doesn't rerun it, so click once more to
+        # render the state the session kept.
+        click_button(app, "click me!")
         expect_markdown(app, f"count: {expected_count}")
         # A reconnect to the same session keeps its session-scoped caches.
         expect_markdown(app, "session resource creations: 1")

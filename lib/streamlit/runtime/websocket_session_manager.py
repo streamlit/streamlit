@@ -206,9 +206,9 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
             session_id_override is not None
             and self._session_storage.get(session_id_override) is not None
         ):
-            # An override never resumes a stored session, and shutting that session
-            # down later would clear the uploads and caches the new session keeps
-            # under the same ID. End it now, before the ID is reused.
+            # Shut down a stored session with this ID before reusing the ID. An
+            # override never resumes a stored session, and shutting it down later
+            # would clear the uploads and caches the new session keeps under the ID.
             self.close_session(session_id_override)
 
         session = AppSession(

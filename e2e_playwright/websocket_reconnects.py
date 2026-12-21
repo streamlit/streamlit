@@ -15,6 +15,7 @@
 import time
 
 import streamlit as st
+from streamlit import runtime
 
 # st.session_state can only be accessed while running with streamlit
 if "counter" not in st.session_state:
@@ -37,15 +38,17 @@ if f := st.file_uploader("Upload a file"):
 if img := st.camera_input("Take a picture"):
     st.image(img)
 
-if "session_resource_creations" not in st.session_state:
-    st.session_state.session_resource_creations = 0
+# Session-scoped caches raise an error outside of `streamlit run`.
+if runtime.exists():
+    if "session_resource_creations" not in st.session_state:
+        st.session_state.session_resource_creations = 0
 
+    @st.cache_resource(scope="session")
+    def create_session_resource() -> object:
+        st.session_state.session_resource_creations += 1
+        return object()
 
-@st.cache_resource(scope="session")
-def create_session_resource() -> object:
-    st.session_state.session_resource_creations += 1
-    return object()
-
-
-create_session_resource()
-st.write(f"session resource creations: {st.session_state.session_resource_creations}")
+    create_session_resource()
+    st.write(
+        f"session resource creations: {st.session_state.session_resource_creations}"
+    )

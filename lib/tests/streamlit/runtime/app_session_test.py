@@ -3547,6 +3547,24 @@ def test_set_run_on_save_decides_whether_a_file_change_reruns(enabled: bool) -> 
 
 
 @pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (AppSessionState.APP_IS_RUNNING, True),
+        (AppSessionState.APP_NOT_RUNNING, False),
+        (AppSessionState.SHUTDOWN_REQUESTED, False),
+    ],
+)
+def test_is_script_running_only_while_a_run_is_in_progress(
+    state: AppSessionState, expected: bool
+) -> None:
+    """is_script_running is true only while a script run is in progress."""
+    session = _create_test_session()
+    session._state = state
+
+    assert session.is_script_running is expected
+
+
+@pytest.mark.parametrize(
     ("show_sidebar_navigation", "expected_hide_sidebar_nav"),
     [(False, True), (True, False)],
     ids=["hidden", "visible"],

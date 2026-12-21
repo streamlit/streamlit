@@ -242,6 +242,9 @@ class _DummyRuntime:
     def disconnect_session(self, session_id: str, client: object | None = None) -> None:
         self._active_sessions.discard(session_id)
 
+    def get_client(self, session_id: str) -> object | None:
+        return None
+
     def handle_backmsg(
         self, session_id: str, msg: object, client: object | None = None
     ) -> None:

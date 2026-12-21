@@ -16,7 +16,7 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 ## How a session uses the network
 
 - The app's WebSocket is served at `/_stcore/stream`. Static files, media, file uploads, and the health check (`/_stcore/health`) are plain HTTP requests to the same origin.
-- The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`).
+- The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`). An `st.App` served by another ASGI server uses that server's setting instead, such as uvicorn's `--ws-ping-interval`.
 - When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress is stopped and reruns from the top.
 - A reconnect that reaches a different process, or arrives after the TTL, starts a new session with empty state.
 
@@ -52,7 +52,6 @@ Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<
 - **`server.fileWatcherType = "none"`:** deployed code doesn't change while the process runs, so file watching only costs CPU and file handles.
 - **`server.headless = true`:** don't try to open a browser on startup. It's the default on Linux without a display, but setting it makes the intent explicit.
 - **`client.toolbarMode = "viewer"`:** always hides developer options such as rerun and clear cache. The default `"auto"` hides them unless the app is opened through `localhost`, which includes port forwarding.
-- **`browser.gatherUsageStats = false`:** turns off usage statistics when your policies require it.
 - **Security defaults:** keep `server.enableXsrfProtection` and `server.enableCORS` on, and fix proxy problems by forwarding headers or listing origins instead. Set `server.allowedHosts` to the public hostnames to guard against DNS rebinding. Terminate TLS at the proxy; `server.sslCertFile` isn't meant for production.
 - **Identity headers:** with `server.trustedUserHeaders`, the proxy must set those headers and strip copies the client sent. Anyone who can reach Streamlit directly can otherwise claim any identity.
 - **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `redirect_uri` to the public URL.
@@ -81,6 +80,7 @@ def report_status():
     job_id = st.query_params.get("job_id")
     if job_id is None:
         return
+    # Query parameters come from the browser: check that this user may see the job
     job = get_job(job_id)
     if job.done:
         st.dataframe(job.result)

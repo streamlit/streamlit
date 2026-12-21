@@ -488,7 +488,8 @@ def create_websocket_handler(runtime: Runtime) -> Any:
 
         client = StarletteSessionClient(websocket)
         session_id: str | None = None
-        # Set only when the browser or the network closes the connection.
+        # Set only when the browser or the network closes the connection, so a
+        # close by the server never logs the dropped-connection warning.
         close_code: int | None = None
         connected_at = time.monotonic()
 

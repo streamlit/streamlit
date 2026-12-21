@@ -133,7 +133,7 @@ def test_timer_shuts_down_oldest_session_when_it_expires(
 def test_timer_does_not_shut_down_resumed_session(
     mock_get_running_loop: MagicMock,
 ) -> None:
-    """A session that a reconnect removed from storage is not shut down."""
+    """The expiry timer doesn't shut down a session that a reconnect removed."""
     loop = mock_get_running_loop.return_value
     clock = _FakeClock()
     store = _create_storage(clock)
@@ -147,6 +147,65 @@ def test_timer_does_not_shut_down_resumed_session(
     resumed.session.shutdown.assert_not_called()
     # No new timer is scheduled while the storage is empty.
     loop.call_later.assert_called_once()
+
+
+def _advance_clock_on_shutdown(
+    session_info: MagicMock, clock: _FakeClock, seconds: float
+) -> None:
+    def shutdown() -> None:
+        clock.now += seconds
+
+    session_info.session.shutdown.side_effect = shutdown
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_timer_shuts_down_session_that_expires_during_another_shutdown(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """The timer also shuts down a session that expired while it shut down another."""
+    loop = mock_get_running_loop.return_value
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    slow = _create_session_info("slow")
+    _advance_clock_on_shutdown(slow, clock, 2)
+    last = _create_session_info("last")
+    store.save(slow)
+    clock.now += 1
+    store.save(last)
+
+    clock.now += 9
+    store._expire_sessions()
+
+    slow.session.shutdown.assert_called_once()
+    last.session.shutdown.assert_called_once()
+    # The storage is empty, so the first timer is the only one.
+    loop.call_later.assert_called_once()
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_save_keeps_session_that_expires_during_another_shutdown(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """A session that expires while a save shuts down another stays stored until the
+    timer shuts it down.
+    """
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    slow = _create_session_info("slow")
+    _advance_clock_on_shutdown(slow, clock, 2)
+    expiring = _create_session_info("expiring")
+    store.save(slow)
+    clock.now += 1
+    store.save(expiring)
+
+    clock.now += 9.5
+    store.save(_create_session_info("new"))
+    expiring.session.shutdown.assert_not_called()
+
+    store._expire_sessions()
+
+    slow.session.shutdown.assert_called_once()
+    expiring.session.shutdown.assert_called_once()
 
 
 def test_failed_shutdown_does_not_skip_other_expired_sessions() -> None:
