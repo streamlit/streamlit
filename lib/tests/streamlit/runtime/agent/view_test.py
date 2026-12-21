@@ -18,19 +18,24 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.TextInput_pb2 import TextInput
-from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import view
 from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.runtime.media_file_storage import MediaFileKind
 from streamlit.runtime.memory_media_file_storage import MemoryFile
 from streamlit.version import STREAMLIT_VERSION_STRING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from streamlit.runtime.state.session_state import SessionState
 
 
 def _delta(label: str = "") -> ForwardMsg:
@@ -190,15 +195,40 @@ def test_a_media_file_over_the_size_limit_is_refused() -> None:
         view.read_media(_media(b"four"), _MEDIA_ID)
 
 
+class _SessionState:
+    """What a view reads of a `SessionState`: each widget's value type and
+    value, serialized by ``serializer``.
+    """
+
+    def __init__(
+        self,
+        widgets: dict[str, tuple[str, Any]] | None = None,
+        serializer: Callable[[Any], Any] = lambda value: value,
+    ) -> None:
+        self._widgets = widgets or {}
+        self._serializer = serializer
+
+    def get_widget_metadata(self, widget_id: str) -> SimpleNamespace | None:
+        if widget_id not in self._widgets:
+            return None
+        return SimpleNamespace(
+            value_type=self._widgets[widget_id][0], serializer=self._serializer
+        )
+
+    def get_widget_value(self, widget_id: str) -> Any:
+        return self._widgets[widget_id][1]
+
+
 def _load(
     messages: list[ForwardMsg],
-    states: list[WidgetState] | None = None,
+    widgets: dict[str, tuple[str, Any]] | None = None,
     *,
     finished_at: float = 1.0,
     cursor: str | None = None,
 ) -> dict[str, Any]:
+    session_state = cast("SessionState", _SessionState(widgets))
     return json.loads(
-        view.load_text(messages, states or [], finished_at=finished_at, cursor=cursor)
+        view.load_text(messages, session_state, finished_at=finished_at, cursor=cursor)
     )
 
 
@@ -219,10 +249,7 @@ def test_a_load_without_a_cursor_returns_the_session_in_browser_order() -> None:
 
 
 def test_a_loaded_widget_carries_the_sessions_value() -> None:
-    state = WidgetState()
-    state.id = "s"
-    state.double_array_value.data.append(7.0)
-    result = _load([_slider("s", 1.0)], [state])
+    result = _load([_slider("s", 1.0)], {"s": ("double_array_value", [7.0])})
 
     [msg] = _decode(result["messages"])
     slider = msg.delta.new_element.slider
@@ -281,11 +308,8 @@ def test_a_password_is_replayed_without_its_default_or_value() -> None:
     password.id = "pw"
     password.type = TextInput.PASSWORD
     password.default = "app-default"
-    state = WidgetState()
-    state.id = "pw"
-    state.string_value = "typed-by-the-agent"
 
-    result = _load([msg], [state])
+    result = _load([msg], {"pw": ("string_value", "typed-by-the-agent")})
 
     [replayed] = _decode(result["messages"])
     assert not replayed.delta.new_element.text_input.HasField("default")
@@ -298,11 +322,8 @@ def test_a_multiselect_carries_the_sessions_choices() -> None:
     msg = ForwardMsg()
     msg.delta.new_element.multiselect.id = "m"
     msg.delta.new_element.multiselect.raw_values.append("a")
-    state = WidgetState()
-    state.id = "m"
-    state.string_array_value.data.extend(["b", "c"])
 
-    result = _load([msg], [state])
+    result = _load([msg], {"m": ("string_array_value", ["b", "c"])})
 
     [replayed] = _decode(result["messages"])
     multiselect = replayed.delta.new_element.multiselect
@@ -310,13 +331,70 @@ def test_a_multiselect_carries_the_sessions_choices() -> None:
     assert multiselect.set_value is True
 
 
-def test_a_value_of_another_shape_leaves_the_widget_at_its_default() -> None:
+def test_a_select_slider_carries_the_sessions_choice_as_its_text() -> None:
+    msg = ForwardMsg()
+    select_slider = msg.delta.new_element.slider
+    select_slider.id = "ss"
+    select_slider.options.extend(["low", "mid", "high"])
+    select_slider.value.append(0)
+
+    result = _load([msg], {"ss": ("string_array_value", ["high"])})
+
+    [replayed] = _decode(result["messages"])
+    slider = replayed.delta.new_element.slider
+    assert list(slider.raw_value) == ["high"]
+    assert list(slider.value) == [0]
+    assert slider.set_value is True
+
+
+@pytest.mark.parametrize(
+    "widgets",
+    [
+        pytest.param({}, id="no_widget"),
+        pytest.param({"m": ("string_value", "one")}, id="value_of_another_shape"),
+        pytest.param({"m": ("json_value", ["a"])}, id="unsupported_value_type"),
+        pytest.param({"m": ("string_array_value", None)}, id="no_value"),
+    ],
+)
+def test_a_widget_without_a_value_that_fits_stays_at_its_default(
+    widgets: dict[str, tuple[str, Any]],
+) -> None:
     msg = ForwardMsg()
     msg.delta.new_element.multiselect.id = "m"
-    state = WidgetState()
-    state.id = "m"
-    state.string_value = "one"
 
-    [replayed] = _decode(_load([msg], [state])["messages"])
+    [replayed] = _decode(_load([msg], widgets)["messages"])
 
     assert replayed == msg
+
+
+def test_a_widget_whose_value_cannot_be_read_or_serialized_stays_at_its_default() -> (
+    None
+):
+    msg = ForwardMsg()
+    msg.delta.new_element.multiselect.id = "m"
+
+    class _NoValue(_SessionState):
+        def get_widget_value(self, widget_id: str) -> Any:
+            raise KeyError(widget_id)
+
+    def failing_serializer(value: Any) -> Any:
+        raise ValueError("The app's format_func failed.")
+
+    loaded = [
+        _decode(
+            json.loads(
+                view.load_text(
+                    [msg],
+                    cast("SessionState", session_state),
+                    finished_at=1.0,
+                    cursor=None,
+                )
+            )["messages"]
+        )
+        for session_state in (
+            _NoValue({"m": ("string_array_value", ["a"])}),
+            _SessionState({"m": ("string_array_value", ["a"])}, failing_serializer),
+        )
+    ]
+
+    assert loaded == [[msg], [msg]]

@@ -39,17 +39,21 @@ from __future__ import annotations
 
 import base64
 import json
+from copy import deepcopy
 from html import escape as html_escape
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
+from streamlit.logger import get_logger
 from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.version import STREAMLIT_VERSION_STRING
 
 if TYPE_CHECKING:
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-    from streamlit.proto.WidgetStates_pb2 import WidgetState
     from streamlit.runtime.media_file_manager import MediaFileManager
+    from streamlit.runtime.state.session_state import SessionState
+
+_LOGGER: Final = get_logger(__name__)
 
 VIEW_TOOL_NAMES: Final = ("show_view", "view_load", "view_media")
 VIEW_RESOURCE_URI: Final = "ui://streamlit/view"
@@ -69,13 +73,14 @@ MEDIA_PART_CHARACTERS: Final = 1_000_000
 # ``MEDIA_PART_CHARACTERS`` base64 characters each.
 MAX_MEDIA_BYTES: Final = 200_000_000
 
-# Which widget state kinds can be pushed to a widget element's `value`.
+# Which widget value types can be pushed to a widget element's value field.
 _SCALAR_VALUE_KINDS: Final = frozenset(
     {"bool_value", "double_value", "int_value", "string_value"}
 )
 _ARRAY_VALUE_KINDS: Final = frozenset(
     {"double_array_value", "int_array_value", "string_array_value"}
 )
+_STRING_VALUE_KINDS: Final = frozenset({"string_value", "string_array_value"})
 
 _SHOW_VIEW_DESCRIPTION: Final = (
     "Shows the user the app, as it is in the session `session_id`, inside the "
@@ -323,16 +328,19 @@ def shown_text() -> str:
 
 def load_text(
     messages: list[ForwardMsg],
-    widget_states: list[WidgetState],
+    session_state: SessionState,
     *,
     finished_at: float,
     cursor: str | None,
 ) -> str:
     """Answer ``view_load``: the JSON text of the next messages of the view.
 
-    ``messages`` and ``widget_states`` are what the session shows now, which a
-    caller on the event loop reads there, where the runtime writes them, before
-    it runs this in a thread. ``finished_at`` is when the session's last run
+    ``messages`` are what the session shows now, which a caller on the event
+    loop reads there, where the runtime writes them, before it runs this in a
+    thread. A widget's value is read from ``session_state`` here, in that
+    thread, with the session's script context: serializing it can call app
+    code, such as the ``format_func`` of an ``st.selectbox``, which may read
+    ``st.session_state``. ``finished_at`` is when the session's last run
     finished. The messages are returned in the order a browser gets them. The
     view is a snapshot: it never receives what the session does later, so a
     later ``show_view`` leaves it as it is. A large snapshot comes in several
@@ -348,13 +356,12 @@ def load_text(
     """
     run = repr(finished_at)
     position = _parse_cursor(cursor, run)
-    states = {state.id: state for state in widget_states}
     ordered = _in_browser_order(messages)
     batch: list[str] = []
     characters = 0
     while position < len(ordered):
         encoded = base64.b64encode(
-            _with_widget_values(ordered[position], states).SerializeToString()
+            _with_widget_values(ordered[position], session_state).SerializeToString()
         ).decode("ascii")
         if batch and characters + len(encoded) > MAX_LOAD_CHARACTERS:
             break
@@ -405,9 +412,42 @@ def _in_browser_order(messages: list[ForwardMsg]) -> list[ForwardMsg]:
     return sorted(messages, key=rank)
 
 
-def _with_widget_values(
-    msg: ForwardMsg, widget_states: dict[str, WidgetState]
-) -> ForwardMsg:
+def _session_value(
+    session_state: SessionState, widget_id: str
+) -> tuple[str, Any] | None:
+    """The value type and serialized value of widget ``widget_id``, as a browser
+    would send them, or None for a widget without a value the view can show.
+
+    The value is the one the app sees: a write through ``st.session_state``,
+    such as a callback correcting what the agent sent, wins, and a value the
+    agent set in an earlier interaction is kept.
+    """
+    metadata = session_state.get_widget_metadata(widget_id)
+    if metadata is None or metadata.value_type not in (
+        _SCALAR_VALUE_KINDS | _ARRAY_VALUE_KINDS
+    ):
+        return None
+    try:
+        value = session_state.get_widget_value(widget_id)
+    except KeyError:
+        return None
+    try:
+        # The serializer can call the app's `format_func`. A copy keeps a
+        # formatter that edits its argument from changing the stored value.
+        serialized = metadata.serializer(deepcopy(value))
+    except Exception:
+        _LOGGER.warning(
+            "Could not serialize the value of %s for a view.",
+            widget_id,
+            exc_info=True,
+        )
+        return None
+    if serialized is None:
+        return None
+    return metadata.value_type, serialized
+
+
+def _with_widget_values(msg: ForwardMsg, session_state: SessionState) -> ForwardMsg:
     """``msg``, or a copy that tells the browser the widget's current value.
 
     A widget the agent set shows its default in a browser that never held the
@@ -437,27 +477,31 @@ def _with_widget_values(
         blanked.delta.new_element.text_input.set_value = False
         return blanked
     fields = getattr(msg.delta.new_element, kind).DESCRIPTOR.fields_by_name
-    # Selectbox and radio carry the chosen option's text in `raw_value`, and
-    # multiselect, pills and segmented control the chosen options' texts in
-    # `raw_values`.
-    value_field = next(
-        (name for name in ("value", "raw_value", "raw_values") if name in fields),
-        None,
-    )
-    if value_field is None or not {"id", "set_value"} <= set(fields):
+    if not {"id", "set_value"} <= set(fields):
         return msg
-    state = widget_states.get(getattr(msg.delta.new_element, kind).id)
-    value_kind = state.WhichOneof("value") if state is not None else None
-    if state is None or value_kind not in _SCALAR_VALUE_KINDS | _ARRAY_VALUE_KINDS:
+    resolved = _session_value(session_state, getattr(msg.delta.new_element, kind).id)
+    if resolved is None:
+        return msg
+    value_kind, value = resolved
+    # Selectbox, radio and select slider carry the chosen options' texts in
+    # `raw_value`, and multiselect, pills and segmented control in
+    # `raw_values`. A select slider also has a numeric `value`, which does not
+    # take texts.
+    candidates = (
+        ("raw_value", "raw_values", "value")
+        if value_kind in _STRING_VALUE_KINDS
+        else ("value",)
+    )
+    value_field = next((name for name in candidates if name in fields), None)
+    if value_field is None:
         return msg
 
     pushed = ForwardMsg()
     pushed.CopyFrom(msg)
     element = getattr(pushed.delta.new_element, kind)
-    value = getattr(state, str(value_kind))
     try:
         if value_kind in _ARRAY_VALUE_KINDS:
-            getattr(element, value_field)[:] = list(value.data)
+            getattr(element, value_field)[:] = list(value)
         else:
             setattr(element, value_field, value)
         element.set_value = True

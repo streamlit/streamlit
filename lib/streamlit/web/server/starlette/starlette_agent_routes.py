@@ -590,17 +590,27 @@ def create_agent_routes(runtime: Runtime, base_url: str | None) -> list[BaseRout
                     view.read_media, runtime.media_file_mgr, media_url, media_part
                 )
             elif call.name == "view_load":
-                # The arguments are read here, on the event loop, where the
-                # runtime writes them. Encoding a large app takes a while.
-                text = await asyncio.to_thread(
-                    functools.partial(
-                        view.load_text,
-                        session.client.messages,
-                        app_session.session_state.get_widget_states(),
-                        finished_at=session.client.finished_at,
-                        cursor=cursor,
-                    )
+                # The messages are read here, on the event loop, where the
+                # runtime writes them. Widget values are read in the thread,
+                # since serializing one can call app code, and encoding a large
+                # app takes a while.
+                messages = session.client.messages
+                finished_at = session.client.finished_at
+                ctx = app_session.create_detached_script_run_ctx(
+                    query_string=session.query_string,
+                    context_info=session.context_info,
                 )
+
+                def load() -> str:
+                    with interaction.script_ctx(ctx):
+                        return view.load_text(
+                            messages,
+                            app_session.session_state,
+                            finished_at=finished_at,
+                            cursor=cursor,
+                        )
+
+                text = await asyncio.to_thread(load)
             else:
                 text = view.shown_text()
         except errors.AgentRequestError as exc:

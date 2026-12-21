@@ -215,6 +215,90 @@ def test_a_view_stays_as_it_was_when_the_model_changes_the_session(
     assert _checkbox_values(second) == [True]
 
 
+def _elements(loaded: dict[str, Any], kind: str) -> list[Any]:
+    return [
+        getattr(msg.delta.new_element, kind)
+        for msg in _messages(loaded)
+        if msg.WhichOneof("type") == "delta"
+        and msg.delta.new_element.WhichOneof("type") == kind
+    ]
+
+
+def test_a_view_shows_a_value_the_model_set_in_an_earlier_interaction(
+    tmp_path: Path,
+) -> None:
+    script = """
+        import streamlit as st
+
+        st.checkbox("Check me", key="check")
+        st.text_input("Name", key="name")
+    """
+    with agent_served_app.served_app(tmp_path, script, dict(_ON)) as client:
+        session_id = _text(_call(client, "interact", {}))["session_id"]
+        for widget_state in ({"check": True}, {"name": "Ada"}):
+            _call(
+                client,
+                "interact",
+                {"session_id": session_id, "widget_state": widget_state},
+            )
+        loaded = _text(_call(client, "view_load", {"session_id": session_id}))
+
+    assert _checkbox_values(loaded) == [True]
+    [name] = _elements(loaded, "text_input")
+    assert name.value == "Ada"
+
+
+def test_a_view_shows_the_value_a_callback_corrected(tmp_path: Path) -> None:
+    script = """
+        import streamlit as st
+
+        def clamp():
+            st.session_state.level = min(st.session_state.level, 50)
+
+        st.slider("Level", 0, 100, key="level", on_change=clamp)
+    """
+    with agent_served_app.served_app(tmp_path, script, dict(_ON)) as client:
+        session_id = _text(_call(client, "interact", {}))["session_id"]
+        _call(
+            client,
+            "interact",
+            {"session_id": session_id, "widget_state": {"level": 80}},
+        )
+        loaded = _text(_call(client, "view_load", {"session_id": session_id}))
+
+    [slider] = _elements(loaded, "slider")
+    assert list(slider.value) == [50]
+
+
+def test_a_view_formats_a_choice_with_a_format_func_that_reads_session_state(
+    tmp_path: Path,
+) -> None:
+    script = """
+        import streamlit as st
+
+        st.session_state.setdefault("prefix", "#")
+        st.selectbox(
+            "Pick",
+            ["a", "b"],
+            key="pick",
+            format_func=lambda option: st.session_state.prefix + option,
+        )
+    """
+    with agent_served_app.served_app(tmp_path, script, dict(_ON)) as client:
+        session_id = _text(_call(client, "interact", {}))["session_id"]
+        interacted = _call(
+            client,
+            "interact",
+            {"session_id": session_id, "widget_state": {"pick": "#b"}},
+        )
+        loaded = _text(_call(client, "view_load", {"session_id": session_id}))
+
+    assert interacted["isError"] is False
+    [selectbox] = _elements(loaded, "selectbox")
+    assert selectbox.raw_value == "#b"
+    assert selectbox.set_value is True
+
+
 def test_only_the_identity_that_created_the_session_can_use_its_view(
     tmp_path: Path,
 ) -> None:
