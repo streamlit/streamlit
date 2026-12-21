@@ -248,7 +248,7 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
   `st.altair_chart`, and they are partially customizable through the config options
   `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and
   `theme.chartDivergingColors`. Candlesticks use the theme's `greenColor` (rising) and
-  `redColor` (falling), like `st.plotly_chart` and `st.metric` deltas.
+  `redColor` (falling), like `st.plotly_chart` and `st.metric` sparklines.
   - The diverging palette's first entry maps to `min` and its last to `max`, matching
     `st.plotly_chart` and `st.vega_lite_chart`.
   - A spec `gradientColor`, a `pieces` or `categories` map, a mix with another range, or a

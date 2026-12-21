@@ -700,8 +700,8 @@ export function buildStreamlitEChartsTheme(
       label: bodyTextStyle,
     },
     // Candlesticks use the theme's greenColor (rising) and redColor
-    // (falling), as st.plotly_chart and st.metric deltas do. ECharts' fixed
-    // default paints rising candles red.
+    // (falling), as st.plotly_chart and st.metric sparklines do. ECharts'
+    // fixed default paints rising candles red.
     candlestick: {
       itemStyle: {
         color: getIncreasingGreen(theme),
