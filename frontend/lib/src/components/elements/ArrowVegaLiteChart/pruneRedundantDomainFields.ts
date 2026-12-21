@@ -68,8 +68,8 @@ const isFilter = (transform: Transforms): transform is FilterTransform =>
   transform.type === "filter"
 
 /**
- * Follows `source` through datasets that only filter rows, up to the first
- * dataset that loads or changes rows.
+ * Traces a domain field to its root, the first dataset that loads or changes
+ * rows, and collects the filters of the filter-only datasets in between.
  */
 function getLineage(
   { data, field }: FieldRef,
@@ -193,10 +193,10 @@ function pruneScope<T extends Scope>(
  * `empty: false`, is empty until the selection is set. Vega computes one
  * extent per domain field and logs "Infinite extent" for each empty one: on
  * the first run, on each data change, and each time the selection clears.
- * Its rows are a subset of a layer that only drops invalid and non-finite
- * values, such as the invisible points that detect the hover. That layer's
- * extent always contains the highlight's, so dropping the highlight's field
- * leaves the domain unchanged.
+ * The highlight's rows are a subset of a layer that only drops invalid and
+ * non-finite values, such as the invisible points that detect the hover. That
+ * layer's extent always contains the highlight's, so dropping the
+ * highlight's field leaves the domain unchanged.
  */
 export function pruneRedundantDomainFields(spec: Spec): Spec {
   return pruneScope(spec, new Map())

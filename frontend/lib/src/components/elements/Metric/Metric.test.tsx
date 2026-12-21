@@ -110,6 +110,33 @@ async function countInfiniteExtentWarnings(
   }
 }
 
+interface SceneNode {
+  name?: string
+  items?: SceneNode[]
+  defined?: boolean
+  datum?: { y: number | null }
+}
+
+/**
+ * Returns what the sparkline's main mark draws for each of its items: the
+ * item's y value, or "gap" for a line or area point that breaks the path.
+ */
+function getDrawnValues(view: View): Array<number | null | "gap"> {
+  const items: SceneNode[] = []
+  const visit = (node: SceneNode): void => {
+    if (node.name?.endsWith("_mark_marks") === true) {
+      items.push(...(node.items ?? []))
+    } else {
+      node.items?.forEach(visit)
+    }
+  }
+  // Vega's typings omit the scenegraph's `root` group.
+  visit((view.scenegraph() as unknown as { root: SceneNode }).root)
+  return items.map(item =>
+    item.defined === false ? "gap" : (item.datum?.y ?? null)
+  )
+}
+
 describe("Metric element", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1070,12 +1097,22 @@ describe("Metric element", () => {
     })
 
     it.each([
-      ["line", MetricProto.ChartType.LINE, [1, 3]],
-      ["bar", MetricProto.ChartType.BAR, [0, 3]],
-      ["area", MetricProto.ChartType.AREA, [1, 3]],
+      [
+        "line",
+        MetricProto.ChartType.LINE,
+        [1, 3],
+        [1, "gap", "gap", "gap", 3],
+      ],
+      ["bar", MetricProto.ChartType.BAR, [0, 3], [1, 3]],
+      [
+        "area",
+        MetricProto.ChartType.AREA,
+        [1, 3],
+        [1, "gap", "gap", "gap", 3],
+      ],
     ])(
       "maps non-finite values to null and keeps a finite y domain in %s charts",
-      async (_name, chartType, expectedYDomain) => {
+      async (_name, chartType, expectedYDomain, expectedDrawnValues) => {
         const spec = getMetricChartSpec(
           [
             1,
@@ -1100,6 +1137,8 @@ describe("Metric element", () => {
         try {
           await view.runAsync()
           expect(view.scale("y").domain()).toEqual(expectedYDomain)
+          // Lines and areas break at the missing values; bars skip them.
+          expect(getDrawnValues(view)).toEqual(expectedDrawnValues)
         } finally {
           view.finalize()
         }

@@ -117,19 +117,19 @@ def test_check_top_level_class(app: Page):
     check_top_level_class(app, "stVegaLiteChart")
 
 
-def test_charts_log_no_infinite_extent_warnings(app: Page, app_base_url: str):
+def test_charts_log_no_infinite_extent_warnings(page: Page, app_base_url: str):
     """Charts with data don't log Vega's "Infinite extent" warnings.
 
     Vega logs them for a first run without the chart's rows. The test attaches
-    the listener before reloading the app, so it sees every chart's first run.
+    the listener before loading the app, so it sees every chart's first run.
     """
     messages: list[str] = []
-    app.on("console", lambda msg: messages.append(msg.text))
-    goto_app(app, app_base_url)
+    page.on("console", lambda msg: messages.append(msg.text))
+    goto_app(page, app_base_url)
 
     # Vega draws data marks only after a run with the chart's rows.
-    charts = app.get_by_test_id("stVegaLiteChart")
-    expect(charts.filter(has=app.locator(".role-mark path"))).to_have_count(
+    charts = page.get_by_test_id("stVegaLiteChart")
+    expect(charts.filter(has=page.locator(".role-mark path"))).to_have_count(
         VEGA_CHART_COUNT
     )
     assert [message for message in messages if "Infinite extent" in message] == []

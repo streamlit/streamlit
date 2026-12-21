@@ -80,7 +80,7 @@ const LARGE_DATASET_POINT_THRESHOLD = 1000
  * `[-2, -1, 0]`) does not cross it and still anchors to the data minimum. The
  * returned value is always within `[dataMin, dataMax]`, which keeps it from
  * expanding the `zero: false` y-scale. It ignores non-finite values, which
- * the chart draws as gaps.
+ * the chart draws as gaps, and is `0` if there are no finite values.
  *
  * Uses a single pass instead of `Math.min(...chartData)` to avoid a potential
  * argument-spread `RangeError` on very large datasets.

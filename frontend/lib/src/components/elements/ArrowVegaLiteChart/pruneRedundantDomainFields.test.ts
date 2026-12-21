@@ -79,19 +79,19 @@ const withHoverHighlight = (
 /**
  * Runs a headless view through four steps: first run, same-shape data swap,
  * hover-in, and hover-out. Returns:
- * - `warningsPerStep`: "Infinite extent" warnings of the first run, the data
- *   swap, and the hover-out (which also counts any from the hover-in).
+ * - `warningsByPhase`: "Infinite extent" warnings of three phases: the first
+ *   run, the data swap, and the hover-in plus hover-out.
  * - `domainsPerStep`: the x and y domains after each of the four steps.
  */
 async function runChart(
   vgSpec: Spec
-): Promise<{ warningsPerStep: number[]; domainsPerStep: unknown[][] }> {
+): Promise<{ warningsByPhase: number[]; domainsPerStep: unknown[][] }> {
   const warn = vi.fn()
   const view = new View(parse(vgSpec), {
     renderer: "none",
     logger: Object.assign(logger(Warn), { warn }),
   })
-  const warningsPerStep: number[] = []
+  const warningsByPhase: number[] = []
   const domainsPerStep: unknown[][] = []
   const recordDomains = (): void => {
     domainsPerStep.push(["x", "y"].map(name => view.scale(name).domain()))
@@ -103,7 +103,7 @@ async function runChart(
     const total = warn.mock.calls.filter(([message]) =>
       String(message).includes("Infinite extent")
     ).length
-    warningsPerStep.push(total - warningCount)
+    warningsByPhase.push(total - warningCount)
     warningCount = total
   }
 
@@ -125,7 +125,7 @@ async function runChart(
     view.remove("hover_store", () => true)
     await runStep()
 
-    return { warningsPerStep, domainsPerStep }
+    return { warningsByPhase, domainsPerStep }
   } finally {
     view.finalize()
   }
@@ -164,8 +164,8 @@ describe("pruneRedundantDomainFields", () => {
 
       // Vega-Lite warns without the prune (vega/vega-lite#6922). If this
       // fails after an upgrade, check whether the prune is still needed.
-      expect(original.warningsPerStep.every(count => count > 0)).toBe(true)
-      expect(pruned.warningsPerStep).toEqual([0, 0, 0])
+      expect(original.warningsByPhase.every(count => count > 0)).toBe(true)
+      expect(pruned.warningsByPhase).toEqual([0, 0, 0])
       expect(pruned.domainsPerStep).toEqual(original.domainsPerStep)
     }
   )
@@ -200,9 +200,9 @@ describe("pruneRedundantDomainFields", () => {
       pruneRedundantDomainFields(compile(spec).spec)
     )
 
-    expect(pruned.warningsPerStep[0]).toBeGreaterThan(0)
+    expect(pruned.warningsByPhase[0]).toBeGreaterThan(0)
     // The data swap adds `y` values, which ends the warnings.
-    expect(pruned.warningsPerStep.slice(1)).toEqual([0, 0])
+    expect(pruned.warningsByPhase.slice(1)).toEqual([0, 0])
   })
 
   /** The validity filter Vega-Lite adds for a continuous `x` field. */
@@ -253,7 +253,7 @@ describe("pruneRedundantDomainFields", () => {
       scales: [{ name: "x", type, domain } as Scale],
     }).scales?.[0].domain
 
-  it("drops only fields whose extent another field of the domain contains", () => {
+  it("drops a field only when another field of the domain contains its extent", () => {
     const domain = {
       fields: [
         { data: "source", field: "x" },

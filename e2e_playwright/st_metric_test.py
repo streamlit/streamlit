@@ -299,24 +299,24 @@ def test_metric_chart_hover(themed_app: Page, assert_snapshot: ImageCompareFunct
     )
 
 
-def test_sparklines_log_no_infinite_extent_warnings(app: Page, app_base_url: str):
+def test_sparklines_log_no_infinite_extent_warnings(page: Page, app_base_url: str):
     """Sparklines don't log Vega's "Infinite extent" warnings.
 
     Their hover highlight layer is empty until a point is hovered, including
     on the first run and after the pointer leaves. The test attaches the
-    listener before reloading the app, so it sees every sparkline's first run.
+    listener before loading the app, so it sees every sparkline's first run.
     """
     messages: list[str] = []
-    app.on("console", lambda msg: messages.append(msg.text))
-    goto_app(app, app_base_url)
+    page.on("console", lambda msg: messages.append(msg.text))
+    goto_app(page, app_base_url)
 
     # Vega draws data marks only after a run with the sparkline's rows.
-    sparklines = app.get_by_test_id("stMetricChart")
-    expect(sparklines.filter(has=app.locator(".role-mark path"))).to_have_count(
+    sparklines = page.get_by_test_id("stMetricChart")
+    expect(sparklines.filter(has=page.locator(".role-mark path"))).to_have_count(
         SPARKLINE_COUNT
     )
     chart = (
-        get_metric(app, "User growth").get_by_test_id("stMetricChart").locator("svg")
+        get_metric(page, "User growth").get_by_test_id("stMetricChart").locator("svg")
     )
     highlighted_point = chart.locator("[class*='_highlighted_points_marks'] path")
     expect(highlighted_point).to_have_count(0)
@@ -324,7 +324,7 @@ def test_sparklines_log_no_infinite_extent_warnings(app: Page, app_base_url: str
     chart.hover()
     expect(highlighted_point).to_have_count(1)
     # Leaving the chart clears the hover selection and empties the layer again.
-    reset_hovering(app)
+    reset_hovering(page)
     expect(highlighted_point).to_have_count(0)
 
     assert [message for message in messages if "Infinite extent" in message] == []

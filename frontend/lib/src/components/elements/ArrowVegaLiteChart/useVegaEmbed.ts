@@ -135,7 +135,13 @@ function withInlineRows(
   return {
     ...vgSpec,
     data: vgSpec.data?.map(data =>
-      data === entry ? { ...entry, values: [...values, ...rows] } : data
+      data === entry
+        ? {
+            ...entry,
+            // Skip copying the rows when there are no other values.
+            values: values.length > 0 ? [...values, ...rows] : rows,
+          }
+        : data
     ),
   }
 }
@@ -418,11 +424,11 @@ export function useVegaEmbed(
           return inlineData
         }
 
-        // vega-embed applies `patch` to the compiled Vega spec before the
-        // view's first run. It adds the unnamed Arrow rows and drops domain
-        // fields that can't change a domain (see pruneRedundantDomainFields),
-        // so Vega logs "Infinite extent" only for charts whose data is empty,
-        // invalid, or loaded from a URL.
+        // `patch` edits the compiled Vega spec before vega-embed first runs the
+        // view: it adds eligible unnamed Arrow rows and drops domain fields
+        // that can't change a domain (see pruneRedundantDomainFields). Charts
+        // whose rows can't go into the spec (see withInlineRows), or whose
+        // data is empty or invalid, can still log "Infinite extent".
         let isInlineDataInSpec = false
         const patch = (compiledSpec: VgSpec): VgSpec => {
           const rows = getRows()
