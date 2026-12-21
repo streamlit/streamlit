@@ -968,12 +968,11 @@ def _iso_text_to_wire(
 
     `st.datetime_input` reads `YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`
     (keeping the seconds only when ``step`` is sub-minute) and
-    `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each replaces anything else
-    with its default without an error.
-    So a value with a fraction or a space would change nothing while the
-    request succeeded. The widget's own serializer writes the layout it reads.
-    These widgets hold no offset, so a value with one is refused rather than
-    converted to some time zone.
+    `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each widget's validator
+    refuses any other layout, such as a value with a fraction or a space, so
+    a request in another ISO 8601 form is rewritten here with the widget's own
+    serializer. These widgets hold no offset, so a value with one is refused
+    rather than converted to some time zone.
     """
     kind = _ISO_TEXT_INPUTS.get(command)
     if kind is None or not isinstance(value, str):

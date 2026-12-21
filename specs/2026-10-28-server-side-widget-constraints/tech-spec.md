@@ -930,8 +930,10 @@ Items 1–3 are covered above.
   so `validate` has no exemption for the author's `value`: a form with
   `clear_on_submit` restores the cut default, which is within the limit.
 - `chat_input`: a message has text unless it carries a file or audio, as the browser's
-  send button requires (`value !== ""` or files attached; recorded audio is sent at
-  once). Text of only whitespace can be sent. A file or audio the widget does not
+  send button requires (`value !== ""` or an uploaded file; recorded audio is sent at
+  once). A submit sends only uploaded files, so `ChatInput` no longer counts a file that
+  failed to upload, such as a disallowed type, toward enabling send: it used to send an
+  empty message. Text of only whitespace can be sent. A file or audio the widget does not
   accept is ignored by its deserializer, so it does not count. The agent API's own
   empty-text check goes away: a request cannot carry an attachment, so the shared check
   refuses its empty text, naming what the widget takes.

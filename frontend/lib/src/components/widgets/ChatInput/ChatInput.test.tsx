@@ -2581,6 +2581,38 @@ describe("ChatInput widget", () => {
       ).not.toBeInTheDocument()
     })
 
+    it("sends nothing for a failed file alone, since a submit carries only uploaded files", async () => {
+      const user = userEvent.setup()
+      const props = getUploadProps()
+      vi.mocked(props.uploadClient.uploadFile).mockRejectedValue(
+        new Error("Network down")
+      )
+      const spy = vi.spyOn(props.widgetMgr, "setChatInputValue")
+      render(<ChatInput {...props} />)
+
+      await user.upload(getFileUploadInput(), createTestFile("broken.txt"))
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Network down"
+      )
+
+      // The server refuses a message with neither text nor an uploaded file.
+      const submitButton = screen.getByTestId("stChatInputSubmitButton")
+      expect(submitButton).toBeDisabled()
+      const chatInput = screen.getByTestId("stChatInputTextArea")
+      await user.type(chatInput, "{enter}")
+      expect(spy).not.toHaveBeenCalled()
+
+      await user.type(chatInput, "hi{enter}")
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        expect.objectContaining({
+          data: "hi",
+          fileUploaderState: expect.objectContaining({ uploadedFileInfo: [] }),
+        }),
+        { formId: undefined, fragmentId: undefined, fromUser: true }
+      )
+    })
+
     it.each([
       {
         description: "succeeds",

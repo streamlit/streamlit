@@ -1064,6 +1064,9 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
     @parameterized.expand(
         [
             ("no_attachment", True, True, {}, False),
+            # The browser always sends the file state, empty when no file
+            # uploaded, such as one it rejected.
+            ("empty_file_state", True, False, {"file_state": True}, False),
             ("accepted_file", True, False, {"file": True}, True),
             ("accepted_audio", False, True, {"audio": True}, True),
             # A file or audio the widget does not accept is ignored.
@@ -1082,6 +1085,8 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
         """The browser sends no text only with a file or audio it accepts."""
         serde = ChatInputSerde(accept_files=accept_files, accept_audio=accept_audio)
         value = ChatInputValueProto(data="")
+        if attached.get("file_state"):
+            value.file_uploader_state.SetInParent()
         if attached.get("file"):
             value.file_uploader_state.uploaded_file_info.add(file_id="f", name="a.txt")
         if attached.get("audio"):

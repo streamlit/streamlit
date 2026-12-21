@@ -328,7 +328,9 @@ function ChatInput({
       return false
     }
 
-    return value !== "" || files.length > 0
+    // A submit sends only uploaded files, so a file that failed to upload is no
+    // attachment. The server refuses a message with neither text nor one.
+    return value !== "" || files.some(f => f.status.type === "uploaded")
   }, [files, value])
 
   const acceptFile = chatInputAcceptFileProtoValueToEnum(element.acceptFile)

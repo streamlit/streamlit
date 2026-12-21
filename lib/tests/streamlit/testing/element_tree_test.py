@@ -3294,21 +3294,25 @@ def test_chat_input_value_reflects_set_value_before_run():
     assert at.chat_input[0].value == "hello"
 
 
-def test_chat_input_preserves_empty_string_value() -> None:
-    """Empty chat submit is visible before and after run, then resets."""
+def test_chat_input_stages_an_empty_submit_that_the_server_drops() -> None:
+    """An empty chat submit is visible before the run, then dropped as a browser's.
+
+    The browser never sends a message without text or an attachment, so the
+    server refuses it and the app never receives it.
+    """
 
     def script():
         import streamlit as st
 
-        st.chat_input("say something")
+        if st.chat_input("say something") is not None:
+            st.session_state.submitted = True
 
     at = AppTest.from_function(script).run()
     at.chat_input[0].set_value("")
     assert at.chat_input[0].value == ""
     at.run()
-    assert at.chat_input[0].value == ""
-    at.run()
     assert at.chat_input[0].value is None
+    assert "submitted" not in at.session_state
 
 
 def test_chat_input_value_repr_when_accept_file() -> None:
