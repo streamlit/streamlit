@@ -64,8 +64,17 @@ from streamlit.string_util import to_help_str, validate_icon_or_emoji
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.common import ValueFieldName
 
 _LOGGER: Final = get_logger(__name__)
+
+# The frontend sends an integer input's value as int_value and a float
+# input's as double_value, and AppTest sends double_value for both. A keyed
+# input keeps its ID when its type changes, so the browser can still hold an
+# int_value for a float input.
+_ACCEPTED_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
+    {"double_value", "int_value"}
+)
 
 Number: TypeAlias = int | float
 
@@ -915,6 +924,7 @@ class NumberInputMixin:
             serializer=serde.serialize,
             ctx=ctx,
             value_type="double_value",
+            accepted_value_fields=_ACCEPTED_FIELDS,
             disabled=disabled,
             bind=bind,
             persist_state=persist_state,
