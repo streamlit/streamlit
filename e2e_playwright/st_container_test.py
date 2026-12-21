@@ -258,3 +258,12 @@ def test_theme_keeps_widget_state_when_toggled(app: Page):
     click_checkbox(app, "Apply dark theme")
     expect(toggled).not_to_have_css("background-color", "rgb(23, 22, 20)")
     expect(text_input).to_have_value("kept")
+
+
+def test_theme_matches_page_theme_side_by_side(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """A scoped theme renders next to the unthemed default in light and dark."""
+    compare = get_element_by_key(themed_app, "container_theme_compare")
+    expect(compare.get_by_role("textbox", name="Text")).to_have_count(2)
+    assert_snapshot(compare, name="st_container-scoped_theme_side_by_side")
