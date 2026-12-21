@@ -3372,7 +3372,7 @@ __metadata:
     "@streamlit/lib": "workspace:^"
     "@streamlit/protobuf": "workspace:^"
     "@streamlit/utils": "workspace:^"
-    "@swc/plugin-emotion": "npm:^20.0.4"
+    "@swc/plugin-emotion": "npm:^20.0.5"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.3.3"
@@ -3403,7 +3403,7 @@ __metadata:
     tree-kill: "npm:^1.2.2"
     typed-signals: "npm:^3.0.0"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-bundle-analyzer: "npm:^1.3.9"
     vite-plugin-terminal: "npm:^1.4.0"
     vitest: "npm:^5.1.2"
@@ -3418,7 +3418,7 @@ __metadata:
     apache-arrow: "npm:^21.2.0"
     typescript: "npm:^6.0.3"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   languageName: unknown
@@ -3434,7 +3434,7 @@ __metadata:
     axios-mock-adapter: "npm:^2.1.0"
     loglevel: "npm:^1.9.2"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
     vitest-websocket-mock: "npm:^0.8.0"
@@ -3481,7 +3481,7 @@ __metadata:
     "@streamlit/connection": "workspace:^"
     "@streamlit/protobuf": "workspace:^"
     "@streamlit/utils": "workspace:^"
-    "@swc/plugin-emotion": "npm:^20.0.4"
+    "@swc/plugin-emotion": "npm:^20.0.5"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.3.3"
@@ -3561,7 +3561,7 @@ __metadata:
     vega-interpreter: "npm:^2.3.3"
     vega-lite: "npm:6.5.0"
     vfile: "npm:^6.0.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
     vitest-fetch-mock: "npm:^0.4.5"
@@ -3599,7 +3599,7 @@ __metadata:
   resolution: "@streamlit/utils@workspace:utils"
   dependencies:
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   languageName: unknown
@@ -3757,12 +3757,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@swc/plugin-emotion@npm:^20.0.4":
-  version: 20.0.4
-  resolution: "@swc/plugin-emotion@npm:20.0.4"
+"@swc/plugin-emotion@npm:^20.0.5":
+  version: 20.0.5
+  resolution: "@swc/plugin-emotion@npm:20.0.5"
   dependencies:
     "@swc/counter": "npm:^0.1.3"
-  checksum: 10c0/1c4a0811b303035b09818981de093355876749f591f3485b5a66a1ae1ba2ab0725f403a39e8344674cdcaa9c401e9b628c542a2328a816fbfeff5ab718a396f4
+  checksum: 10c0/a9e3c9a045b7dae32e3154e18a7c3cb7d48f2a91fd0c9dd73eb99ff8ba8c0953686941963e2c5a4ab0f5d1b848ae74d87d5ea6a6ae941481bfb3b8ce8e7224a5
   languageName: node
   linkType: hard
 
@@ -7805,7 +7805,7 @@ __metadata:
     typescript: "npm:^6.0.3"
     typescript-v7: "npm:typescript@7.0.2"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vitest: "npm:^5.1.2"
   peerDependencies:
     "@typescript-eslint/utils": ^8.76.0
@@ -12281,14 +12281,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"postcss@npm:^8.5.34":
-  version: 8.5.34
-  resolution: "postcss@npm:8.5.34"
+"postcss@npm:^8.5.35":
+  version: 8.5.35
+  resolution: "postcss@npm:8.5.35"
   dependencies:
     nanoid: "npm:^3.3.20"
     picocolors: "npm:^1.1.1"
-    source-map-js: "npm:^1.2.4"
-  checksum: 10c0/8345019777ceeda8c4a9b8c3155840b591ebb63e1b659762f9ea88f897b3d29dd1d0915fca9359704a515b6d49c3a0761ec77a13d469090979c3b405699960d0
+    source-map-js: "npm:^1.3.0"
+  checksum: 10c0/18ccb23e09799740b784e8ed2d17c0a925f5f200b333da39527b6d97ffeac062eff782215c4421f38cfa7b9d1bc7fbe3e9a7a4f211429e62dd6b3b245d95f70a
   languageName: node
   linkType: hard
 
@@ -13734,10 +13734,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"source-map-js@npm:^1.2.1, source-map-js@npm:^1.2.4":
-  version: 1.2.4
-  resolution: "source-map-js@npm:1.2.4"
-  checksum: 10c0/b0fb346b142e89a19fa3299a259d8c0dc66626321634c30df260b2e8a1d4c1e219a6a28e8d10617cc54e7816d94eff5c4edd96e208172e93efc2c6fd75b111c6
+"source-map-js@npm:^1.2.1, source-map-js@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "source-map-js@npm:1.3.0"
+  checksum: 10c0/c74634dba914a96d6da21a7adb0a9830f5c42d23e9f63ab7d07d13c1668ea152544ae5ea84de0b111e8c7f1830beb6293587c5649c7e896cb06743b23aba4545
   languageName: node
   linkType: hard
 
@@ -13857,7 +13857,7 @@ __metadata:
     react-dom: "npm:^18.2.0"
     typescript: "npm:^6.0.3"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   peerDependencies:
@@ -13899,7 +13899,7 @@ __metadata:
     react-dom: "npm:^18.2.0"
     typescript: "npm:^6.0.3"
     typescript-eslint: "npm:^8.76.0"
-    vite: "npm:^8.4.2"
+    vite: "npm:^8.4.3"
     vitest: "npm:^5.1.2"
     vitest-canvas-mock: "npm:^1.2.0"
   languageName: unknown
@@ -15533,15 +15533,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vite@npm:^8.4.2":
-  version: 8.4.2
-  resolution: "vite@npm:8.4.2"
+"vite@npm:^8.4.3":
+  version: 8.4.3
+  resolution: "vite@npm:8.4.3"
   dependencies:
     fsevents: "npm:~2.3.3"
     lightningcss: "npm:^1.33.0"
     napi-windows-process-start-time: "npm:^0.1.0"
     picomatch: "npm:^4.0.7"
-    postcss: "npm:^8.5.34"
+    postcss: "npm:^8.5.35"
     rolldown: "npm:~1.4.0"
     tinyglobby: "npm:^0.2.17"
   peerDependencies:
@@ -15589,7 +15589,7 @@ __metadata:
       optional: true
   bin:
     vite: bin/vite.js
-  checksum: 10c0/9611054ef118f9dc8ff1799ed3a3fe596620d2b7c976bd3df4ba6ea2ae88c4a3ff4fa1f15e4b6b520a04893101c231152a8eec85c8584d14300cb760ace669a0
+  checksum: 10c0/7e0c7b1e83d0389c26e00b24f68c1c368f3cc3913c29027eee030a1f79e29f134893c7acfe8acefb24c559585f1d6fb22f1858a2b84d0749b272e0b97f3774c8
   languageName: node
   linkType: hard
 
