@@ -421,6 +421,12 @@ jobs:
             core.setOutput('body', body);
             core.setOutput('labels', labels.join(','));
 
+      # A PR-scoped run checks out the source PR, which may not contain request_bot_pr.
+      # The action bundles only committed changes, so this checkout stays out of the PR.
+      - name: Use request_bot_pr from the workflow commit
+        if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
+        run: git checkout "$GITHUB_SHA" -- .github/actions/request_bot_pr
+
       - name: Request PR
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/request_bot_pr

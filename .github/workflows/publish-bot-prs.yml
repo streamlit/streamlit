@@ -195,8 +195,8 @@ jobs:
             const { REQUESTS_DIR, WORKFLOW_NAME, RUN_URL } = process.env;
             const appLogin = 'streamlit-automation[bot]';
             const slackNotifications = ['', 'assets', 'browserslist'];
-            // Bot workflows may set only type and impact labels. Trigger labels such as
-            // ai-final-review stay with automerge-bot-prs.yml.
+            // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
+            // automerge-bot-prs.yml adds ai-final-review itself.
             const isAllowedLabel = (label) =>
               typeof label === 'string' &&
               (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
@@ -263,10 +263,15 @@ jobs:
               const request = readValidatedRequest(dir);
               const { branch, base, base_sha: baseSha, head_sha: headSha } = request;
 
-              // Publishing a run again must not open a second PR.
+              // Publishing a run again must not open a second PR. When an earlier attempt
+              // opened the PR but failed to label it, finish that PR instead.
               const existingPrs = await github.rest.pulls.list({ owner, repo, state: 'open', head: `${owner}:${branch}` });
-              if (existingPrs.data.length > 0) {
-                return { branch, result: `Skipped: ${existingPrs.data[0].html_url} is already open` };
+              const existingPr = existingPrs.data[0];
+              if (existingPr) {
+                if (existingPr.user.login === appLogin && existingPr.head.sha === headSha && existingPr.labels.length === 0) {
+                  return finishPr(request, existingPr);
+                }
+                return { branch, result: `Skipped: ${existingPr.html_url} is already open` };
               }
 
               const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
@@ -279,8 +284,12 @@ jobs:
                 throw new Error(`${baseSha} is not on ${base}`);
               }
 
-              await git('fetch', '--no-tags', '--quiet', '--depth=1', 'origin', baseSha);
+              // The bundle header lists the commits it builds on as `-<sha>` lines. When the
+              // branch merged its base, they include commits older than base_sha.
               const bundle = path.join(dir, 'changes.bundle');
+              const bundleHeader = fs.readFileSync(bundle, 'latin1').split('\n\n', 1)[0];
+              const prerequisites = [...bundleHeader.matchAll(/^-([0-9a-f]{40})/gm)].map((match) => match[1]);
+              await git('fetch', '--no-tags', '--quiet', '--depth=1', 'origin', baseSha, ...prerequisites);
               await git('bundle', 'verify', '--quiet', bundle);
               await git('fetch', '--no-tags', '--quiet', bundle, 'HEAD');
               const fetchedSha = await git('rev-parse', 'FETCH_HEAD');
@@ -323,6 +332,12 @@ jobs:
                 base,
                 body,
               });
+              return finishPr(request, pr);
+            }
+
+            // Labels the new PR and closes the PRs it supersedes.
+            async function finishPr(request, pr) {
+              const { branch } = request;
               // The `autofix` label makes autofix.yml open a PR with formatter fixes, which
               // automerge-bot-prs.yml merges into this branch before it requests the AI
               // final review.
@@ -407,8 +422,8 @@ jobs:
               core.setFailed(`${errors} PR request(s) could not be published.`);
             }
 
-  # Runs apart from the App token, because setup_automation restores caches that other
-  # develop jobs can write.
+  # Runs in its own job, without the App token, because setup_automation restores caches
+  # that other develop jobs can write.
   notify-slack:
     needs: publish
     if: needs.publish.outputs.slack != '' && needs.publish.outputs.slack != '[]'

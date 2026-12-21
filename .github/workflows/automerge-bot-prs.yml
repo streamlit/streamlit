@@ -72,8 +72,9 @@ jobs:
             const botLogin = 'streamlit-automation[bot]';
             const aiReviewPath = '.github/workflows/ai-pr-review.yml';
             // Same rules as autoapprove-dependabot-prs.yml. Label-gated workflows finish as
-            // `skipped`, which counts as passed. Label events cancel each other's runs, so
-            // `cancelled` is not a failure.
+            // `skipped`, which counts as passed. The newest run of each workflow must pass,
+            // but label events cancel each other's runs, so a cancelled check run is not a
+            // failure.
             const passedRunConclusions = ['success', 'skipped', 'neutral'];
             const failedCheckConclusions = ['failure', 'timed_out', 'action_required', 'startup_failure'];
             // GitHub ignores reviews from people without write access, and so does this
@@ -169,13 +170,20 @@ jobs:
                 }
               }
 
-              const checkRuns = await github.paginate(github.rest.checks.listForRef, {
-                owner,
-                repo,
-                ref: sha,
-                filter: 'latest',
-                per_page: 100,
-              });
+              // `filter: 'latest'` still returns one check run per check suite, and each
+              // workflow run has its own suite. Skip the suites of superseded runs.
+              const supersededSuites = new Set(
+                runs.filter((run) => newestRuns.get(run.workflow_id) !== run).map((run) => run.check_suite_id)
+              );
+              const checkRuns = (
+                await github.paginate(github.rest.checks.listForRef, {
+                  owner,
+                  repo,
+                  ref: sha,
+                  filter: 'latest',
+                  per_page: 100,
+                })
+              ).filter((check) => !supersededSuites.has(check.check_suite?.id));
               const unfinishedCheck = checkRuns.find((check) => check.status !== 'completed');
               if (unfinishedCheck) {
                 return { action: 'wait', reason: `check ${unfinishedCheck.name} is still ${unfinishedCheck.status}` };
@@ -230,10 +238,14 @@ jobs:
               const approvals = decisions.filter((review) => review.state === 'APPROVED' && review.commit_id === sha);
 
               if (approvals.length === 0) {
-                // Count only runs that reviewed: an unrelated label starts a run whose jobs
-                // all skip.
+                // Count only the final reviews this workflow requested, and only runs that
+                // reviewed: an `ai-review` label run never approves, and an unrelated label
+                // starts a run whose jobs all skip.
                 const aiReviewRan = runs.some(
-                  (run) => run.path === aiReviewPath && ['success', 'failure'].includes(run.conclusion)
+                  (run) =>
+                    run.path === aiReviewPath &&
+                    run.actor?.login === botLogin &&
+                    ['success', 'failure'].includes(run.conclusion)
                 );
                 if (aiReviewRan) {
                   return { action: 'wait', reason: 'the AI review ran for the head commit without approving it' };
