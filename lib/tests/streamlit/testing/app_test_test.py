@@ -1809,6 +1809,35 @@ def test_stop_in_callback_container_replaces_element() -> None:
     assert [b.key for b in at.button] == ["row_1", "row_2", "container"]
 
 
+def _stop_in_callback_placeholder_script() -> None:
+    import streamlit as st
+
+    def update_and_stop() -> None:
+        st.session_state.clicks = st.session_state.get("clicks", 0) + 1
+        st.session_state.status.text(f"click {st.session_state.clicks}")
+        st.stop()
+
+    st.title("Main")
+    st.session_state.status = st.empty()
+    st.button("Update", key="update", on_click=update_and_stop)
+
+
+def test_stop_in_callback_element_replaces_earlier_write() -> None:
+    """A placeholder that each stopping callback updates keeps only its latest
+    value instead of piling up in the messages the next run starts from.
+    """
+    at = AppTest.from_function(_stop_in_callback_placeholder_script).run()
+    at.button(key="update").click().run()
+    kept_after_one_click = len(at._last_run_msgs)
+
+    at.button(key="update").click().run()
+    at.button(key="update").click().run()
+
+    assert at.text.values == ["click 3"]
+    assert at.title[0].value == "Main"
+    assert len(at._last_run_msgs) == kept_after_one_click
+
+
 def test_session_state_get_returns_script_value() -> None:
     """``AppTest.session_state.get`` returns a key the script set."""
 

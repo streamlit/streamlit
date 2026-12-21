@@ -178,13 +178,19 @@ class LocalScriptRunner(ScriptRunner):
                     for msg in self.forward_msg_queue._queue
                     if id(msg) not in self._msg_ids_kept_at_start
                 ]
-                # A fragment the callbacks drew, such as a dialog's content,
-                # replaces its old content, as in the browser.
+                # An element the callbacks wrote, such as a placeholder's new
+                # value, replaces what was at its position, and a fragment they
+                # drew, such as a dialog's content, replaces its old content,
+                # as in the browser. Repeated clicks then don't grow the kept
+                # messages.
                 replaced = {
                     tuple(msg.metadata.delta_path)
                     for msg in written_by_callbacks
-                    if msg.delta.fragment_id
-                    and msg.delta.WhichOneof("type") == "add_block"
+                    if msg.delta.WhichOneof("type") == "new_element"
+                    or (
+                        msg.delta.fragment_id
+                        and msg.delta.WhichOneof("type") == "add_block"
+                    )
                 }
                 self.forward_msg_queue._queue = [
                     *(

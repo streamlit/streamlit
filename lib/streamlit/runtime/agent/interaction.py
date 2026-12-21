@@ -335,21 +335,28 @@ class AgentSessionClient(SessionClient):
         ]
 
     def _drop_deltas_redrawn_in_callbacks(self) -> None:
-        """Drop older deltas under the fragment containers that a run's widget
-        callbacks wrote before the run stopped in them.
+        """Drop older deltas at or under the elements and fragment containers
+        that a run's widget callbacks wrote before the run stopped in them.
 
-        Nothing reran, so the rest of the page stays. A fragment the callbacks
-        drew, such as the content of a dialog they opened, replaces its old
-        content, so a reopened dialog doesn't keep elements from its previous
-        open. Keep in sync with ``cleanUpFragmentsWrittenInCallbacks`` in
-        frontend/app/src/App.tsx.
+        Nothing reran, so the rest of the page stays. An element the callbacks
+        wrote, such as a toast or a placeholder's new value, replaces what was
+        at its position, so repeated clicks don't grow the buffer. A fragment
+        the callbacks drew, such as the content of a dialog they opened,
+        replaces its old content, so a reopened dialog doesn't keep elements
+        from its previous open. Keep the fragment rule in sync with
+        ``cleanUpFragmentsWrittenInCallbacks`` in frontend/app/src/App.tsx.
         """
         replaced = {
             tuple(msg.metadata.delta_path)
             for run_id, msg in self._deltas
             if run_id == self._run_id
-            and msg.delta.fragment_id
-            and msg.delta.WhichOneof("type") == "add_block"
+            and (
+                msg.delta.WhichOneof("type") == "new_element"
+                or (
+                    msg.delta.fragment_id
+                    and msg.delta.WhichOneof("type") == "add_block"
+                )
+            )
         }
         if not replaced:
             return

@@ -256,6 +256,35 @@ def test_client_replaces_fragments_that_a_stopping_callback_redrew() -> None:
     assert _bodies(client) == ["app", "row 2"]
 
 
+def test_client_replaces_elements_that_a_stopping_callback_rewrote() -> None:
+    """An element a stopping callback writes, such as a placeholder's new
+    value, replaces the earlier write at its position instead of piling up
+    with every click.
+    """
+    client = interaction.AgentSessionClient()
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _block([0, 1]),
+        _markdown([0, 1, 0], "inside the replaced container"),
+        _markdown([0, 2], "value 0"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+    )
+    for run, body in enumerate(["value 1", "value 2", "value 3"], start=2):
+        _write_all(
+            client,
+            _new_session(f"r{run}"),
+            _markdown([0, 1], "element over the container"),
+            _markdown([0, 2], body),
+            _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+        )
+
+    # The container the element replaced is gone too, with its content.
+    assert _bodies(client) == ["app", "element over the container", "value 3"]
+    assert len([msg for msg in client.messages if msg.HasField("delta")]) == 3
+
+
 def _nested_fragment_run(*inner_rows: str) -> list[ForwardMsg]:
     """An outer fragment's container at [0, 1] holding an inner fragment's."""
     return [
