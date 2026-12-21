@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1172,3 +1173,15 @@ def test_uploaded_file_path(app: Page):
 
     expect_prefixed_markdown(app, "Path stable across reruns:", "True")
     expect(app.get_by_test_id("stException")).not_to_be_attached()
+
+    # The test runs on the server's machine, so it can check the copy on disk.
+    copy_path = Path(
+        get_element_by_key(app, "path_copy").get_by_test_id("stText").inner_text()
+    )
+    assert copy_path.is_file()
+
+    path_uploader.get_by_test_id("stFileChipDeleteBtn").click()
+    wait_for_app_run(app)
+
+    # Removing the file deletes the copy together with its directory.
+    wait_until(app, lambda: not copy_path.parent.exists())

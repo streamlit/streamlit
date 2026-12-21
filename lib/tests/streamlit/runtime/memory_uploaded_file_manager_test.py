@@ -170,7 +170,7 @@ def test_get_file_path_sanitizes_file_names(
         # Three bytes per character: the limit is in bytes, and the cut never
         # splits a character.
         ("文" * 100 + ".txt", "文" * 41 + ".txt"),
-        # An overly long suffix isn't treated as an extension.
+        # An overly long suffix counts as part of the stem, not an extension.
         ("report." + "x" * 200, "report." + "x" * 121),
         # A cut that ends at a space doesn't leave a trailing space.
         ("a" * 127 + " bbb", "a" * 127),

@@ -51,7 +51,7 @@ _WINDOWS_RESERVED_NAMES: Final = frozenset(
 
 
 def _safe_file_name(name: str) -> str:
-    """Return the last segment of an upload's name as a file name valid on every OS."""
+    """Return the last segment of an upload's name, sanitized and shortened."""
     base = _PATH_SEPARATORS.split(name)[-1]
     # Windows drops trailing spaces and dots. Stripping them also empties "."
     # and "..".
@@ -100,9 +100,9 @@ class MemoryUploadedFileManager(UploadedFileManager):
     """Holds files uploaded by users of the running Streamlit app.
     This class can be used safely from multiple threads simultaneously.
 
-    Files are kept in memory. ``get_file_path`` also writes a copy of a file to
-    a private temporary directory on first request, and deletes the copy when
-    the file is removed or replaced, or when its session ends.
+    The manager keeps files in memory. ``get_file_path`` also writes a copy of
+    a file to a private temporary directory on first request, and deletes the
+    copy when the file is removed or replaced, or when its session ends.
     """
 
     def __init__(self, upload_endpoint: str) -> None:
@@ -255,7 +255,7 @@ class MemoryUploadedFileManager(UploadedFileManager):
             session_storage = self.file_storage.get(session_id)
             if session_storage is None:
                 return None
-            record = session_storage.get(file_id)
+            record_before_write = session_storage.get(file_id)
             path_before_write = self._file_copies.get(session_id, {}).get(file_id)
 
         if path_before_write is not None and os.path.isfile(path_before_write):
@@ -271,7 +271,8 @@ class MemoryUploadedFileManager(UploadedFileManager):
             session_storage = self.file_storage.get(session_id)
             path_after_write = self._file_copies.get(session_id, {}).get(file_id)
             if session_storage is None or (
-                record is not None and session_storage.get(file_id) is not record
+                record_before_write is not None
+                and session_storage.get(file_id) is not record_before_write
             ):
                 # The session ended, or the file was removed or replaced, while
                 # writing the copy.

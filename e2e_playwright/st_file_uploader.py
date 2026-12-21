@@ -351,3 +351,5 @@ if path_file is not None:
     st.write("Path matches upload:", copy_path.read_bytes() == path_file.getvalue())
     first_path = st.session_state.setdefault("first_copy_path", str(copy_path))
     st.write("Path stable across reruns:", first_path == str(copy_path))
+    with st.container(key="path_copy"):
+        st.text(str(copy_path))
