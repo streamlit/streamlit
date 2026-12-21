@@ -37,14 +37,14 @@ The proto field comments are the source of truth for each field's meaning. The f
 
 ### The `pageProfile` event
 
-`handlePageProfileMsg` in `frontend/app/src/App.tsx` spreads `PageProfile.toObject()` into a `pageProfile` event and adds browser-side values: `numPages`, `pageScriptHash`, `activeTheme`, `browserInfo`, `totalLoadTime` and `receivedMessages`. `totalLoadTime` is in microseconds, from handling the run's `NewSession` message to handling its `PageProfile` message. `receivedMessages` covers the same messages (see [Data size](#data-size)).
+`handlePageProfileMsg` in `frontend/app/src/App.tsx` spreads `PageProfile.toObject()` into a `pageProfile` event and adds browser-side values: `numPages`, `pageScriptHash`, `activeTheme`, `browserInfo`, `totalLoadTime`, `receivedMessages`, `isEmbed`, `embedOptions`, `isOembed` and `pageUrlLength`. `totalLoadTime` is in microseconds, from handling the run's `NewSession` message to handling its `PageProfile` message. `receivedMessages` covers the same messages (see [Data size](#data-size)). `isEmbed` is true when the app runs inside an iframe (`isInChildFrame()`), whether or not `?embed=true` is set. `embedOptions` (the recognized `?embed_options=` values) is read from the URL on each event, and `isOembed` (`?utm_medium=oembed`) is read once when the app loads. `pageUrlLength` is the length of the full browser URL, including the query string and fragment that the page context fields drop, so it shows how close apps get to browsers' URL length limits.
 
 `MetricsManager.buildEventProto` (`frontend/app/src/MetricsManager.ts`) adds fields that every event carries, including:
 
 - **IDs**: the anonymous ID cookie, machine IDs, `reportHash` (a hash of the installation ID and main script path), `appId` and `sessionId`.
 - **Versions and environment**: `source` (`"browser"`), the Streamlit and Python versions, the server OS, `isHello`, `hasDisplay`, `isWebdriver` and `dev`.
 - **Host metadata**, when the host provides it: `hostedAt`, `owner`, `repo`, `branch`, `mainModule` and `creatorId`.
-- **Page context**: URL, title, path, referrer, query string, locale and user agent. `MetricsManager` caps the URL, referrer and query string at `MAX_CONTEXT_URL_LENGTH` and the title at `MAX_CONTEXT_TITLE_LENGTH`. For an oversized same-origin URL or referrer, it drops the query string before truncating.
+- **Page context**: URL, title, path, referrer, locale and user agent. `MetricsManager` always drops the query string and fragment from the URL and referrer, because they can carry tokens or user IDs, and caps both at `MAX_CONTEXT_URL_LENGTH` and the title at `MAX_CONTEXT_TITLE_LENGTH`.
 
 The event schema is `proto/streamlit/proto/MetricsEvent.proto`. Each page profile field is mirrored there under the same name ("Same as PageProfile.x"), because the event is built by spreading the page profile.
 
