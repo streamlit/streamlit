@@ -92,9 +92,9 @@ The view therefore has to talk to the session through tool calls only.
 2. **Let me ask for a change.** The user looks at the chart and asks the model for another
    quarter. The model changes the filter with `interact` and shows the app again, and the
    new view has the updated widgets and chart.
-3. **Check the model's steps.** Each view in the chat keeps the app as it was when the
-   view opened, normally right after the model showed it, so the user can follow how the
-   filters the model set led to the answer.
+3. **Check the model's steps.** While the views stay on screen, each keeps the app as it
+   was when it opened, normally right after the model showed it, so the user can follow
+   how the filters the model set led to the answer.
 
 ## Proposal
 
@@ -161,9 +161,11 @@ show_view(session_id)
 
 #### App-only tools
 
-Two tools have `visibility: ["app"]`, so the model never sees them. The view calls them
-through the host. Each checks the session against the caller's identity, as `show_view`
-does:
+Two tools have `visibility: ["app"]`, so a host that supports MCP Apps hides them from
+the model. A client without that support lists them like any other tool, so each
+description says that the view uses it and the model does not call it. The view calls
+them through the host. Each checks the session against the caller's identity, as
+`show_view` does:
 
 - **`view_load(session_id, cursor)`** returns the messages that show the session as it is
   now. A large session comes in several results, each with the `cursor` of the next, and
@@ -213,14 +215,19 @@ changes only with Streamlit's version and the assets URL.
    calls `interact` again, or shows another view, earlier views in the chat keep what they
    showed, and only a view shown afterwards has the new state. The conversation then reads
    as a history of what the app looked like when each view opened. Timers, such as
-   `st.fragment(run_every=...)`, do not run in a view.
+   `st.fragment(run_every=...)`, do not run in a view. A host that renders a view again,
+   for example when the chat reloads, loads the session as it is then.
 4. **The user cannot change the app.** The view only shows the session. Its widgets are
    disabled, and nothing the user does in it reaches the session.
 
 A session can have any number of views, and the server keeps nothing for them: each
 `view_load` reads the session as it is. A view that is open does not keep the session
 alive, so a session ends after `server.agentSessionTTL` as any agent session does, and the
-view then keeps showing what it loaded. Its media requests fail once the session is gone.
+view then keeps showing what it loaded. Only media the view has already fetched stays
+available. A file can go away while the session is still active, because a later
+`interact` that replaces an image prunes the old file, and a slow view may not have
+fetched it yet. Its media requests also fail once the session is gone. A media element
+whose file could not be fetched shows the browser's broken-image or media-error state.
 
 The view shows the agent session's identity, not the user's: `st.user` is whatever the
 agent session has, which is anonymous unless a proxy maps identity into the agent API.
@@ -241,6 +248,10 @@ the model never needs a report of changes made in the view.
   that decodes vector map tiles, so the default basemap of `st.map` and `st.pydeck_chart`
   is drawn from raster tiles of the same Carto style. A map with a basemap from another
   provider needs that provider's host declared, which this version does not do.
+  `st.plotly_chart` map traces (`scatter_map`, `choropleth_map`, `density_map`, and the
+  `*mapbox` traces Streamlit rewrites to them) are not covered. Plotly draws both their
+  basemap and their data through MapLibre, which needs the blocked worker, so they
+  degrade and are expected to show an empty map.
 - **Elements the sandbox blocks fail in place.** The host's sandbox blocks some things a
   browser allows, and the rest of the app keeps working. In the first release this
   covers `st.graphviz_chart`, which needs WebAssembly; custom components, which load
@@ -248,8 +259,11 @@ the model never needs a report of changes made in the view.
   and page navigation, which need paths the view does not have. They fail as they would in
   a browser that blocks them. A note in their place is a follow-up.
 - **Lazy dataframes show their first rows.** A lazy `st.dataframe` shows the rows it sent
-  with the page. Rows it would fetch while scrolling or sorting need a request the
-  read-only view does not send, so they show as loading and then as an error cell.
+  with the page. In v1, scrolling or sorting it cannot fetch more rows, because that
+  request needs the session and the read-only view drops it. Rows past the first chunk
+  show loading cells for up to two minutes, the frontend's timeout for a chunk request,
+  and then "Failed to load data" error cells. This is a known limitation
+  ([open question 8](#open-questions)).
 - **A clear note** when the session has expired and the view needs it for something it did
   not load yet, such as a media file. The model starts a new session with `interact` and
   shows that.
@@ -304,18 +318,22 @@ into the session.
   has no tool that changes the session. `interact` and `get_data` are marked
   `visibility: ["model"]`, so a host that follows the MCP Apps rules refuses them to the
   view. A host that ignores visibility lets the view call them, and the model holds the
-  same session through `interact` already. Password inputs are replayed empty.
+  same session through `interact` already. Password inputs are replayed empty, and so
+  are the server's script path and installation IDs, which the frontend only hashes,
+  for metrics and to tell apps apart. Hosts can log tool results.
 - **App-authored scripts can post chat messages as the user. This is a known risk that
   needs explicit security sign-off.** Scripts in app content, such as `st.html` with
   `unsafe_allow_javascript` or `st.markdown` with `unsafe_allow_html`, run in the view's
   frame as in a browser. A script there can post every MCP Apps message the view can,
-  including `ui/message`. The MCP Apps spec tells hosts to add that message to the
-  conversation with the role it names and leaves asking the user optional. A conforming
-  host can therefore put app-authored text into the chat as a `role: "user"` message.
-  That is not the same as app content in an `interact` result: the model reads a tool
-  result as untrusted data, but a user message as the user's instruction. Mitigations
-  are a host setting that asks the user before a view's message is sent, and a possible
-  follow-up that stops app scripts from running in the view
+  including `ui/message` and `ui/update-model-context`. The MCP Apps spec tells hosts to
+  add a `ui/message` to the conversation with the role it names and leaves asking the
+  user optional. A conforming host can therefore put app-authored text into the chat as
+  a `role: "user"` message. `ui/update-model-context` puts app-authored text into the
+  model's context in the same way, without a message the user sees. That is not the
+  same as app content in an `interact` result: the model reads a tool result as
+  untrusted data, but a user message as the user's instruction. Mitigations are a host
+  setting that asks the user before a view's message or context update is sent, and a
+  possible follow-up that stops app scripts from running in the view
   ([open question 7](#open-questions)).
 - **Little loads from outside.** The view declares the origin of the assets URL and the
   default basemap's host, so the host's policy lets it load from nothing else. The
@@ -331,7 +349,8 @@ into the session.
   already knows.
 - **Tool results stay untrusted.** The view tools' text is Streamlit's own, and the
   model reads app content in tool results only through `interact` and `get_data`. App
-  scripts that post `ui/message` are the exception described above.
+  scripts that post `ui/message` or `ui/update-model-context` are the exception
+  described above.
 
 ### Rollout
 
@@ -505,11 +524,16 @@ This is the design of [#18262](https://github.com/streamlit/streamlit/pull/18262
    should check the client's `io.modelcontextprotocol/ui` capability before registering UI
    tools. The revision rule against a per-connection tool list rules that out, so the tools
    are always listed, and a client without support gets only the text result.
-7. **Is the `ui/message` risk acceptable for v1?** App scripts in the view can post a
-   message that a conforming host adds to the chat as the user's, see
-   [Security](#security). This needs a decision by the maintainers and a security
-   sign-off: accept it with the host's consent setting as the mitigation, or stop app
-   scripts from running in the view, which would also break apps whose HTML needs them.
+7. **Is the `ui/message` and `ui/update-model-context` risk acceptable for v1?** App
+   scripts in the view can post a message that a conforming host adds to the chat as
+   the user's, or text it adds to the model's context, see [Security](#security). This
+   needs a decision by the maintainers and a security sign-off: accept it with the
+   host's consent setting as the mitigation, or stop app scripts from running in the
+   view, which would also break apps whose HTML needs them.
+8. **What should a lazy dataframe show in the view?** Rows past its first chunk show
+   loading cells and then error cells, see [What the user sees](#what-the-user-sees). A
+   labeled preview that turns off scrolling past the loaded rows and sorting, or a note
+   that the view shows only the first rows, would be clearer. It is not part of v1.
 
 ## Checklist
 

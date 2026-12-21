@@ -118,7 +118,9 @@ on:
 - `tools/list` adds `show_view`, `view_load` and `view_media`. `show_view` has
   `_meta.ui.resourceUri: "ui://streamlit/view"` and the read-only annotations. The two
   app-only tools have `_meta.ui.visibility: ["app"]` and no `resourceUri`, since a host
-  renders a view for every call of a tool that names one. `interact` and `get_data` gain
+  renders a view for every call of a tool that names one. A client without MCP Apps
+  support ignores `_meta` and lists them like any other tool, so their descriptions say
+  that the view uses them and the model does not call them. `interact` and `get_data` gain
   `_meta.ui.visibility: ["model"]`, so a host that follows the MCP Apps rules refuses them
   to the view.
 - `resources/list` returns the view as the only resource, and `resources/read` returns it
@@ -151,8 +153,20 @@ connection error, see [Starting the view](#starting-the-view).
   default, so each widget element whose proto has `set_value` and a `value`, `raw_value`
   or `raw_values` field carries the session's current value for its ID. Other widgets show
   their defaults.
-- **Passwords.** A password `st.text_input` is replayed without its `default` and value,
-  as the agent API never reports a password. Tool results can be logged by the host.
+- **What is sent.** The session's buffer holds the latest message of each standing kind,
+  such as `new_session`, the page config, the page list, session events and
+  `script_finished`, and the deltas of the current page. `view_load` sends exactly
+  these, unchanged except for the widget values above and the fields below. Tool
+  results can be logged by the host, so it blanks what the view does not need:
+  - A password `st.text_input` is replayed without its `default` and value, as the
+    agent API never reports a password.
+  - `new_session` is replayed without `main_script_path` and the installation IDs in
+    `initialize.user_info` (`installation_id`, `installation_id_v3`,
+    `installation_id_v4`). The frontend only hashes them, for metrics and to tell apps
+    apart, and a view receives a single `new_session`. The rest of `new_session` stays,
+    because the frontend renders from it: the script's file name, the config, the
+    theme, the pages, the page and script hashes, the `AppSession` ID, and the
+    environment info and session status a browser gets as well.
 - **Cursor.** The `cursor` of a result names the position of the next message and the run
   the load started from, which is when the session's last run finished. If a run finishes
   between two calls, the next call is refused with `invalid_request`, and the view shows
@@ -160,7 +174,8 @@ connection error, see [Starting the view](#starting-the-view).
   yet shows what a browser shows during that run. The first call fixes the snapshot, so
   the view shows the session as it was when the view opened. If the model finishes
   another `interact` between `show_view` and that call, the view shows the newer state,
-  because `show_view` is not bound to a run.
+  because `show_view` is not bound to a run. A host that renders the view again starts a
+  new load, which shows the session as it is then.
 - **No lock and no app code on the event loop.** The call runs no script and no
   callback, so it takes no lock. It reads the buffered messages on the event loop, where
   the runtime writes them. It reads the widget values and encodes everything in a worker
@@ -204,7 +219,10 @@ from a template:
 
 `{assets}` is the assets URL with a trailing slash, HTML-escaped for the attributes.
 `{assets_json}` is the same URL as a JSON string, with `</` escaped so it cannot end the
-script. The result's `_meta.ui` carries:
+script. The result is `{"contents": [{"uri", "mimeType", "text", "_meta"}]}`, with the
+view as its only content item, `mimeType` `text/html;profile=mcp-app`, and the shell as
+`text`. Hosts read the view's metadata from that item, not from the result, so
+`result.contents[0]._meta.ui` carries:
 
 - `prefersBorder: true`
 - `csp.resourceDomains`: the assets URL's origin and the map host
@@ -268,8 +286,10 @@ characters, since a host may refuse a result of several megabytes. `part` is 0-b
 it defaults to `0`, and a part outside `0` to `parts - 1` is refused with
 `invalid_request`. The lookup does not check which session holds the file. A file ID
 is derived from the file's content, so a caller can only name a file it already knows,
-as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, and any file when a deployment
-plugs in its own media storage, which cannot return files, is refused with an error.
+as with the `/media/` route. A file over `MAX_MEDIA_BYTES`, a new constant of
+200,000,000 bytes, is refused with `invalid_request`. So is any file when a
+deployment plugs in its own media storage, which cannot return files, and a URL that
+names no file the app still has.
 Nothing else is served through it: not the frontend, fonts, or icons, which load from the
 assets URL.
 
@@ -326,7 +346,11 @@ name `http://streamlit-view.invalid/media/<file>`, where nothing is served. A
 `poster` of `video`, whose URL starts with that prefix, reads the file with `view_media`,
 and sets the attribute to a `data:` URL. A media element is told to load again when its
 `source` changes. Reads are cached by URL, and a failed read is tried again the next time
-an element asks. `data:` images and audio were verified in Cursor.
+an element asks. Only files the view has already read stay available to it. A later
+`interact` that replaces a file prunes the old one from media storage, possibly before a
+slow view reads it, and an expired session takes its files with it. The read then
+fails, and the element keeps its unreachable URL, so it shows the browser's
+broken-image or media-error state. `data:` images and audio were verified in Cursor.
 
 This means no element changes for media, and no `useDownloadUrl`-style hook.
 
@@ -348,10 +372,17 @@ the Mapbox hosts.
 Elements that cannot work in the sandbox fail as they do in a browser that blocks them:
 GraphViz (WebAssembly), custom components v1 (nested frames from the app's origin), and
 bidirectional components (module URLs from the app's origin). Uploads, `st.login`, and
-page navigation need paths the view does not have yet. A lazy `st.dataframe` shows its
-initial chunk, and the chunks it requests while scrolling or sorting go out as backend
-operations that the bridge drops, so those rows show loading cells until the request
-times out and then error cells. A visible note in place of these elements, as the
+page navigation need paths the view does not have yet. Plotly map traces
+(`scattermap`, `choroplethmap`, `densitymap`, and the `*mapbox` traces that
+`mapboxCompat.ts` rewrites to them) draw their Carto vector basemap and their data
+through plotly.js's bundled MapLibre. That needs the blocked worker, and
+`overrideMapStyle` reaches only `DeckGlJsonChart`, so these traces degrade and are
+expected to show an empty map. A lazy `st.dataframe` shows its initial chunk. The
+chunks it requests while scrolling or sorting go out as backend operations that the
+bridge drops, so those rows show loading cells until the chunk request times out after
+120 seconds (`DATAFRAME_CHUNK_REQUEST_TIMEOUT_MS` in `BackendOperationClient`) and then
+"Failed to load data" error cells. v1 accepts this as a known limitation (product spec
+open question 8). A visible note in place of these elements, as the
 capability flags of [#18262](https://github.com/streamlit/streamlit/pull/18262) would
 give, is a follow-up, as the product spec says.
 
