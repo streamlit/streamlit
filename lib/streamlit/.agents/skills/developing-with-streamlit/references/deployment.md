@@ -25,7 +25,7 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 Every hop between the browser and Streamlit (CDN, load balancer, ingress, reverse proxy, corporate proxy) must allow:
 
 - **WebSocket upgrades.** `Upgrade` and `Connection` are hop-by-hop headers, so each proxy must forward them explicitly and use HTTP/1.1 toward its upstream. Response caching on the app's route and TLS-inspecting corporate proxies often break the upgrade. Symptom: the page loads, but the app never connects.
-- **The browser's `Host` header.** The server refuses a WebSocket whose `Origin` doesn't match its `Host` (close code 1008), unless `server.corsAllowedOrigins` lists that origin. Forward the original `Host`, or list the public origin.
+- **The browser's `Host` header.** The server rejects the WebSocket handshake (HTTP 403, with a "disallowed Origin or Host header" warning in its log) when the `Origin` hostname doesn't match `Host` and `server.corsAllowedOrigins` doesn't list it, or when `server.allowedHosts` is set and doesn't list `Host`. Forward the original `Host`, or list the public origin.
 - **Idle timeouts longer than the ping interval.** Pings reset idle timers, so an idle timeout well above 30 seconds works with the default interval. Lower `server.websocketPingInterval` only when a hop's idle timeout can't be raised.
 - **No short limit on total duration.** Some hops cap how long one request or connection may last, however active it is: request timeouts on serverless and container platforms, backend or stream timeouts on load balancers, and periodic restarts of edge and proxy nodes. Pings don't help here. Raise the limit as far as the platform allows, and expect a reconnect at that interval.
 - **Request bodies up to `server.maxUploadSize`**, or file uploads fail.
@@ -56,7 +56,7 @@ Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<
 - **Security defaults:** keep `server.enableXsrfProtection` and `server.enableCORS` on, and fix proxy problems by forwarding headers or listing origins instead. Set `server.allowedHosts` to the public hostnames to guard against DNS rebinding. Terminate TLS at the proxy; `server.sslCertFile` isn't meant for production.
 - **Identity headers:** with `server.trustedUserHeaders`, the proxy must set those headers and strip copies the client sent. Anyone who can reach Streamlit directly can otherwise claim any identity.
 - **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `redirect_uri` to the public URL.
-- **Metrics:** `/_stcore/metrics` reports sessions, caches, and memory without authentication. Scrape it from inside your network, and block it at the public edge if those numbers shouldn't be public.
+- **Metrics:** `/_stcore/metrics` reports session and cache statistics without authentication. Scrape it from inside your network, and block it at the public edge if those numbers shouldn't be public.
 - **Performance:** install `streamlit[performance]` for a faster HTTP parser and event loop, and bound cache growth (see `performance.md`).
 
 ## Long-running work
@@ -64,7 +64,7 @@ Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<
 A script run belongs to one browser connection. A dropped connection stops it, the reconnect reruns it from the top, and a new session can't see it. Keep script runs short:
 
 - Hand work that takes longer than a few seconds to a job queue, a worker service, or the warehouse's asynchronous queries, and poll for the result in a fragment.
-- Keep the job ID in `st.session_state`, or in `st.query_params` so that a new session can find the job again.
+- Keep the job ID in `st.query_params`, so that a new session after a restart or deploy can find the job again, or in `st.session_state` if a new session may start over.
 - Store results outside the session (a database, object storage, or a global `@st.cache_data` function) so a rerun or a new session reads them instead of recomputing.
 
 ```python
@@ -73,12 +73,12 @@ import streamlit as st
 from jobs import get_job, submit_job  # Your job queue or warehouse client
 
 if st.button("Build report"):
-    st.session_state.job_id = submit_job("report")
+    st.query_params["job_id"] = submit_job("report")
 
 
 @st.fragment(run_every="5s")
 def report_status():
-    job_id = st.session_state.get("job_id")
+    job_id = st.query_params.get("job_id")
     if job_id is None:
         return
     job = get_job(job_id)
@@ -93,7 +93,7 @@ report_status()
 
 ## Diagnosing disconnects
 
-- The browser console logs each WebSocket close with its close code. Code 1006 means the connection closed without a WebSocket close frame, usually because a proxy, load balancer, or the network dropped it.
+- The browser console logs each WebSocket close with its close code. Code 1006 means the connection closed without a WebSocket close frame, usually because a proxy, load balancer, or the network dropped it. The server reports the same drop as 1005 or 1006.
 - The server logs a warning when a dropped connection stops a script run, with the close code and how long the connection lasted.
 - Connections that drop after the same duration point to a timeout on one hop. Compare that duration with each hop's idle and total-duration limits.
 - To find the hop, connect to the container directly (for example with port forwarding) and compare it with the public URL.

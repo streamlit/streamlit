@@ -433,9 +433,9 @@ def _warn_if_close_stops_script_run(
     _LOGGER.warning(
         "The browser connection closed (code %s) after %d seconds while a script "
         "run was in progress. The run was stopped, and the script reruns from the "
-        "top when the browser reconnects. If connections close at a regular "
-        "interval, check the idle and connection timeouts of any proxy or load "
-        "balancer in front of Streamlit.",
+        "top when the browser reconnects. If connections close after the same "
+        "duration each time, check the idle and total-duration timeouts of each "
+        "proxy or load balancer in front of Streamlit.",
         close_code,
         connected_seconds,
     )

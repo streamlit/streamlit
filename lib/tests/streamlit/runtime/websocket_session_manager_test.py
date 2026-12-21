@@ -109,6 +109,21 @@ class WebsocketSessionManagerTests(unittest.TestCase):
 
         assert session_info.session.id == "my_session_id"
 
+    def test_session_id_override_closes_stored_session_with_same_id(self) -> None:
+        """Reusing a stored session's ID shuts that session down before the new one."""
+        self.connect_session(session_id_override="my_session_id")
+        old_session = self.session_mgr.get_session_info("my_session_id").session
+        self.session_mgr.disconnect_session("my_session_id")
+        assert self.session_mgr._session_storage.get("my_session_id") is not None
+
+        self.connect_session(session_id_override="my_session_id")
+
+        new_session = self.session_mgr.get_session_info("my_session_id").session
+        assert new_session is not old_session
+        assert old_session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert new_session._state != AppSessionState.SHUTDOWN_REQUESTED
+        assert self.session_mgr._session_storage.get("my_session_id") is None
+
     def test_connect_session_on_invalid_session_id(self):
         """Test that connect_session gives us a new session if existing_session_id is invalid."""
         session_id = self.connect_session(existing_session_id="not a valid session")

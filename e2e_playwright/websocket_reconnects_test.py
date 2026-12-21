@@ -86,6 +86,8 @@ def test_retain_session_state_when_websocket_connection_drops_and_reconnects(
 
         wait_for_app_run(app)
         expect_markdown(app, f"count: {expected_count}")
+        # A reconnect to the same session keeps its session-scoped caches.
+        expect_markdown(app, "session resource creations: 1")
 
 
 def test_reruns_script_when_interrupted_by_websocket_disconnect(

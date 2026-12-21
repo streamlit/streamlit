@@ -886,7 +886,7 @@ class TestWebsocketHandlerInterruptedRunWarning:
         ("close_code", "is_script_running", "is_current_client", "expect_warning"),
         [
             (1006, True, True, True),
-            (1011, True, True, True),
+            (1005, True, True, True),
             (1001, True, True, False),
             (1012, True, True, False),
             (1006, False, True, False),
@@ -894,7 +894,7 @@ class TestWebsocketHandlerInterruptedRunWarning:
         ],
         ids=[
             "abnormal-close-during-run",
-            "ping-timeout-during-run",
+            "connection-lost-during-run",
             "browser-left-page",
             "server-restart",
             "no-run-in-progress",

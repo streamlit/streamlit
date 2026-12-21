@@ -28,8 +28,9 @@ class MemorySessionStorage(SessionStorage):
     """A SessionStorage that stores sessions in memory.
 
     At most maxsize sessions are stored with a TTL of ttl seconds. This class is a
-    thin wrapper around a TTLCache that complies with the SessionStorage protocol,
-    and it shuts down each session whose TTL runs out.
+    thin wrapper around a TTLCache that complies with the SessionStorage protocol.
+    It shuts down each session it drops, whether its TTL ran out or a full storage
+    evicted it as the least recently used.
 
     Call it only from the event loop thread, where its expiry timer also runs.
     """
@@ -55,6 +56,7 @@ class MemorySessionStorage(SessionStorage):
             exceeded this number, either
             - an expired entry is removed, or
             - the least recently used entry is removed (if no entries have expired).
+            Either way, the removed session is shut down.
 
         ttl_seconds
             The time in seconds for an entry added to a MemorySessionStorage to live.
@@ -78,7 +80,7 @@ class MemorySessionStorage(SessionStorage):
         if session_id not in self._cache and len(self._cache) >= self._cache.maxsize:
             _shut_down_sessions([self._cache.popitem()])
         self._cache[session_id] = session_info
-        self._schedule_expiry()
+        self._schedule_expiry(saved_session_id=session_id)
 
     def delete(self, session_id: str) -> None:
         del self._cache[session_id]
@@ -86,7 +88,7 @@ class MemorySessionStorage(SessionStorage):
     def list(self) -> list[SessionInfo]:  # ty: ignore[invalid-type-form]
         return list(self._cache.values())
 
-    def _schedule_expiry(self) -> None:
+    def _schedule_expiry(self, saved_session_id: str | None = None) -> None:
         """Schedule a timer that shuts down the oldest session once it expires.
 
         The cache removes expired entries only on writes, so without this timer,
@@ -97,7 +99,9 @@ class MemorySessionStorage(SessionStorage):
         # oldest entry expires.
         if self._expiry_timer is not None:
             return
-        oldest_session_id = next(iter(self._cache), None)
+        # Iterating the cache skips expired entries, so fall back to the session
+        # that was just saved: with a TTL of 0, it has already expired.
+        oldest_session_id = next(iter(self._cache), saved_session_id)
         if oldest_session_id is None:
             return
         expires_at = self._cache.expiration(oldest_session_id)
@@ -114,6 +118,7 @@ class MemorySessionStorage(SessionStorage):
         )
 
     def _expire_sessions(self) -> None:
+        """Shut down the sessions whose TTL has run out, then schedule the next."""
         self._expiry_timer = None
         _shut_down_sessions(self._cache.expire())
         self._schedule_expiry()

@@ -24,9 +24,8 @@ from streamlit.runtime.memory_session_storage import MemorySessionStorage
 class MemorySessionStorageTest(unittest.TestCase):
     """Test MemorySessionStorage.
 
-    These tests are intentionally extremely simple to ensure that we don't just end up
-    testing TTLCache. We try to just verify that we've wrapped TTLCache
-    correctly, and in particular we avoid testing cache expiry functionality.
+    These tests check that MemorySessionStorage wraps TTLCache correctly. The
+    module-level tests below cover how it shuts down the sessions it drops.
     """
 
     def test_uses_ttl_cache(self):
@@ -185,3 +184,21 @@ def test_save_shuts_down_session_evicted_from_full_storage() -> None:
     oldest.session.shutdown.assert_called_once()
     middle.session.shutdown.assert_not_called()
     assert store.get("oldest") is None
+
+
+@patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
+def test_timer_is_scheduled_for_session_saved_with_zero_ttl(
+    mock_get_running_loop: MagicMock,
+) -> None:
+    """A session saved with a TTL of 0 is shut down by the next timer tick."""
+    loop = mock_get_running_loop.return_value
+    clock = _FakeClock()
+    store = MemorySessionStorage()
+    store._cache = TTLCache(maxsize=128, ttl=0, timer=clock)
+    session_info = _create_session_info("expired-on-save")
+
+    store.save(session_info)
+
+    loop.call_later.assert_called_once_with(0, store._expire_sessions)
+    store._expire_sessions()
+    session_info.session.shutdown.assert_called_once()

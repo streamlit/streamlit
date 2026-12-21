@@ -1354,9 +1354,9 @@ _create_option(
         that was in progress when the connection closed, and the script reruns
         after the browser reconnects.
 
-        The server may choose to clean up session state, uploaded files, etc
-        for a given session with no active websocket connection at any point
-        after this time has passed. If you are using load balancing or
+        Once this time has passed, the server shuts the session down and
+        releases its session state, uploaded files, and session-scoped caches.
+        If you are using load balancing or
         replication in your deployment, you must enable session stickiness
         in your proxy to guarantee reconnection to the existing session. For
         more information, see https://docs.streamlit.io/replication.

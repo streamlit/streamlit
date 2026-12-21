@@ -826,7 +826,7 @@ class AppSession:
 
     @property
     def is_script_running(self) -> bool:
-        """Whether a script run is in progress."""
+        """Whether a script run, including a fragment run, is in progress."""
         return self._state == AppSessionState.APP_IS_RUNNING
 
     @property

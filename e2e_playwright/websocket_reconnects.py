@@ -36,3 +36,16 @@ if f := st.file_uploader("Upload a file"):
 
 if img := st.camera_input("Take a picture"):
     st.image(img)
+
+if "session_resource_creations" not in st.session_state:
+    st.session_state.session_resource_creations = 0
+
+
+@st.cache_resource(scope="session")
+def create_session_resource() -> object:
+    st.session_state.session_resource_creations += 1
+    return object()
+
+
+create_session_resource()
+st.write(f"session resource creations: {st.session_state.session_resource_creations}")
