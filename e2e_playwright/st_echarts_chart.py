@@ -1030,8 +1030,9 @@ with st.container(key="c_diverging_visual_map"):
         height=_HEIGHT,
     )
 
-# The theme outlines a preselected treemap tile, sunburst segment, and pie
-# slice in the text color, and separates pie slices with the app background.
+# The theme outlines a preselected treemap tile and sunburst segment in the
+# text color. The preselected pie slice moves out without an outline, and the
+# app background separates the pie slices.
 _selected_items: list[dict[str, Any]] = [
     {"name": "Alpha", "value": 40},
     {"name": "Beta", "value": 30, "selected": True},

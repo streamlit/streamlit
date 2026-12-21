@@ -392,7 +392,6 @@ describe("buildStreamlitEChartsTheme", () => {
     "sankey",
     "graph",
     "sunburst",
-    "pie",
   ])("outlines a selected %s item in the body text color", seriesType => {
     // ECharts' fixed near-black outline barely shows in dark mode.
     for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
@@ -405,7 +404,15 @@ describe("buildStreamlitEChartsTheme", () => {
     }
   })
 
-  it.each(["heatmap", "funnel", "sunburst", "pie"])(
+  it("keeps ECharts' select style on pies, whose selected slice moves out", () => {
+    const pie = buildStreamlitEChartsTheme(theme).pie as Record<
+      string,
+      unknown
+    >
+    expect(pie).not.toHaveProperty("select")
+  })
+
+  it.each(["heatmap", "funnel", "sunburst"])(
     "outlines a selected %s item 2px wide over its 1px background separator",
     seriesType => {
       for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
@@ -986,7 +993,11 @@ describe("Streamlit theme resolved by ECharts", () => {
     expect(series(0).get(["itemStyle", "borderColor"])).toBe(colors.bgColor)
     // ECharts' own 1px pie border width is kept.
     expect(series(0).get(["itemStyle", "borderWidth"])).toBe(1)
-    expect(series(0).get(["select", "itemStyle", "borderWidth"])).toBe(2)
+    // A selected slice keeps ECharts' offset and gets no outline.
+    expect(series(0).get("selectedOffset")).toBe(10)
+    expect(
+      series(0).get(["select", "itemStyle", "borderWidth"])
+    ).toBeUndefined()
     expect(series(1).get(["itemStyle", "borderColor"])).toBe("#e45756")
   })
 

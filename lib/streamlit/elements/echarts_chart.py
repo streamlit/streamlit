@@ -1387,9 +1387,10 @@ class EChartsMixin:
             the chart has a ``min`` and ``max`` centered on zero (for example
             ``-1`` and ``1``). Sankey nodes skip sequential colors with less
             than 3:1 contrast against the background but keep at least two
-            colors. Selected items are outlined in the theme's text color.
-            Font configuration options are also applied, and long tooltip
-            numbers are shortened unless you set ``tooltip.valueFormatter`` or
+            colors. Selected items are outlined in the theme's text color,
+            except pie slices, which move out of the pie. Font configuration
+            options are also applied, and long tooltip numbers are shortened
+            unless you set ``tooltip.valueFormatter`` or
             ``tooltip.formatter`` (see the formatting note above). Time, value,
             and log axes hide tick labels that would overlap. To show every
             label on an axis, add ``"hideOverlap": False`` to its

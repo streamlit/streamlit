@@ -433,9 +433,11 @@ export function buildStreamlitEChartsTheme(
     fontSize: bodyFontSize,
   }
   // ECharts outlines a selected item in a fixed dark gray that disappears on a
-  // dark background, and doesn't outline a selected pie slice, sunburst
-  // segment, or treemap tile at all. Body text stays near-black in light mode
-  // and turns light in dark mode, so the outline stays visible in both.
+  // dark background, and doesn't outline a selected sunburst segment or
+  // treemap tile at all. Body text stays near-black in light mode and turns
+  // light in dark mode, so the outline stays visible in both. Pies keep
+  // ECharts' select style: a selected slice moves out of the pie, which
+  // already shows the selection.
   // `selectStyle` sets only the color and keeps ECharts' own outline width;
   // `separatedSelectStyle` below widens it.
   const selectStyle = {
@@ -446,8 +448,8 @@ export function buildStreamlitEChartsTheme(
     },
   }
   // A 1px border in the app background color separates heatmap cells, funnel
-  // stages, sunburst segments, and pie slices. A selected item's outline
-  // replaces that border, so a 1px outline would only recolor the gap.
+  // stages, and sunburst segments. A selected item's outline replaces that
+  // border, so a 1px outline would only recolor the gap.
   const separatedSelectStyle = {
     select: {
       itemStyle: {
@@ -691,7 +693,6 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
-      ...separatedSelectStyle,
     },
     // Tree labels default to dark text with a white halo, which smears on a
     // dark background. The node markers keep ECharts' hollow default: their
