@@ -40,9 +40,10 @@ message PageProfile {
   // "project" (the in-app installer's resolved root — the nearest
   // ``.agents``/``.claude`` or ``.git`` ancestor — when different from both
   // ``app`` and ``repo``). Harnesses
-  // are "agents", "claude", "codex", "cortex", "cursor", "gemini", and
-  // "opencode" (each uses its own skills directory convention). Skills are
-  // "developing-with-streamlit" and "finding-streamlit-skills".
+  // are "agents", "claude", "codex", "copilot", "cortex", "cursor", "devin",
+  // "gemini", and "opencode" (each uses its own skills directory convention).
+  // Skills are "developing-with-streamlit" and
+  // "developing-with-streamlit-in-snowflake".
   // Empty when no bundled skills are installed.
   repeated string installed_skills = 13;
   // Agent harnesses detected on the user's system, identified by the

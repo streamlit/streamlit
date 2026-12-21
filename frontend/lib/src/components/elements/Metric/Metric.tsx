@@ -39,7 +39,9 @@ import { Metric as MetricProto, type streamlit } from "@streamlit/protobuf"
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
+import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
@@ -77,27 +79,31 @@ const LARGE_DATASET_POINT_THRESHOLD = 1000
  * bottom of the visible range). A series that merely touches zero (e.g.
  * `[-2, -1, 0]`) does not cross it and still anchors to the data minimum. The
  * returned value is always within `[dataMin, dataMax]`, which keeps it from
- * expanding the `zero: false` y-scale.
+ * expanding the `zero: false` y-scale. It ignores non-finite values, which
+ * the chart draws as gaps, and is `0` if there are no finite values.
  *
  * Uses a single pass instead of `Math.min(...chartData)` to avoid a potential
  * argument-spread `RangeError` on very large datasets.
  */
 function getAreaChartBaseline(chartData: number[]): number {
-  if (chartData.length === 0) {
-    // Defensive fallback: an empty dataset has no meaningful baseline, so
-    // return `0` to keep the `y2` datum a valid finite number.
-    return 0
-  }
-
-  let dataMin = chartData[0]
-  let dataMax = chartData[0]
+  let dataMin = Infinity
+  let dataMax = -Infinity
   for (const value of chartData) {
+    if (!Number.isFinite(value)) {
+      continue
+    }
     if (value < dataMin) {
       dataMin = value
     }
     if (value > dataMax) {
       dataMax = value
     }
+  }
+
+  if (dataMin > dataMax) {
+    // No finite values (e.g. all NaN): return `0`, because a non-finite `y2`
+    // datum breaks the chart. Vega's parser throws on ±Infinity.
+    return 0
   }
 
   return dataMin < 0 && dataMax > 0 ? 0 : dataMin
@@ -152,7 +158,13 @@ export function getMetricChartSpec(
     width: Math.round(availableWidth),
     height: Math.round(convertRemToPx(METRIC_CHART_HEIGHT)),
     data: {
-      values: data.map((value, index) => ({ x: index, y: value })),
+      // Non-finite values become `null`, which Vega-Lite draws as a gap.
+      // Infinite values would otherwise break the y-scale of line and area
+      // charts.
+      values: data.map((value, index) => ({
+        x: index,
+        y: Number.isFinite(value) ? value : null,
+      })),
     },
     layer: [
       {
@@ -353,6 +365,8 @@ function Metric({
   } = element
 
   const hasChartData = chartData.length > 0
+  useHideVegaTooltipOnTouchScroll(hasChartData)
+
   // Re-attach ResizeObserver when the chart container remounts. Otherwise an
   // empty-to-data transition keeps width at the -1 fallback and vega-embed never runs.
   const { width: chartWidth, elementRef: chartContainerRef } =
@@ -420,6 +434,9 @@ function Metric({
         renderer: "svg",
         ast: true,
         expr: expressionInterpreter,
+        // Drop the hover highlight layer from the x/y domains. It's empty
+        // until hovered, so Vega would log "Infinite extent" warnings for it.
+        patch: pruneRedundantDomainFields,
         tooltip: {
           theme: "custom",
           formatTooltip: (value: { y: number }) => {

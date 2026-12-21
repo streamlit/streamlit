@@ -50,7 +50,7 @@ Represents a single browser tab or agent API session.
 2. Creates `AppSession` (ScriptRunner starts when the first `rerun_script` BackMsg arrives)
 3. Widget interaction -> `handle_backmsg()` -> `request_rerun()`
 4. Script produces ForwardMsgs -> queued -> flushed to browser
-5. WebSocket disconnects -> cleanup
+5. WebSocket disconnects -> script run stopped, session stored for reconnect and shut down if the browser doesn't return in time (see [Session reconnection](#session-reconnection))
 
 An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` validates against the session's last snapshot. When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
 
@@ -210,6 +210,8 @@ Browser connects -> Runtime.connect_session()
                  -> Browser disconnects -> Runtime.disconnect_session()
 ```
 
+When the browser or network closes the connection with a code other than 1001 (page left) or 1012 (server restart) while a script run is in progress, the handler logs a warning, because `disconnect_session()` stops that run.
+
 **Agent sessions** (`runtime/agent/interaction.py`, `starlette/starlette_agent_routes.py`): `POST /_stcore/agent/interact` drives the app without a browser. An agent session is an ordinary `AppSession` whose `AgentSessionClient` buffers ForwardMsgs instead of sending them. Each request becomes a `request_rerun()` call, made directly rather than through `handle_backmsg()` so a failure to start the run surfaces as `internal_error`; the route then waits for `wait_until_settled()` up to `server.agentWaitTimeout` and builds the snapshot JSON off the event loop. A run past the timeout answers 202 `wait_timed_out` and keeps going, so a retry with only `session_id` collects it. `AgentSessionRegistry` hands out opaque `s_<hex>` handles, allows one interaction in flight per session, caps sessions at `server.agentMaxSessions`, and reclaims them after `server.agentSessionTTL` idle. The route applies the WebSocket's Host allow-list and trusted identity headers, refuses any `Origin` not in `server.corsAllowedOrigins`, and never reads cookies. `GET /_stcore/agent/openapi.json` serves the OpenAPI document `runtime/agent/protocol.py` builds from the error catalog and the request validator; with the API off, it only reports that.
 
 `POST /_stcore/agent/mcp` (`runtime/agent/mcp.py`) serves the same protocol over MCP's Streamable HTTP transport, with no MCP session. Its `interact` tool runs the interact route's code path and returns that route's response body as the tool result's text. Its `get_data` tool reads stored media files (table pages as JSON rows) through `MediaFileManager.read_file` after the registry's identity check, and does not take the in-flight lock. `protocol.py` holds both tool descriptions and the inlined input schema. While `browser.gatherUsageStats` is on, `runtime/agent/usage.py` counts each `interact()` call on the counter of the route it came from, HTTP or MCP, each session created, and, with the API off, each POST to either route that passes the Host, Origin, and content-type checks. The next page profile a browser session reports carries the counts. Every response from any of the three routes carries `Link: <openapi.json>; rel="service-desc"`, and the app's `index.html` links the document too.
@@ -326,7 +328,8 @@ sequenceDiagram
 
     Note over Browser,Session: TTL expiration
     Note over Storage: After 2 min without reconnect
-    Storage-->>SM: Session entry expires (next connect creates a new AppSession)
+    Storage->>Session: shutdown()
+    Note over Browser,Session: A later connect creates a new AppSession
 ```
 
 **Reconnecting to a still-active session**:
@@ -355,15 +358,16 @@ disrupt the newly reconnected client.
 - `FragmentStorage` (registered fragments)
 - Uploaded files (via `UploadedFileManager`)
 - Media files (via `MediaFileManager`)
+- Session-scoped caches (`st.cache_data` / `st.cache_resource` with `scope="session"`)
 
 **What's NOT preserved**:
 - WebSocket connection state
 - Transport-level delivery guarantees during the disconnect window
-- Script execution state (script restarts from beginning)
+- Script execution state (`disconnect_session()` stops a run in progress; the browser reruns the script from the beginning after reconnecting)
 
 **Configuration**:
-- TTL is controlled by `MemorySessionStorage` (default 120 seconds)
-- `MemorySessionStorage` uses `cachetools.TTLCache`; expiry removes stored `SessionInfo` entries and does not invoke an explicit `AppSession.shutdown()` callback path
+- TTL is set by `server.disconnectedSessionTTL` (default 120 seconds), which the server passes to `MemorySessionStorage`
+- `MemorySessionStorage` wraps `TTLCleanupCache` (`runtime/caching/ttl_cleanup_cache.py`), a `TTLCache` subclass whose release hook collects each session the cache drops on its own. `TTLCache` reads skip expired entries without removing them, so the storage schedules an event-loop `call_later` timer for the earliest expiration, and `MemorySessionStorage.get()` removes expired sessions when a lookup misses. `MemorySessionStorage` calls `AppSession.shutdown()` on each session it drops, on TTL expiry or least-recently-used eviction once it holds 128 sessions. The shutdown releases the session's uploaded files, media references, and session-scoped caches.
 - Custom `SessionStorage` implementations can use alternative storage strategies
 
 ## Media file management (`lib/streamlit/runtime/media_file_manager.py`)

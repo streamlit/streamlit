@@ -47,6 +47,7 @@ from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.runtime.state import get_session_state
 from streamlit.testing.v1.app_test import AppTest
+from tests import testutil
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -700,6 +701,39 @@ def test_None_session_state_value_retained():
     at = AppTest.from_function(script).run()
     at = at.button[0].click().run()
     assert at.date_input[0].value is None
+
+
+def _prefilled_date_input_script(value: "Any", prefill: "Any") -> None:
+    import streamlit as st
+
+    if "d" not in st.session_state:
+        st.session_state.d = prefill
+
+    st.date_input("Date", value=value, key="d")
+
+
+@pytest.mark.parametrize(
+    ("value", "prefill", "warns"),
+    [
+        (None, date(2026, 1, 15), False),
+        ([], (date(2026, 1, 1), date(2026, 1, 31)), False),
+        ((), (date(2026, 1, 1), date(2026, 1, 31)), False),
+        ([date(2026, 1, 1)], (date(2026, 1, 1), date(2026, 1, 31)), True),
+    ],
+)
+@patch("streamlit.elements.lib.policies._shown_default_value_warning", new=False)
+@patch("streamlit.elements.lib.policies._LOGGER")
+@testutil.patch_config_options({"global.disableWidgetStateDuplicationWarning": False})
+def test_session_state_prefill_warns_only_for_non_empty_value(
+    patched_logger: MagicMock, value: Any, prefill: Any, warns: bool
+) -> None:
+    """Prefilling through Session State warns only when ``value`` is a non-empty default."""
+    at = AppTest.from_function(
+        _prefilled_date_input_script, args=(value, prefill)
+    ).run()
+
+    assert at.date_input(key="d").value == prefill
+    assert patched_logger.warning.called is warns
 
 
 def test_dynamic_min_value_resets_value_when_below_new_min():

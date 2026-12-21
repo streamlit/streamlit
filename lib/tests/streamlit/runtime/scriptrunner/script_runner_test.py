@@ -32,7 +32,6 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.delta_generator_singletons import context_dg_stack
 from streamlit.elements.exception import _GENERIC_UNCAUGHT_EXCEPTION_TEXT
-from streamlit.proto.ClientState_pb2 import ClientState
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime import Runtime
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
@@ -154,6 +153,27 @@ class ScriptRunnerTest(unittest.TestCase):
         self._assert_no_exceptions(scriptrunner)
         self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
         self._assert_text_deltas(scriptrunner, [])
+
+    def test_stop_during_source_watcher_hook_skips_the_run(self) -> None:
+        """A runner stopped while the source watcher's hook waits doesn't start its run.
+
+        A fastRerun replacement may already be running by then, so the stopped
+        runner must not clear the session's media references. Its context was
+        never filled, so SHUTDOWN reports no client state.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        watcher = MagicMock()
+        watcher.on_script_run.side_effect = scriptrunner.request_stop
+        scriptrunner._local_sources_watcher = watcher
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        self._assert_no_exceptions(scriptrunner)
+        watcher.on_script_run.assert_called_once()
+        self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
+        assert scriptrunner.event_data[-1]["client_state"] is None
+        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
 
     def test_script_thread_is_daemon(self) -> None:
         """The script thread must be a daemon so the process can exit when the
@@ -299,7 +319,11 @@ class ScriptRunnerTest(unittest.TestCase):
         assert run_script_mock.call_count == 3
 
     def test_internal_base_exception_emits_shutdown_once(self):
-        """An unexpected BaseException emits exactly one SHUTDOWN."""
+        """An unexpected BaseException emits exactly one SHUTDOWN.
+
+        It fails before any run fills the context, so SHUTDOWN reports no
+        client state.
+        """
         scriptrunner = TestScriptRunner("not_a_script.py")
         primary_error = BaseException("internal failure")
         scriptrunner._requests.on_scriptrunner_ready = MagicMock(
@@ -312,7 +336,7 @@ class ScriptRunnerTest(unittest.TestCase):
 
             assert scriptrunner.script_thread_exceptions == [primary_error]
             assert scriptrunner.events == [ScriptRunnerEvent.SHUTDOWN]
-            assert isinstance(scriptrunner.event_data[0]["client_state"], ClientState)
+            assert scriptrunner.event_data[0]["client_state"] is None
         finally:
             scriptrunner._test_event_loop.close()
 
@@ -2999,6 +3023,8 @@ def test_shutdown_is_sent_when_building_the_final_client_state_fails() -> None:
     SHUTDOWN is still sent, without a client state.
     """
     runner = TestScriptRunner("good_script.py")
+    # Pretend an earlier run filled the context so SHUTDOWN tries to snapshot it.
+    runner._has_reset_context = True
     runner.request_stop()
 
     with (

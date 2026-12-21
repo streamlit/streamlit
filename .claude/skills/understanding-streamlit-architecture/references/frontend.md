@@ -184,7 +184,7 @@ Any state -> DISCONNECTED_FOREVER (on fatal error)
 - `NavigationContext`: Page links, current page, app pages
 - `ViewStateContext`: Fullscreen state
 - `ScriptRunContext`: Script run state/ID, fragment IDs (critical for staleness)
-- `FormsContext`: Forms data (pending changes, uploads)
+- `FormsContext`: Forms data (in-progress uploads, registered submit buttons)
 - `BackendOperationContext`: Backend operation client for server-side operations without script rerun (deferred downloads, lazy dataframe loading, validation)
 
 ## Key patterns

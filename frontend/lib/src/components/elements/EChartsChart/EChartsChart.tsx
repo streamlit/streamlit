@@ -42,6 +42,10 @@ import {
 } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  hasStretchHeightFallback,
+} from "~lib/components/core/Layout/FlexContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
@@ -67,6 +71,7 @@ import {
   type EChartsOptionObject,
   mapOptionSeries,
   STREAMLIT_THEME,
+  usesDivergingColorScale,
 } from "./CustomTheme"
 import { useInsideDataZoomWheelGuard } from "./insideDataZoomWheel"
 import { applyLargeDataDefaults } from "./largeDataDefaults"
@@ -247,6 +252,8 @@ export function EChartsChart({
 }: Readonly<EChartsChartProps>): ReactElement {
   const theme = useEmotionTheme()
   const isStretchHeight = heightConfig?.useStretch === true
+  const flexContext = useContext(FlexContext)
+  const hasFallbackHeight = hasStretchHeightFallback(flexContext)
   const { disableDataExport = false } = useContext(LibConfigContext)
 
   const {
@@ -401,12 +408,23 @@ export function EChartsChart({
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
 
+  // A boolean, so `themeArg` (and the `setTheme` effect) changes only when a
+  // new spec flips the default visualMap scale, not on every spec change.
+  const usesDivergingScale = useMemo(
+    () =>
+      element.theme === STREAMLIT_THEME &&
+      option !== null &&
+      usesDivergingColorScale(option),
+    [element.theme, option]
+  )
   const themeArg = useMemo(
     () =>
       element.theme === STREAMLIT_THEME
-        ? buildStreamlitEChartsTheme(theme)
+        ? buildStreamlitEChartsTheme(theme, {
+            divergingColorScale: usesDivergingScale,
+          })
         : undefined,
-    [element.theme, theme]
+    [element.theme, theme, usesDivergingScale]
   )
   // The create effect reads the theme through a ref so that re-theming doesn't
   // recreate the instance; `appliedThemeRef` tracks what the live instance has.
@@ -421,6 +439,7 @@ export function EChartsChart({
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
   } = useEChartsSelections(element, widgetMgr, fragmentId, disabled, option)
@@ -571,10 +590,13 @@ export function EChartsChart({
     instanceGeneration,
   ])
 
-  // Re-theme in place when the app switches between light and dark. ECharts
-  // 6's `setTheme` keeps the current option model, so this avoids the
-  // dispose/re-init flash and the entry-animation replay a recreate would
-  // cause. `"default"` is ECharts' way of reverting to its built-in theme.
+  // Re-theme in place when the app switches between light and dark, or when a
+  // new spec flips the default visualMap scale between sequential and
+  // diverging. ECharts 6's `setTheme` keeps the current option, so this
+  // avoids the dispose/re-init flash and the entry-animation replay a recreate
+  // would cause. On a spec change it runs before the option effect below, in
+  // the same effect flush, so only the new spec is painted. `"default"` is
+  // ECharts' way of reverting to its built-in theme.
   useEffect(() => {
     if (!chartInstance || chartInstance.isDisposed()) {
       return
@@ -588,16 +610,25 @@ export function EChartsChart({
     }
 
     try {
-      chartInstance.setTheme(themeArg ?? "default")
+      // Re-theming rebuilds the models, which drops the native select and
+      // brush state and fires an empty `brushSelected`. Ignore that event and
+      // put the persisted selection back.
+      runWithoutSelectionEvents(() => {
+        chartInstance.setTheme(themeArg ?? "default")
+      })
       appliedThemeRef.current = themeArg
       setOpError("theme", null)
-      // Re-theming re-runs the render pipeline, which drops the native
-      // select/brush visuals, so put them back.
       restoreSelection(chartInstance)
     } catch (error) {
       setOpError("theme", error)
     }
-  }, [chartInstance, themeArg, restoreSelection, setOpError])
+  }, [
+    chartInstance,
+    themeArg,
+    runWithoutSelectionEvents,
+    restoreSelection,
+    setOpError,
+  ])
 
   // Apply the option whenever it (or the underlying instance) changes. Skips
   // no-op setOption calls so unrelated reruns don't replay entry animations,
@@ -828,6 +859,13 @@ export function EChartsChart({
     setIsShowingData(false)
   }, [])
 
+  // Hide a stretch chart that its siblings squeeze to 0px in a
+  // definite-height parent, and drop its toolbar so the hidden buttons leave
+  // the tab order. The resize effect skips zero sizes, so ECharts would
+  // otherwise keep painting its last canvas over the next element. The
+  // instance stays mounted and shows again once it has room.
+  const isCollapsed = isStretchHeight && !hasFallbackHeight && height <= 0
+
   const trimmedAlt = element.alt?.trim()
   const labelContext = isNullOrEmptyString(trimmedAlt) ? undefined : trimmedAlt
 
@@ -864,6 +902,8 @@ export function EChartsChart({
       )}
       <StyledEChartsChartRoot
         isStretchHeight={isStretchHeight}
+        hasFallbackHeight={hasFallbackHeight}
+        isInHorizontalLayout={flexContext?.isInHorizontalLayout}
         isHidden={isDataViewOpen}
       >
         <StyledEChartsChartFill isStretchHeight={isStretchHeight}>
@@ -872,31 +912,33 @@ export function EChartsChart({
             useContainerWidth={true}
             useContainerHeight={true}
           >
-            <Toolbar
-              target={StyledToolbarElementContainer}
-              isFullScreen={isFullScreen}
-              onExpand={expand}
-              onCollapse={collapse}
-              disableFullscreenMode={disableFullscreenMode}
-              labelContext={labelContext}
-            >
-              {dataViewData !== null && (
-                <ToolbarAction
-                  label="Show data"
-                  icon={TableChart}
-                  onClick={handleShowData}
-                  labelContext={labelContext}
-                />
-              )}
-              {chartInstance !== null && !disableDataExport && (
-                <ToolbarAction
-                  label={`Download as ${downloadType.toUpperCase()}`}
-                  icon={FileDownload}
-                  onClick={handleDownloadChart}
-                  labelContext={labelContext}
-                />
-              )}
-            </Toolbar>
+            {!isCollapsed && (
+              <Toolbar
+                target={StyledToolbarElementContainer}
+                isFullScreen={isFullScreen}
+                onExpand={expand}
+                onCollapse={collapse}
+                disableFullscreenMode={disableFullscreenMode}
+                labelContext={labelContext}
+              >
+                {dataViewData !== null && (
+                  <ToolbarAction
+                    label="Show data"
+                    icon={TableChart}
+                    onClick={handleShowData}
+                    labelContext={labelContext}
+                  />
+                )}
+                {chartInstance !== null && !disableDataExport && (
+                  <ToolbarAction
+                    label={`Download as ${downloadType.toUpperCase()}`}
+                    icon={FileDownload}
+                    onClick={handleDownloadChart}
+                    labelContext={labelContext}
+                  />
+                )}
+              </Toolbar>
+            )}
             {parseError !== null ? (
               <StyledEChartsError
                 role="alert"
@@ -919,6 +961,7 @@ export function EChartsChart({
                   data-testid="stEChartsChart"
                   aria-busy={!hasRendered && renderError === null}
                   isDisabled={disabled && element.selectionActivated}
+                  isCollapsed={isCollapsed}
                 />
                 {renderError !== null && (
                   <StyledEChartsErrorOverlay

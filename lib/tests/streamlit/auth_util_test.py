@@ -22,8 +22,10 @@ import secrets
 import sys
 import unittest
 import warnings
+from datetime import date
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qsl, urlparse
 
 import pytest
 
@@ -48,7 +50,7 @@ from streamlit.runtime.secrets import AttrDict
 from streamlit.web.server.starlette.starlette_app_utils import create_signed_value
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 # ``joserfc`` is a transitive dependency of ``Authlib>=1.7`` but is not yet
 # declared directly by the ``streamlit[auth]`` extra. The affected tests
@@ -907,6 +909,351 @@ def test_build_logout_url_preserves_existing_query() -> None:
     assert result.count("?") == 1
 
 
+@pytest.mark.parametrize(
+    ("auth_section", "provider", "expected"),
+    [
+        pytest.param(AttrDict({"client_id": "cid"}), "default", {}, id="not_set"),
+        pytest.param(
+            AttrDict(
+                {"client_id": "cid", "logout_params": {"logout_hint": "{login_hint}"}}
+            ),
+            "default",
+            {"logout_hint": "{login_hint}"},
+            id="default_provider_uses_auth_table",
+        ),
+        pytest.param(
+            AttrDict(
+                {"logout_params": {"federated": "true"}, "okta": {"client_id": "cid"}}
+            ),
+            "okta",
+            {"federated": "true"},
+            id="named_provider_falls_back_to_auth_table",
+        ),
+        pytest.param(
+            AttrDict(
+                {
+                    "logout_params": {"federated": "true"},
+                    "cognito": {"logout_params": {"logout_uri": "{client_id}"}},
+                }
+            ),
+            "cognito",
+            {"logout_uri": "{client_id}"},
+            id="provider_table_replaces_auth_table",
+        ),
+        pytest.param(
+            AttrDict(
+                {
+                    "logout_params": {"federated": "true"},
+                    "cognito": {"logout_params": {}},
+                }
+            ),
+            "cognito",
+            {},
+            id="empty_provider_table_disables_fallback",
+        ),
+        pytest.param(
+            AttrDict(
+                {
+                    "logout_params": ["not", "a", "table"],
+                    "cognito": {"logout_params": {"federated": "true"}},
+                }
+            ),
+            "cognito",
+            {"federated": "true"},
+            id="inapplicable_invalid_auth_table_is_ignored",
+        ),
+        pytest.param(
+            AttrDict(
+                {
+                    "logout_params": {
+                        "federated": True,
+                        "legacy": False,
+                        "max_age": 3,
+                        "ratio": 1.5,
+                        "id_token_hint": "",
+                    }
+                }
+            ),
+            "default",
+            {
+                "federated": "true",
+                "legacy": "false",
+                "max_age": "3",
+                "ratio": "1.5",
+                "id_token_hint": "",
+            },
+            id="scalars_become_text",
+        ),
+        pytest.param(
+            {"logout_params": {"federated": "true"}},
+            "default",
+            {"federated": "true"},
+            id="plain_dict_section",
+        ),
+    ],
+)
+def test_get_logout_params(
+    auth_section: Mapping[str, Any], provider: str, expected: dict[str, str]
+) -> None:
+    """Resolve the ``logout_params`` table that applies to a provider."""
+    assert auth_util.get_logout_params(auth_section, provider) == expected
+
+
+@pytest.mark.parametrize(
+    ("auth_section", "provider", "expected_fragments"),
+    [
+        pytest.param(
+            AttrDict({"logout_params": "secret-like"}),
+            "default",
+            ["in the [auth] section", "it is not a table"],
+            id="table_is_string",
+        ),
+        pytest.param(
+            AttrDict({"logout_params": ["secret-like"]}),
+            "default",
+            ["in the [auth] section", "it is not a table"],
+            id="table_is_array",
+        ),
+        pytest.param(
+            AttrDict({"cognito": {"logout_params": {"scopes": ["secret-like"]}}}),
+            "cognito",
+            ["in the [auth.cognito] section", '"scopes"'],
+            id="value_is_array",
+        ),
+        pytest.param(
+            AttrDict(
+                {"cognito": {"logout_params": {"extra": {"inner": "secret-like"}}}}
+            ),
+            "cognito",
+            ["in the [auth.cognito] section", '"extra"'],
+            id="value_is_nested_table",
+        ),
+        pytest.param(
+            AttrDict({"logout_params": {"since": date(2026, 1, 1)}}),
+            "default",
+            ["in the [auth] section", '"since"'],
+            id="value_is_date",
+        ),
+    ],
+)
+def test_get_logout_params_rejects_invalid_table(
+    auth_section: AttrDict, provider: str, expected_fragments: list[str]
+) -> None:
+    """Raise a ``StreamlitAuthError`` that names the section and key, not the value."""
+    with pytest.raises(StreamlitAuthError) as exc_info:
+        auth_util.get_logout_params(auth_section, provider)
+
+    message = str(exc_info.value)
+    assert '"logout_params"' in message
+    assert 'logout_params = { logout_hint = "{login_hint}" }' in message
+    for fragment in expected_fragments:
+        assert fragment in message
+    assert "secret-like" not in message
+    assert "2026" not in message
+
+
+@pytest.mark.parametrize(
+    ("value", "field_values", "expected_text", "expected_missing"),
+    [
+        pytest.param(
+            "https://x.com/a?b=1", {}, "https://x.com/a?b=1", [], id="literal"
+        ),
+        pytest.param(
+            "user-{sub}/{email}",
+            {"sub": "123", "email": "a@b.com"},
+            "user-123/a@b.com",
+            [],
+            id="text_and_fields",
+        ),
+        pytest.param(
+            "{verified}-{admin}-{count}-{ratio}",
+            {"verified": True, "admin": False, "count": 0, "ratio": 1.5},
+            "true-false-0-1.5",
+            [],
+            id="booleans_and_numbers",
+        ),
+        pytest.param(
+            "{email}-{tenant}-{groups}-{address}-{nickname}-{email}",
+            {"email": "", "groups": ["a"], "address": {"city": "x"}, "nickname": None},
+            "-----",
+            ["email", "tenant", "groups", "address", "nickname"],
+            id="missing_fields_listed_once_in_order",
+        ),
+        pytest.param(
+            "{0.__class__}{email.__class__}{email!r}{email:>20}{weird-key}{}{émail}",
+            {"email": "a@b.com", "émail": "x"},
+            "{0.__class__}{email.__class__}{email!r}{email:>20}{weird-key}{}{émail}",
+            [],
+            id="non_placeholders_stay_literal",
+        ),
+        pytest.param(
+            "{{email}}-{cognito:username}",
+            {"email": "a@b.com", "cognito:username": "x"},
+            "{a@b.com}-{cognito:username}",
+            [],
+            id="no_escape_syntax_and_colon_names_stay_literal",
+        ),
+        pytest.param(
+            "{name}",
+            {"name": "{client_id}", "client_id": "cid"},
+            "{client_id}",
+            [],
+            id="substituted_text_not_expanded",
+        ),
+    ],
+)
+def test_resolve_logout_param_template(
+    value: str,
+    field_values: dict[str, Any],
+    expected_text: str,
+    expected_missing: list[str],
+) -> None:
+    """Substitute plain-name placeholders and report the missing fields."""
+    assert auth_util._resolve_logout_param_template(value, field_values) == (
+        expected_text,
+        expected_missing,
+    )
+
+
+_LOGOUT_ENDPOINT = "https://provider.com/logout"
+_LOGOUT_CLIENT_ID = "test-client-id"
+_LOGOUT_REDIRECT_URI = "https://myapp.com/oauth2callback"
+_LOGOUT_DEFAULTS = {
+    "client_id": _LOGOUT_CLIENT_ID,
+    "post_logout_redirect_uri": _LOGOUT_REDIRECT_URI,
+}
+
+
+@pytest.mark.parametrize(
+    ("end_session_endpoint", "id_token", "logout_params", "user_claims", "expected"),
+    [
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            "test-id-token",
+            {
+                "post_logout_redirect_uri": "",
+                "id_token_hint": "",
+                "logout_uri": "{post_logout_redirect_uri}",
+            },
+            None,
+            {"client_id": _LOGOUT_CLIENT_ID, "logout_uri": _LOGOUT_REDIRECT_URI},
+            id="cognito_rename",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"logout_hint": "{login_hint}"},
+            {"login_hint": "hint-123", "email": "a@b.com"},
+            {**_LOGOUT_DEFAULTS, "logout_hint": "hint-123"},
+            id="entra_logout_hint_from_claim",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"federated": "true", "client_id": "other-client"},
+            None,
+            {**_LOGOUT_DEFAULTS, "client_id": "other-client", "federated": "true"},
+            id="static_param_and_override",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"client_id": ""},
+            None,
+            {"post_logout_redirect_uri": _LOGOUT_REDIRECT_URI},
+            id="remove_default",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"client_id": "{tenant}", "audience": "{tenant}"},
+            {"email": "a@b.com"},
+            _LOGOUT_DEFAULTS,
+            id="skipped_entries_keep_defaults_and_add_nothing",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"x": "{client_id}", "y": "{id_token_hint}"},
+            {"client_id": "evil", "id_token_hint": "leaked"},
+            {**_LOGOUT_DEFAULTS, "x": _LOGOUT_CLIENT_ID},
+            id="default_values_shadow_claims",
+        ),
+        pytest.param(
+            f"{_LOGOUT_ENDPOINT}?id_token_hint=stale&keep=1",
+            None,
+            {"id_token_hint": ""},
+            None,
+            {"keep": "1", **_LOGOUT_DEFAULTS},
+            id="removal_clears_endpoint_param",
+        ),
+        pytest.param(
+            f"{_LOGOUT_ENDPOINT}?audience=api",
+            None,
+            {"audience": "{tenant}"},
+            None,
+            {"audience": "api", **_LOGOUT_DEFAULTS},
+            id="skipped_entry_keeps_endpoint_param",
+        ),
+        pytest.param(
+            _LOGOUT_ENDPOINT,
+            None,
+            {"x": "{0.__class__}{email!r}"},
+            {"email": "a@b.com"},
+            {**_LOGOUT_DEFAULTS, "x": "{0.__class__}{email!r}"},
+            id="format_string_sent_literally",
+        ),
+    ],
+)
+def test_build_logout_url_with_logout_params(
+    end_session_endpoint: str,
+    id_token: str | None,
+    logout_params: dict[str, str],
+    user_claims: dict[str, Any] | None,
+    expected: dict[str, str],
+) -> None:
+    """Apply ``logout_params`` on top of the default logout query parameters."""
+    result = auth_util.build_logout_url(
+        end_session_endpoint=end_session_endpoint,
+        client_id=_LOGOUT_CLIENT_ID,
+        post_logout_redirect_uri=_LOGOUT_REDIRECT_URI,
+        id_token=id_token,
+        logout_params=logout_params,
+        user_claims=user_claims,
+    )
+
+    parsed = urlparse(result)
+    assert parsed._replace(query="").geturl() == _LOGOUT_ENDPOINT
+    assert dict(parse_qsl(parsed.query, keep_blank_values=True)) == expected
+
+
+def test_build_logout_url_warns_on_skipped_entry() -> None:
+    """Log one warning per skipped entry, naming fields but no claim values."""
+    with patch.object(auth_util._LOGGER, "warning") as mock_warning:
+        result = auth_util.build_logout_url(
+            end_session_endpoint=_LOGOUT_ENDPOINT,
+            client_id=_LOGOUT_CLIENT_ID,
+            post_logout_redirect_uri=_LOGOUT_REDIRECT_URI,
+            id_token="test-id-token",
+            logout_params={
+                "logout_hint": "{email}-{tenant}-{groups}",
+                "federated": "true",
+            },
+            user_claims={"email": "user@example.com", "groups": ["a"]},
+        )
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args.args[0] % mock_warning.call_args.args[1:]
+    assert '"logout_hint"' in message
+    assert '"tenant", "groups"' in message
+    assert "user@example.com" not in message
+    assert "test-id-token" not in message
+
+    query = dict(parse_qsl(urlparse(result).query, keep_blank_values=True))
+    assert query["federated"] == "true"
+    assert "logout_hint" not in query
+
+
 def test_auth_cache_get_dict() -> None:
     """Verify ``AuthCache.get_dict`` returns the internal cache dictionary."""
     cache = AuthCache()
@@ -1359,6 +1706,28 @@ def test_set_cookie_with_chunks_rejects_split_cookie_over_budget() -> None:
             'the authentication provider "okta"',
             id="named_provider_missing_section",
         ),
+        pytest.param(
+            MagicMock(
+                load_if_toml_exists=MagicMock(return_value=True),
+                get=MagicMock(
+                    return_value=AttrDict(
+                        {
+                            "redirect_uri": "http://localhost:8501/oauth2callback",
+                            "cookie_secret": "s",
+                            "google": {
+                                "client_id": "id",
+                                "client_secret": "secret",
+                                "server_metadata_url": "https://example.com/.well-known",
+                                "logout_params": {"logout_hint": ["a", "b"]},
+                            },
+                        }
+                    )
+                ),
+            ),
+            "google",
+            '"logout_params" in the [auth.google] section',
+            id="invalid_provider_logout_params",
+        ),
     ],
 )
 def test_validate_auth_credentials_errors(
@@ -1371,6 +1740,35 @@ def test_validate_auth_credentials_errors(
         with pytest.raises(StreamlitAuthError) as exc_info:
             validate_auth_credentials(provider)
     assert expected_substring in str(exc_info.value)
+
+
+def test_validate_auth_credentials_accepts_logout_params() -> None:
+    """``validate_auth_credentials`` accepts valid ``logout_params`` tables."""
+    provider_section = {
+        "client_id": "id",
+        "client_secret": "secret",
+        "server_metadata_url": "https://example.com/.well-known",
+    }
+    secrets_mock = MagicMock(
+        load_if_toml_exists=MagicMock(return_value=True),
+        get=MagicMock(
+            return_value=AttrDict(
+                {
+                    "redirect_uri": "http://localhost:8501/oauth2callback",
+                    "cookie_secret": "s",
+                    "logout_params": {"federated": True},
+                    "google": provider_section,
+                    "cognito": {
+                        **provider_section,
+                        "logout_params": {"id_token_hint": "", "max_age": 3},
+                    },
+                }
+            )
+        ),
+    )
+    with patch("streamlit.auth_util.secrets_singleton", secrets_mock):
+        validate_auth_credentials("google")
+        validate_auth_credentials("cognito")
 
 
 def test_validate_auth_credentials_default_provider_section_none() -> None:

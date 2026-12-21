@@ -102,6 +102,41 @@ def test_is_file_with_html_tag_substring() -> None:
     assert _is_file("not<a>file") is False
 
 
+def test_is_file_skips_windows_network_paths() -> None:
+    """On Windows, _is_file never checks network paths on the filesystem."""
+    with (
+        patch("streamlit.env_util.IS_WINDOWS", True),
+        patch("streamlit.elements.iframe.Path") as mock_path,
+    ):
+        assert _is_file(r"\\host\share\page.html") is False
+
+    mock_path.assert_not_called()
+
+
+def test_is_file_checks_network_style_paths_on_non_windows() -> None:
+    """Outside Windows, _is_file checks network-style paths as ordinary paths."""
+    with (
+        patch("streamlit.env_util.IS_WINDOWS", False),
+        patch("streamlit.elements.iframe.Path") as mock_path,
+    ):
+        mock_path.return_value.is_file.return_value = True
+        assert _is_file("//host/share/page.html") is True
+
+    mock_path.assert_called_once_with("//host/share/page.html")
+
+
+def test_st_iframe_rejects_windows_network_path_objects() -> None:
+    """On Windows, st.iframe rejects network Path objects before opening them."""
+    with (
+        patch("streamlit.env_util.IS_WINDOWS", True),
+        patch("streamlit.elements.iframe.open", create=True) as mock_open,
+        pytest.raises(StreamlitAPIException, match="Network paths"),
+    ):
+        st.iframe(Path("//host/share/page.html"))
+
+    mock_open.assert_not_called()
+
+
 def test_iframe_mixin_dg_returns_self() -> None:
     """``IframeMixin.dg`` returns the mixin instance."""
 

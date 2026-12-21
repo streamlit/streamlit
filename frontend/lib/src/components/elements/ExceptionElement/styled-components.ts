@@ -213,7 +213,7 @@ export const StyledSkillsInstallCalloutText = styled.div({
  * `Retry` (the same element, re-enabled) now unreachable without tabbing through
  * the whole page. Styling therefore keys off the attribute. No `opacity` here
  * either: WCAG only exempts *inactive* controls from contrast, and this one stays
- * active, so "Installing…" must stay legible. Losing the underline and the
+ * active, so "Enabling…" must stay legible. Losing the underline and the
  * pointer carries the state instead.
  */
 export const StyledSkillsInstallCalloutButton = styled(

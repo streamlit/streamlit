@@ -305,6 +305,12 @@ const ECHARTS_TITLE_ITEM_GAP_PX = 10
 /** ECharts' default treemap breadcrumb height. */
 const ECHARTS_BREADCRUMB_HEIGHT_PX = 22
 
+/**
+ * Outline width for selected items whose ECharts outline is too thin to see or
+ * missing. Matches ECharts' own select outline on bars.
+ */
+const SELECTED_OUTLINE_WIDTH_PX = 2
+
 /** The entry animation of marker lines and points in the Streamlit theme. */
 const MARKER_ENTRY_ANIMATION = {
   animationDuration: 300,
@@ -365,10 +371,13 @@ function belowTopTitlePx(
  * wins.
  *
  * @param theme The active Emotion theme from ``useEmotionTheme()``.
+ * @param options.divergingColorScale Use ``chartDivergingColors`` as the default
+ *   visualMap scale (see ``usesDivergingColorScale``).
  * @returns An ECharts theme object.
  */
 export function buildStreamlitEChartsTheme(
-  theme: EmotionTheme
+  theme: EmotionTheme,
+  { divergingColorScale = false }: { divergingColorScale?: boolean } = {}
 ): Record<string, unknown> {
   const { colors, genericFonts, fontSizes } = theme
   const bodyFontSize = convertRemToPx(fontSizes.twoSm)
@@ -399,12 +408,25 @@ export function buildStreamlitEChartsTheme(
     fontSize: bodyFontSize,
   }
   // ECharts outlines a selected item in a fixed dark gray that disappears on a
-  // dark background. Body text stays near-black in light mode and turns light
-  // in dark mode, so the outline stays visible in both.
+  // dark background, and doesn't outline sunburst segments or treemap tiles at
+  // all. The body text color stays visible in both modes. `selectStyle` keeps
+  // ECharts' outline width and `separatedSelectStyle` widens it. Pies get
+  // neither, because a selected slice already moves out of the pie.
   const selectStyle = {
     select: {
       itemStyle: {
         borderColor: colors.bodyText,
+      },
+    },
+  }
+  // A 1px border in the app background color separates heatmap cells, funnel
+  // stages, and sunburst segments. A selected item's outline replaces that
+  // border, so a 1px outline would only recolor the gap.
+  const separatedSelectStyle = {
+    select: {
+      itemStyle: {
+        borderColor: colors.bodyText,
+        borderWidth: SELECTED_OUTLINE_WIDTH_PX,
       },
     },
   }
@@ -604,7 +626,7 @@ export function buildStreamlitEChartsTheme(
         // ECharts takes a pixel number, and `borderWidth` is a px token.
         borderWidth: Number.parseFloat(theme.sizes.borderWidth),
       },
-      ...selectStyle,
+      ...separatedSelectStyle,
     },
     graph: selectStyle,
     ...lineMarkerDefaults,
@@ -617,6 +639,7 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
+      ...separatedSelectStyle,
     },
     // Funnel and pie labels sit outside the shapes by default, on the app
     // background, where ECharts draws them in its own fixed grays. The theme
@@ -627,10 +650,16 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
-      ...selectStyle,
+      ...separatedSelectStyle,
     },
+    // ECharts strokes pie slices 1px wide but leaves the color unset, so
+    // slices touch. The app background separates them, as for sunburst
+    // segments.
     pie: {
       label: bodyTextStyle,
+      itemStyle: {
+        borderColor: colors.bgColor,
+      },
     },
     // Tree labels default to dark text with a white halo, which smears on a
     // dark background. The node markers keep ECharts' hollow default: their
@@ -639,8 +668,9 @@ export function buildStreamlitEChartsTheme(
     tree: {
       label: bodyTextStyle,
     },
-    // Candlesticks use the same rising green and falling red as
-    // st.plotly_chart. ECharts' fixed default paints rising candles red.
+    // Candlesticks use the theme's greenColor (rising) and redColor
+    // (falling), as st.plotly_chart and st.metric sparklines do. ECharts'
+    // fixed default paints rising candles red.
     candlestick: {
       itemStyle: {
         color: getIncreasingGreen(theme),
@@ -705,6 +735,18 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
+      // Outline a selected tile with its own stroke. A select
+      // `borderColor` only fills a rect behind the tile, which the tile covers
+      // because a select-state `borderWidth` doesn't inset it. ECharts'
+      // TreemapView reads `strokeColor`/`strokeWidth`, though they aren't in
+      // its docs or typings; a CustomTheme test renders the outline to catch
+      // an upgrade that drops them.
+      select: {
+        itemStyle: {
+          strokeColor: colors.bodyText,
+          strokeWidth: SELECTED_OUTLINE_WIDTH_PX,
+        },
+      },
       breadcrumb: {
         bottom: treemapInsets.inset,
         itemStyle: {
@@ -738,10 +780,16 @@ export function buildStreamlitEChartsTheme(
       yearLabel: bodyTextStyle,
     },
     // Default color scale for a visualMap without `inRange` or `color` (e.g. a
-    // heatmap). ECharts deep-merges a component theme into every visualMap,
-    // so a themed `visualMap.inRange.color` would also recolor visualMaps
-    // that map only another channel, such as `symbolSize`.
-    gradientColor: [...colors.chartSequentialColors],
+    // heatmap): the diverging palette when the chart's scale is centered on
+    // zero (see `usesDivergingColorScale`), else the sequential one. ECharts
+    // deep-merges a component theme into every visualMap, so a themed
+    // `visualMap.inRange.color` would also recolor visualMaps that map only
+    // another channel, such as `symbolSize`.
+    gradientColor: [
+      ...(divergingColorScale
+        ? colors.chartDivergingColors
+        : colors.chartSequentialColors),
+    ],
     visualMap: {
       textStyle: bodyTextStyle,
     },
@@ -1159,6 +1207,23 @@ function verticalVisualMapRoom(
 }
 
 /**
+ * True when ECharts falls back to the chart's ``gradientColor`` for this
+ * visualMap: it sets no ``inRange`` (even one that maps only ``symbolSize``),
+ * no ``target.inRange``, and no legacy ``color`` list. ``outOfRange`` and
+ * ``controller`` don't matter. See ``completeVisualOption`` in ECharts'
+ * ``VisualMapModel``.
+ */
+function usesGradientColorFallback(
+  visualMap: Record<string, unknown>
+): boolean {
+  return (
+    visualMap.inRange === undefined &&
+    get(visualMap, ["target", "inRange"]) === undefined &&
+    !Array.isArray(visualMap.color)
+  )
+}
+
+/**
  * Copy the spec's root ``gradientColor`` onto each ``visualMap`` whose series
  * would fall back to it. ECharts fills a shorter spec ``gradientColor`` with
  * the theme's palette entry by entry, so without the copy the scale would
@@ -1176,11 +1241,7 @@ function withSpecGradientColor(
       return item
     }
     const entry = item as Record<string, unknown>
-    const usesGradientFallback =
-      entry.inRange === undefined &&
-      get(entry, ["target", "inRange"]) === undefined &&
-      !Array.isArray(entry.color)
-    return usesGradientFallback
+    return usesGradientColorFallback(entry)
       ? { ...entry, inRange: { color: [...gradientColor] } }
       : entry
   }
@@ -1190,6 +1251,69 @@ function withSpecGradientColor(
       ? visualMap.map(withColor)
       : withColor(visualMap),
   }
+}
+
+/**
+ * True when a visualMap maps a numeric range centered on zero, such as -1 to
+ * 1. ``pieces`` and ``categories`` pick colors by piece index rather than by
+ * ``min``/``max``, so they don't count.
+ */
+function isZeroCenteredScale(visualMap: Record<string, unknown>): boolean {
+  const { min, max, pieces, categories } = visualMap
+  return (
+    typeof min === "number" &&
+    typeof max === "number" &&
+    min < 0 &&
+    max === -min &&
+    categories === undefined &&
+    !(Array.isArray(pieces) && pieces.length > 0)
+  )
+}
+
+/**
+ * True when a timeline tick (``options[*]``) or a ``media`` override, on the
+ * root or on ``baseOption``, declares a visualMap.
+ */
+function hasVisualMapOverride(option: EChartsOptionObject): boolean {
+  const ticks: unknown[] = Array.isArray(option.options) ? option.options : []
+  const mediaOptions = [option, option.baseOption].flatMap(level => {
+    const media: unknown = get(level, "media")
+    return Array.isArray(media)
+      ? media.map((entry: unknown): unknown => get(entry, "option"))
+      : []
+  })
+  return [...ticks, ...mediaOptions].some(
+    override =>
+      isPlainObject(override) &&
+      (override as EChartsOptionObject).visualMap !== undefined
+  )
+}
+
+/**
+ * True when the chart's default visualMap colors should be diverging:
+ *
+ * - at least one visualMap takes the theme's ``gradientColor``, and every one
+ *   that does maps a range centered on zero (ECharts has one
+ *   ``gradientColor`` per chart);
+ * - the spec sets no ``gradientColor`` of its own;
+ * - no timeline tick or ``media`` override redefines a visualMap, since those
+ *   can change the range per tick or viewport.
+ */
+export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
+  // Timeline specs nest the chart under `baseOption`, which ECharts reads
+  // instead of the chart keys on the root.
+  const chart = isPlainObject(option.baseOption)
+    ? (option.baseOption as EChartsOptionObject)
+    : option
+  if (chart.gradientColor !== undefined || hasVisualMapOverride(option)) {
+    return false
+  }
+  // A map that sets only `target.inRange` doesn't count here, though its
+  // control bar still shows `gradientColor`.
+  const colorMaps = toComponentList(chart.visualMap).filter(
+    usesGradientColorFallback
+  )
+  return colorMaps.length > 0 && colorMaps.every(isZeroCenteredScale)
 }
 
 /**

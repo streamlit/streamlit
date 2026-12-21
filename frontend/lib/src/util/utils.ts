@@ -83,6 +83,9 @@ export const EMBED_QUERY_PARAM_VALUES = [
   EMBED_TRUE,
 ]
 
+const OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY = "utm_medium"
+const OEMBED_UTM_MEDIUM_VALUE = "oembed"
+
 export enum LoadingScreenType {
   NONE,
   V1,
@@ -107,6 +110,26 @@ export function getEmbedUrlParams(embedKey: string): Set<string> {
     }
   })
   return embedUrlParams
+}
+
+/**
+ * Returns the recognized `embed_options` values in the url (e.g.
+ * `["dark_theme", "show_padding"]`), lowercased and without duplicates.
+ */
+export function getEmbedOptions(): string[] {
+  return [...getEmbedUrlParams(EMBED_OPTIONS_QUERY_PARAM_KEY)]
+}
+
+/**
+ * Returns true if the app is loaded through oEmbed, which marks its iframe URL
+ * with `?utm_medium=oembed`. The value is matched case-insensitively.
+ */
+export function isOembed(): boolean {
+  return (
+    new URLSearchParams(window.location.search)
+      .get(OEMBED_UTM_MEDIUM_QUERY_PARAM_KEY)
+      ?.toLowerCase() === OEMBED_UTM_MEDIUM_VALUE
+  )
 }
 
 /**

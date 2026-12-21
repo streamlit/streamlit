@@ -16,9 +16,14 @@
 
 import { screen, waitFor } from "@testing-library/react"
 import { getLogger } from "loglevel"
+import { logger, parse, type Spec as VgSpec, View, Warn } from "vega"
 import embed from "vega-embed"
 import { expressionInterpreter } from "vega-interpreter"
-import { type TopLevelSpec, version as vegaLiteVersion } from "vega-lite"
+import {
+  compile,
+  type TopLevelSpec,
+  version as vegaLiteVersion,
+} from "vega-lite"
 
 import {
   LabelVisibility as LabelVisibilityProto,
@@ -32,6 +37,7 @@ import {
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
+import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
@@ -70,6 +76,66 @@ const getProps = (elementProps: Partial<MetricProto> = {}): MetricProps => ({
     ...elementProps,
   }),
 })
+
+/**
+ * Runs a compiled sparkline spec headlessly and returns the number of
+ * "Infinite extent" warnings on the first run and over a hover-in and
+ * hover-out, which set and clear the `hoverParam` selection.
+ */
+async function countInfiniteExtentWarnings(
+  vgSpec: VgSpec,
+  hoverParam: string
+): Promise<number[]> {
+  const warn = vi.fn()
+  const view = new View(parse(vgSpec), {
+    renderer: "none",
+    logger: Object.assign(logger(Warn), { warn }),
+  })
+  const count = (): number =>
+    warn.mock.calls.filter(([message]) =>
+      String(message).includes("Infinite extent")
+    ).length
+  try {
+    await view.runAsync()
+    const firstRun = count()
+    // Hover the point at x = 1, then move away.
+    const fields = view.signal(`${hoverParam}_tuple_fields`)
+    view.insert(`${hoverParam}_store`, [{ fields, values: [1] }])
+    await view.runAsync()
+    view.remove(`${hoverParam}_store`, () => true)
+    await view.runAsync()
+    return [firstRun, count() - firstRun]
+  } finally {
+    view.finalize()
+  }
+}
+
+interface SceneNode {
+  name?: string
+  items?: SceneNode[]
+  defined?: boolean
+  datum?: { y: number | null }
+}
+
+/**
+ * Returns what the sparkline's main mark draws for each of its items: the
+ * item's y value, or "gap" for a line or area point that breaks the path.
+ */
+function getDrawnValues(view: View): Array<number | null | "gap"> {
+  const items: SceneNode[] = []
+  const visit = (node: SceneNode): void => {
+    if (node.name?.endsWith("_mark_marks") === true) {
+      items.push(...(node.items ?? []))
+    } else {
+      node.items?.forEach(visit)
+    }
+  }
+  // Vega's typings omit the scenegraph's `root` group.
+  visit((view.scenegraph() as unknown as { root: SceneNode }).root)
+  return items.map(item =>
+    item.defined === false ? "gap" : (item.datum?.y ?? null)
+  )
+}
 
 describe("Metric element", () => {
   beforeEach(() => {
@@ -617,6 +683,36 @@ describe("Metric element", () => {
       expect(screen.getByTestId("stMetricChart")).toBeVisible()
     })
 
+    it.each([
+      {
+        name: "hides the chart tooltip on touch scroll",
+        chartData: [1, 2, 3],
+        isTooltipVisible: false,
+      },
+      {
+        name: "ignores touch scroll without chart data",
+        chartData: [],
+        isTooltipVisible: true,
+      },
+    ])("$name", ({ chartData, isTooltipVisible }) => {
+      const tooltip = document.createElement("div")
+      tooltip.id = "vg-tooltip-element"
+      tooltip.classList.add("visible")
+      document.body.appendChild(tooltip)
+
+      try {
+        render(<Metric {...getProps({ chartData })} />)
+        // The browser fires pointercancel when a touch turns into a scroll.
+        document.body.dispatchEvent(
+          new Event("pointercancel", { bubbles: true })
+        )
+
+        expect(tooltip.classList.contains("visible")).toBe(isTooltipVisible)
+      } finally {
+        tooltip.remove()
+      }
+    })
+
     it("passes chart data presence to useCalculatedDimensions", () => {
       const withChart = getProps({
         chartData: [1, 2, 3],
@@ -828,6 +924,41 @@ describe("Metric element", () => {
       expect(tooltipOptions.formatTooltip({ y: 12.345 })).toBe("12.345")
       expect(tooltipOptions.formatTooltip({ y: 42 })).toBe("42")
     })
+
+    it.each([
+      ["line", MetricProto.ChartType.LINE],
+      ["bar", MetricProto.ChartType.BAR],
+      ["area", MetricProto.ChartType.AREA],
+    ])(
+      "patches %s sparklines so Vega logs no Infinite extent warnings",
+      async (_name, chartType) => {
+        render(
+          <Metric {...getProps({ chartData: [1, 4, 2, 5], chartType })} />
+        )
+        await waitFor(() => {
+          expect(vi.mocked(embed)).toHaveBeenCalled()
+        })
+        const [, spec, options] = vi.mocked(embed).mock.calls[0]
+        const { patch } = options as { patch: (spec: VgSpec) => VgSpec }
+        expect(patch).toBeInstanceOf(Function)
+        const [, pointsLayer] = (
+          spec as { layer: Array<{ params: [{ name: string }] }> }
+        ).layer
+        const hoverParam = pointsLayer.params[0].name
+
+        const compiled = compile(spec as TopLevelSpec).spec
+        const unpatchedWarnings = await countInfiniteExtentWarnings(
+          compiled,
+          hoverParam
+        )
+        // Vega-Lite warns without the patch (vega/vega-lite#6922). If this
+        // fails after an upgrade, check whether the patch is still needed.
+        expect(unpatchedWarnings.every(count => count > 0)).toBe(true)
+        expect(
+          await countInfiniteExtentWarnings(patch(compiled), hoverParam)
+        ).toEqual([0, 0])
+      }
+    )
   })
 
   describe("getMetricChartSpec function", () => {
@@ -924,6 +1055,11 @@ describe("Metric element", () => {
       // the data minimum rather than diverging around the zero line.
       { chartData: [-2, -1, 0], expectedBaseline: -2 },
       { chartData: [0, 5, 10], expectedBaseline: 0 },
+      // Non-finite values don't count because the chart draws them as gaps.
+      { chartData: [Number.NaN, 3, 1], expectedBaseline: 1 },
+      { chartData: [Number.NEGATIVE_INFINITY, 2, 3], expectedBaseline: 2 },
+      { chartData: [Number.NEGATIVE_INFINITY, -1], expectedBaseline: -1 },
+      { chartData: [Number.NaN, Number.NaN], expectedBaseline: 0 },
     ])(
       "sets area chart baseline to $expectedBaseline for $chartData",
       ({ chartData, expectedBaseline }) => {
@@ -959,6 +1095,55 @@ describe("Metric element", () => {
 
       expect(spec.layer[0].encoding?.y2).toBeUndefined()
     })
+
+    it.each([
+      [
+        "line",
+        MetricProto.ChartType.LINE,
+        [1, 3],
+        [1, "gap", "gap", "gap", 3],
+      ],
+      ["bar", MetricProto.ChartType.BAR, [0, 3], [1, 3]],
+      [
+        "area",
+        MetricProto.ChartType.AREA,
+        [1, 3],
+        [1, "gap", "gap", "gap", 3],
+      ],
+    ])(
+      "maps non-finite values to null and keeps a finite y domain in %s charts",
+      async (_name, chartType, expectedYDomain, expectedDrawnValues) => {
+        const spec = getMetricChartSpec(
+          [
+            1,
+            Number.NaN,
+            Number.POSITIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+            3,
+          ],
+          chartType,
+          200,
+          mockTheme.emotion,
+          MetricProto.MetricColor.GRAY
+        )
+
+        const data = spec.data as { values: { y: number | null }[] }
+        expect(data.values.map(row => row.y)).toEqual([1, null, null, null, 3])
+        // Metric embeds the spec with the same patch.
+        const view = new View(
+          parse(pruneRedundantDomainFields(compile(spec).spec)),
+          { renderer: "none" }
+        )
+        try {
+          await view.runAsync()
+          expect(view.scale("y").domain()).toEqual(expectedYDomain)
+          // Lines and areas break at the missing values; bars skip them.
+          expect(getDrawnValues(view)).toEqual(expectedDrawnValues)
+        } finally {
+          view.finalize()
+        }
+      }
+    )
 
     it("handles single value by duplicating it", () => {
       const chartData = [42]
