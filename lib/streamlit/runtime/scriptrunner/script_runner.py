@@ -675,11 +675,11 @@ class ScriptRunner:
 
             if self._local_sources_watcher is not None:
                 self._local_sources_watcher.on_script_run()
-                # on_script_run() can wait for another thread's import. If
-                # this runner was stopped meanwhile (for example, replaced by
-                # a fastRerun), stop before clearing media references or
-                # applying widget states that the replacement may already
-                # have set.
+                # Exit before clearing media references or applying widget
+                # states if this runner was stopped while on_script_run()
+                # waited for another thread's import (for example, after
+                # runner.fastReruns replaced it). Its replacement may already
+                # have set them.
                 if self._requests.is_stop_requested():
                     return
 

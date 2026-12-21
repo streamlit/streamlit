@@ -519,12 +519,11 @@ def _evict_unless_importing(
     """
     prefixes = tuple(f"{name}." for name in names)
     evicted: list[Any] = []
-    # Imports fetch their module lock while holding the global import lock, so
-    # holding it here stops new imports from starting between the check and
-    # the removal. An import that fetched its lock just before gets one poll
-    # interval to acquire it (see _modules_being_imported). Import finders
-    # also hold this lock while they search, so the flush timeout doesn't
-    # bound this call.
+    # Hold the global import lock so no import can start between the check and
+    # the removal: imports fetch their module lock under it. Imports that
+    # fetched their lock just before are handled in _modules_being_imported.
+    # Finders also search under this lock, so the flush timeout doesn't bound
+    # this call.
     _imp.acquire_lock()
     try:
         importing = _modules_being_imported(names, prefixes, seen_unowned_locks)
@@ -547,7 +546,11 @@ def _modules_being_imported(
     prefixes: tuple[str, ...],
     seen_unowned_locks: weakref.WeakSet[Any],
 ) -> list[str]:
-    """Return the modules in the evicted tree that another thread is importing.
+    """Return the modules in the evicted tree that should delay the eviction.
+
+    These are the modules another thread is importing, plus those whose
+    unowned lock this flush sees for the first time, because an importer may
+    be about to acquire it.
 
     While a thread loads module ``N``, it holds CPython's lock for ``N``,
     including during both steps that raise KeyError if ``sys.modules`` loses
@@ -558,16 +561,20 @@ def _modules_being_imported(
       Only the child's lock is held then, so children that aren't in
       ``sys.modules`` yet count too.
 
-    A lock nobody owns counts only the first time a flush sees it. An importer
-    may have fetched it but not acquired it yet. Removing modules before it
-    acquires the lock is safe, because it then checks ``sys.modules`` again.
-    But it acquires the lock and checks for its parent package without the
-    global import lock, so it could do both while this flush removes modules.
-    Counting the lock once gives it one poll interval to take the lock. This
-    is best effort: an importer paused for longer than that between fetching
-    and acquiring the lock can still fail. Counting the lock every time would
-    stall the flush until the timeout, because Python 3.15 keeps a failed
-    import's lock alive while its exception is referenced.
+    A lock nobody owns counts only the first time this flush sees it:
+
+    - An importer may have fetched the lock but not acquired it yet. Removing
+      modules before it acquires the lock is safe, because it checks
+      ``sys.modules`` again. But it acquires the lock and checks for its
+      parent package without the global import lock, so it could do both
+      while this flush removes modules. Counting the lock once gives it one
+      poll interval to take it.
+    - Counting it every time would stall the flush until the timeout, because
+      Python 3.15 keeps a failed import's lock alive while its exception is
+      referenced.
+
+    This is best effort: an importer paused for longer than one poll between
+    fetching and acquiring the lock can still fail.
 
     The caller must hold the global import lock, which guards the lock registry.
     """

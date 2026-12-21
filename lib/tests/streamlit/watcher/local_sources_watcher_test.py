@@ -1209,8 +1209,8 @@ def test_flush_does_not_wait_without_the_import_lock_internals(
 
 
 @pytest.mark.usefixtures("isolated_evictions")
-def test_flush_retries_unowned_locks_once_and_ignores_its_own_lock() -> None:
-    """A flush checks a lock nobody owns once more and ignores this thread's lock.
+def test_flush_waits_one_poll_for_an_unowned_lock_and_ignores_its_own_lock() -> None:
+    """A flush waits one poll for a lock nobody owns and ignores this thread's lock.
 
     A lock nobody owns delays the flush by one check only, in case an importer
     is about to acquire it. Python 3.15 keeps a failed import's lock alive,

@@ -2908,7 +2908,7 @@ def test_shutdown_is_sent_when_building_the_final_client_state_fails() -> None:
     SHUTDOWN is still sent, without a client state.
     """
     runner = TestScriptRunner("good_script.py")
-    # As after an earlier run filled the context, so SHUTDOWN snapshots it.
+    # Pretend an earlier run filled the context so SHUTDOWN tries to snapshot it.
     runner._has_reset_context = True
     runner.request_stop()
 

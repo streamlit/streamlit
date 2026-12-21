@@ -4038,9 +4038,10 @@ async def test_shutdown_from_replaced_runner_is_ignored() -> None:
 async def test_shutdown_of_current_runner_reports_not_running(
     state_before_shutdown: AppSessionState, expected_status_msgs: int
 ) -> None:
-    """The current runner's SHUTDOWN reports the end of a run no stop event ended.
+    """Handling the current runner's SHUTDOWN marks the session as not running.
 
-    A runner stopped before its first run reports no client state, so the
+    A runner stopped before its first run sends no stop event, so this ends the
+    browser's "Stopping..." state. That runner reports no client state, so the
     session keeps the one later run_on_save reruns start from.
     """
     session = _create_test_session(asyncio.get_running_loop())
