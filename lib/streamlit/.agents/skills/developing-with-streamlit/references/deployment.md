@@ -54,7 +54,7 @@ Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<
 - **`client.toolbarMode = "viewer"`:** always hides developer options such as rerun and clear cache. The default `"auto"` hides them unless the app is opened through `localhost`, which includes port forwarding.
 - **Security defaults:** keep `server.enableXsrfProtection` and `server.enableCORS` on, and fix proxy problems by forwarding headers or listing origins instead. Set `server.allowedHosts` to the public hostnames to guard against DNS rebinding. Terminate TLS at the proxy; `server.sslCertFile` isn't meant for production.
 - **Identity headers:** with `server.trustedUserHeaders`, the proxy must set those headers and strip copies the client sent. Anyone who can reach Streamlit directly can otherwise claim any identity.
-- **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `redirect_uri` to the public URL.
+- **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `[auth].redirect_uri` to the public callback URL: the app's public URL, including any `server.baseUrlPath` prefix, followed by `/oauth2callback`. Register the same URL with your provider.
 - **Metrics:** `/_stcore/metrics` reports session and cache statistics without authentication. Scrape it from inside your network, and block it at the public edge if those numbers shouldn't be public.
 - **Performance:** install `streamlit[performance]` for a faster HTTP parser and event loop, and bound cache growth (see `performance.md`).
 

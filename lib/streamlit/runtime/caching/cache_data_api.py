@@ -682,8 +682,9 @@ class CacheDataAPI:
             longer than the ``server.disconnectedSessionTTL`` configuration
             option, or sooner if the user logs out or the server holds too many
             disconnected sessions. If the browser reconnects before the session
-            ends, the cache is kept. Session-scoped data can outlive a closed
-            browser tab by up to that duration.
+            ends, the cache is kept. Reloading the page starts a new session, so
+            session-scoped data can outlive a closed or reloaded browser tab by
+            up to that duration.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cache entry once its ``ttl`` expires. This can be one of
