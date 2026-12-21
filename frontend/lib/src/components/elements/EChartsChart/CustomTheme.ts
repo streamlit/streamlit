@@ -316,7 +316,8 @@ const MIN_GRAPHIC_CONTRAST = 3
 
 /**
  * Drop the colors with less than 3:1 contrast against ``background``, but keep
- * at least the two highest-contrast ones. Kept colors stay in order.
+ * at least the two highest-contrast ones so a value gradient keeps two ends.
+ * Kept colors stay in order.
  */
 function withoutLowContrastColors(
   colors: string[],
@@ -395,7 +396,7 @@ function belowTopTitlePx(
  * wins.
  *
  * @param theme The active Emotion theme from ``useEmotionTheme()``.
- * @param divergingColorScale Use ``chartDivergingColors`` as the default
+ * @param options.divergingColorScale Use ``chartDivergingColors`` as the default
  *   visualMap scale (see ``usesDivergingColorScale``).
  * @returns An ECharts theme object.
  */
@@ -765,7 +766,7 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
-      // Outline a selected leaf tile with its own stroke. A select
+      // Outline a selected tile with its own stroke. A select
       // `borderColor` only fills a rect behind the tile, which the tile covers
       // because a select-state `borderWidth` doesn't inset it. ECharts'
       // TreemapView reads `strokeColor`/`strokeWidth`, though they aren't in
@@ -1320,14 +1321,14 @@ function hasVisualMapOverride(option: EChartsOptionObject): boolean {
 }
 
 /**
- * True when the chart's visualMaps should take the diverging palette: at
- * least one visualMap takes the theme's ``gradientColor``, and each one that
- * does maps a range centered on zero. ECharts has one ``gradientColor`` per
- * chart, so a single other range keeps all of them sequential.
+ * True when the chart's default visualMap colors should be diverging:
  *
- * It is also false when the spec sets its own ``gradientColor``, or when a
- * timeline tick or ``media`` override redefines a visualMap, which can change
- * the range per tick.
+ * - at least one visualMap takes the theme's ``gradientColor``, and every one
+ *   that does maps a range centered on zero (ECharts has one
+ *   ``gradientColor`` per chart);
+ * - the spec sets no ``gradientColor`` of its own;
+ * - no timeline tick or ``media`` override redefines a visualMap, since those
+ *   can change the range per tick.
  */
 export function usesDivergingColorScale(option: EChartsOptionObject): boolean {
   // Timeline specs nest the chart under `baseOption`, which ECharts reads

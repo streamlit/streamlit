@@ -408,7 +408,8 @@ export function EChartsChart({
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
 
-  // A boolean, so a spec change re-themes only when it flips the color scale.
+  // Memoized as a boolean, so a new spec calls `setTheme` only when it flips
+  // the default visualMap scale.
   const usesDivergingScale = useMemo(
     () =>
       element.theme === STREAMLIT_THEME &&
