@@ -20,15 +20,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-playwright
   cancel-in-progress: true
 
-# Which tests the suite runs. Shared with the `check-e2e-test-count` job below so
-# that the counts it reports stay in sync with what actually runs; keep both jobs
-# reading these instead of spelling the arguments out again. Both jobs split
-# E2E_SELECTION_FLAGS with `read -ra`, so no value in it may contain whitespace,
-# which is why the marker expression is separate: it contains a space.
-env:
-  E2E_SELECTION_FLAGS: --ignore ./custom_components --ignore ./load_testing --browser webkit --browser chromium --browser firefox
-  E2E_MARKER_EXPR: not performance
-
 jobs:
   # snapshot-autofix.yml treats a failure of this job as the Playwright failure.
   # It matches the job display name, which stays this id only when `name:` is unset.
@@ -69,9 +60,8 @@ jobs:
       - name: Run playwright tests
         # With psutil installed, pytest-xdist's `-n auto` uses physical cores (32 on 64-core runner)
         run: |
-          read -ra selection_flags <<< "$E2E_SELECTION_FLAGS"
-          cd e2e_playwright && rm -rf ./test-results
-          uv run pytest "${selection_flags[@]}" -m "$E2E_MARKER_EXPR" -n auto --reruns 1
+          rm -rf e2e_playwright/test-results
+          make playwright-tests E2E_TEST_ARGS="-n auto --reruns 1"
       - name: Upload test statistics
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -175,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           # Counts the tests that CI actually runs:
-          # - the selection comes from the same variables as the suite job above,
+          # - the selection comes from the same Make target as the suite job above,
           #   and the plugin drops the tests Playwright would skip for their
           #   browser;
           # - the plugin lives in scripts/, which is never swapped out below, so
@@ -188,12 +178,10 @@ jobs:
           # - `--no-stats` comes from e2e_playwright/shared/stats_reporter.py,
           #   which the swap below replaces with the base branch's copy, so
           #   renaming that option breaks the second collection.
-          read -ra selection_flags <<< "$E2E_SELECTION_FLAGS"
           collect() {
-            (cd e2e_playwright && PYTHONPATH="$GITHUB_WORKSPACE/scripts" \
-              uv run pytest -p e2e_executable_tests_plugin --collect-only -q \
-              -o addopts= --no-stats "${selection_flags[@]}" \
-              -m "$E2E_MARKER_EXPR") > "$1"
+            PYTHONPATH="$GITHUB_WORKSPACE/scripts" make playwright-tests \
+              E2E_TEST_ARGS="-p e2e_executable_tests_plugin --collect-only -q \
+              -o addopts= --no-stats" > "$1"
           }
 
           collect "$RUNNER_TEMP/head-test-ids.txt"

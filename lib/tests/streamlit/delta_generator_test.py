@@ -70,6 +70,7 @@ register_widget = functools.partial(
 
 
 class RunWarningTest(unittest.TestCase):
+    @patch("streamlit.env_util.is_repl", MagicMock(return_value=False))
     @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=False))
     def test_run_warning_presence(self):
         """Using Streamlit without `streamlit run` produces a warning."""
@@ -80,6 +81,7 @@ class RunWarningTest(unittest.TestCase):
             # Warning produced exactly once
             assert len(re.findall(r"streamlit run", output)) == 1
 
+    @patch("streamlit.env_util.is_repl", MagicMock(return_value=False))
     @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
     def test_run_warning_absence(self):
         """Using Streamlit through the CLI results in a Runtime being instantiated,

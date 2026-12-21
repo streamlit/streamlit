@@ -14,6 +14,8 @@ all-dev                   Install all dependencies and editable Streamlit, but d
 init                      Install all dependencies and build protobufs.
 clean                     Remove all generated files.
 protobuf                  Recompile Protobufs for Python and the frontend.
+protobuf-python           Generate Python protobufs.
+protobuf-frontend         Generate frontend protobufs.
 protobuf-lint             Lint and check formatting of protobuf files (buf).
 protobuf-format           Format protobuf files (buf).
 python-init               Install Python dependencies and Streamlit in editable mode.
@@ -45,6 +47,7 @@ update-headers            Update all license headers.
 update-min-deps           Update minimum dependency constraints file.
 debug-e2e-test            Run a playwright e2e test in debug mode. Use it via `make debug-e2e-test st_command_test.py`.
 run-e2e-test              Run a playwright e2e test. Use it via `make run-e2e-test st_command_test.py`.
+playwright-tests          Run the browser suite used by CI.
 trace-e2e-test            Run e2e test with tracing and view it. Use via `make trace-e2e-test <test_file.py>::<test_func>`.
 lighthouse-tests          Run Lighthouse performance tests.
 bare-execution-tests      Run all e2e tests in bare mode.
@@ -52,4 +55,5 @@ cli-smoke-tests           Run CLI smoke tests.
 check                     Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
 autofix                   Autofix linting and formatting errors.
 package                   Create Python wheel files in `dist/`.
+package-from-build        Create Python wheel files after building the frontend and protobufs.
 ```
