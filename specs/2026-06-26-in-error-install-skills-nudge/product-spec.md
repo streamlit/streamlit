@@ -3,11 +3,11 @@ author: sfc-gh-nbellante
 created: 2026-06-26
 ---
 
-# In-error "Install skills" nudge
+# In-error "Enable skills" nudge
 
 ## Summary
 
-Adds a one-click **"Install skills"** call-to-action **attached to the error box**
+Adds a one-click **"Enable skills"** call-to-action **attached to the error box**
 (`ExceptionElement`) during local development. When a developer hits an error that
 **Streamlit itself raised** (e.g. a `StreamlitAPIException`), has an AI coding agent,
 but hasn't installed Streamlit's agent skills, a small callout directly below the
@@ -37,7 +37,7 @@ forget.
 An **uncaught traceback is the highest-intent moment** a developer experiences: it's
 exactly when they most wish their coding agent were smarter about Streamlit. The error
 box already nudges users toward external help ("Ask Google", "Ask ChatGPT"). Offering
-"Install skills" in the same place — *"so your AI assistant can fix errors like this"* —
+"Enable skills" in the same place — *"so your AI assistant can fix errors like this"* —
 converts that frustration into a one-click setup step, without adding a separate
 component to maintain.
 
@@ -115,10 +115,10 @@ Copy:
 
 | State   | Copy                                                                      | Action          |
 |---------|---------------------------------------------------------------------------|-----------------|
-| Idle    | Install Streamlit's skills so your AI assistant can fix errors like this. | **Install skills** |
-| Installing | Installing Streamlit's skills…                                         | Installing… _(unavailable)_ |
-| Success | ✓ _\<server detail\>_ (e.g. "Installed to .agents/skills."), else "Skills installed — your AI assistant is ready to help." | _(auto-dismiss)_ |
-| Error   | Couldn't install skills. _\<server reason\>_ (e.g. "… already exist. Remove them and try again.") | **Retry** |
+| Idle    | Enable Streamlit's skills so your AI assistant can fix errors like this.  | **Enable skills** |
+| Installing | Enabling Streamlit's skills…                                           | Enabling… _(unavailable)_ |
+| Success | ✓ _\<server detail\>_ (e.g. "Installed to .agents/skills."), else "Skills enabled — your AI assistant is ready to help." | _(auto-dismiss)_ |
+| Error   | Couldn't enable skills. _\<server reason\>_ (e.g. "… already exist. Remove them and try again.") | **Retry** |
 
 The installing state gets its own sentence rather than reusing the idle pitch, because
 the copy is the polite live region and is therefore the only thing that tells a screen
@@ -202,9 +202,9 @@ slot dedupes to exactly one callout. The claim isn't yanked mid-confirmation by 
 post-install state change, so the success/error message stays attached to the callout
 the user clicked.
 
-**Install flow.** Clicking **Install skills** runs the same install action as the
+**Install flow.** Clicking **Enable skills** runs the same install action as the
 toast (`InstallSkillsHandler` / `requestInstallSkills`). On success, the callout shows
-"✓ Skills installed" briefly, then removes itself. On failure, it shows the server's
+"✓ Skills enabled" briefly, then removes itself. On failure, it shows the server's
 reason plus a **Retry**.
 
 There is **no per-callout dismiss control** — the callout is already gated tightly and

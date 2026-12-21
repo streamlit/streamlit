@@ -402,9 +402,18 @@ def confirm_delete(item_name):
         st.rerun()
 
 
-if st.button("Delete item"):
-    confirm_delete("My Document")
+@st.fragment
+def document_actions():
+    st.button("Delete item", on_click=confirm_delete, args=("My Document",))
+
+
+document_actions()
 ```
+
+- Prefer opening a dialog from its trigger's callback, as above, over `if st.button(...): confirm_delete(...)`. Callbacks run before the script, so the dialog opens before the rerun finishes. Any widget callback can open one, such as `on_change`, `on_select`, or a `ButtonColumn` click, and a selection callback doesn't reopen it on later reruns. A selection callback also runs when the user clears the selection, so check that it isn't empty before opening the dialog.
+- Pass the dialog's inputs as `args` or through Session State: values the script computes later in the run don't exist yet when the callback runs. `args` are fixed when the widget renders, so read the trigger's new value from `st.session_state[key]`.
+- When the trigger only opens the dialog, put it in an `@st.fragment`, so the click reruns only that fragment instead of the full app. `st.rerun()` inside the dialog still reruns the full app, which closes it.
+- Only one dialog can open per run. If a callback opened one, a second dialog call in the same run raises.
 
 `width` may be `"small"`, `"medium"`, or `"large"`, or a positive integer pixel width (minimum about 200 pixels). On a side drawer, an integer `width` sets the initial width.
 

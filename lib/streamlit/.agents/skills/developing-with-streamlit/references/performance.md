@@ -163,7 +163,7 @@ def auto_refresh_metrics():
 auto_refresh_metrics()
 ```
 
-Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state.
+Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state, and buttons that only open a dialog from their callback (see [Dialogs for focused interactions](layouts.md#dialogs-for-focused-interactions)).
 
 ### Keyed reruns — target a fragment from a callback
 

@@ -15,6 +15,7 @@
 """media.py unit tests that are common to st.audio + st.video"""
 
 import io
+from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
 from unittest import mock
@@ -30,6 +31,7 @@ from streamlit.elements.media import (
     MediaMixin,
     _marshall_av_media,
     _parse_start_time_end_time,
+    marshall_audio,
     marshall_video,
 )
 from streamlit.errors import (
@@ -38,6 +40,7 @@ from streamlit.errors import (
     StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
 )
+from streamlit.proto.Audio_pb2 import Audio as AudioProto
 from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.proto.Video_pb2 import Video as VideoProto
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -352,6 +355,28 @@ def test_marshall_video_unsupported_subtitles_type_raises(
             subtitles=bad_subtitles,  # type: ignore[arg-type]
         )
     assert exc_info.value.exec_kwargs["parameter"] == "subtitles"
+
+
+@pytest.mark.parametrize(
+    ("marshall", "proto", "data"),
+    [
+        (marshall_audio, AudioProto(), r"\\host\share\clip.wav"),
+        (marshall_video, VideoProto(), Path("//host/share/clip.mp4")),
+    ],
+    ids=["audio", "video"],
+)
+def test_marshall_media_rejects_windows_network_paths(
+    marshall: Callable[..., None], proto: AudioProto | VideoProto, data: MediaData
+) -> None:
+    """On Windows, audio and video reject network paths before any file access."""
+    with (
+        mock.patch("streamlit.env_util.IS_WINDOWS", True),
+        mock.patch("streamlit.elements.media.os.path.isfile") as mock_isfile,
+        pytest.raises(StreamlitAPIException, match="Network paths"),
+    ):
+        marshall(mock.Mock(), "coord", proto, data)
+
+    mock_isfile.assert_not_called()
 
 
 def test_parse_start_end_time_none_start_raises() -> None:

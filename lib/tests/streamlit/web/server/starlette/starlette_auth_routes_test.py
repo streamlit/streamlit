@@ -20,14 +20,20 @@ import builtins
 import json
 import random
 import secrets
+import time
 import uuid
+from functools import cache
 from http.cookies import SimpleCookie
 from typing import Any
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import httpx2
 import pytest
 from authlib.integrations import starlette_client
+from joserfc import jwt
+from joserfc.errors import InvalidClaimError
+from joserfc.jwk import RSAKey
 from starlette.applications import Starlette
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
@@ -36,6 +42,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from streamlit.errors import StreamlitMissingAuthlibError
+from streamlit.runtime.secrets import AttrDict
 from streamlit.web.server.starlette import (
     starlette_app_utils,
     starlette_auth_routes,
@@ -397,6 +404,38 @@ class TestCreateOAuthClientConfig:
 
         generate_mock.assert_called_once_with(auth_section)
         assert client.client_id == "generated-cid"
+
+    def test_logout_params_do_not_affect_client_registration(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that logout_params tables never reach Authlib's client settings."""
+        auth_section = MagicMock()
+        # Both logout_params tables reuse a client setting's name as a key.
+        auth_section.to_dict.return_value = {
+            "logout_params": {"client_id": ""},
+            "google": {
+                "client_id": "cid",
+                "client_secret": "sec",
+                "server_metadata_url": self._SERVER_METADATA_URL,
+                "logout_params": {"client_id": ""},
+            },
+        }
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_redirect_uri",
+            lambda section: "http://localhost:8501/oauth2callback",
+        )
+
+        client, _ = _create_oauth_client("google")
+
+        assert client.client_id == "cid"
+        assert client.client_kwargs == {
+            "scope": "openid email profile",
+            "prompt": "select_account",
+        }
 
 
 def test_redirect_without_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1032,8 +1071,147 @@ def test_callback_token_exchange_failure_clears_auth_cookies(
     )
 
 
+_ENTRA_ISSUER_TEMPLATE = "https://login.microsoftonline.com/{tenantid}/v2.0"
+_ENTRA_TENANT_ID = "aaaabbbb-0000-cccc-1111-dddd2222eeee"
+_OTHER_ENTRA_TENANT_ID = "bbbbcccc-1111-dddd-2222-eeee3333ffff"
+
+
+@cache
+def _rsa_signing_key() -> RSAKey:
+    """Return one RSA key shared by the tests, because generating it is slow."""
+    return RSAKey.generate_key(2048)
+
+
+def _entra_issuer(tenant_id: str) -> str:
+    return _ENTRA_ISSUER_TEMPLATE.replace("{tenantid}", tenant_id)
+
+
+def _parse_signed_id_token(
+    metadata_issuer: str, claims: dict[str, Any], key_issuer: str | None = None
+) -> Any:
+    """Sign an ID token and parse it with Streamlit's OAuth client."""
+    signing_key = _rsa_signing_key()
+    public_jwk = {**signing_key.as_dict(private=False), "kid": "key-1"}
+    if key_issuer is not None:
+        public_jwk["issuer"] = key_issuer
+    now = int(time.time())
+    id_token = jwt.encode(
+        {"alg": "RS256", "kid": "key-1"},
+        {
+            "sub": "user",
+            "aud": "client-id",
+            "iat": now,
+            "exp": now + 300,
+            "nonce": "nonce",
+            **claims,
+        },
+        signing_key,
+    )
+    oauth_class = starlette_auth_routes._create_streamlit_oauth_class(starlette_client)
+    # Serve the key set from jwks_uri, as Entra's metadata does, so Authlib
+    # fetches it inside parse_id_token like in a real callback.
+    client = oauth_class.oauth2_client_cls(
+        MagicMock(),
+        "default",
+        client_id="client-id",
+        issuer=metadata_issuer,
+        jwks_uri="https://provider.example/keys",
+        client_kwargs={
+            "transport": httpx2.MockTransport(
+                lambda request: httpx2.Response(200, json={"keys": [public_jwk]})
+            )
+        },
+    )
+    # Authlib's authorize_access_token passes these keyword arguments.
+    return asyncio.run(
+        client.parse_id_token(
+            {"id_token": id_token, "access_token": "access-token"},
+            nonce="nonce",
+            claims_options=None,
+            claims_cls=None,
+            leeway=120,
+        )
+    )
+
+
 class TestStreamlitStarletteOAuth:
     """Tests for Streamlit-specific Authlib Starlette behavior."""
+
+    @pytest.mark.parametrize(
+        "key_issuer",
+        [
+            pytest.param(_ENTRA_ISSUER_TEMPLATE, id="key_for_any_tenant"),
+            pytest.param(_entra_issuer(_ENTRA_TENANT_ID), id="key_for_token_tenant"),
+            pytest.param(None, id="key_without_issuer"),
+        ],
+    )
+    def test_accepts_entra_multi_tenant_issuer(self, key_issuer: str | None) -> None:
+        """Test that Entra's ``{tenantid}`` issuer accepts the token's tenant."""
+        userinfo = _parse_signed_id_token(
+            _ENTRA_ISSUER_TEMPLATE,
+            {"iss": _entra_issuer(_ENTRA_TENANT_ID), "tid": _ENTRA_TENANT_ID},
+            key_issuer=key_issuer,
+        )
+
+        assert userinfo["tid"] == _ENTRA_TENANT_ID
+
+    @pytest.mark.parametrize(
+        ("iss", "tid", "key_issuer"),
+        [
+            pytest.param(
+                _entra_issuer(_OTHER_ENTRA_TENANT_ID),
+                _ENTRA_TENANT_ID,
+                _ENTRA_ISSUER_TEMPLATE,
+                id="iss_from_other_tenant",
+            ),
+            pytest.param(
+                _entra_issuer("contoso"),
+                "contoso",
+                _ENTRA_ISSUER_TEMPLATE,
+                id="tid_not_a_guid",
+            ),
+            pytest.param(
+                _entra_issuer(_ENTRA_TENANT_ID),
+                _ENTRA_TENANT_ID,
+                _entra_issuer(_OTHER_ENTRA_TENANT_ID),
+                id="key_scoped_to_other_tenant",
+            ),
+        ],
+    )
+    def test_rejects_invalid_entra_multi_tenant_issuer(
+        self, iss: str, tid: str, key_issuer: str
+    ) -> None:
+        """Test that Entra issuers must match the tenant and the signing key."""
+        with pytest.raises(InvalidClaimError):
+            _parse_signed_id_token(
+                _ENTRA_ISSUER_TEMPLATE,
+                {"iss": iss, "tid": tid},
+                key_issuer=key_issuer,
+            )
+
+    def test_rejects_entra_issuer_for_unknown_signing_key(self) -> None:
+        """Test that the Entra issuer check fails closed for an unknown key ID."""
+        claims = MagicMock(header={"kid": "unknown-key"})
+        claims.get.return_value = _ENTRA_TENANT_ID
+
+        assert not starlette_auth_routes._is_valid_entra_tenant_issuer(
+            claims,
+            _entra_issuer(_ENTRA_TENANT_ID),
+            _ENTRA_ISSUER_TEMPLATE,
+            {"keys": [{"kid": "key-1", "issuer": _ENTRA_ISSUER_TEMPLATE}]},
+        )
+
+    def test_requires_exact_match_for_fixed_issuers(self) -> None:
+        """Test that issuers without ``{tenantid}`` still need an exact match."""
+        userinfo = _parse_signed_id_token(
+            "https://provider.example", {"iss": "https://provider.example"}
+        )
+        assert userinfo["iss"] == "https://provider.example"
+
+        with pytest.raises(InvalidClaimError):
+            _parse_signed_id_token(
+                "https://provider.example", {"iss": "https://other.example"}
+            )
 
     def test_enables_s256_pkce_from_provider_metadata(self) -> None:
         """Test that S256 provider metadata generates PKCE authorize data."""
@@ -1753,6 +1931,104 @@ class TestGetProviderLogoutUrl:
 
         mock_request = MagicMock()
         assert asyncio.run(_get_provider_logout_url(mock_request)) is None
+
+    @staticmethod
+    def _patch_logout_dependencies(
+        monkeypatch: pytest.MonkeyPatch, auth_section: AttrDict
+    ) -> None:
+        """Patch the cookies, OAuth client, and secrets read during logout."""
+        identity = {
+            "provider": "testprovider",
+            "email": "user@example.com",
+            "login_hint": "hint-123",
+            "origin": "http://localhost:8501",
+            "tokens": "claim-named-tokens",
+            "is_logged_in": True,
+        }
+
+        def mock_get_cookie(request: Any, name: str) -> bytes | None:
+            if name == USER_COOKIE_NAME:
+                return json.dumps(identity).encode()
+            if name == TOKENS_COOKIE_NAME:
+                return b'{"id_token": "test-id-token"}'
+            return None
+
+        class MockClient:
+            client_id = "test-client-id"
+
+            async def load_server_metadata(self) -> dict[str, Any]:
+                return {"end_session_endpoint": "https://example.com/logout"}
+
+        monkeypatch.setattr(
+            starlette_auth_routes, "_get_cookie_value_from_request", mock_get_cookie
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "_create_oauth_client",
+            lambda provider: (MockClient(), "/redirect"),
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_validated_redirect_uri",
+            lambda: "http://localhost:8501/oauth2callback",
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+
+    def test_applies_provider_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the provider's logout_params replace [auth]'s and use st.user claims."""
+        self._patch_logout_dependencies(
+            monkeypatch,
+            AttrDict(
+                {
+                    "logout_params": {"federated": "true"},
+                    "testprovider": {
+                        "logout_params": {
+                            "logout_hint": "{login_hint}",
+                            "id_token_hint": "",
+                            "app_origin": "{origin}",
+                            "app_tokens": "{tokens}",
+                        }
+                    },
+                }
+            ),
+        )
+
+        result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is not None
+        # No federated (replaced), id_token_hint (removed), app_origin (origin
+        # isn't an st.user field), or app_tokens (st.user replaces the claim).
+        assert parse_qs(urlparse(result).query, keep_blank_values=True) == {
+            "client_id": ["test-client-id"],
+            "post_logout_redirect_uri": ["http://localhost:8501/oauth2callback"],
+            "logout_hint": ["hint-123"],
+        }
+
+    def test_returns_none_and_logs_error_for_invalid_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that an invalid logout_params table skips the provider's logout."""
+        self._patch_logout_dependencies(
+            monkeypatch,
+            AttrDict({"testprovider": {"logout_params": {"logout_hint": ["a"]}}}),
+        )
+
+        with (
+            patch.object(starlette_auth_routes._LOGGER, "error") as log_error,
+            patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        ):
+            result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is None
+        log_error.assert_called_once()
+        assert "[auth.testprovider]" in str(log_error.call_args.args[1])
+        # Returning after the error log keeps the outer handler's generic
+        # warning from also firing.
+        log_warning.assert_not_called()
 
     def test_returns_none_on_unexpected_error(
         self, monkeypatch: pytest.MonkeyPatch

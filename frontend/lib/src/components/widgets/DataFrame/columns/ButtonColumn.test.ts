@@ -106,7 +106,7 @@ describe("ButtonColumn", () => {
     (input: unknown, expected: unknown) => {
       const mockColumn = ButtonColumn(MOCK_BUTTON_COLUMN_PROPS)
       const cell = mockColumn.getCell(input)
-      expect(mockColumn.getCellValue(cell as ButtonCell)).toEqual(expected)
+      expect(mockColumn.getCellValue(cell)).toEqual(expected)
     }
   )
 

@@ -19,7 +19,7 @@ import os
 import re
 from pathlib import Path
 
-from streamlit import runtime
+from streamlit import env_util, path_security, runtime
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitInvalidParameterTypeError,
@@ -119,6 +119,15 @@ def _srt_to_vtt(srt_data: str | bytes) -> bytes:
 
 def _handle_string_or_path_data(data_or_path: str | Path) -> bytes:
     """Handles string data, either as a file path or raw content."""
+    # Checking whether a network or device path is a file makes Windows
+    # contact that location, so reject these paths before any file access.
+    if env_util.IS_WINDOWS and path_security.is_windows_unc_path(str(data_or_path)):
+        raise StreamlitAPIException(
+            "Network paths and device paths are not supported for subtitles. "
+            "Use a local path or the subtitle content instead.",
+            error_id="subtitle-network-path-not-supported",
+        )
+
     if os.path.isfile(data_or_path):
         path = Path(data_or_path)
         file_extension = path.suffix.lower()

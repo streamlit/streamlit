@@ -81,11 +81,11 @@ _LOGGER: Final = get_logger(__name__)
 # ``defaultChartWidth`` token is a Vega *view* dimension and does not correspond
 # to any rendered content width, so this is a plain fallback.
 #
-# ``defaultChartHeight`` is ``21.875rem`` and therefore scales with
-# ``theme.baseFontSize``. ``height="content"`` still sends this hard 350px,
-# while ``height="stretch"`` uses the rem-based token as its CSS floor, so the
-# two disagree under a non-default base font size. Moving content-height
-# resolution to the frontend is out of scope for v1.
+# ``defaultChartHeight`` is ``21.875rem``, so it scales with
+# ``theme.baseFontSize``. The ``height="content"`` fallback is a fixed 350px,
+# while a ``height="stretch"`` chart in a parent without a definite height uses
+# the rem-based token as its minimum height. Under a non-default base font
+# size, the two heights differ.
 _DEFAULT_CONTENT_WIDTH: Final = 700
 _DEFAULT_CONTENT_HEIGHT: Final = 350
 
@@ -1355,10 +1355,16 @@ class EChartsMixin:
               ``pyecharts`` chart sets its own height through ``InitOpts``
               (``pyecharts``' library default is ignored, and ``"100%"`` is
               treated as ``"stretch"``).
-            - ``"stretch"``: The height of the element matches the height of
-              its content or the height of the parent container, whichever is
-              larger. If the element is not in a parent container, the height
-              of the element matches the height of its content.
+            - ``"stretch"``: The height of the element expands to fill the
+              available vertical space in its parent container. When multiple
+              elements with stretch height are in the same vertical container,
+              they share the available vertical space evenly. In a fixed-height
+              container, or a stretch container that fills one, the chart keeps
+              no minimum height and can shrink to zero when the other elements
+              fill the container. Use an integer height to keep the chart
+              visible there. Otherwise, the chart uses its default height
+              (350 pixels at the default font size) and still grows to match
+              a taller sibling.
             - An integer specifying the height in pixels: The element has a
               fixed height.
 

@@ -993,3 +993,23 @@ with st.container(key="c_label_number_formats"):
         renderer="svg",
         height=_HEIGHT,
     )
+
+# Stretch height in a bounded parent: a card in a two-row pixel grid cell. The
+# chart fills the card body instead of keeping its 350px default.
+with st.container(key="c_stretch_bounded"):
+    bounded_grid = st.grid(3, row_height=150)
+    with (
+        bounded_grid.cell(column_span=2, row_span=2),
+        st.card("Bounded card"),
+    ):
+        st.echarts_chart(
+            {
+                "xAxis": {"type": "category", "data": ["A", "B", "C"]},
+                "yAxis": {"type": "value"},
+                "series": [{"type": "bar", "data": [12, 24, 18]}],
+                **_NO_ANIM,
+            },
+            height="stretch",
+        )
+    bounded_grid.metric("A", "1", border=True, height="stretch")
+    bounded_grid.metric("B", "2", border=True, height="stretch")

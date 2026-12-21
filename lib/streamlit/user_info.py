@@ -73,10 +73,10 @@ def login(provider: str | None = None) -> None:
     ``st.user``. If the provider returns an access token, that
     token is ignored unless you explicitly expose it.
 
-    For all providers, there are three shared settings, ``redirect_uri``,
-    ``cookie_secret``, and ``expose_tokens``, which you must specify in an
-    ``[auth]`` dictionary in ``secrets.toml``. Other settings must be defined
-    as described in the ``provider`` parameter.
+    For all providers, there are four shared settings, ``redirect_uri``,
+    ``cookie_secret``, ``expose_tokens``, and ``logout_params``, which you
+    specify in an ``[auth]`` dictionary in ``secrets.toml``. Other settings
+    must be defined as described in the ``provider`` parameter.
 
     - ``redirect_uri`` is your app's absolute URL with the pathname
       ``oauth2callback``. For local development using the default port, this is
@@ -86,6 +86,10 @@ def login(provider: str | None = None) -> None:
       types are ``"id"`` and ``"access"``. This is an optional setting, and no
       tokens are exposed by default. For information and examples about exposing
       tokens, see |st.user|_.
+    - ``logout_params`` is an optional table of query parameters that
+      ``st.logout()`` sends to the provider's logout endpoint. A provider's own
+      ``logout_params`` replaces this one. For more information, see
+      |st.logout|_.
 
     In addition to the shared settings, the following settings are required:
 
@@ -128,6 +132,8 @@ def login(provider: str | None = None) -> None:
 
     .. |st.user| replace:: ``st.user``
     .. _st.user: https://docs.streamlit.io/develop/api-reference/user/st.user
+    .. |st.logout| replace:: ``st.logout``
+    .. _st.logout: https://docs.streamlit.io/develop/api-reference/user/st.logout
 
     Parameters
     ----------
@@ -138,9 +144,8 @@ def login(provider: str | None = None) -> None:
         in the ``[auth]`` dictionary within your app's ``secrets.toml`` file.
         Otherwise, use an ``[auth.{provider}]`` dictionary for the named
         provider, as shown in the examples that follow. When you pass a string
-        to ``provider``, Streamlit will use ``redirect_uri`` and
-        ``cookie_secret``, while ignoring any other values in the ``[auth]``
-        dictionary.
+        to ``provider``, Streamlit will use the shared settings from the
+        ``[auth]`` dictionary, while ignoring its other values.
 
         Due to internal implementation details, Streamlit does not support
         using an underscore within ``provider`` at this time.
@@ -329,6 +334,52 @@ def logout() -> None:
         If the OAuth provider supports OIDC end_session_endpoint in their
         server metadata, the user will be logged out from the identity provider
         as well. If not available, only local logout is performed.
+
+    Streamlit sends ``client_id``, ``post_logout_redirect_uri``, and, when
+    available, ``id_token_hint`` to the provider's ``end_session_endpoint``.
+    If your provider expects different parameters, add a ``logout_params``
+    table to the provider's section in ``secrets.toml``. A named provider
+    without its own ``logout_params`` uses the one in ``[auth]``. To send only
+    the defaults for that provider, set ``logout_params = {}`` in its section.
+
+    - A non-empty value adds the query parameter or replaces its default.
+    - An empty string (``""``) removes the parameter.
+    - ``{field}`` inserts a default value, such as
+      ``{post_logout_redirect_uri}``, or a claim that the identity provider
+      returned when the user signed in, such as ``{email}``. Field names can
+      contain only ASCII letters, digits, and underscores, and can't start
+      with a digit. Other text in braces, such as ``{cognito:username}``, is
+      sent as-is, and there's no escape syntax for braces.
+    - If a field is absent or its value is empty, a list, or a dictionary,
+      Streamlit skips that entry, keeps any default with the same name, and
+      logs a warning.
+
+    Each value must be a string, number, or boolean (booleans become ``true``
+    or ``false``). Otherwise, ``st.login()`` raises an error. The values
+    appear in the logout URL in the user's browser, so don't put secrets in
+    them.
+
+    For example, Microsoft Entra ID skips its account picker when it receives
+    the user's ``login_hint`` claim as ``logout_hint``. This requires enabling
+    the ``login_hint`` optional claim for ID tokens in your app registration.
+    AWS Cognito expects ``logout_uri`` instead of
+    ``post_logout_redirect_uri``, and your ``redirect_uri`` must be in the app
+    client's allowed sign-out URLs:
+
+    .. code-block:: toml
+        :filename: .streamlit/secrets.toml
+
+        [auth.microsoft]
+        # client_id, client_secret, and server_metadata_url as usual
+        logout_params = { logout_hint = "{login_hint}" }
+
+        [auth.cognito]
+        # client_id, client_secret, and server_metadata_url as usual
+
+        [auth.cognito.logout_params]
+        logout_uri = "{post_logout_redirect_uri}"
+        post_logout_redirect_uri = ""
+        id_token_hint = ""
 
     Example
     -------
