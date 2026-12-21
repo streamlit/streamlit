@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 from streamlit.runtime.caching.ttl_cache import TTLCache
-from streamlit.runtime.caching.ttl_cleanup_cache import TTLCleanupCache
 from streamlit.runtime.memory_session_storage import MemorySessionStorage
 
 if TYPE_CHECKING:
@@ -34,12 +33,8 @@ class MemorySessionStorageTest(unittest.TestCase):
     """
 
     def test_uses_ttl_cache(self):
-        """Verify that the backing cache of a MemorySessionStorage is a TTLCache.
-
-        We do this because we're intentionally avoiding writing tests around cache
-        expiry because TTLCache should do this for us. In the case
-        that the backing cache for a MemorySessionStorage ever changes, we'll likely be
-        responsible for adding our own tests.
+        """Verify that the backing cache is a TTLCache. The module-level tests below
+        cover how the storage shuts down the sessions it drops.
         """
         store = MemorySessionStorage()
         assert isinstance(store._cache, TTLCache)
@@ -87,15 +82,11 @@ class _FakeClock:
 
 
 def _create_storage(
-    clock: _FakeClock, maxsize: int = 128, ttl: float = 10
+    clock: _FakeClock, maxsize: int = 128, ttl: int = 10
 ) -> MemorySessionStorage:
-    store = MemorySessionStorage()
-    store._cache = TTLCleanupCache(
-        maxsize=maxsize,
-        ttl=ttl,
-        timer=clock,
-        on_release=store._dropped_sessions.append,
-    )
+    store = MemorySessionStorage(maxsize=maxsize, ttl_seconds=ttl)
+    # Replace only the clock, so the tests run against the production cache wiring.
+    store._cache._timer = clock
     return store
 
 
@@ -129,8 +120,8 @@ def test_session_that_expires_during_save_is_shut_down() -> None:
     expiring = _create_session_info("expiring")
     store.save(expiring)
 
-    # Each clock read moves past the expiry, so "expiring" expires between the
-    # reads that one save makes.
+    # Advance the clock on each read, so that any extra clock read inside save()
+    # crosses the expiry of "expiring".
     clock.now = 109.9995
     clock.step = 0.001
     store.save(_create_session_info("new"))

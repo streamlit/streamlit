@@ -32,7 +32,7 @@ from typing import (
 from typing_extensions import ParamSpec
 
 import streamlit as st
-from streamlit import byte_util, runtime
+from streamlit import byte_util, runtime, util
 from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValueError
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
@@ -266,8 +266,14 @@ class DataCaches(StatsProvider):
                 refresh_mode, fresh_ttl_seconds
             )
 
+            # Persistent storage, such as the disk cache, keys its entries by the
+            # function key. Give each session's cache a key of its own, so that
+            # sessions can't read or clear each other's persisted entries.
+            storage_function_key = (
+                key if session_id is None else util.calc_hash(f"{key}:{session_id}")
+            )
             cache_context = self.create_cache_storage_context(
-                function_key=key,
+                function_key=storage_function_key,
                 function_name=display_name,
                 ttl_seconds=hard_ttl_seconds,
                 max_entries=max_entries,
@@ -678,13 +684,14 @@ class CacheDataAPI:
             the data is cached globally. If this is ``"session"``, the data is
             removed from the cache when the session ends.
 
-            A session ends when its browser connection has been closed for
-            longer than the ``server.disconnectedSessionTTL`` configuration
-            option, or sooner if the user logs out or the server holds too many
+            A session ends once its browser connection has stayed closed for
+            ``server.disconnectedSessionTTL`` seconds (120 by default), or
+            sooner if the user logs out or the server holds too many
             disconnected sessions. If the browser reconnects before the session
             ends, the cache is kept. Reloading the page starts a new session, so
             session-scoped data can outlive a closed or reloaded browser tab by
-            up to that duration.
+            up to ``server.disconnectedSessionTTL``. With ``persist="disk"``,
+            each session reads and writes only its own files.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cache entry once its ``ttl`` expires. This can be one of

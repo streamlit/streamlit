@@ -85,6 +85,7 @@ from tests.testutil import create_mock_script_run_ctx, patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 def as_cached_result(value: Any) -> CachedResult:
@@ -1622,3 +1623,43 @@ def test_write_result_if_current_discards_result_cleared_during_pickle(
         )
 
     mock_set.assert_not_called()
+
+
+def test_session_scoped_disk_cache_keeps_sessions_apart(tmp_path: Path) -> None:
+    """Session-scoped caches persisted to disk keep each session's files apart: a
+    session neither reads nor clears another session's persisted entries."""
+    add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
+    original_runtime = Runtime._instance
+    mock_runtime = MagicMock(spec=Runtime)
+    mock_runtime.cache_storage_manager = LocalDiskCacheStorageManager()
+    Runtime._instance = mock_runtime
+    params = {**_COMMON_CACHE_PARAMS, "persist": "disk"}
+
+    def get_session_cache(session_id: str) -> DataCache[Any]:
+        with patch(
+            "streamlit.runtime.caching.cache_data_api.get_session_id_or_throw",
+            return_value=session_id,
+        ):
+            return _data_caches.get_cache(key="report", scope="session", **params)
+
+    try:
+        with patch(
+            "streamlit.runtime.caching.storage.local_disk_cache_storage."
+            "get_cache_folder_path",
+            return_value=str(tmp_path),
+        ):
+            get_session_cache("first").write_result("vk", "first's data", [])
+            second = get_session_cache("second")
+            with pytest.raises(CacheKeyNotFoundError):
+                second.read_result("vk")
+            second.write_result("vk", "second's data", [])
+            assert len(list(tmp_path.glob("*.memo"))) == 2
+
+            clear_session_cache("first")
+
+            assert len(list(tmp_path.glob("*.memo"))) == 1
+            assert second.read_result("vk").value == "second's data"
+            clear_session_cache("second")
+            assert not list(tmp_path.glob("*.memo"))
+    finally:
+        Runtime._instance = original_runtime

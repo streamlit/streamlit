@@ -17,8 +17,8 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 
 - The app's WebSocket is served at `/_stcore/stream`. Static files, media, file uploads, and the health check (`/_stcore/health`) are plain HTTP requests to the same origin.
 - The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`). An `st.App` served by another ASGI server uses that server's setting instead, such as uvicorn's `--ws-ping-interval`.
-- When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress is stopped and reruns from the top.
-- A reconnect starts a new session with empty state when it reaches a different process, arrives after the TTL, or comes after the process has stored 128 newer disconnected sessions (for example, when a proxy restart drops every connection on a busy replica).
+- When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress stops at its next Streamlit command and reruns from the top.
+- A reconnect starts a new session with empty state when it reaches a different process, arrives after the TTL, or arrives after its session was evicted. The process keeps at most 128 disconnected sessions at a time and evicts the least recently used one when full (for example, when a proxy restart drops every connection on a busy replica).
 
 ## Proxies and load balancers
 
@@ -28,7 +28,7 @@ Every hop between the browser and Streamlit (CDN, load balancer, ingress, revers
 - **The browser's `Host` header.** The server rejects the WebSocket handshake (HTTP 403, with a "disallowed Origin or Host header" warning in its log) when `server.allowedHosts` is set and doesn't list `Host`, or when the `Origin` host doesn't match `Host` and `server.corsAllowedOrigins` doesn't list it. Forward the original `Host`, and list it in `server.allowedHosts` if you set that option. If a hop must rewrite `Host`, list the public origin in `server.corsAllowedOrigins`.
 - **Idle timeouts longer than the ping interval.** Pings reset idle timers, so an idle timeout well above 30 seconds works with the default interval. Lower `server.websocketPingInterval` only when a hop's idle timeout can't be raised.
 - **No short limit on total duration.** Some hops cap how long one request or connection may last, however active it is: request timeouts on serverless and container platforms, backend or stream timeouts on load balancers, and periodic restarts of edge and proxy nodes. Pings don't help here. Raise the limit as far as the platform allows, and expect a reconnect at that interval.
-- **Request bodies up to `server.maxUploadSize`**, or file uploads fail.
+- **Request bodies larger than the largest file you accept.** An upload's multipart body is slightly larger than the file, and both the hop and Streamlit compare the whole body with their limit. Leave headroom above the largest file in each hop's limit and in `server.maxUploadSize`, or the largest uploads fail with HTTP 413.
 - **The full path, if the app lives under a prefix.** Set `server.baseUrlPath` to the prefix and forward both HTTP and WebSocket requests with the prefix kept, not stripped.
 
 ## Multiple replicas
@@ -48,10 +48,10 @@ Every hop between the browser and Streamlit (CDN, load balancer, ingress, revers
 
 Set these in the deployed `.streamlit/config.toml`, or as `STREAMLIT_<SECTION>_<OPTION>` environment variables (for example `STREAMLIT_CLIENT_SHOW_ERROR_DETAILS=type`):
 
-- **`client.showErrorDetails`:** the default `"full"` shows every viewer the exception message and traceback. Use `"type"` or `"none"` to keep those details in the server log only.
+- **`client.showErrorDetails`:** the default `"full"` shows every viewer the message and traceback of an uncaught exception. Use `"type"` or `"none"` to keep those details in the server log only. `st.exception()` ignores this option, so for exceptions you catch, log the details on the server and show viewers a generic message.
 - **`server.fileWatcherType = "none"`:** deployed code doesn't change while the process runs, so file watching only costs CPU and file handles.
 - **`server.headless = true`:** don't try to open a browser on startup. It's the default on Linux without a display, but setting it makes the intent explicit.
-- **`client.toolbarMode = "viewer"`:** always hides developer options such as rerun and clear cache. The default `"auto"` hides them unless the app is opened through `localhost`, which includes port forwarding.
+- **`client.toolbarMode = "viewer"`:** always hides developer options such as rerun and clear cache. The default `"auto"` shows them only on `localhost`, which includes port forwarding, and to developers on Streamlit Community Cloud.
 - **Security defaults:** keep `server.enableXsrfProtection` and `server.enableCORS` on, and fix proxy problems by forwarding headers or listing origins instead. Set `server.allowedHosts` to the public hostnames to guard against DNS rebinding. Terminate TLS at the proxy; `server.sslCertFile` isn't meant for production.
 - **Identity headers:** with `server.trustedUserHeaders`, the proxy must set those headers and strip copies the client sent. Anyone who can reach Streamlit directly can otherwise claim any identity.
 - **Secrets:** mount `secrets.toml` at runtime, or point `secrets.files` at a mounted file or a Kubernetes secrets directory, instead of building secrets into the image. With `st.login`, set `[auth].redirect_uri` to the public callback URL: the app's public URL, including any `server.baseUrlPath` prefix, followed by `/oauth2callback`. Register the same URL with your provider.

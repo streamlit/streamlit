@@ -1354,9 +1354,10 @@ _create_option(
         TTL in seconds for sessions whose websockets have been disconnected.
 
         A browser that reconnects within this time keeps its session state,
-        uploaded files, and session-scoped caches. The server stops a script run
-        that was in progress when the connection closed, and the script reruns
-        after the browser reconnects.
+        uploaded files, and session-scoped caches. The server asks a script run
+        that was in progress when the connection closed to stop, which takes
+        effect at its next Streamlit command, and the script reruns after the
+        browser reconnects.
 
         Once this time has passed, the server shuts the session down and
         releases its session state, uploaded files, and session-scoped caches.

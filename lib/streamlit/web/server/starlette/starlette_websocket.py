@@ -66,7 +66,7 @@ _ROUTE_WEBSOCKET_STREAM: Final = "_stcore/stream"
 
 # Close codes that don't point to a connection problem: 1001 when the browser
 # leaves the page, and 1012 when the server restarts.
-_EXPECTED_CLOSE_CODES: Final = frozenset({1001, 1012})
+_DELIBERATE_CLOSE_CODES: Final = frozenset({1001, 1012})
 
 
 def _parse_subprotocols(
@@ -418,7 +418,7 @@ def _warn_if_close_stops_script_run(
     connected_seconds: float,
 ) -> None:
     """Warn when a dropped connection is about to stop the session's script run."""
-    if close_code in _EXPECTED_CLOSE_CODES:
+    if close_code in _DELIBERATE_CLOSE_CODES:
         return
     # A newer connection may have taken over the session already.
     if runtime.get_client(session_id) is not client:

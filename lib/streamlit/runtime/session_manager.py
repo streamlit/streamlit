@@ -130,10 +130,10 @@ class SessionStorageError(Exception):
 class SessionStorage(Protocol):
     """Stores disconnected sessions so that a reconnecting browser can resume them.
 
-    An implementation that drops a stored session on its own, for example when the
-    session expires or the storage is full, must call the session's ``shutdown()``
-    method, also when ``save()`` drops it. Otherwise, the session's uploaded files
-    and session-scoped caches are released only when garbage collection reaches
+    An implementation that drops a stored session on its own, such as on expiry or
+    when the storage is full (including inside ``save()``), must call the session's
+    ``shutdown()``. Otherwise, the session's uploaded files and session-scoped
+    caches are released only when garbage collection reaches
     the session, at an unpredictable time and on an arbitrary thread. ``delete()``
     only removes the entry, because its caller resumes the session or shuts it down.
     """

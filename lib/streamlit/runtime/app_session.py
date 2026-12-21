@@ -550,8 +550,13 @@ class AppSession:
             # generally already done so by the time we get here.
             self.disconnect_file_watchers()
 
-            # Clear any session caches. This ensures shutdown hooks are called.
-            self.clear_session_caches()
+            # Clear any session caches. This ensures shutdown hooks are called. A
+            # failing on_release hook must not skip the rest of the shutdown, or
+            # stop the server from shutting down its other sessions.
+            try:
+                self.clear_session_caches()
+            except Exception:
+                _LOGGER.exception("Failed to clear the caches of a shut down session")
 
             # Close the script-thread event loop only when there is no active
             # ScriptRunner to wait for. When a runner exists, its SHUTDOWN event

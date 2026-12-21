@@ -567,13 +567,13 @@ class CacheResourceAPI:
             the resource is cached globally. If this is ``"session"``, the
             resource is removed from the cache when the session ends.
 
-            A session ends when its browser connection has been closed for
-            longer than the ``server.disconnectedSessionTTL`` configuration
-            option, or sooner if the user logs out or the server holds too many
+            A session ends once its browser connection has stayed closed for
+            ``server.disconnectedSessionTTL`` seconds (120 by default), or
+            sooner if the user logs out or the server holds too many
             disconnected sessions. If the browser reconnects before the session
             ends, the cache is kept. Reloading the page starts a new session, so
             a session-scoped resource can outlive a closed or reloaded browser
-            tab by up to that duration.
+            tab by up to ``server.disconnectedSessionTTL``.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cached resource once its ``ttl`` expires. This can be

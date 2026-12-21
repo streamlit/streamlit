@@ -490,6 +490,25 @@ class AppSessionTest(unittest.TestCase):
         assert loop.is_closed()
 
     @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
+    def test_shutdown_completes_when_clearing_caches_fails(self, mock_stop: MagicMock):
+        """A failing cache clear, such as an on_release hook that raises, is logged
+        and doesn't skip the rest of the shutdown."""
+        session = _create_test_session()
+        loop = session._script_event_loop
+
+        with (
+            patch.object(
+                session, "clear_session_caches", side_effect=RuntimeError("boom")
+            ),
+            patch("streamlit.runtime.app_session._LOGGER") as mock_logger,
+        ):
+            session.shutdown()
+
+        mock_logger.exception.assert_called_once()
+        assert session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert loop.is_closed()
+
+    @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
     def test_script_event_loop_not_closed_during_shutdown_with_runner(
         self, mock_stop: MagicMock
     ):

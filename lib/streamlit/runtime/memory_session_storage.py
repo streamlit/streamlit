@@ -26,14 +26,13 @@ _LOGGER: Final = get_logger(__name__)
 
 
 class MemorySessionStorage(SessionStorage):
-    """A SessionStorage that stores sessions in memory.
+    """A SessionStorage that keeps disconnected sessions in memory and shuts down
+    each session it drops.
 
-    At most maxsize sessions are stored with a TTL of ttl seconds. This class is a
-    thin wrapper around a TTLCache that complies with the SessionStorage protocol.
-    It shuts down each session it drops, whether its TTL ran out or a full storage
-    evicted it as the least recently used.
-
-    Call it only from the event loop thread, where its expiry timer also runs.
+    It stores at most ``maxsize`` sessions for ``ttl_seconds`` each. A session is
+    shut down when its TTL runs out or when a full storage evicts it as the least
+    recently used. Call it only from the event loop thread, where its expiry timer
+    also runs.
     """
 
     # NOTE: The defaults for maxsize and ttl are chosen arbitrarily for now. These
@@ -65,10 +64,11 @@ class MemorySessionStorage(SessionStorage):
             inaccessible and its session is shut down.
         """
 
-        # The cache drops sessions on its own: reads and writes reap expired
+        # The cache drops sessions on its own: writes and expire() reap expired
         # sessions, and a write to a full cache evicts the least recently used
-        # one. It adds each dropped session to this list so that every one of them
-        # is shut down. Deleting or replacing an entry doesn't add to the list.
+        # one. Its release hook collects each dropped session here, so that it is
+        # shut down after the cache operation. Deleting or replacing an entry
+        # doesn't trigger the hook.
         self._dropped_sessions: list[SessionInfo] = []
         self._cache: TTLCleanupCache[str, SessionInfo] = TTLCleanupCache(
             maxsize=maxsize,
