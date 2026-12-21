@@ -148,9 +148,12 @@ describe("useDataExporter hook", () => {
 
   it("writes complete CSV rows in bounded batches", async () => {
     const column = MOCK_COLUMNS[1]
-    const value = "é".repeat(16_384)
-    const oversizedValue = value.repeat(4)
-    const values = [value, value, value, value, oversizedValue, "last"]
+    // Use multibyte text to check that the batch limit uses UTF-16 code units.
+    // Each short row takes 16,385 units with its newline, so three rows fit.
+    const text = "é".repeat(16_383)
+    const shortRows = ["a", "b", "c", "d"].map(prefix => `${prefix}${text}`)
+    const oversizedValue = "é".repeat(65_536)
+    const values = [...shortRows, oversizedValue, "last"]
     const getCellContent = ([, row]: readonly [number, number]): GridCell =>
       column.getCell(values[row])
     const { result } = renderHook(() =>
@@ -170,8 +173,8 @@ describe("useDataExporter hook", () => {
     ).toEqual([
       "\ufeff",
       "column_2\n",
-      `${value}\n`.repeat(3),
-      `${value}\n`,
+      `${shortRows.slice(0, 3).join("\n")}\n`,
+      `${shortRows[3]}\n`,
       `${oversizedValue}\n`,
       "last\n",
     ])
