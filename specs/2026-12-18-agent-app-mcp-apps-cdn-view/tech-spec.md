@@ -223,7 +223,8 @@ static text that names the assets URL in place of a blank frame, which points at
 missing build or a host that blocks the URL. The text is set with `textContent` from the
 JSON string, so the URL cannot add markup. The listener reacts only to the two elements
 marked `data-st-shell`, so a lazy chunk that fails once the app runs fails in place, as
-in a browser.
+in a browser. The entry script's own import of the view's code reports a failure the
+same way, see [Starting the view](#starting-the-view).
 
 #### The assets URL
 
@@ -278,8 +279,10 @@ assets URL.
 
 `index.tsx` renders the app as before, unless `globalThis.__stMcpView` is true. Then it
 first imports `agent/view/startMcpView`, which is a separate chunk that a browser never
-loads, runs it, and renders. `startMcpView` does these things, in this order, before the
-app creates its `ConnectionManager`:
+loads, runs it, and renders. If that import fails, the entry point catches the error and
+shows the same static text as the shell's `error` listener, since a rejected import
+fires no `error` event on the shell's elements. `startMcpView` does these things, in
+this order, before the app creates its `ConnectionManager`:
 
 1. `connectToMcpViewHost()` completes the MCP Apps handshake, and `registerMcpViewHost`
    makes the host available to `ConnectionManager`, which then connects through
