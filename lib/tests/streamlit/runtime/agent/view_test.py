@@ -352,6 +352,79 @@ def test_a_password_is_replayed_without_its_default_or_value() -> None:
     assert "app-default" not in json.dumps(result)
 
 
+def _new_session_with_identifiers() -> ForwardMsg:
+    msg = ForwardMsg()
+    new_session = msg.new_session
+    new_session.name = "app.py"
+    new_session.main_script_path = "/home/someone/projects/app.py"
+    new_session.page_script_hash = "page-hash"
+    new_session.main_script_hash = "main-hash"
+    new_session.config.gather_usage_stats = True
+    new_session.custom_theme.primary_color = "#ff0000"
+    new_session.app_pages.add(page_script_hash="page-hash", page_name="app")
+    user_info = new_session.initialize.user_info
+    user_info.installation_id = "install-id"
+    user_info.installation_id_v3 = "install-id-v3"
+    user_info.installation_id_v4 = "install-id-v4"
+    new_session.initialize.environment_info.streamlit_version = "1.2.3"
+    return msg
+
+
+def test_the_new_session_is_replayed_without_its_path_and_installation_ids() -> None:
+    original = _new_session_with_identifiers()
+    buffered = ForwardMsg()
+    buffered.CopyFrom(original)
+
+    result = _load([buffered])
+
+    [replayed] = _decode(result["messages"])
+    new_session = replayed.new_session
+    user_info = new_session.initialize.user_info
+    assert new_session.main_script_path == ""
+    assert user_info.installation_id == ""
+    assert user_info.installation_id_v3 == ""
+    assert user_info.installation_id_v4 == ""
+    for secret in ("/home/someone", "install-id"):
+        assert secret not in json.dumps(result)
+        assert secret.encode() not in replayed.SerializeToString()
+    # What the frontend renders from stays.
+    assert new_session.name == "app.py"
+    assert new_session.page_script_hash == "page-hash"
+    assert new_session.main_script_hash == "main-hash"
+    assert new_session.config == original.new_session.config
+    assert new_session.custom_theme == original.new_session.custom_theme
+    assert new_session.app_pages == original.new_session.app_pages
+    assert (
+        new_session.initialize.environment_info
+        == original.new_session.initialize.environment_info
+    )
+    # The session's buffered message is shared with other consumers.
+    assert buffered == original
+
+
+def test_a_cleared_widget_is_replayed_empty_not_with_its_default() -> None:
+    selectbox, number = ForwardMsg(), ForwardMsg()
+    selectbox.delta.new_element.selectbox.id = "sel"
+    selectbox.delta.new_element.selectbox.default = 1
+    selectbox.delta.new_element.selectbox.raw_value = "stale"
+    number.delta.new_element.number_input.id = "num"
+    number.delta.new_element.number_input.default = 5.0
+    number.delta.new_element.number_input.value = 6.0
+
+    result = _load(
+        [selectbox, number],
+        {"sel": ("string_value", None), "num": ("double_value", None)},
+    )
+
+    replayed_selectbox, replayed_number = _decode(result["messages"])
+    selectbox_element = replayed_selectbox.delta.new_element.selectbox
+    number_element = replayed_number.delta.new_element.number_input
+    assert selectbox_element.set_value is True
+    assert not selectbox_element.HasField("raw_value")
+    assert number_element.set_value is True
+    assert not number_element.HasField("value")
+
+
 def test_a_multiselect_carries_the_sessions_choices() -> None:
     msg = ForwardMsg()
     msg.delta.new_element.multiselect.id = "m"
@@ -387,7 +460,6 @@ def test_a_select_slider_carries_the_sessions_choice_as_its_text() -> None:
         pytest.param({}, id="no_widget"),
         pytest.param({"m": ("string_value", "one")}, id="value_of_another_shape"),
         pytest.param({"m": ("json_value", ["a"])}, id="unsupported_value_type"),
-        pytest.param({"m": ("string_array_value", None)}, id="no_value"),
     ],
 )
 def test_a_widget_without_a_value_that_fits_stays_at_its_default(

@@ -374,9 +374,10 @@ def load_text(
     batch: list[str] = []
     characters = 0
     while position < len(ordered):
-        encoded = base64.b64encode(
-            _with_widget_values(ordered[position], session_state).SerializeToString()
-        ).decode("ascii")
+        replayed = _with_widget_values(
+            _without_installation_details(ordered[position]), session_state
+        )
+        encoded = base64.b64encode(replayed.SerializeToString()).decode("ascii")
         if batch and characters + len(encoded) > MAX_LOAD_CHARACTERS:
             break
         batch.append(encoded)
@@ -431,6 +432,7 @@ def _session_value(
 ) -> tuple[str, Any] | None:
     """The value type and serialized value of widget ``widget_id``, as a browser
     would send them, or None for a widget without a value the view can show.
+    A cleared widget has the serialized value ``None``.
 
     The value is the one the app sees: a write through ``st.session_state``,
     such as a callback correcting what the agent sent, wins, and a value the
@@ -456,9 +458,30 @@ def _session_value(
             exc_info=True,
         )
         return None
-    if serialized is None:
-        return None
+    # A serialized `None` is a cleared widget, such as a `st.selectbox` without a
+    # choice, which the browser shows as empty.
     return metadata.value_type, serialized
+
+
+def _without_installation_details(msg: ForwardMsg) -> ForwardMsg:
+    """``msg``, or for a ``new_session`` a copy without the script's full path
+    and the installation IDs.
+
+    The frontend only hashes them, and a host can log tool results. The copy
+    leaves the session's buffered message, which other consumers read, as it is.
+    """
+    from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+
+    if msg.WhichOneof("type") != "new_session":
+        return msg
+    blanked = ForwardMsg()
+    blanked.CopyFrom(msg)
+    blanked.new_session.ClearField("main_script_path")
+    user_info = blanked.new_session.initialize.user_info
+    user_info.ClearField("installation_id")
+    user_info.ClearField("installation_id_v3")
+    user_info.ClearField("installation_id_v4")
+    return blanked
 
 
 def _with_widget_values(msg: ForwardMsg, session_state: SessionState) -> ForwardMsg:
@@ -514,7 +537,9 @@ def _with_widget_values(msg: ForwardMsg, session_state: SessionState) -> Forward
     pushed.CopyFrom(msg)
     element = getattr(pushed.delta.new_element, kind)
     try:
-        if value_kind in _ARRAY_VALUE_KINDS:
+        if value is None:
+            element.ClearField(value_field)
+        elif value_kind in _ARRAY_VALUE_KINDS:
             getattr(element, value_field)[:] = list(value)
         else:
             setattr(element, value_field, value)
