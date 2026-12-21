@@ -32,7 +32,7 @@ from e2e_playwright.shared.app_utils import (
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 44
+_EXPECTED_CHART_COUNT = 46
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -574,6 +574,13 @@ def test_themed_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunctio
         # Marks on a data series are neutral, an explicit series color carries
         # over to its marks, and an unstacked area gets a soft fill.
         "c_marks_and_area": "st_echarts_chart-marks_and_area",
+        # Selected treemap tiles, sunburst segments, and pie slices are
+        # outlined in the text color, and pie slices are separated by the app
+        # background.
+        "c_selected_outlines": "st_echarts_chart-selected_outlines",
+        # The smallest sankey nodes skip sequential colors that are too close
+        # to the background.
+        "c_sankey_small_nodes": "st_echarts_chart-sankey_small_nodes",
     }
     for key, name in snapshots.items():
         chart = _get_chart(themed_app, key)

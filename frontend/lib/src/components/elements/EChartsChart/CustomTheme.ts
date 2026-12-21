@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { transparentize } from "color2k"
+import { getContrast, transparentize } from "color2k"
 import * as echarts from "echarts"
 import { get, isPlainObject, omit } from "lodash-es"
 
@@ -305,6 +305,36 @@ const ECHARTS_TITLE_ITEM_GAP_PX = 10
 /** ECharts' default treemap breadcrumb height. */
 const ECHARTS_BREADCRUMB_HEIGHT_PX = 22
 
+/**
+ * Outline width of a selected item that ECharts would otherwise outline thinly
+ * or not at all. Matches ECharts' own select outline on bars.
+ */
+const SELECTED_OUTLINE_WIDTH_PX = 2
+
+/** WCAG 2.2's minimum contrast for graphical objects (SC 1.4.11). */
+const MIN_GRAPHIC_CONTRAST = 3
+
+/**
+ * The colors with at least 3:1 contrast against ``background``, keeping at
+ * least the two highest-contrast colors in their original order.
+ */
+function withoutLowContrastColors(
+  colors: string[],
+  background: string
+): string[] {
+  let contrasts: number[]
+  try {
+    contrasts = colors.map(color => getContrast(color, background))
+  } catch {
+    // The theme accepts any CSS color, and color2k can't parse all of them
+    // (for example `color-mix()`). Keep the ramp as configured.
+    return [...colors]
+  }
+  const secondHighest = contrasts.toSorted((a, b) => b - a)[1] ?? 0
+  const floor = Math.min(MIN_GRAPHIC_CONTRAST, secondHighest)
+  return colors.filter((_, index) => contrasts[index] >= floor)
+}
+
 /** The entry animation of marker lines and points in the Streamlit theme. */
 const MARKER_ENTRY_ANIMATION = {
   animationDuration: 300,
@@ -402,12 +432,26 @@ export function buildStreamlitEChartsTheme(
     fontSize: bodyFontSize,
   }
   // ECharts outlines a selected item in a fixed dark gray that disappears on a
-  // dark background. Body text stays near-black in light mode and turns light
-  // in dark mode, so the outline stays visible in both.
+  // dark background, and doesn't outline a selected pie slice, sunburst
+  // segment, or treemap tile at all. Body text stays near-black in light mode
+  // and turns light in dark mode, so the outline stays visible in both.
+  // `selectStyle` keeps ECharts' own outline width. `separatedSelectStyle` is
+  // for heatmap cells, funnel stages, sunburst segments, and pie slices, which
+  // a 1px border in the app background color separates. A selected item's
+  // outline replaces that border, so at 1px it only recolors the gap, and 2px
+  // reads as an outline.
   const selectStyle = {
     select: {
       itemStyle: {
         borderColor: colors.bodyText,
+      },
+    },
+  }
+  const separatedSelectStyle = {
+    select: {
+      itemStyle: {
+        borderColor: colors.bodyText,
+        borderWidth: SELECTED_OUTLINE_WIDTH_PX,
       },
     },
   }
@@ -565,8 +609,13 @@ export function buildStreamlitEChartsTheme(
     // instead of muddy interpolations between categorical hues, and theme the
     // link ribbons so they stay legible (ECharts' default gray is too faint in
     // dark mode). The ribbon `opacity` multiplies `labelColor`'s 0.7 alpha.
+    // The smallest node takes the first entry, which sits next to the page
+    // background, so entries too close to the background are skipped.
     sankey: {
-      color: [...colors.chartSequentialColors],
+      color: withoutLowContrastColors(
+        colors.chartSequentialColors,
+        colors.bgColor
+      ),
       lineStyle: {
         color: labelColor,
         opacity: hasLightBackgroundColor(theme) ? 0.2 : 0.35,
@@ -607,7 +656,7 @@ export function buildStreamlitEChartsTheme(
         // ECharts takes a pixel number, and `borderWidth` is a px token.
         borderWidth: Number.parseFloat(theme.sizes.borderWidth),
       },
-      ...selectStyle,
+      ...separatedSelectStyle,
     },
     graph: selectStyle,
     ...lineMarkerDefaults,
@@ -620,6 +669,7 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
+      ...separatedSelectStyle,
     },
     // Funnel and pie labels sit outside the shapes by default, on the app
     // background, where ECharts draws them in its own fixed grays. The theme
@@ -630,10 +680,17 @@ export function buildStreamlitEChartsTheme(
       itemStyle: {
         borderColor: colors.bgColor,
       },
-      ...selectStyle,
+      ...separatedSelectStyle,
     },
+    // ECharts strokes pie slices 1px wide but leaves the color unset, so
+    // slices touch. The app background separates them, as for sunburst
+    // segments.
     pie: {
       label: bodyTextStyle,
+      itemStyle: {
+        borderColor: colors.bgColor,
+      },
+      ...separatedSelectStyle,
     },
     // Tree labels default to dark text with a white halo, which smears on a
     // dark background. The node markers keep ECharts' hollow default: their
@@ -708,6 +765,19 @@ export function buildStreamlitEChartsTheme(
       // mean writing a color into the user's series option.
       itemStyle: {
         borderColor: colors.bgColor,
+      },
+      // A leaf tile's `borderColor` only fills a rect behind the tile, which
+      // the tile covers unless its normal `borderWidth` insets it, and a
+      // select-state `borderWidth` doesn't move the layout. The tile's own
+      // stroke keys outline it instead. ECharts' TreemapView reads
+      // `strokeColor`/`strokeWidth`, but they aren't in its docs or typings;
+      // a CustomTheme test renders the outline to catch an upgrade that drops
+      // them.
+      select: {
+        itemStyle: {
+          strokeColor: colors.bodyText,
+          strokeWidth: SELECTED_OUTLINE_WIDTH_PX,
+        },
       },
       breadcrumb: {
         bottom: treemapInsets.inset,

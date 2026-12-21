@@ -1384,15 +1384,18 @@ class EChartsMixin:
             ``theme.chartDivergingColors``. A ``visualMap`` without its own
             colors uses ``theme.chartSequentialColors``, or
             ``theme.chartDivergingColors`` when its ``min`` and ``max`` are
-            centered on zero (for example ``-1`` and ``1``). Font configuration
-            options are also applied, and long tooltip numbers are shortened
-            unless you set ``tooltip.valueFormatter`` or ``tooltip.formatter``
-            (see the formatting note above). Time, value, and log axes hide
-            tick labels that would overlap. To show every label on an axis, add
-            ``"hideOverlap": False`` to its ``axisLabel``. Unstacked bars
-            without negative values get rounded outer corners that scale with
-            the ``theme.baseRadius`` configuration option. To keep square bars,
-            add ``"borderRadius": 0`` to the series' ``itemStyle``.
+            centered on zero (for example ``-1`` and ``1``). Sankey nodes skip
+            sequential colors with less than 3:1 contrast against the
+            background. Selected items are outlined in the theme's text color.
+            Font configuration options are also applied, and long tooltip
+            numbers are shortened unless you set ``tooltip.valueFormatter`` or
+            ``tooltip.formatter`` (see the formatting note above). Time, value,
+            and log axes hide tick labels that would overlap. To show every
+            label on an axis, add ``"hideOverlap": False`` to its
+            ``axisLabel``. Unstacked bars without negative values get rounded
+            outer corners that scale with the ``theme.baseRadius``
+            configuration option. To keep square bars, add
+            ``"borderRadius": 0`` to the series' ``itemStyle``.
 
             On a time ``xAxis`` or ``yAxis``, the axis tooltip header and axis
             pointer label show a midnight value as a date (for example

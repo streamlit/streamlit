@@ -1029,3 +1029,96 @@ with st.container(key="c_diverging_visual_map"):
         renderer="svg",
         height=_HEIGHT,
     )
+
+# Theme selection outlines: a preselected treemap tile, sunburst segment, and
+# pie slice are outlined in the text color, and pie slices are separated by the
+# app background.
+_selected_items: list[dict[str, Any]] = [
+    {"name": "Alpha", "value": 40},
+    {"name": "Beta", "value": 30, "selected": True},
+    {"name": "Gamma", "value": 20},
+]
+with st.container(key="c_selected_outlines"):
+    st.echarts_chart(
+        {
+            "series": [
+                {
+                    "type": "treemap",
+                    "selectedMode": "single",
+                    "nodeClick": False,
+                    "breadcrumb": {"show": False},
+                    "left": "2%",
+                    "right": "68%",
+                    "top": "10%",
+                    "bottom": "10%",
+                    "data": _selected_items,
+                },
+                {
+                    "type": "sunburst",
+                    "selectedMode": "single",
+                    "nodeClick": False,
+                    "radius": [0, "40%"],
+                    "label": {"show": False},
+                    "data": [
+                        {
+                            "name": "Alpha",
+                            "children": [
+                                {"name": "Alpha 1", "value": 25},
+                                {"name": "Alpha 2", "value": 15},
+                            ],
+                        },
+                        *_selected_items[1:],
+                    ],
+                },
+                {
+                    "type": "pie",
+                    "selectedMode": "single",
+                    "center": ["83%", "50%"],
+                    "radius": [0, "35%"],
+                    "label": {"show": False},
+                    "data": _selected_items,
+                },
+            ],
+            **_NO_ANIM,
+        },
+        height=_HEIGHT,
+    )
+
+# Sankey nodes skip sequential colors too close to the background, so the
+# smallest sources ("Biogas", "On-site solar") stay visible.
+_sankey_sources = {
+    "Natural gas": 40,
+    "Grid electricity": 30,
+    "Wind and solar": 20,
+    "Biogas": 4,
+    "On-site solar": 2,
+}
+_sankey_sites = ["Rotterdam", "Lyon", "Gdansk"]
+_sankey_uses = ["Process heat", "Machinery", "HVAC", "Lighting"]
+_sankey_links = [
+    {"source": source, "target": site, "value": weight * (1 + (i + j) % 3) / 3}
+    for i, (source, weight) in enumerate(_sankey_sources.items())
+    for j, site in enumerate(_sankey_sites)
+] + [
+    {"source": site, "target": use, "value": 10 + 7 * ((j + k) % 4)}
+    for j, site in enumerate(_sankey_sites)
+    for k, use in enumerate(_sankey_uses)
+]
+with st.container(key="c_sankey_small_nodes"):
+    st.echarts_chart(
+        {
+            "series": [
+                {
+                    "type": "sankey",
+                    "nodeGap": 10,
+                    "data": [
+                        {"name": name}
+                        for name in [*_sankey_sources, *_sankey_sites, *_sankey_uses]
+                    ],
+                    "links": _sankey_links,
+                }
+            ],
+            **_NO_ANIM,
+        },
+        height=_HEIGHT,
+    )

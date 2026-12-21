@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { parseToRgba, transparentize } from "color2k"
+import { getContrast, parseToRgba, transparentize } from "color2k"
 import * as echarts from "echarts"
 import type { EChartsOption, EChartsType } from "echarts"
 
@@ -208,15 +208,77 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(radar.axisName.color).toBe(theme.colors.fadedText70)
   })
 
-  it("themes sankey links and seeds nodes from the sequential palette", () => {
-    const echartsTheme = buildStreamlitEChartsTheme(theme)
+  it.each([
+    // The light ramp runs from near-white to dark blue, so its light end goes.
+    ["light", lightTheme.emotion, 6],
+    // The dark ramp runs from dark blue to near-white, so its dark end goes.
+    ["dark", darkTheme.emotion, 2],
+  ] as const)(
+    "seeds %s sankey nodes from the sequential palette entries that contrast with the background",
+    (_name, emotionTheme, droppedEntries) => {
+      const { colors } = emotionTheme
+      const echartsTheme = buildStreamlitEChartsTheme(emotionTheme)
 
-    const sankey = echartsTheme.sankey as Record<string, unknown>
-    expect(sankey.color).toEqual([...theme.colors.chartSequentialColors])
-    const lineStyle = sankey.lineStyle as Record<string, unknown>
-    expect(lineStyle.color).toBe(theme.colors.fadedText70)
-    expect(lineStyle.opacity).toBe(0.2)
-  })
+      const sankey = echartsTheme.sankey as {
+        color: string[]
+        lineStyle: Record<string, unknown>
+      }
+      expect(sankey.color).toEqual(
+        colors.chartSequentialColors.slice(droppedEntries)
+      )
+      for (const color of sankey.color) {
+        expect(getContrast(color, colors.bgColor)).toBeGreaterThanOrEqual(3)
+      }
+      // Must NOT happen: the visualMap scale loses its low end too.
+      expect(echartsTheme.gradientColor).toEqual([
+        ...colors.chartSequentialColors,
+      ])
+      expect(sankey.lineStyle.color).toBe(colors.fadedText70)
+    }
+  )
+
+  it.each([
+    [
+      "keeps the two highest-contrast entries when only one passes",
+      lightTheme.emotion,
+      ["#fff7ec", "#fee8c8", "#fdd49e", "#fdbb84", "#fc8d59", "#e34a33"],
+      ["#fc8d59", "#e34a33"],
+    ],
+    [
+      "keeps the two highest-contrast entries when none passes",
+      lightTheme.emotion,
+      ["#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6"],
+      ["#9ecae1", "#6baed6"],
+    ],
+    [
+      "drops the dark end of a ramp on a dark background",
+      darkTheme.emotion,
+      ["#08306b", "#08519c", "#2171b5", "#4292c6", "#6baed6", "#9ecae1"],
+      ["#2171b5", "#4292c6", "#6baed6", "#9ecae1"],
+    ],
+    [
+      "keeps a ramp it can't parse as configured",
+      lightTheme.emotion,
+      ["#f7fbff", "color-mix(in srgb, #f7fbff, #08306b)", "#08306b"],
+      ["#f7fbff", "color-mix(in srgb, #f7fbff, #08306b)", "#08306b"],
+    ],
+  ] as const)(
+    "sankey contrast floor %s",
+    (_name, emotionTheme, sequential, expected) => {
+      const customTheme = {
+        ...emotionTheme,
+        colors: {
+          ...emotionTheme.colors,
+          chartSequentialColors: [...sequential],
+        },
+      }
+
+      const sankey = buildStreamlitEChartsTheme(customTheme).sankey as {
+        color: string[]
+      }
+      expect(sankey.color).toEqual(expected)
+    }
+  )
 
   it.each([
     ["Light", lightTheme.emotion, false, 0.2],
@@ -310,11 +372,11 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(boxplot.itemStyle.color).toBe(theme.colors.bgColor)
   })
 
-  it("separates funnel stages and sunburst segments with the app background", () => {
+  it("separates funnel stages, sunburst segments, and pie slices with the app background", () => {
     const { colors } = darkTheme.emotion
     const echartsTheme = buildStreamlitEChartsTheme(darkTheme.emotion)
 
-    for (const seriesType of ["funnel", "sunburst"]) {
+    for (const seriesType of ["funnel", "sunburst", "pie"]) {
       const series = echartsTheme[seriesType] as {
         itemStyle: { borderColor: string }
       }
@@ -332,6 +394,8 @@ describe("buildStreamlitEChartsTheme", () => {
     "funnel",
     "sankey",
     "graph",
+    "sunburst",
+    "pie",
   ])("outlines a selected %s item in the body text color", seriesType => {
     // ECharts' fixed near-black outline barely shows in dark mode.
     for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
@@ -341,6 +405,43 @@ describe("buildStreamlitEChartsTheme", () => {
       expect(series.select.itemStyle.borderColor).toBe(
         emotionTheme.colors.bodyText
       )
+    }
+  })
+
+  it.each(["heatmap", "funnel", "sunburst", "pie"])(
+    "outlines a selected %s item 2px wide over its 1px background separator",
+    seriesType => {
+      for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
+        const series = buildStreamlitEChartsTheme(emotionTheme)[
+          seriesType
+        ] as { select: { itemStyle: { borderWidth: number } } }
+        expect(series.select.itemStyle.borderWidth).toBe(2)
+      }
+    }
+  )
+
+  it.each(["bar", "scatter"])(
+    "keeps ECharts' own select outline width on %s items",
+    seriesType => {
+      const series = buildStreamlitEChartsTheme(theme)[seriesType] as {
+        select: { itemStyle: Record<string, unknown> }
+      }
+      expect(series.select.itemStyle).not.toHaveProperty("borderWidth")
+    }
+  )
+
+  it("outlines a selected treemap tile with the tile's own stroke", () => {
+    for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
+      const treemap = buildStreamlitEChartsTheme(emotionTheme).treemap as {
+        select: { itemStyle: Record<string, unknown> }
+      }
+      expect(treemap.select.itemStyle).toEqual({
+        strokeColor: emotionTheme.colors.bodyText,
+        strokeWidth: 2,
+      })
+      // Must NOT happen: a select `borderColor` only fills the rect behind
+      // the tile, which the tile covers, so it would draw nothing.
+      expect(treemap.select.itemStyle).not.toHaveProperty("borderColor")
     }
   })
 
@@ -835,6 +936,62 @@ describe("Streamlit theme resolved by ECharts", () => {
     )
     // ECharts' own 2px outline width is kept.
     expect(series(0).get(["select", "itemStyle", "borderWidth"])).toBe(2)
+  })
+
+  it.each([
+    ["light", lightTheme.emotion],
+    ["dark", darkTheme.emotion],
+  ] as const)(
+    "draws a 2px body text outline around a selected treemap tile (%s)",
+    (_name, emotionTheme) => {
+      const treemapSvg = (selected: boolean): string =>
+        renderThemed(
+          {
+            animation: false,
+            series: [
+              {
+                type: "treemap",
+                selectedMode: "single",
+                data: [
+                  { name: "A", value: 3 },
+                  { name: "B", value: 2, selected },
+                ],
+              },
+            ],
+          },
+          emotionTheme
+        )
+          .chart.renderToSVGString()
+          .toLowerCase()
+      const outline = new RegExp(
+        `<path[^>]*stroke="${emotionTheme.colors.bodyText.toLowerCase()}"[^>]*stroke-width="2"`
+      )
+
+      // The treemap stroke keys aren't in ECharts' docs or typings, so this
+      // render catches an ECharts upgrade that stops reading them.
+      expect(treemapSvg(true)).toMatch(outline)
+      expect(treemapSvg(false)).not.toMatch(outline)
+    }
+  )
+
+  it("separates pie slices with the app background under a spec border color", () => {
+    const { colors } = darkTheme.emotion
+    const data = [
+      { name: "A", value: 3 },
+      { name: "B", value: 2, selected: true },
+    ]
+    const { series } = renderThemed({
+      series: [
+        { type: "pie", selectedMode: "single", data },
+        { type: "pie", itemStyle: { borderColor: "#e45756" }, data },
+      ],
+    })
+
+    expect(series(0).get(["itemStyle", "borderColor"])).toBe(colors.bgColor)
+    // ECharts' own 1px pie border width is kept.
+    expect(series(0).get(["itemStyle", "borderWidth"])).toBe(1)
+    expect(series(0).get(["select", "itemStyle", "borderWidth"])).toBe(2)
+    expect(series(1).get(["itemStyle", "borderColor"])).toBe("#e45756")
   })
 
   it.each(["funnel", "pie"])(

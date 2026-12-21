@@ -255,6 +255,12 @@ When `theme="streamlit"` (default), the chart automatically matches the active S
     timeline or `media` visualMap override keeps the sequential palette.
   - ECharts has no visualMap midpoint, so an asymmetric signed range (for example `-0.2` to
     `1`) stays sequential.
+  - Sankey nodes use the sequential palette without the entries below 3:1 contrast against
+    the background, so the smallest nodes stay visible (at least two entries are kept).
+- **Separators and selection** — pie slices, sunburst segments, funnel stages, and heatmap cells
+  are separated by the app background. Selected items are outlined in `textColor`, 2px on those
+  types and on treemap tiles. Stacked bars have no gaps, because ECharts insets bar borders on
+  every side, so dense stacked charts would lose their bars.
 - **Typography** — title, axis labels, legend, and tooltip use Streamlit's font family and sizes.
 - **Time labels** — on a `type: "time"` `xAxis`/`yAxis`, the axis tooltip header and axis
   pointer labels show a midnight value as a date (`2026-08-18`). ECharts picks one precision
@@ -486,9 +492,11 @@ event = st.echarts_chart(spec, key="sales", on_select="rerun")
 ```
 
 ECharts renders the selected/brushed state itself (the native `select` visual and the brush
-overlay), and any `select` styling the user adds to their series is honored. Streamlit **restores
-the visible selection after reruns** from privately persisted native and brush channels (see
-[Reruns & state persistence](#reruns--state-persistence)). Double-click clears the selection.
+overlay). With `theme="streamlit"`, the theme supplies the selection outline (see
+[Theming](#theming)), and any `select` styling the user adds to their series wins. Streamlit
+**restores the visible selection after reruns** from privately persisted native and brush
+channels (see [Reruns & state persistence](#reruns--state-persistence)). Double-click clears the
+selection.
 
 ECharts keys point selection by item name and names items on a category axis after their
 category, so in a heatmap or a category-axis scatter plot one click selects every item of that
