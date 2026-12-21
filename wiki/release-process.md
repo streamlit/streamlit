@@ -139,14 +139,17 @@ The assets are built by the Snowflake-internal Jenkins job `Streamlit/streamlit-
 | Preprod | [`streamlit-build`](https://snowpark-python-001.jenkinsdev1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `preprod.app.snowflake.com` |
 | Production | [`streamlit-build`](https://prod-001.jenkins.jenkinsprod1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `app.snowflake.com` |
 
-The production job requires access that not everyone has. If you cannot open
-it, ask a release-team member who can to run it with the same parameters.
+The production job requires access that not everyone has (Okta group
+`jenkins-ci-prod-st-platform`). If you cannot open it, ask a release-team
+member who can to run it with the same parameters.
 
 1. In the preprod job, click **Build** with:
    - `streamlit_release_version`: the release tag, such as `1.60.0`.
-   - `is_internal_patch`: unchecked. It builds from the private
+   - `is_internal_patch`: unchecked, unless Streamlit in Snowflake static-asset
+     patches landed since the release branch point. It builds from the private
      `snowflake-eng/streamlit-static-asset-patches` repo instead of the public
-     repo and is only for internal patch versions.
+     repo. In that case, follow the patch instructions in the Snowflake-internal
+     [Static Assets Workflow for SiS doc](https://docs.google.com/document/d/1iyvW4mWsUvt3G9W9CbuhvrOkNAoKsRi7yfBoZzQI6dw/edit?tab=t.0#heading=h.hgtyabu854x3).
    - `dangerous_overwrite_existing_static_assets`: unchecked. Only use it in an
      emergency, because the CDN serves the files with `cache-control: immutable`.
 
