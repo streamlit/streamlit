@@ -18,7 +18,7 @@ inputs:
     description: "Comma-separated PR labels. The publisher accepts change:*, impact:*, bot-pr, and update-snapshots."
     required: true
   base:
-    description: "Base branch of the PR. HEAD must be based on it."
+    description: "Base branch of the PR. HEAD must be based on it, and the checkout needs the history back to the merge base (for example, fetch-depth: 0)."
     required: false
     default: "develop"
   supersedes_branch_prefix:

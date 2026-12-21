@@ -3,8 +3,8 @@
 #
 # A PR that GitHub Actions opens with GITHUB_TOKEN starts no CI, and github-actions[bot]
 # can't approve it. A PR that the streamlit-automation GitHub App opens and pushes starts
-# CI like any other PR. The AI final review, which approves as github-actions[bot], can
-# then approve it, and automerge-bot-prs.yml merges it.
+# CI like any other PR. The AI final review can then approve it as github-actions[bot],
+# and automerge-bot-prs.yml merges it.
 #
 # Bot workflows need no write access. They upload a git bundle and the PR details as a
 # `bot-pr-request-*` artifact. When one of them finishes, this workflow checks that the
@@ -14,8 +14,9 @@
 # The App token comes from OIDC workload federation, so there is no private key to store.
 # Only this workflow and automerge-bot-prs.yml can create one: a federation policy on the
 # App trusts this file on develop for the workflow_run and workflow_dispatch events, so
-# renaming the file breaks it. The App has no workflows permission, so this workflow
-# refuses bundles that change .github/workflows/; GITHUB_TOKEN can't push those either.
+# renaming the file breaks it. The job that holds the token runs only github-script and
+# git, and restores no caches. The App has no workflows permission, so this workflow
+# refuses bundles that change .github/workflows/.
 name: Publish Bot PRs
 
 on:
@@ -44,16 +45,18 @@ on:
 permissions: {}
 
 concurrency:
-  # One publish per bot workflow run. Runs for different bot workflows publish in
-  # parallel, so none of them waits as a pending run that a newer one could cancel.
+  # Give each source run its own group: a shared group keeps only one pending run and
+  # cancels the rest.
   group: publish-bot-prs-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   publish:
+    # A run that failed or was cancelled can still have requested PRs, for example when
+    # one of AI Test Coverage's two jobs times out.
     if: >-
       github.repository == 'streamlit/streamlit' &&
-      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -64,6 +67,8 @@ jobs:
       id-token: write
     env:
       SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+    outputs:
+      slack: ${{ steps.publish.outputs.slack }}
 
     steps:
       - name: Find PR requests
@@ -85,10 +90,25 @@ jobs:
               '.github/workflows/update-python-lock.yml',
             ];
 
+            core.setOutput('count', '0');
             const runId = Number(process.env.SOURCE_RUN_ID || 0);
             if (!runId) {
               core.info('No run ID given, so this run only checks the App token.');
-              core.setOutput('count', '0');
+              return;
+            }
+
+            // Most bot runs, such as AI Fix Develop CI runs that only triage, request nothing.
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              owner,
+              repo,
+              run_id: runId,
+              per_page: 100,
+            });
+            const requests = artifacts.filter(
+              (artifact) => artifact.name.startsWith('bot-pr-request-') && !artifact.expired
+            );
+            if (requests.length === 0) {
+              core.info(`Run ${runId} requested no PRs.`);
               return;
             }
 
@@ -116,15 +136,6 @@ jobs:
               return;
             }
 
-            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-              owner,
-              repo,
-              run_id: runId,
-              per_page: 100,
-            });
-            const requests = artifacts.filter(
-              (artifact) => artifact.name.startsWith('bot-pr-request-') && !artifact.expired
-            );
             core.info(`${run.name} run ${runId} requested ${requests.length} PR(s).`);
             core.setOutput('count', String(requests.length));
             core.setOutput('workflow_name', run.name);
@@ -182,8 +193,10 @@ jobs:
             const path = require('path');
             const { owner, repo } = context.repo;
             const { REQUESTS_DIR, WORKFLOW_NAME, RUN_URL } = process.env;
-            const botLogins = ['streamlit-automation[bot]', 'github-actions[bot]'];
+            const appLogin = 'streamlit-automation[bot]';
             const slackNotifications = ['', 'assets', 'browserslist'];
+            // Bot workflows may set only type and impact labels. Trigger labels such as
+            // ai-final-review stay with automerge-bot-prs.yml.
             const isAllowedLabel = (label) =>
               typeof label === 'string' &&
               (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
@@ -199,8 +212,9 @@ jobs:
               return stdout.trim();
             }
 
-            // The artifact is untrusted input: check every field before using it.
-            function readRequest(dir) {
+            // Any job in the bot run, including an AI agent's, can upload this artifact, so
+            // check every field before using it.
+            function readValidatedRequest(dir) {
               const request = JSON.parse(fs.readFileSync(path.join(dir, 'request.json'), 'utf8'));
               const problems = [];
               if (request.version !== 1) {
@@ -246,7 +260,7 @@ jobs:
             }
 
             async function publish(dir) {
-              const request = readRequest(dir);
+              const request = readValidatedRequest(dir);
               const { branch, base, base_sha: baseSha, head_sha: headSha } = request;
 
               // Publishing a run again must not open a second PR.
@@ -280,8 +294,12 @@ jobs:
               if (ancestry.exitCode !== 0) {
                 throw new Error(`${headSha} is not based on ${baseSha}`);
               }
-              const changedFiles = (await git('diff', '--name-only', baseSha, headSha)).split('\n').filter(Boolean);
-              // GitHub would refuse the push, since the App has no workflows permission.
+              // Fail early with a clear message: the App has no workflows permission, so
+              // GitHub would refuse the push. --no-renames also lists the old path of a
+              // file moved out of .github/workflows/.
+              const changedFiles = (await git('diff', '--name-only', '--no-renames', baseSha, headSha))
+                .split('\n')
+                .filter(Boolean);
               const workflowFiles = changedFiles.filter((file) => file.startsWith('.github/workflows/'));
               if (workflowFiles.length > 0) {
                 throw new Error(`the App can't push changes to ${workflowFiles.join(', ')}`);
@@ -305,8 +323,9 @@ jobs:
                 base,
                 body,
               });
-              // autofix opens a separate PR with formatter fixes, which automerge-bot-prs.yml
-              // merges into this branch before it requests the AI final review.
+              // The `autofix` label makes autofix.yml open a PR with formatter fixes, which
+              // automerge-bot-prs.yml merges into this branch before it requests the AI
+              // final review.
               await github.rest.issues.addLabels({
                 owner,
                 repo,
@@ -320,9 +339,10 @@ jobs:
                 for (const old of openPrs) {
                   if (
                     old.number !== pr.number &&
+                    old.user.login === appLogin &&
+                    old.labels.some((label) => label.name === 'bot-pr') &&
                     old.head.ref.startsWith(request.supersedes_branch_prefix) &&
-                    old.head.repo?.full_name === `${owner}/${repo}` &&
-                    botLogins.includes(old.user.login)
+                    old.head.repo?.full_name === `${owner}/${repo}`
                   ) {
                     await github.rest.issues.createComment({
                       owner,
@@ -387,17 +407,32 @@ jobs:
               core.setFailed(`${errors} PR request(s) could not be published.`);
             }
 
+  # Runs apart from the App token, because setup_automation restores caches that other
+  # develop jobs can write.
+  notify-slack:
+    needs: publish
+    if: needs.publish.outputs.slack != '' && needs.publish.outputs.slack != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+
       - name: Setup Python automation environment
-        if: steps.publish.outputs.slack != '' && steps.publish.outputs.slack != '[]'
         uses: ./.github/actions/setup_automation
 
       - name: Slack notification - PR created
-        if: steps.publish.outputs.slack != '' && steps.publish.outputs.slack != '[]'
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          SLACK: ${{ steps.publish.outputs.slack }}
+          SLACK: ${{ needs.publish.outputs.slack }}
         run: |
           # The publish step only allows the assets and browserslist notifications.
           jq -r '.[] | [.type, .pr_url] | @tsv' <<< "$SLACK" | while IFS=$'\t' read -r notification pr_url; do

@@ -199,7 +199,7 @@ jobs:
 
           Implement all PR-related documentation fixes directly. Do not ask for confirmation.
 
-          Do not edit files under .github/workflows/ or .cursor/rules/workflows.mdc. This job cannot push .github/workflows/, and workflows.mdc is generated from .github/workflows/AGENTS.md, so edits to either are dropped.
+          Do not edit files under .github/workflows/ or .cursor/rules/workflows.mdc. Bot PRs cannot change .github/workflows/, and workflows.mdc is generated from .github/workflows/AGENTS.md, so edits to either are dropped.
           If those files need updates, describe them in a separate section of the work-tmp/changes.md summary below.
 
           After completing the review and applying changes, write a summary to 'work-tmp/changes.md' listing all
@@ -227,7 +227,7 @@ jobs:
 
           Implement ALL recommended changes from the review. Do not ask for confirmation - apply all fixes directly.
 
-          Do not edit files under .github/workflows/ or .cursor/rules/workflows.mdc. This job cannot push .github/workflows/, and workflows.mdc is generated from .github/workflows/AGENTS.md, so edits to either are dropped.
+          Do not edit files under .github/workflows/ or .cursor/rules/workflows.mdc. Bot PRs cannot change .github/workflows/, and workflows.mdc is generated from .github/workflows/AGENTS.md, so edits to either are dropped.
           If those files need updates, describe them in a separate section of the work-tmp/changes.md summary below.
 
           After completing the review and applying changes, write a summary to 'work-tmp/changes.md' listing all
@@ -410,9 +410,10 @@ jobs:
             }
 
             const labels = ['change:docs', 'impact:internal'];
-            // Only PRs targeting develop are marked as bot PRs; this workflow
-            // can also target a source PR's base branch.
-            if (baseBranch === 'develop') {
+            // Only weekly PRs against develop are bot PRs, which automerge-bot-prs.yml
+            // merges. A PR-scoped run builds on the source PR's head, so its PR also
+            // contains the source PR's commits and needs a maintainer to merge it.
+            if (!sourcePrNumber && baseBranch === 'develop') {
               labels.push('bot-pr');
             }
 

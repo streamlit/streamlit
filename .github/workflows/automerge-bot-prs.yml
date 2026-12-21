@@ -1,5 +1,5 @@
-# Merges the PRs that streamlit-automation[bot] opens (see publish-bot-prs.yml) once CI
-# passed and the PR is approved for its head commit.
+# Merges the `bot-pr` PRs that streamlit-automation[bot] opens (see publish-bot-prs.yml)
+# once CI passed and the PR is approved for its head commit.
 #
 # Each run takes one step per PR, and a later run picks up from there:
 # 1. Merge an open [autofix] PR into the PR's branch. CI then runs again.
@@ -71,10 +71,16 @@ jobs:
             const dryRun = process.env.DRY_RUN === 'true';
             const botLogin = 'streamlit-automation[bot]';
             const aiReviewPath = '.github/workflows/ai-pr-review.yml';
-            // Same rules as autoapprove-dependabot-prs.yml. Label-gated workflows finish
-            // as skipped, and label-triggered runs cancel each other.
+            // Same rules as autoapprove-dependabot-prs.yml. Label-gated workflows finish as
+            // `skipped`, which counts as passed. Label events cancel each other's runs, so
+            // `cancelled` is not a failure.
             const passedRunConclusions = ['success', 'skipped', 'neutral'];
             const failedCheckConclusions = ['failure', 'timed_out', 'action_required', 'startup_failure'];
+            // GitHub ignores reviews from people without write access, and so does this
+            // workflow. The AI review approves as github-actions[bot].
+            const isTrustedReview = (review) =>
+              review.user?.login === 'github-actions[bot]' ||
+              ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association);
 
             const openPrs = await github.paginate(github.rest.pulls.list, {
               owner,
@@ -84,7 +90,12 @@ jobs:
             });
             const isSameRepo = (pr) => pr.head.repo?.full_name === `${owner}/${repo}`;
             const botPrs = openPrs.filter(
-              (pr) => pr.user.login === botLogin && !pr.draft && pr.base.ref === 'develop' && isSameRepo(pr)
+              (pr) =>
+                pr.user.login === botLogin &&
+                pr.labels.some((label) => label.name === 'bot-pr') &&
+                !pr.draft &&
+                pr.base.ref === 'develop' &&
+                isSameRepo(pr)
             );
 
             // Returns the PR's next step: an action plus the reason for it.
@@ -206,7 +217,7 @@ jobs:
               // does not withdraw an approval, and a dismissed approval shows up as DISMISSED.
               const latestDecisions = new Map();
               for (const review of reviews) {
-                if (review.user && review.state !== 'COMMENTED') {
+                if (review.user && review.state !== 'COMMENTED' && isTrustedReview(review)) {
                   latestDecisions.set(review.user.login, review);
                 }
               }
@@ -219,7 +230,8 @@ jobs:
               const approvals = decisions.filter((review) => review.state === 'APPROVED' && review.commit_id === sha);
 
               if (approvals.length === 0) {
-                // A run that skipped its jobs was started by an unrelated label.
+                // Count only runs that reviewed: an unrelated label starts a run whose jobs
+                // all skip.
                 const aiReviewRan = runs.some(
                   (run) => run.path === aiReviewPath && ['success', 'failure'].includes(run.conclusion)
                 );
@@ -308,7 +320,16 @@ jobs:
                   }
                   core.info(`#${step.number}: merged autofix PR #${step.autofixNumber}`);
                 } else if (step.action === 'request-review') {
-                  // Labels added with the App token, unlike GITHUB_TOKEN, start the AI PR Review workflow.
+                  // Labels added with the App token, unlike GITHUB_TOKEN, start the AI PR
+                  // Review workflow. Adding a label that is still set fires no event, so
+                  // remove a leftover one first.
+                  await github.rest.issues
+                    .removeLabel({ owner, repo, issue_number: step.number, name: 'ai-final-review' })
+                    .catch((error) => {
+                      if (error.status !== 404) {
+                        throw error;
+                      }
+                    });
                   await github.rest.issues.addLabels({
                     owner,
                     repo,
