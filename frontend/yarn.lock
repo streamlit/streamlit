@@ -15082,16 +15082,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-interpreter@npm:^2.3.2":
-  version: 2.3.2
-  resolution: "vega-interpreter@npm:2.3.2"
-  dependencies:
-    vega-util: "npm:^2.1.3"
-  checksum: 10c0/7783e36d71fa2dfd190b52282cffe2505f9f32ecbad0fb4b5faba71bea921b06357a92b48a72184880b45abe3cddd1108d8e2bdd12c66a5da9321446f8357285
-  languageName: node
-  linkType: hard
-
-"vega-interpreter@npm:^2.3.3":
+"vega-interpreter@npm:^2.3.2, vega-interpreter@npm:^2.3.3":
   version: 2.3.3
   resolution: "vega-interpreter@npm:2.3.3"
   dependencies:
@@ -15301,14 +15292,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-util@npm:^2.1.0, vega-util@npm:^2.1.3, vega-util@npm:~2.1.3":
-  version: 2.1.3
-  resolution: "vega-util@npm:2.1.3"
-  checksum: 10c0/9c89f20439c63252f0bd5af3a2019c7c00fedf8f9a1d72e4bca36114ce5616c07f661009187244f351b2096df2cbf78c21e11709c469a7c632811e0a807f007c
-  languageName: node
-  linkType: hard
-
-"vega-util@npm:^2.1.4":
+"vega-util@npm:^2.1.0, vega-util@npm:^2.1.3, vega-util@npm:^2.1.4, vega-util@npm:~2.1.3":
   version: 2.1.4
   resolution: "vega-util@npm:2.1.4"
   checksum: 10c0/c07e17d291598fb13cadc3da9d945b7aa4133f899671990437850301e918464c25298260134e4e671bd965c1c2988926b9f5249a9f1edb437fe4d199fe8c3589
