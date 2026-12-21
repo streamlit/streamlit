@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 from streamlit.runtime.caching.ttl_cache import TTLCache
+from streamlit.runtime.caching.ttl_cleanup_cache import TTLCleanupCache
 from streamlit.runtime.memory_session_storage import MemorySessionStorage
 
 if TYPE_CHECKING:
@@ -76,14 +77,25 @@ class MemorySessionStorageTest(unittest.TestCase):
 class _FakeClock:
     def __init__(self) -> None:
         self.now = 100.0
+        # Seconds the clock moves forward after each read.
+        self.step = 0.0
 
     def __call__(self) -> float:
-        return self.now
+        now = self.now
+        self.now += self.step
+        return now
 
 
-def _create_storage(clock: _FakeClock, maxsize: int = 128) -> MemorySessionStorage:
+def _create_storage(
+    clock: _FakeClock, maxsize: int = 128, ttl: float = 10
+) -> MemorySessionStorage:
     store = MemorySessionStorage()
-    store._cache = TTLCache(maxsize=maxsize, ttl=10, timer=clock)
+    store._cache = TTLCleanupCache(
+        maxsize=maxsize,
+        ttl=ttl,
+        timer=clock,
+        on_release=store._dropped_sessions.append,
+    )
     return store
 
 
@@ -106,6 +118,26 @@ def test_save_shuts_down_expired_sessions() -> None:
 
     expired.session.shutdown.assert_called_once()
     current.session.shutdown.assert_not_called()
+
+
+def test_session_that_expires_during_save_is_shut_down() -> None:
+    """A session that expires partway through another session's save is shut down
+    later instead of being dropped without a shutdown.
+    """
+    clock = _FakeClock()
+    store = _create_storage(clock)
+    expiring = _create_session_info("expiring")
+    store.save(expiring)
+
+    # Each clock read moves past the expiry, so "expiring" expires between the
+    # reads that one save makes.
+    clock.now = 109.9995
+    clock.step = 0.001
+    store.save(_create_session_info("new"))
+    clock.step = 0
+
+    store._expire_sessions()
+    expiring.session.shutdown.assert_called_once()
 
 
 @patch("streamlit.runtime.memory_session_storage.asyncio.get_running_loop")
@@ -331,8 +363,7 @@ def test_timer_is_scheduled_for_session_saved_with_zero_ttl(
     """A session saved with a TTL of 0 is shut down by the next timer tick."""
     loop = mock_get_running_loop.return_value
     clock = _FakeClock()
-    store = MemorySessionStorage()
-    store._cache = TTLCache(maxsize=128, ttl=0, timer=clock)
+    store = _create_storage(clock, ttl=0)
     session_info = _create_session_info("expired-on-save")
 
     store.save(session_info)

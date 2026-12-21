@@ -15,10 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Final
 
 from streamlit.logger import get_logger
-from streamlit.runtime.caching.ttl_cache import TTLCache
+from streamlit.runtime.caching.ttl_cleanup_cache import TTLCleanupCache
 from streamlit.runtime.session_manager import SessionInfo, SessionStorage
 
 _LOGGER: Final = get_logger(__name__)
@@ -64,8 +65,16 @@ class MemorySessionStorage(SessionStorage):
             inaccessible and its session is shut down.
         """
 
-        self._cache: TTLCache[str, SessionInfo] = TTLCache(
-            maxsize=maxsize, ttl=ttl_seconds
+        # The cache drops sessions on its own: reads and writes reap expired
+        # sessions, and a write to a full cache evicts the least recently used
+        # one. It adds each dropped session to this list so that every one of them
+        # is shut down. Deleting or replacing an entry doesn't add to the list.
+        self._dropped_sessions: list[SessionInfo] = []
+        self._cache: TTLCleanupCache[str, SessionInfo] = TTLCleanupCache(
+            maxsize=maxsize,
+            ttl=ttl_seconds,
+            timer=time.monotonic,
+            on_release=self._dropped_sessions.append,
         )
         self._expiry_timer: asyncio.TimerHandle | None = None
 
@@ -80,17 +89,13 @@ class MemorySessionStorage(SessionStorage):
         return session_info
 
     def save(self, session_info: SessionInfo) -> None:
-        # A plain write would drop expired and evicted sessions without shutting
-        # them down, so remove them first. Shut them down only after the write:
-        # a session that expires during one of these shutdowns then stays stored
-        # for the expiry timer.
-        removed = self._cache.expire()
-        session_id = session_info.session.id
-        if session_id not in self._cache and len(self._cache) >= self._cache.maxsize:
-            removed.append(self._cache.popitem())
-        self._cache[session_id] = session_info
+        # The write drops expired sessions, and the least recently used one when
+        # the storage is full. Shut them down only after the write: a session that
+        # expires during one of these shutdowns then stays stored for the expiry
+        # timer.
+        self._cache[session_info.session.id] = session_info
         self._schedule_expiry()
-        _shut_down_sessions(removed)
+        self._shut_down_dropped_sessions()
 
     def delete(self, session_id: str) -> None:
         del self._cache[session_id]
@@ -132,15 +137,25 @@ class MemorySessionStorage(SessionStorage):
         self._schedule_expiry()
 
     def _shut_down_expired_sessions(self) -> None:
+        self._cache.expire()
         # More sessions can expire while these shut down, so repeat until none
         # are left.
-        while expired := self._cache.expire():
-            _shut_down_sessions(expired)
+        while self._shut_down_dropped_sessions():
+            self._cache.expire()
+
+    def _shut_down_dropped_sessions(self) -> bool:
+        """Shut down the sessions the cache dropped, and return whether there were
+        any.
+        """
+        dropped = self._dropped_sessions.copy()
+        self._dropped_sessions.clear()
+        for session_info in dropped:
+            _shut_down_session(session_info)
+        return bool(dropped)
 
 
-def _shut_down_sessions(removed: list[tuple[str, SessionInfo]]) -> None:
-    for _, session_info in removed:
-        try:
-            session_info.session.shutdown()
-        except Exception:
-            _LOGGER.exception("Failed to shut down a session removed from storage")
+def _shut_down_session(session_info: SessionInfo) -> None:
+    try:
+        session_info.session.shutdown()
+    except Exception:
+        _LOGGER.exception("Failed to shut down a session removed from storage")
