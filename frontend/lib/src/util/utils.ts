@@ -121,7 +121,7 @@ export function getEmbedOptions(): string[] {
 
 /**
  * Returns true if the app is loaded through oEmbed, which marks its iframe URL
- * with `?utm_medium=oembed`. Is case insensitive.
+ * with `?utm_medium=oembed`. The value is matched case-insensitively.
  */
 export function isOembed(): boolean {
   return (

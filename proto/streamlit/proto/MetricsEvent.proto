@@ -110,14 +110,13 @@ message MetricsEvent {
   ReceivedMessages received_messages = 63;
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
-  // Whether the app is loaded with `?embed=true`. Not in PageProfile, because
-  // only the browser knows the URL.
+  // Embed state from the browser URL. Not in PageProfile, because only the
+  // browser knows the URL.
+  // Whether the app is loaded with `?embed=true`.
   bool is_embed = 65;
-  // Recognized `?embed_options=` values (e.g. "dark_theme"). Not in
-  // PageProfile, because only the browser knows the URL.
+  // Recognized `?embed_options=` values (e.g. "dark_theme").
   repeated string embed_options = 66;
-  // Whether the app is loaded through oEmbed (`?utm_medium=oembed`). Not in
-  // PageProfile, because only the browser knows the URL.
+  // Whether the app is loaded through oEmbed (`?utm_medium=oembed`).
   bool is_oembed = 67;
 
   // Next ID: 68

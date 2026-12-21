@@ -1245,12 +1245,20 @@ describe("page context bounds", () => {
     expect(event.contextPagePath).toBe("/app/page")
   })
 
-  it("does not send the raw query string", async () => {
+  it("omits the legacy contextPageSearch field", async () => {
     window.history.replaceState(null, "", "/app/page?embed=true&token=secret")
 
     const event = await buildViewReport()
 
     expect(event).not.toHaveProperty("contextPageSearch")
+  })
+
+  it("drops the query string from a same-origin referrer", async () => {
+    setReferrer(`${origin}/other?token=secret#top`)
+
+    const event = await buildViewReport()
+
+    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
   })
 
   it("drops the query string from an oversized same-origin referrer", async () => {

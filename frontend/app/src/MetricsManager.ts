@@ -47,8 +47,8 @@ export const LEGACY_METRICS_CONFIG_CACHE_KEY = "stMetricsConfig"
 export const METRICS_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * Maximum length, in characters, of the page URL, referrer and query string
- * in metrics events. Browsers allow megabyte-long URLs, which can push an
+ * Maximum length, in characters, of the page URL and referrer in metrics
+ * events. Browsers allow megabyte-long URLs, which can push an
  * event over the telemetry pipeline's size limit.
  */
 export const MAX_CONTEXT_URL_LENGTH = 2000
@@ -485,10 +485,14 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: boundContextUrl(stripQueryString(window.location.href)),
+      contextPageUrl: boundContextUrl(
+        stripSameOriginQueryString(window.location.href)
+      ),
       contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
-      contextPageReferrer: boundContextUrl(document.referrer),
+      contextPageReferrer: boundContextUrl(
+        stripSameOriginQueryString(document.referrer)
+      ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
     }
@@ -542,13 +546,17 @@ export class MetricsManager {
 }
 
 /**
- * Remove the query string from a URL, because app URLs can carry tokens,
- * session state, or user identifiers. Embed state is reported separately on
- * page profile events. Returns an unparseable URL unchanged.
+ * Remove the query string from a same-origin URL, because app URLs can carry
+ * tokens, session state, or user identifiers. Embed state is reported
+ * separately on page profile events. Returns cross-origin and unparseable
+ * URLs unchanged.
  */
-function stripQueryString(url: string): string {
+function stripSameOriginQueryString(url: string): string {
   try {
     const parsed = new URL(url)
+    if (parsed.origin !== window.location.origin) {
+      return url
+    }
     parsed.search = ""
     return parsed.href
   } catch {
@@ -556,28 +564,9 @@ function stripQueryString(url: string): string {
   }
 }
 
-/**
- * Cap a metrics page URL or referrer at `MAX_CONTEXT_URL_LENGTH`. Values
- * within the limit are returned unchanged.
- *
- * - Same-origin: drop the query string, then truncate if still too long.
- * - Cross-origin or unparseable: truncate only.
- */
+/** Truncate a metrics page URL or referrer to `MAX_CONTEXT_URL_LENGTH`. */
 function boundContextUrl(url: string): string {
-  if (url.length <= MAX_CONTEXT_URL_LENGTH) {
-    return url
-  }
-  let bounded = url
-  try {
-    const parsed = new URL(url)
-    if (parsed.origin === window.location.origin) {
-      parsed.search = ""
-      bounded = parsed.href
-    }
-  } catch {
-    // Not a parseable URL, so only truncate it.
-  }
-  return bounded.slice(0, MAX_CONTEXT_URL_LENGTH)
+  return url.slice(0, MAX_CONTEXT_URL_LENGTH)
 }
 
 function isWebdriver(): boolean {

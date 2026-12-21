@@ -820,34 +820,24 @@ describe("App", () => {
 
   it("adds the embed state to the pageProfile event", () => {
     const originalUrl = window.location.href
-    renderApp(getProps())
-    const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
-    const newSession = {
-      ...NEW_SESSION_JSON,
-      config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
-    }
-    sendForwardMessage("newSession", newSession, { run: RUN_IDENTITY_JSON })
+    window.history.replaceState(
+      null,
+      "",
+      "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
+    )
 
     try {
-      // `isEmbed` is mocked in this file; `getEmbedOptions` reads the real URL.
-      vi.mocked(isEmbed).mockReturnValue(false)
-      sendForwardMessage("pageProfile", {}, null)
-      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
-        "pageProfile",
-        expect.objectContaining({
-          isEmbed: false,
-          embedOptions: [],
-          isOembed: false,
-        })
-      )
-
+      // `isEmbed` is mocked in this file; `getEmbedOptions` and `isOembed`
+      // read the real URL.
       vi.mocked(isEmbed).mockReturnValue(true)
+      renderApp(getProps())
+      const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
+      const newSession = {
+        ...NEW_SESSION_JSON,
+        config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
+      }
+      sendForwardMessage("newSession", newSession, { run: RUN_IDENTITY_JSON })
 
-      window.history.replaceState(
-        null,
-        "",
-        "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
-      )
       sendForwardMessage("pageProfile", {}, null)
       expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
         "pageProfile",
@@ -857,7 +847,21 @@ describe("App", () => {
           isOembed: true,
         })
       )
+
+      // The oEmbed state is read at load, so it survives URL changes.
+      vi.mocked(isEmbed).mockReturnValue(false)
+      window.history.replaceState(null, "", "/")
+      sendForwardMessage("pageProfile", {}, null)
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({
+          isEmbed: false,
+          embedOptions: [],
+          isOembed: true,
+        })
+      )
     } finally {
+      vi.mocked(isEmbed).mockReset()
       window.history.replaceState(null, "", originalUrl)
     }
   })
