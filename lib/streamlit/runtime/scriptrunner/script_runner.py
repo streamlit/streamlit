@@ -692,7 +692,7 @@ class ScriptRunner:
 
             if self._local_sources_watcher is not None:
                 self._local_sources_watcher.on_script_run()
-                # Exit before clearing media references or applying widget
+                # Exit before moving media references aside or applying widget
                 # states if this runner was stopped while on_script_run()
                 # waited for another thread's import (for example, after
                 # runner.fastReruns replaced it). Its replacement may already

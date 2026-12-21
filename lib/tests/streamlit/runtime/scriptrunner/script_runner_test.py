@@ -158,8 +158,8 @@ class ScriptRunnerTest(unittest.TestCase):
         """A runner stopped while the source watcher's hook waits doesn't start its run.
 
         A fastRerun replacement may already be running by then, so the stopped
-        runner must not clear the session's media references. Its context was
-        never filled, so SHUTDOWN reports no client state.
+        runner must not move the session's media references aside. Its context
+        was never filled, so SHUTDOWN reports no client state.
         """
         scriptrunner = TestScriptRunner("good_script.py")
         watcher = MagicMock()
@@ -173,7 +173,7 @@ class ScriptRunnerTest(unittest.TestCase):
         watcher.on_script_run.assert_called_once()
         self._assert_control_events(scriptrunner, [ScriptRunnerEvent.SHUTDOWN])
         assert scriptrunner.event_data[-1]["client_state"] is None
-        Runtime._instance.media_file_mgr.clear_session_refs.assert_not_called()
+        Runtime._instance.media_file_mgr.hold_session_refs.assert_not_called()
 
     def test_script_thread_is_daemon(self) -> None:
         """The script thread must be a daemon so the process can exit when the
