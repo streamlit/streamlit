@@ -1242,13 +1242,13 @@ describe("page context bounds", () => {
 
   it("sends normal-sized values unchanged", async () => {
     window.history.replaceState(null, "", "/app/page#section")
-    setReferrer("https://example.com/from?x=1")
+    setReferrer("https://example.com/from")
     document.title = "My app"
 
     const event = await buildViewReport()
 
     expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
-    expect(event.contextPageReferrer).toBe("https://example.com/from?x=1")
+    expect(event.contextPageReferrer).toBe("https://example.com/from")
     expect(event.contextPageTitle).toBe("My app")
   })
 
@@ -1273,32 +1273,32 @@ describe("page context bounds", () => {
     expect(event).not.toHaveProperty("contextPageSearch")
   })
 
-  it("drops the query string from a same-origin referrer", async () => {
-    setReferrer(`${origin}/other?token=secret#top`)
+  it.each([
+    [`${origin}/other?token=secret#top`, `${origin}/other#top`],
+    ["https://example.com/other?token=secret", "https://example.com/other"],
+    [`${origin}/other?state=${longState}#top`, `${origin}/other#top`],
+    [
+      `https://example.com/other?state=${longState}`,
+      "https://example.com/other",
+    ],
+  ])(
+    "drops the query string from the referrer %#",
+    async (referrer, expected) => {
+      setReferrer(referrer)
+
+      const event = await buildViewReport()
+
+      expect(event.contextPageReferrer).toBe(expected)
+    }
+  )
+
+  it("truncates a referrer that is still too long without its query string", async () => {
+    setReferrer(`https://example.com/${longState}?x=1`)
 
     const event = await buildViewReport()
 
-    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
-  })
-
-  it("drops the query string from an oversized same-origin referrer", async () => {
-    setReferrer(`${origin}/other?state=${longState}#top`)
-
-    const event = await buildViewReport()
-
-    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
-  })
-
-  it("only truncates an oversized cross-origin referrer", async () => {
-    const referrer = `https://example.com/other?state=${longState}`
-    setReferrer(referrer)
-
-    const event = await buildViewReport()
-
-    expect(event.contextPageReferrer).toBe(
-      referrer.slice(0, MAX_CONTEXT_URL_LENGTH)
-    )
-    expect(event.contextPageReferrer).toContain("?state=")
+    expect(event.contextPageReferrer).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageReferrer).not.toContain("?x=1")
   })
 
   it("truncates a URL that is still too long without its query string", async () => {

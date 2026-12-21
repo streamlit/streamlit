@@ -818,26 +818,44 @@ describe("App", () => {
     )
   })
 
-  it("adds the embed state to the pageProfile event", () => {
+  describe("embed state in the pageProfile event", () => {
     const originalUrl = window.location.href
     const originalParent = window.parent
-    // `?embed=true` alone does not make the app embedded.
-    window.history.replaceState(
-      null,
-      "",
-      "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
-    )
 
-    try {
-      renderApp(getProps())
+    const sendPageProfile = (): MetricsManager => {
       const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
-      const newSession = {
-        ...NEW_SESSION_JSON,
-        config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
-      }
-      sendForwardMessage("newSession", newSession, { run: RUN_IDENTITY_JSON })
-
+      // Avoid fetching the metrics config and delivering test events.
+      metricsManager.setMetricsConfig("off")
+      sendForwardMessage(
+        "newSession",
+        {
+          ...NEW_SESSION_JSON,
+          config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
+        },
+        { run: RUN_IDENTITY_JSON }
+      )
       sendForwardMessage("pageProfile", {}, null)
+      return metricsManager
+    }
+
+    afterEach(() => {
+      window.parent = originalParent
+      Reflect.deleteProperty(window, "iFrameResizer")
+      window.history.replaceState(null, "", originalUrl)
+    })
+
+    it("reports a top-level app as not embedded", () => {
+      // `?embed=true` alone does not set the `isEmbed` metric, which tracks
+      // whether the app runs in an iframe.
+      window.history.replaceState(
+        null,
+        "",
+        "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
+      )
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
       expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
         "pageProfile",
         expect.objectContaining({
@@ -846,26 +864,38 @@ describe("App", () => {
           isOembed: true,
         })
       )
+    })
 
-      // Running inside an iframe counts as embedded without any query params.
-      // The oEmbed state is read at load, so it survives URL changes.
+    it("reports an app in an iframe as embedded, without query params", () => {
       // @ts-expect-error - parent is typed as Window, not a partial
       window.parent = { postMessage: vi.fn() }
-      window.history.replaceState(null, "", "/")
-      sendForwardMessage("pageProfile", {}, null)
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
       expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
         "pageProfile",
         expect.objectContaining({
           isEmbed: true,
           embedOptions: [],
-          isOembed: true,
+          isOembed: false,
         })
       )
-    } finally {
-      window.parent = originalParent
-      Reflect.deleteProperty(window, "iFrameResizer")
-      window.history.replaceState(null, "", originalUrl)
-    }
+    })
+
+    it("keeps the oEmbed state after the URL changes", () => {
+      window.history.replaceState(null, "", "/?utm_medium=oembed")
+      renderApp(getProps())
+      const metricsManager = sendPageProfile()
+
+      window.history.replaceState(null, "", "/")
+      sendForwardMessage("pageProfile", {}, null)
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({ isOembed: true })
+      )
+    })
   })
 
   it("reruns when the user presses 'r'", async () => {

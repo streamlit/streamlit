@@ -485,13 +485,11 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: boundContextUrl(
-        stripSameOriginQueryString(window.location.href)
-      ),
+      contextPageUrl: boundContextUrl(stripQueryString(window.location.href)),
       contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
       contextPageReferrer: boundContextUrl(
-        stripSameOriginQueryString(document.referrer)
+        stripQueryString(document.referrer)
       ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
@@ -546,12 +544,11 @@ export class MetricsManager {
 }
 
 /**
- * Remove the query string from a same-origin URL, because app URLs can carry
- * tokens, session state, or user identifiers. Page profile events report
- * embed state in dedicated fields instead. Returns cross-origin and
- * unparseable URLs unchanged.
+ * Remove the query string from a URL, because URLs can carry tokens, session
+ * state, or user identifiers. Page profile events report embed state in
+ * dedicated fields instead. Returns unparseable URLs unchanged.
  */
-function stripSameOriginQueryString(url: string): string {
+function stripQueryString(url: string): string {
   // Skips parsing the common query-less URLs, including the empty referrer
   // of a direct page load, which `new URL` would throw on.
   if (!url.includes("?")) {
@@ -559,9 +556,6 @@ function stripSameOriginQueryString(url: string): string {
   }
   try {
     const parsed = new URL(url)
-    if (parsed.origin !== window.location.origin) {
-      return url
-    }
     parsed.search = ""
     return parsed.href
   } catch {

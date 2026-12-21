@@ -111,6 +111,8 @@ message MetricsEvent {
   // Same as PageProfile.snowflake_queries.
   SnowflakeQueries snowflake_queries = 64;
   // Whether the app runs inside an iframe, regardless of URL query params.
+  // This includes apps shown in a host's wrapper iframe, and differs from
+  // `?embed=true` (the embedded display mode).
   bool is_embed = 65;
   // Recognized `?embed_options=` values (e.g. "dark_theme"), read from the
   // browser's URL.
