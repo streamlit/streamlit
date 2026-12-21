@@ -265,6 +265,7 @@ export function connectToMcpViewHost(win: Window = window): McpViewHost {
       win.removeEventListener("message", onHostMessage)
       pending.forEach(entry => entry.reject(new Error("The view closed.")))
       pending.clear()
+      rejectSessionId(new Error("The view closed."))
     },
   }
 }

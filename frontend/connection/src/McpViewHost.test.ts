@@ -320,14 +320,30 @@ describe("connectToMcpViewHost", () => {
   })
 
   it("stops listening and fails pending calls when closed", async () => {
-    const { win, listeners } = fakeWindow()
+    const { win, listeners, fromHost } = fakeWindow()
     const host = connectToMcpViewHost(win)
+    fromHost(result(1, {}))
     const call = host.callTool("view_load", {})
 
     host.close()
 
     expect(listeners.size).toBe(0)
     await expect(call).rejects.toThrow("The view closed.")
+    await expect(host.sessionId).rejects.toThrow("The view closed.")
+  })
+
+  it("keeps the session id after close once the host sent it", async () => {
+    const { win, fromHost } = fakeWindow()
+    const host = connectToMcpViewHost(win)
+    fromHost({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-input",
+      params: { arguments: { session_id: "s_9" } },
+    })
+
+    host.close()
+
+    await expect(host.sessionId).resolves.toBe("s_9")
   })
 })
 
