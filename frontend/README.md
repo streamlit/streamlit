@@ -45,8 +45,8 @@ graph LR;
   lib -.->|tsconfig| typescript-config
   connection -.->|tsconfig| typescript-config
   utils -.->|tsconfig| typescript-config
-  component-lib -.->|dev dep| typescript-config
-  component-v2-lib -.->|dev dep| typescript-config
+  component-lib -.->|tsconfig| typescript-config
+  component-v2-lib -.->|tsconfig| typescript-config
   eslint-plugin-streamlit-custom -.->|tsconfig| typescript-config
 ```
 
