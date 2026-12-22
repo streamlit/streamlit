@@ -46,7 +46,7 @@ export const getOverlayZIndex = (theme: EmotionTheme): string =>
 
 /**
  * Returns the shared popover container style: border-radius, border,
- * and box-shadow.
+ * box-shadow, and text color.
  *
  * @see Selectbox DropdownContainer
  * @see Multiselect DropdownContainer

@@ -12,59 +12,51 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
-
 import pytest
 from playwright.sync_api import Page, expect
 
 # Light sidebar text on a dark sidebar, on a light page with dark text.
 SIDEBAR_BACKGROUND_COLOR_RGB = "rgb(30, 30, 46)"
+SIDEBAR_SECONDARY_BACKGROUND_COLOR_RGB = "rgb(49, 50, 68)"
 SIDEBAR_TEXT_COLOR_RGB = "rgb(245, 224, 220)"
 
 
 @pytest.fixture(scope="module")
-@pytest.mark.early
-def configure_sidebar_theme():
-    os.environ["STREAMLIT_THEME_BASE"] = "light"
-    os.environ["STREAMLIT_THEME_SIDEBAR_BACKGROUND_COLOR"] = "#1e1e2e"
-    os.environ["STREAMLIT_THEME_SIDEBAR_SECONDARY_BACKGROUND_COLOR"] = "#313244"
-    os.environ["STREAMLIT_THEME_SIDEBAR_TEXT_COLOR"] = "#f5e0dc"
-    yield
-    del os.environ["STREAMLIT_THEME_BASE"]
-    del os.environ["STREAMLIT_THEME_SIDEBAR_BACKGROUND_COLOR"]
-    del os.environ["STREAMLIT_THEME_SIDEBAR_SECONDARY_BACKGROUND_COLOR"]
-    del os.environ["STREAMLIT_THEME_SIDEBAR_TEXT_COLOR"]
+def app_server_extra_env() -> dict[str, str]:
+    return {
+        "STREAMLIT_THEME_BASE": "light",
+        "STREAMLIT_THEME_SIDEBAR_BACKGROUND_COLOR": "#1e1e2e",
+        "STREAMLIT_THEME_SIDEBAR_SECONDARY_BACKGROUND_COLOR": "#313244",
+        "STREAMLIT_THEME_SIDEBAR_TEXT_COLOR": "#f5e0dc",
+    }
 
 
-@pytest.mark.usefixtures("configure_sidebar_theme")
-def test_sidebar_popover_uses_sidebar_text_color(app: Page):
-    """A sidebar popover body renders in a portal outside the sidebar, but uses
-    the sidebar theme's text color, matching its sidebar background.
+def test_sidebar_overlays_use_sidebar_text_color(app: Page):
+    """Sidebar overlays render in a portal outside the sidebar, but use the
+    sidebar theme's text color, matching their sidebar backgrounds.
     """
     sidebar = app.get_by_test_id("stSidebar")
-    sidebar.get_by_role("button", name="Sidebar popover").click()
-
-    body = app.get_by_test_id("stPopoverBody")
-    text = body.get_by_text("Markdown inside the sidebar popover")
-    expect(text).to_be_visible()
-
-    expect(body).to_have_css("background-color", SIDEBAR_BACKGROUND_COLOR_RGB)
-    expect(text).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
     expect(app.get_by_test_id("stMain").get_by_text("Main area text")).not_to_have_css(
         "color", SIDEBAR_TEXT_COLOR_RGB
     )
 
+    sidebar.get_by_role("button", name="Sidebar popover").click()
+    body = app.get_by_test_id("stPopoverBody")
+    text = body.get_by_text("Markdown inside the sidebar popover")
+    expect(text).to_be_visible()
+    expect(body).to_have_css("background-color", SIDEBAR_BACKGROUND_COLOR_RGB)
+    expect(text).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
 
-@pytest.mark.usefixtures("configure_sidebar_theme")
-def test_sidebar_date_calendar_uses_sidebar_text_color(app: Page):
-    """A sidebar date calendar renders in a portal, but its days use the sidebar
-    theme's text color.
-    """
-    date_input = app.get_by_test_id("stSidebar").get_by_test_id("stDateInput")
-    date_input.get_by_role("spinbutton").first.click()
+    app.keyboard.press("Escape")
+    expect(body).not_to_be_visible()
 
+    sidebar.get_by_test_id("stDateInput").get_by_role("spinbutton").first.click()
     calendar = app.get_by_test_id("stDateInputCalendar")
+    # An unselected day, so its color comes from the calendar's text color.
     day = calendar.get_by_text("15", exact=True)
     expect(day).to_be_visible()
+    expect(calendar).to_have_css(
+        "background-color", SIDEBAR_SECONDARY_BACKGROUND_COLOR_RGB
+    )
     expect(calendar).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
     expect(day).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
