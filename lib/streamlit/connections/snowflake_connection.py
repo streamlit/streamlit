@@ -396,8 +396,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             query_telemetry.watch_snowpark_session(session)
             return session
 
-        # Reconnecting after a reset happens inside the lock, so concurrent callers
-        # share one new connection and session.
+        # Look up ``self._instance`` inside the lock so concurrent callers after a
+        # reset share one new connection and session.
         with self._session_lock:
             connection = self._instance
             shared_session = self._shared_session
@@ -405,7 +405,9 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             # session stale.
             if shared_session is not None and shared_session.connection is connection:
                 if not connection.is_closed():
-                    # Usage stats can be turned on after the session was created.
+                    # Watch on every call: usage stats can be turned on after the
+                    # session was created, and the watcher skips connections it
+                    # already watches.
                     query_telemetry.watch_snowpark_session(shared_session)
                     return shared_session
                 # Closing a Snowpark session also closes the connection it was

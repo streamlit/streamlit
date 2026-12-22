@@ -1047,14 +1047,10 @@ def _fake_connector(**_: object) -> MagicMock:
 def _fake_snowpark_session(
     connection: MagicMock, *, thread_safe: bool = True
 ) -> MagicMock:
-    """Return a mock Snowpark session built on ``connection``.
-
-    Like a real session, it reports itself closed once ``connection`` is closed.
-    """
+    """Return a mock Snowpark session built on ``connection``."""
     session = MagicMock(name="snowpark-session")
     session.connection = connection
     session._conn._thread_safe_session_enabled = thread_safe
-    session._conn.is_closed.side_effect = connection.is_closed
     return session
 
 
@@ -1191,16 +1187,21 @@ class TestSnowflakeConnectionSessionReuse:
         assert configs.call_count == 2
         assert watch.call_args_list == [call(first), call(second), call(second)]
 
-    def test_close_closes_shared_session(self) -> None:
-        """``close()`` closes the shared session, and the next call starts over."""
+    def test_close_closes_connection_then_session(self) -> None:
+        """``close()`` closes the connector, then the session; the next call starts over.
+
+        Closing the connector first stops Snowpark from cancelling running queries.
+        """
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()
             first_connection = conn._instance
+            closed: list[str] = []
+            first_connection.close.side_effect = lambda: closed.append("connection")
+            first.close.side_effect = lambda: closed.append("session")
 
             conn.close()
-            first.close.assert_called_once()
-            first_connection.close.assert_called_once()
+            assert closed == ["connection", "session"]
 
             second = conn.session()
 
@@ -1208,32 +1209,32 @@ class TestSnowflakeConnectionSessionReuse:
         assert second.connection is not first_connection
         assert configs.call_count == 2
 
-    def test_close_still_closes_connection_when_session_close_fails(self) -> None:
-        """A failing ``Session.close()`` doesn't stop ``close()`` from closing the connection."""
+    def test_close_ignores_session_close_failure(self) -> None:
+        """A failing ``Session.close()`` doesn't make ``close()`` raise."""
         with _patched_session_builder() as (_, _configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             session = conn.session()
             connection = conn._instance
-            session.close.side_effect = RuntimeError("cancel failed")
+            session.close.side_effect = RuntimeError("session close failed")
 
             conn.close()
 
         connection.close.assert_called_once()
         assert conn._raw_instance is None
 
-    def test_close_closes_connection_before_session(self) -> None:
-        """``close()`` closes the connector first, so Snowpark doesn't cancel its queries."""
+    def test_close_closes_session_when_connection_close_fails(self) -> None:
+        """The shared session is still closed when closing the connector raises."""
         with _patched_session_builder() as (_, _configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             session = conn.session()
-            connection = conn._instance
-            closed: list[str] = []
-            connection.close.side_effect = lambda: closed.append("connection")
-            session.close.side_effect = lambda: closed.append("session")
+            conn._instance.close.side_effect = RuntimeError("connector close failed")
 
-            conn.close()
+            with pytest.raises(RuntimeError, match="connector close failed"):
+                conn.close()
 
-        assert closed == ["connection", "session"]
+        session.close.assert_called_once()
+        assert conn._shared_session is None
+        assert conn._raw_instance is None
 
     def test_close_leaves_session_from_before_reset_open(self) -> None:
         """``close()`` doesn't close a session built on a connection replaced by ``reset()``."""
@@ -1264,17 +1265,22 @@ class TestSnowflakeConnectionSessionReuse:
 
             first.close.side_effect = slow_session_close
             results: list[MagicMock] = []
-            closer = threading.Thread(target=conn.close)
-            caller = threading.Thread(target=lambda: results.append(conn.session()))
+            closer = threading.Thread(target=conn.close, daemon=True)
+            caller = threading.Thread(
+                target=lambda: results.append(conn.session()), daemon=True
+            )
 
             closer.start()
             assert closing.wait(5)
             caller.start()
             # Give the caller time to reach session() while close() is still running.
             caller.join(0.1)
+            assert caller.is_alive(), "session() should wait for close() to finish"
             release_close.set()
             closer.join(5)
             caller.join(5)
+            assert not closer.is_alive()
+            assert not caller.is_alive()
 
         assert len(results) == 1
         second = results[0]
@@ -1370,6 +1376,29 @@ class TestSnowflakeConnectionSessionReuse:
             exc_info.value.error_id == "snowflake-callers-rights-shared-across-sessions"
         )
         configs.assert_called_once()
+
+    def test_callers_rights_close_without_script_run_context(self) -> None:
+        """``close()`` works without the owner's context, as when a viewer disconnects."""
+        with _patched_session_builder() as (_, _configs, _watch):
+            conn = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+            session = conn.session()
+            connection = conn._instance
+            errors: list[BaseException] = []
+
+            def close_without_context() -> None:
+                try:
+                    conn.close()
+                except BaseException as ex:
+                    errors.append(ex)
+
+            closer = threading.Thread(target=close_without_context, daemon=True)
+            closer.start()
+            closer.join(5)
+
+        assert not closer.is_alive()
+        assert errors == []
+        connection.close.assert_called_once()
+        session.close.assert_called_once()
 
 
 class TestSnowflakeConnectInSis:
