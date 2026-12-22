@@ -6801,7 +6801,7 @@ def test_boundary_drops_a_value_in_the_wrong_field(
     assert ss._pending_resync == {"w"}
     # Logged once per widget, without the value.
     assert len(refusal_logs) == 1
-    assert "w (wrong_type)" in refusal_logs[0]
+    assert "w (wrong_type, received=bool_value" in refusal_logs[0]
     assert "True" not in refusal_logs[0]
 
 

@@ -90,7 +90,7 @@ def test_a_forged_field_does_not_fire_a_button(refusal_logs: list[str]) -> None:
     assert at.markdown[0].value == "clicked=False"
     assert "calls" not in at.session_state
     assert len(refusal_logs) == 1
-    assert "(wrong_type)" in refusal_logs[0]
+    assert "(wrong_type, received=string_value, expected=" in refusal_logs[0]
 
 
 def _slider_app() -> None:
@@ -146,7 +146,9 @@ def test_an_int_value_for_a_number_input_is_refused(refusal_logs: list[str]) -> 
     assert not at.exception
     assert at.number_input(key="amount").value == 50
     assert len(refusal_logs) == 1
-    assert "(wrong_type)" in refusal_logs[0]
+    assert (
+        "(wrong_type, received=int_value, expected=['double_value'])" in refusal_logs[0]
+    )
 
 
 def _chat_app() -> None:

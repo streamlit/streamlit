@@ -64,8 +64,9 @@ def _check_component_value(
     The component's deserializer keeps the proto, which is only read after
     callbacks run, so an unreadable table is caught here instead.
     """
-    # An old pyarrow must not read a client's table. The read after callbacks
-    # raises the upgrade error instead.
+    # Below 14.0.1, arrow_proto_to_dataframe raises an upgrade error instead of
+    # reading the table. Skip validation here so that error surfaces after
+    # callbacks rather than refusing a legitimate table as unreadable.
     if not isinstance(ui_value, ArrowTableProto) or (
         dataframe_util.is_pyarrow_version_less_than("14.0.1")
     ):

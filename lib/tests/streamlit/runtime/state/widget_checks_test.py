@@ -167,7 +167,10 @@ def test_a_numeric_field_the_widget_does_not_list_is_wrong_type(
     """
     result = check_client_value(state, metadata=_metadata(value_type), previous=None)
 
-    assert result.violation == Violation("wrong_type", {"expected": [value_type]})
+    received = state.WhichOneof("value")
+    assert result.violation == Violation(
+        "wrong_type", {"received": received, "expected": [value_type]}
+    )
 
 
 @pytest.mark.parametrize(
@@ -342,6 +345,25 @@ def test_a_refusal_is_logged_once_per_widget_at_warning(
     )
     assert "$$ID-other-None (wrong_type)" in records[1].getMessage()
     assert warned == {_ID, "$$ID-other-None"}
+
+
+def test_a_refusal_log_names_the_detail_but_not_the_value(
+    records: list[logging.LogRecord],
+) -> None:
+    """A wrong_type log names the received and expected fields, never the value."""
+    result = check_client_value(
+        _state(int_value=12345), metadata=_metadata("double_value"), previous=None
+    )
+    assert result.violation is not None
+
+    log_violation(_ID, result.violation, warned=set())
+
+    message = records[0].getMessage()
+    assert message.startswith(
+        f"{REFUSAL_LOG_MARKER} {_ID} "
+        "(wrong_type, received=int_value, expected=['double_value'])."
+    )
+    assert "12345" not in message
 
 
 def test_e2e_tests_log_every_refusal_at_warning(

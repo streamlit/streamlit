@@ -157,8 +157,7 @@ class Value:
     # writes the value back to that field. None means the registered
     # `value_type`, used for:
     # - a value the server set,
-    # - a value sent with no field set,
-    # - a number sent for a numeric `value_type` (see WStates.cache_value).
+    # - a value sent with no field set.
     wire_field: ValueFieldName | None = None
 
 

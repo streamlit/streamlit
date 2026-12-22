@@ -57,7 +57,7 @@ _LOGGER: Final = get_logger(__name__)
 ViolationKind: TypeAlias = Literal[
     # The value arrived in a wire field the widget does not read.
     "wrong_type",
-    # Unpacking the value or running the widget's deserializer raised.
+    # Unpacking, deserializing, or validating the value failed or raised.
     "unreadable",
 ]
 
@@ -162,7 +162,10 @@ def check_client_value(
         fields = _accepted_value_fields(metadata)
         if field not in fields:
             return CheckResult(
-                Violation("wrong_type", MappingProxyType({"expected": sorted(fields)}))
+                Violation(
+                    "wrong_type",
+                    MappingProxyType({"received": field, "expected": sorted(fields)}),
+                )
             )
 
     # The deserializer reads the value. Any exception counts, such as
@@ -219,11 +222,14 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         if widget_id in warned:
             return
         warned.add(widget_id)
+    # The detail holds wire field names and other facts, never the sent value.
+    detail = "".join(f", {name}={fact}" for name, fact in violation.detail.items())
     _LOGGER.warning(
-        "%s %s (%s). %s The value was dropped.",
+        "%s %s (%s%s). %s The value was dropped.",
         REFUSAL_LOG_MARKER,
         widget_id,
         violation.kind,
+        detail,
         _EXPLANATIONS[violation.kind],
     )
 
