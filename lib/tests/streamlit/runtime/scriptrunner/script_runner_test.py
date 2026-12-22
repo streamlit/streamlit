@@ -568,16 +568,41 @@ class ScriptRunnerTest(unittest.TestCase):
 
     @parameterized.expand(
         [
-            ("cut_short", StopException(), True),
-            ("completed", None, False),
+            (
+                "stopped",
+                StopException(),
+                True,
+                [ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS],
+            ),
+            (
+                "rerun",
+                RerunException(RerunData()),
+                True,
+                [
+                    ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
+                    ScriptRunnerEvent.SCRIPT_STARTED,
+                    ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+                ],
+            ),
+            (
+                "completed",
+                None,
+                False,
+                [ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS],
+            ),
         ]
     )
     def test_fragment_run_restores_held_sources_only_when_cut_short(
-        self, _name: str, fragment_error: Exception | None, expected_restore: bool
+        self,
+        _name: str,
+        fragment_error: Exception | None,
+        expected_restore: bool,
+        expected_finish_events: list[ScriptRunnerEvent],
     ) -> None:
-        """A fragment run that a stop cut short puts back the dataframe sources
-        it held, because the browser keeps what it hadn't drawn again. One that
-        completes drops them, so the sources it no longer shows can be pruned.
+        """A fragment run that a stop or a rerun cut short puts back the
+        dataframe sources it held, because the browser keeps what it hadn't
+        drawn again. One that completes drops them, so the sources it no
+        longer shows can be pruned.
         """
         mock_runtime = Runtime._instance
         assert mock_runtime is not None
@@ -591,17 +616,19 @@ class ScriptRunnerTest(unittest.TestCase):
         scriptrunner.join()
 
         fragment.assert_called_once()
-        # The stop came from the fragment's body, not from its callbacks.
+        # The stop or rerun came from the fragment's body, not its callbacks.
         self._assert_control_events(
             scriptrunner,
             [
                 ScriptRunnerEvent.SCRIPT_STARTED,
-                ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS,
+                *expected_finish_events,
                 ScriptRunnerEvent.SHUTDOWN,
             ],
         )
+        # The fragment run's start releases a full run's hold, and its end
+        # releases its own; a rerun's full run follows those.
         release = mock_runtime.dataframe_source_mgr.release_held_refs
-        assert release.call_args_list[-1] == call(
+        assert release.call_args_list[1] == call(
             holder=scriptrunner._ref_holder, restore=expected_restore
         )
 

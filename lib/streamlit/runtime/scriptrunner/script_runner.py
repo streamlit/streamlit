@@ -1133,16 +1133,16 @@ class ScriptRunner:
             # them held for the run that replaces it.
             if ctx.has_script_started or rerun_exception_data is None:
                 # The page still shows the elements that use them after a stop
-                # in the callbacks. It does too after a stop cut a fragment run
-                # short, such as when a newer interaction replaced it: if that
+                # in the callbacks. It does too after a stop or a rerun cut a
+                # fragment run short, such as for a newer interaction: if that
                 # interaction stops in its callbacks, nothing redraws what the
                 # fragment hadn't drawn again yet, such as a lazy dataframe.
+                # The next run that redraws them releases them for good.
                 restore = (
                     finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
                     or (
                         bool(rerun_data.fragment_id_queue)
-                        and premature_stop
-                        and rerun_exception_data is None
+                        and (premature_stop or rerun_exception_data is not None)
                     )
                 )
                 media_file_mgr.release_held_refs(
