@@ -177,9 +177,9 @@ def check_client_value(
         A ``state`` with no value field reads as the default without a
         conversion, so it is compared deserialized either way.
     stored_state : WidgetState or None
-        The stored value in its wire form, for ``compare_wire``, or ``None``
-        when it has no wire form. Then a value with a field always counts as
-        changed.
+        The serialized stored value, used when ``compare_wire`` is true. Pass
+        ``None`` when no serialized stored value is available, in which case
+        any state carrying a value field counts as changed.
 
     Returns
     -------
