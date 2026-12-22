@@ -9,7 +9,7 @@ status: draft
 ## Summary
 
 Let an app start loading the data for the view a viewer is likely to open next, before
-they open it, so the view appears without a wait.
+they open it, so viewers spend less time waiting when they open it.
 
 `st.connection` is Streamlit's built-in way to query a data source such as Snowflake, and
 `conn.query()` already caches results, so prepared connection queries are the main
@@ -30,10 +30,9 @@ cold starts for shared data. A prefetch into a session-scoped cache runs with th
 of the session that requested it, so per-viewer data, including caller's-rights queries on
 Streamlit in Snowflake (SiS), can be prefetched too.
 
-Existing apps see a few changes in `st.connection`: a connection created while a module is
-imported is deferred until it's used, and `conn.query()` results survive a connection
-replacement and share an entry across spellings of the same `ttl` (see
-[Cost and compatibility](#cost-and-compatibility)).
+Existing apps see two changes in `st.connection`: a built-in connection created while a
+module is imported is deferred until it's used, and `conn.query()` results share an entry
+across spellings of the same `ttl` (see [Cost and compatibility](#cost-and-compatibility)).
 
 ## Problem
 
@@ -144,7 +143,7 @@ For connection queries, `conn.prepare()` returns a query that can be read or pre
 conn = st.connection("snowflake")
 
 # Takes the SQL and the settings of conn.query(), such as ttl and show_spinner.
-# Nothing runs yet, and no session state is read, so this can live in a shared module.
+# It doesn't run the query or read session state, so this can live in a shared module.
 usage = conn.prepare("select ... where account_id = ? and ds >= ?", ttl="12h")
 
 # Each call site reads session state and passes it as params.
@@ -164,11 +163,14 @@ uses whichever connection is current when it runs, including in a shared module 
 [Connections in shared modules](#connections-in-shared-modules)).
 
 `conn.prepare(sql, ...)` takes every keyword argument of that connection's `conn.query()`
-except `params`, such as `ttl`, `show_spinner`, and `index_col` on the SQL connection. Both
-accept every `ttl` form that `st.cache_data` does, including strings such as `"12h"`;
-`conn.query()` already accepts strings at runtime, and its type annotation and docstring
-are widened to match. The prepared query's `query()` and `prefetch()` take one optional
-keyword argument, `params`.
+except `params`, such as `ttl`, `show_spinner`, and `index_col` on the SQL connection. The
+exception is the SQL connection's `chunksize`, which makes the query return an iterator
+that can't be cached, so `prepare()` raises when it's set.
+
+`conn.prepare()` and `conn.query()` both accept every `ttl` form that `st.cache_data` does,
+including strings such as `"12h"`; `conn.query()` already accepts strings at runtime, and
+its type annotation and docstring are widened to match. The prepared query's `query()` and
+`prefetch()` take one optional keyword argument, `params`.
 
 A prepared query and `conn.query()` share a cache entry when the SQL, params, and every
 setting that `conn.query()` puts in its cache key match; `show_spinner` isn't part of the
@@ -187,15 +189,21 @@ def load_details(region: str) -> pd.DataFrame: ...
 load_details.prefetch(region)  # -> None
 ```
 
-`prefetch` takes the same arguments as the function, type-checked against its signature,
-like `clear()` does when given arguments. It returns `None`. It exists on `st.cache_data`
-functions and prepared queries, not on `st.cache_resource` functions (see
-[Out of scope](#out-of-scope)).
+`prefetch` takes the same arguments as the function and returns `None`. Its type uses the
+function's own parameters, so type checkers flag wrong arguments, and Streamlit checks the
+arguments against the function's signature when `prefetch()` is called. Wrong arguments, or
+arguments that can't be hashed, raise at the call, as calling the function would, rather
+than failing later in the background. A prepared query's `prefetch()` takes only `params`,
+and a wrong number of params fails like any other query error.
 
-`prefetch()` computes the cache key from its arguments when it's called. If the script
-changes a mutable argument before the prefetch finishes, such as a reused `params` list,
-the prefetch fails as described in [Failures](#failures), with a warning to pass values the
-script won't change after the call. A result is never stored under the wrong key.
+`prefetch` exists on `st.cache_data` functions and prepared queries, not on
+`st.cache_resource` functions (see [Out of scope](#out-of-scope)).
+
+`prefetch()` computes the cache key from its arguments when it's called. Changing an
+argument before the prefetch finishes, such as a reused `params` list, isn't supported.
+When the change alters the argument's hash, the prefetch fails as described in
+[Failures](#failures), with a warning to pass values the script won't change after the
+call.
 
 Everything in [Behavior](#behavior) applies to both: a prepared query works as a cached
 function whose arguments are the resolved params.
@@ -231,27 +239,28 @@ An entry is only ever computed once at a time, whoever asks for it:
 - If the entry is already queued, the prefetch joins that request and keeps its place, so
   repeated reruns don't add duplicates.
 - If a viewer's call reaches an entry while a prefetch is computing it, the call returns
-  the stale value at once when the cache can serve one, which is a `refresh_mode="background"`
-  entry within its grace period. Otherwise the call waits for the prefetch and returns its
-  value. See [Loading feedback](#loading-feedback).
+  the stale value at once if the entry is in a `refresh_mode="background"` cache and within
+  its grace period. Otherwise, it waits for the prefetch and returns its value. See
+  [Loading feedback](#loading-feedback).
 
 #### Capacity
 
-Prefetches run on a process-wide pool, separate from the background refresh pool. The
-config option `runner.cachePrefetchMaxWorkers` sets its size, default 4, and 0 turns
-prefetching off without changing app code ($38). On runtimes that can't start threads,
-such as Pyodide, `prefetch()` does nothing, as with a pool size of 0, and Streamlit logs
-one warning; viewers' calls compute their entries as they do today. The pool is shared by every session in
-the process. Its default is half of a Snowflake warehouse's default concurrency level, so
-prefetches alone can't fill a small warehouse. The limit applies to this pool in one
-process: background refreshes, viewers' own queries, other processes, and other apps still
-share the warehouse, so prefetches can add to viewers' waits when it's busy. When several
-viewers prefetch at once, their requests queue, and some may not finish before the viewer
-moves on. Apps on larger warehouses can raise the pool size, together with
-`runner.cacheBackgroundRefreshMaxWorkers`.
+Prefetches run on a process-wide pool, separate from the background refresh pool and
+shared by every session in the process. The config option `runner.cachePrefetchMaxWorkers`
+sets its size, default 4, and 0 turns prefetching off without changing app code ($38). On
+runtimes that can't start threads, such as Pyodide, `prefetch()` does nothing, as with a
+pool size of 0, and Streamlit logs one warning; viewers' calls compute their entries as
+they do today.
+
+The default is half of a Snowflake warehouse's default concurrency level, so prefetches
+alone can't fill a small warehouse. The limit covers only this pool in one process:
+background refreshes, viewers' own queries, other processes, and other apps still share
+the warehouse, so prefetches can add to viewers' waits when it's busy. Apps on larger
+warehouses can raise the pool size.
 
 When every worker is busy, prefetches wait in a queue that holds four requests per worker
-and start in the order they were requested. A full queue drops the oldest request, so one
+and start in the order they were requested, so some may not finish before the viewer
+moves on. A full queue drops the oldest request, so one
 session prefetching many keys can push out other viewers' requests. A queued request is
 dropped once every session that asked for it has ended. A viewer call that reaches an entry
 before its prefetch starts computes the entry as it does today, and the prefetch then does
@@ -279,8 +288,8 @@ connections get this context, because those connections cache their results per 
 
 A prefetch into a global cache gets no identity, as a global background refresh does: its
 entry is shared by every viewer, so it can't depend on the viewer who requested it. In a
-global prefetch, `st.user`, `st.context`, caller's-rights connections, and `scope="session"`
-caches move to the right column.
+global prefetch, `st.user`, `st.context`, `st.session_state`, `st.query_params`,
+caller's-rights connections, and `scope="session"` caches move to the right column.
 
 Using anything in the right column fails the prefetch, as described in
 [Failures](#failures). The function should take everything it depends on as arguments, as
@@ -294,9 +303,8 @@ the requesting session's state when the prefetch runs, as they would if the view
 the function. Assignments, such as `st.session_state.step = 2`, never reach the viewer's
 state; they're discarded when the prefetch ends. Values are the viewer's own objects, not
 copies, so the function must not change them in place, as with values returned from the
-cache. A global prefetch reads a process-wide placeholder state instead, as a background
-refresh does today, because its entry is shared by every viewer. Either way, these values
-aren't in the cache key, so the function should take them as arguments instead.
+cache. These values aren't in the cache key, so the function should still take them as
+arguments.
 
 `st.spinner` shows nothing in a prefetch, as it already does on a thread without a
 session, so a function that wraps its slow call in a spinner can be prefetched. Spinners
@@ -304,11 +312,14 @@ aren't replayed from the cache, so the stored entry is the same either way. Othe
 elements would be replayed on later cache hits, so a prefetch fails instead of dropping
 them.
 
-A prefetch also runs with a copy of the caller's context variables, taken when
-`prefetch()` is called, as parallel fragments do. Frameworks that keep settings in
+A prefetch also runs with a copy of the caller's Python context variables (`contextvars`),
+taken when `prefetch()` is called, as parallel fragments do. Streamlit's own context
+variables, such as the current container, aren't copied. Frameworks that keep settings in
 context variables, such as a switch that turns off their loading UI or a query tag, can
 wrap the call, as in `with hide_loading_ui(): tile.prefetch()`. Context-variable changes
-made inside the prefetch stay in its copy and don't reach the caller.
+made inside the prefetch stay in its copy and don't reach the caller. In a global prefetch
+the copy comes from one viewer, as it does when that viewer calls the function directly,
+so a value the shared result depends on belongs in the arguments.
 
 #### Failures
 
@@ -322,8 +333,8 @@ raises, or uses something that isn't available:
   contain them, as it can when the function raises in the foreground ($48).
 - When the function used something that isn't available, the warning names it and says
   how to fix it: for a display command, move it out of the function; for
-  viewer identity in a global prefetch, use `scope="session"` or pass the value as an
-  argument.
+  viewer identity or session state in a global prefetch, use `scope="session"` or pass the
+  value as an argument.
 - Further prefetches of that entry are skipped for a short cooldown, so a failing upstream
   isn't retried on every rerun. Background refresh uses the same rule. Viewer calls aren't
   affected by the cooldown.
@@ -379,9 +390,9 @@ queue, a fresh entry, or a failing query, never raise.
   returning, so tests see a deterministic cache. The wait counts against the run's
   `timeout`, and running out raises the same error as a script that runs too long. The
   agent API needs no changes.
-- **Existing apps:** behavior is unchanged, except for connections created in imported
-  modules and `conn.query()` entries outliving a connection replacement (see
-  [Connections in shared modules](#connections-in-shared-modules)).
+- **Existing apps:** behavior is unchanged, except for built-in connections created in
+  imported modules (see [Connections in shared modules](#connections-in-shared-modules)) and
+  `conn.query()` treating two spellings of the same `ttl` as one entry.
 
 ### Session identity in background work
 
@@ -401,8 +412,9 @@ serve that viewer's results to everyone.
 Background refreshes are unchanged. Session-scoped refreshes could get the same context,
 which would fix the caller's-rights gap above, but it would also change what existing
 refreshes see: `st.user` and `st.context` would return the viewer's values instead of
-empty ones, and `st.session_state` the viewer's state instead of the placeholder. A
-separate spec proposes that change.
+empty ones, and `st.session_state` the viewer's state instead of the placeholder. Global
+refreshes keep reading the placeholder, which a global prefetch can't. A separate spec
+proposes changing both.
 
 ### Connections in shared modules
 
@@ -412,27 +424,34 @@ container runtime, that object reconnects outside Streamlit's cache and never ex
 again. Caller's-rights connections can't be created during an import at all.
 
 **Proposal:** `st.connection()` called while a module is imported returns a deferred
-connection that looks up the current connection on each use: the cached one, its
+connection for the built-in connection types (`"snowflake"`, `"snowflake-callers-rights"`,
+and `"sql"`), which looks up the current connection on each use: the cached one, its
 replacement after expiry, or the viewer's caller's-rights connection. Prepared queries in
-shared modules then work with every connection type, including from a prefetch, and
-existing module-level `conn.query()` calls stop going stale.
+shared modules then work with every built-in connection type, including from a prefetch,
+and existing module-level `conn.query()` calls stop going stale.
 
-Query results are keyed on the connection's type, name, and settings rather than on the
-connection object, so cached and prefetched results survive a connection replacement.
-Today a replacement, every 30 minutes on SiS, makes every `conn.query()` entry miss.
+This spec keeps today's query cache key, which includes the connection object, so cached
+and prefetched results still miss after each connection replacement. That limits how long a
+module-level prepared query with a long `ttl` keeps its entries. A separate spec
+([#18547](https://github.com/streamlit/streamlit/pull/18547)) proposes keying results on
+the connection's settings instead and defines when they're invalidated. Prefetch works
+without it.
 
 Calls in page scripts are unchanged. At import, other connection types still connect and
 raise on failure as today, and caller's-rights connections wait for first use instead of
-raising. Using one during the import, such as `conn.query()` or `conn.cursor()` at module
-level, still raises, because the result would belong to the first viewer; defining a
-prepared query doesn't use the connection. The viewer's credentials are valid for about two
-minutes after they open the app, so the entry page should still call
+raising. Using a caller's-rights connection during the import, such as `conn.query()` or
+`conn.cursor()` at module level, still raises, because the result would belong to the
+first viewer; defining a prepared query doesn't use the connection. The viewer's
+credentials are valid for about two minutes after they open the app, so the entry page
+should still call
 `st.connection("snowflake-callers-rights")` to open the session's connection; the deferred
 connection then finds it.
 
-App code could notice the change only through `type()` or identity checks,
-special methods on custom connection classes such as `with conn:`, or a multi-step
-operation that spans a connection replacement.
+App code could notice the change only through `type()` or identity checks, or a multi-step
+operation that spans a connection replacement. Custom and third-party connection classes
+keep today's behavior at import, since they don't have prepared queries. `prefetch()` on
+cached functions doesn't depend on any of these connection changes and can ship before
+them.
 
 ### Examples
 
@@ -628,15 +647,17 @@ first viewer at import. The design space is large enough for its own spec (see
 
 **`conn.prepare()` with params at the call** ✅: the SQL and settings are defined once,
 `query()` and `prefetch()` take the same params, and the definition holds no session
-state. Each call site still reads the params it needs. Binding them in the definition can be added later as an optional `params=` on
-`conn.prepare()`.
+state. Each call site still reads the params it needs. Binding them in the definition can
+be added later as an optional `params=` on `conn.prepare()`.
 
 ### Options for connections in shared modules
 
-**A deferred connection during an import** ✅, as in
+**A deferred connection for built-in types during an import** ✅, as in
 [Connections in shared modules](#connections-in-shared-modules): shared modules get a
 connection that stays valid and works for caller's-rights connections, and code in page
-scripts doesn't change.
+scripts doesn't change. Deferring custom and third-party connection classes too would keep
+their module-level connections fresh, but those classes are the likeliest to define
+special methods or be type-checked, and they don't have prepared queries.
 
 **A deferred connection from every `st.connection()` call.** It's the most consistent, but
 it changes every app. Connection errors would move out of the `st.connection()` call,
@@ -730,7 +751,7 @@ For connection queries:
 | Item | ✅ or comment |
 | --- | --- |
 | Works on SiS, Cloud, etc? | ✅ Local, Cloud, and the SiS container runtime, which already runs worker threads for parallel fragments. To verify on SiS during implementation: a caller's-rights query from a prefetch thread, both through a connection the session already opened and by opening one within the credential window. |
-| No breaking API changes | ✅ New methods on cached functions and connections. `conn.query()` keeps its behavior, except that two spellings of the same `ttl` now share a cache entry and entries survive a connection replacement. `st.connection()` in an imported module returns a deferred connection, which differs from today only in `type()` and identity checks, special methods on custom connection classes, and which connection a call reaches after a replacement (see [Connections in shared modules](#connections-in-shared-modules)). |
+| No breaking API changes | ✅ New methods on cached functions and connections. `conn.query()` keeps its behavior, except that two spellings of the same `ttl` now share a cache entry. `st.connection()` for a built-in connection type in an imported module returns a deferred connection, which differs from today only in `type()` and identity checks and which connection a call reaches after a replacement (see [Connections in shared modules](#connections-in-shared-modules)). |
 | No new dependencies | ✅ Uses stdlib `concurrent.futures` and the existing cache locks. |
 | Metrics collected | Needs instrumentation: `gather_metrics` usage of `prefetch` and `conn.prepare`, and cache metrics for prefetch outcomes. See [Measuring impact](#measuring-impact). |
 | Any security/legal impact? | Needs a security review: prefetches into session-scoped caches use a viewer's identity from a pool thread, not only from the script thread. The identity-only context can't draw, stop the run, or log the viewer in or out, and it can't open session-scoped connections or caches after its session ends. A session-scoped prefetch also reads its own session's state, and its assignments never reach that state. Caller's-rights data must go in `scope="session"` caches or viewer-specific keys, as today. A deferred caller's-rights connection in a shared module looks up the current viewer's connection on each use and raises outside a session, as today. Streamlit adds no argument values to logs. |
