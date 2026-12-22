@@ -163,7 +163,6 @@ const Image = ({
   }, [image.caption, onCaptionPlainTextChange, safeLink])
 
   const imageElement = (
-    // oxlint-disable-next-line jsx-a11y/alt-text
     <img
       style={imgStyle}
       src={buildMediaURL(image.url)}
@@ -310,7 +309,7 @@ function ImageList({
         {element.imgs.map((iimage, idx): ReactElement => (
           <Image
             // TODO: Update to match React best practices
-            // eslint-disable-next-line @eslint-react/no-array-index-key
+            // eslint-disable-next-line react/no-array-index-key
             key={idx}
             image={iimage as ImageProto}
             imgStyle={imgStyle}

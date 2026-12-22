@@ -21,8 +21,9 @@
 // some of it to fix a bug in the color picker that triggers a security error when
 // the color picker is closed in a cross-origin iframe, see `BaseColorPicker.tsx`.
 declare module "react-color/es/components/common/Saturation" {
-  // eslint-disable-next-line no-restricted-imports -- In a .d.ts file.
+  // eslint-disable-next-line eslint-core/no-restricted-imports -- In a .d.ts file.
   import React from "react"
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Match the third-party component.
   export default class Saturation extends React.Component<any, any> {
     container: HTMLElement
     getContainerRenderWindow(): Window & typeof globalThis

@@ -12,7 +12,7 @@ List of all `make` commands available for execution from the repository root fol
 ```
 help                      Show all available make commands.
 all                       Install all dependencies, build frontend, and install editable Streamlit.
-all-dev                   Install all dependencies and editable Streamlit, but do not build the frontend.
+all-dev                   Install all dependencies, editable Streamlit, and the type declarations for lint, but do not build the frontend.
 init                      Install all dependencies and build protobufs.
 clean                     Remove all generated files.
 protobuf                  Recompile Protobufs for Python and the frontend.

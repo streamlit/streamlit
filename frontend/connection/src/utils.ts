@@ -221,7 +221,7 @@ export async function fetchWithTimeout(
   externalSignal?: AbortSignal
 ): Promise<{ data: unknown; url: string }> {
   const controller = new AbortController()
-  // eslint-disable-next-line no-restricted-globals -- Network timeout utility runs outside React and cannot use hooks.
+  // eslint-disable-next-line eslint-core/no-restricted-globals -- Network timeout utility runs outside React and cannot use hooks.
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
 
   const onExternalAbort = (): void => controller.abort()

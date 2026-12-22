@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// eslint-disable-next-line no-restricted-imports -- Expected usage
+// eslint-disable-next-line eslint-core/no-restricted-imports -- Expected usage
 import { useTheme } from "@emotion/react"
 
 import type { EmotionTheme } from "~lib/theme/types"

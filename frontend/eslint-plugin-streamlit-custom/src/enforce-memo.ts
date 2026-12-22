@@ -180,14 +180,14 @@ const enforceMemo = createRule<[], MessageIds>({
         )
       )
 
-      // Check for namespace imports like: import * as React from 'react'
-      // Since we can't statically know if React.memo is used with a namespace import,
-      // we'll check if React is imported as a namespace and if React.memo is used in the code
-      const hasNamespaceImport = imports.some(importDecl =>
-        importDecl.specifiers.some(
-          specifier =>
-            specifier.type === AST_NODE_TYPES.ImportNamespaceSpecifier
-        )
+      // Check for a value import such as import * as React from 'react'.
+      const hasNamespaceImport = imports.some(
+        importDecl =>
+          importDecl.importKind !== "type" &&
+          importDecl.specifiers.some(
+            specifier =>
+              specifier.type === AST_NODE_TYPES.ImportNamespaceSpecifier
+          )
       )
 
       return hasNamedMemoImport || hasNamespaceImport
@@ -205,10 +205,12 @@ const enforceMemo = createRule<[], MessageIds>({
           node.type === AST_NODE_TYPES.ImportDeclaration
       )
 
-      // Try to add to existing React import
+      // Add to an existing React import that can bind a value.
       const reactImport = allImports.find(
         node =>
           node.source.value === "react" &&
+          node.importKind !== "type" &&
+          node.specifiers.length > 0 &&
           node.specifiers.every(
             spec =>
               spec.type !== AST_NODE_TYPES.ImportSpecifier ||
@@ -237,11 +239,6 @@ const enforceMemo = createRule<[], MessageIds>({
         )
         if (defaultImport) {
           return fixer.insertTextAfter(defaultImport, ", { memo }")
-        }
-        // If no default import, add at the end of specifiers
-        if (reactImport.specifiers.length === 0) {
-          // Handle the case where there are no specifiers
-          return fixer.insertTextAfter(reactImport.source, " { memo }")
         }
         const lastSpecifier = reactImport.specifiers.at(-1)
         if (!lastSpecifier) {

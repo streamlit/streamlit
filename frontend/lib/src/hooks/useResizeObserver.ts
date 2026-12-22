@@ -119,7 +119,7 @@ export const useResizeObserver = <T extends HTMLDivElement>(
       }
       cancelThrottle()
     }
-    /* eslint-disable react-hooks/exhaustive-deps -- dependencies spread is intentional */
+    /* eslint-disable react-hooks-js/exhaustive-deps -- dependencies spread is intentional */
   }, [
     properties,
     getValues,
@@ -128,7 +128,7 @@ export const useResizeObserver = <T extends HTMLDivElement>(
     cancelThrottle,
     ...dependencies,
   ])
-  /* eslint-enable react-hooks/exhaustive-deps */
+  /* eslint-enable react-hooks-js/exhaustive-deps */
 
   return { values, elementRef }
 }

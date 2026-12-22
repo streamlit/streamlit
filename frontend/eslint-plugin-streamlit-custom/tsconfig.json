@@ -4,7 +4,8 @@
   "compilerOptions": {
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": false,
-    "noEmit": true
+    "noEmit": true,
+    "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*", "../vitest-jest-dom.d.ts"],
   "exclude": ["node_modules", "dist"]

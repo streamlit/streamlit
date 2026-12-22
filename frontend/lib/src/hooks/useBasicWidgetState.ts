@@ -332,7 +332,7 @@ export function useBasicWidgetState<
     return queryParamBinding.urlDefault !== undefined
       ? queryParamBinding.urlDefault
       : getDefaultStateFromProto(element)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- urlDefaultKey provides value-based comparison
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- urlDefaultKey provides value-based comparison
   }, [hasQueryParamBinding, element, getDefaultStateFromProto, urlDefaultKey])
 
   const urlFormat = queryParamBinding?.urlFormat
@@ -357,7 +357,7 @@ export function useBasicWidgetState<
   // "event", this time using the .setValue property of the proto.
   useEffect(() => {
     if (!element.setValue) return
-    // eslint-disable-next-line react-hooks/immutability -- consuming setValue event from proto
+    // eslint-disable-next-line react/immutability -- consuming setValue event from proto
     element.setValue = false // Clear "event".
 
     const incoming = getCurrStateFromProto(element)

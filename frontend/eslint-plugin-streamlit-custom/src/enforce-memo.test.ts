@@ -14,8 +14,61 @@
  * limitations under the License.
  */
 
+import { expect, it } from "vitest"
+
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import enforceMemo from "./enforce-memo"
 import { ruleTester } from "./utils/ruleTester"
+
+it.each([
+  ["import type { ReactElement } from 'react';", "ReactElement"],
+  ["import type * as React from 'react';", "React.ReactElement"],
+])("adds a value import for memo after %s", (reactImport, returnType) => {
+  const frontendDirectory = join(import.meta.dirname, "../..")
+  const directory = mkdtempSync(join(tmpdir(), "streamlit-enforce-memo-"))
+  const config = join(directory, ".oxlintrc.json")
+  const component = join(directory, "MyComponent.tsx")
+  const componentSource = `function MyComponent(): ${returnType} {
+  return <div>Hello</div>;
+}
+`
+
+  try {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        jsPlugins: [
+          {
+            name: "streamlit-custom",
+            specifier: join(frontendDirectory, "lint-plugins/streamlit.mjs"),
+          },
+        ],
+        rules: { "streamlit-custom/enforce-memo": "error" },
+      })
+    )
+    writeFileSync(
+      component,
+      `${reactImport}\n${componentSource}export default MyComponent;\n`
+    )
+
+    const oxlint = join(frontendDirectory, "node_modules/oxlint/bin/oxlint")
+    execFileSync(
+      process.execPath,
+      [oxlint, "--config", config, "--fix", component],
+      { cwd: directory, stdio: "inherit" }
+    )
+
+    expect(readFileSync(component, "utf8")).toBe(
+      `${reactImport}\nimport { memo } from 'react';\n${componentSource}export default memo(MyComponent);\n`
+    )
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 ruleTester.run("enforce-memo", enforceMemo, {
   valid: [
