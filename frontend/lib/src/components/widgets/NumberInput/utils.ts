@@ -197,10 +197,12 @@ export const getStep = ({
   return 0.01
 }
 
-// State management callbacks for useBasicWidgetState. The value travels as a
-// double for both data types, as the server registers it: a double holds every
-// integer within the safe-integer bounds the server enforces, and a keyed input
-// that switches between INT and FLOAT keeps reading the value it holds.
+// State management callbacks for useBasicWidgetState
+
+/**
+ * Read widget state from `double_value`, the field the server registers for
+ * both INT and FLOAT inputs. Server safe-integer bounds keep integers exact.
+ */
 export function getStateFromWidgetMgr(
   widgetMgr: WidgetStateManager,
   element: NumberInputProto

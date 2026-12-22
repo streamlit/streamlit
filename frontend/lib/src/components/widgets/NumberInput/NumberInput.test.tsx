@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { setInteractionModality } from "react-aria/private/interactions/useFocusVisible"
 
@@ -183,10 +183,11 @@ describe("NumberInput widget", () => {
     expect(numberInput).toHaveValue(42)
   })
 
-  it("never sends an INT value in the int field", async () => {
+  it("sends a committed INT value in the double field", async () => {
     const user = userEvent.setup()
-    const props = getIntProps({ default: 10 })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getIntProps({ default: 10 }, { widgetMgr })
+    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
 
     render(<NumberInput {...props} />)
     const numberInput = screen.getByTestId("stNumberInputField")
@@ -195,9 +196,51 @@ describe("NumberInput widget", () => {
     await user.tab()
 
     // The server registers the widget's value as a double for both types.
-    expect(props.widgetMgr.getDoubleValue(props.element)).toBe(7)
+    await waitFor(() => {
+      expect(sendRerunBackMsg).toHaveBeenLastCalledWith(
+        { widgets: [{ id: props.element.id, doubleValue: 7 }] },
+        undefined,
+        undefined,
+        undefined
+      )
+    })
     expect(setIntValueSpy).not.toHaveBeenCalled()
   })
+
+  it.each([
+    {
+      from: "FLOAT",
+      to: "INT",
+      getFromProps: getFloatProps,
+      getToProps: getIntProps,
+    },
+    {
+      from: "INT",
+      to: "FLOAT",
+      getFromProps: getIntProps,
+      getToProps: getFloatProps,
+    },
+  ])(
+    "keeps its value when a keyed input remounts from $from to $to",
+    async ({ getFromProps, getToProps }) => {
+      const user = userEvent.setup()
+      const fromProps = getFromProps({ id: "keyed", default: 10 })
+      const { unmount } = render(<NumberInput {...fromProps} />)
+      const numberInput = screen.getByTestId("stNumberInputField")
+      await user.clear(numberInput)
+      await user.type(numberInput, "7")
+      await user.tab()
+      unmount()
+
+      const toProps = getToProps(
+        { id: "keyed", default: 10 },
+        { widgetMgr: fromProps.widgetMgr }
+      )
+      render(<NumberInput {...toProps} />)
+
+      expect(screen.getByTestId("stNumberInputField")).toHaveValue(7)
+    }
+  )
 
   it("applies value from setValue correctly", () => {
     // Verify that when backend sends setValue=true with a value,
@@ -782,13 +825,18 @@ describe("NumberInput widget", () => {
 
       render(<NumberInput {...props} />)
 
-      await user.type(screen.getByTestId("stNumberInputField"), "{enter}")
+      const numberInput = screen.getByTestId("stNumberInputField")
+      await user.clear(numberInput)
+      await user.type(numberInput, "15{enter}")
 
-      expect(props.widgetMgr.setDoubleValue).toHaveBeenCalled()
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
+        props.element.id,
+        15,
+        expect.objectContaining({ fromUser: true })
+      )
     })
 
-    it("can pass fragmentId to setDoubleValue", async () => {
-      const user = userEvent.setup()
+    it("includes the fragment ID when initializing integer widget state", () => {
       const props = {
         ...getIntProps({ default: 10 }),
         fragmentId: "myFragmentId",
@@ -796,8 +844,6 @@ describe("NumberInput widget", () => {
       vi.spyOn(props.widgetMgr, "setDoubleValue")
 
       render(<NumberInput {...props} />)
-
-      await user.type(screen.getByTestId("stNumberInputField"), "{enter}")
 
       expect(props.widgetMgr.setDoubleValue).toHaveBeenCalledWith(
         expect.anything(),
