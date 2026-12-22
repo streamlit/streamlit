@@ -286,11 +286,13 @@ a light page:
 
 - The scope starts from the page's theme for that mode, not from the enclosing container,
   whose tokens belong to the enclosing mode (decision 3). The page's theme for a mode is the
-  first of:
-  1. the configured `[theme.light]` or `[theme.dark]` theme;
-  2. the single custom theme (including one pushed by an embedding host), if its appearance
-     matches the mode;
-  3. Streamlit's preset for that mode.
+  first of the following that has the mode's appearance:
+  1. the app's Custom Theme Light or Dark, which Streamlit builds whenever `[theme.light]` or
+     `[theme.dark]` is configured (a named theme built from shared light `[theme]` colors can
+     look light even when named Dark, so it is skipped for dark);
+  2. the single custom theme, or a full theme pushed by an embedding host, which replaces it
+     as it does on the page;
+  3. the preset for that mode, including colors a host such as SiS injects into it.
 
   Inside `st.sidebar`, it is the sidebar's theme for that mode, including `[theme.sidebar]`
   settings, unless the configured sidebar has the opposite appearance (a dark sidebar on a

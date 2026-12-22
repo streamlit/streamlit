@@ -45,6 +45,7 @@ HOSTFRAME_TOOLBAR_BUTTON_COUNT = 16
 
 def _load_html_and_get_locators(
     iframed_app: IframedPage,
+    src_query_params: dict[str, str] | None = None,
 ) -> tuple[FrameLocator, Locator]:
     page = iframed_app.page
 
@@ -57,8 +58,19 @@ def _load_html_and_get_locators(
 
     page.route("**/_stcore/host-config", fulfill_host_config_request)
 
+    # The custom HTML sets its own iframe `src`, so add the query params there too.
+    # Passing `src_query_params` keeps the fixture's routing and load wait on that
+    # same URL.
+    iframe_src = "$APP_URL"
+    if src_query_params:
+        iframe_src += f"?{parse.urlencode(src_query_params)}"
     frame_locator = iframed_app.open_app(
-        IframedPageAttrs(html_content=HOSTFRAME_TEST_HTML)
+        IframedPageAttrs(
+            html_content=HOSTFRAME_TEST_HTML.replace(
+                'src="$APP_URL"', f'src="{iframe_src}"'
+            ),
+            src_query_params=src_query_params,
+        )
     )
 
     # the toolbar and buttons are part of the HTML page, not the iframe
@@ -435,3 +447,35 @@ def test_disables_widgets_and_sidebar_page_nav_when_connection_is_lost(
 
     # Verify that all app's widgets & sidebar page nav links are now disabled
     _check_widgets_and_sidebar_nav_links_disabled(frame_locator)
+
+
+def test_scoped_container_themes_follow_host_theme(iframed_app: IframedPage):
+    """Scoped themes resolve against a theme pushed by the host."""
+    frame_locator, toolbar_buttons = _load_html_and_get_locators(
+        iframed_app, src_query_params={"scoped_themes": "1"}
+    )
+    app = frame_locator.get_by_test_id("stApp")
+    base_dark = frame_locator.locator(".st-key-scope_base_dark")
+    base_light = frame_locator.locator(".st-key-scope_base_light")
+    mode_aware = frame_locator.locator(".st-key-scope_mode_aware")
+
+    # Page theme is the light preset.
+    expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
+    expect(base_dark).to_have_css("background-color", "rgb(23, 22, 20)")
+
+    # A dark host theme is the page's dark theme: an explicit dark base uses it,
+    # an explicit light base still uses the light preset, and a mode-aware scope
+    # switches to its dark section without rerunning the script.
+    toolbar_buttons.get_by_text("Send Dark Theme").click()
+    expect(app).to_have_css("background-color", "rgb(18, 18, 18)")
+    expect(base_dark).to_have_css("background-color", "rgb(18, 18, 18)")
+    expect(base_dark).to_have_css("color", "rgb(255, 255, 255)")
+    expect(base_light).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(mode_aware).to_have_css("background-color", "rgb(76, 5, 25)")
+    expect(app).to_have_attribute("data-test-script-state", "notRunning")
+
+    # A light host theme is the page's light theme.
+    toolbar_buttons.get_by_text("Send Theme").click()
+    expect(base_light).to_have_css("color", "rgb(26, 29, 33)")
+    expect(base_dark).to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")

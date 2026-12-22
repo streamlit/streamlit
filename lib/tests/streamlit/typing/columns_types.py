@@ -364,3 +364,22 @@ if TYPE_CHECKING:
         ),
         DeltaGenerator,
     )
+
+    # st.container accepts a theme mapping, including per-mode sections.
+    assert_type(container(theme=None), DeltaGenerator)
+    assert_type(
+        container(theme={"base": "dark", "primary_color": "#ff4b4b"}), DeltaGenerator
+    )
+    assert_type(
+        container(
+            theme={
+                "background_color": "#ffffff",
+                "dark": {"background_color": "#000000"},
+                "chart_categorical_colors": ["#ff0000", "#00ff00"],
+            }
+        ),
+        DeltaGenerator,
+    )
+
+    # A bare string is not a palette.
+    container(theme={"chart_categorical_colors": "#ff0000"})  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

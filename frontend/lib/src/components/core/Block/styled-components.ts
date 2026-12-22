@@ -39,6 +39,7 @@ import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolba
 import { ISOLATED_COMPONENT_HOST_CLASS } from "~lib/components/widgets/BidiComponent/classNames"
 import { DATAFRAME_PRINT_TABLE_CLASS } from "~lib/components/widgets/DataFrame/printClassNames"
 import { STALE_STYLES } from "~lib/theme/consts"
+import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 import { assertNever } from "~lib/util/assertNever"
 
@@ -468,6 +469,10 @@ export interface StyledFlexContainerBlockProps {
    * (from `overflow`) instead of the `overflow` shorthand.
    */
   overflowX?: React.CSSProperties["overflowX"]
+  /** Paint `theme.colors.bgColor`, for a scoped theme that sets a background. */
+  $applyBackgroundColor?: boolean
+  /** Paint `theme.colors.bodyText`, for a scoped theme that sets a text color. */
+  $applyTextColor?: boolean
   minHeight?: React.CSSProperties["minHeight"]
   /**
    * Replaces the proto justify when a `grid.cell()` block fills a
@@ -540,6 +545,8 @@ export const StyledFlexContainerBlock =
       justify,
       overflow,
       overflowX,
+      $applyBackgroundColor,
+      $applyTextColor,
       minHeight,
       $fillJustify,
       hasDefiniteHeight,
@@ -691,6 +698,11 @@ export const StyledFlexContainerBlock =
         minHeight,
         flexWrap: $wrap ? "wrap" : "nowrap",
         ...($canShowOverlay && { position: "relative" }),
+        ...($applyBackgroundColor === true && {
+          backgroundColor: theme.colors.bgColor,
+          colorScheme: hasLightBackgroundColor(theme) ? "light" : "dark",
+        }),
+        ...($applyTextColor === true && { color: theme.colors.bodyText }),
         ...($showsInlineSkeleton && {
           [`& > :not(${StyledLoadingBlockSkeleton})`]: { display: "none" },
         }),

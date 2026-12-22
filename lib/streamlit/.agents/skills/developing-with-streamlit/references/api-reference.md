@@ -193,5 +193,6 @@ from streamlit.typing import DataframeState, UploadedFile
 | `EChartsState` | `st.echarts_chart` when selection events are enabled |
 | `DataEditorState` | Session State for a keyed `st.data_editor` |
 | `ButtonColumnClickState` | Session State for a keyed `st.column_config.ButtonColumn` click |
+| `ThemeConfig`, `ThemeVariantConfig` | Input mapping for `st.container(theme=...)`; construct it yourself |
 
-These are the runtime classes returned by Streamlit, so they work in annotations and `isinstance` checks. Obtain their values from the corresponding command or Session State entry instead of constructing them directly.
+Except for the theme types, these are the runtime classes returned by Streamlit, so they work in annotations and `isinstance` checks. Obtain their values from the corresponding command or Session State entry instead of constructing them directly.
