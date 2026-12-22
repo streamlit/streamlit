@@ -15,7 +15,10 @@
 import pytest
 from playwright.sync_api import Page, expect
 
-# Light sidebar text on a dark sidebar, on a light page with dark text.
+from e2e_playwright.shared.app_utils import get_date_input
+
+# Computed colors of the dark sidebar theme set in app_server_extra_env. The
+# page keeps the light base theme, so its text color differs.
 SIDEBAR_BACKGROUND_COLOR_RGB = "rgb(30, 30, 46)"
 SIDEBAR_SECONDARY_BACKGROUND_COLOR_RGB = "rgb(49, 50, 68)"
 SIDEBAR_TEXT_COLOR_RGB = "rgb(245, 224, 220)"
@@ -32,9 +35,7 @@ def app_server_extra_env() -> dict[str, str]:
 
 
 def test_sidebar_overlays_use_sidebar_text_color(app: Page):
-    """Sidebar overlays render in a portal outside the sidebar, but use the
-    sidebar theme's text color, matching their sidebar backgrounds.
-    """
+    """Verify sidebar overlays use sidebar colors without recoloring the main area."""
     sidebar = app.get_by_test_id("stSidebar")
     expect(app.get_by_test_id("stMain").get_by_text("Main area text")).not_to_have_css(
         "color", SIDEBAR_TEXT_COLOR_RGB
@@ -50,7 +51,18 @@ def test_sidebar_overlays_use_sidebar_text_color(app: Page):
     app.keyboard.press("Escape")
     expect(body).not_to_be_visible()
 
-    sidebar.get_by_test_id("stDateInput").get_by_role("spinbutton").first.click()
+    sidebar.get_by_role("button", name="Sidebar menu").click()
+    menu = app.get_by_test_id("stMenuButtonBody")
+    option = menu.get_by_text("Alpha option")
+    expect(option).to_be_visible()
+    expect(option).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
+
+    app.keyboard.press("Escape")
+    expect(menu).not_to_be_visible()
+
+    get_date_input(app, "Sidebar date").get_by_role(
+        "button", name="Choose date"
+    ).click()
     calendar = app.get_by_test_id("stDateInputCalendar")
     # An unselected day, so its color comes from the calendar's text color.
     day = calendar.get_by_text("15", exact=True)

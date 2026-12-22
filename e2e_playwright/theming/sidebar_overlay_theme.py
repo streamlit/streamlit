@@ -21,4 +21,5 @@ st.write("Main area text")
 with st.sidebar:
     with st.popover("Sidebar popover"):
         st.markdown("Markdown inside the sidebar popover")
+    st.menu_button("Sidebar menu", ["Alpha option", "Beta option"])
     st.date_input("Sidebar date", dt.date(2026, 12, 22))

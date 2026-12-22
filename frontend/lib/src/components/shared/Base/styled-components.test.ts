@@ -27,12 +27,9 @@ describe("getPopoverContainerStyle", () => {
   it.each([
     ["light", lightTheme.emotion],
     ["dark", darkTheme.emotion],
-  ])(
-    "sets the %s theme's text color, since overlays don't inherit it",
-    (_name, theme) => {
-      expect(getPopoverContainerStyle(theme).color).toBe(theme.colors.bodyText)
-    }
-  )
+  ])("returns the %s theme's body text color", (_name, theme) => {
+    expect(getPopoverContainerStyle(theme).color).toBe(theme.colors.bodyText)
+  })
 })
 
 describe("getSecondaryIconButtonColorStyles", () => {
