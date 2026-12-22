@@ -334,13 +334,14 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
     def session(self) -> Session:
         """Get the Snowpark session for this connection.
 
-        The connection creates one Snowpark session on the first call and
-        returns that same session from later calls, including calls from other
-        threads. A standard connection is shared by all users of the app, so
-        they share its session too. A caller's rights connection and its
-        session belong to one user. After ``conn.reset()``, the next call
-        creates a new session. In Streamlit in Snowflake on warehouses, this
-        returns the app's active session instead.
+        When Snowpark's thread-safe sessions are enabled (see below), the
+        connection creates one Snowpark session on the first call and returns
+        that same session from later calls, including calls from other threads.
+        A standard connection is shared by all users of the app, so they share
+        its session too. A caller's rights connection and its session belong to
+        one user. After ``conn.reset()``, the next call creates a new session.
+        In Streamlit in Snowflake on warehouses, this returns the app's active
+        session instead.
 
         Call ``conn.session()`` wherever you need a session instead of storing
         the session yourself, for example in ``st.session_state``. Don't close
@@ -356,7 +357,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         ``packages`` in ``session.udf.register()``. If you need a session of
         your own, create one with
         ``Session.builder.configs({"connection": conn.raw_connection}).create()``
-        once rather than on every rerun.
+        once rather than on every rerun. It uses the same connection, so don't
+        close it either.
 
         Reusing the session requires Snowpark's thread-safe sessions, which are
         available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
@@ -402,7 +404,7 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             # A reset or reconnect replaces the connection, which makes the shared
             # session stale.
             if shared_session is not None and shared_session.connection is connection:
-                if not shared_session._conn.is_closed():
+                if not connection.is_closed():
                     return shared_session
                 # Closing a Snowpark session also closes the connection it was
                 # built on, so reconnect before building a new session.
@@ -423,20 +425,30 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
 
     def close(self) -> None:
         """Closes the underlying Snowflake connection and its shared Snowpark session."""
-        # Held throughout so a concurrent session() call can't build a session on the
-        # connection that's being closed.
+        # Hold the lock throughout so a concurrent session() call can't build a
+        # session on the connection that's being closed.
         with self._session_lock:
-            # Snowpark keeps every session registered until it's closed, so the
-            # shared session must be closed with the connection it was built on.
-            if self._shared_session is not None:
-                try:
-                    self._shared_session.close()
-                except Exception as ex:
-                    _LOGGER.debug("Failed to close the Snowpark session", exc_info=ex)
-                self._shared_session = None
-            if self._raw_instance is not None:
-                self._raw_instance.close()
-                self._raw_instance = None
+            shared_session, self._shared_session = self._shared_session, None
+            connection, self._raw_instance = self._raw_instance, None
+            try:
+                # Close the connector first: it leaves running async queries alone,
+                # while Session.close() on an open connector cancels all queries.
+                if connection is not None:
+                    connection.close()
+            finally:
+                # Snowpark keeps every session registered until it's closed. A
+                # session left behind by reset() may still be in use, so only close
+                # the one built on this connection.
+                if (
+                    shared_session is not None
+                    and shared_session.connection is connection
+                ):
+                    try:
+                        shared_session.close()
+                    except Exception as ex:
+                        _LOGGER.debug(
+                            "Failed to close the Snowpark session", exc_info=ex
+                        )
 
 
 class SnowflakeConnection(BaseSnowflakeConnection):

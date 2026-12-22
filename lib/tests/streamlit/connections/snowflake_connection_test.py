@@ -1127,12 +1127,21 @@ class TestSnowflakeConnectionSessionReuse:
         barrier = threading.Barrier(thread_count)
         results: list[object] = []
 
+        # Give other threads time to reach ``session()`` while this one connects
+        # and creates the session.
         def slow_connect(**kwargs: object) -> MagicMock:
-            # Give other threads time to reach ``session()`` while this one connects.
             threading.Event().wait(0.05)
             return _fake_connector(**kwargs)
 
-        with _patched_session_builder() as (_, configs, _watch):
+        def slow_session(connection: MagicMock) -> MagicMock:
+            threading.Event().wait(0.05)
+            return _fake_snowpark_session(connection)
+
+        with _patched_session_builder(session_factory=slow_session) as (
+            _,
+            configs,
+            _watch,
+        ):
             conn = SnowflakeConnection("my_snowflake_connection")
             if after_reset:
                 conn.session()
@@ -1142,16 +1151,18 @@ class TestSnowflakeConnectionSessionReuse:
             SnowflakeConnection._connect.side_effect = slow_connect
 
             def call_session() -> None:
-                barrier.wait()
+                barrier.wait(5)
                 results.append(conn.session())
 
             threads = [
-                threading.Thread(target=call_session) for _ in range(thread_count)
+                threading.Thread(target=call_session, daemon=True)
+                for _ in range(thread_count)
             ]
             for thread in threads:
                 thread.start()
             for thread in threads:
-                thread.join()
+                thread.join(5)
+            assert not any(thread.is_alive() for thread in threads)
 
             connect_calls = (
                 SnowflakeConnection._connect.call_count - connect_calls_before
@@ -1210,6 +1221,33 @@ class TestSnowflakeConnectionSessionReuse:
         connection.close.assert_called_once()
         assert conn._raw_instance is None
 
+    def test_close_closes_connection_before_session(self) -> None:
+        """``close()`` closes the connector first, so Snowpark doesn't cancel its queries."""
+        with _patched_session_builder() as (_, _configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            session = conn.session()
+            connection = conn._instance
+            closed: list[str] = []
+            connection.close.side_effect = lambda: closed.append("connection")
+            session.close.side_effect = lambda: closed.append("session")
+
+            conn.close()
+
+        assert closed == ["connection", "session"]
+
+    def test_close_leaves_session_from_before_reset_open(self) -> None:
+        """``close()`` doesn't close a session built on a connection replaced by ``reset()``."""
+        with _patched_session_builder() as (_, _configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            conn.reset()
+            new_connection = conn._instance
+
+            conn.close()
+
+        first.close.assert_not_called()
+        new_connection.close.assert_called_once()
+
     def test_session_during_close_waits_for_close(self) -> None:
         """A ``session()`` call during ``close()`` builds on a new connection."""
         with _patched_session_builder() as (_, configs, _watch):
@@ -1255,6 +1293,7 @@ class TestSnowflakeConnectionSessionReuse:
             conn.reset()
             second = conn.session()
 
+        first.close.assert_not_called()
         assert second is not first
         assert conn._instance is not first_connection
         assert [c.args[0] for c in configs.call_args_list] == [
