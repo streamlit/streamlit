@@ -1,0 +1,27 @@
+name: Setup frontend
+description: Install locked frontend dependencies and prepare the test dependencies.
+
+runs:
+  using: composite
+  steps:
+    - name: Enable Yarn
+      run: corepack enable yarn
+      shell: bash
+    - name: Set up Node
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version-file: .nvmrc
+        cache: yarn
+        cache-dependency-path: frontend/yarn.lock
+    - name: Install frontend dependencies
+      run: make frontend-init
+      shell: bash
+    - name: Generate frontend protobufs
+      run: make protobuf-frontend
+      shell: bash
+    - name: Build frontend test dependencies
+      working-directory: frontend
+      run: >-
+        yarn workspaces foreach --recursive --topological --from @streamlit/lib
+        --exclude @streamlit/lib --exclude @streamlit/protobuf run build
+      shell: bash
