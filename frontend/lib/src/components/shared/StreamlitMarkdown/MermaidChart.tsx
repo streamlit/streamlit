@@ -344,13 +344,6 @@ function getMermaidThemeConfig(theme: EmotionTheme): Record<string, unknown> {
   return {
     darkMode: !isLightTheme,
     theme: "base",
-    // Mermaid 12 defaults several diagram types to the "neo" look: drop
-    // shadows, heavier strokes, and taller sequence actors. That skin is not
-    // driven by theme variables, so it sits on top of the flat Streamlit
-    // palette this config tunes. Classic keeps the borders and fills we set.
-    // A diagram can still opt into neo or handDrawn with front-matter `look`.
-    // Layout stays on Mermaid's ELK default; this only selects the skin.
-    look: "classic",
     fontFamily,
     // Slightly smaller than the body font size, since the system fonts used in
     // the diagram are usually wider than the app's web font.
