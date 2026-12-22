@@ -170,6 +170,28 @@ describe("PlotlyChart theme switching", () => {
     )
   })
 
+  it("keeps colors that chart controls changed when the theme changes", () => {
+    const { rerender } = render(chart(lightTheme.emotion))
+
+    // An `updatemenus` restyle replaced the first trace's themed color.
+    const live = structuredClone(lastFigure())
+    live.data[0] = {
+      ...live.data[0],
+      marker: { color: "red" },
+    } as Figure["data"][number]
+    act(() => {
+      lastPlotProps().onUpdate?.(live, document.createElement("div"))
+    })
+
+    rerender(chart(darkTheme.emotion))
+    const dark = lastFigure()
+
+    expect(get(dark, "data[0].marker.color")).toBe("red")
+    expect(get(dark, "data[1].marker.color")).toBe(
+      darkTheme.emotion.colors.chartCategoricalColors[1]
+    )
+  })
+
   it("recolors a figure restored from element state on remount", () => {
     const { unmount } = render(chart(lightTheme.emotion))
     act(() => {

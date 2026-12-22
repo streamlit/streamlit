@@ -623,7 +623,8 @@ describe("PlotlyChart CustomTheme", () => {
         liveFigure as unknown as PlotlyFigureType,
         "streamlit",
         darkEmotion,
-        locations
+        locations,
+        lightEmotion
       )
 
       const lightCategorical = lightEmotion.colors.chartCategoricalColors
@@ -658,6 +659,29 @@ describe("PlotlyChart CustomTheme", () => {
       expect(darkFigure.layout.selections).toEqual([
         { type: "rect", x0: 1, x1: 2 },
       ])
+    })
+
+    it("keeps values that chart controls changed since the previous theme", () => {
+      const spec = createSpec()
+      const locations = findTemporaryColorLocations(spec)
+      const liveFigure = applyTheming(spec, "streamlit", lightEmotion)
+      liveFigure.data[0] = {
+        ...liveFigure.data[0],
+        marker: { color: [1, 2, 3] },
+      } as PlotlyFigureType["data"][number]
+
+      const darkFigure = applyTheming(
+        liveFigure,
+        "streamlit",
+        darkEmotion,
+        locations,
+        lightEmotion
+      )
+
+      expect(get(darkFigure, "data[0].marker.color")).toEqual([1, 2, 3])
+      expect(get(darkFigure, "data[1].marker.color")).toBe(
+        darkEmotion.colors.chartCategoricalColors[1]
+      )
     })
 
     it("skips locations that no longer exist in the live figure", () => {

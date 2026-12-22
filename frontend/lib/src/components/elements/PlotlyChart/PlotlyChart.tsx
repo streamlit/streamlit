@@ -22,6 +22,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react"
 
@@ -191,6 +192,8 @@ export function PlotlyChart({
     }
     return applyTheming(initialFigureSpec, element.theme, theme)
   })
+  // The theme the live figure was last colored with.
+  const coloredThemeRef = useRef(theme)
 
   const isSelectionActivated = element.selectionMode.length > 0 && !disabled
   const isLassoSelectionActivated =
@@ -294,12 +297,16 @@ export function PlotlyChart({
     // Reapply theming when the theme changes. The live figure keeps user
     // interactions (zoom, legend, selections) but has lost the stand-in
     // colors, so recolor it from the stand-in locations of the original spec.
+    // Colors that chart controls changed since the last theme are kept.
+    const previousTheme = coloredThemeRef.current
+    coloredThemeRef.current = theme
     setPlotlyFigure((prevState: PlotlyFigureType) => {
       return applyTheming(
         prevState,
         element.theme,
         theme,
-        temporaryColorLocations
+        temporaryColorLocations,
+        previousTheme
       )
     })
   }, [element.id, theme, element.theme, temporaryColorLocations])

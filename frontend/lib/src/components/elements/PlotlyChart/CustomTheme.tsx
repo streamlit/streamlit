@@ -501,13 +501,16 @@ function getOwnProperty(node: unknown, key: string | number): unknown {
 
 /**
  * Recolors, in place, each stand-in location in `spec` for the current theme,
- * skipping locations missing from `spec`.
+ * skipping locations missing from `spec`. With `previousTheme`, it also skips
+ * values that no longer match that theme's color, since a chart control (such
+ * as an `updatemenus` restyle) changed them.
  */
 export function applyTemporaryColorLocations(
   spec: Record<string, unknown>,
   locations: readonly TemporaryColorLocation[],
   theme: EmotionTheme,
-  elementTheme: string
+  elementTheme: string,
+  previousTheme?: EmotionTheme
 ): void {
   for (const { path, value } of locations) {
     const parent = path
@@ -519,6 +522,13 @@ export function applyTemporaryColorLocations(
       typeof parent !== "object" ||
       parent === null ||
       !Object.hasOwn(parent, lastKey)
+    ) {
+      continue
+    }
+    if (
+      previousTheme &&
+      (parent as Record<string | number, unknown>)[lastKey] !==
+        replaceTemporaryColors(value, previousTheme, elementTheme)
     ) {
       continue
     }

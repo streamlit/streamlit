@@ -214,13 +214,16 @@ export function parseBoxSelection(
  * @param theme The current theme of the app
  * @param temporaryColorLocations Stand-in color locations from the original
  *   spec. Pass them to recolor a figure whose stand-ins were already replaced.
+ * @param previousTheme The theme the figure was last colored with. When set,
+ *   locations whose value no longer matches it keep their value.
  * @returns The Plotly figure with theming applied
  */
 export function applyTheming(
   plotlyFigure: PlotlyFigureType,
   chartTheme: string,
   theme: EmotionTheme,
-  temporaryColorLocations: readonly TemporaryColorLocation[] = []
+  temporaryColorLocations: readonly TemporaryColorLocation[] = [],
+  previousTheme?: EmotionTheme
 ): PlotlyFigureType {
   const spec = JSON.parse(
     replaceTemporaryColors(JSON.stringify(plotlyFigure), theme, chartTheme)
@@ -229,7 +232,8 @@ export function applyTheming(
     spec,
     temporaryColorLocations,
     theme,
-    chartTheme
+    chartTheme,
+    previousTheme
   )
   if (chartTheme === "streamlit") {
     applyStreamlitTheme(spec, theme)
