@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import unittest
 from copy import deepcopy
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from hypothesis import strategies as hst
 import streamlit as st
 import tests.streamlit.runtime.state.strategies as stst
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.components.v2.presentation import make_bidi_component_presenter
 from streamlit.elements.widgets.chat import ChatInputSerde, ChatInputValue
 from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
@@ -62,13 +64,14 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
-from streamlit.runtime.state import SessionState, get_session_state
+from streamlit.runtime.state import SessionState, get_session_state, widget_checks
 from streamlit.runtime.state.common import (
     GENERATED_ELEMENT_ID_PREFIX,
     TESTING_KEY,
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
     MISSING_SESSION_STATE_VALUE,
@@ -88,11 +91,24 @@ from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 
 def identity(x):
     return x
+
+
+def _changed_ids(ss: SessionState) -> list[str]:
+    """The staged widget values that differ from the previous run's.
+
+    Tests that stage values directly and call ``_call_callbacks`` bypass the
+    boundary check, which is what reports the changed IDs.
+    """
+    return [
+        widget_id
+        for widget_id in ss._new_widget_state
+        if ss._new_widget_state.get(widget_id) != ss._old_state.get(widget_id)
+    ]
 
 
 def _raw_session_state() -> SessionState:
@@ -110,6 +126,7 @@ def _create_test_widget_metadata(
     formatted_options: list[str] | None = None,
     clearable: bool = False,
     max_array_length: int | None = None,
+    validator: WidgetValidator | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(
@@ -121,6 +138,7 @@ def _create_test_widget_metadata(
         formatted_options=formatted_options,
         clearable=clearable,
         max_array_length=max_array_length,
+        validator=validator,
     )
 
 
@@ -203,7 +221,43 @@ class WStateTests(unittest.TestCase):
     def test_getitem_serialized(self):
         assert isinstance(self.wstates.states["widget_id_1"], Serialized)
         assert self.wstates["widget_id_1"] == "5"
-        assert self.wstates.states["widget_id_1"] == Value("5")
+        assert self.wstates.states["widget_id_1"] == Value("5", "int_value")
+
+    def test_getitem_keeps_the_registered_value_type(self) -> None:
+        """Reading a value that arrived in another field leaves value_type alone."""
+        widget_state = WidgetStateProto(id="widget_id_1", double_value=5.0)
+        self.wstates.set_widget_from_proto(widget_state)
+
+        assert self.wstates["widget_id_1"] == "5.0"
+        assert self.wstates.widget_metadata["widget_id_1"].value_type == "int_value"
+        assert self.wstates.states["widget_id_1"] == Value("5.0", "double_value")
+
+    def test_get_serialized_component_bytes(self) -> None:
+        """A Components v1 value that arrived as bytes is serialized as bytes."""
+        self.wstates.set_widget_metadata(
+            WidgetMetadata(
+                id="component",
+                deserializer=lambda x: x,
+                serializer=identity,
+                value_type="json_value",
+            )
+        )
+        self.wstates.set_widget_from_proto(
+            WidgetStateProto(id="component", bytes_value=b"\x00\x01")
+        )
+        assert self.wstates["component"] == b"\x00\x01"
+
+        serialized = self.wstates.get_serialized("component")
+
+        assert serialized.bytes_value == b"\x00\x01"
+
+    def test_drop(self) -> None:
+        """drop forgets a value and ignores an unknown ID."""
+        self.wstates.drop("widget_id_2")
+        self.wstates.drop("unknown")
+
+        assert "widget_id_2" not in self.wstates.states
+        assert "widget_id_2" in self.wstates.widget_metadata
 
     def test_getitem_value(self):
         assert self.wstates["widget_id_2"] == 5
@@ -1093,7 +1147,7 @@ def test_rerun_exception_requeues_and_restores_run_location() -> None:
 
     ss._set_widget_metadata(meta)
     ss._old_state[wid] = 1
-    ss._new_widget_state.set_from_value(wid, 2)  # ensure _widget_changed is True
+    ss._new_widget_state.set_from_value(wid, 2)  # a changed value
 
     mock_ctx = MagicMock()
     # Self-contained: initialize ThreadState so this test doesn't depend on
@@ -1104,7 +1158,7 @@ def test_rerun_exception_requeues_and_restores_run_location() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert ThreadState.get().in_fragment_callback is False
     # Rerun is re-queued rather than swallowed.
@@ -1142,7 +1196,7 @@ def test_on_change_callback_rerun_is_requeued() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 1
 
@@ -1169,7 +1223,7 @@ def test_normal_callback_return_queues_no_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     mock_ctx.script_requests.request_rerun_batch.assert_not_called()
 
@@ -1206,7 +1260,7 @@ def test_plain_rerun_plus_normal_callback_queues_one_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the re-queued rerun from the explicit st.rerun() call. No extra forced
     # rerun because neither callback requested a targeted rerun — no conflict.
@@ -1245,7 +1299,7 @@ def test_fragment_widget_callback_rerun_is_requeued() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 1
 
@@ -1301,7 +1355,7 @@ def _call_callbacks_in_main_script(ss: SessionState) -> list[RerunData]:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     return requeue_calls
 
@@ -1348,7 +1402,7 @@ def test_contextless_callback_dispatch_does_not_raise() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=None,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     normal_callback.assert_called_once_with()
 
@@ -1398,7 +1452,7 @@ def test_fragment_origin_target_with_callback_less_change_does_not_escalate() ->
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the composing targeted re-queue; no full-app escalation.
     assert len(requeue_calls) == 1
@@ -1483,7 +1537,7 @@ def test_forced_full_app_rerun_carries_only_replay_trigger_states() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 2
     forced = requeue_calls[-1]
@@ -1563,7 +1617,7 @@ def test_callback_session_state_mutation_survives_escalation_replay() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # The escalated rerun must NOT include the text_input's string_value.
     assert len(requeue_calls) == 2
@@ -1796,7 +1850,7 @@ def test_preempting_callback_batch_carries_incoming_replay_state() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks(incoming_replay_trigger_states=replay)
+        ss._call_callbacks(_changed_ids(ss), incoming_replay_trigger_states=replay)
 
     mock_ctx.script_requests.request_rerun.assert_not_called()
     mock_ctx.script_requests.request_rerun_batch.assert_called_once()
@@ -1820,6 +1874,7 @@ def test_preempting_callback_batch_carries_hydrated_chat_replay() -> None:
         return_value=mock_ctx,
     ):
         ss._call_callbacks(
+            _changed_ids(ss),
             incoming_replay_trigger_states=replay,
             incoming_replay_trigger_values={"chat": hydrated_chat},
         )
@@ -1844,7 +1899,7 @@ def test_targeted_callback_batch_replays_current_interaction_trigger() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     assert batch[0].replay_trigger_states == interaction
@@ -1899,7 +1954,7 @@ def test_targeted_chat_replay_preserves_hydrated_uploaded_files() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     rerun_data = batch[0]
@@ -2050,7 +2105,7 @@ def test_app_wide_escalation_preserves_hydrated_chat_through_request_queue() -> 
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     request = script_requests.on_scriptrunner_yield()
     assert request is not None
@@ -2075,7 +2130,9 @@ def test_targeted_preemption_combines_incoming_and_current_replay_triggers() -> 
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks(incoming_replay_trigger_states=incoming_replay)
+        ss._call_callbacks(
+            _changed_ids(ss), incoming_replay_trigger_states=incoming_replay
+        )
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     replay = batch[0].replay_trigger_states
@@ -2148,7 +2205,7 @@ def test_main_script_interaction_escalates_targeted_rerun_to_full_app() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # The targeted re-queue plus one forced full-app rerun.
     assert len(requeue_calls) == 2
@@ -2200,7 +2257,7 @@ def test_fragment_interaction_does_not_escalate_targeted_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the targeted re-queue: the fragment-scoped default was not escalated.
     assert len(requeue_calls) == 1
@@ -2253,7 +2310,7 @@ def test_callbacks_all_targeted_do_not_force_full_app_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the two targeted re-queues; no forced full-app rerun was added.
     assert len(requeue_calls) == 2
@@ -2342,7 +2399,7 @@ def _coalesce_callback_requests(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     request = script_requests.on_scriptrunner_ready()
     assert request.type is ScriptRequestType.RERUN
@@ -2776,6 +2833,18 @@ class SessionStateMethodTests(unittest.TestCase):
         with pytest.raises(KeyError):
             wstates["baz"]
 
+    def test_compact_state_drops_values_without_metadata(self) -> None:
+        """Compaction drops every widget value, including ones it cannot read."""
+        wstates = WStates()
+        wstates.set_widget_from_proto(WidgetStateProto(id="no_metadata", int_value=1))
+        wstates.set_from_value("readable", 2)
+        session_state = SessionState({}, {}, wstates)
+
+        session_state._compact_state()
+
+        assert wstates.states == {}
+        assert session_state._old_state == {"readable": 2}
+
     def test_set_widgets_from_proto_rejects_oversized_widget_state(self):
         widget_state = WidgetStateProto()
         widget_state.id = "large_widget"
@@ -2950,11 +3019,6 @@ class SessionStateMethodTests(unittest.TestCase):
 
         with pytest.raises(KeyError):
             del self.session_state["nonexistent"]
-
-    def test_widget_changed(self):
-        assert self.session_state._widget_changed("foo")
-        self.session_state._new_widget_state.set_from_value("foo", "bar")
-        assert not self.session_state._widget_changed("foo")
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -3175,8 +3239,9 @@ class SessionStateStatProviderTests(DeltaGeneratorTestCase):
             assert stat.category_name == "st_session_state"
 
             # The expected size of the session state in bytes.
-            # It composes of the session_state's fields.
-            expected_session_state_size_bytes = 3000
+            # It composes of the session_state's fields, including the empty
+            # sets the client value checks keep per session.
+            expected_session_state_size_bytes = 3500
 
             init_size = stat.byte_length
             assert init_size < expected_session_state_size_bytes
@@ -3357,7 +3422,6 @@ def test_per_key_callbacks_only_fire_for_changed_keys() -> None:
     def cb_b() -> None:
         calls.append("b")
 
-    ss = SessionState()
     wid = "w-json"
     meta = WidgetMetadata(
         id=wid,
@@ -3367,15 +3431,12 @@ def test_per_key_callbacks_only_fire_for_changed_keys() -> None:
         callbacks={"a": cb_a, "b": cb_b},
     )
 
-    # Register metadata
-    ss._set_widget_metadata(meta)
-
     # Old state: {value: {a:1, b:2}}
-    ss._old_state[wid] = {"value": {"a": 1, "b": 2}}
+    ss = _session_with(meta, old_state={wid: {"value": {"a": 1, "b": 2}}})
     # New state: {value: {a:1, b:3}}
     ss._new_widget_state.set_from_value(wid, {"value": {"a": 1, "b": 3}})
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
     assert calls == ["b"]
 
 
@@ -3391,9 +3452,8 @@ def test_json_change_callbacks_treat_non_dict_values_as_empty(
 ) -> None:
     """A non-dict JSON value counts as empty, so every key on the other side fires."""
     calls: list[str] = []
-    ss = SessionState()
     wid = "w-json"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=lambda v: v,
@@ -3404,12 +3464,12 @@ def test_json_change_callbacks_treat_non_dict_values_as_empty(
                 "b": lambda: calls.append("b"),
                 "c": lambda: calls.append("c"),
             },
-        )
+        ),
+        old_state={wid: old_value},
     )
-    ss._old_state[wid] = old_value
     ss._new_widget_state.set_from_value(wid, new_value)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
 
     assert sorted(calls) == expected_calls
 
@@ -3429,7 +3489,6 @@ def test_json_trigger_aggregator_routes_to_named_callback() -> None:
     def cb_submit() -> None:
         called.append("submit")
 
-    ss = SessionState()
     wid = "w-trig"
     meta = WidgetMetadata(
         id=wid,
@@ -3439,24 +3498,22 @@ def test_json_trigger_aggregator_routes_to_named_callback() -> None:
         value_type="json_trigger_value",
         callbacks={"click": cb_click, "submit": cb_submit},
     )
-
-    ss._set_widget_metadata(meta)
+    ss = _session_with(meta)
 
     # Emulate serialized proto received from frontend
     ws = WidgetStateProto(id=wid)
     ws.json_trigger_value = json.dumps({"event": "submit"})
     ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
     assert called == ["submit"]
 
 
 def test_json_trigger_aggregator_dispatches_each_event_in_a_list() -> None:
     """A list payload runs each named callback in order and skips other entries."""
     called: list[str] = []
-    ss = SessionState()
     wid = "w-trig"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=lambda s: json.loads(s) if s else None,
@@ -3474,13 +3531,17 @@ def test_json_trigger_aggregator_dispatches_each_event_in_a_list() -> None:
     )
     ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
 
     assert called == ["submit", "click"]
 
 
 def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> None:
-    """A trigger payload that fails to deserialize with KeyError runs no callback."""
+    """A trigger payload that fails to deserialize with KeyError runs no callback.
+
+    The boundary check refuses the payload as unreadable, so it never reaches
+    callback dispatch.
+    """
     called: list[str] = []
 
     def failing_deserializer(value: str | None) -> Any:
@@ -3488,9 +3549,8 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
             return None
         raise KeyError("event")
 
-    ss = SessionState()
     wid = "w-trig"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=failing_deserializer,
@@ -3501,11 +3561,11 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
     )
     ws = WidgetStateProto(id=wid)
     ws.json_trigger_value = json.dumps({"event": "submit"})
-    ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss.on_script_will_rerun(_message(ws))
 
     assert called == []
+    assert wid not in ss._new_widget_state.states
 
 
 def test_trigger_dispatch_ignores_widget_without_state() -> None:
@@ -3567,6 +3627,28 @@ def test_json_trigger_value_gets_reset():
     assert isinstance(new_value, Value)
     assert new_value.value is None
     assert ss._old_state[widget_id] is None
+
+
+def test_reset_triggers_resets_a_button_read_from_another_field() -> None:
+    """A button stays a trigger after reading a value sent in another field."""
+    ss = SessionState()
+    ss._set_widget_metadata(
+        WidgetMetadata(
+            id="button",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="trigger_value",
+        )
+    )
+    ss._new_widget_state.set_widget_from_proto(
+        WidgetStateProto(id="button", string_value="x")
+    )
+    assert ss._new_widget_state["button"] == "x"
+
+    ss._reset_triggers()
+
+    assert ss._new_widget_state["button"] is False
+    assert ss._get_widget_metadata("button").value_type == "trigger_value"
 
 
 # endregion Multiple callbacks
@@ -3915,6 +3997,8 @@ class MockScriptRunCtx:
     fragment_ids_this_run: list[str] | None = None
     page_script_hash: str = "page_1_hash"
     is_history_navigation: bool = False
+    # No script requests, so a callback's rerun request is not queued.
+    script_requests: None = None
 
 
 class OmitQueryBoundWidgetStatesTest(DeltaGeneratorTestCase):
@@ -6495,7 +6579,7 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
         callback = MagicMock()
         self._stage_changed_widget(disabled=True, callback=callback)
 
-        self.session_state._call_callbacks()
+        self.session_state._call_callbacks(_changed_ids(self.session_state))
 
         callback.assert_not_called()
 
@@ -6504,7 +6588,7 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
         callback = MagicMock()
         self._stage_changed_widget(disabled=False, callback=callback)
 
-        self.session_state._call_callbacks()
+        self.session_state._call_callbacks(_changed_ids(self.session_state))
 
         callback.assert_called_once()
 
@@ -6529,7 +6613,7 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
             widget_id, {"value": {"a": 1, "b": 3}}
         )
 
-        self.session_state._call_callbacks()
+        self.session_state._call_callbacks(_changed_ids(self.session_state))
 
         assert calls == []
 
@@ -6617,3 +6701,361 @@ class DisabledWidgetAppTest(unittest.TestCase):
         at.button[0].click().run()
 
         assert at.session_state["clicked"] is True
+
+
+# region Client value boundary
+
+
+def _boundary_metadata(
+    widget_id: str,
+    *,
+    value_type: str = "string_value",
+    callback: Callable[[], None] | None = None,
+    callbacks: dict[str, Callable[[], None]] | None = None,
+) -> WidgetMetadata:
+    """String-widget metadata whose default is "default"."""
+    return WidgetMetadata(
+        id=widget_id,
+        deserializer=lambda value: "default" if value is None else value,
+        serializer=lambda value: value,
+        value_type=value_type,
+        callback=callback,
+        callbacks=callbacks,
+    )
+
+
+def _session_with(
+    *metadata: WidgetMetadata, old_state: dict[str, Any] | None = None
+) -> SessionState:
+    """A SessionState that registered ``metadata`` and holds ``old_state``."""
+    ThreadState.initialize(run_location=RunLocation.MAIN_SCRIPT)
+    ss = SessionState()
+    for widget_metadata in metadata:
+        ss._set_widget_metadata(widget_metadata)
+    ss._old_state.update(old_state or {})
+    return ss
+
+
+def _message(*states: WidgetStateProto) -> WidgetStatesProto:
+    return WidgetStatesProto(widgets=list(states))
+
+
+@pytest.fixture
+def refusal_logs() -> Iterator[list[str]]:
+    """Collect the refusal messages widget_checks logs at warning level."""
+    collected: list[str] = []
+
+    class _Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.WARNING:
+                collected.append(record.getMessage())
+
+    logger = logging.getLogger(widget_checks.__name__)
+    handler = _Collector()
+    logger.addHandler(handler)
+    try:
+        yield collected
+    finally:
+        logger.removeHandler(handler)
+
+
+def test_boundary_reports_only_changed_values() -> None:
+    """An unchanged value is cached without a callback; a changed one runs it."""
+    calls: list[str] = []
+    ss = _session_with(
+        _boundary_metadata("a", callback=lambda: calls.append("a")),
+        _boundary_metadata("b", callback=lambda: calls.append("b")),
+        old_state={"a": "old", "b": "same"},
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="b", string_value="same"),
+            WidgetStateProto(id="a", string_value="new"),
+        )
+    )
+
+    assert calls == ["a"]
+    assert ss._new_widget_state.states == {
+        "b": Value("same", "string_value"),
+        "a": Value("new", "string_value"),
+    }
+
+
+def test_boundary_drops_a_value_in_the_wrong_field(
+    refusal_logs: list[str],
+) -> None:
+    """A wrong wire field keeps the previous value, runs no callback, and never raises."""
+    callback = MagicMock()
+    ss = _session_with(
+        _boundary_metadata("w", callback=callback), old_state={"w": "previous"}
+    )
+    forged = _message(WidgetStateProto(id="w", bool_value=True))
+
+    ss.on_script_will_rerun(forged)
+    ss.on_script_will_rerun(forged)
+
+    callback.assert_not_called()
+    assert "w" not in ss._new_widget_state.states
+    assert ss["w"] == "previous"
+    assert ss._pending_resync == {"w"}
+    # Logged once per widget, without the value.
+    assert len(refusal_logs) == 1
+    assert "w (wrong_type, received=bool_value" in refusal_logs[0]
+    assert "True" not in refusal_logs[0]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "accepted"),
+    [
+        (
+            WidgetStateProto(id="w", bool_value=True),
+            WidgetStateProto(id="w", string_value="new"),
+            True,
+        ),
+        (
+            WidgetStateProto(id="w", string_value="new"),
+            WidgetStateProto(id="w", bool_value=True),
+            False,
+        ),
+    ],
+    ids=["legal_last", "forged_last"],
+)
+def test_boundary_judges_a_repeated_id_on_its_last_entry(
+    first: WidgetStateProto, last: WidgetStateProto, accepted: bool
+) -> None:
+    """Only the last entry of a repeated ID is checked, and its callback runs once."""
+    callback = MagicMock()
+    ss = _session_with(
+        _boundary_metadata("w", callback=callback), old_state={"w": "previous"}
+    )
+
+    ss.on_script_will_rerun(_message(first, last))
+
+    assert callback.call_count == (1 if accepted else 0)
+    assert ss["w"] == ("new" if accepted else "previous")
+
+
+def test_boundary_leaves_values_without_metadata_as_they_are(
+    refusal_logs: list[str],
+) -> None:
+    """With no metadata to check against, a value stays serialized and fires nothing."""
+    ss = _session_with()
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="button", trigger_value=True),
+            WidgetStateProto(id="text", string_value="restored"),
+        )
+    )
+
+    assert isinstance(ss._new_widget_state.states["button"], Serialized)
+    assert isinstance(ss._new_widget_state.states["text"], Serialized)
+    assert refusal_logs == []
+
+
+def test_single_callbacks_run_in_message_order() -> None:
+    """Accepted changes run their callbacks in the order the message lists them."""
+    calls: list[str] = []
+    ss = _session_with(
+        *(
+            _boundary_metadata(name, callback=lambda name=name: calls.append(name))
+            for name in ("x", "y", "z")
+        ),
+        old_state={"x": "old", "y": "old", "z": "old"},
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="z", string_value="new"),
+            WidgetStateProto(id="x", string_value="new"),
+            WidgetStateProto(id="y", string_value="new"),
+        )
+    )
+
+    assert calls == ["z", "x", "y"]
+
+
+def test_a_refused_components_v2_value_runs_no_key_callback() -> None:
+    """A dropped JSON state is not diffed against the old map as every key changing."""
+    calls: list[str] = []
+    ss = _session_with(
+        _boundary_metadata(
+            "component",
+            value_type="json_value",
+            callbacks={"a": lambda: calls.append("a"), "b": lambda: calls.append("b")},
+        ),
+        old_state={"component": {"value": {"a": 1, "b": 2}}},
+    )
+
+    ss.on_script_will_rerun(
+        _message(WidgetStateProto(id="component", bytes_value=b"forged"))
+    )
+
+    assert calls == []
+    assert ss["component"] == {"value": {"a": 1, "b": 2}}
+
+
+def test_a_single_callback_setting_components_v2_state_runs_its_key_callback() -> None:
+    """A Components v2 state set by an earlier callback runs that key's callback.
+
+    A reset button's callback sets the state through ``st.session_state``,
+    which the presenter writes straight into the new widget states.
+    """
+    calls: list[str] = []
+    ss: SessionState
+
+    def reset_component() -> None:
+        ss["component_key"]["value"] = 0
+
+    ss = _session_with(
+        _boundary_metadata(
+            "button", value_type="trigger_value", callback=reset_component
+        ),
+        WidgetMetadata(
+            id="component",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="json_value",
+            callbacks={"value": lambda: calls.append("value")},
+            presenter=make_bidi_component_presenter("events", "component", {"value"}),
+        ),
+        _boundary_metadata("events", value_type="json_trigger_value"),
+        old_state={"button": False, "component": {"value": 5}},
+    )
+    ss._key_id_mapper["component_key"] = "component"
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+
+    assert calls == ["value"]
+    assert ss["component_key"] == {"value": 0}
+
+
+def test_replay_capture_skips_a_refused_trigger() -> None:
+    """A trigger refused beside a targeted rerun is not replayed in the next run."""
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=_raise_targeted_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+    refused_target = WidgetStateProto(id="target")
+    refused_target.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(
+                # A refused entry for the target comes first, the legal click last.
+                refused_target,
+                forged,
+                WidgetStateProto(id="target", trigger_value=True),
+            )
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [(state.id, state.trigger_value) for state in replay.widgets] == [
+        ("target", True)
+    ]
+
+
+def test_replay_capture_skips_a_refused_trigger_after_a_clear() -> None:
+    """A session state clear during a callback does not let a refused trigger replay.
+
+    A clear cache request clears session state on the event loop thread, so
+    it can land while the script thread runs a callback.
+    """
+    ss: SessionState
+
+    def clear_then_rerun() -> None:
+        ss.clear()
+        _raise_targeted_rerun()
+
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=clear_then_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(forged, WidgetStateProto(id="target", trigger_value=True))
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [state.id for state in replay.widgets] == ["target"]
+
+
+def test_a_refused_fresh_trigger_does_not_block_a_replayed_one() -> None:
+    """A replayed trigger is overlaid when the fresh trigger for it was refused."""
+    ss = _session_with(
+        _boundary_metadata("button", value_type="trigger_value"),
+        old_state={"button": False},
+    )
+    forged = WidgetStateProto(id="button")
+    forged.string_trigger_value.data = "x"
+
+    ss.on_script_will_rerun(
+        _message(forged),
+        replay_trigger_states=_message(
+            WidgetStateProto(id="button", trigger_value=True)
+        ),
+    )
+
+    assert ss["button"] is True
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_a_refused_value_keeps_the_previous_value_and_resyncs_once(
+    _mock_ctx: MagicMock,
+) -> None:
+    """Registration reports the previous value as changed once, so the browser adopts it."""
+    metadata = _boundary_metadata("w")
+    ss = _session_with(metadata, old_state={"w": "previous"})
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", bool_value=True)))
+
+    first = ss.register_widget(metadata, None)
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", string_value="previous")))
+    second = ss.register_widget(metadata, None)
+
+    assert (first.value, first.value_changed) == ("previous", True)
+    assert (second.value, second.value_changed) == ("previous", False)
+
+
+def test_clear_resets_the_pending_client_value_sets() -> None:
+    """Clearing session state forgets refusals and warnings."""
+    ss = _session_with(_boundary_metadata("w"), old_state={"w": "previous"})
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", bool_value=True)))
+    assert ss._warned_widget_ids == {"w"}
+
+    ss.clear()
+
+    assert ss._pending_resync == set()
+    # A widget that registers again after a cache clear warns again.
+    assert ss._warned_widget_ids == set()
+
+
+# endregion Client value boundary
