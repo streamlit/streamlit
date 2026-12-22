@@ -200,7 +200,7 @@ function Slider({
   // When resetting a form, `value` will change so we need to change `uiValue`
   // to match.
   useEffect(() => {
-    setUiValue(value) // eslint-disable-line react-hooks/no-deriving-state-in-effects -- Syncs widget manager value to local UI state on form reset
+    setUiValue(value) // eslint-disable-line react/no-deriving-state-in-effects -- Syncs widget manager value to local UI state on form reset
   }, [value])
 
   // For select_slider: when options change, recompute indices from WidgetStateManager.
@@ -338,7 +338,7 @@ function Slider({
                 {/* Thumbs AFTER track line — higher z-index (later in DOM) */}
                 {state.values.map((_, index) => (
                   <StyledThumb
-                    // eslint-disable-next-line @eslint-react/no-array-index-key
+                    // eslint-disable-next-line react/no-array-index-key
                     key={index}
                     index={index}
                     ref={el => {

@@ -22,6 +22,6 @@
  */
 export const tick = (): Promise<void> =>
   new Promise<void>(resolve => {
-    // eslint-disable-next-line no-restricted-globals -- Outside of the main packages, we need to use window.setTimeout.
+    // eslint-disable-next-line eslint-core/no-restricted-globals -- Outside of the main packages, we need to use window.setTimeout.
     setTimeout(resolve, 0)
   })

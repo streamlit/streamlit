@@ -92,7 +92,7 @@ export function Table(props: Readonly<TableProps>): ReactElement {
     }
     return new Quiver(element.arrowData)
     // elementHash is intentionally included as a stability anchor for memoization
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [elementHash, element.arrowData])
 
   const { cssId, cssStyles, caption } = table.styler ?? {}
@@ -262,7 +262,7 @@ function generateTableHeader(
     <thead>
       {getStyledHeaders(table).map((headerRow, rowIndex) => (
         // TODO: Update to match React best practices
-        // eslint-disable-next-line @eslint-react/no-array-index-key
+        // eslint-disable-next-line react/no-array-index-key
         <tr key={rowIndex}>
           {headerRow.map((header, colIndex) => {
             // Skip index columns if hideIndex is true
@@ -292,7 +292,7 @@ function generateTableHeader(
             return (
               <StyledTableCellHeader
                 // TODO: Update to match React best practices
-                // eslint-disable-next-line @eslint-react/no-array-index-key
+                // eslint-disable-next-line react/no-array-index-key
                 key={colIndex}
                 className={header.cssClass}
                 scope="col"

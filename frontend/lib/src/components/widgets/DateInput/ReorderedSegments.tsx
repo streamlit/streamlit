@@ -87,7 +87,7 @@ export function ReorderedSegments({
     >
       {segments.map((segment, i) => (
         // Index key is safe: segments is a fixed-length, fixed-order array derived from format.
-        // eslint-disable-next-line @eslint-react/no-array-index-key
+        // eslint-disable-next-line react/no-array-index-key
         <StyledDateSegment key={`${segment.type}-${i}`} segment={segment} />
       ))}
     </StyledDateFieldInput>

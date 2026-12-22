@@ -146,7 +146,7 @@ function ButtonActionMenu({
               return (
                 <StyledMenuListItem
                   // Index used to handle duplicate labels in user-provided data
-                  // eslint-disable-next-line @eslint-react/no-array-index-key
+                  // eslint-disable-next-line react/no-array-index-key
                   key={`${label}-${index}`}
                   onClick={() => handleSelectAction(label)}
                   onKeyDown={handleKeyDown(label)}

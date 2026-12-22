@@ -173,7 +173,7 @@ export class BackendOperationClient {
       return resolver.promise
     }
 
-    // eslint-disable-next-line no-restricted-globals -- Non-React class managing async request timeouts.
+    // eslint-disable-next-line eslint-core/no-restricted-globals -- Non-React class managing async request timeouts.
     const timeoutId = setTimeout(() => {
       this.handleTimeout(requestId)
     }, effectiveTimeout)

@@ -106,9 +106,9 @@ const WebcamComponent = ({
 
   const [debouncedWidth, setDebouncedWidth] = useState(width)
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce returns a function; stable across renders
+  // eslint-disable-next-line react-hooks-js/exhaustive-deps -- debounce returns a function; stable across renders
   const memoizedSetDebouncedCallback = useCallback(
-    // eslint-disable-next-line react-hooks/use-memo -- debounce factory pattern
+    // eslint-disable-next-line react/use-memo -- debounce factory pattern
     debounce(1000, setDebouncedWidth),
     []
   )

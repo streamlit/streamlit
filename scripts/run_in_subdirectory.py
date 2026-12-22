@@ -44,9 +44,9 @@ def display_usage() -> None:
     example:
 
     When this program is executed with the following command:
-       {prog} frontend/ yarn eslint frontend/src/index.ts
+       {prog} frontend/ yarn exec oxlint frontend/app/src/index.tsx
     Then the command will be executed:
-        yarn eslint src/index.ts
+        yarn exec oxlint app/src/index.tsx
     and the current working directory will be set to frontend/
 
     positional arguments:

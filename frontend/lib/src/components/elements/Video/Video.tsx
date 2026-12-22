@@ -274,7 +274,7 @@ function Video({
       {subtitles.map((subtitle: SubtitleTrack.$Properties, idx: number) => (
         <track
           // TODO: Update to match React best practices
-          // eslint-disable-next-line @eslint-react/no-array-index-key
+          // eslint-disable-next-line react/no-array-index-key
           key={idx}
           kind="captions"
           src={endpoints.buildMediaURL(`${subtitle.url}`)}

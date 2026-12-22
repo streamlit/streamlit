@@ -56,6 +56,7 @@ all: init frontend
 .PHONY: all-dev
 # Install all dependencies and editable Streamlit, but do not build the frontend.
 all-dev: init
+	cd frontend && yarn workspace @streamlit/utils run build:types
 	uv run pre-commit install
 	@# Clone wiki repo for agent artifacts if not present
 	@if [ ! -d "agent-wiki" ]; then \
@@ -699,11 +700,7 @@ check:
 			cd .. && \
 			echo "" && \
 			echo "=== Frontend: lint (oxlint) ===" && \
-			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings $$FE_FILES && \
-			cd .. && \
-			echo "" && \
-			echo "=== Frontend: lint (eslint) ===" && \
-			cd frontend && yarn exec eslint --fix $$FE_FILES && \
+			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings --no-error-on-unmatched-pattern $$FE_FILES && \
 			cd .. && \
 			echo ""; \
 		else \

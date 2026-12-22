@@ -81,7 +81,7 @@ export function animateHeight(
   )
 
   /** Safety net for stalled animations; see STALL_GUARD_BUFFER_MS. Cleared on finish/cancel. */
-  // eslint-disable-next-line no-restricted-globals -- Framework-agnostic animation utility manages its own timer; useTimeout is React-only.
+  // eslint-disable-next-line eslint-core/no-restricted-globals -- Framework-agnostic animation utility manages its own timer; useTimeout is React-only.
   const stallGuard = setTimeout(() => {
     if (animation.playState !== "finished" && animation.playState !== "idle") {
       animation.finish()

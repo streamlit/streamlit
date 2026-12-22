@@ -49,7 +49,7 @@ export function debounce<TArgs extends unknown[]>(
       clearTimeout(timerId)
     }
 
-    // eslint-disable-next-line no-restricted-globals -- Shared utility debounce is framework-agnostic and cannot use hooks.
+    // eslint-disable-next-line eslint-core/no-restricted-globals -- Shared utility debounce is framework-agnostic and cannot use hooks.
     timerId = setTimeout(() => {
       fn(...args)
       timerId = null

@@ -381,7 +381,7 @@ export function EChartsChart({
         dataViewData: null,
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the spec embeds each dataset's content hash, so element.datasets only changes when element.spec does
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- the spec embeds each dataset's content hash, so element.datasets only changes when element.spec does
   }, [element.spec])
 
   // Log spec problems that would otherwise only show on the page: a spec
@@ -490,7 +490,7 @@ export function EChartsChart({
     // (spacing, title size, baseFontSize), the bar corner radius, and the
     // inside funnel and pie label colors, which are the same in light and dark
     // mode.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- color-only theme copies must not re-apply the option
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- color-only theme copies must not re-apply the option
   }, [
     option,
     element.theme,

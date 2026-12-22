@@ -217,7 +217,7 @@ function DataFrame({
     }
     return new Quiver(element.arrowData)
     // elementHash is intentionally included as a stability anchor for memoization
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [dataProp, elementHash, element.arrowData, lazyData?.initialChunk])
 
   const {
@@ -336,7 +336,7 @@ function DataFrame({
   // e.g. if the user has applied changes to the column order in the code.
   useEffect(() => {
     setColumnOrder(element.columnOrder)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [element.columnOrder.join(",")])
 
   const {
@@ -528,7 +528,7 @@ function DataFrame({
     // to play around and get to the bottom of it.
     clearSelection(true, true)
     // Only run this on changes to the fullscreen mode:
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [isFullScreen])
 
   // This callback is used to refresh the rendering of specified cells
@@ -568,7 +568,7 @@ function DataFrame({
     },
     // We only want to run this effect once during the initial component load
     // so we disable the eslint rule.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
     []
   )
 
@@ -1620,7 +1620,6 @@ function DataFrame({
           // or anything else that apply a transform (position fixed is influenced
           // by the transform property of the parent element).
           // The portal element is expected to always exist (-> PortalProvider).
-          // eslint-disable-next-line @eslint-react/purity -- DOM query for createPortal target
           document.querySelector(`#${DATAFRAME_PORTAL_ID}`) as HTMLElement
         )}
       {buttonActionMenu &&
@@ -1633,7 +1632,6 @@ function DataFrame({
             onSelectAction={handleMenuSelectAction}
             onCloseMenu={clearButtonActionMenu}
           />,
-          // eslint-disable-next-line @eslint-react/purity -- DOM query for createPortal target
           document.querySelector(`#${DATAFRAME_PORTAL_ID}`) as HTMLElement
         )}
     </StyledResizableContainer>

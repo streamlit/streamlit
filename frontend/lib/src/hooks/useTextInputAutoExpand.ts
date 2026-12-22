@@ -177,7 +177,7 @@ export const useTextInputAutoExpand = ({
   // Update scroll height when dependencies change
   useLayoutEffect(() => {
     updateScrollHeight()
-  }, [textareaRef, updateScrollHeight, ...dependencies]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [textareaRef, updateScrollHeight, ...dependencies]) // eslint-disable-line react-hooks-js/exhaustive-deps
 
   const { maxHeight: maxHeightValue } = heightGuidanceRef.current
 

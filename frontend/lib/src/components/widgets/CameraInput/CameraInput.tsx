@@ -557,7 +557,7 @@ const CameraInput = ({
       })
     }
     // Only run on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [])
 
   /**

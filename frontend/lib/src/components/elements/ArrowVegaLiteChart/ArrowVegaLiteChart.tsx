@@ -247,7 +247,7 @@ const ArrowVegaLiteChart: FC<Props> = ({
       alt: elementProto.alt ?? "",
     }),
     // elementHash is intentionally included as a stability anchor for memoization
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
     [elementHash, elementProto]
   )
   const [showData, setShowData] = useState(false)
@@ -609,7 +609,7 @@ const ArrowVegaLiteChart: FC<Props> = ({
     // With updateView as dependency, the chart seems to
     // expand within the parent container (less left/right padding).
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [data, datasets])
 
   useEffect(() => {
