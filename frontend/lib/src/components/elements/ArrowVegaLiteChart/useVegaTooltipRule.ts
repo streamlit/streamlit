@@ -18,8 +18,10 @@ import { useCallback, useEffect, useId, useState } from "react"
 
 /**
  * Id of the Vega chart (Vega-Lite chart, metric sparkline, or dataframe
- * statistics chart) that most recently inserted its `#vg-tooltip-element`
- * rule. That rule sets the theme of the tooltip all Vega charts share.
+ * statistics chart) whose `#vg-tooltip-element` rule is last in the
+ * stylesheet, which sets the theme of the tooltip all Vega charts share.
+ * It may reference an unmounted chart; the next hovered chart simply
+ * re-inserts its rule.
  */
 let tooltipRuleOwner: string | null = null
 
@@ -34,9 +36,10 @@ interface VegaTooltipRule {
 }
 
 /**
- * Styles the shared Vega tooltip from the chart under the pointer. Attach
- * `onPointerEnter` to the chart container and pass `tooltipRuleKey` as the
- * `key` of its tooltip `<Global>`. When the pointer enters a chart that
+ * Styles the shared Vega tooltip from the chart under the pointer. While the
+ * chart renders its tooltip `<Global>`, attach `onPointerEnter` to the chart
+ * container and pass `tooltipRuleKey` as the `key` of the `<Global>`. When the
+ * pointer enters a chart that
  * doesn't own the rule, the key changes and the remounted `<Global>` moves its
  * rule to the end of the stylesheet, so it applies.
  *

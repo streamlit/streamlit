@@ -25,7 +25,11 @@ import { render } from "~lib/test_util"
 import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import { StyledVegaLiteChartTooltips } from "./styled-components"
-import { getLastTooltipRuleTextColor, normalizeCssColor } from "./testUtils"
+import {
+  getLastTooltipRule,
+  getLastTooltipRuleTextColor,
+  normalizeCssColor,
+} from "./testUtils"
 import { useVegaTooltipRule } from "./useVegaTooltipRule"
 
 function TooltipChart({
@@ -71,7 +75,8 @@ describe("useVegaTooltipRule", () => {
     expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
   })
 
-  it("owns the rule once the chart mounts it", () => {
+  it("owns the rule once the chart mounts it", async () => {
+    const user = userEvent.setup()
     const renderCharts = (isDarkRuleMounted: boolean): ReactElement => (
       <>
         <ThemeProvider theme={lightTheme.emotion}>
@@ -87,5 +92,14 @@ describe("useVegaTooltipRule", () => {
 
     rerender(renderCharts(true))
     expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
+
+    // The chart that mounted its rule already owns it, so hovering it again
+    // doesn't remount the rule, but hovering the other chart does.
+    const darkSheet = getLastTooltipRule()?.parentStyleSheet
+    await user.hover(screen.getByTestId("dark"))
+    expect(getLastTooltipRule()?.parentStyleSheet).toBe(darkSheet)
+
+    await user.hover(screen.getByTestId("light"))
+    expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
   })
 })
