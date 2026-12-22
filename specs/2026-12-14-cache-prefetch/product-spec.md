@@ -147,7 +147,7 @@ account = st.session_state.account
 
 # Runs the query, or returns the cached result. Same cache entry as
 # conn.query() with the same SQL, params, and ttl.
-usage.query(params=[account, start])     # -> DataFrame
+usage.query(params=[account, start])  # -> DataFrame
 
 # Starts the query in the background and returns right away.
 usage.prefetch(params=[account, start])  # -> None
@@ -166,6 +166,7 @@ slow computation:
 ```python
 @st.cache_data(...)
 def load_details(region: str) -> pd.DataFrame: ...
+
 
 load_details.prefetch(region)  # -> None
 ```
@@ -381,7 +382,9 @@ usage = conn.prepare(
 import streamlit as st
 from queries import usage
 
-account = st.selectbox("Account", get_accounts(), key="account", persist_state="session")
+account = st.selectbox(
+    "Account", get_accounts(), key="account", persist_state="session"
+)
 st.dataframe(load_summary(account))
 
 usage.prefetch(params=[account])  # Most viewers open the Usage page next.
