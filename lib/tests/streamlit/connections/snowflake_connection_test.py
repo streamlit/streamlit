@@ -1210,6 +1210,41 @@ class TestSnowflakeConnectionSessionReuse:
         connection.close.assert_called_once()
         assert conn._raw_instance is None
 
+    def test_session_during_close_waits_for_close(self) -> None:
+        """A ``session()`` call during ``close()`` builds on a new connection."""
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            first_connection = conn._instance
+
+            closing = threading.Event()
+            release_close = threading.Event()
+
+            def slow_session_close() -> None:
+                closing.set()
+                release_close.wait(5)
+
+            first.close.side_effect = slow_session_close
+            results: list[MagicMock] = []
+            closer = threading.Thread(target=conn.close)
+            caller = threading.Thread(target=lambda: results.append(conn.session()))
+
+            closer.start()
+            assert closing.wait(5)
+            caller.start()
+            # Give the caller time to reach session() while close() is still running.
+            caller.join(0.1)
+            release_close.set()
+            closer.join(5)
+            caller.join(5)
+
+        assert len(results) == 1
+        second = results[0]
+        assert second is not first
+        assert second.connection is not first_connection
+        assert conn._shared_session is second
+        assert configs.call_count == 2
+
     def test_reset_connection_gets_new_session(self) -> None:
         """Rebuilds the session on the new connector connection after ``conn.reset()``."""
         with _patched_session_builder() as (_, configs, _watch):

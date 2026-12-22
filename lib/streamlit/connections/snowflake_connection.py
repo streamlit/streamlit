@@ -423,18 +423,20 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
 
     def close(self) -> None:
         """Closes the underlying Snowflake connection and its shared Snowpark session."""
+        # Held throughout so a concurrent session() call can't build a session on the
+        # connection that's being closed.
         with self._session_lock:
-            shared_session, self._shared_session = self._shared_session, None
-        # Snowpark keeps every session registered until it's closed, so the shared
-        # session must be closed with the connection it was built on.
-        if shared_session is not None:
-            try:
-                shared_session.close()
-            except Exception as ex:
-                _LOGGER.debug("Failed to close the Snowpark session", exc_info=ex)
-        if self._raw_instance is not None:
-            self._raw_instance.close()
-            self._raw_instance = None
+            # Snowpark keeps every session registered until it's closed, so the
+            # shared session must be closed with the connection it was built on.
+            if self._shared_session is not None:
+                try:
+                    self._shared_session.close()
+                except Exception as ex:
+                    _LOGGER.debug("Failed to close the Snowpark session", exc_info=ex)
+                self._shared_session = None
+            if self._raw_instance is not None:
+                self._raw_instance.close()
+                self._raw_instance = None
 
 
 class SnowflakeConnection(BaseSnowflakeConnection):
