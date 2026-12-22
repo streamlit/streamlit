@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import pickle
@@ -1631,6 +1632,11 @@ def test_write_result_if_current_discards_result_cleared_during_pickle(
 
 _PREFETCH_WAIT = 5.0
 
+# Stands in for a setting a framework makes around a prefetch() call.
+_framework_setting: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "framework_setting", default="default"
+)
+
 
 class CacheDataPrefetchTest(unittest.TestCase):
     """Tests for ``prefetch()`` on ``st.cache_data`` functions."""
@@ -1865,11 +1871,66 @@ class CacheDataPrefetchTest(unittest.TestCase):
 
         # Both cases define the same function, so they share its metrics.
         errors_before = load._metrics._prefetches["error"]
-        load.prefetch()
-        self._wait_for_prefetches()
+        with patch.object(cache_utils._LOGGER, "warning") as warning:
+            load.prefetch()
+            self._wait_for_prefetches()
 
         assert load._metrics._prefetches["error"] == errors_before + 1
+        message = str(warning.call_args.args[2])
+        assert "element" in message
+        assert "Move display commands and widgets out of the function" in message
         assert load() == 2
+
+    @parameterized.expand([("main", False), ("container", True)])
+    def test_spinner_shows_nothing_and_result_is_stored(
+        self, _: str, in_container: bool
+    ) -> None:
+        @st.cache_data(show_spinner=False)
+        def load() -> int:
+            with st.spinner("Loading"):
+                return 42
+
+        # Both cases define the same function, so they share its metrics.
+        computed_before = load._metrics._prefetches["computed"]
+        if in_container:
+            with st.container():
+                load.prefetch()
+        else:
+            load.prefetch()
+        self._wait_for_prefetches()
+
+        assert load._metrics._prefetches["computed"] == computed_before + 1
+        assert load() == 42
+
+    def test_prefetch_runs_in_a_copy_of_the_callers_context(self) -> None:
+        @st.cache_data(show_spinner=False)
+        def load() -> str:
+            value = _framework_setting.get()
+            _framework_setting.set("changed inside")
+            return value
+
+        token = _framework_setting.set("at call")
+        try:
+            load.prefetch()
+            _framework_setting.set("after call")
+            self._wait_for_prefetches()
+        finally:
+            _framework_setting.reset(token)
+
+        assert load() == "at call"
+        assert _framework_setting.get() == "default"
+
+    def test_session_state_failure_says_to_pass_an_argument(self) -> None:
+        @st.cache_data(show_spinner=False)
+        def load() -> object:
+            return st.session_state.get("account")
+
+        with patch.object(cache_utils._LOGGER, "warning") as warning:
+            load.prefetch()
+            self._wait_for_prefetches()
+
+        assert "pass it as an argument" in str(warning.call_args.args[2])
+        assert load._metrics._prefetches["error"] == 1
 
     def test_mutated_argument_is_rejected(self) -> None:
         calls: list[list[int]] = []

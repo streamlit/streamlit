@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from streamlit.connections.base_connection import BaseConnection
+from streamlit.connections.prepared_query import PreparedQuery
 from streamlit.connections.snowflake_connection import (
     SnowflakeCallersRightsConnection,
     SnowflakeConnection,
@@ -24,6 +25,7 @@ ExperimentalBaseConnection = BaseConnection
 __all__ = [
     "BaseConnection",
     "ExperimentalBaseConnection",
+    "PreparedQuery",
     "SQLConnection",
     "SnowflakeCallersRightsConnection",
     "SnowflakeConnection",

@@ -24,6 +24,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
+    Any,
     Final,
     TypeAlias,
     TypedDict,
@@ -633,10 +634,60 @@ def reject_in_background_work(feature: str) -> None:
         and get_script_run_ctx(suppress_warning=True) is None
     ):
         raise StreamlitAPIException(
-            f"{feature} can't be used in a prefetch or background refresh. "
-            "Pass the values the cached function needs as arguments.",
+            f"{feature} isn't available in a prefetch or background refresh. "
+            "Read the value where you call the function and pass it as an argument.",
             error_id="unavailable-in-background-work",
         )
+
+
+def _streamlit_context_vars() -> frozenset[contextvars.ContextVar[Any]]:
+    """Return the context variables that describe where Streamlit code runs.
+
+    These hold the container stack, fragment state, cached-call state, and the
+    background identity. Every ``ContextVar`` defined under ``lib/streamlit`` must be
+    listed here, or in the test's list of variables that are safe to copy.
+    """
+    from streamlit.delta_generator_singletons import context_dg_stack
+    from streamlit.runtime.caching.cache_data_api import (
+        CACHE_DATA_MESSAGE_REPLAY_CTX,
+    )
+    from streamlit.runtime.caching.cache_resource_api import (
+        CACHE_RESOURCE_MESSAGE_REPLAY_CTX,
+    )
+
+    return frozenset(
+        {
+            in_cached_function,
+            _fragment_callback_warning_suppressed,
+            _thread_state,
+            _background_identity,
+            context_dg_stack._ensure_context_var(),
+            *CACHE_DATA_MESSAGE_REPLAY_CTX.context_vars,
+            *CACHE_RESOURCE_MESSAGE_REPLAY_CTX.context_vars,
+        }
+    )
+
+
+def copy_caller_context() -> contextvars.Context:
+    """Copy the calling thread's context variables, except Streamlit's own.
+
+    Work queued from a script run, such as a prefetch, runs inside this copy, so
+    settings an app or framework makes around the call reach it. Streamlit's own
+    variables are left out and read as unset, as on a thread that never ran a
+    script, so the work can't find a container to draw in or think it's inside a
+    cached function or fragment.
+    """
+    caller = contextvars.copy_context()
+    excluded = _streamlit_context_vars()
+    context = contextvars.Context()
+
+    def copy_vars() -> None:
+        for var, value in caller.items():
+            if var not in excluded:
+                var.set(value)
+
+    context.run(copy_vars)
+    return context
 
 
 def get_run_yield_check() -> Callable[[], None] | None:

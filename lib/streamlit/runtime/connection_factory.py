@@ -27,6 +27,7 @@ from streamlit.connections import (
     SnowflakeConnection,
     SQLConnection,
 )
+from streamlit.connections.util import is_module_being_imported
 from streamlit.errors import StreamlitAPIException, StreamlitValueError
 from streamlit.runtime.caching import cache_resource
 from streamlit.runtime.metrics_util import gather_metrics
@@ -98,12 +99,27 @@ def _create_connection(
     ttl: float | timedelta | None = None,
     **kwargs: Any,
 ) -> ConnectionClass:
+    """Return the cached connection for these arguments, and record the call.
+
+    The metrics are recorded even if the return value is a cached one.
+    """
+    return _lookup_connection(
+        name, connection_class, max_entries=max_entries, ttl=ttl, **kwargs
+    )
+
+
+def _lookup_connection(
+    name: str,
+    connection_class: type[ConnectionClass],
+    max_entries: int | None = None,
+    ttl: float | timedelta | None = None,
+    **kwargs: Any,
+) -> ConnectionClass:
     """Create an instance of connection_class with the given name and kwargs.
 
     The weird implementation of this function with the @cache_resource annotated
-    function defined internally is done to:
-      - Always @gather_metrics on the call even if the return value is a cached one.
-      - Allow the user to specify ttl and max_entries when calling st.connection.
+    function defined internally is done to allow the user to specify ttl and
+    max_entries when calling st.connection.
     """
 
     def __create_connection(
@@ -160,6 +176,78 @@ def _create_connection(
     )(__create_connection)
 
     return cached_create_connection(name, connection_class, **kwargs)
+
+
+class _DeferredConnection:
+    """A connection handle that looks up the current connection on each use.
+
+    ``st.connection()`` returns this while a module is imported. A module keeps
+    what it stores at import time for the life of the process, while the
+    connection behind a name can be replaced when its ``ttl`` expires and, for
+    caller's-rights connections, differs per session. Looking the connection up
+    on each use gives every caller the connection ``st.connection()`` would
+    return to it.
+
+    Attributes set on the handle stay on it, so tests can patch its methods.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        connection_class: type[BaseConnection[Any]],
+        max_entries: int | None,
+        ttl: float | timedelta | None,
+        kwargs: dict[str, Any],
+    ) -> None:
+        self._deferred_name = name
+        self._deferred_class = connection_class
+        self._deferred_max_entries = max_entries
+        self._deferred_ttl = ttl
+        self._deferred_kwargs = kwargs
+
+    def _resolve(self) -> BaseConnection[Any]:
+        # Not counted in metrics, so page profiles count only the app's
+        # st.connection() call.
+        return _lookup_connection(
+            self._deferred_name,
+            self._deferred_class,
+            max_entries=self._deferred_max_entries,
+            ttl=self._deferred_ttl,
+            **self._deferred_kwargs,
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_deferred_"):
+            # Missing only on a copy made without __init__.
+            raise AttributeError(name)
+        return getattr(self._resolve(), name)
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:  # ty: ignore[incompatible-method-override]
+        """The connection's class, so ``isinstance`` checks keep working."""
+        return self._deferred_class
+
+    def prepare(self, *args: Any, **kwargs: Any) -> Any:
+        """Prepare a query that looks up the connection each time it runs."""
+        prepare = getattr(self._deferred_class, "prepare", None)
+        if prepare is None:
+            raise AttributeError(
+                f"{self._deferred_class.__name__} has no attribute 'prepare'"
+            )
+        return prepare(self, *args, **kwargs)
+
+    def __repr__(self) -> str:
+        return f"<deferred {self._deferred_class.__name__} {self._deferred_name!r}>"
+
+    # Python looks special methods up on the type, so __getattr__ doesn't forward
+    # them. Only the context manager protocol is forwarded: defining __len__ or
+    # __iter__ here would change truth tests and iterable checks for connections
+    # that don't support them.
+    def __enter__(self) -> Any:
+        return self._resolve().__enter__()
+
+    def __exit__(self, *args: object) -> Any:
+        return self._resolve().__exit__(*args)
 
 
 def _invalid_connection_default_ttl(value: Any) -> StreamlitAPIException:
@@ -338,6 +426,14 @@ def connection_factory(  # type: ignore
     The connection returned from ``st.connection`` is internally cached with
     ``st.cache_resource``. Connection types with a scope of ``"global"`` will be shared
     between sessions.
+
+    When ``st.connection`` is called at the top level of an imported module,
+    it returns a handle that looks up the current connection each time it's
+    used. A module keeps what it stores at import for the life of the
+    process, so the handle keeps it valid after the connection expires or is
+    replaced. For caller's-rights connections, the handle resolves each
+    viewer's own connection. Other connections still connect when the module
+    is imported, so configuration errors are raised there.
 
     Parameters
     ----------
@@ -570,6 +666,13 @@ def connection_factory(  # type: ignore
         ttl = _configured_connection_ttl()
 
     try:
+        if is_module_being_imported():
+            if not issubclass(connection_class, SnowflakeCallersRightsConnection):
+                # Connects now, so configuration errors still raise at import.
+                _create_connection(
+                    name, connection_class, max_entries=max_entries, ttl=ttl, **kwargs
+                )
+            return _DeferredConnection(name, connection_class, max_entries, ttl, kwargs)
         return _create_connection(
             name, connection_class, max_entries=max_entries, ttl=ttl, **kwargs
         )

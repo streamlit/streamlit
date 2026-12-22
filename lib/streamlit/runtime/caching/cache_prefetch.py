@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Final
 from streamlit.logger import get_logger
 
 if TYPE_CHECKING:
+    import contextvars
     from collections.abc import Callable, Hashable
 
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -56,11 +57,18 @@ _DEFAULT_MAX_WORKERS: Final = 4
 _QUEUED_REQUESTS_PER_WORKER: Final = 4
 
 
+@dataclass(frozen=True)
+class _Requester:
+    identity: SessionIdentity
+    # The caller's context variables. A Context can only be entered by one thread
+    # at a time, so each requester has its own copy.
+    context: contextvars.Context | None
+
+
 @dataclass
 class _QueuedPrefetch:
-    # Session ID -> identity of every session that requested this prefetch, in
-    # request order.
-    requesters: dict[str, SessionIdentity]
+    # Session ID -> every session that requested this prefetch, in request order.
+    requesters: dict[str, _Requester]
     # Runs the prefetch with the given requester's identity. Never raises.
     task: Callable[[SessionIdentity], None]
     # Called when the request is dropped before it runs.
@@ -119,6 +127,7 @@ class _PrefetchManager:
         identity: SessionIdentity,
         task: Callable[[SessionIdentity], None],
         on_drop: Callable[[], None],
+        context: contextvars.Context | None = None,
     ) -> None:
         """Queue a prefetch, or join an already-queued request for the same key.
 
@@ -134,10 +143,15 @@ class _PrefetchManager:
             open, which may be another session's. Must not raise.
         on_drop : Callable[[], None]
             Called if the request is dropped before it runs.
+        context : contextvars.Context or None
+            The caller's context variables. The task runs inside the context of
+            the requester whose identity it uses. ``None`` runs it in the worker's
+            own context.
         """
         if not self.is_enabled:
             return
         session_id = identity.session_id
+        requester = _Requester(identity, context)
         dropped: list[_QueuedPrefetch] = []
         with self._lock:
             if self._threads_unavailable:
@@ -145,14 +159,14 @@ class _PrefetchManager:
             item = self._queue.get(key)
             if item is not None:
                 if session_id not in item.requesters:
-                    item.requesters[session_id] = identity
+                    item.requesters[session_id] = requester
                     self._outstanding[session_id] += 1
                 return
             if len(self._queue) >= _QUEUED_REQUESTS_PER_WORKER * self.max_workers:
                 _, oldest = self._queue.popitem(last=False)
                 self._finish_locked(oldest)
                 dropped.append(oldest)
-            self._queue[key] = _QueuedPrefetch({session_id: identity}, task, on_drop)
+            self._queue[key] = _QueuedPrefetch({session_id: requester}, task, on_drop)
             self._outstanding[session_id] += 1
             start_worker = self._workers < self.max_workers
             if start_worker:
@@ -199,9 +213,12 @@ class _PrefetchManager:
                 _, item = self._queue.popitem(last=False)
                 # Requesters whose sessions ended were removed by drop_session, so
                 # the first one left is the earliest still open.
-                identity = next(iter(item.requesters.values()))
+                requester = next(iter(item.requesters.values()))
             try:
-                item.task(identity)
+                if requester.context is None:
+                    item.task(requester.identity)
+                else:
+                    requester.context.run(item.task, requester.identity)
             except Exception:  # pragma: no cover - tasks handle their own errors
                 _LOGGER.warning("Cache prefetch task failed.", exc_info=True)
             finally:

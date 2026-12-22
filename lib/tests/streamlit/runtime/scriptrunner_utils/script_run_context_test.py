@@ -38,9 +38,11 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
     add_script_run_ctx,
     background_identity,
+    copy_caller_context,
     enqueue_message,
     get_run_yield_check,
     get_session_identity,
+    in_cached_function,
     reject_in_background_work,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
@@ -702,7 +704,89 @@ class TestSessionIdentity:
             with background_identity(_make_identity()):
                 reject_in_background_work("st.rerun")
 
-        with pytest.raises(StreamlitAPIException, match=r"st\.rerun can't be used"):
+        with pytest.raises(
+            StreamlitAPIException,
+            match=r"st\.rerun isn't available .* pass it as an argument",
+        ):
             _run_on_new_thread(reject)
         # A plain thread with no identity keeps its existing behavior.
         assert _run_on_new_thread(lambda: reject_in_background_work("st.rerun")) is None
+
+
+_app_setting: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "app_setting", default="default"
+)
+
+
+class TestCopyCallerContext:
+    def test_copies_app_variables_at_call_time(self) -> None:
+        token = _app_setting.set("at call")
+        try:
+            context = copy_caller_context()
+            _app_setting.set("after call")
+        finally:
+            _app_setting.reset(token)
+
+        def read_and_write() -> str:
+            value = _app_setting.get()
+            _app_setting.set("inside")
+            return value
+
+        assert _run_on_new_thread(lambda: context.run(read_and_write)) == "at call"
+        # Writes inside the copy don't reach the caller.
+        assert _app_setting.get() == "default"
+
+    def test_streamlit_variables_are_unset_in_the_copy(self) -> None:
+        from streamlit.delta_generator_singletons import context_dg_stack
+
+        ThreadState.initialize(fragment_id="caller_fragment")
+        cached_token = in_cached_function.set(True)
+        stack_token = context_dg_stack.set(())
+        try:
+            with background_identity(_make_identity()):
+                context = copy_caller_context()
+        finally:
+            context_dg_stack.reset(stack_token)
+            in_cached_function.reset(cached_token)
+
+        def read() -> tuple[object, ...]:
+            with pytest.raises(RuntimeError):
+                ThreadState.get()
+            return (
+                in_cached_function.get(),
+                get_session_identity(),
+                context_dg_stack.get() == (),
+            )
+
+        assert _run_on_new_thread(lambda: context.run(read)) == (False, None, False)
+
+    def test_every_streamlit_context_var_is_left_out(self) -> None:
+        """A new ContextVar under lib/streamlit needs a decision about copying."""
+        import fnmatch
+        import re
+        from pathlib import Path
+
+        import streamlit
+        from streamlit.runtime.scriptrunner_utils.script_run_context import (
+            _streamlit_context_vars,
+        )
+
+        # Variables that are safe to copy into background work. Empty for now.
+        safe_to_copy: set[str] = set()
+
+        root = Path(streamlit.__file__).parent
+        definition = re.compile(r"ContextVar(?:WithLazyDefault)?\(\s*f?\"([^\"]+)\"")
+        defined = {
+            re.sub(r"\{[^}]*\}", "*", name)
+            for path in root.rglob("*.py")
+            for name in definition.findall(path.read_text(encoding="utf-8"))
+        }
+        excluded = {var.name for var in _streamlit_context_vars()}
+
+        missing = {
+            pattern
+            for pattern in defined - safe_to_copy
+            if not fnmatch.filter(excluded, pattern)
+        }
+        assert defined
+        assert not missing, f"Decide whether to copy these ContextVars: {missing}"

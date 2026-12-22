@@ -177,11 +177,15 @@ class PrefetchDisplayError(CacheError):
     computed by a prefetch, which can't draw, would render nothing.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, output: str) -> None:
+        """Create the error. ``output`` describes what was drawn, such as
+        "a `markdown` element".
+        """
         super().__init__(
-            "The function used a Streamlit display command or widget, which a "
-            "prefetch can't run, so its result was discarded. Move display commands "
-            "out of the cached function."
+            f"The function drew {output}, which a prefetch can't show, so its "
+            "result was discarded. Move display commands and widgets out of the "
+            "function, or turn them off while it's prefetched. `st.spinner` is "
+            "the exception: it shows nothing in a prefetch."
         )
 
 

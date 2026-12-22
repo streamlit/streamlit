@@ -150,6 +150,15 @@ class BaseConnection(ABC, Generic[RawConnectionT]):
         """
         self._raw_instance = None
 
+    def _resolve(self) -> BaseConnection[RawConnectionT]:
+        """Return the connection to run on.
+
+        A connection returns itself. A deferred connection, which
+        ``st.connection()`` returns during a module import, returns the
+        connection ``st.connection()`` currently returns.
+        """
+        return self
+
     @property
     def _instance(self) -> RawConnectionT:
         """An instance of the underlying connection, creating a new one if needed."""

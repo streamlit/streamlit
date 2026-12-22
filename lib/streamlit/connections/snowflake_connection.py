@@ -21,25 +21,32 @@
 from __future__ import annotations
 
 import os
-import sys
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from streamlit import logger
 from streamlit.connections import BaseConnection, query_telemetry
-from streamlit.connections.util import running_in_sis
+from streamlit.connections.prepared_query import PreparedQuery
+from streamlit.connections.util import (
+    is_module_being_imported,
+    query_ttl_seconds,
+    running_in_sis,
+    ttl_qualname_suffix,
+)
 from streamlit.errors import StreamlitAPIException
 from streamlit.runtime.caching import cache_data
+from streamlit.runtime.metrics_util import gather_metrics
 
 _LOGGER: Final = logger.get_logger(__name__)
 
 if TYPE_CHECKING:
     from datetime import timedelta
-    from types import FrameType
     from uuid import UUID
 
     from pandas import DataFrame
     from snowflake.connector.cursor import SnowflakeCursor  # type:ignore[import]
     from snowflake.snowpark.session import Session  # type:ignore[import]
+
+    from streamlit.connections.prepared_query import QueryCall
 
     from snowflake.connector import (  # type:ignore[import] # isort: skip
         SnowflakeConnection as InternalSnowflakeConnection,
@@ -126,6 +133,89 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         >>> st.dataframe(df)
 
         """
+        cached_query, args, call_kwargs = self._query_call(
+            sql, ttl=ttl, show_spinner=show_spinner, params=params, **kwargs
+        )
+        return cached_query(*args, **call_kwargs)
+
+    @gather_metrics("connection.prepare")
+    def prepare(
+        self,
+        sql: str,
+        *,  # keyword-only arguments:
+        ttl: float | int | timedelta | str | None = None,
+        show_spinner: bool | str = "Running `snowflake.query(...)`.",
+        **kwargs: Any,
+    ) -> PreparedQuery:
+        """Prepare a read-only SQL query to run or prefetch later.
+
+        ``prepare`` takes the SQL and the settings of ``.query()``, and returns a
+        ``PreparedQuery``. It doesn't connect or run anything, so it can be
+        called at the top of a shared module. Call ``.query(params=...)`` on the
+        result to run the query, or ``.prefetch(params=...)`` to start it in
+        the background. Both use the same cache entry as ``.query()`` on this
+        connection with the same SQL, parameters, and ``ttl``.
+
+        Parameters
+        ----------
+        sql : str
+            The read-only SQL query to execute.
+        ttl : float, int, timedelta, str, or None
+            The maximum time to keep results in the cache. If this is ``None``
+            (default), cached results don't expire with time.
+        show_spinner : bool or str
+            Whether to show a spinner while the query runs, and its message.
+            A prefetch never shows a spinner.
+        **kwargs : Any
+            Additional keyword arguments passed to the connector's
+            ``Cursor.execute()`` method. They aren't part of the cache key.
+
+        Returns
+        -------
+        PreparedQuery
+            The prepared query.
+
+        Example
+        -------
+        .. code-block:: python
+            :filename: queries.py
+
+            import streamlit as st
+
+            conn = st.connection("snowflake")
+            usage = conn.prepare("SELECT * FROM usage WHERE account = ?", ttl="12h")
+
+        .. code-block:: python
+            :filename: home.py
+
+            import streamlit as st
+            from queries import usage
+
+            usage.prefetch(params=[st.session_state.account])
+
+        .. code-block:: python
+            :filename: usage.py
+
+            import streamlit as st
+            from queries import usage
+
+            st.dataframe(usage.query(params=[st.session_state.account]))
+
+        """
+        return PreparedQuery(
+            self, sql, ttl=ttl, show_spinner=show_spinner, query_kwargs=kwargs
+        )
+
+    def _query_call(
+        self,
+        sql: str,
+        *,
+        ttl: float | int | timedelta | str | None,
+        show_spinner: bool | str,
+        params: Any,
+        **kwargs: Any,
+    ) -> QueryCall:
+        """Return the cached function behind ``query()`` and its arguments."""
         from streamlit.connections import retry_util
 
         @retry_util.retry(
@@ -157,19 +247,17 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         # `@st.cache_data` behavior. Otherwise, `.query()` being called with different
         # `ttl` values will reset the cache with each call, and the query caches won't
         # be scoped by connection.
-        ttl_str = str(  # Avoid adding extra `.` characters to `__qualname__`
-            ttl
-        ).replace(".", "_")
-        _query.__qualname__ = f"{_query.__qualname__}_{self._connection_name}_{ttl_str}"
+        ttl_seconds = query_ttl_seconds(ttl)
+        _query.__qualname__ = f"{_query.__qualname__}_{self._connection_name}_{ttl_qualname_suffix(ttl_seconds)}"
         # Query results share the connection's scope so that results fetched with a
         # session-scoped identity are never cached where other sessions can read them.
         cached_query = cache_data(
             show_spinner=show_spinner,
-            ttl=ttl,
+            ttl=ttl_seconds,
             scope=self.scope(),
         )(_query)
 
-        return cached_query(self._connection_instance_id, sql, params)
+        return cached_query, (self._connection_instance_id, sql, params), {}
 
     def write_pandas(
         self,
@@ -896,32 +984,6 @@ def _can_connect_from_container_env() -> bool:
     )
 
 
-# Module names of Python's import machinery, frozen or not.
-_IMPORT_MACHINERY_MODULES: Final = frozenset(
-    {
-        "_frozen_importlib",
-        "_frozen_importlib_external",
-        "importlib._bootstrap",
-        "importlib._bootstrap_external",
-    }
-)
-
-
-def _is_module_being_imported() -> bool:
-    """Returns whether the current call happens while a Python module is imported.
-
-    Streamlit runs app scripts and pages with ``exec``, so this is only ``True`` for
-    code that runs at the top level of an imported module, including a module that a
-    function imports lazily.
-    """
-    frame: FrameType | None = sys._getframe(1)
-    while frame is not None:
-        if frame.f_globals.get("__name__") in _IMPORT_MACHINERY_MODULES:
-            return True
-        frame = frame.f_back
-    return False
-
-
 class SnowflakeCallersRightsConnection(SnowflakeConnection):
     """A caller's rights connection to Snowflake using the Snowflake Connector for Python.
 
@@ -948,7 +1010,7 @@ class SnowflakeCallersRightsConnection(SnowflakeConnection):
         ``st.connection`` calls this before its cache lookup, because a cached
         connection returned during an import would be shared the same way.
         """
-        if _is_module_being_imported():
+        if is_module_being_imported():
             raise StreamlitAPIException(
                 "Caller's rights connections can't be requested while a module is "
                 "being imported, because every user would then share the first "
@@ -1001,19 +1063,19 @@ class SnowflakeCallersRightsConnection(SnowflakeConnection):
         self._verify_owner_session()
         return super()._instance
 
-    def query(
+    def _query_call(
         self,
         sql: str,
-        *,  # keyword-only arguments:
-        ttl: float | int | timedelta | None = None,
-        show_spinner: bool | str = "Running `snowflake.query(...)`.",
-        params: Any = None,
+        *,
+        ttl: float | int | timedelta | str | None,
+        show_spinner: bool | str,
+        params: Any,
         **kwargs: Any,
-    ) -> DataFrame:
+    ) -> QueryCall:
         # Cached results don't touch `_instance`, so verify ownership before the cache
-        # lookup.
+        # lookup of a query or a prefetch.
         self._verify_owner_session()
-        return super().query(
+        return super()._query_call(
             sql, ttl=ttl, show_spinner=show_spinner, params=params, **kwargs
         )
 

@@ -1288,29 +1288,50 @@ class TestSnowflakeCallersRightsConnectionSessionBinding:
         finally:
             st.cache_resource.clear()
 
-    @pytest.mark.parametrize(
-        "module_source",
-        [
-            pytest.param(
-                '_caller_conn = st.connection("snowflake-callers-rights")\n',
-                id="module_level_connection",
-            ),
-            pytest.param(
-                '_cursor = st.connection("snowflake-callers-rights").cursor()\n',
-                id="module_level_cursor",
-            ),
-        ],
-    )
-    def test_creation_during_module_import_raises(
+    def test_module_level_connection_is_deferred_per_session(
         self,
-        module_source: str,
         mock_connect: MagicMock,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Creating a connection at the top level of an imported module raises."""
+        """A connection stored at import resolves each session's own connection."""
+        (tmp_path / "rcr_deferred_helpers.py").write_text(
+            "import streamlit as st\n"
+            '_caller_conn = st.connection("snowflake-callers-rights")\n',
+            encoding="utf-8",
+        )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.delitem(sys.modules, "rcr_deferred_helpers", raising=False)
+
+        try:
+            module = importlib.import_module("rcr_deferred_helpers")
+            mock_connect.assert_not_called()
+            handle = module._caller_conn
+            assert isinstance(handle, SnowflakeCallersRightsConnection)
+
+            owner_conn = handle._resolve()
+            assert owner_conn._owner_session_id == get_script_run_ctx().session_id
+            assert handle._resolve() is owner_conn
+
+            _set_current_session_id("other_session_id")
+            other_conn = handle._resolve()
+            assert other_conn is not owner_conn
+            assert other_conn._owner_session_id == "other_session_id"
+        finally:
+            sys.modules.pop("rcr_deferred_helpers", None)
+            st.cache_resource.clear()
+
+    def test_use_during_module_import_raises(
+        self,
+        mock_connect: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Using a connection at the top level of an imported module raises."""
         (tmp_path / "rcr_helpers.py").write_text(
-            "import streamlit as st\n" + module_source, encoding="utf-8"
+            "import streamlit as st\n"
+            '_cursor = st.connection("snowflake-callers-rights").cursor()\n',
+            encoding="utf-8",
         )
         monkeypatch.syspath_prepend(str(tmp_path))
         monkeypatch.delitem(sys.modules, "rcr_helpers", raising=False)
@@ -1351,13 +1372,13 @@ class TestSnowflakeCallersRightsConnectionSessionBinding:
 
         assert exc_info.value.error_id == "snowflake-callers-rights-during-import"
 
-    def test_creation_during_lazy_import_raises(
+    def test_use_during_lazy_import_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A module imported inside a function still runs its top level only once."""
         (tmp_path / "rcr_lazy_helpers.py").write_text(
             "import streamlit as st\n"
-            '_caller_conn = st.connection("snowflake-callers-rights")\n',
+            '_cursor = st.connection("snowflake-callers-rights").cursor()\n',
             encoding="utf-8",
         )
         monkeypatch.syspath_prepend(str(tmp_path))

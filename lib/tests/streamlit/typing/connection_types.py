@@ -27,8 +27,11 @@ if TYPE_CHECKING:
     from datetime import timedelta
     from typing import Any, Literal
 
+    from pandas import DataFrame
+
     from streamlit.connections import (
         BaseConnection,
+        PreparedQuery,
         SnowflakeCallersRightsConnection,
         SnowflakeConnection,
         SQLConnection,
@@ -192,8 +195,35 @@ if TYPE_CHECKING:
     )
 
     # =====================================================================
+    # Prepared queries
+    # =====================================================================
+
+    snowflake_usage = connection("snowflake").prepare("SELECT ?", ttl="12h")
+    assert_type(snowflake_usage, PreparedQuery)
+    assert_type(snowflake_usage.query(params=[1]), DataFrame)
+    assert_type(snowflake_usage.query(), DataFrame)
+    assert_type(snowflake_usage.prefetch(params=[1]), None)
+
+    sql_usage = connection("sql").prepare(
+        "SELECT * FROM pets WHERE owner = :owner",
+        ttl=timedelta(hours=1),
+        index_col="id",
+        show_spinner=False,
+    )
+    assert_type(sql_usage, PreparedQuery)
+    assert_type(sql_usage.query(params={"owner": "barbara"}), DataFrame)
+
+    assert_type(
+        connection("snowflake-callers-rights").prepare("SELECT 1"), PreparedQuery
+    )
+
+    # =====================================================================
     # Invalid usages - should NOT type check
     # =====================================================================
+
+    # `params` is keyword-only on prepared queries.
+    snowflake_usage.query([1])  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
+    snowflake_usage.prefetch([1])  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
 
     # `name` is required.
     connection()  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]

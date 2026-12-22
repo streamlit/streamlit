@@ -160,6 +160,15 @@ class CachedMessageReplayContext:
         self._cache_type = cache_type
 
     @property
+    def context_vars(self) -> tuple[contextvars.ContextVar[Any], ...]:
+        """The context variables that hold this context's capture state."""
+        return (
+            self._cached_message_stack,
+            self._most_recent_messages_var,
+            self._media_data_var,
+        )
+
+    @property
     def _most_recent_messages(self) -> list[MsgData]:
         messages = self._most_recent_messages_var.get()
         # Copy so CachedResult cannot share a mutable list with this context.

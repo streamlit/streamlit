@@ -73,6 +73,7 @@ from streamlit.runtime.caching.cache_errors import (
 from streamlit.runtime.caching.cached_message_replay import (
     CachedMessageReplayContext,
     CachedResult,
+    ElementMsgData,
     MsgData,
     replay_cached_messages,
 )
@@ -80,6 +81,7 @@ from streamlit.runtime.caching.hashing import HashFuncsDict, update_hash
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     SessionIdentity,
     background_identity,
+    copy_caller_context,
     get_run_yield_check,
     get_script_run_ctx,
     get_session_identity,
@@ -1399,6 +1401,9 @@ class CachedFunc(Generic[P, R]):
                 cache, value_key, func_args, func_kwargs, identity
             ),
             on_drop=lambda: self._metrics.record_prefetch("dropped"),
+            # Settings the app makes around the call, such as turning off a
+            # framework's loading UI, apply to the prefetch too.
+            context=copy_caller_context(),
         )
 
     def _validate_prefetch_call(self) -> ScriptRunContext:
@@ -1480,8 +1485,13 @@ class CachedFunc(Generic[P, R]):
                 self._metrics.record_compute_duration(
                     time.perf_counter() - compute_start, trigger="prefetch"
                 )
-            if replay_ctx._most_recent_messages:
-                raise PrefetchDisplayError()  # noqa: TRY301
+            if messages := replay_ctx._most_recent_messages:
+                first = messages[0]
+                raise PrefetchDisplayError(  # noqa: TRY301
+                    f"a `{first.delta_type}` element"
+                    if isinstance(first, ElementMsgData)
+                    else "a container"
+                )
             _reject_awaitable_return_value(
                 self._info.cache_type, self._info.func, value
             )

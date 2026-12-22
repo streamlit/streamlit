@@ -21,12 +21,53 @@
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any
+import sys
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     from collections.abc import Collection
+    from datetime import timedelta
+    from types import FrameType
 
 SNOWSQL_CONNECTION_FILE = "~/.snowsql/config"
+
+_IMPORT_MACHINERY_MODULES: Final = frozenset(
+    {
+        "_frozen_importlib",
+        "_frozen_importlib_external",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+    }
+)
+
+
+def is_module_being_imported() -> bool:
+    """Returns whether the current call happens while a Python module is imported.
+
+    Streamlit runs app scripts and pages with ``exec``, so this is only ``True`` for
+    code that runs at the top level of an imported module, including a module that a
+    function imports lazily.
+    """
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        if frame.f_globals.get("__name__") in _IMPORT_MACHINERY_MODULES:
+            return True
+        frame = frame.f_back
+    return False
+
+
+def query_ttl_seconds(ttl: float | timedelta | str | None) -> float | None:
+    """Return a query's ``ttl`` in seconds, so every spelling shares a cache entry."""
+    from streamlit.time_util import time_to_seconds
+
+    seconds = time_to_seconds(ttl, coerce_none_to_inf=False)
+    return None if seconds is None else float(seconds)
+
+
+def ttl_qualname_suffix(ttl_seconds: float | None) -> str:
+    """Return ``ttl_seconds`` as text that is safe to add to a ``__qualname__``."""
+    # A "." would add a level to the qualified name.
+    return str(ttl_seconds).replace(".", "_")
 
 
 def extract_from_dict(

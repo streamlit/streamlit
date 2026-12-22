@@ -212,10 +212,16 @@ class CachedDataFunc(CachedFunc[P, R]):
         A prefetch runs with the identity of the session that requested it, so
         the function can use ``st.user``, ``st.context``, ``st.secrets``,
         ``st.connection`` (including caller's-rights connections), and other
-        cached functions. It can't use display commands, widgets,
+        cached functions. ``st.spinner`` shows nothing in a prefetch. The
+        function can't use other display commands, widgets,
         ``st.session_state``, ``st.query_params``, ``st.rerun``,
-        ``st.switch_page``, or ``st.navigation``. Pass the values the function
-        needs as arguments instead.
+        ``st.switch_page``, or ``st.navigation``: the prefetch fails and logs
+        a warning that says how to fix it. Pass the values the function needs
+        as arguments instead.
+
+        A prefetch runs in a copy of the caller's context variables, so a
+        setting the app makes around the ``prefetch`` call, such as turning
+        off a library's loading UI, applies to the prefetch too.
 
         Prefetches run on a process-wide pool sized by the
         ``runner.cachePrefetchMaxWorkers`` configuration option. When every

@@ -24,12 +24,18 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, cast
 
 from streamlit.connections import BaseConnection, query_telemetry
-from streamlit.connections.util import extract_from_dict
+from streamlit.connections.prepared_query import PreparedQuery
+from streamlit.connections.util import (
+    extract_from_dict,
+    query_ttl_seconds,
+    ttl_qualname_suffix,
+)
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitMissingRequiredParameterError,
 )
 from streamlit.runtime.caching import cache_data
+from streamlit.runtime.metrics_util import gather_metrics
 
 if TYPE_CHECKING:
     from datetime import timedelta
@@ -39,6 +45,8 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection as SQLAlchemyConnection
     from sqlalchemy.engine.base import Engine
     from sqlalchemy.orm import Session
+
+    from streamlit.connections.prepared_query import QueryCall
 
 
 _ALL_CONNECTION_PARAMS = {
@@ -303,7 +311,89 @@ class SQLConnection(BaseConnection["Engine"]):
         ... )
         >>> st.dataframe(df)
         """
+        cached_query, args, call_kwargs = self._query_call(
+            sql,
+            ttl=ttl,
+            show_spinner=show_spinner,
+            params=params,
+            index_col=index_col,
+            chunksize=chunksize,
+            **kwargs,
+        )
+        return cached_query(*args, **call_kwargs)
 
+    @gather_metrics("connection.prepare")
+    def prepare(
+        self,
+        sql: str,
+        *,  # keyword-only arguments:
+        show_spinner: bool | str = "Running `sql.query(...)`.",
+        ttl: float | int | timedelta | str | None = None,
+        index_col: str | list[str] | None = None,
+        chunksize: int | None = None,
+        **kwargs: Any,
+    ) -> PreparedQuery:
+        """Prepare a read-only query to run or prefetch later.
+
+        ``prepare`` takes the SQL and the settings of ``.query()``, and returns a
+        ``PreparedQuery``. It doesn't connect or run anything, so it can be
+        called at the top of a shared module. Call ``.query(params=...)`` on the
+        result to run the query, or ``.prefetch(params=...)`` to start it in
+        the background. Both use the same cache entry as ``.query()`` on this
+        connection with the same SQL, parameters, and settings.
+
+        Parameters
+        ----------
+        sql : str
+            The read-only SQL query to execute.
+        show_spinner : bool or str
+            Whether to show a spinner while the query runs, and its message.
+            A prefetch never shows a spinner.
+        ttl : float, int, timedelta, str, or None
+            The maximum time to keep results in the cache. If this is ``None``
+            (default), cached results don't expire with time.
+        index_col : str, list of str, or None
+            Column(s) to set as the index, as for ``.query()``.
+        chunksize : int or None
+            The number of rows per chunk, as for ``.query()``.
+        **kwargs : Any
+            Additional keyword arguments passed to ``pandas.read_sql``.
+
+        Returns
+        -------
+        PreparedQuery
+            The prepared query.
+
+        Example
+        -------
+        >>> import streamlit as st
+        >>>
+        >>> conn = st.connection("sql")
+        >>> pets = conn.prepare("SELECT * FROM pets WHERE owner = :owner", ttl="1h")
+        >>> pets.prefetch(params={"owner": "barbara"})
+        >>> st.dataframe(pets.query(params={"owner": "barbara"}))
+
+        """
+        return PreparedQuery(
+            self,
+            sql,
+            ttl=ttl,
+            show_spinner=show_spinner,
+            query_kwargs={"index_col": index_col, "chunksize": chunksize, **kwargs},
+        )
+
+    def _query_call(
+        self,
+        sql: str,
+        *,
+        ttl: float | int | timedelta | str | None,
+        show_spinner: bool | str,
+        params: Any,
+        index_col: str | list[str] | None = None,
+        chunksize: int | None = None,
+        **kwargs: Any,
+    ) -> QueryCall:
+        """Return the cached function behind ``query()`` and its arguments."""
         from sqlalchemy import text
         from sqlalchemy.exc import DatabaseError, InternalError, OperationalError
 
@@ -345,22 +435,22 @@ class SQLConnection(BaseConnection["Engine"]):
         # `@st.cache_data` behavior. Otherwise, `.query()` being called with different
         # `ttl` values will reset the cache with each call, and the query caches won't
         # be scoped by connection.
-        ttl_str = str(  # Avoid adding extra `.` characters to `__qualname__`
-            ttl
-        ).replace(".", "_")
-        _query.__qualname__ = f"{_query.__qualname__}_{self._connection_name}_{ttl_str}"
+        ttl_seconds = query_ttl_seconds(ttl)
+        _query.__qualname__ = f"{_query.__qualname__}_{self._connection_name}_{ttl_qualname_suffix(ttl_seconds)}"
         cached_query = cache_data(
             show_spinner=show_spinner,
-            ttl=ttl,
+            ttl=ttl_seconds,
         )(_query)
 
-        return cached_query(
-            self._connection_instance_id,
-            sql,
-            index_col=index_col,
-            chunksize=chunksize,
-            params=params,
-            **kwargs,
+        return (
+            cached_query,
+            (self._connection_instance_id, sql),
+            {
+                "index_col": index_col,
+                "chunksize": chunksize,
+                "params": params,
+                **kwargs,
+            },
         )
 
     def connect(self) -> SQLAlchemyConnection:

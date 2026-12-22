@@ -14,13 +14,14 @@
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import os
 import sys
 import threading
 import unittest
 from datetime import timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
@@ -52,6 +53,8 @@ from tests.testutil import create_mock_script_run_ctx
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
+    from types import ModuleType
 
 
 class MockConnection(BaseConnection[None]):
@@ -531,3 +534,113 @@ def test_invalid_connection_default_ttl_is_rejected(
         connection_factory("snowflake")
 
     patched_create_connection.assert_not_called()
+
+
+class CountingConnection(BaseConnection[object]):
+    """Records every raw connection it opens and every close."""
+
+    opened: ClassVar[list[object]] = []
+    closed: ClassVar[list[CountingConnection]] = []
+
+    def _connect(self, **kwargs: object) -> object:
+        if kwargs.get("fail"):
+            raise RuntimeError("bad configuration")
+        raw = object()
+        CountingConnection.opened.append(raw)
+        return raw
+
+    def close(self) -> None:
+        CountingConnection.closed.append(self)
+        self.reset()
+
+    def name(self) -> str:
+        return self._connection_name
+
+
+class TestDeferredConnections:
+    @pytest.fixture(autouse=True)
+    def _setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
+        CountingConnection.opened.clear()
+        CountingConnection.closed.clear()
+        monkeypatch.syspath_prepend(str(tmp_path))
+        self._tmp_path = tmp_path
+        self._modules: list[str] = []
+        yield
+        for module in self._modules:
+            sys.modules.pop(module, None)
+        _resource_caches.clear_all()
+
+    def _import(self, source: str) -> ModuleType:
+        name = f"deferred_conn_module_{len(self._modules)}"
+        (self._tmp_path / f"{name}.py").write_text(
+            "import streamlit as st\n"
+            f"from {__name__} import CountingConnection\n" + source,
+            encoding="utf-8",
+        )
+        self._modules.append(name)
+        return importlib.import_module(name)
+
+    def test_import_returns_deferred_connection_that_connects_at_import(
+        self,
+    ) -> None:
+        module = self._import('conn = st.connection("counting", CountingConnection)\n')
+
+        handle = module.conn
+        assert len(CountingConnection.opened) == 1
+        assert isinstance(handle, CountingConnection)
+        assert type(handle) is not CountingConnection
+        assert repr(handle) == "<deferred CountingConnection 'counting'>"
+        assert handle.name() == "counting"
+        assert handle._resolve() is connection_factory("counting", CountingConnection)
+        # No new connection was opened by those uses.
+        assert len(CountingConnection.opened) == 1
+
+    def test_configuration_errors_still_raise_at_import(self) -> None:
+        with pytest.raises(RuntimeError, match="bad configuration"):
+            self._import(
+                'conn = st.connection("counting", CountingConnection, fail=True)\n'
+            )
+
+    def test_function_in_imported_module_returns_the_connection(self) -> None:
+        module = self._import(
+            'def get():\n    return st.connection("counting", CountingConnection)\n'
+        )
+
+        assert type(module.get()) is CountingConnection
+
+    def test_use_after_expiry_gets_the_new_connection(self) -> None:
+        module = self._import('conn = st.connection("counting", CountingConnection)\n')
+        first = module.conn._resolve()
+
+        # Expiry and clearing both release the connection through on_release.
+        _resource_caches.clear_all()
+
+        second = module.conn._resolve()
+        assert second is not first
+        assert CountingConnection.closed == [first]
+        # The closed connection isn't reopened.
+        assert first._raw_instance is None
+        assert len(CountingConnection.opened) == 2
+
+    def test_attributes_set_on_the_handle_stay_on_it(self) -> None:
+        module = self._import('conn = st.connection("counting", CountingConnection)\n')
+
+        with patch.object(module.conn, "name", return_value="patched"):
+            assert module.conn.name() == "patched"
+            assert module.conn._resolve().name() == "counting"
+        assert module.conn.name() == "counting"
+
+    def test_lookups_through_the_handle_are_not_counted(self) -> None:
+        with patch.object(
+            connection_factory_module,
+            "_create_connection",
+            wraps=connection_factory_module._create_connection,
+        ) as create_connection:
+            module = self._import(
+                'conn = st.connection("counting", CountingConnection)\n'
+            )
+            module.conn.name()
+            module.conn.name()
+
+        assert create_connection.call_count == 1
