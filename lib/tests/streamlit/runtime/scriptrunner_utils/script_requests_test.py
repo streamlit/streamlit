@@ -821,3 +821,14 @@ def test_inactive_older_trigger_is_not_carried_forward(trigger_field: str) -> No
 
     assert _get_widget("trigger", result) is None
     assert _get_widget("persistent", result).string_value == "new"
+
+
+def test_on_scriptrunner_ready_clears_replay_trigger_values_when_stopping() -> None:
+    """``on_scriptrunner_ready`` releases retained ``replay_trigger_values`` on STOP."""
+    requests = ScriptRequests()
+    requests._rerun_data = RerunData(replay_trigger_values={"chat": "hydrated"})
+
+    result = requests.on_scriptrunner_ready()
+
+    assert result == ScriptRequest(ScriptRequestType.STOP)
+    assert requests._rerun_data.replay_trigger_values is None

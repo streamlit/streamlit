@@ -445,3 +445,13 @@ def test_path_raises_after_session_ended(
 
     assert exc_info.value.error_id == "uploaded-file-path-session-ended"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_uploaded_file_hash_matches_equality_by_file_id() -> None:
+    """``UploadedFile.__hash__`` hashes by ``file_id`` consistently with equality."""
+    first = _make_uploaded_file("id-1", b"abc")
+    duplicate = _make_uploaded_file("id-1", b"different-bytes")
+    other = _make_uploaded_file("id-2", b"abc")
+
+    assert hash(first) == hash(duplicate)
+    assert len({first, duplicate, other}) == 2

@@ -496,3 +496,51 @@ def test_marshall_images_non_string_non_list_caption_is_stringified(
     )
 
     assert [img.caption for img in proto.imgs] == ["42"]
+
+
+@pytest.mark.parametrize(
+    ("image", "alt", "expected_error_id"),
+    [
+        pytest.param(
+            ["http://example.com/a.jpg", "http://example.com/b.jpg"],
+            b"photo",
+            "image-alt-count-mismatch",
+            id="bytes-alt-with-multiple-images",
+        ),
+        pytest.param(
+            ["http://example.com/a.jpg", "http://example.com/b.jpg"],
+            bytearray(b"photo"),
+            "image-alt-count-mismatch",
+            id="bytearray-alt-with-multiple-images",
+        ),
+        pytest.param(
+            {"http://example.com/a.jpg", "http://example.com/b.jpg"},
+            np.array(["first", "second"]),
+            "image-alt-with-set",
+            id="ndarray-alt-with-set-of-images",
+        ),
+        pytest.param(
+            ["http://example.com/a.jpg", "http://example.com/b.jpg"],
+            np.array(["only-one"]),
+            "image-alt-count-mismatch",
+            id="ndarray-alt-length-mismatch",
+        ),
+    ],
+)
+def test_marshall_images_invalid_alt_raises(
+    image: object, alt: object, expected_error_id: str, no_runtime: None
+) -> None:
+    """Invalid ``alt`` pairings with bytes or 1D numpy arrays raise ``StreamlitAPIException``."""
+    proto = ImageListProto()
+    with pytest.raises(StreamlitAPIException) as exc_info:
+        marshall_images(
+            coordinates="0",
+            image=image,  # type: ignore[arg-type]
+            caption=None,
+            layout_config=_DEFAULT_LAYOUT,
+            proto_imgs=proto,
+            clamp=False,
+            alt=alt,  # type: ignore[arg-type]
+        )
+
+    assert exc_info.value.error_id == expected_error_id

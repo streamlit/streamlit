@@ -29,6 +29,7 @@ from parameterized import parameterized
 from PIL import Image, ImageDraw
 
 import streamlit as st
+from streamlit.elements.image import _as_authored, _is_image_list
 from streamlit.elements.lib.image_utils import (
     AtomicImage,
     _image_may_have_alpha_channel,
@@ -825,3 +826,36 @@ def test_image_to_url_with_relative_static_url(static_url: str) -> None:
         image_id="test",
     )
     assert result == static_url
+
+
+@pytest.mark.parametrize(
+    ("image", "expected"),
+    [
+        pytest.param(["http://example.com/a.jpg"], True, id="list"),
+        pytest.param(("http://example.com/a.jpg",), True, id="tuple"),
+        pytest.param({"http://example.com/a.jpg"}, True, id="set"),
+        pytest.param(np.zeros((2, 4, 4, 3), dtype=np.uint8), True, id="4d-ndarray"),
+        pytest.param("http://example.com/a.jpg", False, id="single-url"),
+        pytest.param(np.zeros((4, 4, 3), dtype=np.uint8), False, id="3d-ndarray"),
+    ],
+)
+def test_is_image_list(image: object, expected: bool) -> None:
+    """``_is_image_list`` matches collections and 4D numpy batches, not single images."""
+    assert _is_image_list(image) is expected
+
+
+@pytest.mark.parametrize(
+    ("values", "several", "expected"),
+    [
+        pytest.param(["a", None], True, ["a", None], id="several-with-value"),
+        pytest.param([""], True, [""], id="several-keeps-empty-string"),
+        pytest.param([None, None], True, None, id="several-all-none-dropped"),
+        pytest.param([], True, None, id="several-empty-dropped"),
+        pytest.param(["a"], False, "a", id="single-value"),
+        pytest.param([""], False, "", id="single-empty-string"),
+        pytest.param([], False, None, id="single-empty"),
+    ],
+)
+def test_as_authored(values: list[object], several: bool, expected: object) -> None:
+    """``_as_authored`` preserves lists for multi-image calls and drops all-None lists."""
+    assert _as_authored(values, several) == expected

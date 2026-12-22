@@ -393,6 +393,25 @@ class PageLinkTest(DeltaGeneratorTestCase):
 
         st.page_link(st.Page("other.py", url_path="bar"))
 
+    def test_page_link_without_script_run_ctx(self) -> None:
+        """``st.page_link`` returns early with basic proto fields when no ``ScriptRunContext`` exists."""
+        with patch(
+            "streamlit.elements.widgets.button.get_script_run_ctx",
+            return_value=None,
+        ):
+            st.page_link(
+                "https://example.com",
+                label="Docs",
+                icon_position="right",
+                query_params={"a": "1"},
+            )
+
+        c = self.get_delta_from_queue().new_element.page_link
+        assert c.icon_position == ProtoButtonLikeIconPosition.RIGHT
+        assert c.query_string == "a=1"
+        assert c.label == ""
+        assert c.page == ""
+
 
 @patch("pathlib.Path.is_file", MagicMock(return_value=True))
 class PageLinkHelpInheritanceTest(DeltaGeneratorTestCase):

@@ -2572,7 +2572,7 @@ class ParallelFragmentAPIRestrictionsTest(unittest.TestCase):
         """_check_not_parallel_worker does not raise when ThreadState is not initialized."""
         import contextvars
 
-        ctx = contextvars.copy_context()
+        ctx = contextvars.Context()
 
         def run_in_fresh_context() -> None:
             _check_not_parallel_worker("st.test_api")
@@ -3014,3 +3014,30 @@ def test_raising_parallel_fragment_is_contained_on_emscripten(
     assert failing_fragment() is None
     with pytest.raises(StopException):
         stopping_fragment()
+
+
+def test_resolve_target_raises_on_empty_sequence() -> None:
+    """``MemoryFragmentStorage.resolve_target`` rejects an empty target sequence."""
+    storage = MemoryFragmentStorage()
+
+    with pytest.raises(StreamlitAPIException) as exc_info:
+        storage.resolve_target([])
+
+    assert exc_info.value.error_id == "rerun-empty-scope"
+
+
+@patch("streamlit.runtime.fragment.get_script_run_ctx", return_value=None)
+def test_fragment_returns_none_without_script_run_ctx(
+    _mock_get_ctx: MagicMock,
+) -> None:
+    """Calling a fragment outside a ``ScriptRunContext`` returns ``None`` without running."""
+    called = False
+
+    @fragment
+    def my_fragment() -> str:
+        nonlocal called
+        called = True
+        return "value"
+
+    assert my_fragment() is None
+    assert called is False

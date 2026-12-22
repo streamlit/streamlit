@@ -236,3 +236,10 @@ class ConfigOptionTest(unittest.TestCase):
         """Deprecated options must declare both expiration date and deprecation text."""
         with pytest.raises(ValueError, match=f"{required_field} is required"):
             ConfigOption("section.name", deprecated=True, **option_kwargs)
+
+
+def test_config_option_value_is_none_before_initialization() -> None:
+    """Accessing ``value`` on a ``ConfigOption`` with no value getter returns ``None``."""
+    option = ConfigOption("mysection.unsetOption")
+    option._get_val_func = None
+    assert option.value is None

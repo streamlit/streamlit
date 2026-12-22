@@ -19,7 +19,9 @@ from __future__ import annotations
 import json
 
 import streamlit as st
+from streamlit.proto.Block_pb2 import Block
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.runtime.agent.tree import Node, _keep_existing_children
 from tests.streamlit.runtime.agent.snapshot_test_case import (
     SnapshotCase,
     _by_type,
@@ -197,3 +199,13 @@ class DeltaTreeTest(SnapshotCase):
         assert _one(document, "markdown")["props"]["body"] == "shown"
         assert _by_type(document, "button") == []
         assert document["actions"] == []
+
+
+def test_keep_existing_children_returns_false_when_incoming_has_no_block() -> None:
+    """An incoming container placeholder without a block does not adopt an existing block's children."""
+    existing_block = Block()
+    existing_block.vertical.SetInParent()
+    existing = Node(block=existing_block)
+    incoming = Node(block=None)
+
+    assert _keep_existing_children(existing, incoming) is False

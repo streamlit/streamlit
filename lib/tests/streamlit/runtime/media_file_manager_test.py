@@ -1126,3 +1126,39 @@ def test_read_file_needs_a_storage_that_can_return_files() -> None:
     assert manager.can_read_files is False
     with pytest.raises(MediaFileStorageError):
         manager.read_file("0" * 32)
+
+
+@mock.patch(
+    "streamlit.runtime.media_file_manager._get_session_id",
+    MagicMock(return_value="mock_session"),
+)
+def test_remove_deferred_skips_stale_session_index_entries() -> None:
+    """``remove_deferred`` removes matching callables while leaving dangling session entries intact."""
+    manager = MediaFileManager(MemoryMediaFileStorage("/media"))
+    file_id = manager.add_deferred(lambda: b"data", "text/plain", "1.2.3")
+
+    # Inject a dangling file_id in the session index that has no callable entry.
+    manager._deferred_ids_by_session["mock_session"].add("stale-file-id")
+    manager.remove_deferred("1.2.3")
+
+    assert file_id not in manager._deferred_callables
+    assert "stale-file-id" in manager._deferred_ids_by_session["mock_session"]
+
+
+@mock.patch(
+    "streamlit.runtime.media_file_manager._get_session_id",
+    MagicMock(return_value="mock_session"),
+)
+def test_drop_deferred_id_handles_missing_records() -> None:
+    """``_drop_deferred_id`` ignores unknown IDs and handles a missing session index."""
+    manager = MediaFileManager(MemoryMediaFileStorage("/media"))
+
+    # Unknown IDs are a no-op.
+    manager._drop_deferred_id("nonexistent-id")
+
+    # Existing callable whose session index entry is already gone still drops cleanly.
+    other_id = manager.add_deferred(lambda: b"more", "text/plain", "1.2.4")
+    del manager._deferred_ids_by_session["mock_session"]
+    manager._drop_deferred_id(other_id)
+
+    assert other_id not in manager._deferred_callables

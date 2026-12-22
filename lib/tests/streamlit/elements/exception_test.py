@@ -854,3 +854,36 @@ def test_exception_group_truncates_children_beyond_max_width() -> None:
     assert any("width-child-0" in row for row in rows)
     assert any(f"width-child-{_EXCEPTION_GROUP_MAX_WIDTH - 1}" in row for row in rows)
     assert not any(f"width-child-{_EXCEPTION_GROUP_MAX_WIDTH}" in row for row in rows)
+
+
+def test_traceback_has_frames_checks_cause_and_context() -> None:
+    """``_traceback_has_frames`` walks ``__cause__`` and unsuppressed ``__context__`` when the outer stack is empty."""
+    user_frame = traceback.FrameSummary("/app/user.py", 12, "run")
+
+    def _chained_tbe(*, explicit_cause: bool) -> traceback.TracebackException:
+        try:
+            try:
+                raise ValueError("inner")
+            except ValueError as inner:
+                if explicit_cause:
+                    raise RuntimeError("outer") from inner
+                raise RuntimeError("outer")
+        except RuntimeError as exc:
+            tbe = traceback.TracebackException.from_exception(exc)
+        tbe.stack[:] = []
+        return tbe
+
+    cause_tbe = _chained_tbe(explicit_cause=True)
+    assert cause_tbe.__cause__ is not None
+    cause_tbe.__cause__.stack[:] = traceback.StackSummary.from_list([user_frame])
+    assert _traceback_has_frames(cause_tbe) is True
+
+    context_tbe = _chained_tbe(explicit_cause=False)
+    assert context_tbe.__cause__ is None
+    assert context_tbe.__context__ is not None
+    context_tbe.__context__.stack[:] = traceback.StackSummary.from_list([user_frame])
+    assert _traceback_has_frames(context_tbe) is True
+
+    # Suppressed __context__ is not walked.
+    context_tbe.__suppress_context__ = True
+    assert _traceback_has_frames(context_tbe) is False

@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -93,3 +95,16 @@ class PageHelperFunctionTests(unittest.TestCase):
     )
     def test_page_icon_and_name(self, path_str, expected):
         assert source_util.page_icon_and_name(Path(path_str)) == expected
+
+
+def test_open_python_file_falls_back_to_utf8_when_tokenize_open_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``open_python_file`` falls back to UTF-8 ``open`` if ``tokenize.open`` is absent."""
+    script = tmp_path / "sample.py"
+    script.write_text('x = "héllo"\n', encoding="utf-8")
+
+    monkeypatch.setitem(sys.modules, "tokenize", types.SimpleNamespace())
+    with source_util.open_python_file(str(script)) as handle:
+        assert handle.read() == 'x = "héllo"\n'

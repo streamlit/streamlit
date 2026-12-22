@@ -2050,6 +2050,32 @@ class BidiComponentTriggerCallbackTest(DeltaGeneratorTestCase):
         # The callback should have been called since we have a non-None value
         self.range_trigger_cb.assert_called_once()
 
+    def test_rerun_surfaces_trigger_payloads_on_component_result(self) -> None:
+        """Re-rendering after trigger updates exposes valid per-event values and ignores malformed entries."""
+        agg_id = _make_trigger_id(self.component_id, "events")
+        ws = WidgetState(id=agg_id)
+        ws.json_trigger_value = json.dumps(
+            [
+                {"event": "range", "value": 42},
+                "malformed_non_dict",
+                {"event": 123, "value": "ignored_non_str_event"},
+            ]
+        )
+        self.script_run_ctx.session_state.on_script_will_rerun(
+            WidgetStates(widgets=[ws])
+        )
+        # Clear per-run widget ID tracking to simulate the next script rerun.
+        self.script_run_ctx.shared.reset()
+
+        result = st._bidi_component(
+            self.COMPONENT_NAME,
+            on_range_change=self.range_trigger_cb,
+            on_text_change=self.text_trigger_cb,
+        )
+
+        assert result["range"] == 42
+        assert result["text"] is None
+
     def test_deserializer_lambda_handles_edge_cases(self):
         """Test the deserializer lambda function directly with various edge cases."""
         # This test is now updated to test the new handle_deserialize function

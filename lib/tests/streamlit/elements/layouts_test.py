@@ -21,6 +21,7 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.dialog_decorator import dialog_decorator
+from streamlit.elements.lib.mutable_status_container import StatusContainer
 from streamlit.errors import (
     FragmentHandledException,
     StreamlitAPIException,
@@ -3387,3 +3388,34 @@ def test_popover_size_is_available_on_apptest_block() -> None:
     assert (
         popover_block.proto.popover.size == ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL
     )
+
+
+def test_status_update_without_script_run_ctx_skips_enqueue() -> None:
+    """``StatusContainer.update()`` updates local state without enqueueing when no context exists."""
+    status = StatusContainer(
+        root_container=RootContainer.MAIN,
+        cursor=None,
+        parent=None,
+        block_type="expandable",
+    )
+    proto = BlockProto()
+    proto.expandable.label = "Running"
+    status._current_proto = proto
+    status._delta_path = [RootContainer.MAIN, 0]
+    status._current_state = "running"
+
+    with (
+        patch(
+            "streamlit.elements.lib.mutable_status_container.get_script_run_ctx",
+            return_value=None,
+        ),
+        patch(
+            "streamlit.elements.lib.mutable_status_container.enqueue_message"
+        ) as mock_enqueue,
+    ):
+        status.update(label="Done", expanded=False, state="complete")
+
+    mock_enqueue.assert_not_called()
+    assert status._current_state == "complete"
+    assert status._current_expanded is False
+    assert status._current_proto.expandable.label == "Done"

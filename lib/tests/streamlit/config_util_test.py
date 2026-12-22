@@ -1707,3 +1707,40 @@ def test_dump_toml_value_round_trips_config_options(attribute: str) -> None:
         # isinstance() treats bool as int, so compare types directly.
         assert type(parsed) is type(raw), option.key
         assert parsed == raw, option.key
+
+
+@patch("click.secho")
+def test_show_config_strips_leading_empty_line_in_paragraph(
+    patched_echo: MagicMock,
+) -> None:
+    """``show_config`` drops a leading blank line produced inside a description paragraph."""
+    option = ConfigOption(
+        key="server.exampleOption",
+        description="First paragraph.\n\n\nSecond paragraph.",
+        default_val="value",
+        type_=str,
+    )
+
+    config_util.show_config(
+        {"server": "Server settings."}, {"server.exampleOption": option}
+    )
+
+    [(args, _)] = patched_echo.call_args_list
+    output = re.sub(r"\x1b[^m]*m", "", args[0])
+    assert "# First paragraph.\n# \n# Second paragraph.\n" in output
+    assert "# \n# \n" not in output
+
+
+def test_validate_theme_section_recursive_initializes_missing_sidebar_key() -> None:
+    """``_validate_theme_section_recursive`` creates ``sidebar`` in an empty filtered dict."""
+    filtered_parent: dict[str, object] = {}
+    config_util._validate_theme_section_recursive(
+        section_configs={"sidebar": {"primaryColor": "#ff0000"}},
+        section_path="light",
+        file_path_or_url="theme.toml",
+        section_options={"primaryColor"},
+        filtered_parent=filtered_parent,
+        allow_sidebar_subsection=True,
+    )
+
+    assert filtered_parent == {"sidebar": {"primaryColor": "#ff0000"}}
