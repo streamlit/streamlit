@@ -20,7 +20,7 @@ The reader is a **developer unfamiliar with the implementation context** who is 
 1. **Explain intent, not mechanics** — don't restate what the code does; explain *why* or *what would go wrong without it*.
 2. **Lead with the main idea** — the first sentence should state the rule or intent; put mechanics, edge cases, and exceptions after. A comment can be concise and accurate yet still bury the point by opening with the mechanics.
 3. **Concise wins** — shorter comments are easier to understand. If a 4-line comment can be 2 lines, make it 2.
-4. **Use a list for multiple cases** — when a comment enumerates several conditions, outcomes, or steps, a bulleted list (`-`) is usually easier to scan than the same content packed into prose. Lead with a one-line summary, then list the cases.
+4. **Reorganize dense prose before reaching for a list** — a hard-to-read comment usually mixes topics or has sentences in the wrong place. Split it by topic, move each sentence next to the one it belongs with, and lead with the point. Bullets strip the connections between sentences, so they don't make connected reasoning easier to read. Use a list only for short, parallel, independent items, such as steps, options, or cases of about a line each.
 5. **Avoid jargon without context** — if a term is project-specific (e.g. "delta path", "fragment path", "DG"), either define it briefly or use a more descriptive phrase.
 6. **Names should stand alone** — a test name or function name should communicate what it does without needing to read the docstring.
 7. **Comment non-obvious logic, not the obvious** — skip comments that restate the code (`# increment counter`), but flag genuinely complex or non-obvious logic that has *no* explanatory comment. Likewise, flag a function whose purpose isn't clear from its name and signature and that lacks a brief docstring; leave self-explanatory functions undocumented.
@@ -36,7 +36,7 @@ The reader is a **developer unfamiliar with the implementation context** who is 
    - Could it be shorter without losing meaning?
    - Does it explain the "why" or just the "what"?
    - Does the first sentence state the main idea, or does it bury it under mechanics?
-   - If it enumerates several cases, would a bulleted list scan better than prose?
+   - If it is dense, does it mix topics or put sentences in the wrong place? Would reorganizing it read better than a list? (Use a list only for short, parallel, independent items.)
    - Is it in passive voice? Would naming the actor and switching to active voice read more directly?
    - For names: does it communicate the purpose without reading the body?
 3. **Also scan for missing documentation**: is there complex or non-obvious logic with no explanatory comment, or a function whose purpose isn't clear from its signature and that has no docstring? Any comment or docstring you propose adding must itself follow the principles above — lead with the intent, stay concise, use active voice, and don't narrate the obvious.
@@ -64,7 +64,9 @@ Produce findings, grouped by file. For each item, give the location (file and li
 - "Pass through" / "falls through" without saying what happens instead
 - Passive voice that hides the actor (e.g. "a new id is received", "completions that are reported") where active voice would read more directly
 - Multi-line comments where one line would suffice
-- Several conditions/outcomes packed into prose that would scan better as a bulleted list
+- Dense prose that mixes topics or buries its point (reorganize it by topic rather than converting it to bullets)
+- Several short, parallel, independent items (steps, options, one-line cases) packed into a sentence that would scan better as a list
+- Bullets that hold connected reasoning, where each point depends on the one before it and a short paragraph would read better
 - Comments that were correct when written but now describe deleted/changed behavior
 - Reference comments (spec, RFC, issue number) that aren't needed to understand the code, or that point somewhere a reader can't reach (dead links, private/internal tickets or docs) — flag them, proposing to drop the unneeded ones and repoint the rest to a public GitHub issue or an in-repo spec
 
