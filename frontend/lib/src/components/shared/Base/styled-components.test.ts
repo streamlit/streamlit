@@ -14,13 +14,26 @@
  * limitations under the License.
  */
 
-import { lightTheme } from "~lib/theme/themeConfigs"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import {
+  getPopoverContainerStyle,
   getSecondaryIconButtonColorStyles,
   SECONDARY_ICON_DISABLED_SELECTOR,
   SECONDARY_ICON_HOVER_SELECTOR,
 } from "./styled-components"
+
+describe("getPopoverContainerStyle", () => {
+  it.each([
+    ["light", lightTheme.emotion],
+    ["dark", darkTheme.emotion],
+  ])(
+    "sets the %s theme's text color, since overlays don't inherit it",
+    (_name, theme) => {
+      expect(getPopoverContainerStyle(theme).color).toBe(theme.colors.bodyText)
+    }
+  )
+})
 
 describe("getSecondaryIconButtonColorStyles", () => {
   const theme = lightTheme.emotion

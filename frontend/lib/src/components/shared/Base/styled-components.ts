@@ -84,6 +84,10 @@ export const getPopoverContainerStyle = (
 
     // Only show shadow in light mode
     boxShadow: lightBackground ? theme.shadows.popover : theme.shadows.none,
+
+    // Overlays render in a portal, so they don't inherit the text color of
+    // the surface they opened from.
+    color: theme.colors.bodyText,
   }
 }
 

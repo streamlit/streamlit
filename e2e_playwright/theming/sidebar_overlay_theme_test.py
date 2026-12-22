@@ -53,3 +53,18 @@ def test_sidebar_popover_uses_sidebar_text_color(app: Page):
     expect(app.get_by_test_id("stMain").get_by_text("Main area text")).not_to_have_css(
         "color", SIDEBAR_TEXT_COLOR_RGB
     )
+
+
+@pytest.mark.usefixtures("configure_sidebar_theme")
+def test_sidebar_date_calendar_uses_sidebar_text_color(app: Page):
+    """A sidebar date calendar renders in a portal, but its days use the sidebar
+    theme's text color.
+    """
+    date_input = app.get_by_test_id("stSidebar").get_by_test_id("stDateInput")
+    date_input.get_by_role("spinbutton").first.click()
+
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    day = calendar.get_by_text("15", exact=True)
+    expect(day).to_be_visible()
+    expect(calendar).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)
+    expect(day).to_have_css("color", SIDEBAR_TEXT_COLOR_RGB)

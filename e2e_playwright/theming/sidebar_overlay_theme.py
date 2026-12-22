@@ -12,9 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import datetime as dt
+
 import streamlit as st
 
 st.write("Main area text")
 
-with st.sidebar, st.popover("Sidebar popover"):
-    st.markdown("Markdown inside the sidebar popover")
+with st.sidebar:
+    with st.popover("Sidebar popover"):
+        st.markdown("Markdown inside the sidebar popover")
+    st.date_input("Sidebar date", dt.date(2026, 12, 22))
