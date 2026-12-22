@@ -108,7 +108,9 @@ jobs:
         if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/setup_automation
 
-      - name: Slack notification - PR creation failed
+      - name: Slack notification - PR request failed
+        # Fires when the lock changed but this run failed before requesting the PR.
+        # Publish failures show only as a failed Publish Bot PRs run.
         if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}

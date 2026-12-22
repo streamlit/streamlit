@@ -410,9 +410,9 @@ jobs:
             }
 
             const labels = ['change:docs', 'impact:internal'];
-            // Only PRs targeting develop are marked as bot PRs; this workflow
-            // can also target a source PR's base branch.
-            if (baseBranch === 'develop') {
+            // Only weekly PRs against develop are bot PRs. A PR-scoped run builds on the
+            // source PR's head, so its PR also contains the source PR's commits.
+            if (!sourcePrNumber && baseBranch === 'develop') {
               labels.push('bot-pr');
             }
 

@@ -22,7 +22,7 @@ inputs:
     required: false
     default: "develop"
   supersedes_branch_prefix:
-    description: "When set, the publisher closes open bot PRs whose branch starts with this prefix after opening the new PR."
+    description: "When set, the publisher closes its own open `bot-pr` PRs whose branch starts with this prefix after opening the new PR. The prefix must have at least 8 characters and be a prefix of `branch`."
     required: false
     default: ""
   slack_notification:

@@ -112,8 +112,9 @@ jobs:
 
       # To avoid spamming Slack, only send notifications if updates were needed & not a dry run
 
-      - name: Slack notification - PR creation failed
-        # Failure slack indicates updates were needed but PR was not created successfully
+      - name: Slack notification - PR request failed
+        # Fires when updates were needed but this run failed before requesting the PR.
+        # Publish failures show only as a failed Publish Bot PRs run.
         if: ${{ failure() && steps.check-updates.outputs.updates_needed == 'true' && inputs.dry_run != true }}
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
