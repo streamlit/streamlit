@@ -97,15 +97,24 @@ describe("PlotlyChart CustomTheme", () => {
           chartCategoricalColors: ["#aa0000", "#00aa00"],
         },
       }
-      // #000001, #000002 and #000003 are CATEGORY_0, CATEGORY_1 and CATEGORY_2
-      const spec = JSON.stringify(["#000001", "#000002", "#000003"])
+      // #000001 to #000010 are CATEGORY_0 to CATEGORY_9, the colorway that
+      // the Python template sets.
+      const colorway = Array.from(
+        { length: 10 },
+        (_, index) => `#0000${String(index + 1).padStart(2, "0")}`
+      )
+      const spec = JSON.stringify({
+        layout: { template: { layout: { colorway } } },
+      })
       const result = replaceTemporaryColors(
         spec,
         shortPaletteTheme,
         "streamlit"
       )
 
-      expect(JSON.parse(result)).toEqual(["#aa0000", "#00aa00", "#aa0000"])
+      expect(JSON.parse(result).layout.template.layout.colorway).toEqual(
+        Array.from({ length: 5 }, () => ["#aa0000", "#00aa00"]).flat()
+      )
     })
 
     it("replaces categorical colors for default theme", () => {
