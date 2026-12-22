@@ -21,8 +21,8 @@ problems:
 
 - **`get_active_session()` breaks.** Once there are two sessions, Snowpark's
   `get_active_session()` raises "more than one active session". On SiS container runtimes,
-  the runtime's replacement logs in again instead, which takes about 2.2 s per call. This
-  affects any app or library code that calls it.
+  the runtime's replacement logs in again instead. This affects any app or library code
+  that calls it.
 - **Workarounds break other features.** To avoid this, apps and frameworks cache the
   session themselves, usually in `st.session_state`. For example, a Snowflake data science
   framework calls its session getter dozens of times per run and keeps one session per
@@ -114,8 +114,7 @@ it, and forgetting it brings back the failures above without an error. An opt-ou
 needed either, because building a separate session takes one line.
 
 **A session or connection pool.** Sessions over one connection add no isolation of
-server-side state, and extra connections each cost a login, about 2.45 s on SiS container
-runtimes. A benchmark of 1 to 16 concurrent threads found no difference in query time
+server-side state, and extra connections each cost a login. A benchmark of 1 to 16 concurrent threads found no difference in query time
 between one shared session and a session per thread, so a pool wouldn't make queries
 faster.
 
