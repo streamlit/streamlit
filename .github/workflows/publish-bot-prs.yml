@@ -210,7 +210,7 @@ jobs:
             const { REQUESTS_DIR, WORKFLOW_NAME, RUN_URL } = process.env;
             const appLogin = 'streamlit-automation[bot]';
             // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
-            // This workflow adds the ai-final-review trigger label itself.
+            // This workflow adds the autofix and ai-final-review trigger labels itself.
             const isAllowedLabel = (label) =>
               typeof label === 'string' &&
               (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
@@ -392,15 +392,17 @@ jobs:
                 }
               }
 
-              // `ai-final-review` starts the AI final review, which only bot PRs get. A label
-              // added with the App token starts that workflow; one added with GITHUB_TOKEN
-              // wouldn't. `autofix` is left to maintainers: autofix.yml runs the PR's code with
-              // a write token, which could approve this PR as github-actions[bot].
-              const triggerLabels = request.labels.includes('bot-pr') ? ['ai-final-review'] : [];
-              const labels = [...new Set([...request.labels, ...triggerLabels])];
-              if (labels.length > 0) {
-                await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels });
-              }
+              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
+              // and `ai-final-review` starts the AI final review, which only bot PRs get.
+              // Labels added with the App token start those workflows; labels added with
+              // GITHUB_TOKEN wouldn't.
+              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: pr.number,
+                labels: [...new Set([...request.labels, ...triggerLabels])],
+              });
 
               const closed = superseded.length > 0 ? `, closed ${superseded.join(', ')}` : '';
               return { branch, result: `Opened ${pr.html_url}${closed}` };
