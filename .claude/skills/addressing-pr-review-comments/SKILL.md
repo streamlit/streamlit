@@ -1,6 +1,8 @@
 ---
 name: addressing-pr-review-comments
 description: Address all valid review comments on a PR for the current branch in the streamlit/streamlit repo. Covers both inline review comments and general PR (issue) comments. Use when a PR has reviewer feedback to address, including code changes, style fixes, and documentation updates.
+metadata:
+  internal: "true"
 ---
 
 # Address PR Comments

@@ -1,6 +1,8 @@
 ---
 name: writing-spec
 description: Writes product and tech specs for new Streamlit features. Use when designing new API commands, widgets, or significant changes that need team review before implementation.
+metadata:
+  internal: "true"
 ---
 
 # Writing product or tech specs

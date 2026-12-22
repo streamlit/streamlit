@@ -1,6 +1,8 @@
 ---
 name: implementing-bug-fix
 description: Implements a bug fix from a GitHub issue URL or ID, or auto-selects the next feasible confirmed P0-P3 bug. Researches and reproduces the bug, plans, implements, tests, and creates a merge-ready PR. Use when asked to fix a bug, implement a bugfix, or run /implementing-bug-fix.
+metadata:
+  internal: "true"
 ---
 
 # Implementing bug fix

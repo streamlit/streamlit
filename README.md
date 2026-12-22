@@ -84,6 +84,8 @@ Run [`streamlit skills`](https://docs.streamlit.io/develop/api-reference/cli/ski
 your project folder. It installs our expert skills for Claude Code and any agent that
 reads the shared `.agents` skills folder, matched to your Streamlit version. So your agent
 follows current best practices instead of whatever it memorized two versions ago.
+Prefer a cross-agent installer? `npx skills add streamlit/streamlit --skill developing-with-streamlit`
+adds the same skill.
 
 Then ask, and mention Streamlit so the agent picks up the skills (in Claude Code,
 `/developing-with-streamlit` works too):
