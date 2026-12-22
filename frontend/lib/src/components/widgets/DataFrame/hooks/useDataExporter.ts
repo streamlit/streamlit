@@ -36,6 +36,8 @@ const CSV_ESCAPE_CHAR = '"'
 const CSV_ROW_DELIMITER = "\n"
 // Used to indicate Unicode encoding of a text file (for excel compatibility)
 const CSV_UTF8_BOM = "\ufeff"
+// Maximum batch length in UTF-16 code units. An oversized row gets its own write.
+const CSV_BATCH_LENGTH = 65_536
 // Regex to check if a value contains special characters that need to be escaped
 const CSV_SPECIAL_CHARS_REGEX = new RegExp(
   `[${[CSV_DELIMITER, CSV_QUOTE_CHAR, CSV_ROW_DELIMITER].join("")}]`
@@ -88,6 +90,7 @@ type DataExporterReturn = {
  * @param getCellContent - Reads a cell through glide-data-grid.
  * @param columns - Table columns to export.
  * @param numRows - Number of rows in the current table state.
+ * @param maxBatchLength - Maximum batch length in UTF-16 code units.
  *
  * @returns Resolves after all CSV data has been written.
  */
@@ -98,7 +101,8 @@ async function writeCsv(
   },
   getCellContent: DataEditorProps["getCellContent"],
   columns: BaseColumn[],
-  numRows: number
+  numRows: number,
+  maxBatchLength = CSV_BATCH_LENGTH
 ): Promise<void> {
   const textEncoder = new TextEncoder()
 
@@ -111,6 +115,7 @@ async function writeCsv(
     .map(column => column.name)
   await writable.write(textEncoder.encode(toCsvRow(headers)))
 
+  let batch = ""
   for (let row = 0; row < numRows; row++) {
     const rowData: unknown[] = []
     // Button columns are skipped because they are not exportable, but we still
@@ -120,8 +125,16 @@ async function writeCsv(
       if (column.kind === "button") return
       rowData.push(column.getCellValue(getCellContent([col, row])))
     })
-    // Write row to CSV:
-    await writable.write(textEncoder.encode(toCsvRow(rowData)))
+    const csvRow = toCsvRow(rowData)
+    if (batch.length > 0 && batch.length + csvRow.length > maxBatchLength) {
+      await writable.write(textEncoder.encode(batch))
+      batch = ""
+    }
+    batch += csvRow
+  }
+
+  if (batch.length > 0) {
+    await writable.write(textEncoder.encode(batch))
   }
 
   await writable.close()
@@ -181,11 +194,13 @@ function useDataExporter(
           close: async () => {},
         })
 
+        // Keep one row per write because TextDecoder strips a leading BOM from each chunk.
         await writeCsv(
           inMemoryWriter.getWriter(),
           getCellContent,
           columns,
-          numRows
+          numRows,
+          1
         )
 
         // Fallback to the old browser download method:

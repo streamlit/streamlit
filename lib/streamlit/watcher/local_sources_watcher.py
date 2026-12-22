@@ -14,10 +14,13 @@
 
 from __future__ import annotations
 
+import _imp
 import os
 import sys
 import threading
+import time
 import weakref
+from importlib import _bootstrap
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 from streamlit import config, env_util, file_util
@@ -61,6 +64,14 @@ _pending_evictions_lock: Final = threading.Lock()
 # session's script thread. Maps path -> (modification time, queued names); a
 # new modification time replaces the entry.
 _queued_evictions_by_path: Final[dict[str, tuple[float, set[str]]]] = {}
+
+# How long a flush waits for other threads to finish importing the modules it
+# removes, and how often it checks. Python's import system raises KeyError if a
+# module leaves sys.modules while a thread is importing it or one of its
+# submodules. After the timeout the flush removes the modules anyway, so an
+# import that never finishes can't block every session's next run.
+_IMPORT_WAIT_TIMEOUT_SECONDS: Final = 30.0
+_IMPORT_WAIT_POLL_SECONDS: Final = 0.01
 
 
 class LocalSourcesWatcher:
@@ -194,11 +205,12 @@ class LocalSourcesWatcher:
             cb(filepath)
 
     def on_script_run(self) -> None:
-        """Hook called by ``ScriptRunner`` at the start of each script run.
+        """Flush deferred ``sys.modules`` evictions before user code runs.
 
-        Runs on the script thread before any user code executes.  Currently
-        flushes deferred ``sys.modules`` evictions so that the watcher thread
-        never mutates ``sys.modules`` while user code is running.
+        ``ScriptRunner`` calls this on the script thread at the start of each
+        run, so the file-watcher thread never mutates ``sys.modules`` during
+        user code. The flush may wait for another thread to finish importing an
+        evicted module.
         """
         self.flush_pending_evictions()
 
@@ -208,24 +220,51 @@ class LocalSourcesWatcher:
         The script thread calls this at the start of a run, before user code,
         so the file-watcher thread does not mutate ``sys.modules`` during user
         code or cache serialization. Every session shares the pending names, so
-        this call also removes modules that other sessions' watchers queued. It
-        does not wait for those sessions to finish their current script.
+        this call also removes modules that other sessions' watchers queued.
+
+        If another thread is importing one of those modules or their
+        submodules, this first waits up to ``_IMPORT_WAIT_TIMEOUT_SECONDS`` for
+        that import to finish. If the timeout expires first, it removes the
+        modules anyway and logs a warning. It does not wait for other sessions
+        to finish their current script.
         """
-        # Hold the lock until the modules are removed, so a concurrent flush
-        # that finds the set empty cannot return before the removal finishes.
-        with _pending_evictions_lock:
-            if not _pending_evictions:
-                return
+        # Most runs find nothing queued. A flush clears the set only after
+        # removing its modules, so an empty check needs no lock here.
+        if not _pending_evictions:
+            return
 
-            prefixes = tuple(f"{name}." for name in _pending_evictions)
-            all_to_evict = set(_pending_evictions)
-            _pending_evictions.clear()
-            for key in list(sys.modules.keys()):
-                if key.startswith(prefixes):
-                    all_to_evict.add(key)
+        deadline = time.monotonic() + _IMPORT_WAIT_TIMEOUT_SECONDS
+        # Unowned module locks this flush already counted once (see
+        # _modules_being_imported). Held weakly, so tracking a lock doesn't
+        # keep it alive in CPython's lock registry.
+        seen_unowned_locks: weakref.WeakSet[Any] = weakref.WeakSet()
+        while True:
+            # Hold the lock until the modules are removed, so a concurrent
+            # flush that finds the set empty cannot return before the removal
+            # finishes. The names stay queued while this flush waits, so
+            # concurrent flushes wait too.
+            with _pending_evictions_lock:
+                if not _pending_evictions:
+                    return
 
-            for name in all_to_evict:
-                sys.modules.pop(name, None)
+                timed_out = time.monotonic() >= deadline
+                importing = _evict_unless_importing(
+                    _pending_evictions, seen_unowned_locks, force=timed_out
+                )
+                if timed_out or not importing:
+                    _pending_evictions.clear()
+                    break
+
+            time.sleep(_IMPORT_WAIT_POLL_SECONDS)
+
+        if importing:
+            _LOGGER.warning(
+                "Hot reload stopped waiting after %g seconds for another thread "
+                "to finish importing %s, so that import may fail with a "
+                "KeyError. Move slow top-level code into functions.",
+                _IMPORT_WAIT_TIMEOUT_SECONDS,
+                ", ".join(sorted(importing)),
+            )
 
     def close(self) -> None:
         for wm in self._watched_modules.values():
@@ -468,6 +507,102 @@ def _queue_evictions(changed_path: str, module_names: set[str]) -> None:
                 queued_names | module_names,
             )
         _pending_evictions.update(module_names)
+
+
+def _evict_unless_importing(
+    names: set[str], seen_unowned_locks: weakref.WeakSet[Any], *, force: bool
+) -> list[str]:
+    """Remove ``names`` and their submodules from ``sys.modules``.
+
+    Skip the removal while another thread is importing a module in that tree,
+    unless ``force`` is set. Return the modules other threads are importing.
+    """
+    prefixes = tuple(f"{name}." for name in names)
+    evicted: list[Any] = []
+    # Hold the global import lock so no import can start between the check and
+    # the removal: imports fetch their module lock under it. Imports that
+    # fetched their lock just before are handled in _modules_being_imported.
+    # Finders also search under this lock, so the flush timeout doesn't bound
+    # this call.
+    _imp.acquire_lock()
+    try:
+        importing = _modules_being_imported(names, prefixes, seen_unowned_locks)
+        if force or not importing:
+            evicted = [
+                sys.modules.pop(key, None)
+                for key in list(sys.modules)
+                if key in names or key.startswith(prefixes)
+            ]
+    finally:
+        _imp.release_lock()
+    # Drop the removed modules only after releasing the import lock, so none
+    # is deallocated (running arbitrary __del__ code) while it is held.
+    del evicted
+    return importing
+
+
+def _modules_being_imported(
+    names: set[str],
+    prefixes: tuple[str, ...],
+    seen_unowned_locks: weakref.WeakSet[Any],
+) -> list[str]:
+    """Return the modules in the evicted tree that should delay the eviction.
+
+    These are the modules another thread is importing, plus those whose
+    unowned lock this flush sees for the first time, because an importer may
+    be about to acquire it.
+
+    While a thread loads module ``N``, it holds CPython's lock for ``N``,
+    including during both steps that raise KeyError if ``sys.modules`` loses
+    an entry:
+
+    - Popping ``N`` from ``sys.modules`` after running its code.
+    - Reading package ``P`` from ``sys.modules`` while importing ``P.child``.
+      Only the child's lock is held then, so children that aren't in
+      ``sys.modules`` yet count too.
+
+    A lock nobody owns counts only the first time this flush sees it:
+
+    - An importer may have fetched the lock but not acquired it yet. Removing
+      modules before it acquires the lock is safe, because it checks
+      ``sys.modules`` again. But it acquires the lock and checks for its
+      parent package without the global import lock, so it could do both
+      while this flush removes modules. Counting the lock once gives it one
+      poll interval to take it.
+    - Counting it every time would stall the flush until the timeout, because
+      Python 3.15 keeps a failed import's lock alive while its exception is
+      referenced.
+
+    This is best effort: an importer paused for longer than one poll between
+    fetching and acquiring the lock can still fail.
+
+    The caller must hold the global import lock, which guards the lock registry.
+    """
+    module_locks = getattr(_bootstrap, "_module_locks", None)
+    if not isinstance(module_locks, dict):
+        # The import system doesn't expose its module locks, so don't wait.
+        return []
+
+    current_thread_id = threading.get_ident()
+    importing = []
+    # Iterate over a copy: releasing the last reference to a lock removes
+    # its registry entry.
+    for name, lock_ref in list(module_locks.items()):
+        if name not in names and not name.startswith(prefixes):
+            continue
+        lock = lock_ref()
+        if lock is None:
+            continue
+        owner = getattr(lock, "owner", None)
+        if owner == current_thread_id:
+            # This thread's own import can't finish while it waits here.
+            continue
+        if owner is None:
+            if lock in seen_unowned_locks:
+                continue
+            seen_unowned_locks.add(lock)
+        importing.append(name)
+    return importing
 
 
 def get_module_paths(module: ModuleType) -> set[str]:

@@ -19,6 +19,7 @@ import json
 import pickle  # noqa: S403
 from collections.abc import (
     Callable,
+    Collection,
     Iterator,
     KeysView,
     Mapping,
@@ -90,6 +91,9 @@ _LOGGER: Final = get_logger(__name__)
 if TYPE_CHECKING:
     from streamlit.runtime.scriptrunner import RerunData
     from streamlit.runtime.session_manager import SessionManager
+
+
+MISSING_SESSION_STATE_VALUE: Final = object()
 
 
 STREAMLIT_INTERNAL_KEY_PREFIX: Final = "$$STREAMLIT_INTERNAL_KEY"
@@ -364,12 +368,28 @@ class KeyIdMapper:
 
     _key_id_mapping: dict[str, str] = field(default_factory=dict)
     _id_key_mapping: dict[str, str] = field(default_factory=dict)
+    # Keep only reverse mappings that do not match the current forward ID.
+    _previous_ids_by_key: dict[str, set[str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        self._rebuild_previous_ids()
 
     def __contains__(self, key: str) -> bool:
         return key in self._key_id_mapping
 
-    def __setitem__(self, key: str, widget_id: Any) -> None:
+    def __setitem__(self, key: str, widget_id: str) -> None:
+        previous_id = self._key_id_mapping.get(key)
+        previous_key = self._id_key_mapping.get(widget_id)
+        if previous_id == widget_id and previous_key == key:
+            return
+
         self._key_id_mapping[key] = widget_id
+        if previous_id is not None and self._id_key_mapping.get(previous_id) == key:
+            self._previous_ids_by_key.setdefault(key, set()).add(previous_id)
+        if previous_key is not None:
+            self._discard_previous_id(previous_key, widget_id)
         self._id_key_mapping[widget_id] = key
 
     def __delitem__(self, key: str) -> None:
@@ -382,6 +402,11 @@ class KeyIdMapper:
     def set_key_id_mapping(self, key_id_mapping: dict[str, str]) -> None:
         self._key_id_mapping = key_id_mapping
         self._id_key_mapping = {v: k for k, v in key_id_mapping.items()}
+        self._previous_ids_by_key.clear()
+
+    def get_previous_ids(self, key: str) -> Collection[str]:
+        """Return IDs that still map back to the key after a remap."""
+        return self._previous_ids_by_key.get(key, ())
 
     def get_id_from_key(self, key: str, default: str | None = None) -> str | None:
         return self._key_id_mapping.get(key, default)
@@ -392,15 +417,30 @@ class KeyIdMapper:
     def update(self, other: KeyIdMapper) -> None:
         self._key_id_mapping.update(other._key_id_mapping)
         self._id_key_mapping.update(other._id_key_mapping)
+        self._rebuild_previous_ids()
 
     def clear(self) -> None:
         self._key_id_mapping.clear()
         self._id_key_mapping.clear()
+        self._previous_ids_by_key.clear()
 
     def delete(self, key: str) -> None:
-        widget_id = self._key_id_mapping[key]
-        del self._key_id_mapping[key]
-        del self._id_key_mapping[widget_id]
+        widget_id = self._key_id_mapping.pop(key)
+        reverse_key = self._id_key_mapping.pop(widget_id)
+        self._discard_previous_id(reverse_key, widget_id)
+
+    def _rebuild_previous_ids(self) -> None:
+        self._previous_ids_by_key.clear()
+        for widget_id, key in self._id_key_mapping.items():
+            if self._key_id_mapping.get(key) != widget_id:
+                self._previous_ids_by_key.setdefault(key, set()).add(widget_id)
+
+    def _discard_previous_id(self, key: str, widget_id: str) -> None:
+        previous_ids = self._previous_ids_by_key.get(key)
+        if previous_ids is not None:
+            previous_ids.discard(widget_id)
+            if not previous_ids:
+                del self._previous_ids_by_key[key]
 
 
 @dataclass(slots=True)
@@ -737,6 +777,47 @@ class SessionState:
                     pass
 
         return state
+
+    def get_filtered_value(self, key: str) -> Any:
+        """Read one visible key or return ``MISSING_SESSION_STATE_VALUE``."""
+        previous_ids = self._key_id_mapper.get_previous_ids(key)
+        if previous_ids and (
+            len(previous_ids)
+            > len(self._old_state)
+            + len(self._new_widget_state.states)
+            + len(self._new_session_state)
+            or any(
+                (
+                    previous_id in self._old_state
+                    or previous_id in self._new_widget_state.states
+                    or previous_id in self._new_session_state
+                )
+                and is_keyed_element_id(previous_id)
+                and not _is_internal_key(previous_id)
+                for previous_id in previous_ids
+            )
+        ):
+            # Preserve the snapshot's choice when older IDs still have state.
+            # Use the snapshot if checking every old ID would cost more.
+            return self.filtered_state.get(key, MISSING_SESSION_STATE_VALUE)
+
+        widget_id = self._get_widget_id(key)
+        if _is_internal_key(widget_id):
+            return MISSING_SESSION_STATE_VALUE
+        if widget_id == key:
+            if is_element_id(key):
+                return MISSING_SESSION_STATE_VALUE
+        elif (
+            not is_keyed_element_id(widget_id)
+            or self._key_id_mapper.id_key_mapping.get(widget_id) != key
+        ):
+            return MISSING_SESSION_STATE_VALUE
+
+        try:
+            value = self._getitem(widget_id, key)
+        except KeyError:
+            return MISSING_SESSION_STATE_VALUE
+        return apply_presenter(self, widget_id, value)
 
     def _keys(self) -> set[str]:
         """All keys active in Session State, with widget keys converted

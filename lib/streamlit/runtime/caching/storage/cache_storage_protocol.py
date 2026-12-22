@@ -85,7 +85,8 @@ class CacheStorageContext:
     ----------
     function_key: str
         A hash computed based on function name and source code decorated
-        by `@st.cache_data`
+        by `@st.cache_data`. With ``scope="session"``, each session gets a
+        different key, so storage keyed by it keeps sessions apart.
 
     function_display_name: str
         The display name of the function that is decorated by `@st.cache_data`

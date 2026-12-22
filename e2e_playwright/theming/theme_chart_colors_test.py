@@ -21,9 +21,10 @@ one module is unsafe under xdist).
 
 import json
 import os
+import re
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
 from e2e_playwright.shared.app_utils import (
@@ -31,6 +32,7 @@ from e2e_playwright.shared.app_utils import (
     expect_no_skeletons,
     reset_hovering,
 )
+from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
 LIGHT_TEXT_COLOR = "#d6246e"
 # Plotly draws the faded text color as an opaque `fill` plus `fill-opacity`, so
@@ -257,3 +259,59 @@ def test_sidebar_section_chart_colors(app: Page, assert_snapshot: ImageCompareFu
         name="custom_chart_colors-sidebar_section",
         image_threshold=0.01,
     )
+
+
+def _expected_tooltip_background(chart: Locator) -> str:
+    """Return the tooltip background expected for a chart.
+
+    That is the background of the chart's nearest painted ancestor at the 95%
+    opacity set in `StyledVegaLiteChartTooltips`.
+    """
+    background = chart.evaluate(
+        """el => {
+            for (; el; el = el.parentElement) {
+                const color = getComputedStyle(el).backgroundColor
+                if (color !== "rgba(0, 0, 0, 0)") return color
+            }
+            return "rgba(0, 0, 0, 0)"
+        }"""
+    )
+    red, green, blue = re.findall(r"\d+", background)[:3]
+    return f"rgba({red}, {green}, {blue}, 0.95)"
+
+
+@pytest.mark.usefixtures("configure_section_chart_colors")
+def test_tooltip_follows_hovered_chart_theme(app: Page):
+    """The shared Vega tooltip uses the theme of the chart under the pointer.
+
+    The sidebar and the main area have different surface colors, so a tooltip
+    styled from the wrong chart has the wrong background.
+    """
+    _prepare_chart_page(app)
+    expand_sidebar(app)
+
+    sidebar_chart = (
+        app.get_by_test_id("stSidebar").get_by_test_id("stVegaLiteChart").first
+    )
+    main_chart = app.get_by_test_id("stMain").get_by_test_id("stVegaLiteChart").first
+    expect(sidebar_chart).to_be_visible()
+    expect(main_chart).to_be_visible()
+
+    sidebar_background = _expected_tooltip_background(sidebar_chart)
+    main_background = _expected_tooltip_background(main_chart)
+    assert sidebar_background != main_background
+
+    tooltip = app.locator("#vg-tooltip-element")
+    expect(tooltip).not_to_be_visible()
+    for chart, background in (
+        (sidebar_chart, sidebar_background),
+        (main_chart, main_background),
+        (sidebar_chart, sidebar_background),
+    ):
+        graphics = get_vega_graphics_document(chart)
+        graphics.hover(position={"x": 100, "y": 100}, force=True)
+        # Firefox can drop the first move onto a chart while its hover toolbar
+        # appears, so move again to make Vega report the hovered mark.
+        graphics.hover(position={"x": 102, "y": 102}, force=True)
+        expect(tooltip).to_be_visible()
+        expect(tooltip).to_have_css("background-color", background)

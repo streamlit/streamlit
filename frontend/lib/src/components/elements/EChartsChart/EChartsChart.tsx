@@ -71,6 +71,7 @@ import {
   type EChartsOptionObject,
   mapOptionSeries,
   STREAMLIT_THEME,
+  usesDivergingColorScale,
 } from "./CustomTheme"
 import { useInsideDataZoomWheelGuard } from "./insideDataZoomWheel"
 import { applyLargeDataDefaults } from "./largeDataDefaults"
@@ -407,12 +408,23 @@ export function EChartsChart({
   const rendererStr =
     element.renderer === EChartsChartProto.Renderer.SVG ? "svg" : "canvas"
 
+  // A boolean, so `themeArg` (and the `setTheme` effect) changes only when a
+  // new spec flips the default visualMap scale, not on every spec change.
+  const usesDivergingScale = useMemo(
+    () =>
+      element.theme === STREAMLIT_THEME &&
+      option !== null &&
+      usesDivergingColorScale(option),
+    [element.theme, option]
+  )
   const themeArg = useMemo(
     () =>
       element.theme === STREAMLIT_THEME
-        ? buildStreamlitEChartsTheme(theme)
+        ? buildStreamlitEChartsTheme(theme, {
+            divergingColorScale: usesDivergingScale,
+          })
         : undefined,
-    [element.theme, theme]
+    [element.theme, theme, usesDivergingScale]
   )
   // The create effect reads the theme through a ref so that re-theming doesn't
   // recreate the instance; `appliedThemeRef` tracks what the live instance has.
@@ -427,6 +439,7 @@ export function EChartsChart({
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
   } = useEChartsSelections(element, widgetMgr, fragmentId, disabled, option)
@@ -577,10 +590,13 @@ export function EChartsChart({
     instanceGeneration,
   ])
 
-  // Re-theme in place when the app switches between light and dark. ECharts
-  // 6's `setTheme` keeps the current option model, so this avoids the
-  // dispose/re-init flash and the entry-animation replay a recreate would
-  // cause. `"default"` is ECharts' way of reverting to its built-in theme.
+  // Re-theme in place when the app switches between light and dark, or when a
+  // new spec flips the default visualMap scale between sequential and
+  // diverging. ECharts 6's `setTheme` keeps the current option, so this
+  // avoids the dispose/re-init flash and the entry-animation replay a recreate
+  // would cause. On a spec change it runs before the option effect below, in
+  // the same effect flush, so only the new spec is painted. `"default"` is
+  // ECharts' way of reverting to its built-in theme.
   useEffect(() => {
     if (!chartInstance || chartInstance.isDisposed()) {
       return
@@ -594,16 +610,25 @@ export function EChartsChart({
     }
 
     try {
-      chartInstance.setTheme(themeArg ?? "default")
+      // Re-theming rebuilds the models, which drops the native select and
+      // brush state and fires an empty `brushSelected`. Ignore that event and
+      // put the persisted selection back.
+      runWithoutSelectionEvents(() => {
+        chartInstance.setTheme(themeArg ?? "default")
+      })
       appliedThemeRef.current = themeArg
       setOpError("theme", null)
-      // Re-theming re-runs the render pipeline, which drops the native
-      // select/brush visuals, so put them back.
       restoreSelection(chartInstance)
     } catch (error) {
       setOpError("theme", error)
     }
-  }, [chartInstance, themeArg, restoreSelection, setOpError])
+  }, [
+    chartInstance,
+    themeArg,
+    runWithoutSelectionEvents,
+    restoreSelection,
+    setOpError,
+  ])
 
   // Apply the option whenever it (or the underlying instance) changes. Skips
   // no-op setOption calls so unrelated reruns don't replay entry animations,

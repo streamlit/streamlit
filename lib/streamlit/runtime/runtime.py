@@ -512,7 +512,10 @@ class Runtime:
             this can be useful when the service that a Streamlit Runtime is running in
             wants to tie the lifecycle of a Streamlit session to some other session-like
             object that it manages. Only one of existing_session_id and
-            session_id_override should be set.
+            session_id_override should be set. Don't reuse the ID of a session whose
+            script run may still be in progress: when that run ends, it clears the
+            media files and session-scoped caches stored under the ID, including
+            those of the new session.
 
         Returns
         -------
