@@ -1313,7 +1313,8 @@ def test_websocket_handler_debug_disconnect_closes_when_enabled(
             {
                 "server.enableCORS": False,
                 "server.enableXsrfProtection": False,
-                config_key: True,
+                "global.developmentMode": config_key == "global.developmentMode",
+                "global.e2eTest": config_key == "global.e2eTest",
             }
         ),
         _mock_session_client() as mock_client,

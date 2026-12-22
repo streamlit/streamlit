@@ -749,14 +749,18 @@ async def test_expensive_stats_cache_clears_inflight_when_shared_task_cancelled(
         patch("streamlit.web.server.starlette.starlette_routes._LOGGER") as mock_logger,
     ):
         waiter = asyncio.create_task(cache.get())
-        await started.wait()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1.0)
 
-        shared_task = cache._inflight
-        assert shared_task is not None
-        shared_task.cancel()
+            shared_task = cache._inflight
+            assert shared_task is not None
+            shared_task.cancel()
 
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
 
     assert cache._inflight is None
     assert cache._result is None

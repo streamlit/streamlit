@@ -512,14 +512,20 @@ async def test_unless_disconnected_cancels_work_when_outer_task_cancelled() -> N
     outer = asyncio.create_task(
         starlette_agent_routes._unless_disconnected(request, _work())
     )
-    await asyncio.gather(work_started.wait(), receive_started.wait())
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(work_started.wait(), receive_started.wait()), timeout=1.0
+        )
 
-    outer.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await outer
+        outer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
 
-    await asyncio.wait_for(work_cancelled.wait(), timeout=1.0)
-    assert receive_cancelled.is_set()
+        await asyncio.wait_for(work_cancelled.wait(), timeout=1.0)
+        assert receive_cancelled.is_set()
+    finally:
+        outer.cancel()
+        await asyncio.gather(outer, return_exceptions=True)
 
 
 @pytest.mark.parametrize("enabled", [True, False])

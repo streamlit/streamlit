@@ -921,5 +921,6 @@ def test_expand_typed_arrays_keeps_malformed_entry_unchanged(
 ) -> None:
     """``_expand_typed_arrays`` leaves malformed Plotly ``bdata`` dicts unchanged instead of raising."""
     payload = {"data": [{"x": malformed}]}
+    expected = copy.deepcopy(payload)
     result = _expand_typed_arrays(payload)
-    assert result == {"data": [{"x": malformed}]}
+    assert result == expected
