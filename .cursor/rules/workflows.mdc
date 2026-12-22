@@ -63,13 +63,13 @@ GitHub issue and pull request titles, bodies, and comments can be written by any
 
 ### Bot PRs
 
-Scheduled and triage workflows that open PRs against `develop` must not push or open them with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`, adding `ai-final-review` to `bot-pr` PRs. The AI final review can approve it as `github-actions[bot]`, and a maintainer merges it. The publisher doesn't add `autofix`: `autofix.yml` runs the PR's code with a write token, which could also approve the PR as `github-actions[bot]`. Fix PRs into a PR's branch (`autofix.yml`, `snapshot-autofix.yml`), release PRs, and the manually started `bump-component-v2-lib.yml` still use `GITHUB_TOKEN`; close and reopen such a PR to start its CI.
+Scheduled and triage workflows that open PRs against `develop` must not push or open them with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`, adding `ai-final-review` to `bot-pr` PRs. The AI final review can approve it as `github-actions[bot]`, and a maintainer merges it. The publisher doesn't add `autofix`: `autofix.yml` runs the PR's code with a write token, which could also approve the PR as `github-actions[bot]`. CI jobs that hold `pull-requests: write` and run the PR's code, such as the coverage and E2E test count comments, can do the same, so a `github-actions[bot]` approval alone doesn't show that the AI review approved a bot PR. Fix PRs into a PR's branch (`autofix.yml`, `snapshot-autofix.yml`), release PRs, and the manually started `bump-component-v2-lib.yml` still use `GITHUB_TOKEN`; close and reopen such a PR to start its CI.
 
 - `publish-bot-prs.yml` starts when a bot workflow run finishes, and only accepts runs on `develop` that a `schedule`, `workflow_dispatch`, or `workflow_run` event started. It lists the bot workflows twice, in the `workflow_run` trigger (by `name:`) and in `botWorkflowPaths` (by file path). Update both when you add or rename a bot workflow.
 - The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` on `develop` by file name and event, so renaming the file, or adding a trigger to it, needs a matching policy change by an org owner.
 - The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
 - `publish-bot-prs.yml` skips a branch name that an earlier PR used, so bot workflows put the run number or run ID in their branch names.
-- A failed publish shows only as a failed `Publish Bot PRs` run; the bot workflow has already succeeded by then.
+- A failed publish shows only as a failed `Publish Bot PRs` run, not in the bot workflow's own run, which has already finished by then.
 
 ## Shared Composite Actions
 

@@ -368,13 +368,11 @@ jobs:
           MODEL_NAME: ${{ env.MODEL }}
           CHANGES_SUMMARY: ${{ steps.apply-patch.outputs.changes_summary }}
           SOURCE_PR_NUMBER: ${{ env.PR_NUMBER }}
-          BASE_BRANCH: ${{ needs.ai-update-docs.outputs.base_branch || 'develop' }}
         with:
           script: |
             const model = process.env.MODEL_NAME;
             const changesSummary = process.env.CHANGES_SUMMARY;
             const sourcePrNumber = process.env.SOURCE_PR_NUMBER;
-            const baseBranch = process.env.BASE_BRANCH;
 
             let title, body;
             if (sourcePrNumber) {
@@ -412,7 +410,7 @@ jobs:
             const labels = ['change:docs', 'impact:internal'];
             // Only runs without a source PR, weekly or manual, open bot PRs. A PR-scoped run
             // builds on the source PR's head, so its PR also contains the source PR's commits.
-            if (!sourcePrNumber && baseBranch === 'develop') {
+            if (!sourcePrNumber) {
               labels.push('bot-pr');
             }
 
@@ -420,8 +418,8 @@ jobs:
             core.setOutput('body', body);
             core.setOutput('labels', labels.join(','));
 
-      # A PR-scoped run checks out the source PR, which may not contain request_bot_pr.
-      # The action bundles only committed changes, so this checkout stays out of the PR.
+      # Restore request_bot_pr from the trusted workflow commit: a PR-scoped run checks out
+      # the source PR, which may lack or modify it. Only committed changes enter the bundle.
       - name: Use request_bot_pr from the workflow commit
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         run: git checkout "$GITHUB_SHA" -- .github/actions/request_bot_pr

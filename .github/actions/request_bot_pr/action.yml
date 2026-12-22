@@ -22,7 +22,7 @@ inputs:
     required: false
     default: "develop"
   supersedes_branch_prefix:
-    description: "When set, the publisher closes its own open `bot-pr` PRs whose branch starts with this prefix after opening the new PR. The prefix must have at least 8 characters and be a prefix of `branch`."
+    description: "When set, after opening the new PR the publisher closes its own older open `bot-pr` PRs into the same base whose branch starts with this prefix. The prefix must have at least 8 characters and be a prefix of `branch`."
     required: false
     default: ""
 
@@ -42,7 +42,8 @@ runs:
       run: |
         set -euo pipefail
 
-        # Fail in the bot workflow that chose the name; the publisher enforces the same pattern.
+        # Validate the branch name here so the calling workflow fails early; the publisher
+        # enforces the same pattern.
         if [[ ! "$BRANCH" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
           echo "::error::Invalid bot PR branch name: $BRANCH"
           exit 1

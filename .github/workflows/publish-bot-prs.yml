@@ -5,10 +5,10 @@
 # can't approve it. A PR that the streamlit-automation GitHub App opens and pushes starts
 # CI like any other PR, and the AI final review can approve it as github-actions[bot].
 #
-# Bot workflows need no write access. They upload a git bundle and the PR details as a
-# `bot-pr-request-*` artifact. When one of them finishes, this workflow checks that the
-# run comes from the develop version of a listed bot workflow, pushes the branch, opens
-# the PR, labels it, and closes PRs that the new one supersedes.
+# Bot workflows need no write access to the code or PRs. They upload a git bundle and the
+# PR details as a `bot-pr-request-*` artifact. When one of them finishes, this workflow
+# checks that the run comes from the develop version of a listed bot workflow, pushes the
+# branch, opens the PR, labels it, and closes older PRs that the new one supersedes.
 #
 # The App token comes from OIDC workload federation, so there is no private key to store.
 # Only this workflow can create one: a federation policy on the App trusts this file on
@@ -68,7 +68,7 @@ jobs:
       SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
 
     steps:
-      - name: Find PR requests
+      - name: Find PR requests and verify the source run
         id: find
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -134,7 +134,8 @@ jobs:
               problems.push(`it is still ${run.status}`);
             }
             if (problems.length === 0) {
-              // A run on a tag named develop also reports develop as its head_branch.
+              // Confirm head_sha is on develop: a run on a tag named develop also reports
+              // develop as its head_branch.
               const { data: ancestry } = await github.rest.repos.compareCommitsWithBasehead({
                 owner,
                 repo,
@@ -279,7 +280,7 @@ jobs:
 
               // Publishing a run again must not open a second PR, or bring back one that a
               // maintainer closed. When an earlier attempt opened the PR but failed to label
-              // it, finish that PR instead.
+              // it, close the superseded PRs and label that PR instead.
               const existingPrs = await github.rest.pulls.list({ owner, repo, state: 'all', head: `${owner}:${branch}` });
               const existingPr = existingPrs.data.find((pr) => pr.state === 'open') ?? existingPrs.data[0];
               if (existingPr) {
@@ -289,7 +290,7 @@ jobs:
                   existingPr.head.sha === headSha &&
                   existingPr.labels.length === 0
                 ) {
-                  return finishPr(request, existingPr);
+                  return closeSupersededAndLabel(request, existingPr);
                 }
                 return { branch, result: `Skipped: ${existingPr.html_url} is already ${existingPr.state}` };
               }
@@ -353,16 +354,22 @@ jobs:
                 base,
                 body,
               });
-              return finishPr(request, pr);
+              return closeSupersededAndLabel(request, pr);
             }
 
-            // Closes the PRs that the new PR supersedes, then labels it. Labels come last, so a
-            // retry that finds the PR unlabeled also redoes any closing that failed.
-            async function finishPr(request, pr) {
-              const { branch } = request;
+            // Labels come last, so a retry that finds the PR unlabeled also redoes any closing
+            // that failed.
+            async function closeSupersededAndLabel(request, pr) {
+              const { branch, base } = request;
               const superseded = [];
               if (request.supersedes_branch_prefix) {
-                const openPrs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+                const openPrs = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  base,
+                  per_page: 100,
+                });
                 for (const old of openPrs) {
                   // Close only lower-numbered PRs, so neither a retry that finishes an older PR
                   // nor a publisher running at the same time closes a newer one.
