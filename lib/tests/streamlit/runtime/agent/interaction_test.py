@@ -71,9 +71,17 @@ def _empty(path: list[int]) -> ForwardMsg:
     return msg
 
 
-def _finished(status: ForwardMsg.ScriptFinishedStatus.ValueType) -> ForwardMsg:
+def _finished(
+    status: ForwardMsg.ScriptFinishedStatus.ValueType,
+    *,
+    fragment_ids_run_in_callbacks: list[str] | None = None,
+) -> ForwardMsg:
     msg = ForwardMsg()
     msg.script_finished = status
+    if fragment_ids_run_in_callbacks:
+        msg.metadata.delivery.fragment_ids_run_in_callbacks.extend(
+            fragment_ids_run_in_callbacks
+        )
     return msg
 
 
@@ -239,7 +247,10 @@ def test_client_replaces_fragments_that_a_stopping_callback_redrew() -> None:
                 _markdown([2, 0, 0, index], row, fragment_id="dialog")
                 for index, row in enumerate(rows)
             ),
-            _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+            _finished(
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                fragment_ids_run_in_callbacks=["dialog"],
+            ),
         ]
 
     _write_all(
@@ -254,6 +265,29 @@ def test_client_replaces_fragments_that_a_stopping_callback_redrew() -> None:
     # The buffer itself drops the previous open's deltas, so repeated opens
     # don't grow it with their content.
     assert _bodies(client) == ["app", "row 2"]
+
+
+def test_client_keeps_a_container_that_a_fragment_callback_wrote_again() -> None:
+    """A container that a fragment widget's stopping callback writes again
+    keeps its other children, as in the browser. The callback's writes carry
+    the fragment's ID, but only fragments that ran in it replace content.
+    """
+    client = interaction.AgentSessionClient()
+    _write_all(
+        client,
+        _new_session("r1"),
+        _block([0, 0], fragment_id="frag"),
+        _block([0, 0, 0], fragment_id="frag"),
+        _markdown([0, 0, 0, 0], "first", fragment_id="frag"),
+        _markdown([0, 0, 0, 1], "second", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        _new_session("r2", fragment_ids=["frag"]),
+        _block([0, 0, 0], fragment_id="frag"),
+        _markdown([0, 0, 0, 0], "new first", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+    )
+
+    assert _bodies(client) == ["second", "new first"]
 
 
 def test_client_replaces_elements_that_a_stopping_callback_rewrote() -> None:

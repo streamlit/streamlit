@@ -332,7 +332,8 @@ class ScriptRunner:
         # - SCRIPT_STOPPED_WITH_COMPILE_ERROR: exception, run_descriptor
         # - SCRIPT_STOPPED_WITH_SUCCESS: run_descriptor
         # - FRAGMENT_STOPPED_WITH_SUCCESS: run_descriptor
-        # - SCRIPT_STOPPED_IN_CALLBACKS: run_descriptor
+        # - SCRIPT_STOPPED_IN_CALLBACKS: run_descriptor,
+        #   fragment_ids_run_in_callbacks
         # - SCRIPT_STOPPED_FOR_RERUN: run_descriptor
         # - SHUTDOWN: client_state (None if no run set up the script context)
         # Each run creates one RunDescriptor and sends the same one on its start
@@ -949,9 +950,14 @@ class ScriptRunner:
                             )
                         except StopException:
                             # st.stop() in a callback skips the rerun, so the
-                            # page stays as it is. A page that a cut-short run
-                            # left partly drawn gets the rerun anyway.
-                            if not self._page_is_incomplete:
+                            # page stays as it is. A page that a cut-short full
+                            # run left partly drawn gets the rerun anyway,
+                            # unless only a fragment would rerun, which can't
+                            # finish drawing it.
+                            if (
+                                not self._page_is_incomplete
+                                or rerun_data.fragment_id_queue
+                            ):
                                 raise
                         # Check for pending rerun/stop requests while
                         # has_script_started is still False so on_script_finished
@@ -1126,10 +1132,18 @@ class ScriptRunner:
             # A rerun that replaced this run before its script started keeps
             # them held for the run that replaces it.
             if ctx.has_script_started or rerun_exception_data is None:
-                # After a stop in the callbacks, the page still shows the
-                # elements that use them.
+                # The page still shows the elements that use them after a stop
+                # in the callbacks. It does too after a stop cut a fragment run
+                # short, such as when a newer interaction replaced it: if that
+                # interaction stops in its callbacks, nothing redraws what the
+                # fragment hadn't drawn again yet, such as a lazy dataframe.
                 restore = (
                     finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+                    or (
+                        bool(rerun_data.fragment_id_queue)
+                        and premature_stop
+                        and rerun_exception_data is None
+                    )
                 )
                 media_file_mgr.release_held_refs(
                     holder=self._ref_holder, restore=restore
@@ -1214,16 +1228,20 @@ class ScriptRunner:
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
-        self.on_event.send(self, event=event, run_descriptor=run_descriptor)
+        self._send_finished_event(ctx, event, run_descriptor)
 
         # Skip orphan cleanup when:
-        # - The body never ran: it registered nothing, and the page still shows
-        #   an earlier run's elements (a run that stopped in its callbacks
-        #   restored their refs), so collecting now could delete files they
-        #   use. The next run that renders re-registers them.
+        # - The body never ran, unless the run stopped in its callbacks: such a
+        #   run registered nothing, and the next run that renders collects. A
+        #   run that stopped in its callbacks restored the refs the page still
+        #   uses, so collecting now frees what its callbacks replaced, such as
+        #   a reopened dialog's previous image.
         # - No Runtime singleton exists: get_instance() would raise on the
         #   script thread. There is nothing registered to collect without a Runtime.
-        if ctx.has_script_started and runtime.exists():
+        if (
+            ctx.has_script_started
+            or event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+        ) and runtime.exists():
             # Remove orphaned files now that the script has run and files in use
             # are marked as active.
             runtime.get_instance().media_file_mgr.remove_orphaned_files()
@@ -1237,6 +1255,27 @@ class ScriptRunner:
         # script runs is low cost, since we aren't doing much work anyway.
         if config.get_option("runner.postScriptGC"):
             gc.collect(2)
+
+    def _send_finished_event(
+        self,
+        ctx: ScriptRunContext,
+        event: ScriptRunnerEvent,
+        run_descriptor: RunDescriptor,
+    ) -> None:
+        """Send the event that ends a run, with the data its listeners need."""
+        if event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
+            # Only fragments whose bodies ran in the callbacks, such as a
+            # dialog they opened, replace their earlier content. A callback
+            # of a fragment's widget stamps its other writes with that
+            # fragment's ID too, but those redraw no fragment.
+            self.on_event.send(
+                self,
+                event=event,
+                run_descriptor=run_descriptor,
+                fragment_ids_run_in_callbacks=ctx.shared.new_fragment_ids.snapshot(),
+            )
+        else:
+            self.on_event.send(self, event=event, run_descriptor=run_descriptor)
 
     def _new_module(self, name: str) -> types.ModuleType:
         """Create a new module with the given name."""

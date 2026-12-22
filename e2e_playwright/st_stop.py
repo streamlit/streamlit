@@ -40,6 +40,23 @@ st.button("Count without rerun", on_click=count_and_stop)
 st.button("Open dialog without rerun", on_click=open_dialog_and_stop)
 st.button("Refresh")
 
+
+def fill_fragment_status_and_stop() -> None:
+    with st.session_state.fragment_status.container():
+        st.write("Filled without rerun")
+    st.stop()
+
+
+@st.fragment
+def stop_fragment() -> None:
+    st.write("Fragment content")
+    # A placeholder that the fragment's stopping callback fills.
+    st.session_state.fragment_status = st.empty()
+    st.button("Fill fragment without rerun", on_click=fill_fragment_status_and_stop)
+
+
+stop_fragment()
+
 st.text("Text before stop")
 
 # Since st.stop() throws an intentional exception, we want this to run

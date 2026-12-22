@@ -48,3 +48,13 @@ def test_st_stop_in_callback_keeps_page_without_rerun(app: Page):
     click_button(app, "Refresh")
     expect_markdown(app, "App runs: 2")
     expect_markdown(app, "Clicks: 1")
+
+    # A fragment's stopping callback that fills a placeholder in it keeps the
+    # rest of the fragment.
+    click_button(app, "Fill fragment without rerun")
+    expect_markdown(app, "Filled without rerun")
+    expect_markdown(app, "Fragment content")
+    expect(
+        app.get_by_role("button", name="Fill fragment without rerun")
+    ).to_be_visible()
+    expect_markdown(app, "App runs: 2")

@@ -1718,6 +1718,44 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
         assert finished_msgs[0].script_finished == expected_status
         assert RunDescriptor.from_metadata(finished_msgs[0].metadata) == run_descriptor
 
+    @parameterized.expand(
+        [
+            ("dialog_opened", frozenset({"dialog", "chart"}), ["chart", "dialog"]),
+            ("nothing_ran", frozenset(), []),
+        ]
+    )
+    async def test_stop_in_callbacks_lists_fragments_run_in_them(
+        self,
+        _name: str,
+        fragment_ids_run: frozenset[str],
+        expected_ids: list[str],
+    ) -> None:
+        """FINISHED_IN_CALLBACKS lists the fragments that ran in the callbacks,
+        in a stable order, so clients clean up only those. A finish with none
+        carries no delivery.
+        """
+        session = _create_test_session(asyncio.get_running_loop())
+        mock_scriptrunner = MagicMock(spec=ScriptRunner)
+        session._scriptrunner = mock_scriptrunner
+
+        session._on_scriptrunner_event(
+            sender=mock_scriptrunner,
+            event=ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+            run_descriptor=RunDescriptor.create(("frag",)),
+            fragment_ids_run_in_callbacks=fragment_ids_run,
+        )
+        await asyncio.sleep(0)
+
+        (finished,) = [
+            m
+            for m in session._browser_queue._queue
+            if m.WhichOneof("type") == "script_finished"
+        ]
+        assert finished.script_finished == ForwardMsg.FINISHED_IN_CALLBACKS
+        delivery = finished.metadata.delivery
+        assert list(delivery.fragment_ids_run_in_callbacks) == expected_ids
+        assert finished.metadata.HasField("delivery") is bool(expected_ids)
+
     async def test_script_finished_without_run_descriptor_has_no_run_identity(self):
         """A finish event without a descriptor yields script_finished without run."""
         session = _create_test_session(asyncio.get_running_loop())

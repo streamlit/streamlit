@@ -566,6 +566,45 @@ class ScriptRunnerTest(unittest.TestCase):
 
         fragment.assert_called_once()
 
+    @parameterized.expand(
+        [
+            ("cut_short", StopException(), True),
+            ("completed", None, False),
+        ]
+    )
+    def test_fragment_run_restores_held_sources_only_when_cut_short(
+        self, _name: str, fragment_error: Exception | None, expected_restore: bool
+    ) -> None:
+        """A fragment run that a stop cut short puts back the dataframe sources
+        it held, because the browser keeps what it hadn't drawn again. One that
+        completes drops them, so the sources it no longer shows can be pruned.
+        """
+        mock_runtime = Runtime._instance
+        assert mock_runtime is not None
+        fragment = MagicMock(side_effect=fragment_error)
+        scriptrunner = TestScriptRunner(
+            "good_script.py", RerunData(fragment_id_queue=["my_fragment"])
+        )
+        scriptrunner._fragment_storage.register("my_fragment", fragment)
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        fragment.assert_called_once()
+        # The stop came from the fragment's body, not from its callbacks.
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        release = mock_runtime.dataframe_source_mgr.release_held_refs
+        assert release.call_args_list[-1] == call(
+            holder=scriptrunner._ref_holder, restore=expected_restore
+        )
+
     def test_run_multiple_fragments(self):
         """Tests that we can run fragments."""
         fragment = MagicMock()
@@ -1435,7 +1474,9 @@ class ScriptRunnerTest(unittest.TestCase):
         patched_st_exception.assert_called_once()
 
     @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
-    def test_stop_in_widget_callbacks_skips_the_script(self, patched_call_callbacks):
+    def test_stop_in_widget_callbacks_skips_the_script(
+        self, patched_call_callbacks: MagicMock
+    ) -> None:
         """A StopException from a widget callback, as st.stop() raises, ends
         the run before the script body with SCRIPT_STOPPED_IN_CALLBACKS and
         restores the file references the run held.
@@ -1475,9 +1516,48 @@ class ScriptRunnerTest(unittest.TestCase):
         self._assert_text_deltas(scriptrunner, [])
 
     @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
+    def test_stop_in_widget_callbacks_reports_fragments_and_collects_orphans(
+        self, patched_call_callbacks: MagicMock
+    ) -> None:
+        """SCRIPT_STOPPED_IN_CALLBACKS lists the fragments whose bodies ran in
+        the callbacks, such as a dialog they opened, and the run collects the
+        files and sources its callbacks replaced after restoring the rest.
+        """
+
+        def open_dialog_and_stop(*_args: Any, **_kwargs: Any) -> None:
+            ctx = get_script_run_ctx()
+            assert ctx is not None
+            # As a dialog's fragment records itself when its body runs.
+            ctx.shared.new_fragment_ids.check_and_add("dialog")
+            raise StopException()
+
+        patched_call_callbacks.side_effect = open_dialog_and_stop
+        mock_runtime = Runtime._instance
+        assert mock_runtime is not None
+        mock_runtime.media_file_mgr.remove_orphaned_files = MagicMock()
+
+        scriptrunner = TestScriptRunner("widgets_script.py")
+        scriptrunner.request_rerun(RerunData(widget_states=WidgetStates()))
+        scriptrunner.start()
+        scriptrunner.join()
+
+        stopped = [
+            data
+            for event, data in zip(
+                scriptrunner.events, scriptrunner.event_data, strict=True
+            )
+            if event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+        ]
+        assert [data["fragment_ids_run_in_callbacks"] for data in stopped] == [
+            frozenset({"dialog"})
+        ]
+        mock_runtime.media_file_mgr.remove_orphaned_files.assert_called_once()
+        mock_runtime.dataframe_source_mgr.remove_orphaned_sources.assert_called_once()
+
+    @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
     def test_stop_in_widget_callbacks_runs_script_after_cut_short_run(
-        self, patched_call_callbacks
-    ):
+        self, patched_call_callbacks: MagicMock
+    ) -> None:
         """A callback's st.stop() still runs the script when a rerun cut the
         last full run short, so the page isn't left partly drawn.
         """
@@ -1521,7 +1601,39 @@ class ScriptRunnerTest(unittest.TestCase):
             scriptrunner, ["False", "ahoy!", "0", "True", "loop_forever"]
         )
 
-    def test_completed_full_run_clears_page_is_incomplete(self):
+    @patch("streamlit.runtime.state.session_state.SessionState._call_callbacks")
+    def test_stop_in_fragment_callback_skips_the_fragment_on_incomplete_page(
+        self, patched_call_callbacks: MagicMock
+    ) -> None:
+        """A fragment widget's st.stop() skips the fragment even when a cut-short
+        full run left the page partly drawn, since rerunning only the fragment
+        can't finish the page. The page stays marked incomplete.
+        """
+        patched_call_callbacks.side_effect = StopException()
+        fragment = MagicMock()
+        scriptrunner = TestScriptRunner(
+            "good_script.py",
+            RerunData(fragment_id_queue=["my_fragment"], widget_states=WidgetStates()),
+        )
+        scriptrunner._fragment_storage.register("my_fragment", fragment)
+        scriptrunner._page_is_incomplete = True
+
+        scriptrunner.start()
+        scriptrunner.join()
+
+        patched_call_callbacks.assert_called_once()
+        fragment.assert_not_called()
+        self._assert_control_events(
+            scriptrunner,
+            [
+                ScriptRunnerEvent.SCRIPT_STARTED,
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ScriptRunnerEvent.SHUTDOWN,
+            ],
+        )
+        assert scriptrunner._page_is_incomplete is True
+
+    def test_completed_full_run_clears_page_is_incomplete(self) -> None:
         """A full run that completes clears the runner's flag, so a later
         _run_script call on the same runner honors a callback's st.stop().
         """

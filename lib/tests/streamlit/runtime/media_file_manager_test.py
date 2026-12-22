@@ -247,7 +247,7 @@ class MediaFileManagerTest(TestCase):
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
-    def test_held_refs_survive_cleanup_and_restore(self):
+    def test_held_refs_survive_cleanup_and_restore(self) -> None:
         """Held refs survive another session's orphan cleanup while a run's
         callbacks run. Restored, they stay, and a file added at the same
         coordinates since the hold keeps its ref.
@@ -294,7 +294,7 @@ class MediaFileManagerTest(TestCase):
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),
     )
-    def test_held_refs_stop_protecting_files(self, end_of_hold: str):
+    def test_held_refs_stop_protecting_files(self, end_of_hold: str) -> None:
         """Releasing held refs without restoring them, or ending the session,
         lets cleanup delete their files and deferred downloads.
         """

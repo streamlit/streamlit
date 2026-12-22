@@ -990,6 +990,7 @@ class AppSession:
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
         run_descriptor: RunDescriptor | None = None,
+        fragment_ids_run_in_callbacks: frozenset[str] | None = None,
     ) -> None:
         """Called when our ScriptRunner emits an event.
 
@@ -1008,6 +1009,7 @@ class AppSession:
                 fragment_ids_this_run,
                 pages,
                 run_descriptor,
+                fragment_ids_run_in_callbacks,
             )
         )
 
@@ -1036,6 +1038,7 @@ class AppSession:
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
         run_descriptor: RunDescriptor | None = None,
+        fragment_ids_run_in_callbacks: frozenset[str] | None = None,
     ) -> None:
         """Handle a ScriptRunner event.
 
@@ -1094,6 +1097,11 @@ class AppSession:
             tell which run it ended. Neither the frontend nor the agent client
             reads run identity from script_finished, so they handle it like
             any other finish.
+
+        fragment_ids_run_in_callbacks : frozenset[str] | None
+            The fragments whose bodies ran in the run's widget callbacks, such
+            as a dialog that a callback opened. Set only for the
+            SCRIPT_STOPPED_IN_CALLBACKS event.
         """
 
         if (
@@ -1201,11 +1209,16 @@ class AppSession:
         elif event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
             if self._state != AppSessionState.SHUTDOWN_REQUESTED:
                 self._state = AppSessionState.APP_NOT_RUNNING
-            self._enqueue_forward_msg(
-                self._create_script_finished_message(
-                    ForwardMsg.FINISHED_IN_CALLBACKS, run_descriptor
-                )
+            finished_msg = self._create_script_finished_message(
+                ForwardMsg.FINISHED_IN_CALLBACKS, run_descriptor
             )
+            if fragment_ids_run_in_callbacks:
+                # The clients clean up only these fragments, so the content of
+                # a reopened dialog doesn't keep elements from its last open.
+                finished_msg.metadata.delivery.fragment_ids_run_in_callbacks.extend(
+                    sorted(fragment_ids_run_in_callbacks)
+                )
+            self._enqueue_forward_msg(finished_msg)
             if self._local_sources_watcher:
                 self._local_sources_watcher.update_watched_modules()
 

@@ -115,7 +115,7 @@ class MediaFileManager:
         )
 
         # Dict[session ID][holder][coordinates] -> file_id: the references
-        # that a session's full runs dropped at their start, until
+        # that a session's full runs moved aside at their start, until
         # `release_held_refs`. The page still shows those files, so they count
         # as in use.
         self._held_files_by_session: dict[str, dict[str, dict[str, str]]] = {}
@@ -291,9 +291,11 @@ class MediaFileManager:
         with self._lock:
             refs = self._files_by_session_and_coord.pop(session_id, {})
             holds = self._held_files_by_session.setdefault(session_id, {})
-            # References this holder kept, because a rerun replaced its run
-            # before the script started, are older than these.
-            holds[holder] = {**holds.get(holder, {}), **refs}
+            # Keep the refs this holder already holds, which a rerun that
+            # replaced its run before the script started left held. Newer refs
+            # at the same coordinates win.
+            held = holds.get(holder)
+            holds[holder] = refs if held is None else {**held, **refs}
 
     def release_held_refs(
         self, *, holder: str, restore: bool, session_id: str | None = None

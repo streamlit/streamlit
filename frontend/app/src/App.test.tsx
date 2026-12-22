@@ -505,6 +505,21 @@ function sendScriptFinished(
   sendForwardMessage("scriptFinished", status, run ? { run } : null)
 }
 
+/**
+ * Sends the finish of a run that stopped in its widget callbacks, with the
+ * fragments whose bodies ran in them.
+ */
+function sendFinishedInCallbacks(
+  run: RunIdentity.$Properties,
+  fragmentIdsRunInCallbacks: string[] = []
+): void {
+  sendForwardMessage(
+    "scriptFinished",
+    ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+    { run, delivery: { fragmentIdsRunInCallbacks } }
+  )
+}
+
 async function openCacheModal(): Promise<void> {
   const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
   await user.keyboard("c")
@@ -5377,10 +5392,7 @@ describe("App", () => {
           { deltaPath: [0, 1], activeScriptHash: "page_script_hash" }
         )
         rows.forEach((row, index) => sendFragmentText(row, [0, 1, index]))
-        sendScriptFinished(
-          ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
-          { scriptRunId }
-        )
+        sendFinishedInCallbacks({ scriptRunId }, ["dialog_content"])
       }
 
       sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
@@ -5464,6 +5476,95 @@ describe("App", () => {
         expect(screen.getByText("updated placeholder")).toBeVisible()
       })
       expect(screen.getByText("rest of the fragment")).toBeVisible()
+    })
+
+    describe("when a fragment's stopping callback writes containers", () => {
+      const sendFragmentDelta = (
+        delta: Delta.$Properties,
+        deltaPath: number[],
+        fragmentId = "frag"
+      ): void =>
+        sendForwardMessage(
+          "delta",
+          { ...delta, fragmentId },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+      const textDelta = (body: string): Delta.$Properties => ({
+        type: "newElement",
+        newElement: { type: "text", text: { body, help: "" } },
+      })
+      const blockDelta: Delta.$Properties = {
+        type: "addBlock",
+        addBlock: { vertical: {}, allowEmpty: true },
+      }
+
+      /** Draws a fragment with a placeholder, then starts its widget's run. */
+      const renderFragmentAndStartCallbackRun = (): void => {
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+        sendForwardMessage("navigation", NAVIGATION_JSON)
+        sendFragmentDelta(blockDelta, [0, 0])
+        sendFragmentDelta(textDelta("placeholder"), [0, 0, 0])
+        sendFragmentDelta(textDelta("rest of the fragment"), [0, 0, 1])
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+          { scriptRunId: "run_a" }
+        )
+        vi.mocked(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).mockClear()
+        // The callback runs stamped with the fragment's ID.
+        sendNewSession(NEW_SESSION_JSON, {
+          scriptRunId: "run_b",
+          fragmentIds: ["frag"],
+        })
+      }
+
+      it("keeps the fragment's other elements when the callback fills a placeholder with a container", async () => {
+        renderApp(getProps())
+        renderFragmentAndStartCallbackRun()
+
+        sendFragmentDelta(blockDelta, [0, 0, 0])
+        sendFragmentDelta(textDelta("in the new container"), [0, 0, 0, 0])
+        sendFinishedInCallbacks({
+          scriptRunId: "run_b",
+          fragmentIds: ["frag"],
+        })
+
+        await waitFor(() => {
+          expect(screen.getByText("in the new container")).toBeVisible()
+        })
+        expect(screen.getByText("rest of the fragment")).toBeVisible()
+        // No fragment ran in the callback, so no cached messages age.
+        expect(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).not.toHaveBeenCalled()
+      })
+
+      it("keeps the fragment's other elements when the callback updates a placeholder and opens a dialog", async () => {
+        renderApp(getProps())
+        renderFragmentAndStartCallbackRun()
+
+        sendFragmentDelta(textDelta("updated placeholder"), [0, 0, 0])
+        // The dialog's own block carries the triggering fragment's ID, and its
+        // content is the dialog's fragment, which ran in the callback.
+        sendFragmentDelta(blockDelta, [0, 1])
+        sendFragmentDelta(blockDelta, [0, 1, 0], "dialog")
+        sendFragmentDelta(textDelta("dialog body"), [0, 1, 0, 0], "dialog")
+        sendFinishedInCallbacks(
+          { scriptRunId: "run_b", fragmentIds: ["frag"] },
+          ["dialog"]
+        )
+
+        await waitFor(() => {
+          expect(screen.getByText("dialog body")).toBeVisible()
+        })
+        expect(screen.getByText("updated placeholder")).toBeVisible()
+        expect(screen.getByText("rest of the fragment")).toBeVisible()
+        // Only the dialog's cached messages age, not the fragment's.
+        expect(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).toHaveBeenCalledExactlyOnceWith(0, ["dialog"])
+      })
     })
 
     it("skips cleanup, cache aging, and widget completion for a finish without run identity", async () => {

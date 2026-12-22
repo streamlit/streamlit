@@ -179,16 +179,19 @@ class LocalScriptRunner(ScriptRunner):
                     if id(msg) not in self._msg_ids_kept_at_start
                 ]
                 # An element the callbacks wrote, such as a placeholder's new
-                # value, replaces what was at its position, and a fragment they
-                # drew, such as a dialog's content, replaces its old content,
-                # as in the browser. A placeholder updated on each click then
-                # keeps only its latest value.
+                # value, replaces what was at its position, and a fragment
+                # whose body ran in them, such as a dialog's content, replaces
+                # its old content, as in the browser. A placeholder updated on
+                # each click then keeps only its latest value.
+                fragment_ids_run = kwargs.get(
+                    "fragment_ids_run_in_callbacks", frozenset()
+                )
                 replaced = {
                     tuple(msg.metadata.delta_path)
                     for msg in written_by_callbacks
                     if msg.delta.WhichOneof("type") == "new_element"
                     or (
-                        msg.delta.fragment_id
+                        msg.delta.fragment_id in fragment_ids_run
                         and msg.delta.WhichOneof("type") == "add_block"
                     )
                 }
@@ -299,7 +302,8 @@ class LocalScriptRunner(ScriptRunner):
         """Return True if the final run stopped in its widget callbacks, so
         neither the main script nor a fragment ran.
         """
-        # A stop ends the runner, so no later run can follow this event.
+        # No run can follow this event: a stopping callback queues no rerun,
+        # and AppTest sends no concurrent requests.
         return ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS in self.events
 
     def script_stopped(self) -> bool:
@@ -326,13 +330,17 @@ class LocalScriptRunner(ScriptRunner):
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
-        self.on_event.send(self, event=event, run_descriptor=run_descriptor)
+        self._send_finished_event(ctx, event, run_descriptor)
 
         # Skip orphan cleanup when:
-        # - The body never ran (nothing was re-registered, so everything
-        #   would look orphaned)
+        # - The body never ran, unless the run stopped in its callbacks, which
+        #   restored the refs the page still uses (see
+        #   ScriptRunner._on_script_finished)
         # - No Runtime exists (get_instance() would raise)
-        if ctx.has_script_started and runtime.exists():
+        if (
+            ctx.has_script_started
+            or event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+        ) and runtime.exists():
             runtime.get_instance().media_file_mgr.remove_orphaned_files()
 
     def _new_module(self, name: str) -> types.ModuleType:

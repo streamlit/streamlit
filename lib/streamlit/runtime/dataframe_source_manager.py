@@ -248,9 +248,11 @@ class DataframeSourceManager:
         with self._lock:
             refs = self._pop_session_refs(session_id, fragment_ids)
             holds = self._held_sources_by_session.setdefault(session_id, {})
-            # Refs this holder kept, because a rerun replaced its run before
-            # the script started, are older than these.
-            holds[holder] = {**holds.get(holder, {}), **refs}
+            # Keep the refs this holder already holds, which a rerun that
+            # replaced its run before the script started left held. Newer refs
+            # at the same coordinates win.
+            held = holds.get(holder)
+            holds[holder] = refs if held is None else {**held, **refs}
 
     def release_held_refs(
         self, *, holder: str, restore: bool, session_id: str | None = None

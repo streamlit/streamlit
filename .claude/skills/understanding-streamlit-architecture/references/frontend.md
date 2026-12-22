@@ -57,7 +57,7 @@ Central orchestrator managing everything.
 **ForwardMsg handling by type** (essential types shown):
 - `newSession`: Initializes session metadata and script-run context (run ID and fragment IDs from `ForwardMsg.metadata.run`); clears transients or page state as needed
 - `delta`: Updates tree via `AppRoot.applyDelta()`
-- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count, and applies pending page auto-rerun. `FINISHED_IN_CALLBACKS` (the run stopped in its widget callbacks) keeps the page and restores the fragment `run_every` timers its full-app `newSession` cleared and the suspended page timer. Only the fragments its callbacks drew, such as a dialog's content, drop their stale nodes and age their cached messages, as after a fragment run
+- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count, and applies pending page auto-rerun. `FINISHED_IN_CALLBACKS` (the run stopped in its widget callbacks) keeps the page and restores the fragment `run_every` timers its full-app `newSession` cleared and the suspended page timer. Only the fragments whose bodies ran in the callbacks, such as a dialog's content, drop their stale nodes and age their cached messages, as after a fragment run. The server lists them in `metadata.delivery.fragment_ids_run_in_callbacks`, because a fragment widget's callback stamps everything it writes with that fragment's ID
 - `sessionStatusChanged`: Updates script run state
 - `navigation`: Handles MPA page changes
 - `pageConfigChanged`: Updates page title, icon, layout, and pending page-level `run_every` auto-rerun setting
@@ -200,7 +200,7 @@ Every node tracks:
 - `fragmentId`: Which fragment (if any)
 - `deltaMsgReceivedAt`: Timestamp for ordering
 
-Stale nodes are cleared after a `scriptFinished` with `FINISHED_SUCCESSFULLY` or `FINISHED_FRAGMENT_RUN_SUCCESSFULLY`. Interrupted runs and compile errors keep the existing nodes. A run that stopped in its callbacks (`FINISHED_IN_CALLBACKS`) keeps them too, except inside the fragment containers its callbacks wrote.
+Stale nodes are cleared after a `scriptFinished` with `FINISHED_SUCCESSFULLY` or `FINISHED_FRAGMENT_RUN_SUCCESSFULLY`. Interrupted runs and compile errors keep the existing nodes. A run that stopped in its callbacks (`FINISHED_IN_CALLBACKS`) keeps them too, except inside the containers of the fragments that ran in its callbacks.
 
 ### Skeleton slots
 - A loading block (`Block.loading`, set by `with st.skeleton()`) shows a skeleton until the current run draws its first visible element into it (`useSkeletonSlot`). Once it stops waiting, an empty loading block is hidden like an empty container (`BlockNodeRenderer`).

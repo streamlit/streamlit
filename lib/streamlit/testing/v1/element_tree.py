@@ -3420,6 +3420,9 @@ class Block:
     proto: Any = field(repr=False)
     root: ElementTree = field(repr=False)
     _block_id: str = field(repr=False, default="", init=False)
+    # The ``Block`` proto's ``type`` field, set when a delta creates the block.
+    # Decides whether a later block at its position keeps its children.
+    _block_type: str | None = field(repr=False, default=None, init=False)
 
     def __init__(
         self,
@@ -4686,6 +4689,7 @@ def parse_tree_from_messages(messages: list[ForwardMsg]) -> ElementTree:
             else:
                 new_node = Block(proto=block, root=root)
             new_node._block_id = block.id or ""
+            new_node._block_type = bty
         elif delta.WhichOneof("type") == "new_transient":
             # new_transient (e.g. spinner) - skip these in the element tree
             continue
@@ -4704,13 +4708,31 @@ def parse_tree_from_messages(messages: list[ForwardMsg]) -> ElementTree:
             assert isinstance(child, Block)
             current_node = child
 
-        # Handle a block when we already have a placeholder for that location.
-        # A block that replaces an element starts empty, as in the browser.
+        # A block that claims a position keeps the children already there only
+        # when it is the same container, as in the browser. A block that
+        # replaces an element starts empty.
         if isinstance(new_node, Block):
-            placeholder_block = current_node.children.get(delta_path[-1])
-            if isinstance(placeholder_block, Block):
-                new_node.children = placeholder_block.children
+            existing = current_node.children.get(delta_path[-1])
+            if isinstance(existing, Block) and _keeps_children(existing, new_node):
+                new_node.children = existing.children
 
         current_node.children[delta_path[-1]] = new_node
 
     return root
+
+
+def _keeps_children(existing: Block, incoming: Block) -> bool:
+    """Whether a block that claims ``existing``'s position keeps its children.
+
+    It does for a placeholder, which a descendant that arrived before its
+    block created, and for a block of the same type. A dialog also needs the
+    same identity. Keep in sync with ``AppRoot.addBlock`` in the frontend and
+    ``_keep_existing_children`` in ``runtime/agent/tree.py``.
+    """
+    if existing.proto is None:
+        return True
+    if existing._block_type != incoming._block_type:
+        return False
+    if incoming._block_type == "dialog":
+        return existing._block_id == incoming._block_id
+    return True

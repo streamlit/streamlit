@@ -1838,6 +1838,64 @@ def test_stop_in_callback_element_replaces_earlier_write() -> None:
     assert len(at._last_run_msgs) == kept_after_one_click
 
 
+def _stop_in_fragment_callback_script() -> None:
+    import streamlit as st
+
+    def refill_and_stop() -> None:
+        with st.session_state.box.container():
+            st.text("new first")
+        st.stop()
+
+    @st.fragment
+    def panel() -> None:
+        st.session_state.box = st.empty()
+        with st.session_state.box.container():
+            st.text("first")
+            st.text("second")
+        st.text("rest of the fragment")
+        st.button("Refill", key="refill", on_click=refill_and_stop)
+
+    panel()
+
+
+def test_stop_in_fragment_callback_keeps_the_rest_of_a_rewritten_container() -> None:
+    """A container that a fragment widget's stopping callback writes again
+    keeps the children it doesn't replace, as in the browser. The callback's
+    writes carry the fragment's ID, but the fragment's body didn't run.
+    """
+    at = AppTest.from_function(_stop_in_fragment_callback_script).run()
+
+    at.button(key="refill").click().run()
+
+    assert at.text.values == ["new first", "second", "rest of the fragment"]
+
+
+def _stop_in_callback_replaces_expander_script() -> None:
+    import streamlit as st
+
+    def show_container_and_stop() -> None:
+        with st.container():
+            st.text("from the callback")
+        st.stop()
+
+    with st.expander("Details"):
+        st.text("inside 1")
+        st.text("inside 2")
+    st.button("Container", key="container", on_click=show_container_and_stop)
+
+
+def test_stop_in_callback_container_over_expander_starts_empty() -> None:
+    """A container that replaces a block of another type, here an expander,
+    doesn't keep that block's children, as in the browser.
+    """
+    at = AppTest.from_function(_stop_in_callback_replaces_expander_script).run()
+
+    at.button(key="container").click().run()
+
+    assert at.text.values == ["from the callback"]
+    assert len(at.expander) == 0
+
+
 def test_session_state_get_returns_script_value() -> None:
     """``AppTest.session_state.get`` returns a key the script set."""
 

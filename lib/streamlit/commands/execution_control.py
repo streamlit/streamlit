@@ -108,9 +108,14 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
       container, such as the main area or the sidebar, and replace the
       elements there, including a whole container at that position.
     - Don't change a widget's value through its key in such a callback. The
-      widget keeps showing its old value and sends it back on the next rerun.
-    - If the app was still running when the user triggered the callback,
-      Streamlit reruns the app anyway so that the page isn't left half drawn.
+      widget keeps showing its old value and sends it back on the next rerun,
+      which can also call the widget's ``on_change`` callback.
+    - If the callback interrupts a run of the whole app, Streamlit reruns the
+      app anyway so that the page isn't left half drawn.
+    - To show only a message after the callback, such as an exit screen, set
+      a Session State flag in the callback instead of calling ``st.stop()``
+      there. Then show the message and call ``st.stop()`` in the script when
+      the flag is set.
 
     Examples
     --------

@@ -450,16 +450,6 @@ export class App extends PureComponent<Props, State> {
   private autoRerunIntervalsBeforeFullRun: Map<string, number> | null = null
 
   /**
-   * The fragments whose containers the run that the last `NewSession`
-   * started added, with that run's ID. A run that stops in its widget
-   * callbacks cleans up these fragments.
-   */
-  private fragmentContainersWrittenInRun: {
-    scriptRunId: string
-    fragmentIds: Set<string>
-  } | null = null
-
-  /**
    * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer and
    * its interval in seconds.
    *
@@ -1829,11 +1819,6 @@ export class App extends PureComponent<Props, State> {
     } = newSessionProto
     const { scriptRunId, fragmentIds: fragmentIdsThisRun } =
       getNewSessionRunIdentity(metadata)
-    // The deltas that follow, until the next NewSession, belong to this run.
-    this.fragmentContainersWrittenInRun = {
-      scriptRunId,
-      fragmentIds: new Set(),
-    }
 
     if (!fragmentIdsThisRun.length) {
       // Keep suspendedPageAutoRerunSeconds across full-run NewSession until
@@ -2512,7 +2497,7 @@ export class App extends PureComponent<Props, State> {
         finishedRun &&
         status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
       ) {
-        this.cleanUpFragmentsWrittenInCallbacks(finishedRun.scriptRunId)
+        this.cleanUpFragmentsRunInCallbacks(finishedRun)
       }
 
       // Tell the ConnectionManager to increment the message cache run
@@ -2525,8 +2510,8 @@ export class App extends PureComponent<Props, State> {
         cleanupFragmentIds &&
         this.connectionManager !== null &&
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN &&
-        // A run that stopped in its callbacks ages only the fragments it
-        // drew; see cleanUpFragmentsWrittenInCallbacks.
+        // A run that stopped in its callbacks ages only the fragments that
+        // ran in them; see cleanUpFragmentsRunInCallbacks.
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS &&
         this.sessionInfo.isSet &&
         // We only increment the message cache run count if we have received
@@ -2596,26 +2581,25 @@ export class App extends PureComponent<Props, State> {
 
   /**
    * Clean up after a run that stopped in its widget callbacks. Nothing
-   * reran, so the page keeps its elements, but the callbacks may have drawn
-   * fragments, such as the content of a dialog they opened. As after a
-   * fragment run, those fragments drop the elements they didn't draw again,
-   * so a reopened dialog doesn't keep controls from its previous open, and
-   * their cached messages age. A callback that only writes into an existing
-   * fragment container, such as a placeholder, redraws no fragment.
+   * reran, so the page keeps its elements, but fragments may have run in the
+   * callbacks, such as the content of a dialog they opened. The server lists
+   * them on the finish. As after a fragment run, those fragments drop the
+   * elements they didn't draw again, so a reopened dialog doesn't keep
+   * controls from its previous open, and their cached messages age.
+   *
+   * A callback of a fragment's widget stamps everything it writes with that
+   * fragment's ID, such as a placeholder's new container. Those writes redraw
+   * no fragment, so they must not clean up the fragment's other elements.
    *
    * Keep in sync with `AgentSessionClient` in
    * `lib/streamlit/runtime/agent/interaction.py` and `LocalScriptRunner` in
    * `lib/streamlit/testing/v1/local_script_runner.py`.
    */
-  private cleanUpFragmentsWrittenInCallbacks(scriptRunId: string): void {
-    const written = this.fragmentContainersWrittenInRun
-    if (
-      written?.scriptRunId !== scriptRunId ||
-      written.fragmentIds.size === 0
-    ) {
+  private cleanUpFragmentsRunInCallbacks(finishedRun: FinishedRun): void {
+    const { scriptRunId, fragmentIdsRunInCallbacks: fragmentIds } = finishedRun
+    if (fragmentIds.length === 0) {
       return
     }
-    const fragmentIds = Array.from(written.fragmentIds)
     this.setState(
       ({ elements }) => ({
         elements: elements.clearStaleNodes(scriptRunId, fragmentIds),
@@ -2699,10 +2683,6 @@ export class App extends PureComponent<Props, State> {
         `Dropping a ${deltaMsg.type} delta with a missing or invalid delta path.`
       )
       return
-    }
-
-    if (deltaMsg.type === "addBlock" && deltaMsg.fragmentId) {
-      this.fragmentContainersWrittenInRun?.fragmentIds.add(deltaMsg.fragmentId)
     }
 
     // A delta belongs to the run of the most recent new_session before it.

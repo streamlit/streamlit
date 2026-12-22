@@ -81,6 +81,7 @@ describe("getFinishedRun", () => {
       fragmentIds: ["outer", "inner"],
       droppedFragmentIds: new Set(),
       cleanupFragmentIds: ["outer", "inner"],
+      fragmentIdsRunInCallbacks: [],
     })
   })
 
@@ -110,7 +111,27 @@ describe("getFinishedRun", () => {
       fragmentIds: ["outer", "inner"],
       droppedFragmentIds: new Set(["inner"]),
       cleanupFragmentIds: ["outer"],
+      fragmentIdsRunInCallbacks: [],
     })
+  })
+
+  it("reads the fragments that ran in callbacks after a wire round trip", () => {
+    const encoded = ForwardMsg.encode(
+      new ForwardMsg({
+        scriptFinished: ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        metadata: {
+          run: { scriptRunId: "run_id", fragmentIds: ["frag"] },
+          delivery: { fragmentIdsRunInCallbacks: ["dialog"] },
+        },
+      })
+    ).finish()
+    const { metadata } = ForwardMsg.decode(encoded)
+
+    const finishedRun = getFinishedRun(metadata as ForwardMsgMetadata)
+
+    expect(finishedRun?.fragmentIdsRunInCallbacks).toEqual(["dialog"])
+    // They don't narrow the cleanup scope of the run's own fragments.
+    expect(finishedRun?.cleanupFragmentIds).toEqual(["frag"])
   })
 
   it("has no cleanup scope when every fragment's output was dropped", () => {
