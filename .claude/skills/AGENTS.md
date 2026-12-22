@@ -29,6 +29,8 @@ The `SKILL.md` file must include YAML frontmatter and markdown instructions:
 ---
 name: skill-name
 description: Clear description of what this skill does and when to use it.
+metadata:
+  internal: "true"
 ---
 
 # Skill Name
@@ -42,6 +44,7 @@ Instructions for the AI agent...
 |-------|-------------|-------------|
 | `name` | Unique skill identifier | Lowercase letters, numbers, and hyphens only; max 64 chars |
 | `description` | What the skill does and when to use it | Non-empty; max 1024 chars; include keywords |
+| `metadata.internal` | Keeps the skill out of the default `npx skills add streamlit/streamlit` listing, which should only offer the user-facing `developing-with-streamlit` skill | Always the string `"true"` for skills in this directory (metadata values must be strings) |
 
 ## Naming conventions
 
@@ -78,7 +81,7 @@ Key points:
 ## Creating a new skill
 
 1. Create a new directory in `.claude/skills/` with a descriptive name
-2. Add a `SKILL.md` file with the required frontmatter
+2. Add a `SKILL.md` file with the required frontmatter, including `metadata.internal: "true"`
 3. Write clear, actionable instructions for the AI agent
 4. Allowlist the skill directory in `.claude/.gitignore` (`!skills/<name>/`)
 

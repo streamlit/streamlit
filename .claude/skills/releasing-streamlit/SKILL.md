@@ -2,6 +2,8 @@
 name: releasing-streamlit
 description: Runs a Streamlit core release (regular x.y.0 or patch x.y.z) from wiki/release-process.md, pausing at each human gate. Invoke explicitly with /releasing-streamlit <version>.
 disable-model-invocation: true
+metadata:
+  internal: "true"
 ---
 
 # Releasing Streamlit
