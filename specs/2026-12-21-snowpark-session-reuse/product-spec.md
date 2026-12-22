@@ -52,7 +52,9 @@ df = conn.session().table("orders").filter("amount > 100").to_pandas()
   connector connection. Later calls, from any thread, return the same session. A standard
   connection is shared by all users of the app, so they share its session. A caller's
   rights connection belongs to one Streamlit session, so its Snowpark session does too, and
-  using it from another Streamlit session still raises.
+  using it from another Streamlit session still raises. As today, a thread you start needs
+  that session's context, attached with `add_script_run_ctx`, to use a caller's rights
+  connection.
 - **Only when sharing is safe.** A session is shared only when Snowpark's thread-safe mode
   is on. That needs `snowflake-snowpark-python` 1.24.0 or later and the
   `PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION` parameter, which is on by default. An account
