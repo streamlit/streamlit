@@ -89,6 +89,25 @@ describe("PlotlyChart CustomTheme", () => {
       expect(result).not.toContain("#000001")
     })
 
+    it("cycles a short categorical palette instead of writing undefined", () => {
+      const shortPaletteTheme = {
+        ...theme,
+        colors: {
+          ...theme.colors,
+          chartCategoricalColors: ["#aa0000", "#00aa00"],
+        },
+      }
+      // #000001, #000002 and #000003 are CATEGORY_0, CATEGORY_1 and CATEGORY_2
+      const spec = JSON.stringify(["#000001", "#000002", "#000003"])
+      const result = replaceTemporaryColors(
+        spec,
+        shortPaletteTheme,
+        "streamlit"
+      )
+
+      expect(JSON.parse(result)).toEqual(["#aa0000", "#00aa00", "#aa0000"])
+    })
+
     it("replaces categorical colors for default theme", () => {
       const spec = JSON.stringify({ color: "#000001" })
       const result = replaceTemporaryColors(spec, theme, "default")

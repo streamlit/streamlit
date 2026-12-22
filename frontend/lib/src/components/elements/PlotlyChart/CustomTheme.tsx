@@ -254,16 +254,19 @@ function replaceCategoricalColors(
 
   if (elementTheme === "streamlit") {
     const categoryColors = theme.colors.chartCategoricalColors
-    spec = spec.replaceAll(CATEGORY_0, categoryColors[0])
-    spec = spec.replaceAll(CATEGORY_1, categoryColors[1])
-    spec = spec.replaceAll(CATEGORY_2, categoryColors[2])
-    spec = spec.replaceAll(CATEGORY_3, categoryColors[3])
-    spec = spec.replaceAll(CATEGORY_4, categoryColors[4])
-    spec = spec.replaceAll(CATEGORY_5, categoryColors[5])
-    spec = spec.replaceAll(CATEGORY_6, categoryColors[6])
-    spec = spec.replaceAll(CATEGORY_7, categoryColors[7])
-    spec = spec.replaceAll(CATEGORY_8, categoryColors[8])
-    spec = spec.replaceAll(CATEGORY_9, categoryColors[9])
+    // A palette can have fewer than 10 colors, so the placeholders cycle through it.
+    const colorAt = (index: number): string =>
+      categoryColors[index % categoryColors.length]
+    spec = spec.replaceAll(CATEGORY_0, colorAt(0))
+    spec = spec.replaceAll(CATEGORY_1, colorAt(1))
+    spec = spec.replaceAll(CATEGORY_2, colorAt(2))
+    spec = spec.replaceAll(CATEGORY_3, colorAt(3))
+    spec = spec.replaceAll(CATEGORY_4, colorAt(4))
+    spec = spec.replaceAll(CATEGORY_5, colorAt(5))
+    spec = spec.replaceAll(CATEGORY_6, colorAt(6))
+    spec = spec.replaceAll(CATEGORY_7, colorAt(7))
+    spec = spec.replaceAll(CATEGORY_8, colorAt(8))
+    spec = spec.replaceAll(CATEGORY_9, colorAt(9))
   } else {
     // Default plotly colors
     spec = spec.replaceAll(CATEGORY_0, "#636efa")
