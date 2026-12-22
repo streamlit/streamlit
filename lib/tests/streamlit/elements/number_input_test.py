@@ -1026,3 +1026,23 @@ def test_serde_resets_non_finite_value_to_default(
         value=default, data_type=data_type, min_value=0, max_value=1
     )
     assert serde.deserialize(ui_value) == default
+
+
+@pytest.mark.parametrize("raw_value", ["inf", "-inf"])
+def test_bound_int_input_resets_non_finite_query_param(raw_value: str) -> None:
+    """Test that ?key=inf resets a URL-bound INT input and clears the param."""
+
+    def script():
+        import streamlit as st
+
+        st.number_input(
+            "n", min_value=0, max_value=100, value=50, key="n", bind="query-params"
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["n"] = raw_value
+    at.run()
+
+    assert not at.exception
+    assert at.number_input(key="n").value == 50
+    assert "n" not in at.query_params
