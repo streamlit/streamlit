@@ -1824,7 +1824,7 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             # Streamlit 1.69.
             "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
             # Streamlit 1.70.
-            "07120ff5495340817de87920700b68e5be9471730913b4b01dc470410d257903",
+            "9cd07b58dbe45161200760bd63707679328d9d0ea5e3cd6d5bdd362fe4d0962c",
         }
     ),
 }

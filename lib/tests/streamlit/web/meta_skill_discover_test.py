@@ -189,9 +189,9 @@ def test_venv_redirect_file_selects_the_project_environment(tmp_path: Path) -> N
     """A PEP 832 `.venv` file leads to the project's environment, not the agent's."""
     project = tmp_path / "app"
     project.mkdir()
-    # discover.py runs from tmp_path, where this path would point outside
-    # tmp_path, so only resolving it from the file's folder finds the
-    # environment. Bytes keep the Windows line ending on every OS.
+    # discover.py runs from tmp_path, so resolving this path from the working
+    # directory instead of the file's folder misses the environment. Bytes
+    # keep the Windows line ending on every OS.
     (project / ".venv").write_bytes(b"../envs/app\r\n")
     _make_venv(tmp_path / "envs" / "app")
     project_skill = _plant_streamlit(tmp_path / "envs" / "app")
@@ -527,7 +527,7 @@ def test_venv_redirect_through_a_symlink_resolves_from_the_real_folder(
 ) -> None:
     """A relative redirect starts at the file's real folder, not at a link to it.
 
-    A missing target is still listed, and a file with only a newline is no redirect.
+    A missing target is still listed.
     """
     redirect = tmp_path / "config" / "app" / ".venv"
     redirect.parent.mkdir(parents=True)
@@ -538,14 +538,49 @@ def test_venv_redirect_through_a_symlink_resolves_from_the_real_folder(
         (project / ".venv").symlink_to(redirect)
     except OSError:
         pytest.skip("Creating symlinks needs extra privileges on this Windows setup.")
-    (tmp_path / ".venv").write_text("\n", encoding="utf-8")  # Invalid: no candidate.
     monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
 
-    candidates = list(discover._project_environments([project, tmp_path], project))
+    candidates = list(discover._project_environments([project], project))
 
     assert [c.label for c in candidates] == [".venv redirect"]
     canonical_root = discover._canonical_path(candidates[0].env_root)
     assert canonical_root == discover._canonical_path(tmp_path / "envs" / "app")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("\n", id="newline-only"),
+        pytest.param("../env-a\n../env-b\n", id="multi-line"),
+        pytest.param("env\0", id="nul-byte"),
+        pytest.param("\\\\server\\share\\env", id="network-share"),
+        pytest.param("//server/share/env", id="network-share-forward-slashes"),
+    ],
+)
+def test_skipped_venv_redirect_is_never_resolved(
+    discover: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    """Invalid redirect files, and network paths on Windows, give no candidate.
+
+    Their target never reaches the file system, where resolving a network path
+    would connect to its server.
+    """
+    redirect = tmp_path / ".venv"
+    redirect.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(discover, "_IS_WINDOWS", True)
+    resolved: list[object] = []
+    realpath = os.path.realpath
+
+    def recording_realpath(path: Any, **kwargs: Any) -> str:
+        resolved.append(path)
+        return realpath(path, **kwargs)
+
+    monkeypatch.setattr(discover.os.path, "realpath", recording_realpath)
+
+    target = discover._venv_redirect_target(redirect)
+
+    assert target is None
+    assert resolved == []
 
 
 def test_project_at_the_git_root_also_searches_its_parent(
