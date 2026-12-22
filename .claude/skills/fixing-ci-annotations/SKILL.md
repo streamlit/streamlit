@@ -41,7 +41,7 @@ GitHub's REST run filters (`--branch`, `--status`) can return stale results. Che
 
 ### 2. Find the trigger
 
-- Reproduce locally. For Python, turn the warning into an error and run the suite: `uv run pytest lib/tests -W "error:<start of message>:<Category>"`. Run it serially like CI: some warnings come from process-wide state, and `-n auto` can hide them or the test that triggers them. The failing tests are the triggers. Warnings logged through `logging` don't respond to `-W`; search the log for the test that ran when they appeared.
+- Reproduce locally. For Python, turn the warning into an error and run the suite: `uv run pytest lib/tests -W "error:<start of message>:<Category>"`. Run it serially first: some warnings come from process-wide state, and `-n auto` can hide them or the test that triggers them (if a warning only shows up in CI, retry with CI's `-n logical --dist worksteal`). The failing tests are the triggers. Warnings logged through `logging` don't respond to `-W`; search the log for the test that ran when they appeared.
 - For JavaScript, run the affected test files with Vitest and check the console output, or `make frontend-knip` for Knip notices.
 - Some warnings only show up on Linux, on the newest Python, or with the newest dependency versions. The CI runner is Linux. If a warning doesn't reproduce, reason from the message, the code, and the dependency version in `uv.lock`.
 
