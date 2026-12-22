@@ -105,18 +105,17 @@ The docstring lists these and suggests per-call options where they exist, such a
 `session.udf.register()`. Code that needs its own client-side state can create its own
 session. It still shares the connection's server-side state, transactions, and lifetime,
 so closing it also closes the connection. Code that needs those isolated needs its own
-connection. Snowpark registers this session too, so create it once, for example in an
-`st.cache_resource` function, not on every rerun:
+connection.
 
 ```python
 from snowflake.snowpark import Session
 
-
-@st.cache_resource
-def private_session() -> Session:
-    conn = st.connection("snowflake")
-    return Session.builder.configs({"connection": conn.raw_connection}).create()
+session = Session.builder.configs({"connection": conn.raw_connection}).create()
 ```
+
+Snowpark registers this session too, so create it once rather than on every rerun. It's
+tied to the connector it was built on, so it stops working after the connection resets or
+closes; create a new one then.
 
 ### Compatibility
 
