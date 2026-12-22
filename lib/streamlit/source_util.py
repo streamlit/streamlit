@@ -47,11 +47,9 @@ def open_python_file(filename: str) -> TextIO:
     """
     import tokenize
 
-    if hasattr(tokenize, "open"):  # Added in Python 3.2
-        # Open file respecting PEP263 encoding. If no encoding header is
-        # found, opens as utf-8.
-        return tokenize.open(filename)
-    return open(filename, encoding="utf-8")
+    # Open file respecting PEP263 encoding. If no encoding header is
+    # found, opens as utf-8.
+    return tokenize.open(filename)
 
 
 PAGE_FILENAME_REGEX = re.compile(r"([0-9]*)[_ -]*(.*)\.py")

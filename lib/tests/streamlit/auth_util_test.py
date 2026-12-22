@@ -1872,3 +1872,36 @@ def test_validate_provider_token_claims_accepts_valid_claims() -> None:
         {"provider": "google", "exp": 9999999999.0}
     )
     assert result == {"provider": "google", "exp": 9999999999}
+
+
+def test_encode_provider_token_with_authlib_returns_str_directly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_encode_provider_token_with_authlib`` returns string tokens without decoding."""
+    pytest.importorskip("authlib")
+    from authlib.deprecate import AuthlibDeprecationWarning
+    from authlib.jose import jwt
+
+    monkeypatch.setattr(auth_util, "get_signing_secret", lambda: "short-secret")
+    monkeypatch.setattr(jwt, "encode", lambda *_args, **_kwargs: "encoded-str-token")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", AuthlibDeprecationWarning)
+        assert auth_util._encode_provider_token_with_authlib("google") == (
+            "encoded-str-token"
+        )
+
+
+def test_decode_provider_token_with_authlib_raises_auth_error_on_invalid_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_decode_provider_token_with_authlib`` wraps JOSE decode errors in ``StreamlitAuthError``."""
+    pytest.importorskip("authlib")
+    from authlib.deprecate import AuthlibDeprecationWarning
+
+    monkeypatch.setattr(auth_util, "get_signing_secret", lambda: "short-secret")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", AuthlibDeprecationWarning)
+        with pytest.raises(StreamlitAuthError, match="Error decoding provider token"):
+            auth_util._decode_provider_token_with_authlib("not-a-valid-jwt")

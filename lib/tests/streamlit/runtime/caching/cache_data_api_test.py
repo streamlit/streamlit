@@ -47,6 +47,7 @@ from streamlit.runtime.caching.cache_data_api import (
     get_data_cache_stats_provider,
 )
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cached_message_replay import (
     CachedResult,
     ElementMsgData,
@@ -1592,6 +1593,20 @@ def test_data_cache_get_stats_is_empty_without_stats_provider_storage() -> None:
     cache.write_result("vk", 1, [])
 
     assert cache.get_stats() == {}
+
+
+def test_data_cache_classify_miss_returns_new_for_non_memory_storage() -> None:
+    """A ``DataCache`` backed by non-wrapper storage classifies misses as ``"new"``."""
+    cache: DataCache[Any] = DataCache(
+        key="custom_storage",
+        storage=DummyCacheStorage(),
+        persist=None,
+        max_entries=None,
+        ttl_seconds=None,
+        display_name="custom_storage",
+    )
+
+    assert cache.classify_miss("vk") == CacheMissClassification("new")
 
 
 @pytest.mark.usefixtures("memory_runtime")

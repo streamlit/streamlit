@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 import unittest
 from datetime import date, datetime, time, timedelta
+from typing import Any
 
 import pytest
 
@@ -42,7 +45,7 @@ from streamlit.elements.lib.column_types import (
     _validate_chart_color,
 )
 from streamlit.elements.lib.dicttools import remove_none_values
-from streamlit.errors import StreamlitValueError
+from streamlit.errors import StreamlitAPIException, StreamlitValueError
 
 
 class ColumnTypesTest(unittest.TestCase):
@@ -809,7 +812,36 @@ def test_button_column_raises_error_for_callback_without_key(
     kwargs: dict[str, object],
 ) -> None:
     """Test ButtonColumn raises error when callbacks provided without key."""
-    from streamlit.errors import StreamlitAPIException
 
     with pytest.raises(StreamlitAPIException, match=r"key.*parameter is required"):
         ButtonColumn("Click", **kwargs)
+
+
+def test_link_column_validates_material_icon_display_text() -> None:
+    """``LinkColumn`` validates ``:material/...:`` icons in ``display_text``."""
+    config = remove_none_values(
+        LinkColumn("Open", display_text=":material/open_in_new:")
+    )
+    assert config["type_config"]["display_text"] == ":material/open_in_new:"
+
+    with pytest.raises(StreamlitAPIException, match="not a valid Material icon"):
+        LinkColumn("Open", display_text=":material/not_a_real_icon_xyz:")
+
+
+@pytest.mark.parametrize(
+    ("column_cls", "expected_type"),
+    [
+        pytest.param(BarChartColumn, "bar_chart", id="bar_chart"),
+        pytest.param(LineChartColumn, "line_chart", id="line_chart"),
+    ],
+)
+def test_chart_column_validates_color(
+    column_cls: Any,
+    expected_type: str,
+) -> None:
+    """``BarChartColumn`` and ``LineChartColumn`` validate the ``color`` argument."""
+    config = remove_none_values(column_cls("Sales", color="red"))
+    assert config["type_config"] == {"type": expected_type, "color": "red"}
+
+    with pytest.raises(StreamlitValueError, match="Invalid `color` value"):
+        column_cls("Sales", color="not-a-valid-color")

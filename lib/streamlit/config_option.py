@@ -261,7 +261,7 @@ class ConfigOption:
     @property
     def value(self) -> Any:
         """The value of this config option."""
-        if self._get_val_func is None:
+        if self._get_val_func is None:  # pragma: no cover - defensive
             return None
         return self._get_val_func()
 

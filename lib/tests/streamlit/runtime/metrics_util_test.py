@@ -1527,6 +1527,13 @@ def test_create_page_profile_message_sets_server_mode(server_mode: str) -> None:
         assert msg.page_profile.server_mode == server_mode
 
 
+def test_format_uncaught_exception_import_error_without_extractable_module() -> None:
+    """An ``ImportError`` with no module name, matching message, or cause stays unsuffixed."""
+    exc = ImportError("unexpected dynamic import failure")
+
+    assert metrics_util.format_uncaught_exception(exc) == "ImportError"
+
+
 def test_create_page_profile_message_sets_uncaught_exception() -> None:
     """``uncaught_exception`` is forwarded into the page profile proto when provided."""
     exc_text = "ValueError: boom"

@@ -15,11 +15,12 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from unittest.mock import patch
 
 import pytest
 from parameterized import parameterized
 
-from streamlit.errors import StreamlitAPIException
+from streamlit.errors import StreamlitAPIException, StreamlitQueryParamDictValueError
 from streamlit.runtime.state.query_params import (
     CLIENT_STATE_QUERY_STRING_MAX_FIELDS,
     CLIENT_STATE_QUERY_STRING_MAX_LENGTH,
@@ -1795,3 +1796,32 @@ def test_getitem_returns_empty_string_for_empty_list() -> None:
     query_params = QueryParams()
     query_params._query_params = {"empty": []}
     assert query_params["empty"] == ""
+
+
+def test_send_query_param_msg_noops_without_script_run_ctx() -> None:
+    """Mutating query params outside a script run context skips enqueueing messages."""
+    query_params = QueryParams()
+    with patch(
+        "streamlit.runtime.state.query_params.get_script_run_ctx", return_value=None
+    ):
+        query_params["foo"] = "bar"
+
+    assert query_params["foo"] == "bar"
+
+
+def test_set_corrected_value_alias_updates_param_and_enqueues() -> None:
+    """The ``_set_corrected_value`` compatibility alias delegates to ``set_corrected_value``."""
+    query_params = QueryParams()
+    with patch.object(query_params, "_send_query_param_msg") as mock_send:
+        query_params._set_corrected_value("count", 42, "int_value")
+
+    assert query_params["count"] == "42"
+    mock_send.assert_called_once_with()
+
+
+def test_process_query_params_duplicate_iterable_keys() -> None:
+    """Duplicate keys in an iterable of pairs extend existing values and reject dicts."""
+    assert process_query_params([("a", "1"), ("a", ["2", "3"])]) == "a=1&a=2&a=3"
+
+    with pytest.raises(StreamlitQueryParamDictValueError):
+        process_query_params([("a", "1"), ("a", {"bad": "value"})])

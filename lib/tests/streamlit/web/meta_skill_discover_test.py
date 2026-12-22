@@ -27,6 +27,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import sysconfig
 import time
 import venv
 from pathlib import Path
@@ -87,7 +88,9 @@ def discover() -> Iterator[ModuleType]:
 def _site_packages(env_root: Path) -> Path:
     if _IS_WINDOWS:
         return env_root / "Lib" / "site-packages"
-    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    # Free-threaded builds add a "t", as in `python3.14t`.
+    abi_thread = sysconfig.get_config_var("abi_thread") or ""
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}{abi_thread}"
     return env_root / "lib" / version / "site-packages"
 
 
@@ -179,6 +182,29 @@ def test_project_venv_wins_over_virtual_env(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert len(result.stdout.splitlines()) == 1
     assert os.path.samefile(result.stdout.strip(), project_skill)
+    assert result.stderr == ""
+
+
+def test_venv_redirect_file_selects_the_project_environment(tmp_path: Path) -> None:
+    """A PEP 832 `.venv` file leads to the project's environment, not the agent's."""
+    project = tmp_path / "app"
+    project.mkdir()
+    # discover.py runs from tmp_path to catch a lookup relative to the working
+    # directory instead of the file's folder. Writing bytes keeps the CRLF
+    # ending on every OS.
+    (project / ".venv").write_bytes(b"../envs/app\r\n")
+    _make_venv(tmp_path / "envs" / "app")
+    project_skill = _plant_streamlit(tmp_path / "envs" / "app")
+    agent_env = _env_without_interpreter(tmp_path / "agent-env")
+    _plant_streamlit(agent_env)
+
+    result = _run_discover(
+        "--project-dir", str(project), cwd=tmp_path, env={"VIRTUAL_ENV": str(agent_env)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert os.path.samefile(result.stdout.strip(), project_skill)
+    # No note that the skill came from outside the project.
     assert result.stderr == ""
 
 
@@ -494,6 +520,66 @@ def test_candidates_are_ordered_from_project_to_path(
         ("$CONDA_PREFIX", tmp_path / "conda", True),
         ("Python running this script", this_python.env_root, True),
     ]
+
+
+def test_venv_redirect_through_a_symlink_resolves_from_the_real_folder(
+    discover: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative redirect starts at the file's real folder, not at a link to it.
+
+    Discovery still lists a missing target.
+    """
+    redirect = tmp_path / "config" / "app" / ".venv"
+    redirect.parent.mkdir(parents=True)
+    redirect.write_text("../../envs/app", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    try:
+        (project / ".venv").symlink_to(redirect)
+    except OSError:
+        pytest.skip("Creating symlinks needs extra privileges on this Windows setup.")
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+
+    candidates = list(discover._project_environments([project], project))
+
+    assert [c.label for c in candidates] == [".venv redirect"]
+    canonical_root = discover._canonical_path(candidates[0].env_root)
+    assert canonical_root == discover._canonical_path(tmp_path / "envs" / "app")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("\n", id="newline-only"),
+        pytest.param("../env-a\n../env-b\n", id="multi-line"),
+        pytest.param("env\0", id="nul-byte"),
+        pytest.param("\\\\server\\share\\env", id="network-share"),
+        pytest.param("//server/share/env", id="network-share-forward-slashes"),
+    ],
+)
+def test_skipped_venv_redirect_is_never_resolved(
+    discover: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    """Invalid redirect files, and network paths on Windows, give no target.
+
+    Their target never reaches the file system, where resolving a network path
+    would connect to its server. The `realpath` stub fails before any real
+    lookup, so a regression cannot touch the network either.
+    """
+    redirect = tmp_path / ".venv"
+    redirect.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(discover, "_IS_WINDOWS", True)
+
+    def unexpected_realpath(path: Any, **_kwargs: Any) -> str:
+        pytest.fail(f"A skipped redirect was resolved: realpath({path!r})")
+
+    # Restore `realpath` before pytest reports a failure, since its report
+    # resolves paths too.
+    with monkeypatch.context() as patch:
+        patch.setattr(discover.os.path, "realpath", unexpected_realpath)
+        target = discover._venv_redirect_target(redirect)
+
+    assert target is None
 
 
 def test_project_at_the_git_root_also_searches_its_parent(

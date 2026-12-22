@@ -163,10 +163,21 @@ register_widget(
 ```
 
 **Lifecycle hooks**:
-- `on_script_will_rerun()`: Process widget states from browser, run callbacks
+- `on_script_will_rerun()`: Store the widget states a client sent, check them (see the boundary check below), and run the callbacks of the accepted changes
 - `on_script_finished()`: Reset trigger widgets. Drop stale widgets not seen this run, except on `SCRIPT_STOPPED_FOR_RERUN`: `st.rerun()` can interrupt before later widgets register, so stale cleanup is deferred until the next completed run.
 
 **Disabled widget enforcement**: `WidgetMetadata` carries a `disabled` flag (set via `register_widget(..., disabled=...)`). Because a disabled widget cannot be interacted with in the browser, this is enforced server-side to guard against a stale UI or a forged `BackMsg`: `SessionState.register_widget()` discards any incoming frontend value for a disabled widget (falling back to its previous value, or its default on first registration), and `_call_callbacks()` suppresses its `on_change`/`on_click` callback. Programmatic `st.session_state` assignments are still honored.
+
+**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks the last `WidgetState` a client sent for each widget ID with registered metadata before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
+
+- **Check order.** `check_client_value` applies these in order and reports the first violation without acting on it:
+  1. The wire field is one the widget accepts (`wrong_type`). That is the registered `value_type`, apart from Components v1, which also accepts bytes and Arrow.
+  2. The deserializer can read it (`unreadable`).
+  3. An unchanged value passes.
+  4. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method. Components v1 uses one to read a changed Arrow table, which its deserializer leaves as a proto.
+- **Refusals.** The widget keeps its previous value and no callback runs. Its next registration sets `value_changed`, so a widget that can receive a value from the server shows the server's value in the browser. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
+- **Logging and the parity gate.** A refusal is logged at warning level, once per widget per session. Under `global.e2eTest` every refusal is logged, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
+- **Unregistered widgets.** A value or trigger for a widget this session never registered, such as the widget map a browser resends to a new session, has no metadata to check against. It stays serialized, runs no callback, and is read by its widget's registration.
 
 ## Caching (`lib/streamlit/runtime/caching/`)
 
@@ -222,6 +233,8 @@ When the browser or network closes the connection with a code other than 1001 (p
 | UploadedFileManager | File uploads | MemoryUploadedFileManager |
 | MediaFileStorage | Media files | MemoryMediaFileStorage |
 | CacheStorageManager | Cache backend | LocalDiskCacheStorageManager |
+
+`MemoryUploadedFileManager` keeps uploads in memory. Its `get_file_path`, which backs `UploadedFile.path`, also writes a copy of an upload into a private directory under a temporary root on first read. `remove_file`, a re-upload under the same file ID in `add_file`, and `remove_session_files` (called from `AppSession.shutdown()`) delete the copy, and an `atexit` handler removes the root at interpreter exit. `UploadedFile.path` raises unless the runtime's manager is a `MemoryUploadedFileManager`, so host-provided managers don't support it.
 
 ## Fragment system (`@st.fragment`)
 
@@ -390,13 +403,13 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 
 ## Custom components (`lib/streamlit/components/`)
 
-Custom components extend Streamlit via iframe-isolated React apps.
+Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM, inside a Shadow DOM root by default (`isolate_styles=True`) for style isolation only.
 
 **Two API versions**:
 - **v1 (legacy)** (`lib/streamlit/components/v1/`): Original `declare_component()` API, assets served via `/component/*`
 - **v2 (current)** (`lib/streamlit/components/v2/`): Bidirectional components with improved state management, assets via `/_stcore/bidi-components/*`
 
-**Communication flow**:
+**Communication flow (v1)**:
 ```mermaid
 sequenceDiagram
     participant Script as User Script
@@ -419,4 +432,5 @@ sequenceDiagram
 **Key files**:
 - `lib/streamlit/components/v1/custom_component.py`: v1 component registration
 - `lib/streamlit/components/v2/bidi_component/`: v2 bidirectional implementation
-- `component-lib/`: NPM package for building components (`streamlit-component-lib`)
+- `frontend/component-lib/`: NPM package for v1 components (`streamlit-component-lib`)
+- `frontend/component-v2-lib/`: NPM package for v2 components (`@streamlit/component-v2-lib`)

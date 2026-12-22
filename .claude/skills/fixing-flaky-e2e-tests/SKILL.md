@@ -1,6 +1,8 @@
 ---
 name: fixing-flaky-e2e-tests
 description: Diagnose and fix flaky Playwright e2e tests. Use when tests fail intermittently, show timeout errors, have snapshot mismatches, or exhibit browser-specific failures.
+metadata:
+  internal: "true"
 ---
 
 # Fixing flaky E2E tests
