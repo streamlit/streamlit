@@ -29,8 +29,8 @@ on:
       - AI Fix Nightly
       - AI Test Coverage
       - AI Update Docs
-      - "Emojis/Material icons - check & create PR"
       - Update Browserslist DB
+      - Update Emojis and Material Icons
       - Update Python Lock
     types: [completed]
   workflow_dispatch:

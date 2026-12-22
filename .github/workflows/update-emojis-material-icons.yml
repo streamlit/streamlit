@@ -1,4 +1,4 @@
-name: Emojis/Material icons - check & create PR
+name: Update Emojis and Material Icons
 
 on:
   schedule:
