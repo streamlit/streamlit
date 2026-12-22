@@ -1038,7 +1038,7 @@ class TestSnowflakeConnectionMethods:
 
 
 def _fake_connector(**_: object) -> MagicMock:
-    """Return a mock connector connection that is open."""
+    """Stand in for ``_connect``: return an open mock connector."""
     connector = MagicMock(name="connector")
     connector.is_closed.return_value = False
     return connector
@@ -1249,8 +1249,8 @@ class TestSnowflakeConnectionSessionReuse:
         first.close.assert_not_called()
         new_connection.close.assert_called_once()
 
-    def test_session_during_close_waits_for_close(self) -> None:
-        """A ``session()`` call during ``close()`` builds on a new connection."""
+    def test_session_waits_for_close_to_finish(self) -> None:
+        """A ``session()`` call during ``close()`` waits, then builds on a new connection."""
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()
@@ -1290,7 +1290,7 @@ class TestSnowflakeConnectionSessionReuse:
         assert configs.call_count == 2
 
     def test_reset_connection_gets_new_session(self) -> None:
-        """Rebuilds the session on the new connector connection after ``conn.reset()``."""
+        """After ``conn.reset()``, the next call uses a new connection; the old session stays open."""
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()

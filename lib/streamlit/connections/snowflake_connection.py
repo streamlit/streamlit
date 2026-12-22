@@ -401,8 +401,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         with self._session_lock:
             connection = self._instance
             shared_session = self._shared_session
-            # A reset or reconnect replaces the connection, which makes the shared
-            # session stale.
+            # Reuse the shared session only if it's on the current connection;
+            # reset() or a reconnect replaces the connection.
             if shared_session is not None and shared_session.connection is connection:
                 if not connection.is_closed():
                     # Watch on every call: usage stats can be turned on after the
@@ -410,8 +410,9 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                     # already watches.
                     query_telemetry.watch_snowpark_session(shared_session)
                     return shared_session
-                # Closing a Snowpark session also closes the connection it was
-                # built on, so reconnect before building a new session.
+                # The shared session was closed (for example by
+                # ``with conn.session()``), which also closed its connection, so
+                # reconnect before building a new session.
                 self.reset()
                 connection = self._instance
 
@@ -440,9 +441,9 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                 if connection is not None:
                     connection.close()
             finally:
-                # Snowpark keeps every session registered until it's closed. A
-                # session left behind by reset() may still be in use, so only close
-                # the one built on this connection.
+                # Close only the session built on this connection: one left behind
+                # by reset() may still be in use. Closing it unregisters it from
+                # Snowpark, which otherwise keeps it until the process exits.
                 if (
                     shared_session is not None
                     and shared_session.connection is connection
