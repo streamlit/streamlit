@@ -13,10 +13,9 @@ on:
         required: false
         default: false
 
+# publish-bot-prs.yml pushes the branch and opens the PR, so this workflow only reads.
 permissions:
-  # Permissions required for workflow to create/push branch and PR
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   update-browserslist-db:
@@ -30,7 +29,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Enable Corepack
         run: corepack enable
@@ -66,60 +65,31 @@ jobs:
         id: create-branch
         if: steps.check-lock.outputs.lock_changed == 'true'
         run: |
-          BRANCH_NAME="update-browserslist-db-$(date +%Y-%m-%d)"
+          # publish-bot-prs.yml skips a branch name that an earlier PR used.
+          BRANCH_NAME="update-browserslist-db-$(date +%Y-%m-%d)-${{ github.run_number }}"
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 
       - name: Add changes to the branch
         if: steps.check-lock.outputs.lock_changed == 'true'
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
         run: |
           git add frontend/yarn.lock
           git commit -m "[chore] Update Browserslist DB"
-          git push origin "$BRANCH_NAME"
 
-      - name: Create PR to merge changes into develop
-        id: create_pr
+      - name: Request PR
         if: ${{ steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
+        uses: ./.github/actions/request_bot_pr
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const head = process.env.BRANCH_NAME;
-            const base = 'develop';
-
-            const title = `[chore] Update Browserslist DB`;
-            const body = `Automated PR to update Browserslist database via update-browserslist-db.`;
-
-            const created = await github.rest.pulls.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              head,
-              base,
-              body,
-              draft: false,
-            });
-
-            const pr = created.data;
-
-            core.setOutput('pr_url', pr.html_url);
-
-            const labels = ['change:chore', 'impact:internal', 'bot-pr'];
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              labels,
-            });
+          branch: ${{ steps.create-branch.outputs.branch_name }}
+          title: "[chore] Update Browserslist DB"
+          body: Automated PR to update Browserslist database via update-browserslist-db.
+          labels: change:chore,impact:internal,bot-pr
+          # The publisher posts the Slack notification once the PR exists.
+          slack_notification: browserslist
 
       - name: Write step summary
         env:
           LOCK_CHANGED: ${{ steps.check-lock.outputs.lock_changed }}
-          PR_URL: ${{ steps.create_pr.outputs.pr_url }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
@@ -128,25 +98,15 @@ jobs:
             if [ "${DRY_RUN}" = "true" ]; then
               echo "- Dry run: true (no PR created)";
             elif [ "${LOCK_CHANGED}" = "true" ]; then
-              echo "- PR: ${PR_URL:-n/a}";
+              echo "- PR: requested; Publish Bot PRs opens it after this run";
             else
               echo "- No updates found, no PR created";
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Python automation environment
-        if: ${{ always() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
+        if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
         uses: ./.github/actions/setup_automation
-
-      - name: Slack notification - PR created
-        if: ${{ success() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          PR_URL: ${{ steps.create_pr.outputs.pr_url }}
-        run: |
-          uv run --no-sync python scripts/slack_notifications.py browserslist success
 
       - name: Slack notification - PR creation failed
         if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}

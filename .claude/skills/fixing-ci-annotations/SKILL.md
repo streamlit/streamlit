@@ -72,7 +72,7 @@ Keep it short and factual:
 
 ## Running in CI
 
-The `ai-fix-ci-annotations` workflow (`.github/workflows/ai-fix-ci-annotations.yml`) runs this skill weekly with a read-only token, and a later job opens the PR. In that mode, do not commit, push, or create PRs. Leave the fixes as uncommitted changes and write the decision and summary files the workflow prompt asks for. Choose **fix** when at least one group is fixed and verified, otherwise **report**, including when every group is informational. `GITHUB_TOKEN` lacks the `workflows` permission, so the later job cannot push changes under `.github/workflows/`. Leave those to the summary.
+The `ai-fix-ci-annotations` workflow (`.github/workflows/ai-fix-ci-annotations.yml`) runs this skill weekly with a read-only token, and a later job opens the PR. In that mode, do not commit, push, or create PRs. Leave the fixes as uncommitted changes and write the decision and summary files the workflow prompt asks for. Choose **fix** when at least one group is fixed and verified, otherwise **report**, including when every group is informational. The bot that opens the PR lacks the `workflows` permission, so the PR cannot include changes under `.github/workflows/`. Leave those to the summary.
 
 ## Rules
 

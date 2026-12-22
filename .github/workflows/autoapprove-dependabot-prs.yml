@@ -23,8 +23,8 @@
 # The approval does not count as a code-owner review, so Dependabot PRs that change
 # code-owned paths, such as `.github/` or `lib/pyproject.toml`, still need one.
 #
-# PRs that GitHub Actions opens (`bot-pr`) are not approved: GITHUB_TOKEN acts as
-# github-actions[bot], and GitHub does not let it approve its own PRs.
+# streamlit-automation[bot] opens bot PRs (`bot-pr`), and the AI final review approves
+# them instead.
 name: Autoapprove Dependabot PRs
 
 on:
