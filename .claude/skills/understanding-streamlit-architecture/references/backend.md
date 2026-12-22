@@ -390,7 +390,7 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 
 ## Custom components (`lib/streamlit/components/`)
 
-Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM (with optional Shadow DOM style isolation) and are framework-agnostic.
+Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM, inside a Shadow DOM root by default (`isolate_styles=True`) for style isolation only.
 
 **Two API versions**:
 - **v1 (legacy)** (`lib/streamlit/components/v1/`): Original `declare_component()` API, assets served via `/component/*`

@@ -44,7 +44,7 @@ These agents are the **single source of truth** for agent instructions:
 | Platform | How it uses these agents |
 |----------|--------------------------|
 | Claude Code | Native support — reads `.claude/agents/` directly as subagents |
-| Cursor | Reads `.claude/agents/` as subagents (when third-party configs are enabled) and uses `.cursor/rules/agents.mdc` (generated from this file) for context when editing agent files |
+| Cursor | Reads `.claude/agents/` as subagents (when the "Include third-party skills, subagents, and other configs" setting is enabled) and uses `.cursor/rules/agents.mdc` (generated from this file) for context when editing agent files |
 | Codex | `.codex/agents/*.toml` files reference these via `developer_instructions` |
 
 **When adding a new agent:**
