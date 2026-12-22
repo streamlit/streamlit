@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { setInteractionModality } from "react-aria/private/interactions/useFocusVisible"
 
@@ -166,7 +166,7 @@ describe("NumberInput widget", () => {
   it("commits typed INT value when input loses focus (blur)", async () => {
     const user = userEvent.setup()
     const props = getIntProps({ default: 10 })
-    vi.spyOn(props.widgetMgr, "setIntValue")
+    vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
     const numberInput = screen.getByTestId("stNumberInputField")
@@ -175,13 +175,72 @@ describe("NumberInput widget", () => {
     await user.type(numberInput, "42")
     await user.tab()
 
-    expect(props.widgetMgr.setIntValue).toHaveBeenLastCalledWith(
+    expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
       props.element.id,
       42,
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
     )
     expect(numberInput).toHaveValue(42)
   })
+
+  it("sends a committed INT value in the double field", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getIntProps({ default: 10 }, { widgetMgr })
+    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+
+    render(<NumberInput {...props} />)
+    const numberInput = screen.getByTestId("stNumberInputField")
+    await user.clear(numberInput)
+    await user.type(numberInput, "7")
+    await user.tab()
+
+    // The server registers the widget's value as a double for both types.
+    await waitFor(() => {
+      expect(sendRerunBackMsg).toHaveBeenLastCalledWith(
+        { widgets: [{ id: props.element.id, doubleValue: 7 }] },
+        undefined,
+        undefined,
+        undefined
+      )
+    })
+    expect(setIntValueSpy).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      from: "FLOAT",
+      to: "INT",
+      getFromProps: getFloatProps,
+      getToProps: getIntProps,
+    },
+    {
+      from: "INT",
+      to: "FLOAT",
+      getFromProps: getIntProps,
+      getToProps: getFloatProps,
+    },
+  ])(
+    "keeps its value when a keyed input remounts from $from to $to",
+    async ({ getFromProps, getToProps }) => {
+      const user = userEvent.setup()
+      const fromProps = getFromProps({ id: "keyed", default: 10 })
+      const { unmount } = render(<NumberInput {...fromProps} />)
+      const numberInput = screen.getByTestId("stNumberInputField")
+      await user.clear(numberInput)
+      await user.type(numberInput, "7")
+      await user.tab()
+      unmount()
+
+      const toProps = getToProps(
+        { id: "keyed", default: 10 },
+        { widgetMgr: fromProps.widgetMgr }
+      )
+      render(<NumberInput {...toProps} />)
+
+      expect(screen.getByTestId("stNumberInputField")).toHaveValue(7)
+    }
+  )
 
   it("applies value from setValue correctly", () => {
     // Verify that when backend sends setValue=true with a value,
@@ -271,7 +330,7 @@ describe("NumberInput widget", () => {
     const props = getIntProps({ formId: "form", default: 10 })
     props.widgetMgr.setFormSubmitBehaviors("form", true)
 
-    vi.spyOn(props.widgetMgr, "setIntValue")
+    vi.spyOn(props.widgetMgr, "setDoubleValue")
     render(<NumberInput {...props} />)
 
     const numberInput = screen.getByTestId("stNumberInputField")
@@ -285,7 +344,7 @@ describe("NumberInput widget", () => {
 
     // Our widget should be reset, and the widgetMgr should be updated
     expect(numberInput).toHaveValue(props.element.default)
-    expect(props.widgetMgr.setIntValue).toHaveBeenLastCalledWith(
+    expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
       props.element.id,
       props.element.default,
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
@@ -309,11 +368,11 @@ describe("NumberInput widget", () => {
       vi.spyOn(props.widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
 
       // Capture the value present in widget state at the moment the form is
-      // submitted. getIntValue reads the form's pending value first, so this
+      // submitted. getDoubleValue reads the form's pending value first, so this
       // reflects exactly what would be sent to the backend.
       let valueAtSubmit: number | undefined
       vi.spyOn(props.widgetMgr, "submitForm").mockImplementation(() => {
-        valueAtSubmit = props.widgetMgr.getIntValue(props.element)
+        valueAtSubmit = props.widgetMgr.getDoubleValue(props.element)
         return true
       })
 
@@ -370,11 +429,11 @@ describe("NumberInput widget", () => {
       })
       vi.spyOn(props.widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
       const submitFormSpy = vi.spyOn(props.widgetMgr, "submitForm")
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
       render(<NumberInput {...props} />)
       const input = screen.getByTestId("stNumberInputField")
-      setIntValueSpy.mockClear() // ignore the initial mount write
+      setDoubleValueSpy.mockClear() // ignore the initial mount write
 
       await user.clear(input)
       await user.type(input, "99") // above max
@@ -384,7 +443,7 @@ describe("NumberInput widget", () => {
       // not submit...
       expect(submitFormSpy).not.toHaveBeenCalled()
       // ...and the invalid value must never be written to widget state.
-      expect(setIntValueSpy).not.toHaveBeenCalled()
+      expect(setDoubleValueSpy).not.toHaveBeenCalled()
       expect(screen.getByRole("alert")).toBeInTheDocument()
     })
 
@@ -416,17 +475,17 @@ describe("NumberInput widget", () => {
     // No formId -> inForm is false, so the synchronous form write is skipped
     // and only the deferred effect writes the value.
     const props = getIntProps({ default: 5, min: 1, max: 10 })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
     const input = screen.getByTestId("stNumberInputField")
-    setIntValueSpy.mockClear() // ignore the initial mount write
+    setDoubleValueSpy.mockClear() // ignore the initial mount write
 
     await user.clear(input)
     await user.type(input, "8")
     await user.keyboard("{enter}")
 
-    expect(setIntValueSpy).toHaveBeenCalledTimes(1) // deferred effect only
+    expect(setDoubleValueSpy).toHaveBeenCalledTimes(1) // deferred effect only
   })
 
   it("shows Input Instructions on dirty state when not in form (by default)", async () => {
@@ -730,11 +789,11 @@ describe("NumberInput widget", () => {
 
     it("sets widget value on mount", () => {
       const props = getIntProps()
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
 
       render(<NumberInput {...props} />)
 
-      expect(props.widgetMgr.setIntValue).toHaveBeenCalledWith(
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenCalledWith(
         props.element.id,
         props.element.default,
         {
@@ -762,28 +821,31 @@ describe("NumberInput widget", () => {
     it("sets value on Enter", async () => {
       const user = userEvent.setup()
       const props = getIntProps({ default: 10 })
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
 
       render(<NumberInput {...props} />)
 
-      await user.type(screen.getByTestId("stNumberInputField"), "{enter}")
+      const numberInput = screen.getByTestId("stNumberInputField")
+      await user.clear(numberInput)
+      await user.type(numberInput, "15{enter}")
 
-      expect(props.widgetMgr.setIntValue).toHaveBeenCalled()
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
+        props.element.id,
+        15,
+        expect.objectContaining({ fromUser: true })
+      )
     })
 
-    it("can pass fragmentId to setIntValue", async () => {
-      const user = userEvent.setup()
+    it("includes the fragment ID when initializing integer widget state", () => {
       const props = {
         ...getIntProps({ default: 10 }),
         fragmentId: "myFragmentId",
       }
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
 
       render(<NumberInput {...props} />)
 
-      await user.type(screen.getByTestId("stNumberInputField"), "{enter}")
-
-      expect(props.widgetMgr.setIntValue).toHaveBeenCalledWith(
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenCalledWith(
         expect.anything(),
         10,
         expect.objectContaining({
@@ -795,7 +857,7 @@ describe("NumberInput widget", () => {
 
     it("sets initialValue from widgetMgr", () => {
       const props = getIntProps({ default: 10 })
-      props.widgetMgr.getIntValue = vi.fn(() => 15)
+      props.widgetMgr.getDoubleValue = vi.fn(() => 15)
 
       render(<NumberInput {...props} />)
 
@@ -1120,7 +1182,7 @@ describe("NumberInput widget", () => {
 
       it("uses value from widgetMgr when available", () => {
         const props = getIntProps({ default: 10 })
-        props.widgetMgr.getIntValue = vi.fn(() => 25)
+        props.widgetMgr.getDoubleValue = vi.fn(() => 25)
         render(<NumberInput {...props} />)
 
         expect(screen.getByTestId("stNumberInputField")).toHaveDisplayValue(
@@ -1207,13 +1269,13 @@ describe("NumberInput widget", () => {
       it("handles out-of-range values with custom validation UI", async () => {
         const user = userEvent.setup()
         const props = getIntProps({ default: 10, min: 0, max: 50 })
-        const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+        const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
         const reportValiditySpy = vi
           .spyOn(HTMLInputElement.prototype, "reportValidity")
           .mockReturnValue(true)
 
         render(<NumberInput {...props} />)
-        setIntValueSpy.mockClear()
+        setDoubleValueSpy.mockClear()
 
         const input = screen.getByTestId("stNumberInputField")
         await user.clear(input)
@@ -1223,7 +1285,7 @@ describe("NumberInput widget", () => {
         // Should keep the invalid value visible, block commit, and avoid the
         // native browser validation popup.
         expect(input).toHaveDisplayValue("100") // Still shows the invalid input
-        expect(setIntValueSpy).not.toHaveBeenCalled()
+        expect(setDoubleValueSpy).not.toHaveBeenCalled()
         expect(reportValiditySpy).not.toHaveBeenCalled()
 
         const expectedError =
@@ -1366,10 +1428,10 @@ describe("NumberInput widget", () => {
       it("shows the validation error and blocks commit when blurring an invalid value", async () => {
         const user = userEvent.setup()
         const props = getIntProps({ default: 10, min: 0, max: 50 })
-        const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+        const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
         render(<NumberInput {...props} />)
-        setIntValueSpy.mockClear()
+        setDoubleValueSpy.mockClear()
 
         const input = screen.getByTestId("stNumberInputField")
         await user.clear(input)
@@ -1378,7 +1440,7 @@ describe("NumberInput widget", () => {
         await user.tab()
 
         expect(input).toHaveDisplayValue("100")
-        expect(setIntValueSpy).not.toHaveBeenCalled()
+        expect(setDoubleValueSpy).not.toHaveBeenCalled()
         const alert = screen.getByRole("alert")
         expect(alert).toHaveTextContent(
           "Error: Number is outside the allowed range. Please enter a value between 0 and 50."
@@ -1954,7 +2016,7 @@ describe("NumberInput widget", () => {
     it("clicking clear button commits null and hides the button", async () => {
       const user = userEvent.setup()
       const props = getClearableProps()
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
 
       const input = screen.getByTestId("stNumberInputField")
@@ -1968,7 +2030,7 @@ describe("NumberInput widget", () => {
       expect(
         screen.queryByTestId("stNumberInputClearButton")
       ).not.toBeInTheDocument()
-      expect(props.widgetMgr.setIntValue).toHaveBeenLastCalledWith(
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         { formId: props.element.formId, fragmentId: undefined, fromUser: true }
@@ -1978,7 +2040,7 @@ describe("NumberInput widget", () => {
     it("pressing Escape when clearable clears the value", async () => {
       const user = userEvent.setup()
       const props = getClearableProps()
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
 
       const input = screen.getByTestId("stNumberInputField")
@@ -1990,7 +2052,7 @@ describe("NumberInput widget", () => {
       await user.keyboard("{Escape}")
 
       expect(input).toHaveDisplayValue("")
-      expect(props.widgetMgr.setIntValue).toHaveBeenLastCalledWith(
+      expect(props.widgetMgr.setDoubleValue).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         { formId: props.element.formId, fragmentId: undefined, fromUser: true }
@@ -2000,7 +2062,7 @@ describe("NumberInput widget", () => {
     it("Escape does not clear when widget has a default (not clearable)", async () => {
       const user = userEvent.setup()
       const props = getIntProps({ default: 10 })
-      vi.spyOn(props.widgetMgr, "setIntValue")
+      vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
 
       const input = screen.getByTestId("stNumberInputField")
@@ -2086,9 +2148,9 @@ describe("NumberInput widget", () => {
       async commitVia => {
         const user = userEvent.setup()
         const props = getRequiredEmptyProps()
-        const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+        const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
         render(<NumberInput {...props} />)
-        setIntValueSpy.mockClear()
+        setDoubleValueSpy.mockClear()
 
         const input = screen.getByTestId("stNumberInputField")
         await user.type(input, "5")
@@ -2099,7 +2161,7 @@ describe("NumberInput widget", () => {
           await user.keyboard("{Enter}")
         }
 
-        expect(setIntValueSpy).not.toHaveBeenCalledWith(
+        expect(setDoubleValueSpy).not.toHaveBeenCalledWith(
           props.element.id,
           null,
           expect.anything()
@@ -2131,15 +2193,15 @@ describe("NumberInput widget", () => {
     it("treats 0 as a non-empty value", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps()
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "0")
       await user.click(document.body)
 
-      expect(setIntValueSpy).toHaveBeenCalledWith(
+      expect(setDoubleValueSpy).toHaveBeenCalledWith(
         props.element.id,
         0,
         expect.anything()
@@ -2151,9 +2213,9 @@ describe("NumberInput widget", () => {
     it("reverts to default when committing empty if default is set, even when required", async () => {
       const user = userEvent.setup()
       const props = getIntProps({ required: true, default: 10 })
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.clear(input)
@@ -2162,7 +2224,7 @@ describe("NumberInput widget", () => {
       expect(input).toHaveDisplayValue("10")
       expect(screen.queryByRole("alert")).not.toBeInTheDocument()
       // The default fallback equals the committed value, so nothing is written.
-      expect(setIntValueSpy).not.toHaveBeenCalled()
+      expect(setDoubleValueSpy).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -2198,19 +2260,19 @@ describe("NumberInput widget", () => {
     it("Escape does not clear when required", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps()
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "42")
       await user.keyboard("{Enter}")
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       await user.click(input)
       await user.keyboard("{Escape}")
 
       expect(input).toHaveDisplayValue("42")
-      expect(setIntValueSpy).not.toHaveBeenCalledWith(
+      expect(setDoubleValueSpy).not.toHaveBeenCalledWith(
         props.element.id,
         null,
         expect.anything()
@@ -2220,20 +2282,20 @@ describe("NumberInput widget", () => {
     it("keyboard emptying still allowed and then blocked on commit", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps()
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
       await user.keyboard("{Enter}")
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       await user.clear(input)
       expect(input).toHaveDisplayValue("")
 
       await user.click(document.body)
 
-      expect(setIntValueSpy).not.toHaveBeenCalled()
+      expect(setDoubleValueSpy).not.toHaveBeenCalled()
       expect(screen.getByRole("alert")).toHaveTextContent(
         "This field is required."
       )
@@ -2242,9 +2304,9 @@ describe("NumberInput widget", () => {
     it("does not show a required error on empty blur inside a form", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps({ formId: "form" })
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
@@ -2252,7 +2314,7 @@ describe("NumberInput widget", () => {
       await user.clear(input)
       await user.click(document.body)
 
-      expect(setIntValueSpy).toHaveBeenLastCalledWith(
+      expect(setDoubleValueSpy).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         expect.anything()
@@ -2390,9 +2452,9 @@ describe("NumberInput widget", () => {
     it("clears a leftover required error when required is turned off", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps()
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       const { rerender } = render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
@@ -2419,7 +2481,7 @@ describe("NumberInput widget", () => {
       await user.click(document.body)
       await user.clear(input)
       await user.click(document.body)
-      expect(setIntValueSpy).toHaveBeenLastCalledWith(
+      expect(setDoubleValueSpy).toHaveBeenLastCalledWith(
         props.element.id,
         null,
         expect.anything()
@@ -2547,14 +2609,14 @@ describe("NumberInput widget", () => {
       const user = userEvent.setup()
       const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
       const props = getRequiredEmptyProps({ ignoreRerun: true }, { widgetMgr })
-      const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
       await user.keyboard("{Enter}")
-      expect(setIntValueSpy).toHaveBeenCalledWith(props.element.id, 5, {
+      expect(setDoubleValueSpy).toHaveBeenCalledWith(props.element.id, 5, {
         formId: props.element.formId,
         fragmentId: undefined,
         fromUser: true,
@@ -2564,12 +2626,12 @@ describe("NumberInput widget", () => {
       await user.clear(input)
       await user.click(document.body)
 
-      expect(setIntValueSpy).not.toHaveBeenCalledWith(
+      expect(setDoubleValueSpy).not.toHaveBeenCalledWith(
         props.element.id,
         null,
         expect.anything()
       )
-      expect(widgetMgr.getIntValue(props.element)).toBe(5)
+      expect(widgetMgr.getDoubleValue(props.element)).toBe(5)
       expect(screen.getByRole("alert")).toHaveTextContent(
         "This field is required."
       )
@@ -2579,19 +2641,19 @@ describe("NumberInput widget", () => {
     it("does not write null on a blocked empty commit when queryParamKey is set", async () => {
       const user = userEvent.setup()
       const props = getRequiredEmptyProps({ queryParamKey: "amount" })
-      const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.type(input, "5")
       await user.keyboard("{Enter}")
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       await user.clear(input)
       await user.click(document.body)
 
-      expect(setIntValueSpy).not.toHaveBeenCalledWith(
+      expect(setDoubleValueSpy).not.toHaveBeenCalledWith(
         props.element.id,
         null,
         expect.anything()
@@ -2778,10 +2840,10 @@ describe("on_change='ignore' mode", () => {
       formsDataChanged: vi.fn(),
     })
     const props = getIntProps({ ignoreRerun: true }, { widgetMgr })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
@@ -2789,7 +2851,7 @@ describe("on_change='ignore' mode", () => {
     await user.type(input, "30")
     await user.keyboard("{enter}")
 
-    expect(setIntValueSpy).toHaveBeenLastCalledWith(props.element.id, 30, {
+    expect(setDoubleValueSpy).toHaveBeenLastCalledWith(props.element.id, 30, {
       formId: props.element.formId,
       fragmentId: undefined,
       fromUser: true,
@@ -2807,10 +2869,10 @@ describe("on_change='ignore' mode", () => {
       formsDataChanged: vi.fn(),
     })
     const props = getIntProps({ ignoreRerun: false }, { widgetMgr })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
@@ -2818,7 +2880,7 @@ describe("on_change='ignore' mode", () => {
     await user.type(input, "30")
     await user.keyboard("{enter}")
 
-    expect(setIntValueSpy).toHaveBeenLastCalledWith(props.element.id, 30, {
+    expect(setDoubleValueSpy).toHaveBeenLastCalledWith(props.element.id, 30, {
       formId: props.element.formId,
       fragmentId: undefined,
       fromUser: true,
@@ -2841,15 +2903,15 @@ describe("on_change='ignore' mode", () => {
       },
       { widgetMgr }
     )
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
     await user.click(screen.getByTestId("stNumberInputStepUp"))
 
-    expect(setIntValueSpy).toHaveBeenLastCalledWith(props.element.id, 11, {
+    expect(setDoubleValueSpy).toHaveBeenLastCalledWith(props.element.id, 11, {
       formId: "testForm",
       fragmentId: undefined,
       fromUser: true,
@@ -2857,22 +2919,22 @@ describe("on_change='ignore' mode", () => {
     })
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
-    expect(widgetMgr.getIntValue(props.element)).toBe(11)
+    expect(widgetMgr.getDoubleValue(props.element)).toBe(11)
   })
 
   it("does not commit on keystroke outside a form when ignoreRerun is true", async () => {
     const user = userEvent.setup()
     const props = getIntProps({ ignoreRerun: true })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
     await user.clear(input)
     await user.type(input, "12")
 
-    expect(setIntValueSpy).not.toHaveBeenCalled()
+    expect(setDoubleValueSpy).not.toHaveBeenCalled()
   })
 
   it("passes triggerRerun: false when step up is clicked", async () => {
@@ -2883,15 +2945,15 @@ describe("on_change='ignore' mode", () => {
       formsDataChanged: vi.fn(),
     })
     const props = getIntProps({ ignoreRerun: true }, { widgetMgr })
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
     await user.click(screen.getByTestId("stNumberInputStepUp"))
 
-    expect(setIntValueSpy).toHaveBeenLastCalledWith(props.element.id, 11, {
+    expect(setDoubleValueSpy).toHaveBeenLastCalledWith(props.element.id, 11, {
       formId: props.element.formId,
       fragmentId: undefined,
       fromUser: true,
@@ -2918,26 +2980,30 @@ describe("on_change='ignore' mode", () => {
       },
       { widgetMgr }
     )
-    const setIntValueSpy = vi.spyOn(props.widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(props.widgetMgr, "setDoubleValue")
 
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
     await user.type(input, "42")
-    expect(setIntValueSpy).not.toHaveBeenCalled()
+    expect(setDoubleValueSpy).not.toHaveBeenCalled()
     // Commit 42 first: clearing an uncommitted edit over null is not a change.
     await user.keyboard("{Enter}")
 
     await user.click(screen.getByTestId("stNumberInputClearButton"))
 
-    expect(setIntValueSpy).toHaveBeenLastCalledWith(props.element.id, null, {
-      formId: props.element.formId,
-      fragmentId: undefined,
-      fromUser: true,
-      triggerRerun: false,
-    })
+    expect(setDoubleValueSpy).toHaveBeenLastCalledWith(
+      props.element.id,
+      null,
+      {
+        formId: props.element.formId,
+        fragmentId: undefined,
+        fromUser: true,
+        triggerRerun: false,
+      }
+    )
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
@@ -3006,9 +3072,9 @@ describe("NumberInput no-op interactions", () => {
       const user = userEvent.setup()
       const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
       const props = getIntProps({ default: 5 }, { widgetMgr })
-      const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+      const setDoubleValueSpy = vi.spyOn(widgetMgr, "setDoubleValue")
       render(<NumberInput {...props} />)
-      setIntValueSpy.mockClear()
+      setDoubleValueSpy.mockClear()
 
       const input = screen.getByTestId("stNumberInputField")
       await user.clear(input)
@@ -3016,7 +3082,7 @@ describe("NumberInput no-op interactions", () => {
       await user.keyboard(`{${key}}`)
 
       expect(input).toHaveValue(5)
-      expect(setIntValueSpy).not.toHaveBeenCalled()
+      expect(setDoubleValueSpy).not.toHaveBeenCalled()
       await flushScheduledRerun()
       expect(sendRerunBackMsg).not.toHaveBeenCalled()
     }
@@ -3044,16 +3110,16 @@ describe("NumberInput no-op interactions", () => {
     const user = userEvent.setup()
     const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
     const props = getIntProps({ default: null }, { widgetMgr })
-    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(widgetMgr, "setDoubleValue")
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
     await user.click(input)
     await user.keyboard("{Escape}")
 
     expect(input).toHaveDisplayValue("")
-    expect(setIntValueSpy).not.toHaveBeenCalled()
+    expect(setDoubleValueSpy).not.toHaveBeenCalled()
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
@@ -3062,16 +3128,16 @@ describe("NumberInput no-op interactions", () => {
     const user = userEvent.setup()
     const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
     const props = getIntProps({ default: 5 }, { widgetMgr })
-    const setIntValueSpy = vi.spyOn(widgetMgr, "setIntValue")
+    const setDoubleValueSpy = vi.spyOn(widgetMgr, "setDoubleValue")
     render(<NumberInput {...props} />)
-    setIntValueSpy.mockClear()
+    setDoubleValueSpy.mockClear()
 
     const input = screen.getByTestId("stNumberInputField")
     await user.clear(input)
     await user.type(input, "6")
     await user.tab()
 
-    expect(setIntValueSpy).toHaveBeenCalledWith(props.element.id, 6, {
+    expect(setDoubleValueSpy).toHaveBeenCalledWith(props.element.id, 6, {
       formId: props.element.formId,
       fragmentId: undefined,
       fromUser: true,
@@ -3095,6 +3161,6 @@ describe("NumberInput no-op interactions", () => {
 
     expect(submitFormSpy).toHaveBeenCalledWith("form", undefined)
     expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
-    expect(widgetMgr.getIntValue(props.element)).toBe(5)
+    expect(widgetMgr.getDoubleValue(props.element)).toBe(5)
   })
 })
