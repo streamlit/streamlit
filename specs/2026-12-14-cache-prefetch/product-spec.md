@@ -272,9 +272,9 @@ connections get this context, because those connections cache their results per 
 | Available | Not available |
 | --- | --- |
 | `st.user`, `st.context`, `st.secrets` | Widgets and other display commands |
-| `st.connection`, including caller's-rights connections that the session can use | `st.rerun`, `st.switch_page`, `st.navigation`, and dialogs |
-| Other cached functions, including `scope="session"` caches | |
-| `st.session_state` and `st.query_params`, whose writes are discarded (see below) | |
+| `st.connection`, including caller's-rights connections that the session can use | `st.rerun`, `st.stop`, `st.switch_page`, `st.navigation`, and dialogs |
+| Other cached functions, including `scope="session"` caches | `st.login` and `st.logout` |
+| `st.session_state` and `st.query_params`, whose assignments are discarded (see below) | |
 | `st.spinner`, which shows nothing | |
 
 A prefetch into a global cache gets no identity, as a global background refresh does: its
@@ -285,14 +285,16 @@ caches move to the right column.
 Using anything in the right column fails the prefetch, as described in
 [Failures](#failures). The function should take everything it depends on as arguments, as
 cached functions already should for correct cache keys. Prepared queries follow this rule
-without extra code, because their params are passed in by the call site. Session-scoped
-background refreshes get the same context, except for session state (see
+without extra code, because their params are passed in by the call site. Background
+refreshes don't change (see
 [Session identity in background work](#session-identity-in-background-work)).
 
 In a prefetch into a `scope="session"` cache, `st.session_state` and `st.query_params` read
 the requesting session's state when the prefetch runs, as they would if the viewer called
-the function. Writes never reach the viewer's state; they're discarded when the prefetch
-ends. A global prefetch reads a process-wide placeholder state instead, as a background
+the function. Assignments, such as `st.session_state.step = 2`, never reach the viewer's
+state; they're discarded when the prefetch ends. Values are the viewer's own objects, not
+copies, so the function must not change them in place, as with values returned from the
+cache. A global prefetch reads a process-wide placeholder state instead, as a background
 refresh does today, because its entry is shared by every viewer. Either way, these values
 aren't in the cache key, so the function should take them as arguments instead.
 
@@ -333,7 +335,9 @@ raises, or uses something that isn't available:
   session ends while the prefetch is computing, the prefetch finishes and stores its
   result, because other sessions can use it.
 - **`scope="session"`:** the entry is written to the requesting session's cache. If the
-  session ends first, the result is discarded.
+  session ends first, the result is discarded. From then on, the prefetch can't open
+  session-scoped connections or caches, and trying fails it, so nothing is left open after
+  the session's cleanup.
 
 Per-viewer data, such as results of caller's-rights queries, belongs in `scope="session"`
 caches or in keys that include the viewer. That requirement exists today and doesn't
@@ -386,20 +390,19 @@ queries with the viewer's Snowflake permissions. Streamlit ties each of these co
 to the viewer's session, so code on a background thread, which has no session, can't use
 one. Background refresh has this gap today: a `refresh_mode="background"` function that
 queries through a caller's-rights connection fails on every refresh and is recomputed in
-the foreground once it hard-expires.
+the foreground once it hard-expires. A prefetch would have the same gap.
 
-**Proposal:** prefetches and background refreshes of `scope="session"` caches run with the
-identity-only context described in
-[What a prefetched function can use](#what-a-prefetched-function-can-use), taken from the
-session that requested the prefetch or triggered the refresh.
+**Proposal:** prefetches into `scope="session"` caches run with the identity-only context
+described in [What a prefetched function can use](#what-a-prefetched-function-can-use),
+taken from the session that requested the prefetch. Global prefetches stay context-free,
+as global refreshes are, because writing a shared entry with one viewer's identity would
+serve that viewer's results to everyone.
 
-- Global prefetches and refreshes stay context-free, because writing a shared entry with
-  one viewer's identity would serve that viewer's results to everyone.
-- Session-scoped refreshes that failed for lack of a session start succeeding, which is a
-  bug fix. Refreshes that work today behave the same.
-- Session-scoped refreshes keep reading the placeholder state for `st.session_state` and
-  `st.query_params`, as today. Giving them the session's state, as prefetches have, would
-  change what existing refreshes compute, so it's left to a separate spec.
+Background refreshes are unchanged. Session-scoped refreshes could get the same context,
+which would fix the caller's-rights gap above, but it would also change what existing
+refreshes see: `st.user` and `st.context` would return the viewer's values instead of
+empty ones, and `st.session_state` the viewer's state instead of the placeholder. A
+separate spec proposes that change.
 
 ### Connections in shared modules
 
@@ -726,9 +729,9 @@ For connection queries:
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Local, Cloud, and the SiS container runtime, which already runs worker threads for parallel fragments. To verify on SiS during implementation: a caller's-rights query from a prefetch or refresh thread, both through a connection the session already opened and by opening one within the credential window. |
+| Works on SiS, Cloud, etc? | ✅ Local, Cloud, and the SiS container runtime, which already runs worker threads for parallel fragments. To verify on SiS during implementation: a caller's-rights query from a prefetch thread, both through a connection the session already opened and by opening one within the credential window. |
 | No breaking API changes | ✅ New methods on cached functions and connections. `conn.query()` keeps its behavior, except that two spellings of the same `ttl` now share a cache entry and entries survive a connection replacement. `st.connection()` in an imported module returns a deferred connection, which differs from today only in `type()` and identity checks, special methods on custom connection classes, and which connection a call reaches after a replacement (see [Connections in shared modules](#connections-in-shared-modules)). |
 | No new dependencies | ✅ Uses stdlib `concurrent.futures` and the existing cache locks. |
 | Metrics collected | Needs instrumentation: `gather_metrics` usage of `prefetch` and `conn.prepare`, and cache metrics for prefetch outcomes. See [Measuring impact](#measuring-impact). |
-| Any security/legal impact? | Needs a security review: prefetches and refreshes of session-scoped caches use a viewer's identity from a pool thread, not only from the script thread. The identity-only context can't draw and ends with its session. A session-scoped prefetch also reads its own session's state, and its writes never reach that state. Caller's-rights data must go in `scope="session"` caches or viewer-specific keys, as today. A deferred caller's-rights connection in a shared module looks up the current viewer's connection on each use and raises outside a session, as today. Streamlit adds no argument values to logs. |
-| Any docs changes needed? | ✅ The `st.cache_data` docstring and API reference for `prefetch`, the caching and performance guides, and the embedded skill's performance reference, including the skeleton-at-the-call-site pattern. The `runner.cachePrefetchMaxWorkers` entry in the config reference. The `refresh_mode` note on caller's-rights connections in session-scoped caches. The `st.connection` docs and the Snowflake and SQL connection references for `prepare()`, with prepared queries in a shared module as the pattern for loading the next page in multi-page apps, and a note on deferred connections in imported modules. |
+| Any security/legal impact? | Needs a security review: prefetches into session-scoped caches use a viewer's identity from a pool thread, not only from the script thread. The identity-only context can't draw, stop the run, or log the viewer in or out, and it can't open session-scoped connections or caches after its session ends. A session-scoped prefetch also reads its own session's state, and its assignments never reach that state. Caller's-rights data must go in `scope="session"` caches or viewer-specific keys, as today. A deferred caller's-rights connection in a shared module looks up the current viewer's connection on each use and raises outside a session, as today. Streamlit adds no argument values to logs. |
+| Any docs changes needed? | ✅ The `st.cache_data` docstring and API reference for `prefetch`, the caching and performance guides, and the embedded skill's performance reference, including the skeleton-at-the-call-site pattern. The `runner.cachePrefetchMaxWorkers` entry in the config reference. The `st.connection` docs and the Snowflake and SQL connection references for `prepare()`, with prepared queries in a shared module as the pattern for loading the next page in multi-page apps, and a note on deferred connections in imported modules. |
