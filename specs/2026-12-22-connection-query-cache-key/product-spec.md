@@ -76,8 +76,11 @@ the key. If the arguments can't be hashed, for example on a connection construct
 outside `st.connection`, the connection falls back to the per-object key it uses today.
 
 When secrets change, `BaseConnection` resets the raw connection before it updates the
-secrets hash. A query can then only store a result under the new hash if it ran on a
-connection opened with the new secrets.
+secrets hash, so queries that start after the change use a new connection. A reconnect that
+was already in progress when secrets changed can still store a connection opened with the
+old secrets. Queries on it then cache old results under the new hash until their `ttl`
+expires. The raw connection has the same race today. Secrets rarely change while an app is
+serving viewers, so the implementation doesn't add locking to close it.
 
 ### What changes the key
 
@@ -164,8 +167,10 @@ This changes existing behavior on purpose ($42):
   authors to pass `ttl` to `conn.query()`:
 
   ```python
-  conn = st.connection("snowflake")  # Connection ttl: how long the connection is reused.
-  df = conn.query("SELECT * FROM sales", ttl="1h")  # Query ttl: how long results are reused.
+  # The connection ttl sets how long the connection is reused.
+  conn = st.connection("snowflake")
+  # The query ttl sets how long results are reused.
+  df = conn.query("SELECT * FROM sales", ttl="1h")
   ```
 
 - **A secrets change refreshes results.** Results from the old configuration are no longer
