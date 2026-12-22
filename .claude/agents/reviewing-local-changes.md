@@ -149,6 +149,7 @@ Review this branch's changes and ensure the changes are bug-free, backwards comp
   - iframe embedding and `postMessage` handling
   - Sensitive data handling (secrets, credentials, tokens)
   - `st.login()`/`st.logout()` and OAuth token handling
+- For CI workflows, bots, and agent tooling, apply the trust model in `.github/workflows/AGENTS.md`. Only issue titles and bodies, and comments and reviews on issues and PRs, are untrusted. Contributors with write access and the repository's agents are trusted. Findings that need a trusted contributor or agent to misbehave are not merge-blocking; mention them at most as a `thought:`.
 - External-test risk is explicitly assessed using `/assessing-external-test-risk`, and the review includes a clear `external_test` recommendation.
 - Frontend changes follow accessibility best practices.
 - The code follows other best practices from the Streamlit code base.
