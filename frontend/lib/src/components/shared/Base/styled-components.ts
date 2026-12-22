@@ -46,17 +46,16 @@ export const getOverlayZIndex = (theme: EmotionTheme): string =>
 
 /**
  * Returns the shared popover container style: border-radius, border,
- * and box-shadow.
+ * box-shadow, and text color.
  *
  * @see Selectbox DropdownContainer
- * @see Multiselect DropdownContainer
- * @see TimeInput DropdownContainer
- * @see DateInput Popover Body
- * @see DateTimeInput Popover Body and TimeSelect DropdownContainer
- * @see Popover Body
- * @see BaseColorPicker Body
- * @see TopNavSection Body
- * @see Modal Dialog
+ * @see Multiselect StyledPopover
+ * @see MenuButton StyledMenuPopover
+ * @see DateInput StyledCalendarPopover and StyledDropdownPopover (also used
+ *   by DateTimeInput)
+ * @see BaseColorPicker StyledColorPickerPopover
+ * @see TopNavSection StyledTopNavPopoverBody
+ * @see MainMenu StyledMainMenuPopoverBody
  * @see ColumnMenu Inner
  * @see FormattingMenu Body
  * @see ColumnVisibilityMenu Body
@@ -84,6 +83,10 @@ export const getPopoverContainerStyle = (
 
     // Only show shadow in light mode
     boxShadow: lightBackground ? theme.shadows.popover : theme.shadows.none,
+
+    // Portaled overlays need an explicit text color because they sit outside
+    // the opening surface in the DOM.
+    color: theme.colors.bodyText,
   }
 }
 
