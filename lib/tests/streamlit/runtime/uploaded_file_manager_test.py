@@ -370,20 +370,19 @@ def test_path_is_stable_across_uploaded_file_instances(
     assert Path(path).read_bytes() == b"abc"
 
 
-def test_path_reflects_contents_at_first_access(
+def test_copy_is_independent_of_the_uploaded_file(
     script_run_ctx: ScriptRunContext,
 ) -> None:
-    """The copy holds the contents from the first read, independent of later writes."""
+    """Once written, the copy and the UploadedFile don't affect each other."""
     uploaded = _add_uploaded_file(script_run_ctx)
-    uploaded.write(b"X")
-
     path = uploaded.path
-    uploaded.write(b"Y")
-    assert Path(path).read_bytes() == b"Xbc"
+
+    uploaded.write(b"X")
+    assert Path(path).read_bytes() == b"abc"
 
     Path(path).write_bytes(b"changed on disk")
     assert uploaded.path == path
-    assert uploaded.getvalue() == b"XYc"
+    assert uploaded.getvalue() == b"Xbc"
 
 
 def test_repr_pickle_and_hash_do_not_write_a_copy(

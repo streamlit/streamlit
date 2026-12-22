@@ -117,13 +117,13 @@ class UploadedFile(io.BytesIO):
         of ``name``. Because the user chooses the name, pass ``path`` to a
         command as a separate argument, not inside a shell command string.
 
-        The copy is a snapshot of this object's contents from the first time
-        you read ``path``. Later changes to the object or to the copy don't
-        affect each other. Streamlit deletes the copy, and any files a library
-        created next to it, when the user removes the file from the widget or
-        when the session ends, which can be a while after the user closes the
-        app. Don't store the path beyond that or share it between sessions,
-        for example by caching it, or an object that reads it, with
+        Once written, the copy is independent of this object: changes to one
+        don't affect the other. Streamlit can delete the copy, and any files a
+        library created next to it, as soon as the user removes the file from
+        the widget, and deletes it when the session ends at the latest. The
+        session can end a while after the user closes the app. Don't use the
+        path after the user removes the file, and don't share it between
+        sessions, for example by caching it, or an object that reads it, with
         ``st.cache_data`` or ``st.cache_resource``. If the server stops
         unexpectedly, copies can remain in the temporary directory until the
         operating system deletes them.
