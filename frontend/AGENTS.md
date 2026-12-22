@@ -1,6 +1,6 @@
 # TypeScript Development Guide
 
-- TypeScript: v7 for type-checking (native `tsc`, run via the `typescript-v7` alias); v6 stays for `.d.ts` emit (vite-plugin-dts) and typed linting (typescript-eslint), which need the v6 compiler API
+- TypeScript 7 checks types through the `typescript-v7` alias. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version. `vite-plugin-dts` and typescript-eslint use TypeScript 6.
 - Linters: oxlint v1 + eslint v10
 - Formatter: oxfmt v0.x
 - Framework: React v18
