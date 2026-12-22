@@ -33,6 +33,7 @@ from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
 from streamlit.testing.v1 import AppTest
+from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -214,6 +215,28 @@ def test_a_new_session_keeps_the_browser_values_it_is_sent() -> None:
     assert fresh.text_input[0].proto.set_value is False
     assert fresh.markdown[0].value == "clicked=True"
     assert "callbacks" not in fresh.session_state
+
+
+def _preset_locked_app() -> None:
+    import streamlit as st
+
+    st.session_state.setdefault("region", "US")
+    st.radio("Region", ["All", "EU", "US"], key="region", disabled=True)
+
+
+def test_a_new_session_accepts_a_disabled_value_the_app_set(
+    refusal_logs: list[str],
+) -> None:
+    """A disabled widget's value that code set is echoed back without a refusal."""
+    first = AppTest.from_function(_preset_locked_app).run()
+    restored = first._tree.get_widget_states()
+
+    fresh = AppTest.from_function(_preset_locked_app)
+    with patch_config_options({"global.e2eTest": True}):
+        fresh._run(widget_state=restored)
+
+    assert fresh.radio[0].value == "US"
+    assert not refusal_logs
 
 
 def _first_trigger_app() -> None:

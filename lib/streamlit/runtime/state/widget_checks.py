@@ -17,9 +17,10 @@
 A browser and the agent API both send ``WidgetState`` protos. Before any
 callback runs, ``SessionState`` checks the last entry a message holds for
 each widget, once, against the metadata of the run that rendered the
-widget. ``check_client_value`` reports a violation and never acts on it: a
-browser session drops the value (``SessionState``), and the agent API
-refuses the request.
+widget. A value for a widget the session has no metadata for is checked when
+that widget registers. ``check_client_value`` reports a violation and never
+acts on it: a browser session drops the value (``SessionState``), and the
+agent API refuses the request.
 
 The checks run in this order, and the first violation wins:
 
@@ -177,8 +178,9 @@ def check_client_value(
         A ``state`` with no value field reads as the default without a
         conversion, so it is compared deserialized either way.
     stored_state : WidgetState or None
-        The stored value in its wire form, for ``compare_wire``. ``None`` means
-        there is none, so a value with a field always counts as changed.
+        The stored value in its wire form, for ``compare_wire``, or ``None``
+        when it has no wire form. Then a value with a field always counts as
+        changed.
 
     Returns
     -------
@@ -217,9 +219,9 @@ def check_client_value(
     elif _unchanged(value, previous):
         return CheckResult(None, value)
 
-    # A disabled widget accepts no client input. The metadata is from the run
-    # the client was shown, so a widget that disables itself in the callback
-    # its own click runs keeps the click.
+    # A disabled widget accepts no client input. `metadata` comes from the run
+    # the client saw, so a widget whose own callback disables it still keeps
+    # the interaction that ran the callback.
     if metadata.disabled:
         return CheckResult(_DISABLED, value)
 

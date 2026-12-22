@@ -76,6 +76,10 @@ def _state(**field: Any) -> WidgetStateProto:
     return state
 
 
+# An empty array value. Extending with no items would leave the field unset.
+_EMPTY_ARRAY = WidgetStateProto(id=_ID, string_array_value={})
+
+
 @pytest.fixture
 def records() -> Iterator[list[logging.LogRecord]]:
     """Collect what widget_checks logs, at every level."""
@@ -364,8 +368,9 @@ def test_a_validator_that_raises_is_logged_without_the_value(
         # A form that only converts onto the stored value still reaches it.
         (_state(int_value=2), _state(double_value=2.0), True),
         # A missing field and an empty array both mean empty.
-        (_state(), WidgetStateProto(id=_ID, string_array_value={}), False),
-        (_state(), _state(), False),
+        (_EMPTY_ARRAY, _state(), False),
+        (_EMPTY_ARRAY, _EMPTY_ARRAY, False),
+        (_EMPTY_ARRAY, _state(string_array_value=["a"]), True),
         # No stored wire form: the value counts as changed.
         (_state(string_value="a"), None, True),
     ],
@@ -377,10 +382,16 @@ def test_wire_comparison(
 ) -> None:
     """The agent API compares wire values, which is stricter than comparing values."""
     validator = MagicMock(return_value=None)
+    field = sent.WhichOneof("value")
     # A widget that accepts either numeric field.
-    is_number = sent.WhichOneof("value") == "int_value"
+    is_number = field == "int_value"
+    value_type: ValueFieldName = "string_value"
+    if is_number:
+        value_type = "double_value"
+    elif field == "string_array_value":
+        value_type = "string_array_value"
     metadata = _metadata(
-        "double_value" if is_number else "string_value",
+        value_type,
         deserializer=lambda _value: "same",
         validator=validator,
         accepted_value_fields=(

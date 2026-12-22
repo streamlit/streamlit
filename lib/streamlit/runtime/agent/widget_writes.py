@@ -61,6 +61,7 @@ import datetime as dt
 import json
 import math
 from collections import Counter
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
@@ -254,8 +255,11 @@ def _check_with_widget(
         stored = None
     else:
         try:
+            # The serializer calls the author's `format_func`. Copy the value
+            # first so a formatter that edits its argument cannot change the
+            # stored value of a request that is then refused.
             stored_state = pack_widget_state_value(
-                encoded.id, metadata.value_type, metadata.serializer(stored)
+                encoded.id, metadata.value_type, metadata.serializer(deepcopy(stored))
             )
         except Exception:
             # With no stored wire form, the value counts as changed.

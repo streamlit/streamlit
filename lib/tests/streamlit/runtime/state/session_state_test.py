@@ -28,6 +28,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as hst
+from parameterized import parameterized
 
 import streamlit as st
 import tests.streamlit.runtime.state.strategies as stst
@@ -6556,6 +6557,115 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
         assert result.value == "previous"
         assert self.session_state.query_params.get("cb") == "previous"
         assert self._page_info_queries() == ["cb=previous"]
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_disabled_url_bound_widget_restores_a_param_history_dropped(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Back/forward to a URL without the param writes the kept value back."""
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=True, bind="query-params"
+        )
+        self.session_state._old_state[widget_id] = "previous"
+        self.session_state._query_param_bound_widget_ids.add(widget_id)
+        self._load_url("other=1")
+
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "previous"
+        assert self._page_info_queries() == ["other=1&cb=previous"]
+
+    @parameterized.expand(
+        [
+            ("at_default", None, ["other=1"]),
+            ("at_a_kept_value", "kept", ["cb=kept&other=1"]),
+        ]
+    )
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_url_bound_widget_corrects_a_link_the_browser_resends_with(
+        self,
+        _name: str,
+        kept: str | None,
+        expected_queries: list[str],
+        mock_ctx: MagicMock,
+    ) -> None:
+        """A same-page link naming a disabled widget is corrected in the URL.
+
+        The browser resends the widget's unchanged value with the link, so the
+        URL never has priority, and the param must still be corrected.
+        """
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=True, bind="query-params"
+        )
+        self.session_state.register_widget(metadata, user_key="cb")
+        if kept is not None:
+            self.session_state._new_widget_state.set_from_value(widget_id, kept)
+        held = kept or "default"
+
+        self._load_url("cb=link_value&other=1")
+        self._send(widget_id, string_value=held)
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == held
+        assert self._page_info_queries() == expected_queries
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_widget_keeps_a_value_set_before_it_first_registers(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A forged default cannot replace a value an earlier run set by key."""
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(widget_id, disabled=True)
+        # An earlier run set the key while the widget was not shown.
+        self.session_state._new_session_state["cb"] = "programmatic"
+
+        self._send(widget_id, string_value="default")
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "programmatic"
+        assert result.value_changed is True
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_widget_keeps_a_value_preserved_under_its_key(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A forged unset value cannot reset a widget whose value moved to its key.
+
+        A keyed widget that unmounts with ``persist_state`` or ``bind`` keeps its
+        value under its user key, while its metadata stays. Compaction copies
+        it back under the widget ID before the boundary check reads it.
+        """
+        widget_id = "$$ID-hash-cb"
+        metadata = WidgetMetadata(
+            id=widget_id,
+            deserializer=lambda x: x,
+            serializer=lambda x: x,
+            value_type="string_value",
+            disabled=True,
+        )
+        self.session_state._new_widget_state.set_widget_metadata(metadata)
+        self.session_state._set_key_widget_mapping(widget_id, "cb")
+        self.session_state._old_state["cb"] = "kept"
+
+        self._send(widget_id)
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "kept"
+        assert result.value_changed is True
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
