@@ -1814,11 +1814,13 @@ class SessionState:
             ):
                 incoming_serialized_values = list(stored_proto.string_array_value.data)
 
-        # Whether a client value for this widget was refused, so the browser
-        # must be told the server's value. A value for a widget this session
-        # never registered is checked now, against this run's metadata. The
-        # check runs before URL binding, so after a refused value the URL can
-        # still seed the widget on initial load.
+        # Whether the browser must be told the server's value because a client
+        # value was refused, by either check:
+        # - The boundary check, before callbacks, for a widget this session
+        #   already registered (`_pending_resync`).
+        # - The check below, for a widget this session never registered, such
+        #   as after a reconnect. It runs before URL binding, so the URL can
+        #   still seed the widget on initial load after a refusal.
         client_value_refused = False
         if widget_id in self._unregistered_client_ids:
             self._unregistered_client_ids.discard(widget_id)
@@ -1925,17 +1927,17 @@ class SessionState:
             if correct_disabled_param:
                 # The address bar must not claim a value the widget ignored. The
                 # frontend still shows the parameter, so unlike the sync below,
-                # both corrections send a forward message.
+                # both corrections send a forward message. A parameter that
+                # already reads as the widget's value is left as written, such
+                # as an ISO date or the empty parameter of a cleared widget.
                 if widget_value == default_value:
                     self.query_params.remove_param(user_key)
-                else:
-                    serialized = metadata.serializer(widget_value)
-                    if not self.query_params.stored_param_matches_corrected_value(
-                        user_key, serialized, metadata.value_type
-                    ):
-                        self.query_params.set_corrected_value(
-                            user_key, serialized, metadata.value_type
-                        )
+                elif not self._url_param_reads_as(metadata, user_key, widget_value):
+                    self.query_params.set_corrected_value(
+                        user_key,
+                        metadata.serializer(widget_value),
+                        metadata.value_type,
+                    )
             elif widget_value != default_value:
                 if (
                     user_key in self._old_state
@@ -2078,6 +2080,26 @@ class SessionState:
             widget_id, result.value, state.WhichOneof("value")
         )
         return False
+
+    def _url_param_reads_as(
+        self, metadata: WidgetMetadata[Any], user_key: str, value: Any
+    ) -> bool:
+        """Whether the widget's URL parameter parses to ``value``.
+
+        The parameter is read as seeding reads it, so equivalent text, such as
+        an ISO date for a date slider or ``?key=`` for a cleared widget, counts
+        as a match.
+        """
+        if not self.query_params.has_param(user_key):
+            return False
+        url_value = self.query_params.get_all(user_key)
+        if is_empty_url_value(url_value) and not metadata.clearable:
+            return False
+        try:
+            parsed = parse_url_param(url_value, metadata.value_type)
+            return bool(metadata.deserializer(parsed) == value)
+        except (ValueError, TypeError, IndexError):
+            return False
 
     def _url_has_priority(
         self, widget_id: str, user_key: str, *, is_history_navigation: bool

@@ -62,7 +62,7 @@ ViolationKind: TypeAlias = Literal[
     "wrong_type",
     # Unpacking, deserializing, or validating the value failed or raised.
     "unreadable",
-    # The widget was disabled in the run the client was shown.
+    # The widget was disabled at its latest registration.
     "disabled",
 ]
 
@@ -96,8 +96,7 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
 # disables a widget just before the user's change arrives. They are logged at
-# debug level. A forged value of these kinds cannot be told apart from a race,
-# so it is logged at debug level too.
+# debug level, because a forged value of these kinds looks the same as a race.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset({"disabled"})
 
 _UNREADABLE: Final = Violation("unreadable")
@@ -126,8 +125,8 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         "different frontend version."
     ),
     "disabled": (
-        "The widget was disabled in the run the client was shown. A rerun can "
-        "disable a widget just before a user's change arrives."
+        "The widget was disabled at its latest registration. A change from an "
+        "older view can arrive after the widget becomes disabled."
     ),
 }
 

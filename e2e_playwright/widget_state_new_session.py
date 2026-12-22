@@ -26,6 +26,10 @@ name = st.text_input("Name", key="name", on_change=on_change)
 pick = st.selectbox("Pick", ["a", "b", "c"], key="pick", on_change=on_change)
 agree = st.checkbox("Agree", key="agree", on_change=on_change)
 clicked = st.button("Rerun")
+# A disabled widget whose value the app sets. A new session checks the value
+# the browser resends against it, not against the widget's default.
+st.session_state.setdefault("region", "US")
+region = st.radio("Region", ["EU", "US"], key="region", disabled=True)
 
 with st.form("form"):
     city = st.text_input("City", key="city")
@@ -33,7 +37,7 @@ with st.form("form"):
 
 message = st.chat_input("Say something", key="chat")
 
-st.write(f"values: {name}, {pick}, {agree}")
+st.write(f"values: {name}, {pick}, {agree}, {region}")
 st.write(f"changes: {st.session_state.changes}")
 st.write(f"clicked: {clicked}")
 st.write(f"submitted: {submitted}, {city}")

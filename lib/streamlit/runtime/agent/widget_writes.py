@@ -45,7 +45,7 @@ and the whole request is refused if any part of it is not legal. This covers:
 What a request may address, the JSON type of each value, and the options it
 must be one of come from the last snapshot's ``ElementState``, because the
 snapshot is the document the client wrote against. The widget registry
-supplies the codec, each widget's wire type, serializer, and deserializer,
+supplies the codec (each widget's wire type, serializer, and deserializer)
 and the widget's own checks.
 
 Constraints a widget owns are left to the widget, which resets, truncates, or

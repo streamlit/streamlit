@@ -300,6 +300,10 @@ def _coerce_value_for_query_url(value: Any, value_type: str) -> str | list[str]:
         "double_array_value",
     }:
         if isinstance(value, (list, tuple)):
+            if not value:
+                # An empty array is written as ``?key=``, the cleared state.
+                # An empty list would drop the parameter from the URL.
+                return ""
             return [
                 _format_number_for_query_url(v)
                 if value_type == "double_array_value"

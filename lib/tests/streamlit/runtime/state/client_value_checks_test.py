@@ -298,7 +298,7 @@ def _menu(element_id: str, label: str) -> WidgetState:
         ("locked", "submitted=False name= choice=None message=None locked=False"),
     ],
 )
-def test_a_trigger_counts_as_the_first_interaction_in_a_new_session(
+def test_first_trigger_in_new_session_follows_registered_constraints(
     trigger: str, expected: str
 ) -> None:
     """After a reconnect to a new session, the first trigger is not lost.

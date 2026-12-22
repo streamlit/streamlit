@@ -67,7 +67,7 @@ def test_values_survive_a_reconnect_to_a_new_session(
     wait_for_app_run(app)
     select_selectbox_option(app, "Pick", "b")
     click_checkbox(app, "Agree")
-    expect_markdown(app, "values: Ann, b, True")
+    expect_markdown(app, "values: Ann, b, True, US")
     expect_markdown(app, "changes: 3")
     sessions_before = _new_session_count(app, app_base_url)
 
@@ -76,7 +76,7 @@ def test_values_survive_a_reconnect_to_a_new_session(
     click_button(app, "Rerun")
 
     assert _new_session_count(app, app_base_url) > sessions_before
-    expect_markdown(app, "values: Ann, b, True")
+    expect_markdown(app, "values: Ann, b, True, US")
     # The new session's state starts over, and no callback ran for the values.
     expect_markdown(app, "changes: 0")
     # The click reached a session that had registered nothing, and still counts.

@@ -6589,7 +6589,7 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=MockScriptRunCtx(),
     )
-    def test_disabled_url_bound_widget_corrects_a_link_the_browser_resends_with(
+    def test_disabled_url_bound_widget_corrects_a_param_sent_with_an_unchanged_value(
         self,
         _name: str,
         kept: str | None,
@@ -6616,6 +6616,40 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
 
         assert result.value == held
         assert self._page_info_queries() == expected_queries
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_url_bound_widget_leaves_a_matching_single_value_param(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A one-item array param that reads as the held value is not rewritten.
+
+        The URL stores ``?s=50`` as a string, while the widget serializes to a
+        one-item list, so they must be compared as values.
+        """
+        widget_id = "$$ID-hash-s"
+        metadata = WidgetMetadata(
+            id=widget_id,
+            deserializer=lambda x: 10 if x is None else int(x[0]),
+            serializer=lambda x: [x],
+            value_type="double_array_value",
+            disabled=True,
+            bind="query-params",
+        )
+        self.session_state.register_widget(metadata, user_key="s")
+        self.session_state._new_widget_state.set_from_value(widget_id, 50)
+
+        self._load_url("s=50")
+        held = WidgetStateProto(id=widget_id)
+        held.double_array_value.data.append(50)
+        self.session_state.on_script_will_rerun(WidgetStatesProto(widgets=[held]))
+        result = self.session_state.register_widget(metadata, user_key="s")
+
+        assert result.value == 50
+        assert self.session_state.query_params.get("s") == "50"
+        assert self._page_info_queries() == []
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6901,6 +6935,82 @@ class DisabledWidgetAppTest(unittest.TestCase):
         at.button[0].click().run()
 
         assert at.session_state["clicked"] is True
+
+    def test_locking_a_cleared_bound_widget_keeps_its_empty_param(self) -> None:
+        """Disabling a cleared bound widget keeps ``?key=`` in the URL, and a
+        link naming another value is corrected to it, so reopening the URL
+        restores the cleared state rather than the default."""
+
+        def script() -> None:
+            import streamlit as st
+
+            locked = st.session_state.get("locked", False)
+            options = ["a", "b", "c"]
+            st.multiselect(
+                "m",
+                options,
+                default=["a"],
+                key="m",
+                bind="query-params",
+                disabled=locked,
+            )
+            st.pills(
+                "p", options, default="a", key="p", bind="query-params", disabled=locked
+            )
+            st.segmented_control(
+                "sc",
+                options,
+                default="a",
+                key="sc",
+                bind="query-params",
+                disabled=locked,
+            )
+
+        cleared = {"m": "", "p": "", "sc": ""}
+        at = AppTest.from_function(script)
+        at.query_params.update(cleared)
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+        assert at.query_params == cleared
+
+        at.query_params.update({"m": "b", "p": "b", "sc": "b"})
+        at.run()
+        assert at.query_params == cleared
+
+        reopened = AppTest.from_function(script)
+        reopened.query_params.update(at.query_params)
+        reopened.run()
+        assert reopened.multiselect[0].value == []
+        assert reopened.session_state["p"] is None
+        assert reopened.session_state["sc"] is None
+
+    def test_locking_a_bound_date_slider_keeps_its_iso_param(self) -> None:
+        """Disabling a bound date slider leaves its ISO date param as written."""
+
+        def script() -> None:
+            from datetime import date
+
+            import streamlit as st
+
+            st.slider(
+                "d",
+                min_value=date(2025, 1, 1),
+                max_value=date(2025, 12, 31),
+                value=date(2025, 1, 1),
+                key="d",
+                bind="query-params",
+                disabled=st.session_state.get("locked", False),
+            )
+
+        at = AppTest.from_function(script)
+        at.query_params["d"] = "2025-06-15"
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+
+        assert at.slider[0].value == date(2025, 6, 15)
+        assert at.query_params == {"d": "2025-06-15"}
 
 
 # region Client value boundary

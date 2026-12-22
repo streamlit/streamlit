@@ -1790,6 +1790,12 @@ def test_coerce_value_for_query_url_keeps_sequences_for_array_types() -> None:
     assert _coerce_value_for_query_url([1, 2], "int_array_value") == ["1", "2"]
 
 
+def test_coerce_value_for_query_url_writes_an_empty_array_as_a_blank_param() -> None:
+    """An empty array becomes ``?key=``, which an empty list would drop."""
+    assert _coerce_value_for_query_url([], "string_array_value") == ""
+    assert _coerce_value_for_query_url((), "int_array_value") == ""
+
+
 def test_getitem_returns_empty_string_for_empty_list() -> None:
     """A key mapped to an empty list resolves to an empty string, not an error."""
     query_params = QueryParams()

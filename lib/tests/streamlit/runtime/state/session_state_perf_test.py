@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 def _register(
     ss: SessionState, widget_id: str, serde: Any, value_type: ValueFieldName
 ) -> None:
-    """Set a widget's metadata, as registering does."""
+    """Seed widget metadata directly without running full widget registration."""
     ss._set_widget_metadata(
         WidgetMetadata(
             id=widget_id,

@@ -126,12 +126,15 @@ def register_widget(
         **Required when bind='query-params'**, otherwise defaults to False.
     disabled : bool
         Whether the widget is disabled. A disabled widget cannot be interacted
-        with in the browser, so Streamlit enforces this server-side, against the
-        run the client was shown: a client value sent while the widget was
-        disabled is dropped (the widget keeps its default or previous value) and
-        its callback is not invoked, and a bound widget ignores its URL
-        parameter. This guards against forged widget values from a manipulated
-        BackMsg. Defaults to False.
+        with in the browser, so Streamlit enforces it on the server against the
+        widget's latest registration:
+
+        - A client value sent while the widget was disabled is dropped, so the
+          widget keeps its default or previous value, and its callback does
+          not run.
+        - A bound widget ignores its URL parameter.
+
+        This guards against forged widget values. Defaults to False.
     validator : WidgetValidator or None
         Checks a changed client value against the widget's own rules, usually
         the serde's ``validate`` method. It is called with the unpacked wire
