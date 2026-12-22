@@ -54,6 +54,7 @@ import Plot, {
 } from "~lib/util/reactPlotlyCompat"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { findTemporaryColorLocations } from "./CustomTheme"
 import {
   migratePlotlyMapboxConfig,
   migratePlotlyMapboxFigure,
@@ -166,6 +167,11 @@ export function PlotlyChart({
   const hasFallbackHeight = hasStretchHeightFallback(useContext(FlexContext))
   const fallbackHeight = plotlyLayoutHeight(initialFigureSpec.layout.height)
 
+  const temporaryColorLocations = useMemo(
+    () => findTemporaryColorLocations(initialFigureSpec),
+    [initialFigureSpec]
+  )
+
   const [plotlyFigure, setPlotlyFigure] = useState<PlotlyFigureType>(() => {
     // If there was already a state with a figure using the same id,
     // use that to recover the state. This happens in some situations
@@ -175,7 +181,13 @@ export function PlotlyChart({
       "figure"
     )
     if (initialFigureState) {
-      return migratePlotlyMapboxFigure(initialFigureState)
+      // The theme may have changed while the chart was unmounted.
+      return applyTheming(
+        migratePlotlyMapboxFigure(initialFigureState),
+        element.theme,
+        theme,
+        temporaryColorLocations
+      )
     }
     return applyTheming(initialFigureSpec, element.theme, theme)
   })
@@ -279,11 +291,18 @@ export function PlotlyChart({
   ])
 
   useEffect(() => {
-    // If the theme changes, we need to reapply the theming to the figure
+    // Reapply theming when the theme changes. The live figure keeps user
+    // interactions (zoom, legend, selections) but has lost the stand-in
+    // colors, so recolor it from the stand-in locations of the original spec.
     setPlotlyFigure((prevState: PlotlyFigureType) => {
-      return applyTheming(prevState, element.theme, theme)
+      return applyTheming(
+        prevState,
+        element.theme,
+        theme,
+        temporaryColorLocations
+      )
     })
-  }, [element.id, theme, element.theme])
+  }, [element.id, theme, element.theme, temporaryColorLocations])
 
   useEffect(() => {
     let updatedClickMode: typeof initialFigureSpec.layout.clickmode =

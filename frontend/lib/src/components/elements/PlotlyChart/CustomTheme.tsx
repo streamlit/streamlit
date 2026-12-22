@@ -433,6 +433,74 @@ export function replaceTemporaryColors(
   return spec
 }
 
+// Matches any of the stand-in colors (#000001 to #000040) replaced above.
+const TEMPORARY_COLOR_PATTERN = /#0000(?:0[1-9]|[1-3]\d|40)/
+
+/** A string value in the figure spec that contains stand-in colors. */
+export interface TemporaryColorLocation {
+  path: ReadonlyArray<string | number>
+  value: string
+}
+
+/**
+ * Lists every string in the figure spec that contains stand-in colors,
+ * with its path and original value. Theme changes use these locations to
+ * recolor the live figure, which no longer contains the stand-ins.
+ */
+export function findTemporaryColorLocations(
+  value: unknown,
+  path: Array<string | number> = [],
+  locations: TemporaryColorLocation[] = []
+): TemporaryColorLocation[] {
+  if (typeof value === "string") {
+    if (TEMPORARY_COLOR_PATTERN.test(value)) {
+      locations.push({ path: [...path], value })
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      path.push(index)
+      findTemporaryColorLocations(item, path, locations)
+      path.pop()
+    })
+  } else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      path.push(key)
+      findTemporaryColorLocations(item, path, locations)
+      path.pop()
+    }
+  }
+  return locations
+}
+
+/**
+ * Writes the theme colors for each stand-in location into `spec`. Locations
+ * missing from `spec` are skipped.
+ */
+export function applyTemporaryColorLocations(
+  spec: Record<string, unknown>,
+  locations: readonly TemporaryColorLocation[],
+  theme: EmotionTheme,
+  elementTheme: string
+): void {
+  for (const { path, value } of locations) {
+    let parent: unknown = spec
+    for (const key of path.slice(0, -1)) {
+      parent = (parent as Record<string | number, unknown> | null)?.[key]
+    }
+    const lastKey = path.at(-1)
+    if (
+      lastKey === undefined ||
+      typeof parent !== "object" ||
+      parent === null ||
+      !(lastKey in parent)
+    ) {
+      continue
+    }
+    ;(parent as Record<string | number, unknown>)[lastKey] =
+      replaceTemporaryColors(value, theme, elementTheme)
+  }
+}
+
 /**
  * Applies the Streamlit theme by overriding properties in
  * spec.data, spec.layout.template.data, and spec.layout.template.layout
