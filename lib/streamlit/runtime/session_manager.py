@@ -128,6 +128,16 @@ class SessionStorageError(Exception):
 
 
 class SessionStorage(Protocol):
+    """Stores disconnected sessions so that a reconnecting browser can resume them.
+
+    An implementation that drops a stored session on its own, such as on expiry or
+    when the storage is full (including inside ``save()``), must call the session's
+    ``shutdown()``. Otherwise, the session's uploaded files and session-scoped
+    caches are released only when garbage collection reaches the session, at an
+    unpredictable time and on an arbitrary thread. ``delete()`` only removes the
+    entry, because its caller resumes the session or shuts it down.
+    """
+
     @abstractmethod
     def get(self, session_id: str) -> SessionInfo | None:
         """Return the SessionInfo corresponding to session_id, or None if one does not

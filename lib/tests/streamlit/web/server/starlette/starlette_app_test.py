@@ -242,6 +242,9 @@ class _DummyRuntime:
     def disconnect_session(self, session_id: str, client: object | None = None) -> None:
         self._active_sessions.discard(session_id)
 
+    def get_client(self, session_id: str) -> object | None:
+        return None
+
     def handle_backmsg(
         self, session_id: str, msg: object, client: object | None = None
     ) -> None:
@@ -965,14 +968,25 @@ def test_media_endpoint_rejects_invalid_ranges(
     assert response.headers["Content-Range"] == "bytes */4"
 
 
-def test_media_endpoint_supports_head_requests(
+@pytest.mark.parametrize(
+    ("content", "media_type", "filename"),
+    [
+        (b"abcdefghij", "video/mp4", "clip.mp4"),
+        (b"data" * 512, "text/plain", "data.txt"),
+    ],
+    ids=["video", "compressible_text"],
+)
+def test_media_endpoint_full_head_matches_get_headers(
     starlette_client: tuple[TestClient, _DummyRuntime],
+    content: bytes,
+    media_type: str,
+    filename: str,
 ) -> None:
-    """Ensure the media endpoint supports HEAD requests for browser probing."""
+    """Check that full HEAD returns the GET content headers and an empty body."""
     client, runtime = starlette_client
     storage = runtime.media_file_mgr._storage
     file_id = storage.load_and_get_id(
-        b"abcdefghij", "video/mp4", MediaFileKind.MEDIA, "clip.mp4"
+        content, media_type, MediaFileKind.MEDIA, filename
     )
     runtime.media_file_mgr._file_metadata[file_id] = MediaFileMetadata(
         MediaFileKind.MEDIA
@@ -980,12 +994,15 @@ def test_media_endpoint_supports_head_requests(
 
     media_url = storage.get_url(file_id)
     response = client.head(media_url)
+    get_response = client.get(media_url)
 
     assert response.status_code == 200
-    assert response.headers["Content-Length"] == "10"
+    assert response.headers["Content-Length"] == get_response.headers["Content-Length"]
+    assert response.headers.get("Content-Encoding") == get_response.headers.get(
+        "Content-Encoding"
+    )
     assert response.headers["Accept-Ranges"] == "bytes"
-    assert response.headers["Content-Type"] == "video/mp4"
-    # HEAD requests should not return body
+    assert response.headers["Content-Type"] == get_response.headers["Content-Type"]
     assert response.content == b""
 
 
@@ -1033,25 +1050,35 @@ def test_media_endpoint_no_content_encoding_for_audio(
     assert response.headers.get("Content-Encoding") in {None, "identity"}
 
 
+@pytest.mark.parametrize(
+    ("content", "media_type"),
+    [
+        (b"video-data-here", "video/mp4"),
+        (b"text" * 32768, "text/plain"),
+    ],
+    ids=["video", "streamed_text"],
+)
 def test_media_endpoint_no_content_encoding_for_range_requests(
     starlette_client: tuple[TestClient, _DummyRuntime],
+    content: bytes,
+    media_type: str,
 ) -> None:
-    """Ensure video range requests are not gzip-compressed."""
+    """Check that range responses preserve their bytes through gzip middleware."""
     client, runtime = starlette_client
     storage = runtime.media_file_mgr._storage
-    file_id = storage.load_and_get_id(
-        b"video-data-here", "video/mp4", MediaFileKind.MEDIA, "clip.mp4"
-    )
+    file_id = storage.load_and_get_id(content, media_type, MediaFileKind.MEDIA)
     runtime.media_file_mgr._file_metadata[file_id] = MediaFileMetadata(
         MediaFileKind.MEDIA
     )
 
     media_url = storage.get_url(file_id)
-    response = client.get(media_url, headers={"Range": "bytes=0-4"})
+    response = client.get(
+        media_url, headers={"Range": "bytes=1-", "Accept-Encoding": "gzip"}
+    )
 
     assert response.status_code == HTTPStatus.PARTIAL_CONTENT
-    # Range requests for media don't include Content-Encoding
     assert response.headers.get("Content-Encoding") in {None, "identity"}
+    assert response.content == content[1:]
 
 
 def test_upload_put_adds_file(

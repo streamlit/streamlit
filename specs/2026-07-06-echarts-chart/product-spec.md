@@ -242,10 +242,25 @@ invert this to an allowlist without breaking that pass-through promise.
 When `theme="streamlit"` (default), the chart automatically matches the active Streamlit theme:
 
 - **Colors** — series use `theme.chartCategoricalColors`; continuous scales (`visualMap`) use
-  `theme.chartSequentialColors`. These are the same palettes used by `st.plotly_chart`,
-  `st.vega_lite_chart`, and `st.altair_chart`, and they are partially customizable through the
-  config options `theme.chartCategoricalColors` and `theme.chartSequentialColors`. Candlesticks
-  use the same rising green and falling red as `st.plotly_chart`.
+  `theme.chartSequentialColors`, or `theme.chartDivergingColors` when every visualMap that
+  takes the theme's colors has `min` and `max` centered on zero (for example `-1` and `1`).
+  These are the same palettes used by `st.plotly_chart`, `st.vega_lite_chart`, and
+  `st.altair_chart`, and they are partially customizable through the config options
+  `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and
+  `theme.chartDivergingColors`. Candlesticks use the theme's `greenColor` (rising) and
+  `redColor` (falling), like `st.plotly_chart` and `st.metric` sparklines.
+  - The diverging palette's first entry maps to `min` and its last to `max`, matching
+    `st.plotly_chart` and `st.vega_lite_chart`.
+  - A spec `gradientColor` takes precedence over both palettes. Without one, a `pieces` or
+    `categories` map, a mix with another range, or a timeline or `media` visualMap override
+    keeps the sequential palette.
+  - ECharts has no visualMap midpoint, so an asymmetric signed range (for example `-0.2` to
+    `1`) stays sequential.
+- **Separators and selection** — pie slices, sunburst segments, funnel stages, and heatmap cells
+  are separated by the app background. Selected items are outlined in `textColor`, 2px on
+  sunburst segments, funnel stages, heatmap cells, and treemap tiles. A selected pie slice keeps
+  ECharts' own feedback: it moves out of the pie. Stacked bars get no gaps: ECharts insets bar
+  borders on every side, so dense stacked charts would lose their bars.
 - **Typography** — title, axis labels, legend, and tooltip use Streamlit's font family and sizes.
 - **Time labels** — on a `type: "time"` `xAxis`/`yAxis`, the axis tooltip header and axis
   pointer labels show a midnight value as a date (`2026-08-18`). ECharts picks one precision
@@ -477,9 +492,19 @@ event = st.echarts_chart(spec, key="sales", on_select="rerun")
 ```
 
 ECharts renders the selected/brushed state itself (the native `select` visual and the brush
-overlay), and any `select` styling the user adds to their series is honored. Streamlit **restores
-the visible selection after reruns** from privately persisted native and brush channels (see
-[Reruns & state persistence](#reruns--state-persistence)). Double-click clears the selection.
+overlay). With `theme="streamlit"`, the theme supplies the selection outline (see
+[Theming](#theming)), and any `select` styling the user adds to their series wins. Streamlit
+**restores the visible selection after reruns** from privately persisted native and brush
+channels (see [Reruns & state persistence](#reruns--state-persistence)). Double-click clears the
+selection.
+
+ECharts keys point selection by item name and names items on a category axis after their
+category, so in a heatmap or a category-axis scatter plot one click selects every item of that
+category. Streamlit leaves this to the spec: renaming items would change tooltips, `{b}`
+templates, and ARIA text, and upstream treats same-name selection as intended
+([apache/echarts#14230](https://github.com/apache/echarts/issues/14230)). The docstring and the
+bundled skill show the fix: a unique name column as `encode.itemName`, with `visualMap.dimension`
+pinned to the value column.
 
 **Option-defined selection is not seeded in v1.** Marks the user pre-selects in the option
 (`data[].selected`) are visible but are not reflected in the initial `EChartsState`, so the

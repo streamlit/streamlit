@@ -15,7 +15,7 @@
 from playwright.sync_api import Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
-from e2e_playwright.shared.app_utils import check_top_level_class
+from e2e_playwright.shared.app_utils import check_top_level_class, goto_app
 from e2e_playwright.shared.vega_utils import assert_vega_chart_width
 
 VEGA_CHART_COUNT = 14
@@ -115,3 +115,21 @@ def test_vega_chart_width_400px_snapshot(
 def test_check_top_level_class(app: Page):
     """Check that the top level class is correctly set."""
     check_top_level_class(app, "stVegaLiteChart")
+
+
+def test_charts_log_no_infinite_extent_warnings(page: Page, app_base_url: str):
+    """Charts with data don't log Vega's "Infinite extent" warnings.
+
+    Vega logs them for a first run without the chart's rows. The test attaches
+    the listener before loading the app, so it sees every chart's first run.
+    """
+    messages: list[str] = []
+    page.on("console", lambda msg: messages.append(msg.text))
+    goto_app(page, app_base_url)
+
+    # Vega draws data marks only after a run with the chart's rows.
+    charts = page.get_by_test_id("stVegaLiteChart")
+    expect(charts.filter(has=page.locator(".role-mark path"))).to_have_count(
+        VEGA_CHART_COUNT
+    )
+    assert [message for message in messages if "Infinite extent" in message] == []

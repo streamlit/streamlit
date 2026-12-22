@@ -90,6 +90,7 @@ import {
   generateUID,
   getElementId,
   getEmbeddingIdClassName,
+  getEmbedOptions,
   getIFrameEnclosingApp,
   getLocaleLanguage,
   getPreferredTheme,
@@ -108,6 +109,7 @@ import {
   isEmbed,
   isInChildFrame,
   isKeyboardEventFromEditableTarget,
+  isOembed,
   isPaddingDisplayed,
   isPresetTheme,
   isScrollingHidden,
@@ -366,6 +368,13 @@ export class App extends PureComponent<Props, State> {
   private readonly componentRegistry: ComponentRegistry
 
   private readonly embeddingId: string = generateUID()
+
+  /**
+   * Whether the page was loaded through oEmbed. Read once at load because
+   * `utm_medium` is not preserved across page navigation and apps can remove
+   * it with `st.query_params`.
+   */
+  private readonly isLoadedViaOembed: boolean = isOembed()
 
   /**
    * Ref to the root app container element.
@@ -1551,6 +1560,10 @@ export class App extends PureComponent<Props, State> {
       ),
       browserInfo,
       receivedMessages: this.receivedMessagesTracker.getRunTotals(),
+      isEmbed: isInChildFrame(),
+      embedOptions: getEmbedOptions(),
+      isOembed: this.isLoadedViaOembed,
+      pageUrlLength: window.location.href.length,
     })
   }
 

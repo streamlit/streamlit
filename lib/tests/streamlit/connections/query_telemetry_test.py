@@ -200,19 +200,26 @@ def snowflake_connection(clock: FakeClock) -> SnowflakeConnection:
 @pytest.fixture
 def snowpark(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
     """Install a fake ``snowflake.snowpark`` with a query listener interface,
-    and return its ``context`` module.
+    and return its ``session`` module.
+
+    The ``session`` module's ``Session.get_active_session`` returns ``None``, as
+    if there were no sessions. The ``context`` module's ``get_active_session``
+    is a mock that tests can check wasn't called.
     """
     snowflake_mod = sys.modules.get("snowflake") or types.ModuleType("snowflake")
     snowpark_mod = types.ModuleType("snowflake.snowpark")
     history_mod = types.ModuleType("snowflake.snowpark.query_history")
     history_mod.QueryListener = FakeQueryListener  # type: ignore[attr-defined]
-    context_mod = types.ModuleType("snowflake.snowpark.context")
-    context_mod.get_active_session = MagicMock(  # type: ignore[attr-defined]
-        side_effect=RuntimeError("No default Session is found.")
+    session_mod = types.ModuleType("snowflake.snowpark.session")
+    session_mod.Session = types.SimpleNamespace(  # type: ignore[attr-defined]
+        get_active_session=MagicMock(return_value=None)
     )
+    context_mod = types.ModuleType("snowflake.snowpark.context")
+    context_mod.get_active_session = MagicMock()  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "snowflake", snowflake_mod)
     monkeypatch.setitem(sys.modules, "snowflake.snowpark", snowpark_mod)
     monkeypatch.setitem(sys.modules, "snowflake.snowpark.query_history", history_mod)
+    monkeypatch.setitem(sys.modules, "snowflake.snowpark.session", session_mod)
     monkeypatch.setitem(sys.modules, "snowflake.snowpark.context", context_mod)
     monkeypatch.setattr(
         query_telemetry,
@@ -220,7 +227,7 @@ def snowpark(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
         weakref.WeakSet(),
     )
     query_telemetry._snowpark_query_listener.cache_clear()
-    yield context_mod
+    yield session_mod
     query_telemetry._snowpark_query_listener.cache_clear()
 
 
@@ -911,16 +918,36 @@ def test_snowpark_session_is_not_watched_without_thread_safe_sessions(
 def test_run_start_watches_the_active_snowpark_session(
     ctx: ScriptRunContext, snowpark: types.ModuleType
 ) -> None:
-    """The active session is watched at run start, and having none is fine."""
+    """The active session is watched at run start, and having none is fine.
+
+    ``snowflake.snowpark.context.get_active_session()`` is never called,
+    because hosting environments can replace it with one that makes network
+    calls.
+    """
     query_telemetry.install_hooks_for_run()
 
     session = FakeSnowparkSession()
-    snowpark.get_active_session.side_effect = None  # type: ignore[attr-defined]
-    snowpark.get_active_session.return_value = session  # type: ignore[attr-defined]
+    snowpark.Session.get_active_session.return_value = session  # type: ignore[attr-defined]
     query_telemetry.install_hooks_for_run()
     query_telemetry.install_hooks_for_run()
 
     assert len(session._conn.listeners) == 1
+    context_mod = sys.modules["snowflake.snowpark.context"]
+    context_mod.get_active_session.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_run_start_skips_several_active_snowpark_sessions(
+    ctx: ScriptRunContext, snowpark: types.ModuleType
+) -> None:
+    """Run start watches nothing when Snowpark has more than one session."""
+    snowpark.Session.get_active_session.side_effect = RuntimeError(  # type: ignore[attr-defined]
+        "More than one active session is detected."
+    )
+
+    query_telemetry.install_hooks_for_run()
+
+    context_mod = sys.modules["snowflake.snowpark.context"]
+    context_mod.get_active_session.assert_not_called()  # type: ignore[attr-defined]
 
 
 def test_run_start_skips_snowpark_if_the_app_hasnt_imported_it(
@@ -957,7 +984,7 @@ def test_run_start_with_old_snowpark_doesnt_look_for_a_session(
 
     query_telemetry.install_hooks_for_run()
 
-    snowpark.get_active_session.assert_not_called()  # type: ignore[attr-defined]
+    snowpark.Session.get_active_session.assert_not_called()  # type: ignore[attr-defined]
 
 
 def test_run_start_failure_is_logged_and_swallowed(
@@ -1361,6 +1388,42 @@ def test_real_snowpark_is_watched_only_with_thread_safe_sessions(
     )
 
     assert bool(server_connection._query_listeners) is (thread_safe is True)
+
+
+@pytest.mark.require_integration
+@pytest.mark.parametrize("session_count", [1, 2])
+def test_real_snowpark_run_start_doesnt_call_a_replaced_get_active_session(
+    ctx: ScriptRunContext, monkeypatch: pytest.MonkeyPatch, session_count: int
+) -> None:
+    """Run start watches Snowpark's only session, and skips several, without
+    calling ``snowflake.snowpark.context.get_active_session()``. Hosting
+    environments can replace that with one that makes network calls, which
+    would delay every run start.
+    """
+    from snowflake.snowpark import Session, context
+
+    monkeypatch.setattr(
+        query_telemetry, "_watched_snowpark_connections", weakref.WeakSet()
+    )
+    query_telemetry._snowpark_query_listener.cache_clear()
+    replaced_get_active_session = MagicMock()
+    monkeypatch.setattr(context, "get_active_session", replaced_get_active_session)
+    sessions = [
+        Session.builder.config("local_testing", True).create()
+        for _ in range(session_count)
+    ]
+    try:
+        query_telemetry.install_hooks_for_run()
+    finally:
+        for session in sessions:
+            session.close()
+        query_telemetry._snowpark_query_listener.cache_clear()
+
+    replaced_get_active_session.assert_not_called()
+    expected_listeners = 1 if session_count == 1 else 0
+    assert [len(s._conn._query_listeners) for s in sessions] == [
+        expected_listeners
+    ] * session_count
 
 
 @pytest.mark.require_integration

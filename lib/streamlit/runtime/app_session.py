@@ -387,10 +387,8 @@ class AppSession:
         self._stop_pages_listener = None
 
     def clear_session_caches(self) -> None:
-        """Clears session-level caches for this session.
-
-        This should be called when a session is disconnected or shut down, since this
-        ensures memory is freed up and resource release hooks are called.
+        """Release this session's cached data and resources at shutdown, which
+        frees their memory and runs their release hooks.
         """
         caching.clear_session_data_cache(self.id)
         caching.clear_session_resource_cache(self.id)
@@ -550,8 +548,13 @@ class AppSession:
             # generally already done so by the time we get here.
             self.disconnect_file_watchers()
 
-            # Clear any session caches. This ensures shutdown hooks are called.
-            self.clear_session_caches()
+            # Clear any session caches. This ensures shutdown hooks are called. A
+            # failing on_release hook must not skip the rest of the shutdown, or
+            # stop the server from shutting down its other sessions.
+            try:
+                self.clear_session_caches()
+            except Exception:
+                _LOGGER.exception("Failed to clear the caches of a shut down session")
 
             # Close the script-thread event loop only when there is no active
             # ScriptRunner to wait for. When a runner exists, its SHUTDOWN event
@@ -823,6 +826,11 @@ class AppSession:
     @property
     def session_state(self) -> SessionState:
         return self._session_state
+
+    @property
+    def is_script_running(self) -> bool:
+        """Whether a script run, including a fragment run, is in progress."""
+        return self._state == AppSessionState.APP_IS_RUNNING
 
     @property
     def page_script_hash(self) -> PageHash:

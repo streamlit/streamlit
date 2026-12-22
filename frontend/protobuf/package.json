@@ -1,6 +1,6 @@
 {
   "name": "@streamlit/protobuf",
-  "version": "1.68.0",
+  "version": "1.69.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
