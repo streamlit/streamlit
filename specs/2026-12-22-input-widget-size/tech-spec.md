@@ -1,0 +1,214 @@
+---
+author: mayagbarnes
+created: 2026-12-22
+---
+
+# Input widget `size` parameter
+
+## Summary
+
+This spec covers how the `size` preset from the [product spec](product-spec.md) is
+implemented for input widgets. Each widget proto gets the existing `ButtonLikeSize` enum, the
+backend reuses the button validation, and the frontend resolves the size once per widget into
+a set of theme-derived tokens that every styled part of the widget reads. A shared helper
+gives built-in icon buttons a 24×24 clickable area at the smaller sizes.
+
+## Problem
+
+Input heights come from several places that don't share a source today:
+
+- Single-line controls get 40px from `theme.sizes.minElementHeight` through Base Web
+  `overrides` (Input, Select, Datepicker, Timepicker) and Emotion styled components.
+- Dropdown rows, multiselect chips, and calendar cells have their own theme sizes, and the
+  selectbox list virtualization needs the row height in pixels.
+- The file uploader and audio input use `largestElementHeight` (68px). The chat input sizes
+  its padding and buttons from `chatInputPrimaryButtonSize`. The audio waveform reads
+  `largestElementHeight` in JavaScript to size its canvas.
+- `st.text_area`'s default height is a fixed pixel value computed in Python (122px, or 94px
+  with a collapsed label), based on the large padding.
+
+A size preset has to change all of these consistently, including parts rendered in portals
+(dropdown menus, calendars) and nested components (file chips, chat upload buttons) that
+don't receive the widget's proto.
+
+A working prototype is on the `feature/input-size` branch, and the heights, screenshots, and
+target measurements in the product spec come from it. The prototype also contains a slider
+experiment, which is not part of this spec (see the product spec's follow-up).
+
+## Proposal
+
+### Protobuf
+
+Add the existing enum to each widget proto as the next free field:
+
+```protobuf
+import "streamlit/proto/ButtonLikeSize.proto";
+
+message TextInput {
+  // ...
+  // Public `size` preset (control height, padding, and icon sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 21;
+}
+```
+
+Phase 1: `TextInput`, `NumberInput`, `Selectbox`. Phase 2: `DateInput`, `TimeInput`,
+`DateTimeInput`. Phase 3: `MultiSelect`, `ColorPicker`, `Pagination`. Phase 4: `TextArea`,
+`ChatInput`, `FileUploader`, `AudioInput`. Sliders are a follow-up.
+
+`0` (`BUTTON_LIKE_SIZE_UNSPECIFIED`) stays reserved for "not set", so an explicit `"large"`
+is distinguishable on the wire, as the button spec requires. Older frontends ignore the
+field. The enum's name is button-specific, and a rename is a separate refactor that doesn't
+change the wire format.
+
+### Backend
+
+- Each command takes `size: ButtonLikeSize | None = None` as a keyword-only parameter in
+  every overload, next to `width` where the command has one.
+- The implementation calls `get_button_like_size_proto(size)` from
+  `streamlit.elements.lib.layout_utils` before computing the element ID, so an invalid value
+  raises `StreamlitValueError` before registration. The result is set on the proto.
+- `size` is **not** passed to `compute_and_register_element_id`, so changing it keeps the
+  widget's value.
+- `st.text_area` with the default `height` subtracts the smaller vertical padding (8px at
+  `"small"`, 4px at `"medium"`) from its default, so the text area still shows three lines.
+  An explicit `height` is used as-is. This is Python computing a pixel value, which the
+  product spec calls out as a departure from $37.
+- Docstrings follow the button `size` docstring and list each widget's heights.
+- The agent API's element description leaves `size` out, as for buttons.
+- AppTest: `size` is reachable through the element's `proto`. No new accessor.
+
+### Frontend
+
+**Tokens.** A new `components/shared/InputSize/inputSize.ts` module exports
+`getInputSizeTokens(size, theme): InputSizeTokens`. It returns every size-dependent
+dimension, all derived from existing theme tokens (`sizes`, `spacing`, `iconSizes`,
+`lineHeights`) and never hard-coded:
+
+- Single-line control: height, paddings, icon and chevron sizes, stepper and clear-button
+  widths, multiselect chip height, dropdown row height and highlight.
+- `calendar`: day-cell size and the calendar popover's spacing.
+- `bulky`: minimum height and padding for the text area, chat input, file uploader, and
+  audio input, and the chat button and icon sizes.
+- `fileChip`: chip padding, icon box, icon size, and whether the name and size share a line.
+
+`"large"` returns today's values, so unset and `"large"` render identically and unchanged.
+Values that JavaScript APIs need as numbers, such as the dropdown row height for list
+virtualization and the waveform height, are precomputed in pixels with `convertRemToPx`.
+`calc()` expressions can't be converted, so those tokens are computed from their parts.
+
+**Pagination.** `st.pagination` doesn't use the input tokens. Its page buttons are plain
+styled buttons, so it resolves its own height, padding, and arrow icon size in
+`Pagination/paginationSize.ts` with the existing `mapProtoButtonSize(size, "medium")`, which
+renders an unset size as `"medium"`. Its responsive page count reads the same height, so a
+smaller size fits more pages.
+
+**Hooks and context.**
+
+- `useInputSize(element.size)` maps the proto enum through the existing
+  `mapProtoButtonSize` (unset becomes `"large"`) and memoizes the tokens on the theme.
+- `InputSizeContext` and `useInputSizeContext()` carry the tokens to nested components that
+  don't receive the proto: uploaded-file chips and the chat input's upload button. Outside a
+  provider the context returns `"large"`, so these components are unchanged elsewhere.
+- Styled components take the tokens through a transient `$size` prop. Base Web overrides
+  read the same tokens. Portaled content (dropdown menus, calendars) gets the tokens from the
+  widget that opens it, so it scales with the control.
+
+**Built-in buttons.**
+
+- File uploader and chat buttons that use `BaseButton` get the existing `controlSize` prop.
+- `getMinHitAreaStyles(theme, size)` adds a transparent, centered `::after` box with a
+  24×24px minimum to icon buttons inside a control at `"small"` and `"medium"`. It returns
+  nothing at `"large"`, so today's rendering is unchanged. The box is clipped by the
+  control's borders, which is why a 24px control's inner buttons are 22px tall. This is
+  best-effort, not a compliance guarantee (see the product spec's
+  [accessibility section](product-spec.md#accessibility-and-target-size)).
+
+**Audio waveform.** `useWaveformController` takes an optional
+`waveformContainerHeightPx` instead of always reading `largestElementHeight`.
+
+Element-specific styling stays in each widget's own folder. The only shared additions are
+the tokens module and the hit-area helper.
+
+### Testing
+
+- **Python unit tests:** each widget sets `size` on the proto, leaves it unset for `None`,
+  rejects invalid values, and doesn't change the element ID when `size` changes.
+  `st.text_area`'s default height per size and with a collapsed label.
+- **Type tests:** `assert_type` coverage of `size` in `lib/tests/streamlit/typing/` for each
+  command.
+- **Frontend unit tests:** `inputSize.test.ts` checks that `"large"` matches the current
+  theme values and that the pixel tokens match their CSS. Widget tests check that unset
+  renders like `"large"`.
+- **Hit areas:** a frontend test checks that `getMinHitAreaStyles` adds the pseudo-element
+  at `"small"` and `"medium"` and nothing at `"large"`. Each phase's E2E test measures the
+  clickable areas of its built-in buttons against the product spec's table.
+- **E2E:** one snapshot per phase that shows each widget at the three sizes in a row with a
+  button of the same size, plus an open dropdown and calendar at `"small"`. Existing
+  snapshots shouldn't change, which confirms the default is unchanged.
+
+### Rollout
+
+At least one PR per phase, each with its own E2E snapshot (see [Testing](#testing)).
+
+1. **Phase 1:** text input, number input, and selectbox, with the shared tokens module,
+   hooks, context, and the `getMinHitAreaStyles` helper. This phase also settles how the
+   dropdown scales with the field. It matches the core of #18478.
+2. **Phase 2:** date, time, and datetime inputs, with the `calendar` tokens.
+3. **Phase 3:** multiselect (chip sizing and wrapping), color picker, and pagination. The
+   multiselect can be its own PR. Color picker only reuses the single-line heights, and
+   pagination reuses the button heights with its own default of `"medium"`.
+4. **Phase 4:** text area, chat input, file uploader, and audio input, with the `bulky` and
+   `fileChip` tokens, the Python text area height adjustment, and the waveform height
+   option. The text area and the other three can be separate PRs.
+5. **Follow-up:** sliders, once design decides how the thumb value label should scale.
+
+Each phase adds only the token groups it uses (`calendar` in phase 2, `bulky` and `fileChip`
+in phase 4), which keeps unused exports out of `knip`.
+
+### Related work
+
+- [#16485](https://github.com/streamlit/streamlit/pull/16485) (theme spacing scale) scales
+  `minElementHeight`, which the `"large"` tokens read, but not the tokens behind `"small"`
+  and `"medium"`. The two don't compose cleanly yet (see the product spec's
+  [Theme default](product-spec.md#theme-default-open-question)), so the tokens would need a
+  rule for whether presets scale with the theme.
+- A theme-level default size (see the product spec's
+  [Theme default](product-spec.md#theme-default-open-question)) would resolve in
+  `useInputSize`: unset proto, then theme value, then `"large"`. `st.text_area`'s default
+  height is computed in Python from `size`, which can't see the theme, so a theme default
+  requires moving that default to the frontend (for example, a minimum of three lines of
+  padding-aware height in CSS). The Python adjustment is only correct while `size` is the
+  sole input.
+- Open specs [#17007](https://github.com/streamlit/streamlit/pull/17007) (text input
+  autocomplete) and [#16575](https://github.com/streamlit/streamlit/pull/16575) (Markdown in
+  select options) touch the same components. Whichever lands second should size its new
+  dropdown rows from `dropdownItemHeight` in the tokens.
+
+## Alternatives considered
+
+### Size-dependent CSS variables on the widget root
+
+Set CSS custom properties such as `--st-input-height` on the widget's root and read them in
+every style.
+
+- Pros: No prop plumbing, and portals could read variables set on the body.
+- Cons: The dropdown list virtualization and the waveform canvas need numbers in JavaScript.
+  Portals render outside the widget, so the variables would need to be set globally or
+  copied. Streamlit styles read theme objects, not CSS variables.
+
+### Per-widget size logic
+
+Let each widget map its own `size` to heights.
+
+- Pros: No shared module.
+- Cons: Twelve widgets would repeat the same scale, and keeping mixed rows aligned would
+  depend on every widget choosing the same values.
+
+### A new enum for input sizes
+
+Add an `InputSize` proto enum instead of reusing `ButtonLikeSize`.
+
+- Pros: The name matches.
+- Cons: The values and their meaning are the same as on buttons, and a shared enum keeps the
+  two scales from drifting apart. The rename can be done for both later.
