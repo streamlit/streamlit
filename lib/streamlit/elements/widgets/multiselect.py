@@ -30,8 +30,10 @@ from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.options_selector_utils import (
     SelectWidgetFilterMode,
@@ -249,6 +251,7 @@ class MultiSelectMixin:
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         select_all: bool | int = _DEFAULT_SELECT_ALL,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         wrap: bool | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
@@ -275,6 +278,7 @@ class MultiSelectMixin:
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         select_all: bool | int = _DEFAULT_SELECT_ALL,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         wrap: bool | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
@@ -301,6 +305,7 @@ class MultiSelectMixin:
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         select_all: bool | int = _DEFAULT_SELECT_ALL,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         wrap: bool | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
@@ -327,6 +332,7 @@ class MultiSelectMixin:
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         select_all: bool | int = _DEFAULT_SELECT_ALL,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         wrap: bool | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
@@ -533,6 +539,20 @@ class MultiSelectMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes, and the height of any dropdown
+            menu items. The label and font size don't change. This can be one
+            of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         wrap : bool or None
             Whether the selected-value chips can wrap onto multiple rows. This
             can be one of the following:
@@ -692,6 +712,7 @@ class MultiSelectMixin:
             filter_mode=filter_mode,
             select_all=select_all,
             width=width,
+            size=size,
             wrap=wrap,
             bind=bind,
             persist_state=persist_state,
@@ -718,12 +739,14 @@ class MultiSelectMixin:
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         select_all: bool | int = _DEFAULT_SELECT_ALL,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         wrap: bool | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> list[T] | list[T | str]:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -799,6 +822,7 @@ class MultiSelectMixin:
         )
 
         proto = MultiSelectProto()
+        proto.size = size_proto
         proto.id = element_id
         proto.default[:] = default_values
         proto.form_id = form_id

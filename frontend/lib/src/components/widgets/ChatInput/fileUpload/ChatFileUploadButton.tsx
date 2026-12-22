@@ -20,6 +20,7 @@ import { Add } from "@emotion-icons/material-rounded"
 import { type Accept, type FileRejection, useDropzone } from "react-dropzone"
 
 import Icon from "~lib/components/shared/Icon/Icon"
+import { useInputSizeContext } from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { StyledSendIconButton } from "~lib/components/widgets/ChatInput/styled-components"
 import { formatTypesForDisplay } from "~lib/util/FileHelper"
@@ -50,6 +51,7 @@ const ChatFileUploadButton = ({
   disabled,
   fileTypes,
 }: Props): React.ReactElement => {
+  const inputSize = useInputSizeContext()
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
     multiple,
@@ -89,6 +91,7 @@ const ChatFileUploadButton = ({
         onMouseEnterDelay={500}
       >
         <StyledSendIconButton
+          $size={inputSize}
           type="button"
           disabled={disabled}
           aria-label={`Upload ${getUploadDescription(acceptFile)}`}

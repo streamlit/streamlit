@@ -16,6 +16,8 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
+
 message Pagination {
   string id = 1;
   uint32 num_pages = 2;
@@ -32,5 +34,9 @@ message Pagination {
   // committed. Inside a form, this flag has no effect because the form batches
   // values until submit.
   bool ignore_rerun = 10;
-  // next id: 11
+
+  // Public `size` preset (button height). UNSPECIFIED means `size` was not
+  // set and renders as medium, the height pagination has today.
+  streamlit.ButtonLikeSize size = 11;
+  // next id: 12
 }

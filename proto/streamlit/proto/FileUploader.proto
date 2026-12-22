@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 // file_uploader widget
@@ -50,7 +51,10 @@ message FileUploader {
   // the next rerun. Inside a form, this flag has no effect because the form
   // batches values until submit.
   bool ignore_rerun = 12;
-  // Next: 13
+  // Public `size` preset (control height, padding, and button sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 13;
+  // Next: 14
 
   reserved 5;
 }

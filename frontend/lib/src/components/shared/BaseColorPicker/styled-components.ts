@@ -20,23 +20,26 @@ import {
   getOverlayZIndex,
   getPopoverContainerStyle,
 } from "~lib/components/shared/Base/styled-components"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 
 interface StyledColorPickerProps {
   disabled: boolean
+  /** Omitted renders the default (large) swatch. */
+  $size?: InputSizeTokens
 }
 
 export const StyledColorPicker = styled.div<StyledColorPickerProps>(
-  ({ disabled, theme }) => ({
+  ({ disabled, theme, $size }) => ({
     fontFamily: theme.genericFonts.bodyFont,
     display: "flex",
     flexDirection: "column",
     alignItems: "flex-start",
     cursor: disabled ? "not-allowed" : "default",
     // Enforce minimum width to prevent shrinking below the color block's
-    // intrinsic size. The color block uses theme.sizes.minElementHeight (40px)
-    // for both its width and height, so we use the same value here to keep
-    // them in sync.
-    minWidth: theme.sizes.minElementHeight,
+    // intrinsic size. The color block uses the control height (40px at the
+    // default size) for both its width and height, so we use the same value
+    // here to keep them in sync.
+    minWidth: $size?.height ?? theme.sizes.minElementHeight,
   })
 )
 
@@ -78,10 +81,11 @@ export const StyledChromePicker = styled.div(({ theme }) => ({
 
 interface StyledColorPreviewProps {
   disabled: boolean
+  $size?: InputSizeTokens
 }
 
 export const StyledColorPreview = styled.button<StyledColorPreviewProps>(
-  ({ disabled, theme }) => ({
+  ({ disabled, theme, $size }) => ({
     // Button reset
     appearance: "none",
     background: "none",
@@ -91,7 +95,7 @@ export const StyledColorPreview = styled.button<StyledColorPreviewProps>(
     font: "inherit",
     // Layout
     display: "flex",
-    height: theme.sizes.minElementHeight,
+    height: $size?.height ?? theme.sizes.minElementHeight,
     borderRadius: theme.radii.default,
     boxShadow: "none",
     lineHeight: theme.lineHeights.base,
@@ -107,12 +111,13 @@ export const StyledColorPreview = styled.button<StyledColorPreviewProps>(
 interface StyledColorBlockProps {
   disabled: boolean
   backgroundColor: string
+  $size?: InputSizeTokens
 }
 
 export const StyledColorBlock = styled.div<StyledColorBlockProps>(
-  ({ backgroundColor, disabled, theme }) => ({
-    width: theme.sizes.minElementHeight,
-    height: theme.sizes.minElementHeight,
+  ({ backgroundColor, disabled, theme, $size }) => ({
+    width: $size?.height ?? theme.sizes.minElementHeight,
+    height: $size?.height ?? theme.sizes.minElementHeight,
     borderRadius: theme.radii.default,
     borderColor: theme.colors.borderColor,
     borderWidth: theme.sizes.borderWidth,

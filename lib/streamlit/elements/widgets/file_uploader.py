@@ -25,8 +25,10 @@ from streamlit.elements.lib.file_uploader_utils import (
 )
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.policies import (
     check_widget_policies,
@@ -178,6 +180,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> list[UploadedFile]: ...
 
     # 1. type is given as not a keyword-only argument
@@ -198,6 +201,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | None: ...
 
     # The following 2 overloads represent the cases where
@@ -223,6 +227,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> list[UploadedFile]: ...
 
     # 1. type is skipped or a keyword argument
@@ -243,6 +248,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | None: ...
 
     # Non-literal accept_multiple_files values return the union of both result types.
@@ -262,6 +268,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | list[UploadedFile] | None: ...
 
     @gather_metrics("file_uploader")
@@ -280,6 +287,7 @@ class FileUploaderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | list[UploadedFile] | None:
         r"""Display a file uploader widget.
 
@@ -447,6 +455,16 @@ class FileUploaderMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the file uploader. This sets the height of the drop zone, the
+            size of its upload button, and the spacing of uploaded files. The label and font size
+            don't change. This can be one of the following:
+
+            - ``None`` (default): The widget renders at ``"large"``.
+            - ``"small"``: The most compact preset, for dense layouts.
+            - ``"medium"``: A preset between ``"small"`` and ``"large"``.
+            - ``"large"``: The default rendering.
+
         Returns
         -------
         None, UploadedFile, or list of UploadedFile
@@ -533,6 +551,7 @@ class FileUploaderMixin:
             disabled=disabled,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             ctx=ctx,
         )
 
@@ -552,8 +571,10 @@ class FileUploaderMixin:
         disabled: bool = False,
         ctx: ScriptRunContext | None = None,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | list[UploadedFile] | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -602,6 +623,7 @@ class FileUploaderMixin:
         normalized_type = normalize_upload_file_type(type) if type else None
 
         file_uploader_proto = FileUploaderProto()
+        file_uploader_proto.size = size_proto
         file_uploader_proto.id = element_id
         file_uploader_proto.label = label
         file_uploader_proto.type[:] = (

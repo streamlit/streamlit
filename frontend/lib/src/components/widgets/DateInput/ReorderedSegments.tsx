@@ -19,6 +19,8 @@ import { type ReactElement, useContext } from "react"
 import { DateFieldStateContext } from "react-aria-components"
 import type { DateSegment as IDateSegment } from "react-stately"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+
 import { reorderSegments } from "./dateInputUtils"
 import { StyledDateFieldInput, StyledDateSegment } from "./styled-components"
 
@@ -66,12 +68,14 @@ export function ReorderedSegments({
   isRange,
   includeTime = false,
   required = false,
+  size,
 }: {
   format: string
   isRange?: boolean
   includeTime?: boolean
   /** When true, the field group exposes `aria-required` to assistive tech. */
   required?: boolean
+  size?: InputSizeTokens
 }): ReactElement | null {
   const state = useContext(DateFieldStateContext)
   if (!state) return null
@@ -83,6 +87,7 @@ export function ReorderedSegments({
   return (
     <StyledDateFieldInput
       $isRange={isRange}
+      $size={size}
       aria-required={required ? true : undefined}
     >
       {segments.map((segment, i) => (

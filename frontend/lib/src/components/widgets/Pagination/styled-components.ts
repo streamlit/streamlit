@@ -16,6 +16,8 @@
 
 import styled from "@emotion/styled"
 
+import type { PaginationSizeTokens } from "./paginationSize"
+
 interface StyledPaginationContainerProps {
   shouldStretch: boolean
 }
@@ -36,17 +38,18 @@ export const StyledPaginationButtonGroup = styled.div(({ theme }) => ({
 
 interface StyledPaginationButtonProps {
   isSelected?: boolean
+  $size: PaginationSizeTokens
 }
 
 export const StyledPaginationButton =
   styled.button<StyledPaginationButtonProps>(
-    ({ theme, isSelected = false, disabled = false }) => ({
+    ({ theme, $size, isSelected = false, disabled = false }) => ({
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      minWidth: theme.spacing.threeXL,
-      height: theme.spacing.threeXL,
-      padding: `0 ${theme.spacing.sm}`,
+      minWidth: $size.height,
+      height: $size.height,
+      padding: `0 ${$size.paddingInline}`,
       border: "none",
       borderRadius: theme.radii.default,
       backgroundColor: isSelected
@@ -83,27 +86,31 @@ export const StyledPaginationButton =
  * typography, but omits the button background, border radius, and interactive
  * states since it's a plain span rather than a button.
  */
-export const StyledEllipsis = styled.span(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  minWidth: theme.spacing.threeXL,
-  height: theme.spacing.threeXL,
-  padding: `0 ${theme.spacing.sm}`,
-  backgroundColor: theme.colors.transparent,
-  color: theme.colors.fadedText40,
-  fontSize: theme.fontSizes.sm,
-  fontFamily: theme.fonts.sansSerif,
-  fontWeight: theme.fontWeights.normal,
-  lineHeight: theme.lineHeights.none,
-}))
+export const StyledEllipsis = styled.span<{ $size: PaginationSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: $size.height,
+    height: $size.height,
+    padding: `0 ${$size.paddingInline}`,
+    backgroundColor: theme.colors.transparent,
+    color: theme.colors.fadedText40,
+    fontSize: theme.fontSizes.sm,
+    fontFamily: theme.fonts.sansSerif,
+    fontWeight: theme.fontWeights.normal,
+    lineHeight: theme.lineHeights.none,
+  })
+)
 
-export const StyledArrowButton = styled.button(({ theme, disabled }) => ({
+export const StyledArrowButton = styled.button<{
+  $size: PaginationSizeTokens
+}>(({ theme, $size, disabled }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  width: theme.spacing.threeXL,
-  height: theme.spacing.threeXL,
+  width: $size.height,
+  height: $size.height,
   padding: theme.spacing.none,
   border: "none",
   borderRadius: theme.radii.default,

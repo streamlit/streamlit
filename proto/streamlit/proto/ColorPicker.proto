@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message ColorPicker {
@@ -36,5 +37,8 @@ message ColorPicker {
   // committed. Inside a form, this flag has no effect because the form batches
   // values until submit.
   bool ignore_rerun = 11;
-  // Next: 12
+  // Public `size` preset (control height). UNSPECIFIED means `size` was not set
+  // and renders as large.
+  streamlit.ButtonLikeSize size = 12;
+  // Next: 13
 }

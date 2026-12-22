@@ -28,8 +28,10 @@ from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.options_selector_utils import (
     SelectWidgetFilterMode,
@@ -194,6 +196,7 @@ class SelectboxMixin:
         accept_new_options: Literal[False] = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> None: ...  # Returns None if options is empty and accept_new_options is False
@@ -219,6 +222,7 @@ class SelectboxMixin:
         accept_new_options: Literal[False] = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T: ...
@@ -244,6 +248,7 @@ class SelectboxMixin:
         accept_new_options: Literal[True] = True,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | str: ...
@@ -269,6 +274,7 @@ class SelectboxMixin:
         accept_new_options: Literal[False] = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | None: ...
@@ -294,6 +300,7 @@ class SelectboxMixin:
         accept_new_options: Literal[True] = True,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | str | None: ...
@@ -324,6 +331,7 @@ class SelectboxMixin:
         accept_new_options: Literal[False] = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | None: ...
@@ -349,6 +357,7 @@ class SelectboxMixin:
         accept_new_options: bool = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | str | None: ...
@@ -374,6 +383,7 @@ class SelectboxMixin:
         accept_new_options: bool = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | str | None:
@@ -582,6 +592,20 @@ class SelectboxMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes, and the height of any dropdown
+            menu items. The label and font size don't change. This can be one
+            of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -711,6 +735,7 @@ class SelectboxMixin:
             accept_new_options=accept_new_options,
             filter_mode=filter_mode,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -736,11 +761,13 @@ class SelectboxMixin:
         accept_new_options: bool = False,
         filter_mode: SelectWidgetFilterMode = "fuzzy",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> T | str | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -809,6 +836,7 @@ class SelectboxMixin:
             index = None
 
         selectbox_proto = SelectboxProto()
+        selectbox_proto.size = size_proto
         selectbox_proto.id = element_id
         selectbox_proto.label = label
         if index is not None:

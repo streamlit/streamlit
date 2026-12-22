@@ -37,6 +37,10 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
+import {
+  InputSizeContext,
+  useInputSize,
+} from "~lib/components/shared/InputSize/inputSize"
 import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredField"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
@@ -73,6 +77,7 @@ function DateTimeInput({
   fragmentId,
 }: Props): ReactElement {
   const isInSidebar = useContext(IsSidebarContext)
+  const inputSize = useInputSize(element.size)
   const [error, setError] = useState<string | null>(null)
   const [hasRequiredError, setHasRequiredError] = useState(false)
   // Incremented to make the child drop its local display state and repaint the
@@ -435,29 +440,32 @@ function DateTimeInput({
           <WidgetLabelHelpIcon content={element.help} label={element.label} />
         )}
       </WidgetLabel>
-      <SingleDateTimeInput
-        value={currentValue}
-        onChange={handleChange}
-        minDateTime={minDateTime}
-        maxDateTime={maxDateTime}
-        format={element.format}
-        step={step}
-        disabled={disabled}
-        clearable={clearable}
-        allowEmptyCommit={allowEmptyCommit}
-        required={element.required}
-        onEdit={handleEdit}
-        label={element.label}
-        error={displayedError}
-        locale={locale}
-        isInSidebar={isInSidebar}
-        focusedValue={focusedValue}
-        onFocusChange={setFocusedValue}
-        onValidate={handleValidate}
-        onClose={handleClose}
-        formSubmit={allowEnterToSubmit ? handleFormSubmit : undefined}
-        resetKey={resetKey}
-      />
+      <InputSizeContext.Provider value={inputSize}>
+        <SingleDateTimeInput
+          value={currentValue}
+          onChange={handleChange}
+          minDateTime={minDateTime}
+          maxDateTime={maxDateTime}
+          format={element.format}
+          step={step}
+          disabled={disabled}
+          clearable={clearable}
+          allowEmptyCommit={allowEmptyCommit}
+          required={element.required}
+          onEdit={handleEdit}
+          label={element.label}
+          error={displayedError}
+          size={inputSize}
+          locale={locale}
+          isInSidebar={isInSidebar}
+          focusedValue={focusedValue}
+          onFocusChange={setFocusedValue}
+          onValidate={handleValidate}
+          onClose={handleClose}
+          formSubmit={allowEnterToSubmit ? handleFormSubmit : undefined}
+          resetKey={resetKey}
+        />
+      </InputSizeContext.Provider>
     </div>
   )
 }

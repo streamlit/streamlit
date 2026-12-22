@@ -25,6 +25,7 @@ import {
 import { KeyboardArrowDown } from "@emotion-icons/material-outlined"
 import type { Key } from "react-aria-components"
 
+import { useInputSizeContext } from "~lib/components/shared/InputSize/inputSize"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
 
@@ -85,6 +86,7 @@ function QuickSelect({
   triggerRef,
 }: Readonly<QuickSelectProps>): ReactElement {
   const theme = useEmotionTheme()
+  const inputSize = useInputSizeContext()
   const [isOpen, setIsOpen] = useState(false)
   const { setFloatingRef, setReferenceRef } = useOverlayDismissal({
     isOpen,
@@ -125,11 +127,15 @@ function QuickSelect({
   const activeLabel = items.find(item => item.id === activeId)?.label
 
   return (
-    <StyledQuickSelectRow data-testid="stDateInputQuickSelect">
+    <StyledQuickSelectRow
+      data-testid="stDateInputQuickSelect"
+      $size={inputSize}
+    >
       <StyledQuickSelectLabel>{rowLabel}</StyledQuickSelectLabel>
       <StyledQuickSelectTrigger
         ref={setTrigger}
         $isPlaceholder={activeLabel === undefined}
+        $size={inputSize}
         aria-label={ariaLabel}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
@@ -139,7 +145,10 @@ function QuickSelect({
           {activeLabel ?? "Select..."}
         </StyledQuickSelectTriggerText>
         <StyledCalendarHeaderSelectChevron>
-          <KeyboardArrowDown size={theme.iconSizes.base} aria-hidden="true" />
+          <KeyboardArrowDown
+            size={theme.iconSizes[inputSize.iconSize]}
+            aria-hidden="true"
+          />
         </StyledCalendarHeaderSelectChevron>
       </StyledQuickSelectTrigger>
       <StyledDropdownPopover
@@ -165,6 +174,7 @@ function QuickSelect({
               key={item.id}
               id={item.id}
               isDisabled={item.isDisabled}
+              $size={inputSize}
             >
               {item.label}
             </StyledDropdownListBoxItem>

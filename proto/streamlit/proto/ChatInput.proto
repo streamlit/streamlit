@@ -16,6 +16,8 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
+
 message ChatInput {
   string id = 1;
   string placeholder = 2;
@@ -60,6 +62,10 @@ message ChatInput {
   // Whether st.chat_input automatically moved this widget from the main app
   // body into the bottom container.
   bool is_auto_positioned_at_bottom = 15;
+
+  // Public `size` preset (control height, padding, and button sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 16;
 
   reserved 8;
 }

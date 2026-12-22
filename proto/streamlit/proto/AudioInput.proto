@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message AudioInput {
@@ -31,5 +32,8 @@ message AudioInput {
   // the next rerun. Inside a form, this flag has no effect because the form
   // batches values until submit.
   bool ignore_rerun = 8;
-  // Next: 9
+  // Public `size` preset (control height, padding, and button sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 9;
+  // Next: 10
 }

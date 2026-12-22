@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message TextInput {
@@ -71,5 +72,8 @@ message TextInput {
 
   // If true, empty / whitespace-only values cannot be committed (client-side).
   bool required = 20;
-  // Next: 21
+  // Public `size` preset (control height, padding, and icon sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 21;
+  // Next: 22
 }

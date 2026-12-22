@@ -38,11 +38,13 @@ from streamlit.elements.lib.file_uploader_utils import (
 from streamlit.elements.lib.form_utils import is_in_form
 from streamlit.elements.lib.image_utils import AtomicImage, image_to_url
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     Height,
     LayoutConfig,
     Width,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
     validate_width,
 )
 from streamlit.elements.lib.policies import check_widget_policies
@@ -587,6 +589,7 @@ class ChatMixin:
         kwargs: WidgetKwargs | None = None,
         width: WidthWithoutContent = "stretch",
         height: Height = "content",
+        size: ButtonLikeSize | None = None,
     ) -> str | None: ...
 
     @overload
@@ -608,6 +611,7 @@ class ChatMixin:
         kwargs: WidgetKwargs | None = None,
         width: WidthWithoutContent = "stretch",
         height: Height = "content",
+        size: ButtonLikeSize | None = None,
     ) -> ChatInputValue | None: ...
 
     # accept_audio=True with omitted accept_file, literal False, or a
@@ -634,6 +638,7 @@ class ChatMixin:
         kwargs: WidgetKwargs | None = None,
         width: WidthWithoutContent = "stretch",
         height: Height = "content",
+        size: ButtonLikeSize | None = None,
     ) -> ChatInputValue | None: ...
 
     # Non-literal accept_file / accept_audio values return the union of both
@@ -657,6 +662,7 @@ class ChatMixin:
         kwargs: WidgetKwargs | None = None,
         width: WidthWithoutContent = "stretch",
         height: Height = "content",
+        size: ButtonLikeSize | None = None,
     ) -> str | ChatInputValue | None: ...
 
     @gather_metrics("chat_input")
@@ -678,6 +684,7 @@ class ChatMixin:
         kwargs: WidgetKwargs | None = None,
         width: WidthWithoutContent = "stretch",
         height: Height = "content",
+        size: ButtonLikeSize | None = None,
     ) -> str | ChatInputValue | None:
         """Display a chat input widget.
 
@@ -839,6 +846,17 @@ class ChatMixin:
               content. The minimum recommended height is 68 pixels, which fits
               a single line of text.
 
+        size : "small", "medium", "large", or None
+            The size preset of the chat input. This sets the padding of the input and the size
+            of its buttons, so its starting height shrinks. The input still
+            grows as the user types. The label and font size
+            don't change. This can be one of the following:
+
+            - ``None`` (default): The widget renders at ``"large"``.
+            - ``"small"``: The most compact preset, for dense layouts.
+            - ``"medium"``: A preset between ``"small"`` and ``"large"``.
+            - ``"large"``: The default rendering.
+
         Returns
         -------
         None, str, or ChatInputValue
@@ -987,6 +1005,7 @@ class ChatMixin:
 
         """
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_submit = validate_on_change_mode(
             on_submit,
             supported_modes=(),
@@ -1093,6 +1112,7 @@ class ChatMixin:
             position = "inline"
 
         chat_input_proto = ChatInputProto()
+        chat_input_proto.size = size_proto
         chat_input_proto.id = element_id
         chat_input_proto.placeholder = str(placeholder)
         chat_input_proto.is_auto_positioned_at_bottom = position == "bottom"

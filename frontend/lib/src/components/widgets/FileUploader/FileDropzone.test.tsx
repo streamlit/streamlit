@@ -16,6 +16,8 @@
 
 import { act, createEvent, screen, waitFor } from "@testing-library/react"
 
+import { getInputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
 
 import FileDropzone, { type Props } from "./FileDropzone"
@@ -28,6 +30,7 @@ const getProps = (props: Partial<Props> = {}): Props => ({
   multiple: true,
   acceptedTypes: [],
   maxSizeBytes: 200,
+  size: getInputSizeTokens("large", mockTheme.emotion),
   ...props,
 })
 
