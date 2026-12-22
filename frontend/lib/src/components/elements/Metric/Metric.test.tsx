@@ -15,6 +15,7 @@
  */
 
 import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { getLogger } from "loglevel"
 import { logger, parse, type Spec as VgSpec, View, Warn } from "vega"
 import embed from "vega-embed"
@@ -36,11 +37,13 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import Metric, { getMetricChartSpec, type MetricProps } from "./Metric"
 
@@ -711,6 +714,54 @@ describe("Metric element", () => {
       } finally {
         tooltip.remove()
       }
+    })
+
+    it("styles the shared tooltip from the hovered sparkline's theme", async () => {
+      const user = userEvent.setup()
+      const chartProps = getProps({
+        chartData: [1, 2, 3],
+        chartType: MetricProto.ChartType.LINE,
+      })
+      render(
+        <>
+          <ThemeProvider theme={lightTheme.emotion}>
+            <Metric {...chartProps} />
+          </ThemeProvider>
+          <ThemeProvider theme={darkTheme.emotion}>
+            <Metric {...chartProps} />
+          </ThemeProvider>
+        </>
+      )
+      const normalizeColor = (color: string): string => {
+        const element = document.createElement("div")
+        element.style.color = color
+        return element.style.color
+      }
+      // The `#vg-tooltip-element` rule that comes last applies.
+      const lastTooltipRuleColor = (): string =>
+        normalizeColor(
+          Array.from(document.styleSheets)
+            .flatMap(sheet => Array.from(sheet.cssRules))
+            .filter(
+              (rule): rule is CSSStyleRule =>
+                rule instanceof CSSStyleRule &&
+                rule.selectorText === "#vg-tooltip-element"
+            )
+            .at(-1)?.style.color ?? ""
+        )
+      const lightColor = normalizeColor(lightTheme.emotion.colors.bodyText)
+      const darkColor = normalizeColor(darkTheme.emotion.colors.bodyText)
+      const [lightChart, darkChart] = screen
+        .getAllByTestId("stMetricChart")
+        .map(chart => chart.parentElement as HTMLElement)
+
+      expect(lastTooltipRuleColor()).toBe(darkColor)
+
+      await user.hover(lightChart)
+      expect(lastTooltipRuleColor()).toBe(lightColor)
+
+      await user.hover(darkChart)
+      expect(lastTooltipRuleColor()).toBe(darkColor)
     })
 
     it("passes chart data presence to useCalculatedDimensions", () => {
