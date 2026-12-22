@@ -228,7 +228,7 @@ An entry is only ever computed once at a time, whoever asks for it:
 
 - If any caller is already computing the entry, in this session or another, the prefetch
   is skipped.
-- If the entry is already queued, the prefetch keeps the queued request's place, so
+- If the entry is already queued, the prefetch joins that request and keeps its place, so
   repeated reruns don't add duplicates.
 - If a viewer's call reaches an entry while a prefetch is computing it, the call returns
   the stale value at once when the cache can serve one, which is a `refresh_mode="background"`
@@ -252,9 +252,10 @@ moves on. Apps on larger warehouses can raise the pool size, together with
 
 When every worker is busy, prefetches wait in a queue that holds four requests per worker
 and start in the order they were requested. A full queue drops the oldest request, so one
-session prefetching many keys can push out other viewers' requests. A session's queued
-requests are dropped when it ends. A viewer call that reaches an entry before its prefetch
-starts computes the entry as it does today, and the prefetch then does nothing.
+session prefetching many keys can push out other viewers' requests. A queued request is
+dropped once every session that asked for it has ended. A viewer call that reaches an entry
+before its prefetch starts computes the entry as it does today, and the prefetch then does
+nothing.
 
 Queueing departs from $41 Work Is Scoped and Bounded, which skips work when capacity runs
 out. A skipped refresh still leaves the viewer a stale value, but a skipped prefetch leaves
