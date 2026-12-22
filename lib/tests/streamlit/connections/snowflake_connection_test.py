@@ -23,7 +23,7 @@ import types
 import unittest
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
@@ -1107,7 +1107,7 @@ class TestSnowflakeConnectionSessionReuse:
             yield
 
     def test_repeated_calls_return_same_session(self) -> None:
-        """Later calls return the first session and watch it for telemetry only once."""
+        """Later calls return the first session and watch it for telemetry on every call."""
         with _patched_session_builder() as (_, configs, watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()
@@ -1115,7 +1115,7 @@ class TestSnowflakeConnectionSessionReuse:
             assert conn.session() is first
 
         configs.assert_called_once()
-        watch.assert_called_once_with(first)
+        assert watch.call_args_list == [call(first)] * 3
 
     @pytest.mark.parametrize(
         "after_reset",
@@ -1189,7 +1189,7 @@ class TestSnowflakeConnectionSessionReuse:
         assert conn._instance is not first_connection
         assert second.connection is conn._instance
         assert configs.call_count == 2
-        assert watch.call_count == 2
+        assert watch.call_args_list == [call(first), call(second), call(second)]
 
     def test_close_closes_shared_session(self) -> None:
         """``close()`` closes the shared session, and the next call starts over."""

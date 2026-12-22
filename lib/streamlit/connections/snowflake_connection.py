@@ -405,6 +405,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             # session stale.
             if shared_session is not None and shared_session.connection is connection:
                 if not connection.is_closed():
+                    # Usage stats can be turned on after the session was created.
+                    query_telemetry.watch_snowpark_session(shared_session)
                     return shared_session
                 # Closing a Snowpark session also closes the connection it was
                 # built on, so reconnect before building a new session.
