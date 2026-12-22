@@ -69,17 +69,23 @@ df = conn.session().table("orders").filter("amount > 100").to_pandas()
 - **Lifetime.** The session lives as long as its connection. After `conn.reset()`, including
   automatic resets when a query retries a lost connection, the next call creates a new
   session. The old session isn't closed, because other threads may still be using it.
+  When Streamlit releases the connection and calls `conn.close()`, on a `ttl` expiry, a
+  cache clear, or the end of a caller's rights viewer's session, it closes the shared
+  session along with the connector, so the session doesn't stay registered with Snowpark.
 - **Closing.** Closing the session, including through `with conn.session() as session:`,
   closes the shared connection too, as it does today, and fails other callers' in-flight
   queries. The docstring tells apps not to close it. When the shared session was closed,
-  the next call reconnects and creates a new session. Without thread-safe mode and in SiS
-  on warehouses, a closed connection stays closed until `conn.reset()`, as today.
+  the next call reconnects and creates a new session. Without thread-safe mode, where the
+  session isn't shared, a closed connection stays closed until `conn.reset()`, as today. In
+  SiS on warehouses, the runtime manages the session.
 - **`get_active_session()`.** It works while the process has one Snowpark session: one
   standard connection with thread-safe mode on, and no reset since its session was created.
-  Several connections, a caller's rights connection with several viewers, thread-safe mode
-  off, or a reset each leave more than one session, so it still raises. Snowpark keeps
-  every session registered until it's closed or the process exits. Apps should call
-  `conn.session()` instead.
+  Any second registered session brings back today's behavior: raising, or opening a new
+  login on SiS container runtimes. Several connections, caller's rights connections for
+  several concurrent viewers, thread-safe mode off, a reset, or a separate session created
+  with `Session.builder` each leave more than one session. Snowpark keeps every session
+  registered until it's closed or the process exits. Apps should call `conn.session()`
+  instead.
 - **SiS on warehouses** is unchanged: `session()` returns `get_active_session()`.
 
 ### What callers now share
@@ -99,12 +105,17 @@ The docstring lists these and suggests per-call options where they exist, such a
 `session.udf.register()`. Code that needs its own client-side state can create its own
 session. It still shares the connection's server-side state, transactions, and lifetime,
 so closing it also closes the connection. Code that needs those isolated needs its own
-connection.
+connection. Snowpark registers this session too, so create it once, for example in an
+`st.cache_resource` function, not on every rerun:
 
 ```python
 from snowflake.snowpark import Session
 
-session = Session.builder.configs({"connection": conn.raw_connection}).create()
+
+@st.cache_resource
+def private_session() -> Session:
+    conn = st.connection("snowflake")
+    return Session.builder.configs({"connection": conn.raw_connection}).create()
 ```
 
 ### Compatibility
