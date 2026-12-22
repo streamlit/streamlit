@@ -50,6 +50,7 @@ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import useTimeout from "~lib/hooks/useTimeout"
+import type { EmotionTheme } from "~lib/theme/types"
 import Plot, {
   type Figure as PlotlyFigureType,
 } from "~lib/util/reactPlotlyCompat"
@@ -187,7 +188,8 @@ export function PlotlyChart({
         migratePlotlyMapboxFigure(initialFigureState),
         element.theme,
         theme,
-        temporaryColorLocations
+        temporaryColorLocations,
+        widgetMgr.getElementState<EmotionTheme>(element.id, "figureTheme")
       )
     }
     return applyTheming(initialFigureSpec, element.theme, theme)
@@ -635,11 +637,22 @@ export function PlotlyChart({
         }
         onInitialized={figure => {
           widgetMgr.setElementState(element.id, "figure", figure)
+          widgetMgr.setElementState(
+            element.id,
+            "figureTheme",
+            coloredThemeRef.current
+          )
         }}
         // Update the figure state on every change to the figure itself:
         onUpdate={figure => {
-          // Save the updated figure state to allow it to be recovered
+          // Save the updated figure state, and the theme it's colored with,
+          // to allow it to be recovered
           widgetMgr.setElementState(element.id, "figure", figure)
+          widgetMgr.setElementState(
+            element.id,
+            "figureTheme",
+            coloredThemeRef.current
+          )
           setPlotlyFigure(figure)
         }}
       />

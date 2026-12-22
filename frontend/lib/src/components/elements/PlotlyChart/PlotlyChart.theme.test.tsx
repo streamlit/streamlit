@@ -192,6 +192,32 @@ describe("PlotlyChart theme switching", () => {
     )
   })
 
+  it.each([
+    ["the same theme", lightTheme.emotion],
+    ["a new theme", darkTheme.emotion],
+  ])(
+    "keeps colors that chart controls changed when remounting with %s",
+    (_name, remountTheme) => {
+      const { unmount } = render(chart(lightTheme.emotion))
+      const live = structuredClone(lastFigure())
+      live.data[0] = {
+        ...live.data[0],
+        marker: { color: "red" },
+      } as Figure["data"][number]
+      act(() => {
+        lastPlotProps().onUpdate?.(live, document.createElement("div"))
+      })
+      unmount()
+
+      render(chart(remountTheme))
+
+      expect(get(lastFigure(), "data[0].marker.color")).toBe("red")
+      expect(get(lastFigure(), "data[1].marker.color")).toBe(
+        remountTheme.colors.chartCategoricalColors[1]
+      )
+    }
+  )
+
   it("recolors a figure restored from element state on remount", () => {
     const { unmount } = render(chart(lightTheme.emotion))
     act(() => {
