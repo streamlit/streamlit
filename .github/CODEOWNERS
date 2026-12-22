@@ -7,11 +7,12 @@ lib/pyproject.toml @streamlit/open-source-release-team
 # with our frontend code don't violate Snowflake open source policy.
 scripts/audit_frontend_licenses.py @streamlit/open-source-release-team
 
-# The project license has legal implications for everyone using Streamlit.
+# License files, including the one shipped with `@streamlit/component-v2-lib`,
+# have legal implications for everyone using Streamlit.
 LICENSE @streamlit/open-source-release-team
 
-# Ensure changes to our GitHub Actions and related files are reviewed by
-# someone closely familiar with how our CI works.
+# Ensure changes to our GitHub Actions workflows and composite actions are
+# reviewed by someone closely familiar with how our CI works.
 .github/actions/ @streamlit/open-source-release-team
 .github/workflows/ @streamlit/open-source-release-team
 
