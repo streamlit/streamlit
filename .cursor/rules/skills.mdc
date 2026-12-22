@@ -52,7 +52,7 @@ Instructions for the AI agent...
 |-------|-------------|-------------|
 | `name` | Unique skill identifier | Lowercase letters, numbers, and hyphens only; max 64 chars |
 | `description` | What the skill does and when to use it | Non-empty; max 1024 chars; include keywords |
-| `metadata.internal` | Hides the skill from `npx skills add streamlit/streamlit`, which should only offer the user-facing `developing-with-streamlit` skill | Always `"true"` for skills in this directory |
+| `metadata.internal` | Keeps the skill out of the default `npx skills add streamlit/streamlit` listing, which should only offer the user-facing `developing-with-streamlit` skill | Always `"true"` for skills in this directory |
 
 ## Naming conventions
 
