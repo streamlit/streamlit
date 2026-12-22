@@ -76,6 +76,11 @@ import ArrowVegaLiteChart, {
   isSingleViewChart,
   type Props,
 } from "./ArrowVegaLiteChart"
+import {
+  getLastTooltipRule,
+  getLastTooltipRuleTextColor,
+  normalizeCssColor,
+} from "./testUtils"
 
 const getProps = (
   elementProps: Partial<VegaLiteChartProto> = {},
@@ -990,32 +995,6 @@ describe("ArrowVegaLiteChart tooltip theme", () => {
   beforeAll(async () => {
     await import("~lib/components/widgets/DataFrame/ReadOnlyGrid")
   })
-
-  const normalizeCssColor = (color: string): string => {
-    const element = document.createElement("div")
-    element.style.color = color
-    return element.style.color
-  }
-
-  // Every chart styles the one shared `#vg-tooltip-element` with its own theme.
-  // The rule that comes last in the stylesheets is the one that applies.
-  const getLastTooltipRule = (): CSSStyleRule | undefined => {
-    const rules: CSSStyleRule[] = []
-    for (const sheet of Array.from(document.styleSheets)) {
-      for (const rule of Array.from(sheet.cssRules)) {
-        if (
-          rule instanceof CSSStyleRule &&
-          rule.selectorText === "#vg-tooltip-element"
-        ) {
-          rules.push(rule)
-        }
-      }
-    }
-    return rules.at(-1)
-  }
-
-  const getLastTooltipRuleTextColor = (): string =>
-    normalizeCssColor(getLastTooltipRule()?.style.color ?? "")
 
   const lightTextColor = normalizeCssColor(lightTheme.emotion.colors.bodyText)
   const darkTextColor = normalizeCssColor(darkTheme.emotion.colors.bodyText)
