@@ -355,7 +355,9 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         ``statement_params`` on DataFrame actions or ``imports`` and
         ``packages`` in ``session.udf.register()``. If you need a session of
         your own, create one with
-        ``Session.builder.configs({"connection": conn.raw_connection}).create()``.
+        ``Session.builder.configs({"connection": conn.raw_connection}).create()``
+        once, for example in an ``st.cache_resource`` function, not on every
+        rerun.
 
         Reusing the session requires Snowpark's thread-safe sessions, which are
         available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
@@ -421,7 +423,16 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             return session
 
     def close(self) -> None:
-        """Closes the underlying Snowflake connection."""
+        """Closes the underlying Snowflake connection and its shared Snowpark session."""
+        with self._session_lock:
+            shared_session, self._shared_session = self._shared_session, None
+        # Snowpark keeps every session registered until it's closed, so the shared
+        # session must be closed with the connection it was built on.
+        if shared_session is not None:
+            try:
+                shared_session.close()
+            except Exception as ex:
+                _LOGGER.debug("Failed to close the Snowpark session", exc_info=ex)
         if self._raw_instance is not None:
             self._raw_instance.close()
             self._raw_instance = None

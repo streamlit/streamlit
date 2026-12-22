@@ -1180,6 +1180,36 @@ class TestSnowflakeConnectionSessionReuse:
         assert configs.call_count == 2
         assert watch.call_count == 2
 
+    def test_close_closes_shared_session(self) -> None:
+        """``close()`` closes the shared session, and the next call starts over."""
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            first_connection = conn._instance
+
+            conn.close()
+            first.close.assert_called_once()
+            first_connection.close.assert_called_once()
+
+            second = conn.session()
+
+        assert second is not first
+        assert second.connection is not first_connection
+        assert configs.call_count == 2
+
+    def test_close_still_closes_connection_when_session_close_fails(self) -> None:
+        """A failing ``Session.close()`` doesn't stop ``close()`` from closing the connection."""
+        with _patched_session_builder() as (_, _configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            session = conn.session()
+            connection = conn._instance
+            session.close.side_effect = RuntimeError("cancel failed")
+
+            conn.close()
+
+        connection.close.assert_called_once()
+        assert conn._raw_instance is None
+
     def test_reset_connection_gets_new_session(self) -> None:
         """Rebuilds the session on the new connector connection after ``conn.reset()``."""
         with _patched_session_builder() as (_, configs, _watch):
