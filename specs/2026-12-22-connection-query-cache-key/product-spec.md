@@ -8,7 +8,8 @@ created: 2026-12-22
 ## Summary
 
 `conn.query()` on the built-in SQL and Snowflake connections caches results per connection
-object, so every cached result is lost when `st.connection()` replaces the object. This spec
+object, so when `st.connection()` replaces the object, the new one can't reuse any results
+cached by the old one. This spec
 keys query results on what determines them instead: the connection's class, name, secrets,
 and `st.connection` keyword arguments. Results then survive a connection replacement, and
 still refresh when the connection's configuration changes.
@@ -34,17 +35,18 @@ when:
 - the same connection is requested with a different `ttl` or `max_entries`. Each pair of
   values gets its own cached object.
 
-A query cached with `ttl="12h"` therefore lives for at most the connection's lifetime, which
-can be 30 minutes on SiS. Results from the replaced object stay in memory until their own
-`ttl` expires, and that never happens for queries without a `ttl`. An app whose connection
-expires every 30 minutes keeps another full set of unreachable results each time.
+A query cached with `ttl="12h"` therefore lives for at most the connection's lifetime. Results
+from the replaced object stay in memory until their own `ttl` expires, and that never happens
+for queries without a `ttl`. An app whose connection expires on a schedule keeps another full
+set of unreachable results each time.
 
 The current key also misses a change that should produce new results. When the
 connection's section of `secrets.toml` changes, `_on_secrets_changed` calls `reset()` on the
 same object. The UUID stays the same, so `conn.query()` keeps returning results fetched with
 the old configuration until their `ttl` expires.
 
-[Cache prefetch](https://github.com/streamlit/streamlit/pull/18519) depends on this change.
+These problems justify the change on their own.
+[Cache prefetch](https://github.com/streamlit/streamlit/pull/18519) also depends on it.
 Its prepared queries live in shared modules and usually have long `ttl` values, so each
 connection replacement would discard the entries they prefetched.
 
@@ -59,18 +61,23 @@ per-object UUID. The identity contains:
 |---|---|
 | Connection class | Module and qualified name of the connection's class |
 | Connection name | The resolved name, after `env:` lookup |
-| Secrets | A hash of the connection's current `[connections.<name>]` section, as tracked by `BaseConnection` |
-| Keyword arguments | The `**kwargs` passed through `st.connection` to `_connect` |
+| Secrets | A hash of the connection's current `[connections.<name>]` section. `BaseConnection` already recomputes this hash when secrets change. |
+| Keyword arguments | The `**kwargs` that `BaseConnection.__init__` receives and passes to `_connect` |
 
 The rest of the cache key doesn't change: the SQL, `params`, the query's `ttl`, and, for
 `SQLConnection`, the `pandas.read_sql` arguments.
 
 The keyword arguments enter as a digest made with the hasher that `st.connection` already
-uses for its own `st.cache_resource` key. Any keyword arguments that reached a connection
-created by `st.connection` were therefore already hashable. Credentials among them never
-appear in the key in plain text. A connection constructed directly, outside
-`st.connection`, with keyword arguments that can't be hashed falls back to the per-object
-key it uses today.
+uses for its own `st.cache_resource` key. As in that key, arguments whose names start with
+`_` are skipped, so two connections that `st.connection` treats as the same object also share
+an identity. Credentials never appear in the key in plain text. `BaseConnection` computes the
+digest once, when the object is created, so later changes to a mutable argument don't change
+the key. If the arguments can't be hashed, for example on a connection constructed directly
+outside `st.connection`, the connection falls back to the per-object key it uses today.
+
+When secrets change, `BaseConnection` resets the raw connection before it updates the
+secrets hash. A query can then only store a result under the new hash if it ran on a
+connection opened with the new secrets.
 
 ### What changes the key
 
@@ -93,19 +100,28 @@ environment variables, or the SiS session, isn't part of the identity. When it c
 results stay cached until their `ttl` expires or the cache is cleared. `st.connection` keeps
 the existing connection object when this configuration changes too.
 
+Connections whose data lives in the connection itself, such as an in-memory SQLite database,
+lose that data when the connection is replaced, while cached results from before the
+replacement remain. This is a known limitation: such connections rarely expire, and the
+query `ttl` bounds how long the old results are served.
+
 ### Caller's-rights and session-scoped connections
 
 A caller's-rights connection acts as the viewer, and the viewer's identity isn't part of the
 key. Its results stay isolated only because `SnowflakeConnection.query()` caches in the
 connection's scope (`scope=self.scope()`), which is `"session"` for caller's-rights
-connections. With the new key, results survive a connection replacement within the same
-session and are still never shared between sessions.
+connections. With the new key, results survive a successful connection replacement within
+the same session and are still never shared between sessions. A replacement can still fail
+as it does today, for example when the viewer's token has expired, because `st.connection`
+opens the new connection before `query()` checks its cache.
 
 `SQLConnection.query()` caches in the global scope regardless of the connection's scope.
 Today a session-scoped `SQLConnection` subclass is isolated per session only because each
 session gets its own object and UUID. With a stable key, that subclass would share results
 across sessions. `SQLConnection.query()` therefore also caches in the connection's scope.
-Nothing changes for the built-in `SQLConnection`, which is global.
+Nothing changes for the built-in `SQLConnection`, which is global. Session-scoped results need
+a script run context, so a session-scoped subclass queried from a thread without one raises,
+as caller's-rights connections already do.
 
 ### Third-party connections
 
@@ -116,9 +132,14 @@ on `BaseConnection`. Only the built-in `query()` methods use it, along with subc
 inherit them.
 
 Subclasses that inherit `query()` and read credentials from outside secrets and keyword
-arguments, such as request headers, gain no new cross-session sharing. A global connection
-already serves every session with one object, so its results are shared today. A
-session-scoped one stays isolated through the scope rule above.
+arguments, such as request headers, share no results they don't already share:
+
+- A global connection already serves every session with one object.
+- A session-scoped connection stays isolated through the scope rule above.
+
+A subclass that overrides `__init__` and keeps an argument for itself, without passing it to
+`BaseConnection.__init__`, leaves that argument out of the identity. If the argument changes
+query results, the subclass should pass it on or override `query()`.
 
 Making the identity public for connection authors is out of scope. It can be documented
 later if authors ask for it ($4).
@@ -128,18 +149,31 @@ later if authors ask for it ($4).
 This changes existing behavior on purpose ($42):
 
 - **Results outlive a reconnect.** A query without a `ttl` stays cached until the cache is
-  cleared, and a query with a `ttl` lives for that `ttl`. Both already match the `query()`
+  cleared, and a query with a `ttl` is reused for up to that `ttl`. Both already match the `query()`
   docstrings ("Queries that are run without a specified ttl are cached indefinitely").
   `st.connection`'s `ttl` is documented as the lifetime of the connection, not of query
   results. An app could depend on a connection `ttl`, or the SiS default, to refresh data
   that it queries without a `ttl`. The fix is to pass `ttl` to `conn.query()`. An app that
   calls `st.cache_resource.clear()` to get fresh query results needs
   `st.cache_data.clear()` instead.
+
+  SiS apps are the most affected, because the runtime's default connection `ttl` applies
+  to every app. A SiS app that queries without a `ttl` gets refreshed data each time the
+  connection expires today, and keeps its first results until the cache is cleared or the
+  app restarts after this change. The release note and the SiS documentation tell these
+  authors to pass `ttl` to `conn.query()`:
+
+  ```python
+  conn = st.connection("snowflake")  # Connection ttl: how long the connection is reused.
+  df = conn.query("SELECT * FROM sales", ttl="1h")  # Query ttl: how long results are reused.
+  ```
+
 - **A secrets change refreshes results.** Results from the old configuration are no longer
   returned.
-- **Less memory.** Replaced connections no longer leave unreachable results behind.
+- **Less memory.** Replacing a connection no longer leaves unreachable results behind. Only a
+  secrets change does, until those results expire or the cache is cleared.
 
-We treat the first change as a bug fix that needs a release note. It adds no option to keep
+We treat results outliving a reconnect as a bug fix that needs a release note. It adds no option to keep
 the old behavior: tying query results to how long a connection object lives is not a
 reasonable choice, and the query's own `ttl` already provides expiry ($4, $46).
 
@@ -169,6 +203,10 @@ called, and the other replacement causes would still lose results.
 - Including configuration outside secrets and keyword arguments in the key.
 - Keyword arguments in `SnowflakeConnection.query(**kwargs)` that don't enter the cache key.
   They are passed to `cursor.execute` from a closure, which is unrelated to this change.
+- Clearing the cached results of one connection, for example after a write
+  ([#18009](https://github.com/streamlit/streamlit/issues/18009)). A stable identity makes
+  this easier to add, because the results to clear no longer depend on which connection
+  object fetched them.
 
 ## Checklist
 
@@ -179,4 +217,4 @@ called, and the other replacement causes would still lose results.
 | No new dependencies          | ✅ |
 | Metrics collected            | Not needed. |
 | Any security/legal impact?   | Caller's-rights and session-scoped results stay per session. Keyword arguments enter the key only as a hash. |
-| Any docs changes needed?     | Release note. Note in the `query()` docstrings that results survive reconnects and refresh when the connection's secrets change. |
+| Any docs changes needed?     | Release note. Note in the `query()` docstrings that results survive reconnects and refresh when the connection's secrets change. Note in the `ttl` docstring of `st.connection` that cached `conn.query()` results don't expire with the connection, and that `ttl` on `conn.query()` expires them. |
