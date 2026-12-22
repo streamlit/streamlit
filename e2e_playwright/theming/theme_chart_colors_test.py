@@ -199,10 +199,10 @@ def _prepare_chart_page(app: Page) -> None:
 
 
 def _select_theme(app: Page, theme_name: str) -> None:
-    """Select Light or Dark from the main menu theme radios.
+    """Select Light or Dark from the main menu theme radios without reloading.
 
-    The page is not reloaded, so this also covers Plotly charts recoloring
-    in place when the theme changes.
+    Skipping the reload means the tests also cover Plotly charts recoloring in
+    place when the theme changes.
     """
     app.get_by_test_id("stMainMenu").click()
     menu = app.get_by_role("menu", name="Main menu")

@@ -92,13 +92,13 @@ const FULLSCREEN_CONTEXT = {
   collapse: vi.fn(),
 }
 
-function lastFigure(): Figure {
-  const props = MockPlot.mock.calls.at(-1)?.[0] as PlotParams
-  return { data: props.data, layout: props.layout, frames: null }
-}
-
 function lastPlotProps(): PlotParams {
   return MockPlot.mock.calls.at(-1)?.[0] as PlotParams
+}
+
+function lastFigure(): Figure {
+  const { data, layout } = lastPlotProps()
+  return { data, layout, frames: null }
 }
 
 describe("PlotlyChart theme switching", () => {

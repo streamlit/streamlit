@@ -433,7 +433,8 @@ export function replaceTemporaryColors(
   return spec
 }
 
-// Matches any of the stand-in colors (#000001 to #000040) replaced above.
+// Matches candidate stand-in colors (#000001 to #000040) that
+// replaceTemporaryColors resolves.
 const TEMPORARY_COLOR_PATTERN = /#0000(?:0[1-9]|[1-3]\d|40)/
 
 /** A string value in the figure spec that contains stand-in colors. */
@@ -442,39 +443,65 @@ export interface TemporaryColorLocation {
   value: string
 }
 
+/** Whether `value` is a string or container, the only values that can hold colors. */
+function canContainColors(value: unknown): boolean {
+  return (
+    typeof value === "string" || (typeof value === "object" && value !== null)
+  )
+}
+
+function collectTemporaryColorLocations(
+  value: unknown,
+  path: Array<string | number>,
+  locations: TemporaryColorLocation[]
+): void {
+  if (typeof value === "string") {
+    if (TEMPORARY_COLOR_PATTERN.test(value)) {
+      locations.push({ path: [...path], value })
+    }
+  } else if (Array.isArray(value)) {
+    // Skip numbers and other primitives so large data arrays are cheap to scan.
+    for (let index = 0; index < value.length; index++) {
+      const item: unknown = value[index]
+      if (canContainColors(item)) {
+        path.push(index)
+        collectTemporaryColorLocations(item, path, locations)
+        path.pop()
+      }
+    }
+  } else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      if (canContainColors(item)) {
+        path.push(key)
+        collectTemporaryColorLocations(item, path, locations)
+        path.pop()
+      }
+    }
+  }
+}
+
 /**
  * Lists every string in the figure spec that contains stand-in colors,
  * with its path and original value. Theme changes use these locations to
  * recolor the live figure, which no longer contains the stand-ins.
  */
 export function findTemporaryColorLocations(
-  value: unknown,
-  path: Array<string | number> = [],
-  locations: TemporaryColorLocation[] = []
+  spec: unknown
 ): TemporaryColorLocation[] {
-  if (typeof value === "string") {
-    if (TEMPORARY_COLOR_PATTERN.test(value)) {
-      locations.push({ path: [...path], value })
-    }
-  } else if (Array.isArray(value)) {
-    value.forEach((item, index) => {
-      path.push(index)
-      findTemporaryColorLocations(item, path, locations)
-      path.pop()
-    })
-  } else if (isRecord(value)) {
-    for (const [key, item] of Object.entries(value)) {
-      path.push(key)
-      findTemporaryColorLocations(item, path, locations)
-      path.pop()
-    }
-  }
+  const locations: TemporaryColorLocation[] = []
+  collectTemporaryColorLocations(spec, [], locations)
   return locations
 }
 
+function getOwnProperty(node: unknown, key: string | number): unknown {
+  return typeof node === "object" && node !== null && Object.hasOwn(node, key)
+    ? (node as Record<string | number, unknown>)[key]
+    : undefined
+}
+
 /**
- * Writes the theme colors for each stand-in location into `spec`. Locations
- * missing from `spec` are skipped.
+ * Recolors, in place, each stand-in location in `spec` for the current theme,
+ * skipping locations missing from `spec`.
  */
 export function applyTemporaryColorLocations(
   spec: Record<string, unknown>,
@@ -483,16 +510,15 @@ export function applyTemporaryColorLocations(
   elementTheme: string
 ): void {
   for (const { path, value } of locations) {
-    let parent: unknown = spec
-    for (const key of path.slice(0, -1)) {
-      parent = (parent as Record<string | number, unknown> | null)?.[key]
-    }
+    const parent = path
+      .slice(0, -1)
+      .reduce<unknown>((node, key) => getOwnProperty(node, key), spec)
     const lastKey = path.at(-1)
     if (
       lastKey === undefined ||
       typeof parent !== "object" ||
       parent === null ||
-      !(lastKey in parent)
+      !Object.hasOwn(parent, lastKey)
     ) {
       continue
     }
