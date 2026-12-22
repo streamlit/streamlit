@@ -1,6 +1,6 @@
 # TypeScript Development Guide
 
-- TypeScript 7 checks types through the `typescript-v7` alias. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version. `vite-plugin-dts` and typescript-eslint use TypeScript 6.
+- TypeScript 7 checks types and builds declarations through the `typescript-v7` alias. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version. Typed ESLint uses TypeScript 6.
 - Linters: oxlint v1 + eslint v10
 - Formatter: oxfmt v0.x
 - Framework: React v18
