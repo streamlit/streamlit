@@ -55,12 +55,13 @@ GitHub issue and pull request titles, bodies, and comments can be written by any
 
 ### Bot PRs
 
-Scheduled and triage workflows that open PRs against `develop` must not push or open them with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`, adding `autofix` and `ai-final-review`. The AI final review can approve it as `github-actions[bot]`, and a maintainer merges it. Fix PRs into a PR's branch (`autofix.yml`, `snapshot-autofix.yml`) and release PRs still use `GITHUB_TOKEN`.
+Scheduled and triage workflows that open PRs against `develop` must not push or open them with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`. `automerge-bot-prs.yml` merges PRs labeled `bot-pr` once CI passed and the AI final review approved them. Fix PRs into a PR's branch (`autofix.yml`, `snapshot-autofix.yml`) and release PRs still use `GITHUB_TOKEN`.
 
 - `publish-bot-prs.yml` starts when a bot workflow run finishes, and only accepts runs on `develop` that a `schedule`, `workflow_dispatch`, or `workflow_run` event started. It lists the bot workflows twice, in the `workflow_run` trigger (by `name:`) and in `botWorkflowPaths` (by file path). Update both when you add or rename a bot workflow.
-- The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` on `develop` by file name and event, so renaming the file, or adding a trigger to it, needs a matching policy change by an org owner.
+- The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` and `automerge-bot-prs.yml` on `develop` by file name and event, so renaming either file, or adding a trigger to it, needs a matching policy change by an org owner.
 - The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
 - `publish-bot-prs.yml` skips a branch name that an earlier PR used, so bot workflows put the run number or run ID in their branch names.
+- Nothing notifies maintainers when a bot PR waits for them. The `automerge-bot-prs.yml` job summary lists why each PR waits. Maintainers merge PRs that change E2E snapshots, CI config, or agent instructions themselves. Automerge merges other PRs once a maintainer approves the head commit. An AI approval doesn't remove `do-not-merge` from a bot PR. Adding `ai-final-review` by hand only starts an extra review, because automerge counts only the AI final reviews that it requested.
 
 ## Shared Composite Actions
 
@@ -154,13 +155,14 @@ runner's system Python.
 | `cleanup-orphaned-fix-prs.yml` | Daily (8:00 UTC), PR closed, or manual with a dry run | Closes autofix and snapshot PRs whose target PR is merged or closed, or whose target branch was deleted |
 | `fork-pr-welcome.yml` | PR opened from fork | Posts welcome comment with contribution guidelines |
 | `autoapprove-dependabot-prs.yml` | Daily at 11:30 and 16:00 UTC, or manual with a dry run | Approves open Dependabot PRs whose CI passed, whose commits all come from Dependabot or `github-actions[bot]`, and that change no E2E snapshots; merging stays manual |
-| `publish-bot-prs.yml` | A bot workflow run finished, or manual with a run ID (no run ID only checks the App token) | Pushes the branches that bot workflows request with `request_bot_pr` and opens their PRs as `streamlit-automation[bot]`, adding `autofix` and `ai-final-review`; closes superseded bot PRs |
+| `publish-bot-prs.yml` | A bot workflow run finished, or manual with a run ID (no run ID only checks the App token) | Pushes the branches that bot workflows request with `request_bot_pr` and opens their PRs as `streamlit-automation[bot]`, adding `autofix`; closes superseded bot PRs |
+| `automerge-bot-prs.yml` | Every 15 minutes, or manual with a dry run | Moves each `bot-pr` PR from `streamlit-automation[bot]` one step: merges its `[autofix]` PR, adds `ai-final-review` once CI passed, then squash-merges it once a maintainer or that AI review approved its head commit. A `github-actions[bot]` approval counts only when the review run completed its `ai-final-approval` job. Leaves PRs with `do-not-merge`, E2E snapshot changes, changes to CI config or agent instructions, failing checks, requested changes, or a non-approving AI review for a maintainer |
 
 ### AI-Assisted Workflows
 
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
-| `ai-pr-review.yml` | `ai-review`/`ai-final-review` label or manual | AI-powered code and product-alignment review using Cursor CLI; `ai-final-review` auto-approves eligible non-fork PRs up to 3,000 changed lines (`change:feature` + `impact:users` requires `qa-approved`, `change:spec` excluded) |
+| `ai-pr-review.yml` | `ai-review`/`ai-final-review` label or manual | AI-powered code and product-alignment review using Cursor CLI; `ai-final-review` auto-approves eligible non-fork PRs up to 3,000 changed lines (`change:feature` + `impact:users` requires `qa-approved`, `change:spec` excluded); its `ai-final-approval` job runs only after an approval, which `automerge-bot-prs.yml` checks |
 | `ai-qa-testing.yml` | `ai-qa-test` label or manual | AI-powered QA testing on PR branches; sets `qa-approved` on `PASS` and removes it on non-`PASS` outcomes (adding `do-not-merge` on `FAIL`) |
 | `ai-issue-triage.yml` | `ai-review` label on issue or manual | AI-powered issue triage following `wiki/issue-triage.md`: type, feature, and area labels and related issues for every issue. The agent analyzes bug reports in the code, and untriaged bugs get a triage outcome (`status:confirmed` with a priority, or `status:cannot-reproduce` with `status:awaiting-user-response`) |
 | `ai-update-docs.yml` | Weekly (Tuesdays) or manual | AI-powered documentation review; weekly/full mode uses recently merged PRs as leads, including bundled skills |

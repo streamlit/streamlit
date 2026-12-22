@@ -1,0 +1,420 @@
+# Merges the `bot-pr` PRs that streamlit-automation[bot] opens (see publish-bot-prs.yml)
+# once CI passed and the PR is approved for its head commit.
+#
+# Each run takes one step per PR, and a later run picks up from there:
+# 1. Merge an open [autofix] PR into the PR's branch. CI then runs again.
+# 2. Wait until every PR workflow run for the head commit has finished and passed, and no
+#    check run or commit status failed or is still pending.
+# 3. Add `ai-final-review`, once per head commit. The AI review approves the PR as
+#    github-actions[bot] when it finds no blockers.
+# 4. Squash-merge the PR once a maintainer or that AI review approved its head commit and
+#    GitHub reports it as mergeable.
+#
+# A PR waits for a maintainer when it:
+# - is labeled do-not-merge
+# - changes E2E snapshots, which the AI review doesn't check
+# - changes CI config or agent instructions (.github/, .claude/, AGENTS.md, SKILL.md,
+#   the AI review instructions in scripts/assets/, ...)
+# - has failing checks or changes requested
+# - got an AI review for its head commit without an approval
+#
+# Branch protection still applies to the merge. For example, a PR that changes code-owned
+# paths needs a code-owner review, because GitHub doesn't count GITHUB_TOKEN approvals as
+# one.
+#
+# The plan step only reads, with GITHUB_TOKEN. The apply step writes with the App token
+# because events from GITHUB_TOKEN start no workflows: its label wouldn't start the AI
+# review, and its merges wouldn't start CI or the develop push workflows. A federation
+# policy on the App trusts this file on develop for the schedule and workflow_dispatch
+# events, so renaming the file breaks it.
+name: Automerge Bot PRs
+
+on:
+  schedule:
+    # Every 15 minutes, off the busy quarter-hour marks.
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "When true, only report each PR's next step. The App token is still created, so a dry run also checks the token setup."
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: automerge-bot-prs
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    if: github.repository == 'streamlit/streamlit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      # Exchange the job's OIDC token for an App installation token.
+      id-token: write
+      pull-requests: read
+      statuses: read
+
+    steps:
+      - name: Plan next steps
+        id: plan
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const dryRun = process.env.DRY_RUN === 'true';
+            const botLogin = 'streamlit-automation[bot]';
+            const aiReviewPath = '.github/workflows/ai-pr-review.yml';
+            // Same rules as autoapprove-dependabot-prs.yml. Label-gated workflows finish as
+            // `skipped`, which counts as passed. The newest run of each workflow must pass,
+            // but label events cancel each other's runs, so a cancelled check run is not a
+            // failure.
+            const passedRunConclusions = ['success', 'skipped', 'neutral'];
+            const failedCheckConclusions = ['failure', 'timed_out', 'action_required', 'startup_failure'];
+            // GitHub counts only reviews from people with write access. Org members and
+            // collaborators stand in for that here. The AI review approves as
+            // github-actions[bot], which aiFinalReviewApproved() verifies.
+            const isTrustedReview = (review) =>
+              review.user?.login === 'github-actions[bot]' ||
+              ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association);
+            const isSensitivePath = (file) =>
+              /^\.(github|claude|codex|cursor)\//.test(file) ||
+              file.startsWith('lib/streamlit/.agents/') ||
+              // The instructions that the AI review follows.
+              file.startsWith('scripts/assets/code-review-') ||
+              /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$/.test(file);
+
+            // Every workflow's GITHUB_TOKEN acts as github-actions[bot], including jobs that
+            // run the PR's own code, so an approval from that account proves nothing by
+            // itself. ai-pr-review.yml runs its ai-final-approval job only after it approved,
+            // and only that run can complete the job. Accept the approval when an AI review
+            // that this workflow requested for the head commit completed that job.
+            async function aiFinalReviewApproved(runs) {
+              const appReviewRuns = runs.filter(
+                (run) => run.path === aiReviewPath && run.actor?.login === botLogin && run.conclusion === 'success'
+              );
+              for (const run of appReviewRuns) {
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                  owner,
+                  repo,
+                  run_id: run.id,
+                  per_page: 100,
+                });
+                if (jobs.some((job) => job.name === 'ai-final-approval' && job.conclusion === 'success')) {
+                  return true;
+                }
+              }
+              return false;
+            }
+
+            const openPrs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const isSameRepo = (pr) => pr.head.repo?.full_name === `${owner}/${repo}`;
+            const botPrs = openPrs.filter(
+              (pr) =>
+                pr.user.login === botLogin &&
+                pr.labels.some((label) => label.name === 'bot-pr') &&
+                !pr.draft &&
+                pr.base.ref === 'develop' &&
+                isSameRepo(pr)
+            );
+
+            // Returns the PR's next step: an action plus the reason for it.
+            async function planNextStep(pr) {
+              const sha = pr.head.sha;
+              if (pr.labels.some((label) => label.name === 'do-not-merge')) {
+                return { action: 'wait', reason: 'labeled do-not-merge' };
+              }
+
+              // autofix.yml names its branches autofix/<PR number>-<run ID>.
+              const autofixPrs = openPrs
+                .filter(
+                  (fix) =>
+                    fix.user.login === 'github-actions[bot]' &&
+                    isSameRepo(fix) &&
+                    fix.base.ref === pr.head.ref &&
+                    fix.head.ref.startsWith(`autofix/${pr.number}-`)
+                )
+                .sort((a, b) => b.number - a.number);
+              if (autofixPrs.length > 0) {
+                // The newest autofix PR was made from the newest head, so it has every fix.
+                const [newest, ...older] = autofixPrs;
+                return {
+                  action: 'merge-autofix',
+                  reason: `merge autofix PR #${newest.number}`,
+                  autofixNumber: newest.number,
+                  autofixSha: newest.head.sha,
+                  olderAutofixNumbers: older.map((fix) => fix.number),
+                };
+              }
+
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              // A renamed file also lists its old path, which the PR removes.
+              const changedPaths = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
+              if (changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))) {
+                return { action: 'wait', reason: 'changes E2E snapshots, which need a maintainer review' };
+              }
+              // CI config and the instructions that agents follow need a maintainer review, so
+              // that an agent can't change them on its own.
+              const sensitivePath = changedPaths.find(isSensitivePath);
+              if (sensitivePath) {
+                return { action: 'wait', reason: `changes ${sensitivePath}, which needs a maintainer review` };
+              }
+
+              // GitHub's REST run filters are not always reliable, so check them again locally.
+              const runs = (
+                await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+                  owner,
+                  repo,
+                  head_sha: sha,
+                  event: 'pull_request',
+                  per_page: 100,
+                })
+              ).filter((run) => run.head_sha === sha && run.event === 'pull_request');
+              if (runs.length === 0) {
+                return { action: 'wait', reason: 'no CI runs yet' };
+              }
+              const unfinishedRun = runs.find((run) => run.status !== 'completed');
+              if (unfinishedRun) {
+                return { action: 'wait', reason: `${unfinishedRun.name} is still ${unfinishedRun.status}` };
+              }
+              // Label changes start new runs for the same commit, and label events cancel each
+              // other's runs, so the newest run of each workflow that wasn't cancelled counts.
+              const newestRuns = new Map();
+              for (const run of runs) {
+                const current = newestRuns.get(run.workflow_id);
+                if (run.conclusion !== 'cancelled' && (!current || run.id > current.id)) {
+                  newestRuns.set(run.workflow_id, run);
+                }
+              }
+              const cancelledRun = runs.find((run) => !newestRuns.has(run.workflow_id));
+              if (cancelledRun) {
+                return { action: 'wait', reason: `${cancelledRun.name} was cancelled` };
+              }
+              for (const run of newestRuns.values()) {
+                if (!passedRunConclusions.includes(run.conclusion)) {
+                  return { action: 'wait', reason: `${run.name} concluded ${run.conclusion}` };
+                }
+              }
+
+              // `filter: 'latest'` still returns one check run per check suite, so a failure in
+              // an older run of a workflow counts too: a newer label-triggered run may have
+              // skipped that work instead of rerunning it.
+              const checkRuns = await github.paginate(github.rest.checks.listForRef, {
+                owner,
+                repo,
+                ref: sha,
+                filter: 'latest',
+                per_page: 100,
+              });
+              const unfinishedCheck = checkRuns.find((check) => check.status !== 'completed');
+              if (unfinishedCheck) {
+                return { action: 'wait', reason: `check ${unfinishedCheck.name} is still ${unfinishedCheck.status}` };
+              }
+              // Some services, such as Snyk, report commit statuses instead of check runs.
+              const { data: combinedStatus } = await github.rest.repos.getCombinedStatusForRef({
+                owner,
+                repo,
+                ref: sha,
+                per_page: 100,
+              });
+              const failedChecks = [
+                ...checkRuns
+                  .filter((check) => failedCheckConclusions.includes(check.conclusion))
+                  .map((check) => `${check.name} (${check.conclusion})`),
+                ...combinedStatus.statuses
+                  .filter((status) => ['failure', 'error'].includes(status.state))
+                  .map((status) => `${status.context} (${status.state})`),
+              ];
+              // The combined state covers every status, including those past the first page.
+              if (failedChecks.length > 0 || combinedStatus.state === 'failure') {
+                return {
+                  action: 'wait',
+                  reason: `checks failed: ${failedChecks.join(', ') || 'a commit status beyond the first 100'}`,
+                };
+              }
+              // The combined state is also `pending` for a commit without statuses.
+              if (combinedStatus.total_count > 0 && combinedStatus.state === 'pending') {
+                return { action: 'wait', reason: 'commit statuses are still pending' };
+              }
+
+              const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              // Keep each reviewer's latest decision (reviews come oldest first). A comment
+              // does not withdraw an approval, and a dismissed approval shows up as DISMISSED.
+              const latestDecisions = new Map();
+              for (const review of reviews) {
+                if (review.user && review.state !== 'COMMENTED' && isTrustedReview(review)) {
+                  latestDecisions.set(review.user.login, review);
+                }
+              }
+              const decisions = [...latestDecisions.values()];
+              const changesRequested = decisions.filter((review) => review.state === 'CHANGES_REQUESTED');
+              if (changesRequested.length > 0) {
+                const reviewers = changesRequested.map((review) => review.user.login).join(', ');
+                return { action: 'wait', reason: `changes requested by ${reviewers}` };
+              }
+              const approvals = [];
+              for (const review of decisions) {
+                if (
+                  review.state === 'APPROVED' &&
+                  review.commit_id === sha &&
+                  (review.user.login !== 'github-actions[bot]' || (await aiFinalReviewApproved(runs)))
+                ) {
+                  approvals.push(review);
+                }
+              }
+
+              if (approvals.length === 0) {
+                // Count only the final reviews this workflow requested, and only runs that
+                // reviewed: an `ai-review` label run never approves, and an unrelated label
+                // starts a run whose jobs all skip.
+                const aiReviewRan = runs.some(
+                  (run) =>
+                    run.path === aiReviewPath &&
+                    run.actor?.login === botLogin &&
+                    ['success', 'failure'].includes(run.conclusion)
+                );
+                if (aiReviewRan) {
+                  return { action: 'wait', reason: 'the AI review ran for the head commit without approving it' };
+                }
+                return { action: 'request-review', reason: 'CI passed, so request the AI final review' };
+              }
+
+              // GitHub reports `has_hooks` instead of `clean` when pre-receive hooks are active.
+              const { data: details } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
+              if (!['clean', 'has_hooks'].includes(details.mergeable_state)) {
+                return {
+                  action: 'wait',
+                  reason: `approved, but GitHub reports the PR as ${details.mergeable_state}`,
+                };
+              }
+              const approvers = approvals.map((review) => review.user.login).join(', ');
+              return { action: 'merge', reason: `approved by ${approvers}`, sha };
+            }
+
+            const steps = [];
+            const rows = [];
+            for (const pr of botPrs) {
+              let step;
+              try {
+                step = await planNextStep(pr);
+              } catch (error) {
+                step = { action: 'wait', reason: `could not check the PR: ${error.message}` };
+                core.warning(`#${pr.number}: ${error.message}`);
+              }
+              core.info(`#${pr.number}: ${step.action} (${step.reason})`);
+              rows.push([`#${pr.number}`, pr.title, step.action, step.reason]);
+              if (step.action !== 'wait') {
+                steps.push({ number: pr.number, ...step });
+              }
+            }
+            core.setOutput('steps', JSON.stringify(steps));
+
+            await core.summary
+              .addHeading(`Automerge bot PRs${dryRun ? ' (dry run)' : ''}`)
+              .addTable([
+                [
+                  { data: 'PR', header: true },
+                  { data: 'Title', header: true },
+                  { data: 'Next step', header: true },
+                  { data: 'Reason', header: true },
+                ],
+                ...rows,
+              ])
+              .write();
+
+      - name: Create App token
+        id: app-token
+        if: inputs.dry_run == true || steps.plan.outputs.steps != '[]'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Apply next steps
+        if: inputs.dry_run != true && steps.plan.outputs.steps != '[]'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STEPS: ${{ steps.plan.outputs.steps }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const steps = JSON.parse(process.env.STEPS);
+
+            let errors = 0;
+            for (const step of steps) {
+              try {
+                if (step.action === 'merge-autofix') {
+                  // Bot branches have no protection, so the autofix PR needs no approval.
+                  await github.rest.pulls.merge({
+                    owner,
+                    repo,
+                    pull_number: step.autofixNumber,
+                    merge_method: 'squash',
+                    sha: step.autofixSha,
+                  });
+                  for (const number of step.olderAutofixNumbers) {
+                    await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
+                  }
+                  core.info(`#${step.number}: merged autofix PR #${step.autofixNumber}`);
+                } else if (step.action === 'request-review') {
+                  // Labels added with the App token, unlike GITHUB_TOKEN, start the AI PR
+                  // Review workflow. Adding a label that is still set fires no event, so
+                  // remove a leftover one first.
+                  await github.rest.issues
+                    .removeLabel({ owner, repo, issue_number: step.number, name: 'ai-final-review' })
+                    .catch((error) => {
+                      if (error.status !== 404) {
+                        throw error;
+                      }
+                    });
+                  await github.rest.issues.addLabels({
+                    owner,
+                    repo,
+                    issue_number: step.number,
+                    labels: ['ai-final-review'],
+                  });
+                  core.info(`#${step.number}: added ai-final-review`);
+                } else if (step.action === 'merge') {
+                  // `sha` makes the merge fail if the PR got new commits since planning.
+                  await github.rest.pulls.merge({
+                    owner,
+                    repo,
+                    pull_number: step.number,
+                    merge_method: 'squash',
+                    sha: step.sha,
+                  });
+                  core.info(`#${step.number}: merged`);
+                }
+              } catch (error) {
+                errors += 1;
+                core.error(`#${step.number} (${step.action}): ${error.message}`);
+              }
+            }
+            if (errors > 0) {
+              core.setFailed(`${errors} step(s) failed.`);
+            }
