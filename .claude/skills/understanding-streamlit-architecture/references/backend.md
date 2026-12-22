@@ -50,7 +50,7 @@ Represents a single browser tab or agent API session.
 2. Creates `AppSession` (ScriptRunner starts when the first `rerun_script` BackMsg arrives)
 3. Widget interaction -> `handle_backmsg()` -> `request_rerun()`
 4. Script produces ForwardMsgs -> queued -> flushed to browser
-5. WebSocket disconnects -> cleanup
+5. WebSocket disconnects -> script run stopped, session stored for reconnect and shut down if the browser doesn't return in time (see [Session reconnection](#session-reconnection))
 
 An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` checks first: what a request may address and each value's JSON type come from the session's last snapshot, and each encoded value then passes the boundary check a browser value passes (see SessionState below). When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
 
@@ -167,23 +167,23 @@ register_widget(
 - `on_script_finished()`: Reset trigger widgets. Drop stale widgets not seen this run, except on `SCRIPT_STOPPED_FOR_RERUN`: `st.rerun()` can interrupt before later widgets register, so stale cleanup is deferred until the next completed run.
 - `WStates.rendered_ids`: the widgets registered by the latest run that covered them (a fragment run covers only its fragment). Registration adds an ID; `prune_rendered_widgets()` removes the ones a run covered but did not register, where stale cleanup runs and when the body ends in `st.stop()` or an uncaught exception (which keeps the values). It never adds one, so the client IDs a page change prunes against cannot forge an entry. A stop the session requested (`runner.fastReruns` replacing a running runner) is an interruption and prunes nothing.
 
-**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks every `WidgetState` a client sent before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
+**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks the last `WidgetState` a client sent for each widget ID with registered metadata before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
 
 - **Check order.** `check_client_value` applies these in order and reports the first violation without acting on it:
-  1. The wire field is one the widget accepts (`wrong_type`). `st.number_input` also accepts `int_value` within ±2^53, as its frontend sends an integer input's value, and Components v1 also accepts bytes and Arrow.
+  1. The wire field is one the widget accepts (`wrong_type`). That is the registered `value_type`, apart from Components v1, which also accepts bytes and Arrow.
   2. The deserializer can read it (`unreadable`).
   3. An unchanged value passes.
   4. The widget is in `rendered_ids` (`not_rendered`). A trigger for a button behind a condition that is now false, in a closed dialog, after `st.stop()`, or on another page runs nothing. A widget removed later in the run it registered in still counts.
   5. The widget is not `disabled` (`disabled`).
-  6. The widget's own `WidgetMetadata.validator`, the serde's `validate` method.
+  6. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method. Components v1 uses one to read a changed Arrow table, which its deserializer leaves as a proto.
 - **What validators check.**
   - Option widgets check membership, `max_selections`, and repeats with `widget_checks.one_of` / `items_of`. A label several options share (`ambiguous_option`) is accepted for a browser and refused by the agent API.
   - Numbers, dates, ranges, colors, and text check bounds, whole numbers, item counts and order, the exact layout the browser sends, and `max_chars` in UTF-16 code units. Shared checks such as `within`, `item_count`, and `ordered` are in `widget_checks`; a rule one widget family needs stays with it, such as the date layouts in `time_widgets.py`, and the UTF-16 and `trim()` helpers are in `elements/lib/browser_text.py`.
   - A widget with `required` refuses a change to empty with `filled`. An unset value reads as the default, so an untouched empty default passes. Text inputs trim whitespace first, as the browser's `trim()` does. Inside a form, a required `st.pills` or `st.segmented_control` may return to an empty default, which a `clear_on_submit` form restores.
   - A deserializer converts, as `int()` does, but never replaces a refused value with the default.
   - A float `st.slider` mirrors React Aria's rounding to the step's precision, which can commit a bound just past it (`min_value=0.123`, `step=0.1` commits `0.12`). It accepts the browser's extremes and reads them as the bounds, except for the agent API, whose wire mode passes `exact=True` to the validator.
-- **Refusals.** The widget keeps its previous value and no callback runs. For a rendered widget, its next registration sets `value_changed`, so the browser shows the server's value. `_call_callbacks()` takes the changed IDs from the check, in the order each ID first appears in the message.
-- **Logging and the parity gate.** Protocol errors are logged at warning level once per widget, and race kinds such as `not_rendered` and `disabled` at debug level. Under `global.e2eTest` every refusal is logged at warning level, and the e2e conftest fails the test (the browser parity gate).
+- **Refusals.** The widget keeps its previous value and no callback runs. For a rendered widget that can receive a value from the server, its next registration sets `value_changed`, so the browser shows the server's value. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
+- **Logging and the parity gate.** Protocol errors are logged at warning level once per widget, and race kinds such as `not_rendered` and `disabled` at debug level. Under `global.e2eTest` every refusal is logged at warning level, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
 - **Reconnects.** A value or trigger for a widget this session never registered (a browser's map resent to a new session, with the trigger of its first interaction) skips the boundary. It is checked when the widget registers, against that run's metadata, as rendered. An accepted trigger is returned without its callback, and an entry whose widget never registers is dropped at the end of the run without a log line.
 - **URL seeding.** A disabled bound widget ignores its URL parameter, and the server removes or rewrites the parameter. An enabled one checks a seeded URL value with its validator. The widget's own `url_repairer`, the serde's `repair`, can fix a refused value (an unknown `st.select_slider` label falls back to that end's default, a reversed `st.slider` range is sorted, and text past `max_chars` is truncated); otherwise the parameter is cleared, as for a reversed `st.date_input` range.
 - **Other sources.** Programmatic `st.session_state` assignments are trusted and still honored. The agent API runs the same check on its encoded writes (`runtime/agent/widget_writes.py`), comparing wire values.
@@ -227,6 +227,8 @@ Browser connects -> Runtime.connect_session()
                  -> Browser disconnects -> Runtime.disconnect_session()
 ```
 
+When the browser or network closes the connection with a code other than 1001 (page left) or 1012 (server restart) while a script run is in progress, the handler logs a warning, because `disconnect_session()` stops that run.
+
 **Agent sessions** (`runtime/agent/interaction.py`, `starlette/starlette_agent_routes.py`): `POST /_stcore/agent/interact` drives the app without a browser. An agent session is an ordinary `AppSession` whose `AgentSessionClient` buffers ForwardMsgs instead of sending them. Each request becomes a `request_rerun()` call, made directly rather than through `handle_backmsg()` so a failure to start the run surfaces as `internal_error`; the route then waits for `wait_until_settled()` up to `server.agentWaitTimeout` and builds the snapshot JSON off the event loop. A run past the timeout answers 202 `wait_timed_out` and keeps going, so a retry with only `session_id` collects it. `AgentSessionRegistry` hands out opaque `s_<hex>` handles, allows one interaction in flight per session, caps sessions at `server.agentMaxSessions`, and reclaims them after `server.agentSessionTTL` idle. The route applies the WebSocket's Host allow-list and trusted identity headers, refuses any `Origin` not in `server.corsAllowedOrigins`, and never reads cookies. `GET /_stcore/agent/openapi.json` serves the OpenAPI document `runtime/agent/protocol.py` builds from the error catalog and the request validator; with the API off, it only reports that.
 
 `POST /_stcore/agent/mcp` (`runtime/agent/mcp.py`) serves the same protocol over MCP's Streamable HTTP transport, with no MCP session. Its `interact` tool runs the interact route's code path and returns that route's response body as the tool result's text. Its `get_data` tool reads stored media files (table pages as JSON rows) through `MediaFileManager.read_file` after the registry's identity check, and does not take the in-flight lock. `protocol.py` holds both tool descriptions and the inlined input schema. While `browser.gatherUsageStats` is on, `runtime/agent/usage.py` counts each `interact()` call on the counter of the route it came from, HTTP or MCP, each session created, and, with the API off, each POST to either route that passes the Host, Origin, and content-type checks. The next page profile a browser session reports carries the counts. Every response from any of the three routes carries `Link: <openapi.json>; rel="service-desc"`, and the app's `index.html` links the document too.
@@ -240,6 +242,8 @@ Browser connects -> Runtime.connect_session()
 | UploadedFileManager | File uploads | MemoryUploadedFileManager |
 | MediaFileStorage | Media files | MemoryMediaFileStorage |
 | CacheStorageManager | Cache backend | LocalDiskCacheStorageManager |
+
+`MemoryUploadedFileManager` keeps uploads in memory. Its `get_file_path`, which backs `UploadedFile.path`, also writes a copy of an upload into a private directory under a temporary root on first read. `remove_file`, a re-upload under the same file ID in `add_file`, and `remove_session_files` (called from `AppSession.shutdown()`) delete the copy, and an `atexit` handler removes the root at interpreter exit. `UploadedFile.path` raises unless the runtime's manager is a `MemoryUploadedFileManager`, so host-provided managers don't support it.
 
 ## Fragment system (`@st.fragment`)
 
@@ -343,7 +347,8 @@ sequenceDiagram
 
     Note over Browser,Session: TTL expiration
     Note over Storage: After 2 min without reconnect
-    Storage-->>SM: Session entry expires (next connect creates a new AppSession)
+    Storage->>Session: shutdown()
+    Note over Browser,Session: A later connect creates a new AppSession
 ```
 
 **Reconnecting to a still-active session**:
@@ -372,15 +377,16 @@ disrupt the newly reconnected client.
 - `FragmentStorage` (registered fragments)
 - Uploaded files (via `UploadedFileManager`)
 - Media files (via `MediaFileManager`)
+- Session-scoped caches (`st.cache_data` / `st.cache_resource` with `scope="session"`)
 
 **What's NOT preserved**:
 - WebSocket connection state
 - Transport-level delivery guarantees during the disconnect window
-- Script execution state (script restarts from beginning)
+- Script execution state (`disconnect_session()` stops a run in progress; the browser reruns the script from the beginning after reconnecting)
 
 **Configuration**:
-- TTL is controlled by `MemorySessionStorage` (default 120 seconds)
-- `MemorySessionStorage` uses `cachetools.TTLCache`; expiry removes stored `SessionInfo` entries and does not invoke an explicit `AppSession.shutdown()` callback path
+- TTL is set by `server.disconnectedSessionTTL` (default 120 seconds), which the server passes to `MemorySessionStorage`
+- `MemorySessionStorage` wraps `TTLCleanupCache` (`runtime/caching/ttl_cleanup_cache.py`), a `TTLCache` subclass whose release hook collects each session the cache drops on its own. `TTLCache` reads skip expired entries without removing them, so the storage schedules an event-loop `call_later` timer for the earliest expiration, and `MemorySessionStorage.get()` removes expired sessions when a lookup misses. `MemorySessionStorage` calls `AppSession.shutdown()` on each session it drops, on TTL expiry or least-recently-used eviction once it holds 128 sessions. The shutdown releases the session's uploaded files, media references, and session-scoped caches.
 - Custom `SessionStorage` implementations can use alternative storage strategies
 
 ## Media file management (`lib/streamlit/runtime/media_file_manager.py`)

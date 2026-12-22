@@ -157,10 +157,9 @@ def pack_widget_state_value(
 ) -> WidgetStateProto:
     """Return the ``WidgetState`` that carries a serialized widget value.
 
-    This is the inverse of ``unpack_widget_state_value``: ``serialized`` is what
-    a widget's serializer returns, and ``field_name`` is the wire field to write
-    it to. With no field, or ``None`` for a scalar field, the state carries no
-    value, which is the unset form.
+    Write a widget serializer's output, ``serialized``, to ``field_name``. If
+    ``field_name`` is None, or ``serialized`` is None for a scalar field, leave
+    the value unset.
     """
     state = WidgetStateProto(id=widget_id)
     if field_name is None:
@@ -289,10 +288,10 @@ class WidgetMetadata(Generic[T]):
     # A bound widget also ignores its URL parameter while disabled.
     disabled: bool = False
 
-    # What a client may send, usually the serde's `validate` method. The boundary
-    # check calls it with the unpacked wire value of a changed entry, before
-    # callbacks run (see `widget_checks`). None accepts anything the
-    # deserializer reads.
+    # Checks a changed client value against the widget's own rules, usually the
+    # serde's `validate` method. The boundary check calls it with the unpacked
+    # wire value before callbacks run (see `widget_checks`). None adds no rule
+    # beyond the accepted fields and the deserializer.
     validator: WidgetValidator | None = field(default=None, repr=False)
 
     # How a bound widget repairs a URL value its validator refuses, such as
@@ -302,8 +301,7 @@ class WidgetMetadata(Generic[T]):
 
     # The wire fields a client may send. None means only `value_type`. Only a
     # widget whose frontend sends more than one field sets it, such as a
-    # Components v1 component, which may send JSON, bytes, or an Arrow table,
-    # or `st.number_input`, which sends an integer input's value as an int.
+    # Components v1 component, which may send JSON, bytes, or an Arrow table.
     accepted_value_fields: frozenset[ValueFieldName] | None = None
 
     def __repr__(self) -> str:

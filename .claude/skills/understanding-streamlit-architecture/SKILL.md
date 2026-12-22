@@ -1,6 +1,8 @@
 ---
 name: understanding-streamlit-architecture
 description: Explains Streamlit's internal architecture including backend runtime, frontend rendering, and WebSocket communication. Use when debugging cross-layer issues, understanding how features work end-to-end, planning architectural changes, or onboarding to the codebase. Covers ForwardMsg/BackMsg protocol, script rerun model, element tree, widget state management, telemetry (page profile, usage stats, server metrics), and the delta-path rules shared by the frontend and the agent snapshot.
+metadata:
+  internal: "true"
 ---
 
 # Understanding Streamlit architecture

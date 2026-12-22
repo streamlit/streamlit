@@ -19,6 +19,9 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from streamlit import util
+from streamlit.errors import StreamlitAPIException
+from streamlit.runtime.metrics_util import gather_metrics
+from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.runtime.stats import StatsProvider
 
 if TYPE_CHECKING:
@@ -82,8 +85,9 @@ class UploadedFile(io.BytesIO):
         The name of the uploaded file. For directory uploads, this is the file's
         path within the selected directory, including the directory name (for
         example, ``"photos/2024/a.jpg"``). Streamlit does not sanitize this
-        value. Don't use it directly as a path when writing the file to disk;
-        choose an app-controlled destination instead.
+        value. Don't use it directly as a path on disk. To get the file on
+        disk, read ``path``, or write the contents to a destination your app
+        controls.
     type : str
         The MIME type of the uploaded file.
 
@@ -95,6 +99,44 @@ class UploadedFile(io.BytesIO):
           ``"audio/wav"``.
     size : int
         The size of the uploaded file in bytes.
+    path : str
+        The absolute path to a copy of the file on the server's disk, for
+        libraries that only accept file paths. This is a server-side path, not
+        the user's original file location, which browsers don't share.
+
+        Reading ``path`` has a cost: Streamlit writes the whole file to disk,
+        and the copy takes up disk space in addition to the upload that
+        Streamlit keeps in memory. If a library accepts a file-like object or
+        bytes, pass this object or ``getvalue()`` instead, and use ``path``
+        only when a file path is required.
+
+        Streamlit writes the copy to its own temporary directory the first
+        time you read ``path`` in a session and returns the same path
+        afterwards, including on reruns. Because each file gets its own
+        directory, libraries that look for related files next to it, like the
+        ``.shx`` and ``.dbf`` files of a shapefile, don't find them. To use such
+        files together, write them to one directory your app controls.
+
+        The copy keeps the file name and extension from ``name``, with
+        characters that aren't valid in file names replaced and long names
+        shortened. For directory uploads, the copy uses only the last segment
+        of ``name``. Because the user chooses the name, pass ``path`` to a
+        command as a separate argument, not inside a shell command string.
+
+        Once written, the copy is independent of this object: changes to one
+        don't affect the other. Streamlit can delete the copy, and any files a
+        library created next to it, as soon as the user removes the file from
+        the widget, and deletes it when the session ends at the latest. The
+        session can end a while after the user closes the app. Don't use the
+        path after the user removes the file, and don't share it between
+        sessions, for example by caching it, or an object that reads it, with
+        ``st.cache_data`` or ``st.cache_resource``. If the server stops
+        unexpectedly, copies can remain in the temporary directory until the
+        operating system deletes them.
+
+        Read ``path`` from the script thread; you can pass the returned string
+        to other threads. Some hosting environments store uploads themselves
+        and don't support ``path``. Reading it there raises an error.
     """
 
     def __init__(self, record: UploadedFileRec, file_urls: FileURLsProto) -> None:
@@ -108,6 +150,47 @@ class UploadedFile(io.BytesIO):
         self.type = record.type
         self.size = len(record.data)
         self._file_urls = file_urls
+
+    @property
+    @gather_metrics("uploaded_file.path")
+    def path(self) -> str:
+        """The absolute path to a copy of the file on the server's disk."""
+        # Imported here because memory_uploaded_file_manager imports this module.
+        from streamlit.runtime.memory_uploaded_file_manager import (
+            MemoryUploadedFileManager,
+        )
+
+        ctx = get_script_run_ctx(suppress_warning=True)
+        if ctx is None:
+            raise StreamlitAPIException(
+                "`UploadedFile.path` can only be read while the script runs, from "
+                "the script thread. Read `path` in your script and pass the "
+                "returned string to other threads instead.",
+                error_id="uploaded-file-path-no-script-context",
+            )
+
+        file_mgr = ctx.uploaded_file_mgr
+        if not isinstance(file_mgr, MemoryUploadedFileManager):
+            raise StreamlitAPIException(
+                "`UploadedFile.path` isn't supported by the uploaded file manager "
+                f"of this Streamlit runtime (`{type(file_mgr).__name__}`). Write "
+                "the contents from `getvalue()` to a file in a directory your app "
+                "controls, and use that file's path instead.",
+                error_id="uploaded-file-path-unsupported",
+            )
+
+        path = file_mgr.get_file_path(
+            ctx.session_id, self.file_id, name=self.name, data=self.getvalue()
+        )
+        if path is None:
+            raise StreamlitAPIException(
+                "`UploadedFile.path` can't create a copy of this file because the "
+                "current session has ended or has no uploaded files, or the file "
+                "was removed while its copy was being written. Read `path` only "
+                "in the session that uploaded the file.",
+                error_id="uploaded-file-path-session-ended",
+            )
+        return path
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, UploadedFile):

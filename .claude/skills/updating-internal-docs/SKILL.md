@@ -1,6 +1,8 @@
 ---
 name: updating-internal-docs
 description: Review internal documentation (*.md files) against the current codebase state and propose updates for outdated or incorrect information.
+metadata:
+  internal: "true"
 ---
 
 # Updating Internal Documentation

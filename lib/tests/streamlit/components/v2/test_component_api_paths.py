@@ -14,12 +14,15 @@
 
 from __future__ import annotations
 
+import importlib.metadata
+from functools import partial
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from streamlit.components.v2 import component as component_api
+from streamlit.components.v2.component_manager import BidiComponentManager
 from streamlit.components.v2.manifest_scanner import ComponentConfig, ComponentManifest
 from streamlit.errors import (
     StreamlitAPIException,
@@ -37,6 +40,84 @@ def _with_runtime_manager(manager):
     return patch.object(
         Runtime, "instance", return_value=MagicMock(bidi_component_registry=manager)
     )
+
+
+def test_api_discovers_package_installed_after_startup(tmp_path: Path) -> None:
+    """Resolve assets from a package that appears after the startup scan."""
+    manager = BidiComponentManager()
+    name = "streamlit-example.widgets.chart.bar"
+    distributions = partial(importlib.metadata.distributions, path=[str(tmp_path)])
+
+    with (
+        patch.object(
+            importlib.metadata, "distributions", wraps=distributions
+        ) as lookup,
+        patch.object(Runtime, "exists", return_value=True),
+        _with_runtime_manager(manager),
+    ):
+        manager.discover_and_register_components(start_file_watching=False)
+
+        with pytest.raises(StreamlitAPIException, match="must be declared"):
+            component_api(name=name, js="index.js")
+
+        package_root = tmp_path / "component_package"
+        asset_root = package_root / "assets"
+        asset_root.mkdir(parents=True)
+        (asset_root / "index.js").write_text("export default function(){}")
+        (asset_root / "style.css").write_text(".chart {}")
+        (package_root / "pyproject.toml").write_text(
+            """
+[project]
+name = "streamlit-example.widgets"
+version = "0.0.1"
+
+[[tool.streamlit.component.components]]
+name = "chart.bar"
+asset_dir = "assets"
+
+[[tool.streamlit.component.components]]
+name = "invalid"
+asset_dir = "missing"
+
+[[tool.streamlit.component.components]]
+name = "inline"
+"""
+        )
+        dist_info = tmp_path / "streamlit_example_widgets-0.0.1.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Name: streamlit-example.widgets\nVersion: 0.0.1\n"
+        )
+        (dist_info / "RECORD").write_text("component_package/pyproject.toml,,\n")
+
+        with pytest.raises(StreamlitAPIException, match="must be declared"):
+            component_api(name="streamlit-example.widgets.other", js="index.js")
+        with pytest.raises(StreamlitAPIException, match="must be declared"):
+            component_api(name="streamlit_example_widgets.chart.bar", js="index.js")
+        with pytest.raises(StreamlitAPIException, match="must be declared"):
+            component_api(name="streamlit-example.widgets.inline", js="index.js")
+
+        invalid_name = "streamlit-example.widgets.invalid"
+        with pytest.raises(StreamlitComponentRegistryError, match="does not exist"):
+            component_api(name=invalid_name, js="index.js")
+        assert manager.get(invalid_name) is None
+        assert manager.get_component_path(invalid_name) is None
+        assert manager.get_metadata(invalid_name) is None
+
+        lookup.reset_mock()
+        component_api(name=name, js="index.js", css="style.css")
+        lookup.assert_any_call(name="streamlit-example.widgets")
+        assert all("name" in call.kwargs for call in lookup.call_args_list)
+
+        definition = manager.get(name)
+        assert definition is not None
+        assert definition.js_url == "index.js"
+        assert definition.css_url == "style.css"
+        assert manager.get_component_path(name) == str(asset_root.resolve())
+
+        lookup.reset_mock()
+        component_api(name=name, js="index.js", css="style.css")
+        lookup.assert_not_called()
 
 
 def test_api_accepts_paths_inside_asset_dir(tmp_path: Path) -> None:

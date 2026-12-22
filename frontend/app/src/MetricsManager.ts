@@ -47,8 +47,8 @@ export const LEGACY_METRICS_CONFIG_CACHE_KEY = "stMetricsConfig"
 export const METRICS_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * Maximum length, in characters, of the page URL, referrer and query string
- * in metrics events. Browsers allow megabyte-long URLs, which can push an
+ * Maximum length, in characters, of the page URL and referrer in metrics
+ * events. Browsers allow megabyte-long URLs, which can push an
  * event over the telemetry pipeline's size limit.
  */
 export const MAX_CONTEXT_URL_LENGTH = 2000
@@ -485,13 +485,13 @@ export class MetricsManager {
   // Get context data for events
   private getContextData(): Partial<MetricsEvent.$Properties> {
     return {
-      contextPageUrl: boundContextUrl(window.location.href),
+      contextPageUrl: boundContextUrl(
+        stripQueryAndFragment(window.location.href)
+      ),
       contextPageTitle: document.title.slice(0, MAX_CONTEXT_TITLE_LENGTH),
       contextPagePath: window.location.pathname,
-      contextPageReferrer: boundContextUrl(document.referrer),
-      contextPageSearch: window.location.search.slice(
-        0,
-        MAX_CONTEXT_URL_LENGTH
+      contextPageReferrer: boundContextUrl(
+        stripQueryAndFragment(document.referrer)
       ),
       contextLocale: window.navigator.language,
       contextUserAgent: window.navigator.userAgent,
@@ -546,29 +546,29 @@ export class MetricsManager {
 }
 
 /**
- * Cap a metrics page URL or referrer at `MAX_CONTEXT_URL_LENGTH`. Values
- * within the limit are returned unchanged.
- *
- * - Same-origin: drop the query string, then truncate if still too long.
- *   The current page's query stays in `contextPageSearch`; a referrer's
- *   query is discarded.
- * - Cross-origin or unparseable: truncate only.
+ * Remove the query string and fragment from a URL, because URLs can carry
+ * tokens, session state, or user identifiers. Page profile events report
+ * embed state in dedicated fields instead. Returns unparseable URLs unchanged.
  */
-function boundContextUrl(url: string): string {
-  if (url.length <= MAX_CONTEXT_URL_LENGTH) {
+function stripQueryAndFragment(url: string): string {
+  // Skips parsing the common URLs without a query or fragment, including the
+  // empty referrer of a direct page load, which `new URL` would throw on.
+  if (!/[?#]/.test(url)) {
     return url
   }
-  let bounded = url
   try {
     const parsed = new URL(url)
-    if (parsed.origin === window.location.origin) {
-      parsed.search = ""
-      bounded = parsed.href
-    }
+    parsed.search = ""
+    parsed.hash = ""
+    return parsed.href
   } catch {
-    // Not a parseable URL, so only truncate it.
+    return url
   }
-  return bounded.slice(0, MAX_CONTEXT_URL_LENGTH)
+}
+
+/** Truncate a metrics page URL or referrer to `MAX_CONTEXT_URL_LENGTH`. */
+function boundContextUrl(url: string): string {
+  return url.slice(0, MAX_CONTEXT_URL_LENGTH)
 }
 
 function isWebdriver(): boolean {

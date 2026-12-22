@@ -104,7 +104,7 @@ def test_unpack_widget_state_value_keeps_a_chat_input_message() -> None:
 def test_pack_widget_state_value(
     field_name: ValueFieldName | None, serialized: Any, expected: dict[str, Any] | None
 ) -> None:
-    """A serialized value is written to its field, and unpacks to what was packed."""
+    """A serialized value is written to its target WidgetState field."""
     state = pack_widget_state_value("w", field_name, serialized)
 
     assert state.id == "w"

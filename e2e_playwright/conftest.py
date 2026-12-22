@@ -131,7 +131,7 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "allow_refused_widget_values(reason): let the app server refuse widget "
+        "allow_refused_widget_values(reason=...): let the app server refuse widget "
         "values the browser sent, for a test that provokes a sync race on "
         "purpose. Without it, any refusal fails the test.",
     )
@@ -160,7 +160,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Validate external app mode configuration during collection.
+    """Validate marker arguments and external app mode configuration.
 
     When external app / host mode is enabled, we expect at least one collected
     test to be marked with ``@pytest.mark.external_test``. Without that marker,
@@ -168,6 +168,7 @@ def pytest_collection_modifyitems(
     which is usually not what the user intended.
     """
     for item in items:
+        _check_refused_widget_values_marker(item)
         marker = item.get_closest_marker("external_test")
         if marker is None:
             continue
@@ -315,12 +316,16 @@ class AsyncSubprocess:
 
         This reads through its own handle: the process shares the offset of the
         handle it writes to, so seeking that one would move where it writes.
+        While the process runs, a line it is still writing is left for the next
+        read, so a line is never split across two reads.
         """
         if self._stdout_path is None:
             return "", start
         with open(self._stdout_path, "rb") as output:
             output.seek(start)
             data = output.read()
+        if self.is_running:
+            data = data[: data.rfind(b"\n") + 1]
         return data.decode("utf-8", errors="replace"), start + len(data)
 
     def discard_output(self) -> None:
@@ -413,7 +418,8 @@ class AsyncSubprocess:
         if self._stdout_file is not None:
             self._stdout_file.close()
             self._stdout_file = None
-        self.discard_output()
+        if not self.retain_output:
+            self.discard_output()
 
 
 # region Browser parity gate
@@ -469,6 +475,25 @@ _previous_test = _PreviousTest()
 
 def _allows_refused_widget_values(node: pytest.Item | pytest.Collector) -> bool:
     return node.get_closest_marker("allow_refused_widget_values") is not None
+
+
+def _check_refused_widget_values_marker(item: pytest.Item) -> None:
+    """Require the reason that the opt-out marker documents."""
+    marker = item.get_closest_marker("allow_refused_widget_values")
+    if marker is None:
+        return
+    reason = marker.kwargs.get("reason")
+    if (
+        marker.args
+        or set(marker.kwargs) != {"reason"}
+        or not isinstance(reason, str)
+        or not reason.strip()
+    ):
+        raise pytest.UsageError(
+            f"{item.nodeid}: allow_refused_widget_values takes only a non-empty "
+            "reason=, naming the refusal the test provokes, e.g. "
+            '@pytest.mark.allow_refused_widget_values(reason="sync race").'
+        )
 
 
 def _read_late_refused_widget_values() -> list[str]:

@@ -251,6 +251,8 @@ _LIFECYCLE_MSG_TYPES = frozenset(
         "session_status_changed",
         "parent_message",
         "page_info_changed",
+        # A heartbeat reply belongs to the session and must survive a rerun.
+        "heartbeat_ack",
     }
 )
 

@@ -835,6 +835,149 @@ describe("EChartsChart", () => {
     expect(screen.queryByTestId("stEChartsChartError")).not.toBeInTheDocument()
   })
 
+  it("keeps an active brush when re-theming fires an empty brushSelected", () => {
+    vi.useFakeTimers()
+    try {
+      const brush = {
+        brushId: "brush-0",
+        brushIndex: 0,
+        areas: [{ brushType: "lineX", coordRange: [0, 2] }],
+        selected: [],
+      }
+      widgetMgr.setElementState("chart-id", "brushSelection", [brush])
+      const element = createElement({
+        id: "chart-id",
+        selectionActivated: true,
+      })
+      const { rerender } = render(<Wrapper element={element} />)
+      // The restore's own hit-test listener is removed right away, so the one
+      // still bound is the selection handler.
+      const boundBrushSelected = mockChart.on.mock.calls.find(
+        ([eventName, handler]) =>
+          eventName === "brushSelected" &&
+          !mockChart.off.mock.calls.some(
+            ([offName, offHandler]) =>
+              offName === eventName && offHandler === handler
+          )
+      )?.[1] as ((params: unknown) => void) | undefined
+      expect(boundBrushSelected).toBeDefined()
+      // Like ECharts, `setTheme` rebuilds the brush model and fires an empty
+      // `brushSelected`.
+      mockChart.setTheme.mockImplementationOnce(() => {
+        boundBrushSelected?.({ batch: [{ ...brush, areas: [] }] })
+      })
+      const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
+      mockChart.dispatchAction.mockClear()
+
+      themeHolder.override = { ...mockTheme.emotion }
+      rerender(<Wrapper element={element} />)
+      vi.advanceTimersByTime(1_000)
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      // Neither the persisted brush nor the widget value is cleared, and the
+      // brush is drawn again.
+      expect(widgetMgr.getElementState("chart-id", "brushSelection")).toEqual([
+        brush,
+      ])
+      expect(setStringValueSpy).not.toHaveBeenCalled()
+      expect(mockChart.dispatchAction).toHaveBeenCalledWith({
+        type: "brush",
+        brushIndex: 0,
+        areas: brush.areas,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe("default visualMap color scale", () => {
+    const { colors } = mockTheme.emotion
+    const createVisualMapElement = (
+      visualMap: Record<string, unknown>
+    ): EChartsChartProto =>
+      createElement({ spec: JSON.stringify({ visualMap, series: [] }) })
+
+    it("re-themes in place when a spec change centers its visualMap on zero", () => {
+      const { rerender } = render(
+        <Wrapper element={createVisualMapElement({ min: 0, max: 1 })} />
+      )
+      expect(mockInit.mock.calls[0][1]).toMatchObject({
+        gradientColor: [...colors.chartSequentialColors],
+      })
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -1, max: 1 })} />
+      )
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      expect(mockChart.setTheme.mock.calls[0][0]).toMatchObject({
+        gradientColor: [...colors.chartDivergingColors],
+      })
+      expect(mockInit).toHaveBeenCalledTimes(1)
+      expect(mockChart.dispose).not.toHaveBeenCalled()
+      expect(mockChart.setOption).toHaveBeenCalledTimes(2)
+      // The new theme is in place before the new spec is applied.
+      expect(mockChart.setTheme.mock.invocationCallOrder[0]).toBeLessThan(
+        mockChart.setOption.mock.invocationCallOrder[1]
+      )
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -0.2, max: 1 })} />
+      )
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(2)
+      expect(mockChart.setTheme.mock.calls[1][0]).toMatchObject({
+        gradientColor: [...colors.chartSequentialColors],
+      })
+    })
+
+    it("does not re-theme when a spec change keeps its color scale", () => {
+      const { rerender } = render(
+        <Wrapper element={createVisualMapElement({ min: -1, max: 1 })} />
+      )
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -2, max: 2 })} />
+      )
+
+      expect(mockChart.setOption).toHaveBeenCalledTimes(2)
+      // Must NOT happen: every new spec rebuilds the theme.
+      expect(mockChart.setTheme).not.toHaveBeenCalled()
+    })
+
+    it("keeps the diverging scale across a light/dark switch", () => {
+      const customDiverging = [
+        "#000001",
+        "#000002",
+        "#000003",
+        "#000004",
+        "#000005",
+        "#000006",
+        "#000007",
+        "#000008",
+        "#000009",
+        "#00000a",
+      ]
+      const element = createVisualMapElement({ min: -1, max: 1 })
+      const { rerender } = render(<Wrapper element={element} />)
+      expect(mockInit.mock.calls[0][1]).toMatchObject({
+        gradientColor: [...colors.chartDivergingColors],
+      })
+
+      themeHolder.override = {
+        ...mockTheme.emotion,
+        colors: { ...colors, chartDivergingColors: customDiverging },
+      }
+      rerender(<Wrapper element={element} />)
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      expect(mockChart.setTheme.mock.calls[0][0]).toMatchObject({
+        gradientColor: customDiverging,
+      })
+      expect(mockChart.setOption).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it("reverts to ECharts' built-in theme when theme becomes None", () => {
     const { rerender } = render(<Wrapper element={createElement()} />)
     expect(mockChart.setTheme).not.toHaveBeenCalled()

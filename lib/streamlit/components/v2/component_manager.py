@@ -75,11 +75,11 @@ class BidiComponentManager:
     -------------------
     The lifecycle of a component managed by this class involves four key stages:
 
-    1.  **Discovery**: On startup, ``discover_and_register_components`` scans
-        for installed packages with component manifests (``pyproject.toml``).
-        For each component found, a placeholder definition containing only its
-        name and ``asset_dir`` is registered. This makes the system aware of all
-        available installed components from the outset.
+    1.  **Discovery**: At startup, ``discover_and_register_components`` scans
+        installed packages for component manifests (``pyproject.toml``). It
+        records the asset roots and registers name-only placeholders. When a
+        file-backed component needs an uncached asset root, the manager looks
+        up its distribution by name.
 
     2.  **Definition & Validation**: When a user's script calls the public API
         (e.g., ``st.components.v2.component(...)``), the manager invokes
@@ -92,8 +92,8 @@ class BidiComponentManager:
         registry's ``register`` method. This adds the complete definition,
         overwriting the placeholder if one existed from the discovery phase.
 
-    4.  **Updating**: The ``ComponentFileWatcher`` monitors the ``asset_dir``
-        for changes. On a change, it triggers a re-computation of the definition
+    4.  **Updating**: The ``ComponentFileWatcher`` monitors the asset roots
+        found at startup. On a change, it recomputes the definition
         using the original API inputs, runs it through the same validation
         logic, and updates the registry with the new definition via the stricter
         ``update_component`` method.
@@ -293,6 +293,36 @@ class BidiComponentManager:
             ``None``.
         """
         return self._manifest_handler.get_asset_root(name)
+
+    def resolve_component_asset_root(self, name: str) -> Path | None:
+        """Return the cached asset root or find it in the installed distribution.
+
+        Cache the manifest and asset root after a successful lookup. The file
+        watcher tracks the asset roots found during the startup scan.
+
+        Parameters
+        ----------
+        name : str
+            Qualified component name.
+
+        Returns
+        -------
+        Path or None
+            The validated asset root, or ``None`` if the component has no asset root.
+        """
+        asset_root = self.get_component_asset_root(name)
+        if asset_root is not None:
+            return asset_root
+
+        from streamlit.components.v2.manifest_scanner import find_component_assets
+
+        assets = find_component_assets(name)
+        if assets is None:
+            return None
+
+        manifest, asset_root = assets
+        self._manifest_handler.register_component_metadata(name, manifest, asset_root)
+        return asset_root
 
     def unregister(self, name: str) -> None:
         """Unregister a component by name.

@@ -962,8 +962,7 @@ class TextWidgetsMixin:
         if value is not None:
             value = browser_text.truncate_utf16(value, max_chars)
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         text_input_proto = TextInputProto()
@@ -1461,8 +1460,7 @@ class TextWidgetsMixin:
         if value is not None:
             value = browser_text.truncate_utf16(value, max_chars)
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         text_area_proto = TextAreaProto()

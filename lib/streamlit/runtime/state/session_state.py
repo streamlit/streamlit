@@ -18,6 +18,7 @@ import functools
 import pickle  # noqa: S403
 from collections.abc import (
     Callable,
+    Collection,
     Iterator,
     KeysView,
     Mapping,
@@ -92,6 +93,9 @@ if TYPE_CHECKING:
     from streamlit.runtime.fragment import FragmentStorage
     from streamlit.runtime.scriptrunner import RerunData
     from streamlit.runtime.session_manager import SessionManager
+
+
+MISSING_SESSION_STATE_VALUE: Final = object()
 
 
 STREAMLIT_INTERNAL_KEY_PREFIX: Final = "$$STREAMLIT_INTERNAL_KEY"
@@ -176,9 +180,11 @@ class Value:
     """A widget value that's not serialized. Immutable."""
 
     value: Any
-    # The WidgetState field a client value arrived in, which serializing it
-    # again writes to. None means the widget's registered `value_type`, as for
-    # a value the server set or one that arrived with no field set.
+    # The WidgetState field the client sent this value in. get_serialized
+    # writes the value back to that field. None means the registered
+    # `value_type`, used for:
+    # - a value the server set,
+    # - a value sent with no field set.
     wire_field: ValueFieldName | None = None
 
 
@@ -284,8 +290,9 @@ class WStates(MutableMapping[str, Any]):
     ) -> None:
         """Replace a client value with its deserialized form.
 
-        ``wire_field`` is the field it arrived in, which serializing it again
-        writes to.
+        ``wire_field`` is the field it arrived in. Serializing the value again
+        writes to that field, such as a Components v1 value's bytes_value,
+        which the registered json_value cannot hold.
         """
         self.states[widget_id] = Value(value, wire_field)
 
@@ -392,12 +399,28 @@ class KeyIdMapper:
 
     _key_id_mapping: dict[str, str] = field(default_factory=dict)
     _id_key_mapping: dict[str, str] = field(default_factory=dict)
+    # Keep only reverse mappings that do not match the current forward ID.
+    _previous_ids_by_key: dict[str, set[str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        self._rebuild_previous_ids()
 
     def __contains__(self, key: str) -> bool:
         return key in self._key_id_mapping
 
-    def __setitem__(self, key: str, widget_id: Any) -> None:
+    def __setitem__(self, key: str, widget_id: str) -> None:
+        previous_id = self._key_id_mapping.get(key)
+        previous_key = self._id_key_mapping.get(widget_id)
+        if previous_id == widget_id and previous_key == key:
+            return
+
         self._key_id_mapping[key] = widget_id
+        if previous_id is not None and self._id_key_mapping.get(previous_id) == key:
+            self._previous_ids_by_key.setdefault(key, set()).add(previous_id)
+        if previous_key is not None:
+            self._discard_previous_id(previous_key, widget_id)
         self._id_key_mapping[widget_id] = key
 
     def __delitem__(self, key: str) -> None:
@@ -410,6 +433,11 @@ class KeyIdMapper:
     def set_key_id_mapping(self, key_id_mapping: dict[str, str]) -> None:
         self._key_id_mapping = key_id_mapping
         self._id_key_mapping = {v: k for k, v in key_id_mapping.items()}
+        self._previous_ids_by_key.clear()
+
+    def get_previous_ids(self, key: str) -> Collection[str]:
+        """Return IDs that still map back to the key after a remap."""
+        return self._previous_ids_by_key.get(key, ())
 
     def get_id_from_key(self, key: str, default: str | None = None) -> str | None:
         return self._key_id_mapping.get(key, default)
@@ -420,15 +448,30 @@ class KeyIdMapper:
     def update(self, other: KeyIdMapper) -> None:
         self._key_id_mapping.update(other._key_id_mapping)
         self._id_key_mapping.update(other._id_key_mapping)
+        self._rebuild_previous_ids()
 
     def clear(self) -> None:
         self._key_id_mapping.clear()
         self._id_key_mapping.clear()
+        self._previous_ids_by_key.clear()
 
     def delete(self, key: str) -> None:
-        widget_id = self._key_id_mapping[key]
-        del self._key_id_mapping[key]
-        del self._id_key_mapping[widget_id]
+        widget_id = self._key_id_mapping.pop(key)
+        reverse_key = self._id_key_mapping.pop(widget_id)
+        self._discard_previous_id(reverse_key, widget_id)
+
+    def _rebuild_previous_ids(self) -> None:
+        self._previous_ids_by_key.clear()
+        for widget_id, key in self._id_key_mapping.items():
+            if self._key_id_mapping.get(key) != widget_id:
+                self._previous_ids_by_key.setdefault(key, set()).add(widget_id)
+
+    def _discard_previous_id(self, key: str, widget_id: str) -> None:
+        previous_ids = self._previous_ids_by_key.get(key)
+        if previous_ids is not None:
+            previous_ids.discard(widget_id)
+            if not previous_ids:
+                del self._previous_ids_by_key[key]
 
 
 @dataclass(slots=True)
@@ -705,10 +748,6 @@ class SessionState:
         default=None, repr=False
     )
 
-    # Client values the boundary check refused in the current interaction. Replay
-    # capture skips them, so a refused trigger never comes back unchecked.
-    _rejected_client_values: frozenset[str] = frozenset()
-
     # Widgets whose client value was refused and whose browser still shows it.
     # The widget's next registration tells the browser the server's value.
     _pending_resync: set[str] = field(default_factory=set)
@@ -719,7 +758,8 @@ class SessionState:
     _unregistered_client_ids: set[str] = field(default_factory=set)
 
     # Widgets whose refused value was already logged at warning level, so each
-    # one is logged once per session. It only holds IDs with metadata.
+    # one is logged once per session. Only IDs with metadata are checked, so a
+    # client cannot grow it with made-up IDs.
     _warned_widget_ids: set[str] = field(default_factory=set)
 
     # User keys that widget callbacks set before the script body of this run.
@@ -755,7 +795,6 @@ class SessionState:
         self._key_id_mapper.clear()
         self._query_param_bound_widget_ids.clear()
         self._persist_tracker.clear()
-        self._rejected_client_values = frozenset()
         self._pending_resync.clear()
         self._unregistered_client_ids.clear()
         self._warned_widget_ids.clear()
@@ -786,6 +825,47 @@ class SessionState:
                     pass
 
         return state
+
+    def get_filtered_value(self, key: str) -> Any:
+        """Read one visible key or return ``MISSING_SESSION_STATE_VALUE``."""
+        previous_ids = self._key_id_mapper.get_previous_ids(key)
+        if previous_ids and (
+            len(previous_ids)
+            > len(self._old_state)
+            + len(self._new_widget_state.states)
+            + len(self._new_session_state)
+            or any(
+                (
+                    previous_id in self._old_state
+                    or previous_id in self._new_widget_state.states
+                    or previous_id in self._new_session_state
+                )
+                and is_keyed_element_id(previous_id)
+                and not _is_internal_key(previous_id)
+                for previous_id in previous_ids
+            )
+        ):
+            # Preserve the snapshot's choice when older IDs still have state.
+            # Use the snapshot if checking every old ID would cost more.
+            return self.filtered_state.get(key, MISSING_SESSION_STATE_VALUE)
+
+        widget_id = self._get_widget_id(key)
+        if _is_internal_key(widget_id):
+            return MISSING_SESSION_STATE_VALUE
+        if widget_id == key:
+            if is_element_id(key):
+                return MISSING_SESSION_STATE_VALUE
+        elif (
+            not is_keyed_element_id(widget_id)
+            or self._key_id_mapper.id_key_mapping.get(widget_id) != key
+        ):
+            return MISSING_SESSION_STATE_VALUE
+
+        try:
+            value = self._getitem(widget_id, key)
+        except KeyError:
+            return MISSING_SESSION_STATE_VALUE
+        return apply_presenter(self, widget_id, value)
 
     def _keys(self) -> set[str]:
         """All keys active in Session State, with widget keys converted
@@ -977,9 +1057,11 @@ class SessionState:
         """
         self._reset_triggers()
         self._compact_state()
-        self._rejected_client_values = frozenset()
         self._unregistered_client_ids.clear()
         self._keys_set_by_callbacks = frozenset()
+        # Kept local, not on the session, so a session state clear while a
+        # callback runs cannot let a refused trigger into the replay.
+        refused_widget_ids: frozenset[str] = frozenset()
         if fresh_widget_states is not None:
             if is_history_navigation:
                 fresh_widget_states = self._omit_query_bound_widget_states(
@@ -989,13 +1071,14 @@ class SessionState:
             # Check every browser value before a callback can read it. Replayed
             # triggers were checked when they first arrived, and are overlaid
             # after the callbacks.
-            changed_widget_ids, self._rejected_client_values = (
+            changed_widget_ids, refused_widget_ids = (
                 self._check_incoming_widget_states()
             )
             self._current_interaction_widget_states = fresh_widget_states
             try:
                 self._call_callbacks(
                     changed_widget_ids,
+                    refused_widget_ids=refused_widget_ids,
                     incoming_replay_trigger_states=replay_trigger_states,
                     incoming_replay_trigger_values=replay_trigger_values,
                 )
@@ -1009,6 +1092,7 @@ class SessionState:
                 replay_trigger_states,
                 replay_trigger_values,
                 fresh_widget_states,
+                refused_widget_ids=refused_widget_ids,
             )
 
     def _check_incoming_widget_states(self) -> tuple[tuple[str, ...], frozenset[str]]:
@@ -1028,19 +1112,21 @@ class SessionState:
 
         Returns
         -------
-        tuple[tuple[str, ...], frozenset[str]]
+        changed : tuple of str
             The IDs of accepted values that changed, in the order each ID first
-            appears in the message, judged on its last entry, and the IDs of
-            refused values.
+            appears in the message, judged on its last entry.
+        refused : frozenset of str
+            The IDs of refused values.
         """
         widget_state = self._new_widget_state
         metadata_by_id = widget_state.widget_metadata
         rendered_ids = widget_state.rendered_ids
         changed: list[str] = []
-        rejected: set[str] = set()
-        # The states hold this message only, with the last entry of a repeated
-        # ID at the position of its first, so each ID is judged on its last
-        # entry. Copied because refused entries are dropped while iterating.
+        refused: set[str] = set()
+        # `states` holds only this message's entries. Overwriting a repeated
+        # widget ID keeps its first-seen dict position with its last value, so
+        # each ID is checked on its last entry. Copy before iterating because
+        # refused entries are dropped in place.
         for widget_id, wstate in list(widget_state.states.items()):
             if not isinstance(wstate, Serialized):  # pragma: no cover - defensive
                 continue
@@ -1061,7 +1147,7 @@ class SessionState:
             # A shared label is accepted here; only the agent API refuses it.
             if widget_checks.browser_refuses(violation):
                 widget_state.drop(widget_id)
-                rejected.add(widget_id)
+                refused.add(widget_id)
                 widget_checks.log_violation(
                     widget_id, violation, warned=self._warned_widget_ids
                 )
@@ -1073,20 +1159,24 @@ class SessionState:
             widget_state.cache_value(widget_id, result.value, state.WhichOneof("value"))
             if result.changed:
                 changed.append(widget_id)
-        return tuple(changed), frozenset(rejected)
+        return tuple(changed), frozenset(refused)
 
     def _call_callbacks(
         self,
         changed_widget_ids: Sequence[str],
         *,
+        refused_widget_ids: frozenset[str] = frozenset(),
         incoming_replay_trigger_states: WidgetStatesProto | None = None,
         incoming_replay_trigger_values: Mapping[str, Any] | None = None,
     ) -> None:
         """Run changed-widget callbacks, collect rerun votes, and submit reruns atomically.
 
         ``changed_widget_ids`` are the accepted client values that changed, in
-        the order each ID first appears in the message, which is the order
-        callbacks run in.
+        the order each ID first appears in the message. Single callbacks run in
+        that order. The multi-callback widgets then dispatch on every stored
+        value, including one a single callback set.
+        ``refused_widget_ids`` are the values the boundary check refused, which
+        replay capture leaves out.
         """
         votes = _CallbackRerunVotes()
 
@@ -1112,10 +1202,11 @@ class SessionState:
                 functools.partial(self._new_widget_state.call_callback, wid),
             )
 
-        # Path 2: multiple callbacks. Only changed values reach it: a refused
-        # Components v2 value is dropped, so diffing what is left against the
-        # old map would fire every key's callback.
-        for wid in changed_widget_ids:
+        # Path 2: multiple callbacks. Read after Path 1, because a single
+        # callback can set a Components v2 state through st.session_state, and
+        # that change runs the state key's callback. A refused value was
+        # dropped, so it is not here.
+        for wid in list(self._new_widget_state.states.keys()):
             metadata = self._new_widget_state.widget_metadata.get(wid)
             if metadata is None or metadata.callbacks is None:
                 continue
@@ -1186,8 +1277,7 @@ class SessionState:
                 current_replay_trigger_states = (
                     self._filter_active_trigger_widget_states(
                         self._current_interaction_widget_states,
-                        exclude=self._rejected_client_values
-                        | self._unregistered_client_ids,
+                        exclude=refused_widget_ids | self._unregistered_client_ids,
                     )
                 )
                 current_replay_trigger_values = self._capture_replay_trigger_values(
@@ -1330,14 +1420,17 @@ class SessionState:
         replay_trigger_states: WidgetStatesProto,
         replay_trigger_values: Mapping[str, Any] | None,
         fresh_widget_states: WidgetStatesProto | None,
+        *,
+        refused_widget_ids: frozenset[str] = frozenset(),
     ) -> None:
         """Apply replay triggers without replacing an active fresh trigger.
 
-        A fresh trigger the boundary check refused does not count, so it cannot
-        block a replay that was checked when it first arrived.
+        A fresh trigger the boundary check refused, listed in
+        ``refused_widget_ids``, does not count, so it cannot block a replay that
+        was checked when it first arrived.
         """
         active_fresh_states = self._filter_active_trigger_widget_states(
-            fresh_widget_states, exclude=self._rejected_client_values
+            fresh_widget_states, exclude=refused_widget_ids
         )
         active_fresh_ids = (
             {widget.id for widget in active_fresh_states.widgets}

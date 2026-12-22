@@ -23,7 +23,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from hypothesis import given, settings
@@ -32,6 +32,7 @@ from hypothesis import strategies as hst
 import streamlit as st
 import tests.streamlit.runtime.state.strategies as stst
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.components.v2.presentation import make_bidi_component_presenter
 from streamlit.elements.widgets.chat import ChatInputSerde, ChatInputValue
 from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
@@ -67,11 +68,14 @@ from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 from streamlit.runtime.state import SessionState, get_session_state, widget_checks
 from streamlit.runtime.state.common import (
     GENERATED_ELEMENT_ID_PREFIX,
+    TESTING_KEY,
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
+    MISSING_SESSION_STATE_VALUE,
     KeyIdMapper,
     Serialized,
     SessionStateStatProvider,
@@ -132,7 +136,7 @@ def _create_test_widget_metadata(
     formatted_options: list[str] | None = None,
     clearable: bool = False,
     max_array_length: int | None = None,
-    validator=None,
+    validator: WidgetValidator | None = None,
     url_repairer=None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
@@ -239,15 +243,6 @@ class WStateTests(unittest.TestCase):
         assert self.wstates["widget_id_1"] == "5.0"
         assert self.wstates.widget_metadata["widget_id_1"].value_type == "int_value"
         assert self.wstates.states["widget_id_1"] == Value("5.0", "double_value")
-
-    def test_get_serialized_writes_the_field_the_value_arrived_in(self) -> None:
-        """A value is serialized back to its arrived field, not the registered one."""
-        self.wstates.cache_value("widget_id_2", 5, "double_value")
-
-        serialized = self.wstates.get_serialized("widget_id_2")
-
-        assert serialized.WhichOneof("value") == "double_value"
-        assert serialized.double_value == 5.0
 
     def test_get_serialized_component_bytes(self) -> None:
         """A Components v1 value that arrived as bytes is serialized as bytes."""
@@ -3421,6 +3416,43 @@ class KeyIdMapperTest(unittest.TestCase):
         assert key_id_mapper.get_key_from_id("wid") == "key"
 
 
+def test_key_id_mapper_tracks_previous_ids_after_retarget_and_delete() -> None:
+    """Track the IDs that still map back after a key changes or disappears."""
+    mapper = KeyIdMapper()
+    mapper["first"] = "old"
+    mapper["first"] = "current"
+    assert mapper.get_previous_ids("first") == {"old"}
+
+    mapper["second"] = "old"
+    assert not mapper.get_previous_ids("first")
+    mapper["second"] = "other"
+    mapper["second"] = "old"
+    assert mapper.get_previous_ids("second") == {"other"}
+
+    del mapper["second"]
+    assert mapper.get_previous_ids("second") == {"other"}
+
+
+def test_key_id_mapper_rebuilds_previous_ids_after_bulk_changes() -> None:
+    """Include both sets of previous IDs after an update and remove them on reset."""
+    mapper = KeyIdMapper()
+    mapper["key"] = "first"
+    mapper["key"] = "second"
+    incoming = KeyIdMapper()
+    incoming["key"] = "third"
+    incoming["key"] = "fourth"
+
+    mapper.update(incoming)
+    assert mapper.get_previous_ids("key") == {"first", "second", "third"}
+
+    mapper.set_key_id_mapping({"key": "fifth"})
+    assert not mapper.get_previous_ids("key")
+
+    mapper["key"] = "sixth"
+    mapper.clear()
+    assert not mapper.get_previous_ids("key")
+
+
 # region Multiple callbacks
 
 
@@ -3577,7 +3609,7 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
     ss.on_script_will_rerun(_message(ws))
 
     assert called == []
-    assert ss._rejected_client_values == frozenset({wid})
+    assert wid not in ss._new_widget_state.states
 
 
 def test_trigger_dispatch_ignores_widget_without_state() -> None:
@@ -3793,6 +3825,176 @@ def test_filtered_state_excludes_internal_keyed_widgets() -> None:
     # The trigger widget should be filtered out even if it has a user key
     assert user_key not in filtered
     assert trigger_id not in filtered
+
+
+def test_get_filtered_value_distinguishes_empty_and_hidden_values() -> None:
+    """Return stored None for visible keys and the sentinel for other keys."""
+    state = SessionState()
+    state["empty"] = None
+    state[TESTING_KEY] = True
+    raw_id_key = f"{GENERATED_ELEMENT_ID_PREFIX}-raw"
+    state[raw_id_key] = True
+    unkeyed_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-None"
+    state._new_widget_state[unkeyed_id] = Value(None)
+    state._key_id_mapper["None"] = unkeyed_id
+
+    assert state.get_filtered_value("empty") is None
+    assert state.get_filtered_value("missing") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(TESTING_KEY) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(raw_id_key) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("None") is MISSING_SESSION_STATE_VALUE
+
+
+@pytest.mark.parametrize("current_value_exists", [False, True])
+@pytest.mark.parametrize("previous_value_is_new", [False, True])
+def test_get_filtered_value_matches_snapshot_for_remapped_key(
+    current_value_exists: bool,
+    previous_value_is_new: bool,
+) -> None:
+    """Read the same value as the snapshot when a previous ID still has state."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
+    if previous_value_is_new:
+        state._new_widget_state[old_id] = Value("old")
+    else:
+        state._old_state[old_id] = "old"
+    state._key_id_mapper["entry"] = current_id
+    if current_value_exists:
+        state._new_widget_state[current_id] = Value("current")
+
+    assert state.get_filtered_value("entry") == state.filtered_state["entry"]
+
+
+def test_get_filtered_value_uses_presenter_when_previous_id_has_no_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read the current value without taking a snapshot after old state is gone."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+    state._set_widget_metadata(
+        WidgetMetadata(
+            id=current_id,
+            deserializer=identity,
+            serializer=identity,
+            value_type="string_value",
+            presenter=lambda value, _state: value.upper(),
+        )
+    )
+
+    def unexpected_snapshot(_state: SessionState) -> dict[str, Any]:
+        pytest.fail("A previous ID without state must not cause a snapshot")
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(unexpected_snapshot))
+
+    assert state.get_filtered_value("entry") == "CURRENT"
+    assert state.get_filtered_value(current_id) is MISSING_SESSION_STATE_VALUE
+
+
+def test_get_filtered_value_bounds_previous_id_checks() -> None:
+    """Take a snapshot when there are more older IDs than stored entries."""
+    state = SessionState()
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-first-entry"
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-second-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+
+    with patch.object(
+        SessionState,
+        "filtered_state",
+        new_callable=PropertyMock,
+        return_value=state.filtered_state,
+    ) as snapshot:
+        assert state.get_filtered_value("entry") == "current"
+    snapshot.assert_called_once()
+
+
+def test_date_input_preserves_previous_range_after_key_deletion() -> None:
+    """Restore a range when its older widget ID still has state on rerun."""
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        if not st.toggle("Change format"):
+            st.date_input("Dates", (date(2025, 1, 1), date(2025, 1, 2)), key="dates")
+        elif not st.session_state.get("new_format"):
+            st.date_input("Dates", date(2025, 2, 1), format="DD/MM/YYYY", key="dates")
+            del st.session_state["dates"]
+            st.session_state.new_format = True
+            st.rerun()
+        else:
+            st.date_input("Dates", format="DD/MM/YYYY", key="dates")
+
+    at = AppTest.from_function(app).run()
+    at.toggle[0].set_value(True).run()
+
+    assert not at.exception
+    widget = at.date_input[0]
+    assert widget.proto.is_range
+    assert widget.value == (date(2025, 1, 1), date(2025, 1, 2))
+
+
+def test_get_filtered_value_hides_id_retargeted_to_another_key() -> None:
+    """Show a retargeted widget ID only under the key in its reverse mapping."""
+    state = SessionState()
+    widget_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-entry"
+    state._key_id_mapper["entry"] = widget_id
+    state._key_id_mapper["other"] = widget_id
+    state._old_state[widget_id] = "old"
+
+    assert state.get_filtered_value("entry") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("other") == "old"
+
+
+def test_widget_defaults_do_not_scan_session_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read widget defaults and shapes without building the full state snapshot."""
+    scans = 0
+    snapshot = SessionState.__dict__["filtered_state"]
+
+    def count_snapshot(state: SessionState) -> dict[str, Any]:
+        nonlocal scans
+        scans += 1
+        return snapshot.__get__(state)
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(count_snapshot))
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        for key in ("text", "area", "number", "radio", "select", "time", "datetime"):
+            st.session_state.setdefault(key, None)
+        date_range = (date(2025, 1, 1), date(2025, 1, 2))
+        st.session_state.setdefault("date", date_range)
+        st.session_state.setdefault("slider", (1, 2))
+
+        assert st.text_input("Text", key="text") is None
+        assert st.text_area("Text area", key="area") is None
+        assert st.number_input("Number", key="number") is None
+        assert st.radio("Radio", ["A", "B"], key="radio") is None
+        assert st.selectbox("Select", ["A", "B"], key="select") is None
+        assert st.time_input("Time", key="time") is None
+        assert st.datetime_input("Date and time", key="datetime") is None
+        assert st.date_input("Date", key="date") == date_range
+        assert st.slider("Slider", key="slider") == (1, 2)
+        assert st.text_input("No key", value="default") == "default"
+
+    at = AppTest.from_function(app).run()
+    assert not at.exception
+    at.run()
+    assert not at.exception
+    assert scans == 0
 
 
 def test_session_state_iteration_excludes_trigger_widgets() -> None:
@@ -6734,7 +6936,6 @@ def test_boundary_reports_only_changed_values() -> None:
         "b": Value("same", "string_value"),
         "a": Value("new", "string_value"),
     }
-    assert ss._rejected_client_values == frozenset()
 
 
 def test_boundary_drops_a_value_in_the_wrong_field(
@@ -6753,11 +6954,10 @@ def test_boundary_drops_a_value_in_the_wrong_field(
     callback.assert_not_called()
     assert "w" not in ss._new_widget_state.states
     assert ss["w"] == "previous"
-    assert ss._rejected_client_values == frozenset({"w"})
     assert ss._pending_resync == {"w"}
     # Logged once per widget, without the value.
     assert len(refusal_logs) == 1
-    assert "w (wrong_type)" in refusal_logs[0]
+    assert "w (wrong_type, received=bool_value" in refusal_logs[0]
     assert "True" not in refusal_logs[0]
 
 
@@ -6808,7 +7008,6 @@ def test_boundary_leaves_unknown_triggers_and_values_for_registration(
     assert isinstance(ss._new_widget_state.states["button"], Serialized)
     assert isinstance(ss._new_widget_state.states["text"], Serialized)
     assert ss._unregistered_client_ids == {"button", "text"}
-    assert ss._rejected_client_values == frozenset()
     assert refusal_logs == []
 
 
@@ -6894,7 +7093,7 @@ def test_a_new_session_refuses_a_click_its_widget_does_not_accept(
     assert result.value is False
     assert result.value_changed is False
     assert len(refusal_logs) == 1
-    assert f"button ({kind})" in refusal_logs[0]
+    assert f"button ({kind}" in refusal_logs[0]
 
 
 def test_a_new_session_drops_a_click_whose_widget_never_registers() -> None:
@@ -6935,7 +7134,7 @@ def test_replay_capture_skips_a_trigger_for_an_unregistered_widget() -> None:
     assert [state.id for state in replay.widgets] == ["target"]
 
 
-def test_callbacks_run_in_message_order() -> None:
+def test_single_callbacks_run_in_message_order() -> None:
     """Accepted changes run their callbacks in the order the message lists them."""
     calls: list[str] = []
     ss = _session_with(
@@ -6977,6 +7176,41 @@ def test_a_refused_components_v2_value_runs_no_key_callback() -> None:
     assert ss["component"] == {"value": {"a": 1, "b": 2}}
 
 
+def test_a_single_callback_setting_components_v2_state_runs_its_key_callback() -> None:
+    """A Components v2 state set by an earlier callback runs that key's callback.
+
+    A reset button's callback sets the state through ``st.session_state``,
+    which the presenter writes straight into the new widget states.
+    """
+    calls: list[str] = []
+    ss: SessionState
+
+    def reset_component() -> None:
+        ss["component_key"]["value"] = 0
+
+    ss = _session_with(
+        _boundary_metadata(
+            "button", value_type="trigger_value", callback=reset_component
+        ),
+        WidgetMetadata(
+            id="component",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="json_value",
+            callbacks={"value": lambda: calls.append("value")},
+            presenter=make_bidi_component_presenter("events", "component", {"value"}),
+        ),
+        _boundary_metadata("events", value_type="json_trigger_value"),
+        old_state={"button": False, "component": {"value": 5}},
+    )
+    ss._key_id_mapper["component_key"] = "component"
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+
+    assert calls == ["value"]
+    assert ss["component_key"] == {"value": 0}
+
+
 def test_replay_capture_skips_a_refused_trigger() -> None:
     """A trigger refused beside a targeted rerun is not replayed in the next run."""
     ss = _session_with(
@@ -7012,6 +7246,44 @@ def test_replay_capture_skips_a_refused_trigger() -> None:
     assert [(state.id, state.trigger_value) for state in replay.widgets] == [
         ("target", True)
     ]
+
+
+def test_replay_capture_skips_a_refused_trigger_after_a_clear() -> None:
+    """A session state clear during a callback does not let a refused trigger replay.
+
+    A clear cache request clears session state on the event loop thread, so
+    it can land while the script thread runs a callback.
+    """
+    ss: SessionState
+
+    def clear_then_rerun() -> None:
+        ss.clear()
+        _raise_targeted_rerun()
+
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=clear_then_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(forged, WidgetStateProto(id="target", trigger_value=True))
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [state.id for state in replay.widgets] == ["target"]
 
 
 def test_a_refused_fresh_trigger_does_not_block_a_replayed_one() -> None:
@@ -7120,7 +7392,6 @@ def test_clear_resets_the_pending_client_value_sets() -> None:
 
     ss.clear()
 
-    assert ss._rejected_client_values == frozenset()
     assert ss._pending_resync == set()
     assert ss._unregistered_client_ids == set()
     # A widget that registers again after a cache clear warns again.
@@ -7263,7 +7534,7 @@ def test_a_fragment_run_forgets_the_widgets_of_nested_fragments_it_removed() -> 
         _message(WidgetStateProto(id="child_button", trigger_value=True))
     )
     clicked.assert_not_called()
-    assert ss._rejected_client_values == frozenset({"child_button"})
+    assert "child_button" not in ss._new_widget_state.states
 
 
 def test_an_interrupted_run_forgets_no_rendered_widget() -> None:
@@ -7333,7 +7604,8 @@ def test_a_change_for_a_widget_the_run_hid_is_refused(
     callback.assert_not_called()
     assert ss["hidden"] == "previous"
     assert ss["hidden_button"] is False
-    assert ss._rejected_client_values == frozenset({"hidden", "hidden_button"})
+    assert "hidden" not in ss._new_widget_state.states
+    assert "hidden_button" not in ss._new_widget_state.states
     # Nothing to correct in the browser, which removed it.
     assert ss._pending_resync == set()
     assert refusal_logs == []
@@ -7350,7 +7622,7 @@ def test_an_unchanged_value_for_a_hidden_widget_passes() -> None:
         _message(WidgetStateProto(id="hidden", string_value="same"))
     )
 
-    assert ss._rejected_client_values == frozenset()
+    assert "hidden" in ss._new_widget_state.states
     assert ss["hidden"] == "same"
 
 

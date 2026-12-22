@@ -54,8 +54,9 @@ class TemporaryDirectory:
         return util.repr_(self)
 
     def __enter__(self) -> str:
-        self._path = tempfile.mkdtemp(*self._args, **self._kwargs)
-        return self._path
+        path: str = tempfile.mkdtemp(*self._args, **self._kwargs)
+        self._path = path
+        return path
 
     def __exit__(
         self,

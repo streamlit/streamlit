@@ -14,11 +14,12 @@
 
 """Check a widget value a client sent before the session acts on it.
 
-A browser and the agent API both send ``WidgetState`` protos. Each one is
-checked once, when it enters the session and before any callback runs, against
-the metadata of the run that rendered the widget. ``check_client_value``
-reports a violation and never acts on it: a browser session drops the value
-(``SessionState``), and the agent API refuses the request.
+A browser and the agent API both send ``WidgetState`` protos. Before any
+callback runs, ``SessionState`` checks the last entry a message holds for
+each widget, once, against the metadata of the run that rendered the
+widget. ``check_client_value`` reports a violation and never acts on it: a
+browser session drops the value (``SessionState``), and the agent API
+refuses the request.
 
 The checks run in this order, and the first violation wins:
 
@@ -71,7 +72,7 @@ _LOGGER: Final = get_logger(__name__)
 ViolationKind: TypeAlias = Literal[
     # The value arrived in a wire field the widget does not read.
     "wrong_type",
-    # Unpacking the value or running the widget's deserializer raised.
+    # Unpacking, deserializing, or validating the value failed or raised.
     "unreadable",
     # The latest run that covered the widget did not render it, such as a
     # button behind a condition that is now false, or on another page.
@@ -124,19 +125,11 @@ class CheckResult(NamedTuple):
     violation: Violation | None
     # The deserialized value, once the deserializer has read it.
     value: Any = None
-    # Whether the value differs from the stored one and a browser session keeps
-    # it. False for every refused value except a shared label
+    # Whether the value is kept and differs from the stored one, so its
+    # callback runs. False for every refused value except a shared label
     # (`ambiguous_option`), which a browser session keeps.
     changed: bool = False
 
-
-# The numeric fields. A widget that accepts a field besides the one it
-# registered, as st.number_input accepts int_value and double_value, gets a
-# numeric one only within ±2**53, where a double holds every integer exactly.
-_NUMERIC_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
-    {"int_value", "double_value", "int_array_value", "double_array_value"}
-)
-_MAX_EXACT_INTEGER: Final = 2**53
 
 # The wire field a widget accepts unless it lists others, built once for the
 # hot path.
@@ -195,7 +188,13 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
     "wrong_type": (
         f"It arrived in a wire field this widget does not read. {_NEVER_SENT}"
     ),
-    "unreadable": f"The widget could not read it. {_NEVER_SENT}",
+    # A validator that raises is refused as unreadable too, after logging its
+    # own error.
+    "unreadable": (
+        "The widget could not read or check it. Unless a validator error was "
+        "logged just before this, the message was forged or came from a "
+        "different frontend version."
+    ),
     "not_rendered": (
         "The latest run that covered the widget did not render it. A rerun can "
         "hide a widget just before a user's change arrives."
@@ -242,7 +241,7 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
 }
 
 
-def accepted_value_fields(metadata: WidgetMetadata[Any]) -> frozenset[ValueFieldName]:
+def _accepted_value_fields(metadata: WidgetMetadata[Any]) -> frozenset[ValueFieldName]:
     """Return the wire fields a widget accepts from a client.
 
     These are the fields the frontend sends for the widget, which for most
@@ -503,8 +502,8 @@ def check_client_value(
 ) -> CheckResult:
     """Check one ``WidgetState`` a client sent against a widget's metadata.
 
-    Never raises. A validator that raises is logged and refuses the value as
-    ``unreadable``.
+    Never raises. If a validator raises, logs the exception without the client
+    value and refuses the value as ``unreadable``.
 
     Parameters
     ----------
@@ -546,14 +545,13 @@ def check_client_value(
     # accepts.
     field = state.WhichOneof("value")
     if field is not None:
-        fields = accepted_value_fields(metadata)
-        if field not in fields or (
-            field != metadata.value_type
-            and field in _NUMERIC_FIELDS
-            and not _within_double_precision(state, field)
-        ):
+        fields = _accepted_value_fields(metadata)
+        if field not in fields:
             return CheckResult(
-                Violation("wrong_type", MappingProxyType({"expected": sorted(fields)}))
+                Violation(
+                    "wrong_type",
+                    MappingProxyType({"received": field, "expected": sorted(fields)}),
+                )
             )
 
     # The deserializer reads the value. Any exception counts, such as
@@ -597,7 +595,7 @@ def check_client_value(
                 ui_value, previous=previous, value=value, exact=compare_wire
             )
         except Exception as exc:
-            # The message is left out: it may quote the value.
+            # Omit the exception message because it may quote the client value.
             frame = traceback.extract_tb(exc.__traceback__)[-1]
             _LOGGER.warning(
                 "The validator of widget %s raised %s (%s:%s), so its value was "
@@ -638,21 +636,16 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
     else:
         warned.add(widget_id)
         log = _LOGGER.warning
+    # The detail holds wire field names and other facts, never the sent value.
+    detail = "".join(f", {name}={fact}" for name, fact in violation.detail.items())
     log(
-        "%s %s (%s). %s The value was dropped.",
+        "%s %s (%s%s). %s The value was dropped.",
         REFUSAL_LOG_MARKER,
         widget_id,
         violation.kind,
+        detail,
         _EXPLANATIONS[violation.kind],
     )
-
-
-def _within_double_precision(state: WidgetStateProto, field: str) -> bool:
-    """Whether a numeric field converts to its paired field without loss."""
-    value = getattr(state, field)
-    items = value.data if field.endswith("_array_value") else (value,)
-    # NaN fails every comparison, so it is refused too.
-    return all(-_MAX_EXACT_INTEGER <= item <= _MAX_EXACT_INTEGER for item in items)
 
 
 def _unchanged(value: Any, previous: Any) -> bool:

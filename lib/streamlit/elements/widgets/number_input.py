@@ -66,18 +66,9 @@ from streamlit.string_util import to_help_str, validate_icon_or_emoji
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
-    from streamlit.runtime.state.common import ValueFieldName
     from streamlit.runtime.state.widget_checks import Violation
 
 _LOGGER: Final = get_logger(__name__)
-
-# The frontend sends an integer input's value as int_value and a float
-# input's as double_value, and AppTest and the agent API send double_value
-# for both. A keyed input keeps its ID when its type changes, so the browser
-# can still hold an int_value for a float input.
-_ACCEPTED_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
-    {"double_value", "int_value"}
-)
 
 Number: TypeAlias = int | float
 
@@ -799,8 +790,7 @@ class NumberInputMixin:
                 value=value, min_value=min_value, max_value=max_value, step=step
             )
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         if value == "min":
@@ -977,7 +967,6 @@ class NumberInputMixin:
             validator=serde.validate,
             ctx=ctx,
             value_type="double_value",
-            accepted_value_fields=_ACCEPTED_FIELDS,
             disabled=disabled,
             bind=bind,
             persist_state=persist_state,

@@ -80,6 +80,7 @@ from streamlit.runtime.state import (
     validate_on_change_mode,
     widget_checks,
 )
+from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
 from streamlit.time_util import adjust_years
 
@@ -1904,8 +1905,7 @@ class TimeWidgetsMixin:
         )
         del value
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             parsed_time = None
 
         time_input_proto = TimeInputProto()
@@ -2476,9 +2476,8 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
         del value, min_value, max_value
 
-        session_state = get_session_state().filtered_state
         default_value_for_proto = default_value
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             default_value_for_proto = None
 
         date_time_input_proto = DateTimeInputProto()
@@ -3274,15 +3273,10 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
 
         if value == "today":
-            # We need to know if this is a single or range date_input, but don't have
-            # a default value, so we check if session_state can tell us.
-            # We already calculated the id, so there is no risk of this causing
-            # the id to change.
-
-            session_state = get_session_state().filtered_state
-
-            if key is not None and key in session_state:
-                state_value = session_state[key]
+            # The stored value determines whether the widget accepts a range.
+            # The widget ID is already fixed.
+            state_value = get_session_state().get_filtered_value(key)
+            if state_value is not MISSING_SESSION_STATE_VALUE:
                 # Read only the stored value's single/range shape here. Parsing
                 # it as the default can raise when the bounds changed since it
                 # was stored, so the branches below either keep the "today"

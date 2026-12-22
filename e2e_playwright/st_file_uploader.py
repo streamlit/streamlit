@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+
 import streamlit as st
 from streamlit import runtime
 
@@ -340,3 +342,14 @@ if st.button("Apply ignore file", key="apply_ignore_file"):
         "Applied ignore file value:",
         ignore_file.name if ignore_file else None,
     )
+
+# --- UploadedFile.path ---
+path_file = st.file_uploader("Path file uploader", key="path_file")
+if path_file is not None:
+    copy_path = Path(path_file.path)
+    st.write("Path name:", copy_path.name)
+    st.write("Path matches upload:", copy_path.read_bytes() == path_file.getvalue())
+    first_path = st.session_state.setdefault("first_copy_path", str(copy_path))
+    st.write("Path stable across reruns:", first_path == str(copy_path))
+    with st.container(key="path_copy"):
+        st.text(str(copy_path))

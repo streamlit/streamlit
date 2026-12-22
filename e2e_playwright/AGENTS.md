@@ -109,6 +109,10 @@ When adding or modifying tests for an element, ensure the following are covered:
 - **Custom Config:** Use module-scoped fixtures with `@pytest.mark.early` for tests requiring specific Streamlit configuration options.
 - **Existing test compatibility:** When adding new elements to an existing app script, check whether existing tests assert element counts (e.g., `to_have_count(18)`) and update them to reflect the new total.
 
+## Browser Parity Gate
+
+A correct browser must never have a widget value refused by the server. The autouse `fail_on_refused_widget_values` fixture in `conftest.py` fails any test whose local app server logged a refusal, and such a failure is never rerun. A test that provokes a refusal on purpose, such as a sync race, opts out with `@pytest.mark.allow_refused_widget_values(reason="...")`.
+
 ## Running tests
 
 - Single test file: `make run-e2e-test e2e_playwright/name_of_the_test.py`

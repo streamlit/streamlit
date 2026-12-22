@@ -32,7 +32,7 @@ import {
 } from "@streamlit/protobuf"
 
 import { fireCopyEvent, render } from "~lib/test_util"
-import { type FormsData, WidgetStateManager } from "~lib/WidgetStateManager"
+import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import DateTimeInput, { type Props } from "./DateTimeInput"
 
@@ -3357,8 +3357,7 @@ describe("on_change='ignore' mode", () => {
   })
 
   function renderWithRerunSpy(
-    elementProps: Partial<DateTimeInputProto> = {},
-    formsDataChanged?: (formsData: FormsData) => void
+    elementProps: Partial<DateTimeInputProto> = {}
   ): {
     user: ReturnType<typeof userEvent.setup>
     props: Props
@@ -3369,9 +3368,7 @@ describe("on_change='ignore' mode", () => {
     const sendRerunBackMsg = vi.fn()
     const widgetMgr = new WidgetStateManager({
       sendRerunBackMsg,
-      formsDataChanged: formsData => {
-        formsDataChanged?.(formsData)
-      },
+      formsDataChanged: vi.fn(),
     })
     const props = getProps(elementProps)
     props.widgetMgr = widgetMgr
@@ -3447,17 +3444,8 @@ describe("on_change='ignore' mode", () => {
   })
 
   it("does not change form batching when ignoreRerun is true", async () => {
-    let pendingFormIds = new Set<string>()
     const { user, props, setStringArrayValueSpy, sendRerunBackMsg } =
-      renderWithRerunSpy(
-        {
-          ignoreRerun: true,
-          formId: "testForm",
-        },
-        newData => {
-          pendingFormIds = newData.formsWithPendingChanges
-        }
-      )
+      renderWithRerunSpy({ ignoreRerun: true, formId: "testForm" })
 
     await user.click(hourSegment())
     await user.keyboard("{ArrowUp}")
@@ -3478,7 +3466,9 @@ describe("on_change='ignore' mode", () => {
     })
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
-    expect(pendingFormIds).toEqual(new Set(["testForm"]))
+    expect(props.widgetMgr.getStringArrayValue(props.element)).toEqual([
+      "2025-11-19T17:45",
+    ])
   })
 
   it("does not commit on keystroke outside a form when ignoreRerun is true", async () => {

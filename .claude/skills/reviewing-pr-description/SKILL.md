@@ -1,6 +1,8 @@
 ---
 name: reviewing-pr-description
 description: Evaluates a PR's title and description for readability — do they clearly and concisely convey what changed and why to a reviewer? Produces findings with concrete proposed rewrites; the caller decides whether to apply them or present them as feedback. Use when finalizing a PR or reviewing PR metadata. For code comments, docstrings, and naming, use reviewing-readability instead.
+metadata:
+  internal: "true"
 ---
 
 # Reviewing PR Description

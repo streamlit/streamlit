@@ -61,8 +61,6 @@ _WITHOUT_VALIDATOR: dict[str, str] = {
     "elements/lib/dialog.py::Dialog._create": _TRIGGER,
     "elements/layouts.py::LayoutsMixin.expander": _OPEN_STATE,
     "elements/layouts.py::LayoutsMixin.popover": _OPEN_STATE,
-    "components/v1/custom_component.py::CustomComponent.create_instance."
-    "marshall_component": _NO_CONSTRAINTS,
     # The component's state and its trigger aggregator.
     "components/v2/bidi_component/main.py::BidiComponentMixin._bidi_component": (
         _NO_CONSTRAINTS

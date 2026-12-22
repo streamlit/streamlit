@@ -191,6 +191,23 @@ def test_expired_entries_are_absent_on_read_but_not_reaped() -> None:
     assert "a" not in cache._data
 
 
+def test_next_expiration_includes_expired_entries_without_reaping() -> None:
+    """next_expiration returns the soonest expiry, even an expired one, and keeps
+    the entry stored.
+    """
+    clock = _FakeClock()
+    cache: TTLCache[str, int] = TTLCache(maxsize=10, ttl=10, timer=clock)
+    assert cache.next_expiration() is None
+
+    cache["a"] = 1  # expires at t=10
+    clock.now = 5
+    cache["b"] = 2  # expires at t=15
+
+    clock.now = 11
+    assert cache.next_expiration() == 10
+    assert "a" in cache._data
+
+
 def test_expire_reaps_in_write_order_and_returns_pairs() -> None:
     """``expire`` removes entries whose TTL has passed and returns the pairs."""
     clock = _FakeClock()

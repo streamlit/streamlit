@@ -25,11 +25,16 @@ import json
 import logging
 import math
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
+from streamlit.components.v1 import component_arrow
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Common_pb2 import ChatInputValue
+from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
 from streamlit.testing.v1 import AppTest
@@ -92,7 +97,7 @@ def test_a_forged_field_does_not_fire_a_button(refusal_logs: list[str]) -> None:
     assert at.markdown[0].value == "clicked=False"
     assert "calls" not in at.session_state
     assert len(refusal_logs) == 1
-    assert "(wrong_type)" in refusal_logs[0]
+    assert "(wrong_type, received=string_value, expected=" in refusal_logs[0]
 
 
 def _slider_app() -> None:
@@ -131,6 +136,26 @@ def test_a_refused_value_resyncs_a_widget_at_its_default() -> None:
     assert at.slider[0].value == 10
     assert at.slider[0].proto.set_value is True
     assert "changes" not in at.session_state
+
+
+def _number_app() -> None:
+    import streamlit as st
+
+    st.number_input("Amount", 0, 100, 50, key="amount")
+
+
+def test_an_int_value_for_a_number_input_is_refused(refusal_logs: list[str]) -> None:
+    """An integer input reads only double_value, which its frontend sends."""
+    at = AppTest.from_function(_number_app).run()
+
+    at._run(widget_state=forged(at.number_input(key="amount").id, int_value=7))
+
+    assert not at.exception
+    assert at.number_input(key="amount").value == 50
+    assert len(refusal_logs) == 1
+    assert (
+        "(wrong_type, received=int_value, expected=['double_value'])" in refusal_logs[0]
+    )
 
 
 def _chat_app() -> None:
@@ -358,6 +383,73 @@ def test_a_widget_disabled_when_shown_is_refused_after_it_is_enabled() -> None:
     assert "changes" not in at.session_state
 
 
+def _table_component_app() -> None:
+    import streamlit as st
+    from streamlit.components import v1 as components
+
+    def on_change() -> None:
+        st.session_state.changes = st.session_state.get("changes", 0) + 1
+
+    table = components.declare_component("table", url="http://localhost:3001")
+    value = table(key="table", default="none", on_change=on_change)
+    st.write(f"value={type(value).__name__}")
+
+
+def _arrow_table(data: bytes | None = None) -> ArrowTableProto:
+    """An Arrow table proto of a small dataframe, or one whose data is ``data``."""
+    proto = ArrowTableProto()
+    component_arrow.marshall(proto, pd.DataFrame({"a": [1, 2]}))
+    if data is not None:
+        proto.data = data
+    return proto
+
+
+@pytest.mark.skipif(
+    is_pyarrow_version_less_than("14.0.1"),
+    reason="A component reads Arrow tables only with pyarrow >= 14.0.1",
+)
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [(_arrow_table(), "value=DataFrame"), (_arrow_table(b"not arrow"), "value=str")],
+    ids=["readable", "unreadable"],
+)
+def test_a_component_reads_arrow_tables_before_callbacks(
+    table: ArrowTableProto, expected: str, refusal_logs: list[str]
+) -> None:
+    """A Components v1 Arrow table is refused before on_change unless it reads."""
+    at = AppTest.from_function(_table_component_app).run()
+    component_id = at.get("component_instance")[0].proto.id
+
+    at._run(widget_state=forged(component_id, arrow_value=table))
+
+    assert not at.exception
+    assert at.markdown[0].value == expected
+    readable = expected == "value=DataFrame"
+    assert at.session_state.get("changes") == (1 if readable else None)
+    assert len(refusal_logs) == (0 if readable else 1)
+    # The next run does not raise on the stored value.
+    at.run()
+    assert not at.exception
+
+
+def test_an_old_pyarrow_never_reads_a_client_arrow_table(
+    refusal_logs: list[str],
+) -> None:
+    """Below pyarrow 14.0.1 the table is left unread, and the upgrade error shows."""
+    at = AppTest.from_function(_table_component_app).run()
+    component_id = at.get("component_instance")[0].proto.id
+
+    with patch(
+        "streamlit.dataframe_util.is_pyarrow_version_less_than", return_value=True
+    ):
+        at._run(
+            widget_state=forged(component_id, arrow_value=_arrow_table(b"not arrow"))
+        )
+
+    assert "pyarrow" in at.exception[0].message
+    assert not refusal_logs
+
+
 def _disabled_slider_app() -> None:
     import streamlit as st
 
@@ -575,7 +667,7 @@ def test_a_repeat_the_held_value_has_is_accepted(
         assert at.multiselect[0].value == ["a", "a"]
         assert "calls" not in at.session_state
         assert len(refusal_logs) == 1
-        assert "(duplicate_items)" in refusal_logs[0]
+        assert "(duplicate_items" in refusal_logs[0]
 
 
 def _repeated_default_form_app() -> None:
@@ -630,7 +722,7 @@ def test_a_form_that_clears_on_submit_restores_a_repeated_default(
     assert at.multiselect(key="tags").value == ["a", "a"]
     assert at.pills(key="pills").value == ["a", "a"]
     assert len(refusal_logs) == 2
-    assert all("(duplicate_items)" in log for log in refusal_logs)
+    assert all("(duplicate_items" in log for log in refusal_logs)
 
 
 def _shared_label_range_app() -> None:
@@ -1108,7 +1200,7 @@ def _bounded_app() -> None:
 # A legal value other than the default for each widget in _bounded_app, in the
 # field the browser sends it in.
 _LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
-    "count": {"int_value": 7},
+    "count": {"double_value": 7.0},
     "ratio": {"double_value": 0.25},
     "level": {"double_array_value": _numbers(30.0)},
     "span": {"double_array_value": _numbers(30.0, 60.0)},
@@ -1119,8 +1211,8 @@ _LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
 @pytest.mark.parametrize(
     ("key", "field"),
     [
-        ("count", {"int_value": 11}),
-        ("count", {"int_value": -1}),
+        ("count", {"double_value": 11.0}),
+        ("count", {"double_value": -1.0}),
         # A number input takes either numeric field, but not a fraction.
         ("count", {"double_value": 8.5}),
         ("count", {"double_value": 1e9}),
@@ -1156,9 +1248,9 @@ def test_a_value_outside_the_bounds_or_shape_is_refused(
 @pytest.mark.parametrize(
     ("key", "field", "expected"),
     [
-        # AppTest and the agent API send an integer input's value as a double.
+        # An integer input's value arrives as a double, which reads as an int.
         ("count", {"double_value": 10.0}, 10),
-        ("count", {"int_value": 0}, 0),
+        ("count", {"double_value": 0.0}, 0),
         ("level", {"double_array_value": _numbers(100.0)}, 100),
         # An empty range has equal ends.
         ("span", {"double_array_value": _numbers(50.0, 50.0)}, (50, 50)),
@@ -1168,7 +1260,7 @@ def test_a_value_outside_the_bounds_or_shape_is_refused(
 def test_a_value_within_the_bounds_is_accepted(
     key: str, field: dict[str, Any], expected: Any
 ) -> None:
-    """Values at the bounds, in either numeric field, run the callback."""
+    """Values at the bounds run the callback."""
     at = AppTest.from_function(_bounded_app).run()
 
     at._run(widget_state=forged(_widget_id(at, key), **field))
@@ -1193,7 +1285,7 @@ def test_a_numeric_field_the_frontend_never_sends_is_refused(
 
     assert at.session_state.level == 30
     assert at.session_state.calls == ["level"]
-    assert "(wrong_type)" in refusal_logs[0]
+    assert "(wrong_type" in refusal_logs[0]
     # The session's widget map serializes, with nothing kept in that field.
     states = at.session_state._state._state.get_widget_states()
     assert all(state.WhichOneof("value") != "int_array_value" for state in states)
@@ -1287,7 +1379,7 @@ def test_a_bound_the_browser_rounds_reads_as_the_bound(
     assert not at.exception
     assert at.session_state.ratio == 0.123
     assert len(refusal_logs) == 1
-    assert "(out_of_range)" in refusal_logs[0]
+    assert "(out_of_range" in refusal_logs[0]
 
 
 def test_a_link_with_a_rounded_bound_seeds_the_bound() -> None:
@@ -1678,7 +1770,7 @@ def test_an_empty_color_is_refused_while_the_default_is_held(
     assert at.session_state.color == "#00FF00"
     assert at.get_by_key("color").proto.set_value is True
     assert len(refusal_logs) == 1
-    assert "(malformed)" in refusal_logs[0]
+    assert "(malformed" in refusal_logs[0]
 
 
 @pytest.mark.parametrize("color", ["#abc", "#ABCDEF", "#00FF00"])
@@ -1967,7 +2059,7 @@ def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
     assert not at.exception
     assert at.text_input(key="code").value == "ab"
     assert len(refusal_logs) == 1
-    assert "(too_long)" in refusal_logs[0]
+    assert "(too_long" in refusal_logs[0]
 
 
 @pytest.mark.parametrize(
@@ -2178,7 +2270,7 @@ def test_a_key_that_turns_required_on_keeps_its_empty_value(
     assert at.text_input(key="name").value == "Ann"
     assert at.session_state.calls == 2
     assert len(refusal_logs) == 1
-    assert "(empty_required)" in refusal_logs[0]
+    assert "(empty_required" in refusal_logs[0]
 
 
 def _clearing_form_app() -> None:

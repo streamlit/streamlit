@@ -1,6 +1,8 @@
 ---
 name: fixing-ci-annotations
 description: Investigates the check-run annotations (deprecation warnings, resource warnings, logged errors, tool notices) from the latest successful py-unit-tests (max) and js-unit-tests jobs on develop, separates real problems from informational notices, and fixes the causes of the real ones. Use when asked to clean up CI warnings or annotations from passing unit-test jobs, or when the ai-fix-ci-annotations workflow runs.
+metadata:
+  internal: "true"
 ---
 
 # Fixing CI annotations

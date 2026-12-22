@@ -490,6 +490,27 @@ class AppSessionTest(unittest.TestCase):
         assert loop.is_closed()
 
     @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
+    def test_shutdown_completes_when_clearing_caches_fails(
+        self, mock_stop: MagicMock
+    ) -> None:
+        """A failing cache clear, such as an on_release hook that raises, is logged
+        and doesn't skip the rest of the shutdown."""
+        session = _create_test_session()
+        loop = session._script_event_loop
+
+        with (
+            patch.object(
+                session, "clear_session_caches", side_effect=RuntimeError("boom")
+            ),
+            patch("streamlit.runtime.app_session._LOGGER") as mock_logger,
+        ):
+            session.shutdown()
+
+        mock_logger.exception.assert_called_once()
+        assert session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert loop.is_closed()
+
+    @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
     def test_script_event_loop_not_closed_during_shutdown_with_runner(
         self, mock_stop: MagicMock
     ):
@@ -3547,6 +3568,24 @@ def test_set_run_on_save_decides_whether_a_file_change_reruns(enabled: bool) -> 
 
 
 @pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (AppSessionState.APP_IS_RUNNING, True),
+        (AppSessionState.APP_NOT_RUNNING, False),
+        (AppSessionState.SHUTDOWN_REQUESTED, False),
+    ],
+)
+def test_is_script_running_only_while_a_run_is_in_progress(
+    state: AppSessionState, expected: bool
+) -> None:
+    """is_script_running is true only while a script run is in progress."""
+    session = _create_test_session()
+    session._state = state
+
+    assert session.is_script_running is expected
+
+
+@pytest.mark.parametrize(
     ("show_sidebar_navigation", "expected_hide_sidebar_nav"),
     [(False, True), (True, False)],
     ids=["hidden", "visible"],
@@ -3853,6 +3892,33 @@ def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
         session.handle_backmsg(msg)
 
     request_rerun.assert_called_once_with(msg.rerun_script)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_heartbeat_reply_survives_full_rerun() -> None:
+    """Deliver a queued heartbeat reply once after a full rerun starts."""
+    session = _create_test_session(asyncio.get_running_loop())
+    session.handle_backmsg(BackMsg(app_heartbeat=True))
+    runner = _start_runner(session)
+
+    try:
+        session._handle_scriptrunner_event_on_event_loop(
+            sender=runner,
+            event=ScriptRunnerEvent.SCRIPT_STARTED,
+            page_script_hash=session.page_script_hash,
+            run_descriptor=RunDescriptor.create(),
+        )
+
+        assert [
+            msg.heartbeat_ack
+            for msg in session.flush_browser_queue()
+            if msg.HasField("heartbeat_ack")
+        ] == [True]
+        assert not session.flush_browser_queue()
+    finally:
+        _handle_shutdown(session, runner)
+        session.shutdown()
 
 
 def test_enqueue_forward_msg_notifies_message_enqueued_callback() -> None:

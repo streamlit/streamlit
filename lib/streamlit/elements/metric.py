@@ -260,7 +260,7 @@ class MetricMixin:
             be anything supported by ``st.dataframe``, including a ``list`` or
             ``set``. If the sequence is dataframe-like, the first column will
             be used. Each value will be cast to ``float`` internally by
-            default.
+            default. The chart shows ``NaN`` and infinite values as gaps.
 
             The chart uses the color of the delta indicator, which can be
             modified using the ``delta_color`` parameter.

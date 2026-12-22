@@ -1,6 +1,8 @@
 ---
 name: debugging-streamlit
 description: Debug Streamlit frontend and backend changes using make debug with hot-reload. Use when testing code changes, investigating bugs, checking UI behavior, or needing screenshots of the running app.
+metadata:
+  internal: "true"
 ---
 
 # Debugging Streamlit Apps

@@ -156,48 +156,6 @@ def test_a_field_the_widget_does_not_read_is_wrong_type(
     deserializer.assert_not_called()
 
 
-_PAIRED: dict[ValueFieldName, ValueFieldName] = {
-    "double_value": "int_value",
-    "int_value": "double_value",
-    "double_array_value": "int_array_value",
-    "int_array_value": "double_array_value",
-}
-
-
-@pytest.mark.parametrize(
-    ("value_type", "state", "accepted"),
-    [
-        ("double_value", _state(int_value=2**53), True),
-        ("double_value", _state(int_value=-(2**53)), True),
-        ("double_value", _state(int_value=2**53 + 1), False),
-        ("int_value", _state(double_value=3.0), True),
-        ("int_value", _state(double_value=float(2**54)), False),
-        ("int_value", _state(double_value=float("nan")), False),
-        ("int_value", _state(double_value=float("inf")), False),
-        ("double_array_value", _state(int_array_value=[1, 2**53]), True),
-        ("double_array_value", _state(int_array_value=[1, 2**53 + 1]), False),
-        ("int_array_value", _state(double_array_value=[1.0, 2.0]), True),
-        # The registered field itself has no precision limit.
-        ("int_value", _state(int_value=2**60), True),
-    ],
-)
-def test_listed_numeric_fields_are_interchangeable_within_double_precision(
-    value_type: ValueFieldName, state: WidgetStateProto, accepted: bool
-) -> None:
-    """A widget that lists an int and a double field gets each within ±2**53."""
-    metadata = _metadata(
-        value_type,
-        accepted_value_fields=frozenset({value_type, _PAIRED[value_type]}),
-    )
-
-    result = check_client_value(
-        state, metadata=metadata, previous=None, is_rendered=True
-    )
-
-    kind = None if result.violation is None else result.violation.kind
-    assert kind == (None if accepted else "wrong_type")
-
-
 @pytest.mark.parametrize(
     ("value_type", "state"),
     [
@@ -209,7 +167,7 @@ def test_listed_numeric_fields_are_interchangeable_within_double_precision(
 def test_a_numeric_field_the_widget_does_not_list_is_wrong_type(
     value_type: ValueFieldName, state: WidgetStateProto
 ) -> None:
-    """Only a widget whose frontend sends both numeric fields accepts the other one.
+    """A number in another numeric field is refused, like any other field.
 
     A slider's serializer writes doubles, so an int array kept for it could not
     be serialized for the next rerun.
@@ -218,7 +176,10 @@ def test_a_numeric_field_the_widget_does_not_list_is_wrong_type(
         state, metadata=_metadata(value_type), previous=None, is_rendered=True
     )
 
-    assert result.violation == Violation("wrong_type", {"expected": [value_type]})
+    received = state.WhichOneof("value")
+    assert result.violation == Violation(
+        "wrong_type", {"received": received, "expected": [value_type]}
+    )
 
 
 @pytest.mark.parametrize(
@@ -444,7 +405,7 @@ def test_wire_comparison(
 ) -> None:
     """The agent API compares wire values, which is stricter than comparing values."""
     validator = MagicMock(return_value=None)
-    # A number input, which takes either numeric field.
+    # A widget that accepts either numeric field.
     is_number = sent.WhichOneof("value") == "int_value"
     metadata = _metadata(
         "double_value" if is_number else "string_value",
@@ -496,7 +457,7 @@ def test_the_unset_form_is_compared_after_deserializing() -> None:
     validator.assert_called_once()
 
 
-def test_an_unreadable_value_is_logged_once_per_widget_at_warning(
+def test_a_refusal_is_logged_once_per_widget_at_warning(
     records: list[logging.LogRecord],
 ) -> None:
     """A protocol violation is logged once per widget per session, at warning."""
@@ -526,6 +487,28 @@ def test_a_race_kind_is_logged_at_debug_and_not_deduplicated(
 
     assert [r.levelno for r in records] == [logging.DEBUG, logging.DEBUG]
     assert warned == set()
+
+
+def test_a_refusal_log_names_the_detail_but_not_the_value(
+    records: list[logging.LogRecord],
+) -> None:
+    """A wrong_type log names the received and expected fields, never the value."""
+    result = check_client_value(
+        _state(int_value=12345),
+        metadata=_metadata("double_value"),
+        previous=None,
+        is_rendered=True,
+    )
+    assert result.violation is not None
+
+    log_violation(_ID, result.violation, warned=set())
+
+    message = records[0].getMessage()
+    assert message.startswith(
+        f"{REFUSAL_LOG_MARKER} {_ID} "
+        "(wrong_type, received=int_value, expected=['double_value'])."
+    )
+    assert "12345" not in message
 
 
 def test_e2e_tests_log_every_refusal_at_warning(

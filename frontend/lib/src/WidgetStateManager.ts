@@ -132,9 +132,6 @@ interface QueryParamBinding {
  * changes.
  */
 export interface FormsData {
-  /** Forms that have unsubmitted changes. */
-  readonly formsWithPendingChanges: Set<string>
-
   /** Forms that have in-progress file uploads. */
   readonly formsWithUploads: Set<string>
 
@@ -148,7 +145,6 @@ export interface FormsData {
 /** Create an empty FormsData instance. */
 export function createFormsData(): FormsData {
   return {
-    formsWithPendingChanges: new Set(),
     formsWithUploads: new Set(),
     submitButtons: new Map(),
   }
@@ -229,10 +225,6 @@ export class WidgetStateDict {
     this.widgetStates.clear()
   }
 
-  public get isEmpty(): boolean {
-    return this.widgetStates.size === 0
-  }
-
   public createWidgetStatesMsg(): WidgetStates {
     const msg = new WidgetStates()
     this.widgetStates.forEach(value => msg.widgets.push(value))
@@ -269,11 +261,6 @@ class FormState {
 
   /** Signal emitted when the form is cleared. */
   public readonly formCleared = new Signal()
-
-  /** True if the form has a non-empty WidgetStateDict. */
-  public get hasPendingChanges(): boolean {
-    return !this.widgetStates.isEmpty
-  }
 }
 
 interface Props {
@@ -467,7 +454,6 @@ export class WidgetStateManager {
     form.widgetStates.clear()
 
     this.sendUpdateWidgetsMessage(fragmentId)
-    this.syncFormsWithPendingChanges()
 
     if (selectedSubmitButton) {
       this.deleteWidgetState(selectedSubmitButton.id)
@@ -880,40 +866,12 @@ export class WidgetStateManager {
     return undefined
   }
 
-  /**
-   * Perform housekeeping every time a widget value changes.
-   * - If the widget belongs to a form, update its pending-changes state (the
-   *   form defers committing values until it is submitted).
-   * - Otherwise, if the change should trigger a rerun (see `shouldTriggerRerun`),
-   *   send the "updateWidgets" message. Changes with `triggerRerun: false`
-   *   (e.g. on_change="ignore") are buffered without rerunning.
-   *
-   * Called by every "setValue" function.
-   */
+  /** Schedule a rerun for eligible value changes outside forms. */
   private onWidgetValueChanged(update: WidgetUpdate): void {
-    if (isValidFormId(update.formId)) {
-      this.syncFormsWithPendingChanges()
-    } else if (shouldTriggerRerun(update)) {
+    if (!isValidFormId(update.formId) && shouldTriggerRerun(update)) {
       // Batch value changes that occur within the same JavaScript macrotask.
       this.scheduleFlush(update.fragmentId)
     }
-  }
-
-  /**
-   * Update FormsData.formsWithPendingChanges with the current set of forms
-   * that have pending changes. This is called after widget values are updated.
-   */
-  private syncFormsWithPendingChanges(): void {
-    const pendingFormIds = new Set<string>()
-    this.forms.forEach((form, formId) => {
-      if (form.hasPendingChanges) {
-        pendingFormIds.add(formId)
-      }
-    })
-
-    this.updateFormsData(draft => {
-      draft.formsWithPendingChanges = pendingFormIds
-    })
   }
 
   public sendUpdateWidgetsMessage(
