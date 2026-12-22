@@ -7085,6 +7085,7 @@ def test_dispatch_trigger_callbacks_handles_missing_metadata_key_error() -> None
 def test_dispatch_json_change_callbacks_noops_without_callbacks() -> None:
     """``_dispatch_json_change_callbacks`` returns immediately when no callbacks exist."""
     ss = SessionState()
+    ss._old_state["w-json-no-cb"] = {"removed_key": 1}
     metadata = WidgetMetadata(
         id="w-json-no-cb",
         deserializer=lambda s: s,

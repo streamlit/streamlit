@@ -503,13 +503,13 @@ def test_marshall_images_non_string_non_list_caption_is_stringified(
     [
         pytest.param(
             ["http://example.com/a.jpg", "http://example.com/b.jpg"],
-            b"photo",
+            b"ab",
             "image-alt-count-mismatch",
             id="bytes-alt-with-multiple-images",
         ),
         pytest.param(
             ["http://example.com/a.jpg", "http://example.com/b.jpg"],
-            bytearray(b"photo"),
+            bytearray(b"ab"),
             "image-alt-count-mismatch",
             id="bytearray-alt-with-multiple-images",
         ),

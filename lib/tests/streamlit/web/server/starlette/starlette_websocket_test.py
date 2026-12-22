@@ -1264,8 +1264,8 @@ def _mock_session_client() -> Generator[MagicMock, None, None]:
 @patch_config_options(
     {"server.enableCORS": False, "server.enableXsrfProtection": False}
 )
-def test_websocket_handler_rejects_text_frame_with_type_error() -> None:
-    """Receiving a text frame closes the socket, raises ``TypeError``, and disconnects."""
+def test_websocket_handler_closes_when_receive_bytes_raises_runtime_error() -> None:
+    """A ``RuntimeError`` from ``receive_bytes`` closes the socket, raises ``TypeError``, and disconnects."""
     mock_websocket = _make_mock_websocket()
     mock_websocket.receive_bytes = AsyncMock(
         side_effect=RuntimeError("Expected binary frame")
@@ -1302,7 +1302,7 @@ def test_websocket_handler_debug_disconnect_closes_when_enabled(
     back_msg.debug_disconnect_websocket = True
 
     mock_websocket = _make_mock_websocket()
-    mock_websocket.receive_bytes = AsyncMock(return_value=back_msg.SerializeToString())
+    mock_websocket.receive_bytes = AsyncMock(side_effect=[back_msg.SerializeToString()])
 
     mock_runtime = MagicMock()
     mock_runtime.connect_session.return_value = "test-session-id"
@@ -1339,7 +1339,7 @@ def test_websocket_handler_disconnect_outside_receive_records_close_code() -> No
     back_msg.rerun_script.query_string = ""
 
     mock_websocket = _make_mock_websocket()
-    mock_websocket.receive_bytes = AsyncMock(return_value=back_msg.SerializeToString())
+    mock_websocket.receive_bytes = AsyncMock(side_effect=[back_msg.SerializeToString()])
 
     mock_runtime = MagicMock()
     mock_runtime.connect_session.return_value = "test-session-id"

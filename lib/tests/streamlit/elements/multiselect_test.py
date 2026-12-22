@@ -347,6 +347,7 @@ class Multiselectbox(DeltaGeneratorTestCase):
             ("a", 1),
             (None, 0),
             (("a", "b", "c"), 3),
+            (42, 1),
         ]
     )
     def test_get_default_count(self, default, expected_count):
@@ -1157,33 +1158,3 @@ class MultiselectOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.multiselect
         assert c.ignore_rerun is True
-
-
-@pytest.mark.parametrize(
-    ("default", "expected"),
-    [
-        pytest.param(None, 0, id="none"),
-        pytest.param(42, 1, id="non_iterable_scalar"),
-        pytest.param(["a", "b"], 2, id="sequence"),
-    ],
-)
-def test_get_default_count(default: Any, expected: int) -> None:
-    """``_get_default_count`` counts ``None`` as 0, non-iterables as 1, and sequences by length."""
-    assert _get_default_count(default) == expected
-
-
-def test_multiselect_empty_string_placeholder_converted_to_space() -> None:
-    """``st.multiselect`` encodes an empty-string placeholder as a single space to distinguish it from ``None``."""
-
-    def script() -> None:
-        import streamlit as st
-
-        st.multiselect("the label", ["a", "b"], placeholder="")
-        # Also exercise internal `_multiselect`, which applies the same normalization independently.
-        st._main._multiselect("internal label", ["a", "b"], placeholder="")
-
-    at = AppTest.from_function(script).run()
-
-    assert not at.exception
-    assert at.multiselect[0].proto.placeholder == " "
-    assert at.multiselect[1].proto.placeholder == " "

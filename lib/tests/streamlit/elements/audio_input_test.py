@@ -223,6 +223,7 @@ class AudioInputTest(DeltaGeneratorTestCase):
         get_upload_files_patch.return_value = [DeletedFile("deleted-audio")]
 
         result = st.audio_input("the label")
+        get_upload_files_patch.assert_called()
         assert result is None
 
 

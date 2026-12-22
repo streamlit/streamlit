@@ -5165,12 +5165,14 @@ def test_is_geojson_or_topojson_payload(payload: Any, expected: bool) -> None:
 def test_to_arrow_dataset_stores_geojson_unflattened_and_tabular_as_arrow() -> None:
     """``_to_arrow_dataset`` stores GeoJSON payloads raw by JSON hash and tabular data as Arrow bytes."""
     datasets: dict[str, Any] = {}
-    geo_ref = _to_arrow_dataset(_TWO_POLYGON_FEATURE_COLLECTION, datasets)
+    geo_payload = copy.deepcopy(_TWO_POLYGON_FEATURE_COLLECTION)
+    geo_ref = _to_arrow_dataset(geo_payload, datasets)
     expected_geo_name = calc_hash(
         json.dumps(_TWO_POLYGON_FEATURE_COLLECTION, sort_keys=True)
     )
     assert geo_ref == {"name": expected_geo_name}
-    assert datasets[expected_geo_name] is _TWO_POLYGON_FEATURE_COLLECTION
+    assert datasets[expected_geo_name] is geo_payload
+    assert geo_payload == _TWO_POLYGON_FEATURE_COLLECTION
 
     table_ref = _to_arrow_dataset(df1, datasets)
     assert isinstance(datasets[table_ref["name"]], bytes)

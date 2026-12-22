@@ -1052,6 +1052,7 @@ async def test_sweep_stops_when_runtime_stops_during_sleep() -> None:
     registry._sessions[session.handle] = session
 
     async def stop_runtime(_seconds: float) -> None:
+        assert runtime.state != RuntimeState.STOPPED, "unexpected extra sleep"
         runtime.state = RuntimeState.STOPPED
 
     with (
@@ -1081,7 +1082,9 @@ async def test_sweep_logs_and_continues_when_reclaim_idle_raises() -> None:
         registry._sessions.clear()
 
     with (
-        patch.object(interaction.asyncio, "sleep", new=AsyncMock()),
+        patch.object(
+            interaction.asyncio, "sleep", new=AsyncMock(side_effect=[None, None])
+        ),
         patch.object(registry, "_reclaim_idle", side_effect=fail_once_then_clear),
         patch.object(interaction._LOGGER, "exception") as mock_log,
     ):

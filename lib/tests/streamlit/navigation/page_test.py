@@ -605,11 +605,12 @@ class TestExternalUrlSupport(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitAPIException):
             st.Page(url, title="Malicious")
 
+    def test_validate_registered_page_skips_external_page(self) -> None:
+        """``_validate_registered_page`` returns immediately for external URL pages."""
+        external_page = st.Page("https://docs.streamlit.io", title="Docs")
+        assert external_page.is_external
 
-def test_validate_registered_page_skips_external_page() -> None:
-    """``_validate_registered_page`` returns immediately for external URL pages."""
-    external_page = st.Page("https://docs.streamlit.io", title="Docs")
-    with patch("streamlit.navigation.page.get_script_run_ctx") as mock_get_ctx:
-        _validate_registered_page(external_page)
+        with patch("streamlit.navigation.page.get_script_run_ctx") as mock_get_ctx:
+            _validate_registered_page(external_page)
 
-    mock_get_ctx.assert_not_called()
+        mock_get_ctx.assert_not_called()

@@ -238,7 +238,7 @@ class ConfigOptionTest(unittest.TestCase):
             ConfigOption("section.name", deprecated=True, **option_kwargs)
 
 
-def test_config_option_value_is_none_before_initialization() -> None:
+def test_config_option_value_is_none_without_value_getter() -> None:
     """Accessing ``value`` on a ``ConfigOption`` with no value getter returns ``None``."""
     option = ConfigOption("mysection.unsetOption")
     option._get_val_func = None

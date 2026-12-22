@@ -20,8 +20,8 @@ import io
 import mimetypes
 import os
 import tempfile
-from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, patch
 
 import pytest
 from parameterized import parameterized
@@ -488,18 +488,15 @@ class DownloadButtonTest(DeltaGeneratorTestCase):
             mgr.execute_deferred(file_id)
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        pytest.param(lambda: b"deferred", id="callable"),
-        pytest.param(b"static", id="static_bytes"),
-    ],
-)
-def test_marshall_file_without_runtime_sets_empty_url(data: Any) -> None:
-    """In raw mode (no Runtime), ``marshall_file`` leaves url empty and skips deferred registration."""
+@pytest.mark.parametrize("deferred", [True, False], ids=["callable", "static_bytes"])
+def test_marshall_file_without_runtime_sets_empty_url(deferred: bool) -> None:
+    """In raw mode (no Runtime), ``marshall_file`` leaves url empty and never registers or calls the data callable."""
+    generate_data = MagicMock(return_value=b"deferred")
+    data = generate_data if deferred else b"static"
     proto = DownloadButtonProto()
     with patch("streamlit.runtime.exists", return_value=False):
         marshall_file("0", data, proto, "text/plain")
 
     assert proto.url == ""
     assert not proto.HasField("deferred_file_id")
+    generate_data.assert_not_called()

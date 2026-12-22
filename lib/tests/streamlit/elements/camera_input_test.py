@@ -176,6 +176,7 @@ class CameraInputTest(DeltaGeneratorTestCase):
         get_upload_files_patch.return_value = [DeletedFile("deleted-snapshot")]
 
         result = st.camera_input("the label")
+        get_upload_files_patch.assert_called()
         assert result is None
 
 

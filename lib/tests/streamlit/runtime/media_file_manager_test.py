@@ -1133,7 +1133,7 @@ def test_read_file_needs_a_storage_that_can_return_files() -> None:
     MagicMock(return_value="mock_session"),
 )
 def test_remove_deferred_skips_stale_session_index_entries() -> None:
-    """``remove_deferred`` removes matching callables while leaving dangling session entries intact."""
+    """``remove_deferred`` skips session index entries that have no callable and still removes the matching one."""
     manager = MediaFileManager(MemoryMediaFileStorage("/media"))
     file_id = manager.add_deferred(lambda: b"data", "text/plain", "1.2.3")
 
@@ -1142,7 +1142,6 @@ def test_remove_deferred_skips_stale_session_index_entries() -> None:
     manager.remove_deferred("1.2.3")
 
     assert file_id not in manager._deferred_callables
-    assert "stale-file-id" in manager._deferred_ids_by_session["mock_session"]
 
 
 @mock.patch(

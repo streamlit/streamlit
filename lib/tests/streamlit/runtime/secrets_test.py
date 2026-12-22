@@ -1548,6 +1548,7 @@ async def test_secrets_file_loads_without_threads_on_emscripten(
         assert secrets["api_key"] == "value"
 
 
+@pytest.mark.usefixtures("restore_os_environ")
 def test_secrets_reload_logs_and_continues_when_watching_new_directory_fails(
     tmp_path: Path,
 ) -> None:
