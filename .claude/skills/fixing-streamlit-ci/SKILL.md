@@ -232,8 +232,8 @@ Report what failed, what changed, and local verification result.
 
 ```bash
 git add -A
-git commit -m "fix: resolve CI failure in {workflow/step}"
-git push
+uv run git commit -m "Resolve CI failure in {workflow/step}"
+uv run git push
 ```
 
 ### 10. Recheck CI Status
