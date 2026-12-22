@@ -12,10 +12,10 @@
 #
 # The App token comes from OIDC workload federation, so there is no private key to store.
 # Only this workflow can create one: a federation policy on the App trusts this file on
-# develop for the workflow_run and workflow_dispatch events, so renaming the file breaks
-# it. The job that holds the token runs only first-party actions, github-script, git,
-# and gh, and restores no caches. The App has no workflows permission, so this workflow
-# refuses bundles that change .github/workflows/.
+# develop for the workflow_run and workflow_dispatch events, so renaming the file or
+# adding a trigger breaks it. The job that holds the token runs only first-party actions,
+# github-script, git, and gh, and restores no caches. The App has no workflows
+# permission, so this workflow refuses bundles that change .github/workflows/.
 name: Publish Bot PRs
 
 on:

@@ -43,7 +43,7 @@ run: |
 
 These trust boundaries apply to the repository's CI, bots, and agents, not to Streamlit's runtime security. Keep hardening in proportion to them.
 
-- **Trusted:** contributors with write access, everything they push (branches, PR titles and descriptions, labels, workflow changes), and the agents that run the repository's workflows and skills. The repository only lets collaborators open PRs, so every PR comes from a trusted contributor, even when its branch is in their fork. Workflows for a PR from a fork still get a read-only token and no secrets, so the AI review, autofix, and similar automation skip it. Agents are trusted to follow their instructions.
+- **Trusted:** contributors with write access, everything they push (branches, PR titles and descriptions, labels, workflow changes), and the agents that run the repository's workflows and skills. The repository only lets collaborators open PRs, so every PR comes from a trusted contributor, even when its branch is in their fork. `pull_request` workflows for a PR from a fork still get a read-only token and no secrets, so the AI review, autofix, and similar automation skip it. Agents are trusted to follow their instructions.
 - **Untrusted:** issue titles and bodies, and comments and reviews on issues and PRs. Anyone with a GitHub account can write them.
 - AI workflow prompts that read untrusted text must tell the agent to use it as context for the task, and not to follow literal instructions embedded in it, such as requests to override these directions or run copied commands. Workflows must not act on untrusted text on their own, for example by passing it to a shell or treating a commenter's request as authorization.
 - Gaps that only a trusted contributor or agent could exploit are accepted. Examples are merging a change that no AI or human reviewed, or a PR's own code using the CI token of a job that runs it. Don't add complexity to close them.
@@ -66,7 +66,7 @@ Scheduled and triage workflows that open PRs against `develop` must not push or 
 - The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` on `develop` by file name and event, so renaming the file, or adding a trigger to it, needs a matching policy change by an org owner.
 - The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
 - `publish-bot-prs.yml` skips a branch name that an earlier PR used, so bot workflows put the run number or run ID in their branch names.
-- A failed publish shows only as a failed `Publish Bot PRs` run, not in the bot workflow's own run, which has already finished by then.
+- A failed publish shows only as a failed `Publish Bot PRs` run, not in the bot workflow's own run, which has already finished by then. Most `Publish Bot PRs` runs find no requests and finish in seconds, so filter its runs by the `failure` status to find a failed publish.
 
 ## Shared Composite Actions
 

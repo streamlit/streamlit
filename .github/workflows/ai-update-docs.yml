@@ -408,8 +408,9 @@ jobs:
             }
 
             const labels = ['change:docs', 'impact:internal'];
-            // Only runs without a source PR, weekly or manual, open bot PRs. A PR-scoped run
-            // builds on the source PR's head, so its PR also contains the source PR's commits.
+            // Only runs without a source PR, weekly or manual, get `bot-pr` and so the AI final
+            // review. A PR-scoped run builds on the source PR's head, so its PR also contains
+            // the source PR's commits.
             if (!sourcePrNumber) {
               labels.push('bot-pr');
             }
@@ -418,8 +419,9 @@ jobs:
             core.setOutput('body', body);
             core.setOutput('labels', labels.join(','));
 
-      # Restore request_bot_pr from the trusted workflow commit: a PR-scoped run checks out
-      # the source PR, which may lack or modify it. Only committed changes enter the bundle.
+      # Use request_bot_pr from the workflow commit: a PR-scoped run checks out the source
+      # PR, whose copy of the action may be missing or out of date. Only committed changes
+      # enter the bundle.
       - name: Use request_bot_pr from the workflow commit
         if: ${{ steps.apply-patch.outputs.changes_found == 'true' && inputs.dry_run != true }}
         run: git checkout "$GITHUB_SHA" -- .github/actions/request_bot_pr
