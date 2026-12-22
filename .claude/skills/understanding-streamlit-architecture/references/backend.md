@@ -174,7 +174,7 @@ register_widget(
   1. The wire field is one the widget accepts (`wrong_type`). That is the registered `value_type`, apart from Components v1, which also accepts bytes and Arrow.
   2. The deserializer can read it (`unreadable`).
   3. An unchanged value passes.
-  4. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method.
+  4. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method. Components v1 uses one to read a changed Arrow table, which its deserializer leaves as a proto.
 - **Refusals.** The widget keeps its previous value and no callback runs. Its next registration sets `value_changed`, so a widget that can receive a value from the server shows the server's value in the browser. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
 - **Logging and the parity gate.** A refusal is logged at warning level, once per widget per session. Under `global.e2eTest` every refusal is logged, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
 - **Unregistered widgets.** A value or trigger for a widget this session never registered, such as the widget map a browser resends to a new session, has no metadata to check against. It stays serialized, runs no callback, and is read by its widget's registration.

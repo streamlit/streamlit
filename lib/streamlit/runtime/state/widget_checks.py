@@ -14,10 +14,10 @@
 
 """Check a widget value a client sent before the session acts on it.
 
-A browser sends ``WidgetState`` protos. ``SessionState`` checks each one
-once, when it enters the session and before any callback runs, against the
-metadata of the run that rendered the widget. A value for a widget the
-session has no metadata for is left unchecked. ``check_client_value`` reports
+A browser sends ``WidgetState`` protos. Before any callback runs,
+``SessionState`` checks the last entry a message holds for each widget, once,
+against the metadata of the run that rendered the widget. A value for a widget
+the session has no metadata for is left unchecked. ``check_client_value`` reports
 a violation and never acts on it: a browser session drops the value.
 
 The checks run in this order, and the first violation wins:
@@ -78,8 +78,8 @@ class CheckResult(NamedTuple):
     violation: Violation | None
     # The deserialized value, once the deserializer has read it.
     value: Any = None
-    # Whether the value differs from the stored one and a browser session keeps
-    # it. False for every refused value.
+    # Whether the value was accepted and differs from the stored one, so its
+    # callback runs. False for every refused value.
     changed: bool = False
 
 
@@ -106,7 +106,13 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
     "wrong_type": (
         f"It arrived in a wire field this widget does not read. {_NEVER_SENT}"
     ),
-    "unreadable": f"The widget could not read it. {_NEVER_SENT}",
+    # A validator that raises is refused as unreadable too, after logging its
+    # own error.
+    "unreadable": (
+        "The widget could not read or check it. Unless a validator error was "
+        "logged just before this, the message was forged or came from a "
+        "different frontend version."
+    ),
 }
 
 
@@ -130,8 +136,8 @@ def check_client_value(
 ) -> CheckResult:
     """Check one ``WidgetState`` a client sent against a widget's metadata.
 
-    Never raises. A validator that raises is logged and refuses the value as
-    ``unreadable``.
+    Never raises. If a validator raises, logs the exception without the client
+    value and refuses the value as ``unreadable``.
 
     Parameters
     ----------

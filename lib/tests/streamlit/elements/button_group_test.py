@@ -259,7 +259,7 @@ class TestButtonGroupSerde:
         When the user has selected a non-default option (e.g. "B" while default="A")
         and format_func changes, the serde must return the user's live selection ("B"),
         not the configured default ("A"). Returning the default would cause
-        _widget_changed("B", "A") to fire the spurious on_change callback.
+        the changed-value check ("B" vs "A") to fire the spurious on_change callback.
         """
         options = ["A", "B"]
         formatted_options = ["manzana", "naranja"]
@@ -453,7 +453,7 @@ class TestButtonGroupSerde:
         When the user has ["A","B"] selected (default is only ["A"]) and format_func
         changes so all wire values go stale, the serde must return ["A","B"] (the live
         selection), not ["A"] (the configured default). Returning the default would
-        cause _widget_changed(["A","B"], ["A"]) to fire a spurious on_change callback.
+        cause the changed-value check (["A","B"] vs ["A"]) to fire a spurious on_change.
         """
         options = ["A", "B", "C"]
         formatted_options = ["manzana", "naranja", "cereza"]
@@ -480,7 +480,7 @@ class TestButtonGroupSerde:
         """Single-select with a stale value, no default, but an active session-state value.
 
         When format_func changes and no default is configured, the serde falls back
-        to the session_state_fallback value so _widget_changed sees no difference
+        to the session_state_fallback value so the changed-value check sees no difference
         and suppresses the spurious on_change callback.
         """
         options = ["A", "B"]
@@ -504,7 +504,7 @@ class TestButtonGroupSerde:
 
         When format_func changes, all selections go stale, and no default is
         configured, the serde falls back to the last known session-state value so
-        that _widget_changed sees no difference and suppresses the spurious callback.
+        that the changed-value check sees no difference and suppresses the callback.
         """
         options = ["A", "B", "C"]
         formatted_options = ["manzana", "naranja", "cereza"]
@@ -1819,7 +1819,7 @@ class TestDynamicFormatFuncCallback:
         Regression test for gh-15493: when the user has selected a non-default
         option (e.g. "B" while default="A") and format_func changes dynamically,
         the deserialized value must remain "B" (via session_state_fallback) so
-        that _widget_changed("B", "B") suppresses the spurious callback.
+        that the changed-value check ("B" vs "B") suppresses the spurious callback.
         """
 
         def script():
@@ -1881,7 +1881,7 @@ class TestDynamicFormatFuncCallback:
 
         When the user has selected ["A","B"] (while default is only ["A"]) and
         format_func changes, session_state_fallback must return ["A","B"] so that
-        _widget_changed(["A","B"], ["A","B"]) suppresses the spurious callback.
+        the changed-value check (["A","B"] vs ["A","B"]) suppresses the callback.
         """
 
         def script():

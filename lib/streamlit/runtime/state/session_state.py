@@ -719,7 +719,8 @@ class SessionState:
     _pending_resync: set[str] = field(default_factory=set)
 
     # Widgets whose refused value was already logged at warning level, so each
-    # one is logged once per session. It only holds IDs with metadata.
+    # one is logged once per session. Only IDs with metadata are checked, so a
+    # client cannot grow it with made-up IDs.
     _warned_widget_ids: set[str] = field(default_factory=set)
 
     # User keys that widget callbacks set before the script body of this run.
