@@ -78,6 +78,7 @@ Reusable composite actions in `.github/actions/` encapsulate common setup steps.
 |--------|-------------|
 | `build_info` | Sets Python version env vars (`PYTHON_MIN_VERSION`, `PYTHON_MAX_VERSION`, `PYTHON_VERSIONS`). Call early in workflows. |
 | `make_init` | Sets up the locked dev environment and generates protobufs. Set `setup_frontend: false` for Python-only jobs. Call `playwright_install` to install browsers. Keep lock enforcement on except in lock-repair workflows. |
+| `setup_frontend` | Installs the locked frontend dependencies, generates frontend protobufs, and builds test dependencies. |
 | `setup_automation` | Locked Python 3.12 environment containing only the dependencies used by lightweight CI and release utility scripts. |
 | `playwright_install` | Installs Playwright browsers with caching (by OS/arch/distro/version). Call after `make_init` for E2E tests. |
 | `apt_mirror_fix` | Fixes slow Azure apt mirrors on Ubuntu runners. Called automatically by `playwright_install`. |
@@ -110,7 +111,7 @@ runner's system Python.
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
 | `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
-| `js-tests.yml` | Push/PR to `develop` | Frontend TypeScript linting, type checking, Knip unused-export and unused-dependency analysis (PR-blocking), and Vitest unit tests with coverage |
+| `js-tests.yml` | Push/PR to `develop` | Uses frontend-only setup and builds test dependencies. Runs lint, type checks, and Vitest with coverage. Knip emits annotations and JSON in one pass and blocks PRs on findings. |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
 | `playwright.yml` | Push/PR to `develop` | Runs the full E2E suite across WebKit, Chromium, and Firefox with `make playwright-tests`. |
 | `playwright-changed-files.yml` | PR | Runs E2E tests only for changed test files (faster feedback) |

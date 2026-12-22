@@ -36,18 +36,17 @@ jobs:
           persist-credentials: false
           submodules: "recursive"
           fetch-depth: 2
-      - name: Set Python version vars
-        uses: ./.github/actions/build_info
-      - name: Setup virtual env
-        uses: ./.github/actions/make_init
-        with:
-          python_version: ${{ env.PYTHON_MAX_VERSION }}
+      - name: Set up frontend
+        uses: ./.github/actions/setup_frontend
       - name: Ensure frontend yarn.lock is deduped
         run: ./scripts/check_yarn_dedupe.sh frontend
-      - name: Build @streamlit/lib
-        run: cd frontend/ ; yarn workspaces foreach --recursive --topological --from @streamlit/lib run build;
+      - name: Set up uv
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          enable-cache: false
+          github-token: ${{ github.token }}
       - name: Audit frontend licenses
-        run: ./scripts/audit_frontend_licenses.py
+        run: uv run --no-project python scripts/audit_frontend_licenses.py
       - name: Run frontend-typesync
         run: make frontend-typesync
       - name: Run type checks
@@ -55,23 +54,10 @@ jobs:
       - name: Run linters
         run: make frontend-lint
       - name: Run Knip (annotations + JSON report)
-        id: knip
         run: |
-          set +e
-
           mkdir -p "$(dirname "$KNIP_REPORT_PATH")"
-
-          cd frontend/
-          yarn knip --reporter github-actions
-          knip_annotations_exit_code=$?
-          yarn knip --reporter json > "../$KNIP_REPORT_PATH"
-          knip_json_exit_code=$?
-
-          if [[ $knip_annotations_exit_code -ne 0 || $knip_json_exit_code -ne 0 ]]; then
-            echo "exit_code=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "exit_code=0" >> "$GITHUB_OUTPUT"
-          fi
+          cd frontend
+          yarn knip --reporter github-actions --reporter json --output-file "json=../$KNIP_REPORT_PATH"
       - name: Upload Knip JSON report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,9 +65,6 @@ jobs:
           name: knip_report_json
           path: ${{ env.KNIP_REPORT_PATH }}
           retention-days: 30
-      - name: Fail job on Knip findings
-        if: always() && steps.knip.outputs.exit_code == '1'
-        run: exit 1
       - name: Validate NOTICES
         run: |
           # Run `make update-notices`. If it results in changes, warn the user and fail.
