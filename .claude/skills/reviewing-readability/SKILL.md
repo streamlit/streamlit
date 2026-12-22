@@ -65,7 +65,7 @@ Produce findings, grouped by file. For each item, give the location (file and li
 - "Pass through" / "falls through" without saying what happens instead
 - Passive voice that hides the actor (e.g. "a new id is received", "completions that are reported") where active voice would read more directly
 - Multi-line comments where one line would suffice
-- Dense prose that mixes topics or buries its point (reorganize it by topic rather than converting it to bullets)
+- Dense prose that mixes topics (reorganize it by topic rather than converting it to bullets)
 - Several short, parallel, independent items (steps, options, one-line cases) packed into a sentence that would scan better as a list
 - Bullets that hold connected reasoning, where each point depends on the one before it and a short paragraph would read better
 - Comments that were correct when written but now describe deleted/changed behavior
