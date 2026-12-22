@@ -90,7 +90,7 @@
     "mapbox-gl": "^1.13.2",
     "marked": "^18.4.2",
     "mdast-util-find-and-replace": "^3.0.5",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "moment": "^2.31.0",
     "moment-duration-format": "^2.3.2",
     "moment-timezone": "^0.6.6",
