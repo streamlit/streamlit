@@ -1037,20 +1037,36 @@ class TestSnowflakeConnectionMethods:
         context_mod.get_active_session.assert_not_called()
 
 
-def _fake_snowpark_session(*, thread_safe: bool) -> MagicMock:
-    """Return a mock Snowpark session that reports whether it is thread-safe."""
+def _fake_connector(**_: object) -> MagicMock:
+    """Return a mock connector connection that is open."""
+    connector = MagicMock(name="connector")
+    connector.is_closed.return_value = False
+    return connector
+
+
+def _fake_snowpark_session(
+    connection: MagicMock, *, thread_safe: bool = True
+) -> MagicMock:
+    """Return a mock Snowpark session built on ``connection``.
+
+    Like a real session, it reports itself closed once ``connection`` is closed.
+    """
     session = MagicMock(name="snowpark-session")
+    session.connection = connection
     session._conn._thread_safe_session_enabled = thread_safe
-    session._conn.is_closed.return_value = False
+    session._conn.is_closed.side_effect = connection.is_closed
     return session
 
 
 @contextmanager
 def _patched_session_builder(
-    *, in_sis: bool = False, thread_safe: bool = True
+    *,
+    in_sis: bool = False,
+    session_factory: Callable[[MagicMock], MagicMock] = _fake_snowpark_session,
 ) -> Generator[tuple[MagicMock, MagicMock, MagicMock], None, None]:
-    """Patch Snowpark so each ``Session.builder...create()`` returns a new fake session.
+    """Patch Snowpark's builder to return a new mock session on each ``create()`` call.
 
+    ``session_factory`` receives the connection passed to ``Session.builder.configs``.
     Yields the ``get_active_session`` mock, the ``Session.builder.configs`` mock
     (called once per created session), and the ``watch_snowpark_session`` mock.
     """
@@ -1060,10 +1076,14 @@ def _patched_session_builder(
             "streamlit.connections.snowflake_connection.query_telemetry.watch_snowpark_session"
         ) as watch,
     ):
+
+        def build(config: dict[str, MagicMock]) -> MagicMock:
+            builder = MagicMock(name="builder")
+            builder.create.side_effect = lambda: session_factory(config["connection"])
+            return builder
+
         configs = session_mod.Session.builder.configs
-        configs.return_value.create.side_effect = lambda: _fake_snowpark_session(
-            thread_safe=thread_safe
-        )
+        configs.side_effect = build
         yield context_mod.get_active_session, configs, watch
 
 
@@ -1076,14 +1096,12 @@ class TestSnowflakeConnectionSessionReuse:
         with (
             script_run_ctx_and_cleared_cache(),
             patch.object(
-                SnowflakeConnection,
-                "_connect",
-                MagicMock(side_effect=lambda **_: MagicMock(name="connector")),
+                SnowflakeConnection, "_connect", MagicMock(side_effect=_fake_connector)
             ),
             patch.object(
                 SnowflakeCallersRightsConnection,
                 "_connect",
-                MagicMock(side_effect=lambda **_: MagicMock(name="connector")),
+                MagicMock(side_effect=_fake_connector),
             ),
         ):
             yield
@@ -1099,21 +1117,29 @@ class TestSnowflakeConnectionSessionReuse:
         configs.assert_called_once()
         watch.assert_called_once_with(first)
 
-    def test_concurrent_first_calls_create_one_session(self) -> None:
-        """Threads calling ``session()`` at the same time share one new session."""
+    @pytest.mark.parametrize(
+        "after_reset",
+        [pytest.param(False, id="first_calls"), pytest.param(True, id="after_reset")],
+    )
+    def test_concurrent_calls_create_one_session(self, after_reset: bool) -> None:
+        """Threads calling ``session()`` at the same time share one connection and session."""
         thread_count = 8
         barrier = threading.Barrier(thread_count)
         results: list[object] = []
 
+        def slow_connect(**kwargs: object) -> MagicMock:
+            # Give other threads time to reach ``session()`` while this one connects.
+            threading.Event().wait(0.05)
+            return _fake_connector(**kwargs)
+
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
-
-            def slow_create() -> MagicMock:
-                # Give other threads time to reach the lock while this one creates.
-                threading.Event().wait(0.05)
-                return _fake_snowpark_session(thread_safe=True)
-
-            configs.return_value.create.side_effect = slow_create
+            if after_reset:
+                conn.session()
+                conn.reset()
+            connect_calls_before = SnowflakeConnection._connect.call_count
+            configs_calls_before = configs.call_count
+            SnowflakeConnection._connect.side_effect = slow_connect
 
             def call_session() -> None:
                 barrier.wait()
@@ -1127,26 +1153,35 @@ class TestSnowflakeConnectionSessionReuse:
             for thread in threads:
                 thread.join()
 
-        configs.assert_called_once()
+            connect_calls = (
+                SnowflakeConnection._connect.call_count - connect_calls_before
+            )
+
+        assert connect_calls == (1 if after_reset else 0)
+        assert configs.call_count - configs_calls_before == 1
         assert len(results) == thread_count
         assert all(result is results[0] for result in results)
 
-    def test_closed_session_is_replaced(self) -> None:
-        """A closed shared session is replaced with a new one."""
+    def test_closed_session_reconnects(self) -> None:
+        """Closing the shared session closes its connection, so the next call reconnects."""
         with _patched_session_builder() as (_, configs, watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()
-            first._conn.is_closed.return_value = True
+            first_connection = conn._instance
+            # Snowpark's ``Session.close()`` also closes the connector it was built on.
+            first_connection.is_closed.return_value = True
 
             second = conn.session()
-            assert second is not first
             assert conn.session() is second
 
+        assert second is not first
+        assert conn._instance is not first_connection
+        assert second.connection is conn._instance
         assert configs.call_count == 2
         assert watch.call_count == 2
 
     def test_reset_connection_gets_new_session(self) -> None:
-        """After a reset, the session is rebuilt on the new connector connection."""
+        """Rebuilds the session on the new connector connection after ``conn.reset()``."""
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
             first = conn.session()
@@ -1173,16 +1208,19 @@ class TestSnowflakeConnectionSessionReuse:
         self, thread_safe_flag: bool | None
     ) -> None:
         """Without thread-safe sessions, every call creates and watches a new session."""
-        with _patched_session_builder() as (_, configs, watch):
 
-            def create_session() -> MagicMock:
-                session = _fake_snowpark_session(thread_safe=False)
-                if thread_safe_flag is None:
-                    # Snowpark before 1.24.0 has no thread-safe session attribute.
-                    del session._conn._thread_safe_session_enabled
-                return session
+        def create_session(connection: MagicMock) -> MagicMock:
+            session = _fake_snowpark_session(connection, thread_safe=False)
+            if thread_safe_flag is None:
+                # Snowpark before 1.24.0 has no thread-safe session attribute.
+                del session._conn._thread_safe_session_enabled
+            return session
 
-            configs.return_value.create.side_effect = create_session
+        with _patched_session_builder(session_factory=create_session) as (
+            _,
+            configs,
+            watch,
+        ):
             conn = SnowflakeConnection("my_snowflake_connection")
             sessions = [conn.session() for _ in range(3)]
 
