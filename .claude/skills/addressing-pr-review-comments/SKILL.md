@@ -180,7 +180,7 @@ Report:
 - Changes per comment with suggested reply text
 - Remaining unaddressed comments
 - Skipped items (questions, bot false positives)
-- Next steps: `git add`, `git commit -m "fix: address PR review comments"`, `git push`
+- Next steps: `git add`, `uv run git commit -m "Address PR review comments"`, `uv run git push`
 
 **Example summary:**
 
@@ -222,8 +222,8 @@ Files modified:
 
 Next steps:
   git add -A
-  git commit -m "fix: address PR review comments"
-  git push
+  uv run git commit -m "Address PR review comments"
+  uv run git push
 
 ─────────────────────────────────────────────────────────
 Post Replies to PR Comments? (optional, after push)

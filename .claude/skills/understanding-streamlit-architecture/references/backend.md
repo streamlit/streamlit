@@ -403,13 +403,13 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 
 ## Custom components (`lib/streamlit/components/`)
 
-Custom components extend Streamlit via iframe-isolated React apps.
+Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM, inside a Shadow DOM root by default (`isolate_styles=True`) for style isolation only.
 
 **Two API versions**:
 - **v1 (legacy)** (`lib/streamlit/components/v1/`): Original `declare_component()` API, assets served via `/component/*`
 - **v2 (current)** (`lib/streamlit/components/v2/`): Bidirectional components with improved state management, assets via `/_stcore/bidi-components/*`
 
-**Communication flow**:
+**Communication flow (v1)**:
 ```mermaid
 sequenceDiagram
     participant Script as User Script
@@ -432,4 +432,5 @@ sequenceDiagram
 **Key files**:
 - `lib/streamlit/components/v1/custom_component.py`: v1 component registration
 - `lib/streamlit/components/v2/bidi_component/`: v2 bidirectional implementation
-- `component-lib/`: NPM package for building components (`streamlit-component-lib`)
+- `frontend/component-lib/`: NPM package for v1 components (`streamlit-component-lib`)
+- `frontend/component-v2-lib/`: NPM package for v2 components (`@streamlit/component-v2-lib`)
