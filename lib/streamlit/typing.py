@@ -16,8 +16,9 @@
 
 This namespace collects a curated set of stable, documented types that users may
 need to name in function parameters, return annotations, and shared helpers:
-types that Streamlit commands return or accept, or that Session State stores. Import them from
-``streamlit.typing`` (or ``st.typing``) instead of Streamlit's internal modules::
+types that Streamlit commands return or accept, or that Session State stores.
+Import them from ``streamlit.typing`` (or ``st.typing``) instead of Streamlit's
+internal modules::
 
     import streamlit as st
     from streamlit.typing import UploadedFile

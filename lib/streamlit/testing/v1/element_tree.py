@@ -3476,7 +3476,7 @@ class Block:
 
     @property
     def theme(self) -> ThemeConfig | None:
-        """The ``theme`` mapping passed to ``st.container``.
+        """The ``theme`` mapping passed to ``st.container``, with palettes as lists.
 
         Returns ``None`` when ``theme`` was omitted or empty.
         """

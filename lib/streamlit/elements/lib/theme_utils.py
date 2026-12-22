@@ -96,8 +96,8 @@ _VARIANT_KEYS_IN_ORDER: Final[tuple[str, ...]] = tuple(
 _VARIANT_KEYS: Final[frozenset[str]] = frozenset(_VARIANT_KEYS_IN_ORDER)
 _ROOT_ONLY_KEYS: Final[frozenset[str]] = frozenset({"base", "light", "dark"})
 _ALLOWED_ROOT_KEYS: Final[frozenset[str]] = _VARIANT_KEYS | _ROOT_ONLY_KEYS
-# Value kinds follow the key names. Every other key is a color, and
-# `theme_utils_test.py` checks that no key is left over.
+# Palette and radius keys use name suffixes. Boolean keys are listed explicitly,
+# and `theme_utils_test.py` requires every remaining key to end in `_color`.
 _CHART_KEYS: Final[frozenset[str]] = frozenset(
     key for key in _VARIANT_KEYS if key.endswith("_colors")
 )

@@ -58,8 +58,8 @@ import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBr
 import Form from "~lib/components/widgets/Form/Form"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
-import type { ThemeOverrideSurfaceFlags } from "~lib/theme/patchThemeFromOverride"
 import { sizes } from "~lib/theme/primitives/sizes"
+import type { ThemeOverrideSurfaceFlags } from "~lib/theme/resolveThemeOverride"
 import { notNullOrUndefined } from "~lib/util/utils"
 
 import { GridContainer } from "./GridContainer"

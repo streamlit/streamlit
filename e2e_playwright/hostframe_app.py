@@ -55,6 +55,10 @@ st.write(f"Theme type: {st.context.theme.type}")
 # Scoped container themes, rendered only when the test asks for them so the
 # other tests' screenshots of this app stay unchanged.
 if st.query_params.get("scoped_themes"):
+    st.session_state.scoped_theme_runs = (
+        st.session_state.get("scoped_theme_runs", 0) + 1
+    )
+    st.write(f"Scoped theme runs: {st.session_state.scoped_theme_runs}")
     with st.container(theme={"base": "dark"}, key="scope_base_dark"):
         st.write("Explicit dark base")
     with st.container(theme={"base": "light"}, key="scope_base_light"):

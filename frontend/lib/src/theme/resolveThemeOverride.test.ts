@@ -25,10 +25,15 @@ import {
   type PageThemes,
   resolveThemeOverride,
   type ScopedTheme,
-} from "./patchThemeFromOverride"
+} from "./resolveThemeOverride"
 import { darkTheme, lightTheme } from "./themeConfigs"
 import type { EmotionTheme, ThemeConfig } from "./types"
-import { createCustomThemes, createTheme, CUSTOM_THEME_NAME } from "./utils"
+import {
+  createCustomThemes,
+  createSidebarTheme,
+  createTheme,
+  CUSTOM_THEME_NAME,
+} from "./utils"
 
 const { LIGHT, DARK } = CustomThemeConfig.BaseTheme
 
@@ -382,6 +387,99 @@ describe("resolveThemeOverride", () => {
       expect(theme.colors.primary).toBe("#00ffaa")
     })
 
+    it("doesn't fall back to the app theme a host-pushed theme replaced", () => {
+      const [app] = createCustomThemes(
+        CustomThemeConfig.create({ backgroundColor: "#fffbe6" })
+      )
+      const host = createTheme(CUSTOM_THEME_NAME, {
+        base: DARK,
+        backgroundColor: "#121212",
+      })
+      const theme = patch({ base: LIGHT }, host.emotion, {
+        activeTheme: host,
+        availableThemes: [app],
+      })
+
+      expect(theme.colors.bgColor).toBe(lightTheme.emotion.colors.bgColor)
+    })
+
+    it("applies a single [theme] to the other mode, like the page's sections do", () => {
+      const [app] = createCustomThemes(
+        CustomThemeConfig.create({
+          bodyFont: "serif",
+          primaryColor: "#ff0000",
+        })
+      )
+      const theme = patch({ base: DARK }, app.emotion, {
+        activeTheme: app,
+        availableThemes: [app],
+      })
+
+      expect(isLightText(theme)).toBe(true)
+      expect(theme.colors.primary).toBe("#ff0000")
+      expect(app.emotion.genericFonts.bodyFont).not.toBe(
+        darkTheme.emotion.genericFonts.bodyFont
+      )
+      expect(theme.genericFonts.bodyFont).toBe(
+        app.emotion.genericFonts.bodyFont
+      )
+    })
+
+    it("keeps the parent's typography when an explicit base falls back to the preset", () => {
+      // Shared light surfaces make the rebuilt dark theme light, so it is skipped.
+      const [app] = createCustomThemes(
+        CustomThemeConfig.create({
+          bodyFont: "serif",
+          baseFontSize: 18,
+          backgroundColor: "#ffffff",
+        })
+      )
+      const theme = patch({ base: DARK }, app.emotion, {
+        activeTheme: app,
+        availableThemes: [app],
+      })
+
+      expect(theme.colors.bgColor).toBe(darkTheme.emotion.colors.bgColor)
+      expect(app.emotion.genericFonts).not.toEqual(
+        darkTheme.emotion.genericFonts
+      )
+      expect(theme.genericFonts).toEqual(app.emotion.genericFonts)
+      expect(app.emotion.fontSizes).not.toEqual(darkTheme.emotion.fontSizes)
+      expect(theme.fontSizes).toEqual(app.emotion.fontSizes)
+    })
+
+    it("uses the sidebar theme for the mode when its appearance matches", () => {
+      const [app] = createCustomThemes(
+        CustomThemeConfig.create({
+          primaryColor: "#ff0000",
+          sidebar: { backgroundColor: "#222222" },
+        })
+      )
+      const sidebar = { ...createSidebarTheme(app).emotion, inSidebar: true }
+      const theme = patch({ base: DARK }, sidebar, {
+        activeTheme: app,
+        availableThemes: [app],
+      })
+
+      expect(theme.colors.bgColor).toBe("#222222")
+      expect(theme.colors.primary).toBe("#ff0000")
+      expect(theme.inSidebar).toBe(true)
+    })
+
+    it("uses the main theme in the sidebar when the sidebar's appearance doesn't match", () => {
+      const [app] = createCustomThemes(
+        CustomThemeConfig.create({ sidebar: { backgroundColor: "#111111" } })
+      )
+      const sidebar = { ...createSidebarTheme(app).emotion, inSidebar: true }
+      const theme = patch({ base: LIGHT }, sidebar, {
+        activeTheme: app,
+        availableThemes: [app],
+      })
+
+      expect(theme.colors.bgColor).toBe(app.emotion.colors.bgColor)
+      expect(theme.inSidebar).toBe(true)
+    })
+
     it("skips a named theme whose appearance doesn't match the mode", () => {
       // Shared light colors with dark-only accents make Custom Theme Dark light.
       const configured = createCustomThemes(
@@ -451,7 +549,7 @@ describe("resolveThemeOverride with a host-injected preset", () => {
     window.__streamlit = { DARK_THEME: { primaryColor: "#29b5e8" } }
     vi.resetModules()
     const { resolveThemeOverride: resolveWithHost } =
-      await import("./patchThemeFromOverride")
+      await import("./resolveThemeOverride")
 
     const { theme } = resolveWithHost(
       { base: DARK },

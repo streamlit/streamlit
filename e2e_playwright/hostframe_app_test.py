@@ -458,8 +458,10 @@ def test_scoped_container_themes_follow_host_theme(iframed_app: IframedPage):
     base_dark = frame_locator.locator(".st-key-scope_base_dark")
     base_light = frame_locator.locator(".st-key-scope_base_light")
     mode_aware = frame_locator.locator(".st-key-scope_mode_aware")
+    run_count = frame_locator.get_by_text("Scoped theme runs: 1")
 
     # Page theme is the light preset.
+    expect(run_count).to_be_visible()
     expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
     expect(base_dark).to_have_css("background-color", "rgb(23, 22, 20)")
 
@@ -472,10 +474,12 @@ def test_scoped_container_themes_follow_host_theme(iframed_app: IframedPage):
     expect(base_dark).to_have_css("color", "rgb(255, 255, 255)")
     expect(base_light).to_have_css("background-color", "rgb(255, 255, 255)")
     expect(mode_aware).to_have_css("background-color", "rgb(76, 5, 25)")
-    expect(app).to_have_attribute("data-test-script-state", "notRunning")
 
     # A light host theme is the page's light theme.
     toolbar_buttons.get_by_text("Send Theme").click()
     expect(base_light).to_have_css("color", "rgb(26, 29, 33)")
     expect(base_dark).to_have_css("background-color", "rgb(23, 22, 20)")
     expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
+
+    # Neither host push reran the script.
+    expect(run_count).to_be_visible()

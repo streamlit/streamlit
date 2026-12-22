@@ -25,7 +25,7 @@ import {
   isEmptyThemeOverride,
   resolveThemeOverride,
   type ThemeOverrideSurfaceFlags,
-} from "~lib/theme/patchThemeFromOverride"
+} from "~lib/theme/resolveThemeOverride"
 
 interface ScopedThemeProviderProps {
   override: ThemeOverride.$Properties
@@ -47,10 +47,8 @@ export function ScopedThemeProvider({
   const parentTheme = useEmotionTheme()
   const { activeTheme, availableThemes } = useContext(ThemeContext)
 
-  // A rerun decodes the block again, so the override's identity changes even
-  // when its values don't. The memo keys on its contents instead, which
-  // `JSON.stringify` writes in field order through the decoded message's
-  // `toJSON`, omitting unset fields.
+  // Each rerun decodes a new override object with the same values, so key the
+  // memo on its JSON (decoded messages serialize only set fields, in field order).
   const overrideKey = isEmptyThemeOverride(override)
     ? ""
     : JSON.stringify(override)

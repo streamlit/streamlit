@@ -340,6 +340,8 @@ def test_is_theme_api_color_accepts(color: str) -> None:
         "rgb(0, 0, 0, 1.5)",
         "rgba(0, 0, 0, 1.)",
         "rgb(\u0661, 0, 0)",
+        "rgb(0,\u00a00, 0)",
+        "hsl(0,\u00a050%, 50%)",
         "rgb(0, 0, 0, 50%)",
         "rgb(-1, 0, 0)",
         "rgb(0 0 0)",

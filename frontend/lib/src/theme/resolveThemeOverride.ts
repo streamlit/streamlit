@@ -27,18 +27,20 @@ import type { EmotionTheme, EmotionThemeColors, ThemeConfig } from "./types"
 import {
   applyRadiiOverrides,
   createSidebarTheme,
+  createTheme,
   CUSTOM_THEME_DARK_NAME,
   CUSTOM_THEME_LIGHT_NAME,
   CUSTOM_THEME_NAME,
   getMergedDarkTheme,
   getMergedLightTheme,
+  handleSectionInheritance,
   isColor,
   resolveChromeColors,
   shouldDeriveChrome,
   validateChartColors,
 } from "./utils"
 
-const LOG = getLogger("patchThemeFromOverride")
+const LOG = getLogger("resolveThemeOverride")
 
 const COLOR_KEYS = [
   "primaryColor",
@@ -172,7 +174,10 @@ export function isEmptyThemeOverride(
     return false
   }
   const { values } = override
-  return [values, values?.light, values?.dark].every(
+  if (isNullOrUndefined(values)) {
+    return true
+  }
+  return [values, values.light, values.dark].every(
     section => Object.keys(pickSetValues(section)).length === 0
   )
 }
@@ -218,30 +223,68 @@ function dropUnusableColors(
   return result
 }
 
+/** Cache of a single custom theme rebuilt for the other mode, per theme and mode. */
+const rebuiltForModeCache = new WeakMap<
+  ThemeConfig,
+  Map<boolean, ThemeConfig>
+>()
+
 /**
- * The page's theme for a mode, matching how the page itself themes an app: the
- * app's Custom Theme Light or Dark, then the single custom theme (a host-pushed
- * active theme replaces the app's theme of that name), then the Light or Dark preset,
- * including colors a host such as SiS injects into it. Each
- * candidate must have the mode's appearance, because a named theme built from
- * shared light `[theme]` colors is light even when named Dark. Inside the
- * sidebar, it uses that theme's sidebar theme if the sidebar's appearance
- * matches the mode, and otherwise the main theme.
+ * The single custom theme's config applied to a mode's preset, the way the page
+ * applies shared `[theme]` values when a `[theme.light]` or `[theme.dark]`
+ * section exists.
+ */
+function rebuildForMode(theme: ThemeConfig, isLight: boolean): ThemeConfig {
+  let byMode = rebuiltForModeCache.get(theme)
+  if (byMode === undefined) {
+    byMode = new Map()
+    rebuiltForModeCache.set(theme, byMode)
+  }
+  let rebuilt = byMode.get(isLight)
+  if (rebuilt === undefined) {
+    rebuilt = createTheme(
+      theme.name,
+      handleSectionInheritance(
+        (theme.themeInput ?? {}) as CustomThemeConfig,
+        isLight ? "light" : "dark"
+      )
+    )
+    byMode.set(isLight, rebuilt)
+  }
+  return rebuilt
+}
+
+/**
+ * The page's theme for a mode, resolved the way the page resolves its own: the
+ * first of these whose appearance matches the mode.
+ * 1. The app's Custom Theme Light or Dark.
+ * 2. The single custom theme, or a host-pushed active theme that replaces it.
+ * 3. That single theme's config applied to the mode's preset, as the page does
+ *    for shared `[theme]` values when a light or dark section exists.
+ * 4. The Light or Dark preset, including colors a host such as SiS injects.
+ *
+ * The appearance check matters because a theme built from shared light
+ * `[theme]` colors is light even when named Dark. Inside the sidebar, this
+ * returns that theme's sidebar theme when its appearance matches the mode, and
+ * the main theme otherwise.
  */
 function resolvePageTheme(
   isLight: boolean,
   { activeTheme, availableThemes }: PageThemes,
   inSidebar: boolean
 ): ThemeConfig {
-  const namedForMode = isLight
-    ? CUSTOM_THEME_LIGHT_NAME
-    : CUSTOM_THEME_DARK_NAME
-  const named = (name: string): ThemeConfig[] =>
-    [activeTheme, ...availableThemes].filter(theme => theme.name === name)
+  const matchesMode = (theme: ThemeConfig | undefined): theme is ThemeConfig =>
+    theme !== undefined && hasLightBackgroundColor(theme.emotion) === isLight
+  const named = (name: string): ThemeConfig | undefined =>
+    [activeTheme, ...availableThemes].find(theme => theme.name === name)
+  const single = named(CUSTOM_THEME_NAME)
   const resolved =
-    [...named(namedForMode), ...named(CUSTOM_THEME_NAME)].find(
-      theme => hasLightBackgroundColor(theme.emotion) === isLight
-    ) ?? (isLight ? getMergedLightTheme() : getMergedDarkTheme())
+    [
+      named(isLight ? CUSTOM_THEME_LIGHT_NAME : CUSTOM_THEME_DARK_NAME),
+      single,
+    ].find(matchesMode) ??
+    [single && rebuildForMode(single, isLight)].find(matchesMode) ??
+    (isLight ? getMergedLightTheme() : getMergedDarkTheme())
   if (!inSidebar) {
     return resolved
   }
@@ -281,14 +324,14 @@ function compositeOver(color: string, under: string): string {
  * Applies a scope's tokens on top of `base` and keeps every token the scope
  * doesn't affect.
  *
- * A derived color is recomputed only while the base still holds its default,
- * so customized link or chart colors are kept. Borders and fills follow the
+ * This recomputes a derived color only while the base still holds its default,
+ * so it keeps customized link and chart colors. Borders and fills follow the
  * `config.toml` rules through the shared helpers in `utils.ts`.
  *
  * `variantColors` returns the page's colors for a light or dark mode. A scope
- * that flips between light and dark takes unset text, accent, and chart palette
- * colors from it. `backdrop` is the enclosing surface color, which translucent
- * background colors are composited over.
+ * that flips between light and dark takes its unset text, accent, and chart
+ * palette colors from it. `backdrop` is the enclosing surface color, which
+ * translucent background colors composite over.
  */
 function patchEmotionTheme(
   base: EmotionTheme,
@@ -406,16 +449,20 @@ function patchEmotionTheme(
     colors.codeTextColor = tokens.codeTextColor ?? base.colors.codeTextColor
   }
 
+  // Widget borders stay on or off as set, or as the parent had them, and
+  // follow the scope's border color while on.
   if (tokens.showWidgetBorder === false) {
     delete colors.widgetBorderColor
   } else if (tokens.showWidgetBorder === true || colors.widgetBorderColor) {
     colors.widgetBorderColor = colors.borderColor
   }
 
-  // Palettes are normalized to rgb()/rgba(): ECharts can't interpolate the
+  // Normalize palettes to rgb()/rgba(), because ECharts can't interpolate the
   // four-argument hsl() form that the Python API accepts.
   ;(Object.keys(CHART_PALETTES) as ChartPaletteKey[]).forEach(key => {
-    const palette = validateChartColors(key, tokens[key] ?? [])
+    const palette = validateChartColors(key, tokens[key] ?? []).filter(
+      isUsableColor
+    )
     if (palette.length >= CHART_PALETTES[key]) {
       colors[key] = palette.map(color => toRgba(color))
     }
@@ -432,6 +479,16 @@ function patchEmotionTheme(
     ),
     linkUnderline: tokens.linkUnderline ?? base.linkUnderline,
   }
+}
+
+function pickTypography(
+  theme: EmotionTheme
+): Pick<
+  EmotionTheme,
+  "fonts" | "genericFonts" | "fontSizes" | "fontWeights" | "lineHeights"
+> {
+  const { fonts, genericFonts, fontSizes, fontWeights, lineHeights } = theme
+  return { fonts, genericFonts, fontSizes, fontWeights, lineHeights }
 }
 
 /**
@@ -461,8 +518,13 @@ export function resolveThemeOverride(
   const explicitBase = notNullOrUndefined(override.base)
   const pageTheme = (light: boolean): EmotionTheme =>
     resolvePageTheme(light, pageThemes, parent.inSidebar).emotion
+  // Fonts load page-wide, so a scope keeps the parent's typography even when
+  // an explicit `base` starts from another theme.
+  const base = explicitBase
+    ? { ...pageTheme(isLight), ...pickTypography(parent) }
+    : parent
   const patched = patchEmotionTheme(
-    explicitBase ? pageTheme(isLight) : parent,
+    base,
     values,
     light => pageTheme(light).colors,
     parent.colors.bgColor

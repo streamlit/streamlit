@@ -25,17 +25,21 @@ from streamlit.errors import StreamlitInvalidColorError
 # Ranges are checked in `is_theme_api_color`. Digits are ASCII only, and a decimal
 # point needs digits after it, as in CSS.
 _UNSIGNED_DECIMAL: Final = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+# CSS whitespace only. Python's `\s` also matches characters such as a
+# non-breaking space, which browsers reject.
+_CSS_WS: Final = r"[ \t\r\n\f]*"
 _THEME_API_HEX_RE: Final[re.Pattern[str]] = re.compile(
     r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE
 )
 _THEME_API_RGB_RE: Final[re.Pattern[str]] = re.compile(
-    r"rgba?\(\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*"
-    rf"(?:,\s*({_UNSIGNED_DECIMAL})\s*)?\)",
+    rf"rgba?\({_CSS_WS}([0-9]+){_CSS_WS},{_CSS_WS}([0-9]+){_CSS_WS},"
+    rf"{_CSS_WS}([0-9]+){_CSS_WS}(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
     re.IGNORECASE,
 )
 _THEME_API_HSL_RE: Final[re.Pattern[str]] = re.compile(
-    rf"hsla?\(\s*({_UNSIGNED_DECIMAL})\s*,\s*({_UNSIGNED_DECIMAL})%\s*,"
-    rf"\s*({_UNSIGNED_DECIMAL})%\s*(?:,\s*({_UNSIGNED_DECIMAL})\s*)?\)",
+    rf"hsla?\({_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%"
+    rf"{_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%{_CSS_WS}"
+    rf"(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
     re.IGNORECASE,
 )
 

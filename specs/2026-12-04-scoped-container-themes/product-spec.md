@@ -292,7 +292,14 @@ a light page:
      look light even when named Dark, so it is skipped for dark);
   2. the single custom theme, or a full theme pushed by an embedding host, which replaces it
      as it does on the page;
-  3. the preset for that mode, including colors a host such as SiS injects into it.
+  3. that single theme's settings applied to the mode's defaults, the way `[theme]` settings
+     apply to both `[theme.light]` and `[theme.dark]` (so a `[theme]` that sets only a primary
+     color still sets it for `base="dark"`, while one that sets a light background is skipped
+     for dark);
+  4. the preset for that mode, including colors a host such as SiS injects into it.
+
+  The scope keeps the enclosing theme's fonts and typography, because fonts load for the
+  whole page.
 
   Inside `st.sidebar`, it is the sidebar's theme for that mode, including `[theme.sidebar]`
   settings, unless the configured sidebar has the opposite appearance (a dark sidebar on a
