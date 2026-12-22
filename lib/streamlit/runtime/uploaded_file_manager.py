@@ -104,6 +104,12 @@ class UploadedFile(io.BytesIO):
         libraries that only accept file paths. This is a server-side path, not
         the user's original file location, which browsers don't share.
 
+        Reading ``path`` has a cost: Streamlit writes the whole file to disk,
+        and the copy takes up disk space in addition to the upload that
+        Streamlit keeps in memory. If a library accepts a file-like object or
+        bytes, pass this object or ``getvalue()`` instead, and use ``path``
+        only when a file path is required.
+
         Streamlit writes the copy to its own temporary directory the first
         time you read ``path`` in a session and returns the same path
         afterwards, including on reruns. Because each file gets its own
