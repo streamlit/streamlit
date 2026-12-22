@@ -380,6 +380,22 @@ def _is_within(path: Path, directory: Path) -> bool:
     return False
 
 
+def _venv_redirect_target(redirect_file: Path) -> Path | None:
+    """Return the environment folder that a PEP 832 ``.venv`` redirect file points to.
+
+    Return ``None`` for an empty or multi-line file, which the PEP treats as invalid.
+    """
+    lines = _read_lines(redirect_file)
+    if len(lines) != 1 or not lines[0]:
+        return None
+    # A relative path starts at the file's physical folder, even when `.venv`
+    # is a symlink to a redirect file elsewhere.
+    physical_dir = os.path.dirname(os.path.realpath(redirect_file))
+    # Resolving the target too gives a clean path in the output, and redirects
+    # to the same environment are checked once.
+    return Path(os.path.realpath(os.path.join(physical_dir, lines[0])))
+
+
 def _project_environments(dirs: list[Path], project_dir: Path) -> Iterator[_Candidate]:
     """Yield uv's selected environment, then those in the project and its parents."""
     # uv uses this instead of `.venv`, which may be stale or belong to another
@@ -393,7 +409,13 @@ def _project_environments(dirs: list[Path], project_dir: Path) -> Iterator[_Cand
     for directory in dirs:
         for name, marker in _ENV_DIRS:
             env_root = directory / name
-            if os.path.isdir(env_root) and (
+            if name == ".venv" and os.path.isfile(env_root):
+                # A missing target is still listed, so the error output shows
+                # where the file points.
+                target = _venv_redirect_target(env_root)
+                if target is not None:
+                    yield _env_candidate(".venv redirect", target)
+            elif os.path.isdir(env_root) and (
                 not marker or os.path.exists(env_root / marker)
             ):
                 yield _env_candidate(name, env_root)
@@ -480,7 +502,8 @@ def _candidates(project_dir: Path, deadline: float) -> Iterator[_Candidate]:
 
     1. ``$UV_PROJECT_ENVIRONMENT``, then environments in the project directory,
        its parent (for a shared environment, even above the git root), and any
-       further parents up to the git root.
+       further parents up to the git root. A ``.venv`` file stands for the
+       environment it redirects to.
     2. Environments that conda, Pipenv, and Poetry keep for the project.
     3. ``$VIRTUAL_ENV`` and ``$CONDA_PREFIX``. They come late because agent
        shells often have the agent's own environment activated.

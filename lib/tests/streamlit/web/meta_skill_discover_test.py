@@ -27,6 +27,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import sysconfig
 import time
 import venv
 from pathlib import Path
@@ -87,7 +88,9 @@ def discover() -> Iterator[ModuleType]:
 def _site_packages(env_root: Path) -> Path:
     if _IS_WINDOWS:
         return env_root / "Lib" / "site-packages"
-    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    # Free-threaded builds add a "t", as in `python3.14t`.
+    abi_thread = sysconfig.get_config_var("abi_thread") or ""
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}{abi_thread}"
     return env_root / "lib" / version / "site-packages"
 
 
@@ -179,6 +182,29 @@ def test_project_venv_wins_over_virtual_env(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert len(result.stdout.splitlines()) == 1
     assert os.path.samefile(result.stdout.strip(), project_skill)
+    assert result.stderr == ""
+
+
+def test_venv_redirect_file_selects_the_project_environment(tmp_path: Path) -> None:
+    """A PEP 832 `.venv` file leads to the project's environment, not the agent's."""
+    project = tmp_path / "app"
+    project.mkdir()
+    # discover.py runs from tmp_path, where this path would point outside
+    # tmp_path, so only resolving it from the file's folder finds the
+    # environment. Bytes keep the Windows line ending on every OS.
+    (project / ".venv").write_bytes(b"../envs/app\r\n")
+    _make_venv(tmp_path / "envs" / "app")
+    project_skill = _plant_streamlit(tmp_path / "envs" / "app")
+    agent_env = _env_without_interpreter(tmp_path / "agent-env")
+    _plant_streamlit(agent_env)
+
+    result = _run_discover(
+        "--project-dir", str(project), cwd=tmp_path, env={"VIRTUAL_ENV": str(agent_env)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert os.path.samefile(result.stdout.strip(), project_skill)
+    # No note that the skill came from outside the project.
     assert result.stderr == ""
 
 
@@ -494,6 +520,32 @@ def test_candidates_are_ordered_from_project_to_path(
         ("$CONDA_PREFIX", tmp_path / "conda", True),
         ("Python running this script", this_python.env_root, True),
     ]
+
+
+def test_venv_redirect_through_a_symlink_resolves_from_the_real_folder(
+    discover: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative redirect starts at the file's real folder, not at a link to it.
+
+    A missing target is still listed, and a file with only a newline is no redirect.
+    """
+    redirect = tmp_path / "config" / "app" / ".venv"
+    redirect.parent.mkdir(parents=True)
+    redirect.write_text("../../envs/app", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    try:
+        (project / ".venv").symlink_to(redirect)
+    except OSError:
+        pytest.skip("Creating symlinks needs extra privileges on this Windows setup.")
+    (tmp_path / ".venv").write_text("\n", encoding="utf-8")  # Invalid: no candidate.
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+
+    candidates = list(discover._project_environments([project, tmp_path], project))
+
+    assert [c.label for c in candidates] == [".venv redirect"]
+    canonical_root = discover._canonical_path(candidates[0].env_root)
+    assert canonical_root == discover._canonical_path(tmp_path / "envs" / "app")
 
 
 def test_project_at_the_git_root_also_searches_its_parent(
