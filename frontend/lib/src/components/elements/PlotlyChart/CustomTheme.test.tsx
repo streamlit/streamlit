@@ -97,13 +97,15 @@ describe("PlotlyChart CustomTheme", () => {
           chartCategoricalColors: ["#aa0000", "#00aa00"],
         },
       }
-      // #000001 to #000010 are CATEGORY_0 to CATEGORY_9, the colorway that
-      // the Python template sets.
+      // Mirror the ten colorway placeholders (#000001 to #000010) in
+      // streamlit_plotly_theme.py.
       const colorway = Array.from(
         { length: 10 },
         (_, index) => `#0000${String(index + 1).padStart(2, "0")}`
       )
+      // Plotly Express sets placeholders on traces, so cover those too.
       const spec = JSON.stringify({
+        data: [{ marker: { color: "#000003" } }],
         layout: { template: { layout: { colorway } } },
       })
       const result = replaceTemporaryColors(
@@ -112,9 +114,11 @@ describe("PlotlyChart CustomTheme", () => {
         "streamlit"
       )
 
-      expect(JSON.parse(result).layout.template.layout.colorway).toEqual(
+      const figure = JSON.parse(result)
+      expect(figure.layout.template.layout.colorway).toEqual(
         Array.from({ length: 5 }, () => ["#aa0000", "#00aa00"]).flat()
       )
+      expect(figure.data[0].marker.color).toBe("#aa0000")
     })
 
     it("replaces categorical colors for default theme", () => {

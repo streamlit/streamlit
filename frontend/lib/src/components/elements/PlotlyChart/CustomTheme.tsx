@@ -254,7 +254,8 @@ function replaceCategoricalColors(
 
   if (elementTheme === "streamlit") {
     const categoryColors = theme.colors.chartCategoricalColors
-    // A palette can have fewer than 10 colors, so the placeholders cycle through it.
+    // Reuse short palettes cyclically, as documented for
+    // theme.chartCategoricalColors (validated non-empty).
     const colorAt = (index: number): string =>
       categoryColors[index % categoryColors.length]
     spec = spec.replaceAll(CATEGORY_0, colorAt(0))
