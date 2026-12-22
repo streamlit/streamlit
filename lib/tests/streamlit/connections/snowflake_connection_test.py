@@ -1037,6 +1037,199 @@ class TestSnowflakeConnectionMethods:
         context_mod.get_active_session.assert_not_called()
 
 
+def _fake_snowpark_session(*, thread_safe: bool) -> MagicMock:
+    """Return a mock Snowpark session that reports whether it is thread-safe."""
+    session = MagicMock(name="snowpark-session")
+    session._conn._thread_safe_session_enabled = thread_safe
+    session._conn.is_closed.return_value = False
+    return session
+
+
+@contextmanager
+def _patched_session_builder(
+    *, in_sis: bool = False, thread_safe: bool = True
+) -> Generator[tuple[MagicMock, MagicMock, MagicMock], None, None]:
+    """Patch Snowpark so each ``Session.builder...create()`` returns a new fake session.
+
+    Yields the ``get_active_session`` mock, the ``Session.builder.configs`` mock
+    (called once per created session), and the ``watch_snowpark_session`` mock.
+    """
+    with (
+        _patched_snowpark(in_sis=in_sis) as (context_mod, session_mod),
+        patch(
+            "streamlit.connections.snowflake_connection.query_telemetry.watch_snowpark_session"
+        ) as watch,
+    ):
+        configs = session_mod.Session.builder.configs
+        configs.return_value.create.side_effect = lambda: _fake_snowpark_session(
+            thread_safe=thread_safe
+        )
+        yield context_mod.get_active_session, configs, watch
+
+
+class TestSnowflakeConnectionSessionReuse:
+    """``session()`` reuses one Snowpark session per connection when it is thread-safe."""
+
+    @pytest.fixture(autouse=True)
+    def _script_run_ctx_and_connect(self) -> Iterator[None]:
+        """Attach a script-run context and give each connect a new mock connection."""
+        with (
+            script_run_ctx_and_cleared_cache(),
+            patch.object(
+                SnowflakeConnection,
+                "_connect",
+                MagicMock(side_effect=lambda **_: MagicMock(name="connector")),
+            ),
+            patch.object(
+                SnowflakeCallersRightsConnection,
+                "_connect",
+                MagicMock(side_effect=lambda **_: MagicMock(name="connector")),
+            ),
+        ):
+            yield
+
+    def test_repeated_calls_return_same_session(self) -> None:
+        """Later calls return the first session and watch it for telemetry only once."""
+        with _patched_session_builder() as (_, configs, watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            assert conn.session() is first
+            assert conn.session() is first
+
+        configs.assert_called_once()
+        watch.assert_called_once_with(first)
+
+    def test_concurrent_first_calls_create_one_session(self) -> None:
+        """Threads calling ``session()`` at the same time share one new session."""
+        thread_count = 8
+        barrier = threading.Barrier(thread_count)
+        results: list[object] = []
+
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+
+            def slow_create() -> MagicMock:
+                # Give other threads time to reach the lock while this one creates.
+                threading.Event().wait(0.05)
+                return _fake_snowpark_session(thread_safe=True)
+
+            configs.return_value.create.side_effect = slow_create
+
+            def call_session() -> None:
+                barrier.wait()
+                results.append(conn.session())
+
+            threads = [
+                threading.Thread(target=call_session) for _ in range(thread_count)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        configs.assert_called_once()
+        assert len(results) == thread_count
+        assert all(result is results[0] for result in results)
+
+    def test_closed_session_is_replaced(self) -> None:
+        """A closed shared session is replaced with a new one."""
+        with _patched_session_builder() as (_, configs, watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            first._conn.is_closed.return_value = True
+
+            second = conn.session()
+            assert second is not first
+            assert conn.session() is second
+
+        assert configs.call_count == 2
+        assert watch.call_count == 2
+
+    def test_reset_connection_gets_new_session(self) -> None:
+        """After a reset, the session is rebuilt on the new connector connection."""
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            first = conn.session()
+            first_connection = conn._instance
+
+            conn.reset()
+            second = conn.session()
+
+        assert second is not first
+        assert conn._instance is not first_connection
+        assert [c.args[0] for c in configs.call_args_list] == [
+            {"connection": first_connection},
+            {"connection": conn._instance},
+        ]
+
+    @pytest.mark.parametrize(
+        "thread_safe_flag",
+        [
+            pytest.param(False, id="disabled"),
+            pytest.param(None, id="missing_attribute"),
+        ],
+    )
+    def test_without_thread_safe_sessions_each_call_creates_session(
+        self, thread_safe_flag: bool | None
+    ) -> None:
+        """Without thread-safe sessions, every call creates and watches a new session."""
+        with _patched_session_builder() as (_, configs, watch):
+
+            def create_session() -> MagicMock:
+                session = _fake_snowpark_session(thread_safe=False)
+                if thread_safe_flag is None:
+                    # Snowpark before 1.24.0 has no thread-safe session attribute.
+                    del session._conn._thread_safe_session_enabled
+                return session
+
+            configs.return_value.create.side_effect = create_session
+            conn = SnowflakeConnection("my_snowflake_connection")
+            sessions = [conn.session() for _ in range(3)]
+
+        assert len({id(session) for session in sessions}) == 3
+        assert configs.call_count == 3
+        assert watch.call_count == 3
+
+    def test_warehouse_sis_returns_active_session(self) -> None:
+        """In warehouse SiS, every call returns ``get_active_session()``."""
+        with _patched_session_builder(in_sis=True) as (
+            get_active_session,
+            configs,
+            watch,
+        ):
+            conn = SnowflakeConnection("my_snowflake_connection")
+            assert conn.session() == "active-session"
+            assert conn.session() == "active-session"
+
+        assert get_active_session.call_count == 2
+        configs.assert_not_called()
+        assert watch.call_count == 2
+
+    def test_callers_rights_connection_reuses_session_for_owner(self) -> None:
+        """A caller's rights connection reuses its session within the owner session."""
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+            first = conn.session()
+            assert conn.session() is first
+
+        configs.assert_called_once()
+
+    def test_callers_rights_session_is_not_shared_with_other_sessions(self) -> None:
+        """Another Streamlit session can't get the owner's cached Snowpark session."""
+        with _patched_session_builder() as (_, configs, _watch):
+            conn = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+            conn.session()
+
+            _set_current_session_id("other_session_id")
+            with pytest.raises(StreamlitAPIException) as exc_info:
+                conn.session()
+
+        assert (
+            exc_info.value.error_id == "snowflake-callers-rights-shared-across-sessions"
+        )
+        configs.assert_called_once()
+
+
 class TestSnowflakeConnectInSis:
     """Test ``_connect`` for Streamlit in Snowflake without the optional dependency."""
 

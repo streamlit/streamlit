@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from streamlit import logger
@@ -67,6 +68,14 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
     information. The docstring for ``SnowflakeConnection`` provides an overall
     description of the Snowflake connection types.
     """
+
+    def __init__(self, connection_name: str, **kwargs: Any) -> None:
+        self._session_lock = threading.Lock()
+        self._shared_session: Session | None = None
+        # The connector connection that ``_shared_session`` was built on. A reset or
+        # reconnect replaces ``_raw_instance``, which makes the session stale.
+        self._shared_session_connection: InternalSnowflakeConnection | None = None
+        super().__init__(connection_name, **kwargs)
 
     def query(
         self,
@@ -326,7 +335,30 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         return self._instance
 
     def session(self) -> Session:
-        """Create a new Snowpark session from this connection.
+        """Get the Snowpark session for this connection.
+
+        The connection creates one Snowpark session on the first call and
+        returns that same session from later calls, including calls from other
+        threads and from other users' sessions of the app. After
+        ``conn.reset()``, the next call creates a new session. In Streamlit in
+        Snowflake on warehouses, this returns the app's active session instead.
+
+        Call ``conn.session()`` wherever you need a session instead of storing
+        the session yourself, for example in ``st.session_state``. Don't close
+        the session: closing it also closes the connection for everyone using
+        it.
+
+        Because the session is shared by everyone using the connection,
+        session-level settings such as ``session.query_tag``, ``session.conf``,
+        ``session.add_import()``, and ``session.add_packages()`` apply to every
+        user of the app. Prefer per-call options where they exist, such as
+        ``statement_params`` on DataFrame actions or ``imports`` and
+        ``packages`` in ``session.udf.register()``.
+
+        Reusing the session requires Snowpark's thread-safe sessions, which are
+        available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
+        by the ``PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION`` parameter (on by
+        default). Without them, every call creates a new session.
 
         For information on how to use Snowpark sessions, see the
         `Snowpark developer guide
@@ -337,12 +369,12 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         Returns
         -------
         snowflake.snowpark.Session
-            A new Snowpark session for this connection.
+            The Snowpark session for this connection.
 
         Example
         -------
-        The following example creates a new Snowpark session and uses it to run
-        a query.
+        The following example gets the Snowpark session and uses it to run a
+        query.
 
         >>> import streamlit as st
         >>>
@@ -356,13 +388,31 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
 
         if running_in_sis():
             session = get_active_session()
-        else:
+            query_telemetry.watch_snowpark_session(session)
+            return session
+
+        connection = self._instance
+        with self._session_lock:
+            shared_session = self._shared_session
+            if (
+                shared_session is not None
+                and self._shared_session_connection is connection
+                and not shared_session._conn.is_closed()
+            ):
+                return shared_session
+
             session = cast(
                 "Session",
-                Session.builder.configs({"connection": self._instance}).create(),
+                Session.builder.configs({"connection": connection}).create(),
             )
-        query_telemetry.watch_snowpark_session(session)
-        return session
+            query_telemetry.watch_snowpark_session(session)
+            # Without thread-safe sessions, threads sharing a session also share
+            # its cursor and can read each other's results, so each call gets
+            # its own session instead.
+            if getattr(session._conn, "_thread_safe_session_enabled", False) is True:
+                self._shared_session = session
+                self._shared_session_connection = connection
+            return session
 
     def close(self) -> None:
         """Closes the underlying Snowflake connection."""
