@@ -33,6 +33,7 @@ from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
 from streamlit.runtime.caching.storage.local_disk_cache_storage import (
     LocalDiskCacheStorage,
 )
+from streamlit.runtime.stats import CACHE_MEMORY_FAMILY
 
 
 class InMemoryCacheStorageWrapperTest(unittest.TestCase):
@@ -341,3 +342,19 @@ class InMemoryCacheStorageWrapperTest(unittest.TestCase):
         ) as persist_get:
             assert wrapped_storage.get("a") == b"aa"
             persist_get.assert_called_once_with("a")
+
+
+def test_wrapper_metadata_properties_and_empty_stats() -> None:
+    """``max_size_bytes``, ``stats_families``, and empty ``get_stats`` reflect configuration."""
+    context = CacheStorageContext(
+        function_key="func-key",
+        function_display_name="func-display-name",
+        max_size_bytes=128,
+    )
+    wrapped_storage = InMemoryCacheStorageWrapper(
+        persist_storage=DummyCacheStorage(), context=context
+    )
+
+    assert wrapped_storage.max_size_bytes == 128
+    assert wrapped_storage.stats_families == (CACHE_MEMORY_FAMILY,)
+    assert wrapped_storage.get_stats() == {}

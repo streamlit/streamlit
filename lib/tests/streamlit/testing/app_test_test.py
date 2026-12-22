@@ -24,6 +24,8 @@ from streamlit.runtime import Runtime
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import RunDescriptor, ScriptRunnerEvent
 from streamlit.runtime.state.common import TESTING_KEY
+from streamlit.runtime.state.safe_session_state import SafeSessionState
+from streamlit.runtime.state.session_state import SessionState
 from streamlit.testing.v1 import AppTest, AppTestError, local_script_runner
 from streamlit.testing.v1.local_script_runner import LocalScriptRunner
 from streamlit.util import calc_hash
@@ -1747,5 +1749,49 @@ def test_session_state_dict_api_matches_filtered_state() -> None:
     del at.session_state["count"]
     with pytest.raises(AttributeError, match="missing not found in session_state"):
         _ = at.session_state.missing
+    with pytest.raises(AttributeError, match="missing not found in session_state"):
+        del at.session_state.missing
     assert "count" not in at.session_state
     assert "extra" not in at.session_state
+
+
+def test_app_test_sequence_protocol() -> None:
+    """``AppTest`` delegates ``len`` and indexing to its root element tree."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.text("hello")
+
+    at = AppTest.from_function(script).run()
+
+    assert len(at) == len(at._tree)
+    assert at[0] == at.main
+    assert at[1] == at.sidebar
+    with pytest.raises(KeyError):
+        _ = at[999]
+
+
+def test_local_script_runner_raises_for_missing_script(tmp_path: Path) -> None:
+    """``LocalScriptRunner`` raises ``FileNotFoundError`` for a missing script."""
+    missing = str(tmp_path / "does_not_exist.py")
+    session_state = SafeSessionState(SessionState(), lambda: None)
+
+    with pytest.raises(FileNotFoundError, match="File not found at"):
+        LocalScriptRunner(missing, session_state, PagesManager(missing))
+
+
+def test_local_script_runner_rejects_unexpected_event_sender(tmp_path: Path) -> None:
+    """``LocalScriptRunner`` raises and drops events emitted by an unexpected sender."""
+    script_path = tmp_path / "app.py"
+    script_path.write_text("import streamlit as st\n", encoding="utf-8")
+    session_state = SafeSessionState(SessionState(), lambda: None)
+    runner = LocalScriptRunner(
+        str(script_path), session_state, PagesManager(str(script_path))
+    )
+    try:
+        with pytest.raises(RuntimeError, match="Unexpected ScriptRunnerEvent sender!"):
+            runner.on_event.send(object(), event=ScriptRunnerEvent.SCRIPT_STARTED)
+        assert runner.events == []
+    finally:
+        runner._close_owned_event_loop()

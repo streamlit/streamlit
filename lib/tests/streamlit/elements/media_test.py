@@ -15,7 +15,8 @@
 """media.py unit tests that are common to st.audio + st.video"""
 
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 from unittest import mock
@@ -387,3 +388,59 @@ def test_parse_start_end_time_none_start_raises() -> None:
         param_name="start_time", param_value=None
     )
     assert str(exc_info.value) == expected
+
+
+@contextmanager
+def _mock_av_media_runtime(
+    url: str,
+) -> Generator[tuple[mock.MagicMock, mock.MagicMock], None, None]:
+    """Patch runtime and media-cache hooks for ``_marshall_av_media`` tests."""
+    mock_runtime = mock.MagicMock()
+    mock_runtime.media_file_mgr.add.return_value = url
+    with (
+        mock.patch("streamlit.elements.media.runtime.exists", return_value=True),
+        mock.patch(
+            "streamlit.elements.media.runtime.get_instance", return_value=mock_runtime
+        ),
+        mock.patch("streamlit.elements.media.caching.save_media_data") as mock_save,
+    ):
+        yield mock_runtime, mock_save
+
+
+def test_marshall_av_media_path_converts_to_str() -> None:
+    """``_marshall_av_media`` converts ``Path`` inputs to ``str`` before registering media."""
+    proto = VideoProto()
+    media_path = Path("dir/clip.mp4")
+
+    with _mock_av_media_runtime("/media/clip.mp4") as (mock_runtime, mock_save):
+        _marshall_av_media("coord", proto, media_path, "video/mp4")
+
+    mock_runtime.media_file_mgr.add.assert_called_once_with(
+        str(media_path), "video/mp4", "coord"
+    )
+    mock_save.assert_called_once_with(str(media_path), "video/mp4", "coord")
+    assert proto.url == "/media/clip.mp4"
+
+
+def test_marshall_av_media_buffered_reader_rewinds_and_reads_bytes(
+    tmp_path: Path,
+) -> None:
+    """``_marshall_av_media`` rewinds ``BufferedReader`` inputs to offset 0 before reading bytes."""
+    media_file = tmp_path / "clip.mp4"
+    payload = b"fake-mp4-bytes"
+    media_file.write_bytes(payload)
+    proto = VideoProto()
+
+    with (
+        media_file.open("rb") as reader,
+        _mock_av_media_runtime("/media/from-reader.mp4") as (mock_runtime, mock_save),
+    ):
+        # Advance the stream so the test verifies _marshall_av_media seeks back to 0.
+        assert reader.read(4) == b"fake"
+        _marshall_av_media("coord", proto, reader, "video/mp4")
+
+    mock_runtime.media_file_mgr.add.assert_called_once_with(
+        payload, "video/mp4", "coord"
+    )
+    mock_save.assert_called_once_with(payload, "video/mp4", "coord")
+    assert proto.url == "/media/from-reader.mp4"

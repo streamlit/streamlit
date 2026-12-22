@@ -14,11 +14,14 @@
 
 """download_button unit test."""
 
+from __future__ import annotations
+
 import io
 import mimetypes
 import os
 import tempfile
-from unittest.mock import patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, patch
 
 import pytest
 from parameterized import parameterized
@@ -28,8 +31,10 @@ from streamlit.elements.widgets.button import marshall_file
 from streamlit.proto.DownloadButton_pb2 import DownloadButton as DownloadButtonProto
 from streamlit.runtime import get_instance
 from streamlit.runtime.media_file_storage import MediaFileStorageError
-from streamlit.runtime.memory_media_file_storage import MemoryFile
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
+
+if TYPE_CHECKING:
+    from streamlit.runtime.memory_media_file_storage import MemoryFile
 
 
 class DownloadButtonTest(DeltaGeneratorTestCase):
@@ -481,3 +486,17 @@ class DownloadButtonTest(DeltaGeneratorTestCase):
         assert file_id not in mgr._deferred_callables
         with pytest.raises(MediaFileStorageError, match="not found"):
             mgr.execute_deferred(file_id)
+
+
+@pytest.mark.parametrize("deferred", [True, False], ids=["callable", "static_bytes"])
+def test_marshall_file_without_runtime_sets_empty_url(deferred: bool) -> None:
+    """In raw mode (no Runtime), ``marshall_file`` leaves url empty and never registers or calls the data callable."""
+    generate_data = MagicMock(return_value=b"deferred")
+    data = generate_data if deferred else b"static"
+    proto = DownloadButtonProto()
+    with patch("streamlit.runtime.exists", return_value=False):
+        marshall_file("0", data, proto, "text/plain")
+
+    assert proto.url == ""
+    assert not proto.HasField("deferred_file_id")
+    generate_data.assert_not_called()

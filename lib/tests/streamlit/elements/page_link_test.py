@@ -14,6 +14,7 @@
 
 """page_link unit tests."""
 
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -518,3 +519,25 @@ class PageLinkHelpInheritanceTest(DeltaGeneratorTestCase):
         c = self.get_delta_from_queue().new_element.page_link
         assert c.page_script_hash == "hash123"
         assert c.help == ""
+
+
+def test_page_link_without_script_run_ctx_skips_validation_and_enqueues_nothing() -> (
+    None
+):
+    """Without a ``ScriptRunContext``, ``st.page_link`` accepts an unregistered page and queues no delta."""
+    errors: list[BaseException] = []
+
+    def call_page_link() -> None:
+        try:
+            st.page_link("pages/unregistered.py")
+        except BaseException as ex:
+            errors.append(ex)
+
+    # A fresh thread never has a ScriptRunContext attached.
+    with patch("streamlit.delta_generator._enqueue_message") as mock_enqueue:
+        thread = threading.Thread(target=call_page_link)
+        thread.start()
+        thread.join()
+
+    assert errors == []
+    mock_enqueue.assert_not_called()

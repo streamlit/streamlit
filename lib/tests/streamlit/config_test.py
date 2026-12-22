@@ -37,6 +37,8 @@ from streamlit.errors import (
     StreamlitInvalidThemeError,
     StreamlitInvalidThemeSectionError,
 )
+from streamlit.logger import DEFAULT_LOG_MESSAGE
+from tests.testutil import patch_config_options
 
 SECTION_DESCRIPTIONS = copy.deepcopy(config._section_descriptions)
 CONFIG_OPTIONS = copy.deepcopy(config._config_options)
@@ -2972,3 +2974,55 @@ class ThemeInheritanceIntegrationTest(unittest.TestCase):
                 config.get_config_options()
 
             assert "Could not load theme file from URL" in str(cm.value)
+
+
+@pytest.mark.parametrize(
+    ("dev_mode", "expected_format"),
+    [
+        pytest.param(True, DEFAULT_LOG_MESSAGE, id="dev_mode_enabled"),
+        pytest.param(False, "%(asctime)s %(message)s", id="dev_mode_disabled"),
+    ],
+)
+def test_logger_message_format_respects_development_mode(
+    dev_mode: bool, expected_format: str
+) -> None:
+    """``logger.messageFormat`` default switches based on ``global.developmentMode``."""
+    with patch_config_options({"global.developmentMode": dev_mode}):
+        assert config._logger_message_format.value == expected_format
+
+
+def test_logger_enable_rich_returns_false_when_rich_import_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``logger.enableRich`` falls back to ``False`` if importing ``rich`` fails."""
+    # Setting sys.modules["rich"] = None causes `import rich` to raise ModuleNotFoundError.
+    monkeypatch.setitem(sys.modules, "rich", None)
+    get_val_func = config._logger_enable_rich._get_val_func
+    assert get_val_func is not None
+    # Bypass @util.memoize so the getter re-imports rich under the monkeypatch.
+    unwrapped = get_val_func.__wrapped__
+    assert unwrapped() is False
+
+
+def test_get_config_options_returns_populated_options_after_acquiring_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Double-checked locking returns options populated by another thread before lock entry."""
+    populated_options = {"sentinel": ConfigOption("sentinel.opt")}
+
+    class _PopulatingLock:
+        def __enter__(self) -> None:
+            # Restored on teardown by the monkeypatch on config._config_options below.
+            config._config_options = populated_options
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(config, "_config_options", None)
+    monkeypatch.setattr(config, "_config_lock", _PopulatingLock())
+
+    with patch.object(config, "get_config_files") as mock_get_files:
+        result = config.get_config_options(force_reparse=False)
+
+    assert result is populated_options
+    mock_get_files.assert_not_called()

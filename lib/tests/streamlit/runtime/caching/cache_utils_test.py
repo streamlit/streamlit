@@ -33,6 +33,7 @@ from streamlit.runtime.caching.cache_errors import (
     UnevaluatedDataFrameError,
     UnserializableReturnValueError,
 )
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     BoundCachedFunc,
@@ -548,3 +549,20 @@ def test_background_refresh_scheduling_error_serves_stale_and_releases_lock(
         assert load() == 1
 
     mock_submit.assert_called_once()
+
+
+def test_base_cache_classify_miss_defaults_to_new() -> None:
+    """A ``Cache`` subclass that does not override ``classify_miss`` reports ``"new"``."""
+
+    class _MinimalCache(Cache[int]):
+        def read_result(self, value_key: str) -> CachedResult[int]:
+            raise CacheKeyNotFoundError(value_key)
+
+        def write_result(self, value_key: str, value: int, messages: list[Any]) -> None:
+            pass
+
+        def _clear(self, key: str | None = None) -> None:
+            pass
+
+    cache = _MinimalCache()
+    assert cache.classify_miss("any-key") == CacheMissClassification("new")

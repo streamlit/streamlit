@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import tempfile
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
 import numpy as np
@@ -41,11 +42,13 @@ from streamlit.testing.v1.element_tree import (
     AudioInput,
     BlockList,
     CameraInput,
+    Card,
     DateTimeInput,
     EChartsChart,
     ElementList,
     ElementTree,
     FileUploader,
+    Grid,
     Help,
     Html,
     LinkButton,
@@ -57,6 +60,7 @@ from streamlit.testing.v1.element_tree import (
     _form_clear_flags,
     _format_value_for_widget,
     _has_pending_value,
+    _is_dotted_name,
     _submitted_form_ids,
     _use_form_clear_defaults,
     get_widget_state,
@@ -4941,3 +4945,106 @@ def test_container_excludes_card_internals() -> None:
     assert {node.key for node in at.container} == {"nested"}
     assert len(at.card) == 1
     assert [t.value for t in at.card[0].text] == ["inside", "nested"]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected"),
+    [
+        pytest.param("", False, id="empty"),
+        pytest.param("pkg.fn", True, id="dotted-identifier"),
+        pytest.param("outer.<locals>.inner", True, id="nested-locals"),
+        pytest.param("pkg..fn", False, id="empty-segment"),
+        pytest.param("123.fn", False, id="leading-digit"),
+    ],
+)
+def test_is_dotted_name(prefix: str, expected: bool) -> None:
+    """``_is_dotted_name`` validates dotted identifiers including ``<locals>``."""
+    assert _is_dotted_name(prefix) is expected
+
+
+@pytest.mark.parametrize(
+    ("field_name", "widget_cls"),
+    [
+        pytest.param("audio_input", AudioInput, id="audio-input"),
+        pytest.param("camera_input", CameraInput, id="camera-input"),
+        pytest.param("file_uploader", FileUploader, id="file-uploader"),
+    ],
+)
+def test_file_widgets_with_missing_session_state_register_no_files(
+    field_name: str, widget_cls: type[AudioInput | CameraInput | FileUploader]
+) -> None:
+    """File widgets return no files when the root session state is absent."""
+    msg = _element_msg(0)
+    widget_id = f"$$ID-{field_name}-None"
+    getattr(msg.delta.new_element, field_name).id = widget_id
+    tree = parse_tree_from_messages([msg])
+    tree._runner = cast("Any", SimpleNamespace(_session_state=None))
+
+    widget = tree.main[0]
+
+    assert isinstance(widget, widget_cls)
+    assert widget._get_files_to_register() == []
+    widget_state = widget._widget_state
+    assert widget_state.id == widget_id
+    assert widget_state.WhichOneof("value") is None
+
+
+def test_selectbox_index_with_empty_options_and_pending_value() -> None:
+    """An empty selectbox reports index 0 once a non-None value is staged."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.selectbox("Empty", [])
+
+    at = AppTest.from_function(script).run()
+    sb = at.selectbox[0]
+
+    assert sb.options == []
+    assert sb.index is None
+
+    sb.select("custom")
+    assert sb.index == 0
+    assert sb._widget_state.WhichOneof("value") is None
+
+
+def test_grid_and_card_size_gap_and_alignment_variants() -> None:
+    """Grid and Card reconstruct rem/content sizes, fallback gaps, and bottom alignment."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.grid(vertical_alignment="bottom", key="bottom_grid")
+        st.card("Compact", width="content", key="compact_card")
+
+    at = AppTest.from_function(script).run()
+    assert at.grid(key="bottom_grid").vertical_alignment == "bottom"
+    assert at.card(key="compact_card").width == "content"
+
+    msg = _element_msg(0)
+    block = msg.delta.add_block
+    block.grid_container.vertical_alignment = (
+        BlockProto.GridContainer.VerticalAlignment.BOTTOM
+    )
+    block.width_config.rem_width = 12.5
+    block.height_config.rem_height = 8.0
+
+    grid = parse_tree_from_messages([msg]).main[0]
+
+    assert isinstance(grid, Grid)
+    assert grid.gap == "small"
+    assert grid.width == 12.5
+    assert grid.height == 8.0
+    assert grid.vertical_alignment == "bottom"
+
+
+def test_card_header_extras_raises_when_slot_block_is_missing() -> None:
+    """Accessing ``header_extras`` on a card without that child block raises ``TypeError``."""
+    msg = _element_msg(0)
+    msg.delta.add_block.card.label = "Bare"
+
+    card = parse_tree_from_messages([msg]).main[0]
+
+    assert isinstance(card, Card)
+    with pytest.raises(TypeError, match="Card header_extras is missing"):
+        _ = card.header_extras

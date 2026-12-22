@@ -22,7 +22,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import streamlit as st
+from streamlit.elements.lib.dialog import Dialog
 from streamlit.errors import StreamlitAPIException
+from streamlit.proto.Block_pb2 import Block as BlockProto
 from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.runtime.fragment import MemoryFragmentStorage, _FragmentLifetime
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
@@ -177,3 +179,28 @@ class DialogDeltaPathTest(DeltaGeneratorTestCase):
         assert dialog_paths[0] == [*wrapper_paths[0], 0]
         # The re-send from open() must target the dialog block, not the wrapper.
         assert dialog_paths[-1] == dialog_paths[0]
+
+
+def test_dialog_update_without_script_run_ctx_skips_enqueue() -> None:
+    """``Dialog.open()`` and ``close()`` update local proto without enqueueing when no context exists."""
+    dialog = Dialog(
+        root_container=RootContainer.EVENT,
+        cursor=None,
+        parent=None,
+        block_type="dialog",
+    )
+    proto = BlockProto()
+    proto.dialog.title = "Test"
+    dialog._current_proto = proto
+    dialog._delta_path = [RootContainer.EVENT, 0]
+
+    with (
+        patch("streamlit.elements.lib.dialog.get_script_run_ctx", return_value=None),
+        patch("streamlit.elements.lib.dialog.enqueue_message") as mock_enqueue,
+    ):
+        dialog.open()
+        assert dialog._current_proto.dialog.is_open is True
+        dialog.close()
+        assert dialog._current_proto.dialog.is_open is False
+
+    mock_enqueue.assert_not_called()

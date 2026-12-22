@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, ClassVar
 from unittest import mock
 from unittest.mock import MagicMock, Mock, patch
@@ -40,10 +41,13 @@ from streamlit.elements.lib.built_in_chart_utils import _PROTECTION_SUFFIX
 from streamlit.elements.vega_charts import (
     VegaLiteState,
     VegaLiteStateSerde,
+    _convert_altair_to_vega_lite_spec,
     _extract_selection_parameters,
+    _is_geojson_or_topojson_payload,
     _parse_selection_mode,
     _reset_counter_pattern,
     _stabilize_vega_json_spec,
+    _to_arrow_dataset,
     arrow_buffers,
     loads_data_from_url,
 )
@@ -1999,8 +2003,6 @@ class VegaLiteChartTest(DeltaGeneratorTestCase):
     def test_geojson_hash_rejects_non_json_types(self) -> None:
         """GeoJSON hashing uses the same JSON serialization as spec transport."""
         import numpy as np
-
-        from streamlit.elements.vega_charts import _to_arrow_dataset
 
         payload = {
             "type": "FeatureCollection",
@@ -5118,3 +5120,117 @@ def test_arrow_buffers_lists_inline_and_named_datasets() -> None:
 def test_loads_data_from_url_at_any_depth(spec: Any, expected: bool) -> None:
     """A URL anywhere a Vega-Lite spec takes data counts; a value named url does not."""
     assert loads_data_from_url(spec) is expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}},
+            True,
+            id="geojson-feature",
+        ),
+        pytest.param(
+            {"type": "GeometryCollection", "geometries": []},
+            True,
+            id="geojson-geometry-collection",
+        ),
+        pytest.param(
+            {"type": "Point", "coordinates": [1, 2]},
+            True,
+            id="geojson-point",
+        ),
+        pytest.param(
+            {"type": "Feature", "properties": {"id": 1}},
+            False,
+            id="feature-without-geometry",
+        ),
+        pytest.param(
+            {"type": "GeometryCollection", "features": []},
+            False,
+            id="geometry-collection-without-geometries",
+        ),
+        pytest.param(
+            {"type": "Point", "x": 1},
+            False,
+            id="point-without-coordinates",
+        ),
+    ],
+)
+def test_is_geojson_or_topojson_payload(payload: Any, expected: bool) -> None:
+    """GeoJSON Feature, GeometryCollection, and geometry types require their structural keys."""
+    assert _is_geojson_or_topojson_payload(payload) is expected
+
+
+def test_to_arrow_dataset_stores_geojson_unflattened_and_tabular_as_arrow() -> None:
+    """``_to_arrow_dataset`` stores GeoJSON payloads raw by JSON hash and tabular data as Arrow bytes."""
+    datasets: dict[str, Any] = {}
+    geo_payload = copy.deepcopy(_TWO_POLYGON_FEATURE_COLLECTION)
+    geo_ref = _to_arrow_dataset(geo_payload, datasets)
+    expected_geo_name = calc_hash(
+        json.dumps(_TWO_POLYGON_FEATURE_COLLECTION, sort_keys=True)
+    )
+    assert geo_ref == {"name": expected_geo_name}
+    assert datasets[expected_geo_name] is geo_payload
+    assert geo_payload == _TWO_POLYGON_FEATURE_COLLECTION
+
+    table_ref = _to_arrow_dataset(df1, datasets)
+    assert isinstance(datasets[table_ref["name"]], bytes)
+
+
+def test_convert_altair_to_vega_lite_spec_uses_legacy_themes_before_5_5() -> None:
+    """Altair < 5.5.0 falls back to ``alt.themes`` instead of ``alt.theme``."""
+    chart = alt.Chart(df1).mark_bar().encode(x="a", y="b")
+    mock_themes = MagicMock()
+    mock_themes.active = "default"
+    mock_themes.enable.return_value = nullcontext()
+
+    with (
+        patch(
+            "streamlit.elements.vega_charts.type_util.is_altair_version_less_than",
+            return_value=True,
+        ),
+        # Inject into alt.__dict__ directly to avoid triggering Altair's
+        # module-level __getattr__ deprecation warning for alt.themes.
+        patch.dict(alt.__dict__, {"themes": mock_themes}),
+    ):
+        spec = _convert_altair_to_vega_lite_spec(chart)
+
+    mock_themes.enable.assert_called_once_with("none")
+    assert "datasets" in spec
+    assert len(spec["datasets"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("invoke", "expected_error_id"),
+    [
+        pytest.param(
+            lambda: st.bar_chart(df1, stack=False),
+            "altair4-grouped-bar-not-supported",
+            id="unstacked-bar-chart",
+        ),
+        pytest.param(
+            lambda: st.altair_chart(
+                alt.Chart(df1).mark_bar().encode(x="a", y="b"),
+                on_select="rerun",
+            ),
+            "altair4-selections-not-supported",
+            id="altair-chart-selection",
+        ),
+    ],
+)
+def test_altair_5_features_raise_on_altair_4(
+    invoke: Callable[[], object],
+    expected_error_id: str,
+) -> None:
+    """Altair 5-only features raise an explicit upgrade error on Altair < 5.0.0."""
+    with (
+        patch(
+            "streamlit.elements.vega_charts.type_util.is_altair_version_less_than",
+            return_value=True,
+        ),
+        pytest.raises(StreamlitAPIException, match=r"Altair 4\.x") as exc_info,
+    ):
+        invoke()
+
+    assert exc_info.value.error_id == expected_error_id

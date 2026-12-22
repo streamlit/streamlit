@@ -1000,3 +1000,20 @@ class WidgetWritesTest(SnapshotCase):
             assert error.code == "invalid_value"
             for text in (error.message, str(error.__cause__)):
                 assert not any(secret in text for secret in secrets), text
+
+    def test_temporal_slider_serializer_failure_raises_invalid_value(self) -> None:
+        """A temporal slider whose serializer fails raises ``invalid_value``."""
+        st.slider("Day", value=dt.date(2026, 1, 2), key="day_slider")
+        element_id = self._element_id("day_slider")
+        metadata = self._session_state()._new_widget_state.widget_metadata[element_id]
+
+        def failing_serializer(_val: Any) -> Any:
+            raise OverflowError("out of range")
+
+        broken_metadata = replace(metadata, serializer=failing_serializer)
+
+        with pytest.raises(AgentRequestError) as raised:
+            widget_writes._temporal_to_wire("day_slider", broken_metadata, "2026-01-03")
+
+        assert raised.value.code == "invalid_value"
+        assert "day_slider" in raised.value.message

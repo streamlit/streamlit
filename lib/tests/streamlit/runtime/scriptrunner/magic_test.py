@@ -346,3 +346,12 @@ this_is_the_last_expr();
 
         with patch_config_options({"magic.displayLastExprIfNoSemicolon": False}):
             self._testCode(CODE_WITH_SEMICOLON, 0)
+
+
+def test_display_last_expr_handles_empty_script() -> None:
+    """An empty script with ``displayLastExprIfNoSemicolon`` enabled produces no magic nodes."""
+    with patch_config_options({"magic.displayLastExprIfNoSemicolon": True}):
+        tree = magic.add_magic("# only a comment\n", "./")
+
+    assert len(tree.body) == 1
+    assert isinstance(tree.body[0], ast.Import)

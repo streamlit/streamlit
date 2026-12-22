@@ -2516,3 +2516,44 @@ class SegmentedControlOnChangeModeTest(DeltaGeneratorTestCase):
         st.segmented_control("same label", ["a", "b"], on_change="rerun")
         with pytest.raises(StreamlitDuplicateElementId):
             st.segmented_control("same label", ["a", "b"], on_change="ignore")
+
+
+def test_single_select_serde_stale_value_falls_back_to_default() -> None:
+    """Single-select serde falls back to ``default_option_index`` when wire value is stale."""
+    serde = _SingleSelectButtonGroupSerde[str](
+        ["a", "b"],
+        formatted_options=["a", "b"],
+        formatted_option_to_option_index={"a": 0, "b": 1},
+        default_option_index=1,
+    )
+    assert serde.deserialize(["stale"]) == "b"
+
+
+def test_multi_select_serde_all_stale_values_fall_back_to_default() -> None:
+    """Multi-select serde falls back to ``default_option_indices`` when all wire values are stale."""
+    serde = _MultiSelectButtonGroupSerde[str](
+        ["a", "b", "c"],
+        formatted_options=["a", "b", "c"],
+        formatted_option_to_option_index={"a": 0, "b": 1, "c": 2},
+        default_option_indices=[0, 2],
+    )
+    assert serde.deserialize(["stale1", "stale2"]) == ["a", "c"]
+
+
+def test_pills_resets_invalid_session_state_value_to_default() -> None:
+    """``st.pills`` resets a session-state value not present in ``options`` back to ``default``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        if "pills_key" not in st.session_state:
+            st.session_state["pills_key"] = "stale_option"
+
+        result = st.pills("Choose", ["a", "b"], default="b", key="pills_key")
+        st.write(f"result={result}")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    assert at.session_state["pills_key"] == "b"
+    assert at.markdown[0].value == "result=b"

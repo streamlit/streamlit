@@ -7059,3 +7059,43 @@ def test_clear_resets_the_pending_client_value_sets() -> None:
 
 
 # endregion Client value boundary
+
+
+def test_dispatch_trigger_callbacks_handles_missing_metadata_key_error() -> None:
+    """Missing widget metadata during JSON trigger deserialization skips callbacks cleanly."""
+    called: list[str] = []
+    ss = SessionState()
+    wid = "w-trig-no-meta"
+    ws = WidgetStateProto(id=wid)
+    ws.json_trigger_value = json.dumps({"event": "submit"})
+    ss._new_widget_state.set_widget_from_proto(ws)
+    metadata = WidgetMetadata(
+        id=wid,
+        deserializer=lambda s: json.loads(s) if s else None,
+        serializer=lambda v: v,
+        value_type="json_trigger_value",
+        callbacks={"submit": lambda: called.append("submit")},
+    )
+
+    ss._dispatch_trigger_callbacks(_CallbackRerunVotes(), wid, metadata, (), {})
+
+    assert called == []
+
+
+def test_dispatch_json_change_callbacks_noops_without_callbacks() -> None:
+    """``_dispatch_json_change_callbacks`` returns immediately when no callbacks exist."""
+    ss = SessionState()
+    ss._old_state["w-json-no-cb"] = {"removed_key": 1}
+    metadata = WidgetMetadata(
+        id="w-json-no-cb",
+        deserializer=lambda s: s,
+        serializer=lambda v: v,
+        value_type="json_value",
+        callbacks=None,
+    )
+    votes = _CallbackRerunVotes()
+
+    ss._dispatch_json_change_callbacks(votes, "w-json-no-cb", metadata, (), {})
+
+    assert votes.pending_reruns == []
+    assert votes.wants_interaction_default is False

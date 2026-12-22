@@ -273,3 +273,18 @@ class TestParseFontsWithSource:
             updated_msg.font_sources[0].source_url
             == "https://fonts.googleapis.com/css2?family=Inter&display=swap"
         )
+
+
+def test_parse_fonts_with_non_url_source_omits_font_source() -> None:
+    """A colon-separated font config whose suffix is not a valid URL keeps only the font name."""
+    msg = CustomThemeConfig()
+    updated_msg = parse_fonts_with_source(
+        msg,
+        body_font_config="Inter:not-a-valid-url",
+        code_font_config=None,
+        heading_font_config=None,
+        section="theme",
+    )
+
+    assert updated_msg.body_font == "Inter"
+    assert len(updated_msg.font_sources) == 0

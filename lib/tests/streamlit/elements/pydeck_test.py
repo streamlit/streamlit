@@ -1050,3 +1050,19 @@ class TestPreparePydeckForJson:
 
         # Should not raise
         deck_gl_json_chart._prepare_pydeck_for_json(deck)
+
+
+def test_pydeck_state_wraps_plain_selection_dict_and_other_keys() -> None:
+    """``PydeckState`` wraps a plain ``selection`` dict once and delegates other keys to the base getter."""
+    state = PydeckState(
+        {
+            "selection": {"indices": {"layer": [0]}, "objects": {}},
+            "other": 7,
+        }
+    )
+    selection = state["selection"]
+    assert isinstance(selection, PydeckSelectionState)
+    assert state["selection"] is selection
+    assert state["other"] == 7
+    with pytest.raises(KeyError):
+        _ = state["missing"]

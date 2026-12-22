@@ -654,6 +654,15 @@ class GetUploadFilesTest(DeltaGeneratorTestCase):
         result = _get_upload_files(proto)
         assert len(result) == 0
 
+    def test_get_upload_files_returns_deleted_file_when_missing_from_mgr(self) -> None:
+        """``_get_upload_files`` returns ``DeletedFile`` entries for files absent from ``uploaded_file_mgr``."""
+        proto = FileUploaderStateProto()
+        file_info = proto.uploaded_file_info.add()
+        file_info.file_id = "missing-file-id"
+
+        result = _get_upload_files(proto)
+        assert result == [DeletedFile("missing-file-id")]
+
 
 class UploadedFilePathTest(DeltaGeneratorTestCase):
     """Test UploadedFile.path on files returned by st.file_uploader."""

@@ -27,6 +27,8 @@ from streamlit.elements.plotly_chart import (
     PlotlyMixin,
     PlotlySelectionState,
     PlotlyState,
+    _expand_typed_arrays,
+    _plotly_data,
     _resolve_content_height,
     _resolve_content_width,
 )
@@ -866,3 +868,59 @@ def test_plotly_state_wraps_plain_selection_dict_and_other_keys() -> None:
     assert isinstance(selection, PlotlySelectionState)
     assert state["selection"] is selection
     assert state["other"] == 3
+
+
+@pytest.mark.parametrize(
+    "spec_json",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("{not valid json", id="malformed-json"),
+    ],
+)
+def test_plotly_data_returns_none_for_unparseable_spec(spec_json: str) -> None:
+    """``_plotly_data`` returns ``None`` when the spec JSON cannot be parsed."""
+    assert _plotly_data(spec_json) is None
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("plotly_dark", id="string-template-name"),
+        pytest.param({"data": {"bar": []}}, id="dict-template-without-layout"),
+        pytest.param({"layout": "invalid"}, id="dict-template-with-non-dict-layout"),
+    ],
+)
+def test_plotly_data_strips_template_without_layout_dict(template: object) -> None:
+    """``_plotly_data`` omits ``layout.template`` when it does not contain a ``layout`` dict."""
+    spec_json = json.dumps(
+        {"data": [], "layout": {"title": "Sales", "template": template}}
+    )
+    result = _plotly_data(spec_json)
+
+    assert result is not None
+    assert "template" not in result["spec"]["layout"]
+    assert result["spec"]["layout"]["title"] == "Sales"
+    assert result["spec_omitted"] == ["layout.template"]
+    assert result["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        pytest.param({"dtype": "not_a_dtype", "bdata": "AAAA"}, id="invalid-dtype"),
+        pytest.param(
+            {"dtype": "f8", "bdata": "!!!invalid-b64!!!"}, id="invalid-base64"
+        ),
+        pytest.param(
+            {"dtype": "f8", "bdata": "AAAAAAAAAAA=", "shape": "2, 2"}, id="bad-shape"
+        ),
+    ],
+)
+def test_expand_typed_arrays_keeps_malformed_entry_unchanged(
+    malformed: dict[str, str],
+) -> None:
+    """``_expand_typed_arrays`` leaves malformed Plotly ``bdata`` dicts unchanged instead of raising."""
+    payload = {"data": [{"x": malformed}]}
+    expected = copy.deepcopy(payload)
+    result = _expand_typed_arrays(payload)
+    assert result == expected
