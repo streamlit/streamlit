@@ -356,8 +356,7 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         ``packages`` in ``session.udf.register()``. If you need a session of
         your own, create one with
         ``Session.builder.configs({"connection": conn.raw_connection}).create()``
-        once, for example in an ``st.cache_resource`` function, not on every
-        rerun.
+        once rather than on every rerun.
 
         Reusing the session requires Snowpark's thread-safe sessions, which are
         available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
