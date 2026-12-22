@@ -258,18 +258,8 @@ class WStates(MutableMapping[str, Any]):
 
         ``wire_field`` is the field it arrived in. Serializing the value again
         writes to that field, such as a Components v1 value's bytes_value,
-        which the registered json_value cannot hold. A number sent for a
-        numeric ``value_type`` goes back to ``value_type`` instead, because the
-        deserializer can return a number the arrival field cannot hold, such as
-        the float default of a float ``st.number_input`` sent an int_value.
+        which the registered json_value cannot hold.
         """
-        metadata = self.widget_metadata.get(widget_id)
-        if (
-            metadata is not None
-            and wire_field in widget_checks.NUMERIC_FIELDS
-            and metadata.value_type in widget_checks.NUMERIC_FIELDS
-        ):
-            wire_field = None
         self.states[widget_id] = Value(value, wire_field)
 
     def drop(self, widget_id: str) -> None:

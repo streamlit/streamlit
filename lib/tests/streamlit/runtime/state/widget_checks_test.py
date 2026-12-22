@@ -149,46 +149,6 @@ def test_a_field_the_widget_does_not_read_is_wrong_type(
     deserializer.assert_not_called()
 
 
-_PAIRED: dict[ValueFieldName, ValueFieldName] = {
-    "double_value": "int_value",
-    "int_value": "double_value",
-    "double_array_value": "int_array_value",
-    "int_array_value": "double_array_value",
-}
-
-
-@pytest.mark.parametrize(
-    ("value_type", "state", "accepted"),
-    [
-        ("double_value", _state(int_value=2**53), True),
-        ("double_value", _state(int_value=-(2**53)), True),
-        ("double_value", _state(int_value=2**53 + 1), False),
-        ("int_value", _state(double_value=3.0), True),
-        ("int_value", _state(double_value=float(2**54)), False),
-        ("int_value", _state(double_value=float("nan")), False),
-        ("int_value", _state(double_value=float("inf")), False),
-        ("double_array_value", _state(int_array_value=[1, 2**53]), True),
-        ("double_array_value", _state(int_array_value=[1, 2**53 + 1]), False),
-        ("int_array_value", _state(double_array_value=[1.0, 2.0]), True),
-        # The registered field itself has no precision limit.
-        ("int_value", _state(int_value=2**60), True),
-    ],
-)
-def test_listed_numeric_fields_are_interchangeable_within_double_precision(
-    value_type: ValueFieldName, state: WidgetStateProto, accepted: bool
-) -> None:
-    """A widget that lists an int and a double field gets each within ±2**53."""
-    metadata = _metadata(
-        value_type,
-        accepted_value_fields=frozenset({value_type, _PAIRED[value_type]}),
-    )
-
-    result = check_client_value(state, metadata=metadata, previous=None)
-
-    kind = None if result.violation is None else result.violation.kind
-    assert kind == (None if accepted else "wrong_type")
-
-
 @pytest.mark.parametrize(
     ("value_type", "state"),
     [
@@ -200,7 +160,7 @@ def test_listed_numeric_fields_are_interchangeable_within_double_precision(
 def test_a_numeric_field_the_widget_does_not_list_is_wrong_type(
     value_type: ValueFieldName, state: WidgetStateProto
 ) -> None:
-    """Only a widget whose frontend sends both numeric fields accepts the other one.
+    """A number in another numeric field is refused, like any other field.
 
     A slider's serializer writes doubles, so an int array kept for it could not
     be serialized for the next rerun.

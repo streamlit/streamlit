@@ -221,8 +221,7 @@ class WStateTests(unittest.TestCase):
     def test_getitem_serialized(self):
         assert isinstance(self.wstates.states["widget_id_1"], Serialized)
         assert self.wstates["widget_id_1"] == "5"
-        # A number for a numeric value_type keeps no arrival field.
-        assert self.wstates.states["widget_id_1"] == Value("5")
+        assert self.wstates.states["widget_id_1"] == Value("5", "int_value")
 
     def test_getitem_keeps_the_registered_value_type(self) -> None:
         """Reading a value that arrived in another field leaves value_type alone."""
@@ -231,28 +230,7 @@ class WStateTests(unittest.TestCase):
 
         assert self.wstates["widget_id_1"] == "5.0"
         assert self.wstates.widget_metadata["widget_id_1"].value_type == "int_value"
-        assert self.wstates.states["widget_id_1"] == Value("5.0")
-
-    def test_get_serialized_writes_a_number_to_the_registered_field(self) -> None:
-        """A number sent in another numeric field is serialized to value_type.
-
-        An int_value field cannot hold the float a float number input's
-        deserializer returns for an out-of-range int.
-        """
-        self.wstates.set_widget_metadata(
-            WidgetMetadata(
-                id="number",
-                deserializer=lambda x: x,
-                serializer=identity,
-                value_type="double_value",
-            )
-        )
-        self.wstates.cache_value("number", 5.5, "int_value")
-
-        serialized = self.wstates.get_serialized("number")
-
-        assert serialized.WhichOneof("value") == "double_value"
-        assert serialized.double_value == 5.5
+        assert self.wstates.states["widget_id_1"] == Value("5.0", "double_value")
 
     def test_get_serialized_component_bytes(self) -> None:
         """A Components v1 value that arrived as bytes is serialized as bytes."""

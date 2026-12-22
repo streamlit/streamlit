@@ -126,37 +126,22 @@ def test_a_refused_value_resyncs_a_widget_at_its_default() -> None:
     assert "changes" not in at.session_state
 
 
-def _switching_number_app() -> None:
+def _number_app() -> None:
     import streamlit as st
 
-    if st.checkbox("Decimal", key="decimal"):
-        st.number_input("Amount", 0.0, 10.0, 5.5, key="amount")
-    else:
-        st.number_input("Amount", 0, 100, 50, key="amount")
+    st.number_input("Amount", 0, 100, 50, key="amount")
 
 
-def test_an_int_for_a_float_number_input_serializes_as_a_double() -> None:
-    """A float input that read an int_value still serializes its widget state.
+def test_an_int_value_for_a_number_input_is_refused(refusal_logs: list[str]) -> None:
+    """An integer input reads only double_value, which its frontend sends."""
+    at = AppTest.from_function(_number_app).run()
 
-    A keyed input keeps its ID when its type changes, so the browser can send
-    the integer input's int_value to the float input, which resets the
-    out-of-range value to its float default.
-    """
-    at = AppTest.from_function(_switching_number_app).run()
-    at.checkbox(key="decimal").check().run()
-    amount_id = at.number_input(key="amount").id
+    at._run(widget_state=forged(at.number_input(key="amount").id, int_value=7))
 
-    at._run(
-        widget_state=forged_many(
-            WidgetState(id=at.checkbox(key="decimal").id, bool_value=True),
-            WidgetState(id=amount_id, int_value=50),
-        )
-    )
-
-    assert at.number_input(key="amount").value == 5.5
-    states = {state.id: state for state in at._session_state.get_widget_states()}
-    assert states[amount_id].WhichOneof("value") == "double_value"
-    assert states[amount_id].double_value == 5.5
+    assert not at.exception
+    assert at.number_input(key="amount").value == 50
+    assert len(refusal_logs) == 1
+    assert "(wrong_type)" in refusal_logs[0]
 
 
 def _chat_app() -> None:

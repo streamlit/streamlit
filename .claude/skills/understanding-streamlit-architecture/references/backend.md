@@ -171,7 +171,7 @@ register_widget(
 **Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks the last `WidgetState` a client sent for each widget ID with registered metadata before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
 
 - **Check order.** `check_client_value` applies these in order and reports the first violation without acting on it:
-  1. The wire field is one the widget accepts (`wrong_type`). `st.number_input` also accepts `int_value` within ±2^53, as its frontend sends an integer input's value, and Components v1 also accepts bytes and Arrow.
+  1. The wire field is one the widget accepts (`wrong_type`). That is the registered `value_type`, apart from Components v1, which also accepts bytes and Arrow.
   2. The deserializer can read it (`unreadable`).
   3. An unchanged value passes.
   4. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method.

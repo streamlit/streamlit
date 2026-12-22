@@ -83,14 +83,6 @@ class CheckResult(NamedTuple):
     changed: bool = False
 
 
-# Numeric wire fields. A value in one of these that is not the widget's
-# registered value_type (such as int_value for a float st.number_input) is
-# accepted only within ±2**53, where a double holds every integer exactly.
-NUMERIC_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
-    {"int_value", "double_value", "int_array_value", "double_array_value"}
-)
-_MAX_EXACT_INTEGER: Final = 2**53
-
 # The wire field a widget accepts unless it lists others, built once for the
 # hot path.
 _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
@@ -162,11 +154,7 @@ def check_client_value(
     field = state.WhichOneof("value")
     if field is not None:
         fields = _accepted_value_fields(metadata)
-        if field not in fields or (
-            field != metadata.value_type
-            and field in NUMERIC_FIELDS
-            and not _within_double_precision(state, field)
-        ):
+        if field not in fields:
             return CheckResult(
                 Violation("wrong_type", MappingProxyType({"expected": sorted(fields)}))
             )
@@ -232,17 +220,6 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         violation.kind,
         _EXPLANATIONS[violation.kind],
     )
-
-
-def _within_double_precision(state: WidgetStateProto, field: str) -> bool:
-    """Return whether every number in ``field`` is within ±2**53.
-
-    A double holds every integer in that range exactly.
-    """
-    value = getattr(state, field)
-    items = value.data if field.endswith("_array_value") else (value,)
-    # NaN fails every comparison, so it is refused too.
-    return all(-_MAX_EXACT_INTEGER <= item <= _MAX_EXACT_INTEGER for item in items)
 
 
 def _unchanged(value: Any, previous: Any) -> bool:

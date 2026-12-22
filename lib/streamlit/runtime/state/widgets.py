@@ -95,8 +95,7 @@ def register_widget(
         The ``WidgetState`` field that holds the widget's value by default. A
         client value arriving in any other field is refused, apart from the
         fields in ``accepted_value_fields``. A value accepted in one of those is
-        serialized back to the field it arrived in, unless both fields are
-        numeric, in which case it goes to ``value_type``.
+        serialized back to the field it arrived in.
     presenter : WidgetValuePresenter or None
         An optional hook that allows a widget to customize how its value should be
         presented.
@@ -139,9 +138,8 @@ def register_widget(
         be readable by the deserializer, and no widget-specific rule applies.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
-        whose frontend uses more than one. If None, it is only ``value_type``.
-        A listed numeric field other than ``value_type`` is accepted within
-        ±2**53, where a double holds every integer exactly.
+        whose frontend uses more than one, such as a Components v1 component.
+        If None, it is only ``value_type``.
 
     Returns
     -------
