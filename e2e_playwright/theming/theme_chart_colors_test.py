@@ -334,6 +334,7 @@ def test_tooltip_follows_hovered_metric_sparkline_theme(app: Page):
     assert sidebar_background != main_background
 
     tooltip = app.locator("#vg-tooltip-element")
+    expect(tooltip).not_to_be_visible()
     for chart, background in (
         (sidebar_chart, sidebar_background),
         (main_chart, main_background),
@@ -341,7 +342,8 @@ def test_tooltip_follows_hovered_metric_sparkline_theme(app: Page):
     ):
         graphics = get_vega_graphics_document(chart)
         graphics.hover(force=True)
-        # Move again so Vega reports the nearest point under the pointer.
+        # Move away and back so Vega receives a pointer move over the line and
+        # shows the tooltip for the nearest point.
         graphics.hover(position={"x": 5, "y": 5}, force=True)
         graphics.hover(force=True)
         expect(tooltip).to_be_visible()

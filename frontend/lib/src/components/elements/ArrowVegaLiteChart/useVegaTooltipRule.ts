@@ -24,17 +24,21 @@ import { useCallback, useEffect, useId, useState } from "react"
 let tooltipRuleOwner: string | null = null
 
 interface VegaTooltipRule {
-  /** Key for the chart's tooltip `<Global>`. */
+  /**
+   * Pass as `key` to the chart's tooltip `<Global>`. Changes when this chart
+   * must move its rule to the end of the stylesheet.
+   */
   tooltipRuleKey: number
   /** Pointer-enter handler for the chart's container. */
   onPointerEnter: () => void
 }
 
 /**
- * Styles the shared Vega tooltip from the chart under the pointer. When the
- * pointer enters a chart that doesn't own the rule, the returned key changes,
- * which remounts the chart's `<Global>` and moves its rule to the end of the
- * stylesheet, so it applies.
+ * Styles the shared Vega tooltip from the chart under the pointer. Attach
+ * `onPointerEnter` to the chart container and pass `tooltipRuleKey` as the
+ * `key` of its tooltip `<Global>`. When the pointer enters a chart that
+ * doesn't own the rule, the key changes and the remounted `<Global>` moves its
+ * rule to the end of the stylesheet, so it applies.
  *
  * @param isRuleMounted Whether the chart currently renders its `<Global>`. A
  *   newly mounted rule comes last in the stylesheet, so the chart owns it.

@@ -224,8 +224,12 @@ function StatisticsChart({
     [theme]
   )
   useHideVegaTooltipOnTouchScroll()
+  // Only histograms render the tooltip `<Global>` below.
   const { tooltipRuleKey, onPointerEnter: handleTooltipPointerEnter } =
-    useVegaTooltipRule()
+    useVegaTooltipRule(
+      (statistics.type === "numeric" || statistics.type === "datetime") &&
+        statistics.histogram.length > 0
+    )
 
   useEffect(() => {
     if (!chartRef.current) return
@@ -347,10 +351,10 @@ function StatisticsChart({
   return (
     <>
       {/*
-       * Global styles raise the z-index of #vg-tooltip-element for all Vega charts
-       * while this component is mounted. This is a global side effect, but only one
-       * tooltip is visible at a time, and the elevated z-index is required for tooltips
-       * to appear above the column menu portal. See createPopoverTooltipStyles() for details.
+       * Keeps the histogram tooltip above the column menu portal whenever this
+       * chart's tooltip rule takes precedence. The rule targets the tooltip all
+       * Vega charts share, a global side effect that is safe because only one
+       * tooltip is visible at a time. See createPopoverTooltipStyles() for details.
        */}
       <Global key={tooltipRuleKey} styles={tooltipStyles} />
       <StyledStatisticsChart

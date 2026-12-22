@@ -40,6 +40,10 @@ import { Direction } from "~lib/components/core/Layout/utils"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
+import {
+  getLastTooltipRuleTextColor,
+  normalizeCssColor,
+} from "~lib/components/elements/ArrowVegaLiteChart/testUtils"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { render } from "~lib/test_util"
@@ -732,36 +736,17 @@ describe("Metric element", () => {
           </ThemeProvider>
         </>
       )
-      const normalizeColor = (color: string): string => {
-        const element = document.createElement("div")
-        element.style.color = color
-        return element.style.color
-      }
-      // The `#vg-tooltip-element` rule that comes last applies.
-      const lastTooltipRuleColor = (): string =>
-        normalizeColor(
-          Array.from(document.styleSheets)
-            .flatMap(sheet => Array.from(sheet.cssRules))
-            .filter(
-              (rule): rule is CSSStyleRule =>
-                rule instanceof CSSStyleRule &&
-                rule.selectorText === "#vg-tooltip-element"
-            )
-            .at(-1)?.style.color ?? ""
-        )
-      const lightColor = normalizeColor(lightTheme.emotion.colors.bodyText)
-      const darkColor = normalizeColor(darkTheme.emotion.colors.bodyText)
-      const [lightChart, darkChart] = screen
-        .getAllByTestId("stMetricChart")
-        .map(chart => chart.parentElement as HTMLElement)
+      const lightColor = normalizeCssColor(lightTheme.emotion.colors.bodyText)
+      const darkColor = normalizeCssColor(darkTheme.emotion.colors.bodyText)
+      const [lightChart, darkChart] = screen.getAllByTestId("stMetricChart")
 
-      expect(lastTooltipRuleColor()).toBe(darkColor)
+      expect(getLastTooltipRuleTextColor()).toBe(darkColor)
 
       await user.hover(lightChart)
-      expect(lastTooltipRuleColor()).toBe(lightColor)
+      expect(getLastTooltipRuleTextColor()).toBe(lightColor)
 
       await user.hover(darkChart)
-      expect(lastTooltipRuleColor()).toBe(darkColor)
+      expect(getLastTooltipRuleTextColor()).toBe(darkColor)
     })
 
     it("passes chart data presence to useCalculatedDimensions", () => {

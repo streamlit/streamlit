@@ -46,7 +46,7 @@ def run_chart_colors_test_app():
         ]
     )
 
-    # Only on page 2, so the page 1 snapshots don't include them.
+    # Keep sparkline fixtures on Page 2 so Page 1 snapshots stay unchanged.
     if page.title == "Page 2":
         sparkline_data = [3, 7, 4, 9, 6, 8, 5]
         st.metric("Main sparkline", 5, chart_data=sparkline_data)

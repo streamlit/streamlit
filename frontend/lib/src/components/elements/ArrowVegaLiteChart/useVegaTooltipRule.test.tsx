@@ -25,35 +25,22 @@ import { render } from "~lib/test_util"
 import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import { StyledVegaLiteChartTooltips } from "./styled-components"
+import { getLastTooltipRuleTextColor, normalizeCssColor } from "./testUtils"
 import { useVegaTooltipRule } from "./useVegaTooltipRule"
 
-const normalizeCssColor = (color: string): string => {
-  const element = document.createElement("div")
-  element.style.color = color
-  return element.style.color
-}
-
-// The `#vg-tooltip-element` rule that comes last in the stylesheets applies.
-const getLastTooltipRuleTextColor = (): string => {
-  const rules: CSSStyleRule[] = []
-  for (const sheet of Array.from(document.styleSheets)) {
-    for (const rule of Array.from(sheet.cssRules)) {
-      if (
-        rule instanceof CSSStyleRule &&
-        rule.selectorText === "#vg-tooltip-element"
-      ) {
-        rules.push(rule)
-      }
-    }
-  }
-  return normalizeCssColor(rules.at(-1)?.style.color ?? "")
-}
-
-function TooltipChart({ testId }: { testId: string }): ReactElement {
-  const { tooltipRuleKey, onPointerEnter } = useVegaTooltipRule()
+function TooltipChart({
+  testId,
+  isRuleMounted = true,
+}: {
+  testId: string
+  isRuleMounted?: boolean
+}): ReactElement {
+  const { tooltipRuleKey, onPointerEnter } = useVegaTooltipRule(isRuleMounted)
   return (
     <div data-testid={testId} onPointerEnter={onPointerEnter}>
-      <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
+      {isRuleMounted && (
+        <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
+      )}
     </div>
   )
 }
@@ -81,6 +68,24 @@ describe("useVegaTooltipRule", () => {
     expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
 
     await user.hover(screen.getByTestId("dark"))
+    expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
+  })
+
+  it("owns the rule once the chart mounts it", () => {
+    const renderCharts = (isDarkRuleMounted: boolean): ReactElement => (
+      <>
+        <ThemeProvider theme={lightTheme.emotion}>
+          <TooltipChart testId="light" />
+        </ThemeProvider>
+        <ThemeProvider theme={darkTheme.emotion}>
+          <TooltipChart testId="dark" isRuleMounted={isDarkRuleMounted} />
+        </ThemeProvider>
+      </>
+    )
+    const { rerender } = render(renderCharts(false))
+    expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
+
+    rerender(renderCharts(true))
     expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
   })
 })
