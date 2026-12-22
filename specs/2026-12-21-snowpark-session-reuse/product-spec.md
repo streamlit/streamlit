@@ -10,7 +10,7 @@ created: 2026-12-21
 `st.connection("snowflake").session()` returns the same Snowpark session on every call,
 instead of creating a new one each time. Apps can call `conn.session()` wherever they need
 a session, instead of storing it themselves. The signature doesn't change, and apps keep
-today's behavior when the installed Snowpark can't share a session safely.
+today's behavior when Snowpark can't share a session safely.
 
 ## Problem
 
@@ -21,28 +21,31 @@ problems:
 
 - **`get_active_session()` breaks.** Once there are two sessions, Snowpark's
   `get_active_session()` raises "more than one active session". On SiS container runtimes,
-  the runtime's replacement logs in again instead. This affects any app or library code
-  that calls it.
+  the runtime replaces `get_active_session()` with a version that opens a new login instead.
+  This affects any app or library code that calls it.
 - **Workarounds break other features.** To avoid this, apps and frameworks cache the
   session themselves, usually in `st.session_state`. For example, a Snowflake data science
   framework calls its session getter dozens of times per run and keeps one session per
   viewer in session state. Code running in the background can't read session state, so
   those apps can't move their queries off the script thread.
 
-Caching the session is a correct workaround today, so this is the gap described in `$53`:
-apps add the same caching code because Streamlit doesn't share the session.
+Every app repeats the same caching code because Streamlit doesn't share the session, which
+is the gap described in `$53`.
 
 ## Proposal
 
 ### API
 
-No API change. The docstring changes from "Create a new Snowpark session" to "Get the
+The signature and return type stay the same. When Snowpark's thread-safe mode is on,
+repeated calls return the same session; otherwise, and in SiS on warehouses, calls keep
+today's behavior. The docstring changes from "Create a new Snowpark session" to "Get the
 Snowpark session for this connection".
 
 ```python
 conn = st.connection("snowflake")
 
 # Call it wherever a session is needed, including in cached functions and threads.
+# Threads using a caller's rights connection still need add_script_run_ctx.
 df = conn.session().table("orders").filter("amount > 100").to_pandas()
 ```
 
@@ -51,21 +54,32 @@ df = conn.session().table("orders").filter("amount > 100").to_pandas()
 - **One session per connection.** The first call creates a session over the connection's
   connector connection. Later calls, from any thread, return the same session. A standard
   connection is shared by all users of the app, so they share its session. A caller's
-  rights connection belongs to one Streamlit session, so its Snowpark session does too, and
-  using it from another Streamlit session still raises. As today, a thread you start needs
-  that session's context, attached with `add_script_run_ctx`, to use a caller's rights
+  rights connection belongs to one Streamlit session, so its Snowpark session does too.
+  Calling `conn.session()` from another Streamlit session still raises. The returned
+  Snowpark `Session` object isn't checked itself, so, as with the connection, apps must keep
+  it out of global variables and global caches. As today, a thread you start needs the
+  session's context, attached with `add_script_run_ctx`, to use a caller's rights
   connection.
 - **Only when sharing is safe.** A session is shared only when Snowpark's thread-safe mode
-  is on. That needs `snowflake-snowpark-python` 1.24.0 or later and the
-  `PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION` parameter, which is on by default. An account
-  can turn it off, and Streamlit still supports Snowpark 1.17.0. Otherwise each call gets a
-  new session, exactly as today. Without thread-safe mode, threads sharing a session share
-  one cursor and can silently get each other's query results.
+  is on, because without it, threads sharing a session share one cursor and can silently
+  get each other's query results. Thread-safe mode needs `snowflake-snowpark-python` 1.24.0
+  or later and the `PYTHON_SNOWPARK_ENABLE_THREAD_SAFE_SESSION` parameter, which is on by
+  default but can be turned off per account. Streamlit still supports Snowpark 1.17.0. When
+  the mode is off, each call gets a new session, exactly as today.
 - **Lifetime.** The session lives as long as its connection. After `conn.reset()`, including
   automatic resets when a query retries a lost connection, the next call creates a new
   session. The old session isn't closed, because other threads may still be using it.
-  Closing the session also closes the connection, as it does today; the next call then
-  reconnects and creates a new session. The docstring tells apps not to close it.
+- **Closing.** Closing the session, including through `with conn.session() as session:`,
+  closes the shared connection too, as it does today, and fails other callers' in-flight
+  queries. The docstring tells apps not to close it. When the shared session was closed,
+  the next call reconnects and creates a new session. Without thread-safe mode and in SiS
+  on warehouses, a closed connection stays closed until `conn.reset()`, as today.
+- **`get_active_session()`.** It works while the process has one Snowpark session: one
+  standard connection with thread-safe mode on, and no reset since its session was created.
+  Several connections, a caller's rights connection with several viewers, thread-safe mode
+  off, or a reset each leave more than one session, so it still raises. Snowpark keeps
+  every session registered until it's closed or the process exits. Apps should call
+  `conn.session()` instead.
 - **SiS on warehouses** is unchanged: `session()` returns `get_active_session()`.
 
 ### What callers now share
@@ -82,7 +96,10 @@ object:
 
 The docstring lists these and suggests per-call options where they exist, such as
 `statement_params` on DataFrame actions and `imports` and `packages` on
-`session.udf.register()`. Code that needs isolated state can create its own session:
+`session.udf.register()`. Code that needs its own client-side state can create its own
+session. It still shares the connection's server-side state, transactions, and lifetime,
+so closing it also closes the connection. Code that needs those isolated needs its own
+connection.
 
 ```python
 from snowflake.snowpark import Session
@@ -116,14 +133,14 @@ it, and forgetting it brings back the failures above without an error. An opt-ou
 needed either, because building a separate session takes one line.
 
 **A session or connection pool.** Sessions over one connection add no isolation of
-server-side state, and extra connections each cost a login. A benchmark of 1 to 16 concurrent threads found no difference in query time
-between one shared session and a session per thread, so a pool wouldn't make queries
-faster.
+server-side state, and extra connections each cost a login. A benchmark of 1 to 16
+concurrent threads found no difference in query time between one shared session and a
+session per thread, so a pool wouldn't make queries faster.
 
 ## Out of scope
 
 - Closing the previous session after a reset. Other threads may still be using it, so it
-  stays registered with Snowpark until it's garbage-collected.
+  stays registered with Snowpark until the process exits.
 - Changes to `SQLConnection.session`, which returns a new SQLAlchemy session that callers
   use as a context manager.
 
