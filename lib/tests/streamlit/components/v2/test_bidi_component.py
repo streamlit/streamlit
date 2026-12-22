@@ -2058,7 +2058,7 @@ class BidiComponentTriggerCallbackTest(DeltaGeneratorTestCase):
             [
                 {"event": "range", "value": 42},
                 "malformed_non_dict",
-                {"event": 123, "value": "ignored_non_str_event"},
+                {"event": ["range"], "value": "ignored_non_str_event"},
             ]
         )
         self.script_run_ctx.session_state.on_script_will_rerun(

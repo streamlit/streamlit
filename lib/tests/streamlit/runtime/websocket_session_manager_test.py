@@ -1444,8 +1444,12 @@ def test_session_manager_num_sessions_counts_all_tracked_sessions(
 
     first = _connect(session_mgr)
     second = _connect(session_mgr)
-    session_mgr.disconnect_session(first)
+    try:
+        session_mgr.disconnect_session(first)
 
-    assert session_mgr.num_sessions() == 2
-    session_mgr.close_session(second)
-    assert session_mgr.num_sessions() == 1
+        assert session_mgr.num_sessions() == 2
+        session_mgr.close_session(second)
+        assert session_mgr.num_sessions() == 1
+    finally:
+        session_mgr.close_session(first)
+        session_mgr.close_session(second)

@@ -761,6 +761,9 @@ async def test_expensive_stats_cache_clears_inflight_when_shared_task_cancelled(
         finally:
             waiter.cancel()
             await asyncio.gather(waiter, return_exceptions=True)
+            if cache._inflight is not None:
+                cache._inflight.cancel()
+                await asyncio.gather(cache._inflight, return_exceptions=True)
 
     assert cache._inflight is None
     assert cache._result is None

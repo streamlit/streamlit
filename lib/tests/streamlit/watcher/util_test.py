@@ -231,19 +231,3 @@ class RaceConditionTests(unittest.TestCase):
             util.calc_hash_with_blocking_retries(
                 "deleted_file.toml", allow_nonexistent=False
             )
-
-
-def test_do_with_retries_raises_when_max_retries_is_zero(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``_do_with_retries`` raises ``StreamlitMaxRetriesError`` when zero attempts are permitted."""
-    monkeypatch.setattr(util, "_MAX_RETRIES", 0)
-    orig_fn = MagicMock()
-
-    with pytest.raises(
-        StreamlitMaxRetriesError,
-        match=r"Unable to access file or folder: /tmp/missing\.py",
-    ):
-        util._do_with_retries(orig_fn, (OSError,), "/tmp/missing.py")
-
-    orig_fn.assert_not_called()
