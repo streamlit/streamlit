@@ -1,5 +1,5 @@
 # AI Fix CI Annotations workflow uses Cursor CLI and the fixing-ci-annotations skill
-# to clean up warnings and notices that passing unit-test jobs leave on develop.
+# to clean up warnings and notices that passing CI jobs leave on develop.
 #
 # Every week it picks the latest successful develop push run of each watched job
 # and skips the agent when those jobs have no annotations from the tests. Runner
@@ -74,7 +74,7 @@ jobs:
           # Keep these job names in sync with python-tests.yml and js-tests.yml.
           WATCHED_JOBS=(
             "python-tests.yml|py-unit-tests (max)"
-            "js-tests.yml|js-unit-tests"
+            "js-tests.yml|js-static-checks"
           )
 
           job_lines=""
@@ -192,7 +192,7 @@ jobs:
           REPO_NAME: ${{ github.repository }}
           JOBS: ${{ needs.prepare.outputs.jobs }}
         run: |
-          PROMPT="You are operating in a GitHub Actions runner to fix the annotations that passing unit-test jobs leave on develop.
+          PROMPT="You are operating in a GitHub Actions runner to fix the annotations that passing CI jobs leave on develop.
 
           ## Context
           - Repository: ${REPO_NAME}
@@ -366,7 +366,7 @@ jobs:
             // and fall back to defaults for labels outside the allowed set.
             const agentTitle =
               typeof decision.title === 'string' ? decision.title.replace(/\s+/g, ' ').trim() : '';
-            const title = agentTitle.slice(0, 120) || '[chore] Fix CI annotations from unit tests';
+            const title = agentTitle.slice(0, 120) || '[chore] Fix annotations from CI jobs';
             const changeLabel = ['change:chore', 'change:bugfix'].includes(decision.change_label)
               ? decision.change_label
               : 'change:chore';
@@ -378,7 +378,7 @@ jobs:
             const body = [
               '## Describe your changes',
               '',
-              'Automated fix for annotations from the latest successful unit-test jobs on `develop`:',
+              'Automated fix for annotations from the latest successful CI jobs on `develop`:',
               '',
               jobs,
               '',

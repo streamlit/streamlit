@@ -81,6 +81,9 @@ gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure"
 gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure") | {name: .name, steps: [.steps[] | select(.conclusion == "failure") | .name]}'
 ```
 
+If `js-unit-tests` reports a failed frontend check or test shard, inspect the
+failed `js-static-checks` or `js-test-shards` job for the cause.
+
 ### 5. Download & Analyze Logs
 
 **Primary method:**
@@ -183,7 +186,7 @@ Analyzing: [TYPE] Javascript Unit Tests → Run type checks
 
 Category: TYPE
 Workflow: js-tests.yml
-Job:      js-unit-tests (ID: 12345678)
+Job:      js-static-checks (ID: 12345678)
 Step:     Run type checks
 
 Error snippet:
