@@ -84,8 +84,6 @@ jobs:
           title: "[chore] Update Browserslist DB"
           body: Automated PR to update Browserslist database via update-browserslist-db.
           labels: change:chore,impact:internal,bot-pr
-          # The publisher posts the Slack notification once the PR exists.
-          slack_notification: browserslist
 
       - name: Write step summary
         env:
@@ -103,18 +101,3 @@ jobs:
               echo "- No updates found, no PR created";
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Setup Python automation environment
-        if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        uses: ./.github/actions/setup_automation
-
-      - name: Slack notification - PR request failed
-        # Fires when the lock changed but this run failed before requesting the PR.
-        # Publish failures show only as a failed Publish Bot PRs run.
-        if: ${{ failure() && steps.check-lock.outputs.lock_changed == 'true' && inputs.dry_run != true }}
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          uv run --no-sync python scripts/slack_notifications.py browserslist failure

@@ -25,10 +25,6 @@ inputs:
     description: "When set, the publisher closes its own open `bot-pr` PRs whose branch starts with this prefix after opening the new PR. The prefix must have at least 8 characters and be a prefix of `branch`."
     required: false
     default: ""
-  slack_notification:
-    description: "The scripts/slack_notifications.py success notification (assets or browserslist) that the publisher posts with the PR link. Empty posts none."
-    required: false
-    default: ""
 
 runs:
   using: composite
@@ -43,7 +39,6 @@ runs:
         LABELS: ${{ inputs.labels }}
         BASE: ${{ inputs.base }}
         SUPERSEDES_BRANCH_PREFIX: ${{ inputs.supersedes_branch_prefix }}
-        SLACK_NOTIFICATION: ${{ inputs.slack_notification }}
       run: |
         set -euo pipefail
 
@@ -75,7 +70,6 @@ runs:
           --arg body "$BODY" \
           --arg labels "$LABELS" \
           --arg supersedes_branch_prefix "$SUPERSEDES_BRANCH_PREFIX" \
-          --arg slack_notification "$SLACK_NOTIFICATION" \
           '{
             version: 1,
             branch: $branch,
@@ -85,8 +79,7 @@ runs:
             title: $title,
             body: $body,
             labels: ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))),
-            supersedes_branch_prefix: $supersedes_branch_prefix,
-            slack_notification: $slack_notification
+            supersedes_branch_prefix: $supersedes_branch_prefix
           }' > "${request_dir}/request.json"
 
         echo "dir=${request_dir}" >> "$GITHUB_OUTPUT"

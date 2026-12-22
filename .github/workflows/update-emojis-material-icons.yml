@@ -90,8 +90,6 @@ jobs:
           title: "[chore] Update emojis/material icons"
           body: Automated PR to update emojis/material icons.
           labels: change:chore,impact:users,update-snapshots,bot-pr
-          # The publisher posts the Slack notification once the PR exists.
-          slack_notification: assets
 
       - name: Write step summary
         env:
@@ -109,16 +107,3 @@ jobs:
               echo "- No updates found, no PR created";
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # To avoid spamming Slack, only send notifications if updates were needed & not a dry run
-
-      - name: Slack notification - PR request failed
-        # Fires when updates were needed but this run failed before requesting the PR.
-        # Publish failures show only as a failed Publish Bot PRs run.
-        if: ${{ failure() && steps.check-updates.outputs.updates_needed == 'true' && inputs.dry_run != true }}
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          uv run --no-sync python scripts/slack_notifications.py assets failure

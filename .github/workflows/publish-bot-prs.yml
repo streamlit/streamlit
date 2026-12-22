@@ -66,8 +66,6 @@ jobs:
       id-token: write
     env:
       SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
-    outputs:
-      slack: ${{ steps.publish.outputs.slack }}
 
     steps:
       - name: Find PR requests
@@ -210,9 +208,8 @@ jobs:
             const { owner, repo } = context.repo;
             const { REQUESTS_DIR, WORKFLOW_NAME, RUN_URL } = process.env;
             const appLogin = 'streamlit-automation[bot]';
-            const slackNotifications = ['', 'assets', 'browserslist'];
             // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
-            // This workflow adds the autofix and ai-final-review trigger labels itself.
+            // This workflow adds the ai-final-review trigger label itself.
             const isAllowedLabel = (label) =>
               typeof label === 'string' &&
               (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
@@ -269,9 +266,6 @@ jobs:
               const prefix = request.supersedes_branch_prefix;
               if (typeof prefix !== 'string' || (prefix && (prefix.length < 8 || !request.branch.startsWith(prefix)))) {
                 problems.push('supersedes_branch_prefix must be empty, or a prefix of the branch with at least 8 characters');
-              }
-              if (!slackNotifications.includes(request.slack_notification)) {
-                problems.push(`unknown slack_notification ${JSON.stringify(request.slack_notification)}`);
               }
               if (problems.length > 0) {
                 throw new Error(problems.join('; '));
@@ -391,25 +385,18 @@ jobs:
                 }
               }
 
-              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
-              // and `ai-final-review` starts the AI final review, which only bot PRs get.
-              // Labels added with the App token start those workflows; labels added with
-              // GITHUB_TOKEN wouldn't.
-              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
-              await github.rest.issues.addLabels({
-                owner,
-                repo,
-                issue_number: pr.number,
-                labels: [...new Set([...request.labels, ...triggerLabels])],
-              });
+              // `ai-final-review` starts the AI final review, which only bot PRs get. A label
+              // added with the App token starts that workflow; one added with GITHUB_TOKEN
+              // wouldn't. `autofix` is left to maintainers: autofix.yml runs the PR's code with
+              // a write token, which could approve this PR as github-actions[bot].
+              const triggerLabels = request.labels.includes('bot-pr') ? ['ai-final-review'] : [];
+              const labels = [...new Set([...request.labels, ...triggerLabels])];
+              if (labels.length > 0) {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels });
+              }
 
               const closed = superseded.length > 0 ? `, closed ${superseded.join(', ')}` : '';
-              return {
-                branch,
-                result: `Opened ${pr.html_url}${closed}`,
-                prUrl: pr.html_url,
-                slackNotification: request.slack_notification,
-              };
+              return { branch, result: `Opened ${pr.html_url}${closed}` };
             }
 
             // download-artifact extracts a single matching artifact directly into
@@ -422,22 +409,17 @@ jobs:
                   .map((name) => path.join(REQUESTS_DIR, name));
 
             const rows = [];
-            const slack = [];
             let errors = 0;
             for (const dir of requestDirs) {
               try {
                 const outcome = await publish(dir);
                 rows.push([outcome.branch, outcome.result]);
-                if (outcome.slackNotification) {
-                  slack.push({ type: outcome.slackNotification, pr_url: outcome.prUrl });
-                }
               } catch (error) {
                 errors += 1;
                 rows.push([path.basename(dir), `Error: ${error.message}`]);
                 core.error(`${path.basename(dir)}: ${error.message}`);
               }
             }
-            core.setOutput('slack', JSON.stringify(slack));
 
             await core.summary
               .addHeading('Publish bot PRs')
@@ -453,35 +435,3 @@ jobs:
             if (errors > 0) {
               core.setFailed(`${errors} PR request(s) could not be published.`);
             }
-
-  # Runs in its own job, without the App token, because setup_automation restores caches
-  # that other develop jobs can write.
-  notify-slack:
-    needs: publish
-    if: needs.publish.outputs.slack != '' && needs.publish.outputs.slack != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout develop
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: develop
-          persist-credentials: false
-
-      - name: Setup Python automation environment
-        uses: ./.github/actions/setup_automation
-
-      - name: Slack notification - PR created
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          SLACK: ${{ needs.publish.outputs.slack }}
-        run: |
-          # The publish step only allows the assets and browserslist notifications.
-          jq -r '.[] | [.type, .pr_url] | @tsv' <<< "$SLACK" | while IFS=$'\t' read -r notification pr_url; do
-            PR_URL="$pr_url" uv run --no-sync python scripts/slack_notifications.py "$notification" success < /dev/null
-          done
