@@ -2,6 +2,7 @@
   "recommendations": [
     "dbaeumer.vscode-eslint",
     "oxc.oxc-vscode",
+    "TypeScriptTeam.native-preview",
     "ms-python.mypy-type-checker",
     "ms-python.python",
     "ms-python.debugpy",
