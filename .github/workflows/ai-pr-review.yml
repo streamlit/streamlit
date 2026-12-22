@@ -431,6 +431,8 @@ jobs:
       contents: read
       # Required for posting comments, but this step is safe since it is not running the agent operation:
       pull-requests: write
+    outputs:
+      approved: ${{ steps.auto_approve.outputs.approved }}
 
     steps:
       - name: Remove AI review request label
@@ -615,8 +617,15 @@ jobs:
             echo "Adding 'do-not-merge' label"
             gh pr edit "$PR_NUMBER_ENV" --add-label "do-not-merge" --repo "$REPOSITORY"
           elif [ "$VERDICT" = "APPROVED" ]; then
-            echo "Removing 'do-not-merge' label if present"
-            gh pr edit "$PR_NUMBER_ENV" --remove-label "do-not-merge" --repo "$REPOSITORY" || true
+            # automerge-bot-prs.yml requests no review while do-not-merge is set, so on a
+            # bot PR the label is a maintainer's hold, which an approval must not lift.
+            labels=$(gh pr view "$PR_NUMBER_ENV" --repo "$REPOSITORY" --json labels --jq '.labels[].name')
+            if grep -qx 'bot-pr' <<< "$labels"; then
+              echo "Keeping 'do-not-merge' on a bot PR"
+            else
+              echo "Removing 'do-not-merge' label if present"
+              gh pr edit "$PR_NUMBER_ENV" --remove-label "do-not-merge" --repo "$REPOSITORY" || true
+            fi
           fi
 
       # Auto-approve ai-final-review PRs with an APPROVED verdict, except:
@@ -637,6 +646,7 @@ jobs:
       # workflow guardrail (not pinned to a commit SHA). We intentionally trust
       # contributors not to push unreviewed or untested changes after approval/QA.
       - name: Auto-approve on final review
+        id: auto_approve
         if: needs.parse-models.outputs.has_key == 'true' && needs.parse-models.outputs.trigger_label == 'ai-final-review' && (steps.download-consolidated.outcome == 'success' || steps.download-single.outcome == 'success') && steps.post_review.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -730,4 +740,21 @@ jobs:
             '{event: "APPROVE", body: $body}' \
             | gh api "repos/$REPOSITORY/pulls/$PR_NUMBER_ENV/reviews" -X POST --input -; then
             echo "::warning::Failed to auto-approve PR. Ensure the repository/organization Actions setting 'Allow GitHub Actions to create and approve pull requests' is enabled (Settings > Actions > General > Workflow permissions)."
+          else
+            echo "approved=true" >> "$GITHUB_OUTPUT"
           fi
+
+  # Any workflow's GITHUB_TOKEN can approve a PR as github-actions[bot], including jobs
+  # that run the PR's own code. automerge-bot-prs.yml accepts that approval on bot PRs
+  # only when the review run it requested completed this job, which no other run can do.
+  ai-final-approval:
+    needs: ai-pr-post-review
+    # Without a status function, a skipped or failed earlier job, such as
+    # consolidate-reviews in a single-model review, would skip this job too.
+    if: ${{ !cancelled() && needs.ai-pr-post-review.outputs.approved == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approval
+        run: echo "The AI final review approved this PR."

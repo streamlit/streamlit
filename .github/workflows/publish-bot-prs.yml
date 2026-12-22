@@ -3,7 +3,8 @@
 #
 # A PR that GitHub Actions opens with GITHUB_TOKEN starts no CI, and github-actions[bot]
 # can't approve it. A PR that the streamlit-automation GitHub App opens and pushes starts
-# CI like any other PR, and the AI final review can approve it as github-actions[bot].
+# CI like any other PR. The AI final review can then approve it as github-actions[bot],
+# and automerge-bot-prs.yml merges it.
 #
 # Bot workflows need no write access. They upload a git bundle and the PR details as a
 # `bot-pr-request-*` artifact. When one of them finishes, this workflow checks that the
@@ -11,9 +12,9 @@
 # the PR, labels it, and closes PRs that the new one supersedes.
 #
 # The App token comes from OIDC workload federation, so there is no private key to store.
-# Only this workflow can create one: a federation policy on the App trusts this file on
-# develop for the workflow_run and workflow_dispatch events, so renaming the file breaks
-# it. The job that holds the token runs only github-script and
+# Only this workflow and automerge-bot-prs.yml can create one: a federation policy on the
+# App trusts this file on develop for the workflow_run and workflow_dispatch events, so
+# renaming the file breaks it. The job that holds the token runs only github-script and
 # git, and restores no caches. The App has no workflows permission, so this workflow
 # refuses bundles that change .github/workflows/.
 name: Publish Bot PRs
@@ -212,7 +213,7 @@ jobs:
             const appLogin = 'streamlit-automation[bot]';
             const slackNotifications = ['', 'assets', 'browserslist'];
             // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
-            // This workflow adds the autofix and ai-final-review trigger labels itself.
+            // automerge-bot-prs.yml adds ai-final-review itself.
             const isAllowedLabel = (label) =>
               typeof label === 'string' &&
               (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
@@ -360,14 +361,14 @@ jobs:
             // Labels the new PR and closes the PRs it supersedes.
             async function finishPr(request, pr) {
               const { branch } = request;
-              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
-              // and `ai-final-review` starts the AI final review. Labels added with the App
-              // token start those workflows; labels added with GITHUB_TOKEN wouldn't.
+              // The `autofix` label makes autofix.yml open a PR with formatter fixes, which
+              // automerge-bot-prs.yml merges into this branch before it requests the AI
+              // final review.
               await github.rest.issues.addLabels({
                 owner,
                 repo,
                 issue_number: pr.number,
-                labels: [...new Set([...request.labels, 'autofix', 'ai-final-review'])],
+                labels: [...new Set([...request.labels, 'autofix'])],
               });
 
               const superseded = [];
