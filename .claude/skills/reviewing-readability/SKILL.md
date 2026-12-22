@@ -36,7 +36,8 @@ The reader is a **developer unfamiliar with the implementation context** who is 
    - Could it be shorter without losing meaning?
    - Does it explain the "why" or just the "what"?
    - Does the first sentence state the main idea, or does it bury it under mechanics?
-   - If it is dense, does it mix topics or put sentences in the wrong place? Would reorganizing it read better than a list? (Use a list only for short, parallel, independent items.)
+   - If it is dense, does it mix topics or put sentences in the wrong place, so that reorganizing it by topic would read better?
+   - If it is a list, are the items short, parallel, and independent, or would a short paragraph carry the reasoning better?
    - Is it in passive voice? Would naming the actor and switching to active voice read more directly?
    - For names: does it communicate the purpose without reading the body?
 3. **Also scan for missing documentation**: is there complex or non-obvious logic with no explanatory comment, or a function whose purpose isn't clear from its signature and that has no docstring? Any comment or docstring you propose adding must itself follow the principles above — lead with the intent, stay concise, use active voice, and don't narrate the obvious.
