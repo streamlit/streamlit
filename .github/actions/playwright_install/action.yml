@@ -9,8 +9,8 @@
 #   download when that directory's INSTALLATION_COMPLETE marker already exists.
 # - Restore the cache BEFORE running the installer so the install becomes a
 #   quick validation/no-op on cache hits.
-# - On Linux, remove man-db to avoid costly apt trigger processing during
-#   playwright's --with-deps step.
+# - On Linux with system dependency installation enabled, remove man-db to avoid
+#   costly apt trigger processing.
 name: Install Playwright with Cache
 description: Install Playwright browsers with OS-, distro-, and version-aware caching
 
@@ -89,7 +89,7 @@ runs:
     # Purging man-db (which we don't need in CI) avoids those triggers during
     # Playwright's --with-deps step and speeds up installs considerably.
     - name: Disable man-db to speed up apt (Linux only)
-      if: ${{ runner.os == 'Linux' }}
+      if: ${{ inputs.with-deps == 'true' && runner.os == 'Linux' }}
       shell: bash
       run: |
         set -e
@@ -104,17 +104,8 @@ runs:
       if: ${{ inputs.with-deps == 'true' && runner.os == 'Linux' }}
       uses: ./.github/actions/apt_mirror_fix
 
-    - name: apt-get update
-      if: ${{ inputs.with-deps == 'true' && runner.os == 'Linux' }}
-      shell: bash
-      run: |
-        set -e
-        sudo apt-get update
-
-    # Install the Playwright browsers. On cache hits, this is mostly a quick
-    # validation and no-op. When inputs.with-deps is true, Playwright installs
-    # required system packages using apt; we set DEBIAN_FRONTEND=noninteractive
-    # to suppress prompts for fully non-interactive CI runs.
+    # Playwright refreshes apt indexes before it installs system dependencies.
+    # Noninteractive mode prevents apt from prompting.
     - name: Install Playwright browsers
       shell: bash
       run: |

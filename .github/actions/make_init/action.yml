@@ -1,8 +1,8 @@
 name: "Setup Virtual Env"
-description: Sets up uv, Python, virtualenv, React, and compiles protobuf.
-  This action intentionally does NOT install Playwright browsers.
-  For CI jobs that need Playwright, call `./.github/actions/playwright_install`
-  after this action.
+description:
+  Set up the locked Python environment and generate Python protobufs.
+  By default, also set up Node and Yarn, install frontend dependencies, and generate frontend protobufs.
+  Use `./.github/actions/playwright_install` to install Playwright browsers.
 
 inputs:
   python_version:
@@ -10,6 +10,9 @@ inputs:
     required: true
   use_cached_venv:
     description: "Use Cached Virtual Env"
+    default: "true"
+  setup_frontend:
+    description: "Install frontend dependencies and generate frontend protobufs"
     default: "true"
   enforce_lock:
     description: "Require pyproject manifests and environment syncs to match uv.lock"
@@ -56,15 +59,18 @@ runs:
         esac
       shell: bash
     - name: Enable and Prepare Latest Yarn
+      if: inputs.setup_frontend == 'true'
       run: corepack enable
       shell: bash
     - name: Setup Node
+      if: inputs.setup_frontend == 'true'
       uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version-file: ".nvmrc"
         cache: "yarn"
         cache-dependency-path: "**/yarn.lock"
     - name: Initialize React
+      if: inputs.setup_frontend == 'true'
       run: |
         # Create the cache directory if it does not exist.
         mkdir -p $(yarn cache dir)
@@ -123,8 +129,12 @@ runs:
           INSTALL_PLAYWRIGHT=false \
           make python-init
       shell: bash
-    - name: Generate Protobufs
-      run: make protobuf
+    - name: Generate Python protobufs
+      run: make protobuf-python
+      shell: bash
+    - name: Generate frontend protobufs
+      if: inputs.setup_frontend == 'true'
+      run: make protobuf-frontend
       shell: bash
     - name: Show final environment info
       run: |

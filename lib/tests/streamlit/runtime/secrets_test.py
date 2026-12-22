@@ -118,6 +118,8 @@ class SecretsTest(unittest.TestCase):
         assert self.secrets.subsection["email"] == "eng@streamlit.io"
         assert self.secrets.subsection.email == "eng@streamlit.io"
 
+    @patch("streamlit.watcher.path_watcher.watch_file", MagicMock())
+    @patch.dict(os.environ, clear=True)
     @patch("builtins.open", new_callable=mock_open, read_data=MOCK_TOML)
     def test_os_environ(self, _):
         """os.environ gets patched when we load our secrets.toml"""
@@ -131,6 +133,7 @@ class SecretsTest(unittest.TestCase):
         # Subsections do not get loaded into os.environ
         assert os.environ.get("subsection") is None
 
+    @patch("streamlit.watcher.path_watcher.watch_file", MagicMock())
     @patch("builtins.open", new_callable=mock_open, read_data=MOCK_TOML)
     def test_load_if_toml_exists_returns_true_if_parse_succeeds(self, _):
         assert self.secrets.load_if_toml_exists()
