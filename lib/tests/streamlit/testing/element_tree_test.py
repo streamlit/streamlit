@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -2723,6 +2724,31 @@ def test_file_uploader_multiple_persists_across_runs():
     assert at.markdown[1].value == "File: file2.txt"
 
 
+def test_file_uploader_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A script can open an uploaded file through ``UploadedFile.path``."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def script():
+        import os
+
+        import streamlit as st
+
+        uploaded = st.file_uploader("Upload a file")
+        if uploaded is not None:
+            with open(uploaded.path, "rb") as file:
+                st.text(f"matches={file.read() == uploaded.getvalue()}")
+            st.text(f"name={os.path.basename(uploaded.path)}")
+
+    at = AppTest.from_function(script).run()
+    at.file_uploader[0].set_value(
+        ("photos/2024/scan.final.PDF", b"%PDF-1.7", "application/pdf")
+    ).run()
+
+    assert not at.exception
+    assert at.text[0].value == "matches=True"
+    assert at.text[1].value == "name=scan.final.PDF"
+
+
 def test_segmented_control_with_none_default():
     """Test st.segmented_control with default=None works correctly. (Issue #11338)"""
 
@@ -3400,6 +3426,30 @@ def test_chat_input_file_only_submit_uses_empty_text() -> None:
     assert value.files[0].getvalue() == b"\x00\x01"
     assert at.text[0].value == "text=''"
     assert at.text[1].value == "name=pic.bin"
+
+
+def test_chat_input_file_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files submitted with st.chat_input have a readable ``path``."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def script():
+        import os
+
+        import streamlit as st
+
+        prompt = st.chat_input("Say something", accept_file=True)
+        if prompt is not None:
+            uploaded = prompt.files[0]
+            with open(uploaded.path, "rb") as file:
+                st.text(f"contents={file.read()!r}")
+            st.text(f"name={os.path.basename(uploaded.path)}")
+
+    at = AppTest.from_function(script).run()
+    at.chat_input[0].upload("notes.txt", b"hello", "text/plain").run()
+
+    assert not at.exception
+    assert at.text[0].value == "contents=b'hello'"
+    assert at.text[1].value == "name=notes.txt"
 
 
 def test_chat_input_single_file_upload_replaces() -> None:

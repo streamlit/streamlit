@@ -234,6 +234,8 @@ When the browser or network closes the connection with a code other than 1001 (p
 | MediaFileStorage | Media files | MemoryMediaFileStorage |
 | CacheStorageManager | Cache backend | LocalDiskCacheStorageManager |
 
+`MemoryUploadedFileManager` keeps uploads in memory. Its `get_file_path`, which backs `UploadedFile.path`, also writes a copy of an upload into a private directory under a temporary root on first read. `remove_file`, a re-upload under the same file ID in `add_file`, and `remove_session_files` (called from `AppSession.shutdown()`) delete the copy, and an `atexit` handler removes the root at interpreter exit. `UploadedFile.path` raises unless the runtime's manager is a `MemoryUploadedFileManager`, so host-provided managers don't support it.
+
 ## Fragment system (`@st.fragment`)
 
 Fragments enable partial reruns of specific UI sections without re-executing the entire script.

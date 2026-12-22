@@ -14,6 +14,8 @@
 
 """file_uploader unit test."""
 
+import os
+import tempfile
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -651,6 +653,59 @@ class GetUploadFilesTest(DeltaGeneratorTestCase):
 
         result = _get_upload_files(proto)
         assert len(result) == 0
+
+
+class UploadedFilePathTest(DeltaGeneratorTestCase):
+    """Test UploadedFile.path on files returned by st.file_uploader."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(tempfile, "tempdir", temp_dir))
+        self.script_run_ctx.uploaded_file_mgr.add_file(
+            self.script_run_ctx.session_id,
+            UploadedFileRec(
+                "file1", "scans/2024/scan.final.PDF", "application/pdf", b"%PDF"
+            ),
+        )
+        self.widget_value = FileUploaderStateProto()
+        self.widget_value.uploaded_file_info.add(file_id="file1")
+
+    def _get_uploaded_file(self) -> UploadedFile:
+        uploaded_file = _get_upload_files(self.widget_value)[0]
+        assert isinstance(uploaded_file, UploadedFile)
+        return uploaded_file
+
+    def test_deserialized_uploads_share_one_disk_copy(self) -> None:
+        """Each rerun's UploadedFile points to one copy, deleted with the upload."""
+        first_run = self._get_uploaded_file()
+        second_run = self._get_uploaded_file()
+
+        assert first_run is not second_run
+        path = first_run.path
+        assert second_run.path == path
+        assert os.path.basename(path) == "scan.final.PDF"
+
+        # The browser deletes a file that the user removes from the widget.
+        self.script_run_ctx.uploaded_file_mgr.remove_file(
+            self.script_run_ctx.session_id, "file1"
+        )
+        assert not os.path.exists(path)
+
+    def test_usage_metrics_track_uploaded_file_path(self) -> None:
+        """Usage metrics record reads of ``UploadedFile.path``."""
+        self.script_run_ctx.reset()
+        self.script_run_ctx.gather_usage_stats = True
+        uploaded_file = self._get_uploaded_file()
+        assert self.script_run_ctx.shared.command_count_for("uploaded_file.path") == 0
+
+        _ = uploaded_file.path
+
+        commands = {
+            cmd.name: cmd for cmd in self.script_run_ctx.shared.tracked_commands
+        }
+        assert "uploaded_file.path" in commands
+        assert list(commands["uploaded_file.path"].args) == []
 
 
 class FileUploaderOnChangeModeTest(DeltaGeneratorTestCase):
