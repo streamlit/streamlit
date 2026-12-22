@@ -168,7 +168,7 @@ jobs:
 
       - name: Create App token
         id: app-token
-        if: steps.find.outputs.count != '0' || github.event_name == 'workflow_dispatch'
+        if: steps.find.outputs.count != '0' || (github.event_name == 'workflow_dispatch' && inputs.run_id == '')
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOT_APP_CLIENT_ID }}
@@ -176,7 +176,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Show App token access
-        if: steps.find.outputs.count == '0' && github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_id == ''
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
@@ -243,7 +243,11 @@ jobs:
               ) {
                 problems.push(`invalid branch ${JSON.stringify(request.branch)}`);
               }
-              if (typeof request.base !== 'string' || !/^[A-Za-z0-9._/-]{1,200}$/.test(request.base)) {
+              if (
+                typeof request.base !== 'string' ||
+                !/^[A-Za-z0-9._/-]{1,200}$/.test(request.base) ||
+                request.base.includes('..')
+              ) {
                 problems.push(`invalid base ${JSON.stringify(request.base)}`);
               }
               for (const key of ['base_sha', 'head_sha']) {
@@ -358,27 +362,18 @@ jobs:
               return finishPr(request, pr);
             }
 
-            // Labels the new PR and closes the PRs it supersedes.
+            // Closes the PRs that the new PR supersedes, then labels it. Labels come last, so a
+            // retry that finds the PR unlabeled also redoes any closing that failed.
             async function finishPr(request, pr) {
               const { branch } = request;
-              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
-              // and `ai-final-review` starts the AI final review, which only bot PRs get.
-              // Labels added with the App token start those workflows; labels added with
-              // GITHUB_TOKEN wouldn't.
-              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
-              await github.rest.issues.addLabels({
-                owner,
-                repo,
-                issue_number: pr.number,
-                labels: [...new Set([...request.labels, ...triggerLabels])],
-              });
-
               const superseded = [];
               if (request.supersedes_branch_prefix) {
                 const openPrs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
                 for (const old of openPrs) {
+                  // Close only lower-numbered PRs, so neither a retry that finishes an older PR
+                  // nor a publisher running at the same time closes a newer one.
                   if (
-                    old.number !== pr.number &&
+                    old.number < pr.number &&
                     old.user.login === appLogin &&
                     old.labels.some((label) => label.name === 'bot-pr') &&
                     old.head.ref.startsWith(request.supersedes_branch_prefix) &&
@@ -395,6 +390,18 @@ jobs:
                   }
                 }
               }
+
+              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
+              // and `ai-final-review` starts the AI final review, which only bot PRs get.
+              // Labels added with the App token start those workflows; labels added with
+              // GITHUB_TOKEN wouldn't.
+              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: pr.number,
+                labels: [...new Set([...request.labels, ...triggerLabels])],
+              });
 
               const closed = superseded.length > 0 ? `, closed ${superseded.join(', ')}` : '';
               return {

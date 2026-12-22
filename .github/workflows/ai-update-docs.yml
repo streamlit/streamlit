@@ -410,8 +410,8 @@ jobs:
             }
 
             const labels = ['change:docs', 'impact:internal'];
-            // Only weekly PRs against develop are bot PRs. A PR-scoped run builds on the
-            // source PR's head, so its PR also contains the source PR's commits.
+            // Only runs without a source PR, weekly or manual, open bot PRs. A PR-scoped run
+            // builds on the source PR's head, so its PR also contains the source PR's commits.
             if (!sourcePrNumber && baseBranch === 'develop') {
               labels.push('bot-pr');
             }
