@@ -15066,23 +15066,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-expression@npm:^6.2.3, vega-expression@npm:~6.2.3":
+"vega-expression@npm:^6.2.3, vega-expression@npm:~6.2.2, vega-expression@npm:~6.2.3":
   version: 6.2.3
   resolution: "vega-expression@npm:6.2.3"
   dependencies:
     "@types/estree": "npm:^1.0.9"
     vega-util: "npm:^2.1.4"
   checksum: 10c0/e0b26048e52407386bfe31ad78e1a3c2f1b425cedfc2ceec0c374e91a60b4291755bca7ef12936157f325c8f68ca75312795d95b4e669be624c5cdf5d5953522
-  languageName: node
-  linkType: hard
-
-"vega-expression@npm:~6.2.2":
-  version: 6.2.2
-  resolution: "vega-expression@npm:6.2.2"
-  dependencies:
-    "@types/estree": "npm:^1.0.9"
-    vega-util: "npm:^2.1.3"
-  checksum: 10c0/1c4cfc801cf0db1284770b2dcd4ac58b89eeb43c263b68993fb1d73d9b9e729d9a6b7e230832edd96b1574f130cb0bd91c0581c1438e92f2d09031e9c11230e5
   languageName: node
   linkType: hard
 
@@ -15367,7 +15357,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-util@npm:^2.1.0, vega-util@npm:^2.1.3, vega-util@npm:^2.1.4, vega-util@npm:~2.1.3, vega-util@npm:~2.1.4":
+"vega-util@npm:^2.1.0, vega-util@npm:^2.1.4, vega-util@npm:~2.1.3, vega-util@npm:~2.1.4":
   version: 2.1.4
   resolution: "vega-util@npm:2.1.4"
   checksum: 10c0/c07e17d291598fb13cadc3da9d945b7aa4133f899671990437850301e918464c25298260134e4e671bd965c1c2988926b9f5249a9f1edb437fe4d199fe8c3589
