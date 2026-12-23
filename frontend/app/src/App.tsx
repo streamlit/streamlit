@@ -141,6 +141,7 @@ import {
   type FileURLsResponse,
   ForwardMsg,
   type ForwardMsgMetadata,
+  type FreshnessRerun,
   type GitInfo,
   type Initialize,
   type Logo,
@@ -1348,6 +1349,8 @@ export class App extends PureComponent<Props, State> {
         autoRerun: (autoRerun: AutoRerun) => this.handleAutoRerun(autoRerun),
         stopAutoRerun: (stopAutoRerun: StopAutoRerun) =>
           this.handleStopAutoRerun(stopAutoRerun),
+        freshnessRerun: (freshnessRerun: FreshnessRerun) =>
+          this.handleFreshnessRerun(freshnessRerun),
         fileUrlsResponse: (fileURLsResponse: FileURLsResponse) =>
           this.uploadClient.onFileURLsResponse(fileURLsResponse),
         parentMessage: (parentMessage: ParentMessage) =>
@@ -1611,6 +1614,19 @@ export class App extends PureComponent<Props, State> {
       this.clearAutoRerunInterval(fragmentId)
       this.pendingUserFragmentIds.delete(fragmentId)
     })
+  }
+
+  handleFreshnessRerun = (freshnessRerun: FreshnessRerun): void => {
+    this.sendRerunBackMsg(
+      this.widgetMgr.createWidgetStatesMsg(),
+      undefined,
+      undefined,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      freshnessRerun.fragmentIds
+    )
   }
 
   /**
@@ -2932,7 +2948,8 @@ export class App extends PureComponent<Props, State> {
     isAutoRerun?: boolean,
     queryStringOverride?: string,
     preserveQueryParams?: boolean,
-    isHistoryNavigation?: boolean
+    isHistoryNavigation?: boolean,
+    fragmentIds?: string[]
   ): void => {
     const baseUriParts = this.getBaseUriParts()
     if (!baseUriParts) {
@@ -3055,6 +3072,7 @@ export class App extends PureComponent<Props, State> {
           pageScriptHash,
           pageName,
           fragmentId,
+          fragmentIds,
           isAutoRerun,
           isHistoryNavigation,
           cachedMessageHashes,
@@ -3062,7 +3080,9 @@ export class App extends PureComponent<Props, State> {
         },
       })
     )
-    if (!fragmentId) {
+    const isFragmentRerun =
+      Boolean(fragmentId) || Boolean(fragmentIds && fragmentIds.length > 0)
+    if (!isFragmentRerun) {
       // Reset page auto-rerun state while a full rerun is in flight:
       // - Suspend the timer so a tick cannot fire before NewSession and preempt
       //   a user trigger (e.g. button click or form submit).
@@ -3076,6 +3096,7 @@ export class App extends PureComponent<Props, State> {
       this.suspendedPageAutoRerunSeconds = suspendedInterval
     } else if (
       isAutoRerun !== true &&
+      fragmentId !== undefined &&
       (this.pageAutoRerun !== null ||
         this.suspendedPageAutoRerunSeconds !== null ||
         (this.pendingPageAutoRerunSeconds ?? 0) > 0)

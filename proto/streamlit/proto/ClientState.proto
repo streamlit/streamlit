@@ -41,4 +41,6 @@ message ClientState {
   // True when the rerun was triggered by browser back/forward (popstate).
   // Bound widgets should seed from the URL instead of stale frontend state.
   bool is_history_navigation = 9;
+  // Fragment IDs for a single rerun that targets multiple fragments.
+  repeated string fragment_ids = 10;
 }

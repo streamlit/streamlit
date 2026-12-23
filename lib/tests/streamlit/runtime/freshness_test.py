@@ -1,0 +1,330 @@
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from streamlit import env_util
+from streamlit.errors import StreamlitAPIException
+from streamlit.runtime import freshness
+from streamlit.runtime.caching import cache_data
+from streamlit.runtime.caching.cache_type import CacheType
+from streamlit.runtime.caching.cache_utils import _make_value_key
+
+
+class _FakeCache:
+    def __init__(self) -> None:
+        self.clear_count = 0
+
+    def clear(self) -> None:
+        self.clear_count += 1
+
+
+class _FakeCachedFunc:
+    def __init__(self, function_key: str, *, background: bool = False) -> None:
+        self._function_key = function_key
+        self._info = SimpleNamespace(
+            refresh_mode="background" if background else "foreground",
+            is_async=False,
+        )
+        self._freshness_binding: freshness.FreshnessBinding | None = None
+
+    def _set_freshness_binding(self, binding: freshness.FreshnessBinding) -> None:
+        self._freshness_binding = binding
+
+
+class _FakeAppSession:
+    def __init__(self, session_id: str, fragments: dict[str, list[str]]) -> None:
+        self.id = session_id
+        self._fragments = fragments
+
+    def resolve_freshness_fragment_keys(
+        self, fragment_keys: tuple[str, ...]
+    ) -> list[str]:
+        return [
+            fragment_id
+            for key in fragment_keys
+            for fragment_id in self._fragments.get(key, [])
+        ]
+
+    def has_fragment(self, fragment_id: str) -> bool:
+        return any(
+            fragment_id in fragment_ids for fragment_ids in self._fragments.values()
+        )
+
+
+@pytest.fixture
+def manager(monkeypatch: pytest.MonkeyPatch) -> freshness._FreshnessManager:
+    """Provide an isolated manager that uses read-time polling."""
+    isolated = freshness._FreshnessManager()
+    monkeypatch.setattr(freshness, "_manager", isolated)
+    monkeypatch.setattr(env_util, "IS_EMSCRIPTEN", True)
+    return isolated
+
+
+def test_lookup_signal_requires_zero_arguments() -> None:
+    """Lookup signals reject functions that need call-time values."""
+
+    def lookup(value: str) -> str:
+        return value
+
+    with pytest.raises(
+        StreamlitAPIException, match="freshness lookup must take no arguments"
+    ):
+        freshness.create_lookup_signal(lookup)
+
+
+def test_additional_cache_key_data_changes_value_key() -> None:
+    """The signal component separates otherwise identical cached calls."""
+
+    def load(value: int) -> int:
+        return value
+
+    first = _make_value_key(
+        CacheType.DATA,
+        load,
+        (1,),
+        {},
+        None,
+        additional_hash_data=("signal", 1),
+    )
+    second = _make_value_key(
+        CacheType.DATA,
+        load,
+        (1,),
+        {},
+        None,
+        additional_hash_data=("signal", 2),
+    )
+
+    assert first != second
+
+
+def test_signal_move_clears_function_caches(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A moved signal advances its key and drops every old function entry."""
+    value = ["first"]
+    signal = freshness.create_signal("signal", lambda: value[0])
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+    cache = _FakeCache()
+    first_key, first_generation = freshness.get_cache_key(binding)
+    manager._functions["function"].caches.add(cache)  # type: ignore[arg-type]
+    value[0] = "second"
+    manager._check_signal(manager._signals["signal"])
+    second_key, second_generation = freshness.get_cache_key(binding)
+
+    assert cache.clear_count == 1
+    assert second_generation == first_generation + 1
+    assert second_key != first_key
+
+
+def test_freshness_binding_recomputes_cached_data_after_signal_move(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """The internal binding changes real cache-data behavior end to end."""
+    signal_value = ["first"]
+    calls = [0]
+
+    @cache_data(show_spinner=False)
+    def load(value: int) -> tuple[str, int, int]:
+        calls[0] += 1
+        return signal_value[0], value, calls[0]
+
+    freshness.configure_cached_function(
+        load,
+        signal=freshness.create_signal("signal", lambda: signal_value[0]),
+        poll=60,
+    )
+
+    assert load(1) == ("first", 1, 1)
+    assert load(1) == ("first", 1, 1)
+    signal_value[0] = "second"
+    manager._check_signal(manager._signals["signal"])
+
+    assert load(1) == ("second", 1, 2)
+
+
+def test_failed_poll_keeps_last_value_and_cache(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A failed poll retains the last successful generation and entries."""
+    should_fail = [False]
+
+    def reader() -> str:
+        if should_fail[0]:
+            raise RuntimeError("unavailable")
+        return "current"
+
+    signal = freshness.create_signal("signal", reader)
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+    cache = _FakeCache()
+    _, generation = freshness.get_cache_key(binding)
+    manager._functions["function"].caches.add(cache)  # type: ignore[arg-type]
+
+    should_fail[0] = True
+    manager._check_signal(manager._signals["signal"])
+
+    assert freshness.get_cache_key(binding)[1] == generation
+    assert cache.clear_count == 0
+
+
+def test_first_success_after_failure_invalidates_and_advances(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A poll that recovers from no value updates sessions off the TTL-only key."""
+    should_fail = [True]
+
+    def reader() -> str:
+        if should_fail[0]:
+            raise RuntimeError("unavailable")
+        return "current"
+
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=freshness.create_signal("signal", reader),
+        poll=60,
+    )
+    cache = _FakeCache()
+    manager._functions["function"].caches.add(cache)  # type: ignore[arg-type]
+
+    assert freshness.get_cache_key(binding) == (None, 0)
+    should_fail[0] = False
+    manager._check_signal(manager._signals["signal"])
+
+    key, generation = freshness.get_cache_key(binding)
+    assert key is not None
+    assert generation == 1
+    assert cache.clear_count == 1
+
+
+def test_default_snowflake_signal_uses_last_change() -> None:
+    """Name signals are created through the default Snowflake connection."""
+    expected = freshness.create_signal("snowflake:objects", lambda: 1)
+    connection = MagicMock()
+    connection.last_change.return_value = expected
+
+    with patch(
+        "streamlit.runtime.connection_factory.connection_factory",
+        return_value=connection,
+    ) as connection_factory:
+        actual = freshness.create_snowflake_object_signal(["db.schema.a", "b"])
+
+    connection_factory.assert_called_once_with("snowflake")
+    connection.last_change.assert_called_once_with(["db.schema.a", "b"])
+    assert actual is expected
+
+
+@pytest.mark.parametrize(
+    ("fragment_keys", "explicit_fragments", "expected_fragments"),
+    [
+        (None, None, None),
+        (None, {"fragment-a"}, ("fragment-a",)),
+        (("charts",), None, ("fragment-a", "fragment-b")),
+    ],
+)
+def test_session_update_targeting(
+    manager: freshness._FreshnessManager,
+    fragment_keys: tuple[str, ...] | None,
+    explicit_fragments: set[str] | None,
+    expected_fragments: tuple[str, ...] | None,
+) -> None:
+    """Session plans default to the app and honor either version's fragment list."""
+    signal = freshness.create_signal("signal", lambda: "current")
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+        fragment_keys=fragment_keys,
+    )
+    cache = _FakeCache()
+    session = freshness._SessionState(
+        calls_by_fragment={
+            None: {
+                ("function", id(cache), "old-key"): freshness._RecordedCall(
+                    function_id="function",
+                    signal_generation=1,
+                    cache=cache,  # type: ignore[arg-type]
+                    value_key="old-key",
+                    args=(),
+                    kwargs={},
+                )
+            }
+        }
+    )
+    if explicit_fragments is not None:
+        session.explicit_fragments["function"] = explicit_fragments
+    manager._sessions["session"] = session
+    app_session = _FakeAppSession("session", {"charts": ["fragment-a", "fragment-b"]})
+
+    plan = freshness.prepare_session_update(
+        app_session,  # type: ignore[arg-type]
+        {binding.signal_id: 2},
+    )
+
+    assert plan is not None
+    assert plan.fragment_ids == expected_fragments
+
+
+def test_background_plan_keeps_each_argument_set(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Precompute includes every distinct call from the current page."""
+    signal = freshness.create_signal("signal", lambda: "current")
+    cached_func = _FakeCachedFunc("function", background=True)
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+    cache = _FakeCache()
+    calls = {}
+    for value in (1, 2):
+        value_key = f"old-key-{value}"
+        call_key = ("function", id(cache), value_key)
+        calls[call_key] = freshness._RecordedCall(
+            function_id="function",
+            signal_generation=1,
+            cache=cache,  # type: ignore[arg-type]
+            value_key=value_key,
+            args=(value,),
+            kwargs={},
+        )
+    manager._sessions["session"] = freshness._SessionState(
+        calls_by_fragment={None: calls}
+    )
+
+    plan = freshness.prepare_session_update(
+        _FakeAppSession("session", {}),  # type: ignore[arg-type]
+        {binding.signal_id: 2},
+    )
+
+    assert plan is not None
+    assert {call.args for call in plan.precompute_calls} == {(1,), (2,)}

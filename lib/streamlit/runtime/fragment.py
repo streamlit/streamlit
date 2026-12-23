@@ -777,6 +777,9 @@ def _fragment(
                 delta_path=None,
                 run_location=RunLocation.FRAGMENT,
             ):
+                from streamlit.runtime import freshness
+
+                freshness.begin_fragment_run(ctx.session_id, fragment_id)
                 result = None
                 with active_hash_context:
                     container_ctx = (

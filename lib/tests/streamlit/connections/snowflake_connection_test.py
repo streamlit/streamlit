@@ -23,7 +23,7 @@ import types
 import unittest
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
@@ -577,6 +577,31 @@ class SnowflakeConnectionTest(unittest.TestCase):
         "streamlit.connections.snowflake_connection.SnowflakeConnection._connect",
         MagicMock(),
     )
+    def test_last_change_reads_each_object_without_cache(self) -> None:
+        """A Snowflake signal reads each object's commit token directly."""
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [("first-token",), ("second-token",)]
+        conn = SnowflakeConnection("my_snowflake_connection")
+        conn._instance.cursor.return_value = cursor
+
+        signal = conn.last_change(["DB.SCHEMA.FIRST", "DB.SCHEMA.SECOND"])
+
+        assert signal.reader() == ("first-token", "second-token")
+        assert cursor.execute.call_args_list == [
+            call(
+                "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME(?)",
+                params=("DB.SCHEMA.FIRST",),
+            ),
+            call(
+                "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME(?)",
+                params=("DB.SCHEMA.SECOND",),
+            ),
+        ]
+
+    @patch(
+        "streamlit.connections.snowflake_connection.SnowflakeConnection._connect",
+        MagicMock(),
+    )
     def test_query_caches_value(self):
         # Caching functions rely on an active script run ctx
         add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
@@ -1070,6 +1095,15 @@ class TestSnowflakeCallersRightsConnectionUnit:
     def test_scope_is_session(self) -> None:
         """Caller's-rights connections are session-scoped."""
         assert SnowflakeCallersRightsConnection.scope() == "session"
+
+    def test_last_change_rejects_callers_rights_connection(self) -> None:
+        """Background signals cannot retain a viewer's Snowflake identity."""
+        conn = object.__new__(SnowflakeCallersRightsConnection)
+
+        with pytest.raises(
+            StreamlitAPIException, match="can't be polled from a background thread"
+        ):
+            conn.last_change("DB.SCHEMA.TABLE")
 
     def test_read_token_file(self, tmp_path: Path) -> None:
         """The Snowpark token file is read as UTF-8 text."""

@@ -49,6 +49,7 @@ _THREAD_STARTING_MODULES: Final = {
         "Refreshes in the foreground when no thread can start."
     ),
     "runtime/credentials.py": "Only runs for `streamlit activate`.",
+    "runtime/freshness.py": "Checks signals on cache reads on Emscripten.",
     "runtime/parallel_coordinator.py": (
         "fragment.py runs parallel fragments inline on Emscripten."
     ),

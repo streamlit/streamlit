@@ -42,7 +42,7 @@ from streamlit.proto.NewSession_pb2 import (
     FontFace,
     FontSource,
 )
-from streamlit.runtime import Runtime, app_session, caching
+from streamlit.runtime import Runtime, app_session, caching, freshness
 from streamlit.runtime.app_session import (
     AppSession,
     AppSessionState,
@@ -356,6 +356,50 @@ class AppSessionTest(unittest.TestCase):
 
     @patch_config_options({"runner.fastReruns": True})
     @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
+    def test_rerun_multiple_fragments_requests_existing_scriptrunner(
+        self, mock_create_scriptrunner: MagicMock
+    ) -> None:
+        """A one-shot multi-fragment request stays on the current runner."""
+        session = _create_test_session()
+        fragment_ids = ["fragment-a", "fragment-b"]
+        for fragment_id in fragment_ids:
+            session._fragment_storage.register(fragment_id, lambda: None)
+        mock_active_scriptrunner = MagicMock(spec=ScriptRunner)
+        mock_active_scriptrunner.request_rerun.return_value = True
+        session._scriptrunner = mock_active_scriptrunner
+
+        session.request_rerun(ClientState(fragment_ids=fragment_ids))
+
+        rerun_data = mock_active_scriptrunner.request_rerun.call_args.args[0]
+        assert rerun_data.fragment_id_queue == fragment_ids
+        mock_active_scriptrunner.request_stop.assert_not_called()
+        mock_create_scriptrunner.assert_not_called()
+
+    def test_freshness_update_waits_for_running_script(self) -> None:
+        """A live update is sent only after the current run is settled."""
+        session = _create_test_session()
+        session._state = AppSessionState.APP_IS_RUNNING
+        session._enqueue_forward_msg = MagicMock()
+        plan = freshness.SessionUpdatePlan(
+            fragment_ids=("fragment-a", "fragment-b"),
+            precompute_calls=(),
+        )
+
+        with patch.object(freshness, "prepare_session_update", return_value=plan):
+            session._handle_freshness_update("signal", 2)
+            session._enqueue_forward_msg.assert_not_called()
+
+            session._state = AppSessionState.APP_NOT_RUNNING
+            session._process_pending_freshness_updates()
+
+        message = session._enqueue_forward_msg.call_args.args[0]
+        assert list(message.freshness_rerun.fragment_ids) == [
+            "fragment-a",
+            "fragment-b",
+        ]
+
+    @patch_config_options({"runner.fastReruns": True})
+    @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
     def test_rerun_fragment_does_not_request_existing_scriptrunner_when_not_existing(
         self, mock_create_scriptrunner: MagicMock
     ):
@@ -663,6 +707,7 @@ class AppSessionTest(unittest.TestCase):
         session = _create_test_session()
         session._create_scriptrunner(initial_rerun_data=RerunData())
         session._state = AppSessionState.APP_IS_RUNNING
+        session._process_pending_freshness_updates = MagicMock()
 
         with patch(
             "streamlit.runtime.app_session.asyncio.get_running_loop",
@@ -675,6 +720,7 @@ class AppSessionTest(unittest.TestCase):
             )
 
             assert session._state == AppSessionState.APP_NOT_RUNNING
+            session._process_pending_freshness_updates.assert_not_called()
 
     def test_passes_client_state_on_run_on_save(self):
         session = _create_test_session()
