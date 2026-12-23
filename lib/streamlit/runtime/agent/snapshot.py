@@ -473,10 +473,7 @@ def _attach_value(
 
 
 def _max_items(description: dict[str, Any]) -> int | None:
-    """The longest list a later request may send for this element.
-
-    ``value_schema.maxItems`` covers a range.
-    """
+    """The longest list a request may send: a range's ``value_schema.maxItems``."""
     limit = (description.get("value_schema") or {}).get("maxItems")
     if isinstance(limit, bool) or not isinstance(limit, int):
         return None

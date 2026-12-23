@@ -112,9 +112,9 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 }
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
-# disables a widget, or changes its options, just before the user's change
-# arrives. They are logged at debug level. A forged value of these kinds cannot
-# be told apart from a race, so it is logged at debug level too.
+# disables a widget or changes its options just before the user's change
+# arrives. They are logged at debug level, because a forged value of these kinds
+# looks the same as a race.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
     {"disabled", "not_an_option", "too_many_items"}
 )
@@ -125,7 +125,6 @@ _AMBIGUOUS: Final = Violation("ambiguous_option")
 # A refusal log names at most this many items of a sequence fact, such as the
 # options of a widget with thousands of them.
 _MAX_LOGGED_ITEMS: Final = 5
-
 
 _UNREADABLE: Final = Violation("unreadable")
 _DISABLED: Final = Violation("disabled")

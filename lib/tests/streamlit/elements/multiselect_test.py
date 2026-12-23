@@ -934,55 +934,38 @@ class TestMultiSelectSerde:
         assert res == ["a", "b"]
 
     @pytest.mark.parametrize(
-        ("previous", "expected"),
+        ("sent", "previous", "default_indices", "expected"),
         [
             # The held value repeats "a", and the browser keeps the repeat.
-            (["a", "a"], None),
+            (["a", "a", "b"], ["a", "a"], None, None),
             # No repeat to keep: a repeat is one the browser never sends.
-            (["a"], "duplicate_items"),
-            (None, "duplicate_items"),
-        ],
-    )
-    def test_validate_allows_the_repeats_the_held_value_has(
-        self, previous: Any, expected: str | None
-    ) -> None:
-        """A label may repeat as often as the held value repeats it."""
-        options = ["a", "b"]
-        formatted_options, formatted_option_to_option_index = create_mappings(options)
-        serde = MultiSelectSerde(
-            options,
-            formatted_options=formatted_options,
-            formatted_option_to_option_index=formatted_option_to_option_index,
-        )
-
-        violation = serde.validate(["a", "a", "b"], previous=previous)
-
-        assert (violation.kind if violation else None) == expected
-
-    @pytest.mark.parametrize(
-        ("sent", "previous", "expected"),
-        [
+            (["a", "a", "b"], ["a"], None, "duplicate_items"),
+            (["a", "a", "b"], None, None, "duplicate_items"),
             # A cleared form sends the default back, whatever the widget holds.
-            (["a", "a"], ["b"], None),
-            (["a", "a", "b"], None, None),
+            (["a", "a"], ["b"], [0, 0], None),
+            (["a", "a", "b"], None, [0, 0], None),
             # The held value and the default each allow their own repeats.
-            (["a", "a", "b", "b"], ["b", "b"], None),
+            (["a", "a", "b", "b"], ["b", "b"], [0, 0], None),
             # A repeat past both is one the browser never sends.
-            (["a", "a", "a"], ["a", "a"], "duplicate_items"),
-            (["b", "b"], ["a"], "duplicate_items"),
+            (["a", "a", "a"], ["a", "a"], [0, 0], "duplicate_items"),
+            (["b", "b"], ["a"], [0, 0], "duplicate_items"),
         ],
     )
-    def test_validate_allows_the_repeats_the_default_has(
-        self, sent: list[str], previous: Any, expected: str | None
+    def test_validate_allows_the_repeats_the_held_value_or_default_has(
+        self,
+        sent: list[str],
+        previous: Any,
+        default_indices: list[int] | None,
+        expected: str | None,
     ) -> None:
-        """A label may repeat as often as the default repeats it too."""
+        """A label may repeat as often as the held value or the default repeats it."""
         options = ["a", "b", "c"]
         formatted_options, formatted_option_to_option_index = create_mappings(options)
         serde = MultiSelectSerde(
             options,
             formatted_options=formatted_options,
             formatted_option_to_option_index=formatted_option_to_option_index,
-            default_options_indices=[0, 0],
+            default_options_indices=default_indices,
         )
 
         violation = serde.validate(sent, previous=previous)

@@ -1072,30 +1072,20 @@ def test_a_language_switch_keeps_pills_without_a_refusal(
     ones. The stale-label recovery reads that echo as the held value.
     """
     at = AppTest.from_function(_language_app).run()
-    keyed_id = at.button_group[0].id
-    keyed_multi_id = at.button_group[1].id
-    at._run(
-        widget_state=forged_many(
-            WidgetState(id=keyed_id, string_array_value=_labels("orange")),
-            WidgetState(
-                id=keyed_multi_id, string_array_value=_labels("apple", "orange")
-            ),
-        )
+    english_labels = forged_many(
+        WidgetState(id=at.button_group[0].id, string_array_value=_labels("orange")),
+        WidgetState(
+            id=at.button_group[1].id, string_array_value=_labels("apple", "orange")
+        ),
     )
+    at._run(widget_state=english_labels)
     assert at.session_state.calls == ["keyed", "keyed_multi"]
 
     with patch_config_options({"global.e2eTest": True}):
         at.session_state["lang"] = "es"
         at.run()
         # The old labels again, as a browser that has not applied the relabel.
-        at._run(
-            widget_state=forged_many(
-                WidgetState(id=keyed_id, string_array_value=_labels("orange")),
-                WidgetState(
-                    id=keyed_multi_id, string_array_value=_labels("apple", "orange")
-                ),
-            )
-        )
+        at._run(widget_state=english_labels)
 
     assert not at.exception
     assert at.session_state.calls == ["keyed", "keyed_multi"]
