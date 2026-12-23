@@ -16,8 +16,8 @@
 
 The browser counts ``max_chars`` in UTF-16 code units and trims text with
 JavaScript's ``trim()``. The widgets that check or repair client text on the
-server, such as ``st.text_input``, ``st.chat_input``, and ``st.pills``, follow
-the same rules, so they never refuse text the browser accepts.
+server, such as ``st.text_input`` and ``st.chat_input``, follow the same rules,
+so they never refuse text the browser accepts.
 """
 
 from __future__ import annotations

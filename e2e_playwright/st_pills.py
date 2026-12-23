@@ -549,13 +549,13 @@ st.pills(
 )
 
 
-# --- Labels the browser trims around their icon ---
+# --- Icon labels the browser rewrites before sending, plus a no-icon control ---
 
-_edge_whitespace_labels = {"fire": "🔥 Fire ", "ice": " Ice"}
-edge_whitespace = st.pills(
-    "Edge whitespace pills",
-    ["fire", "ice"],
-    format_func=lambda option: _edge_whitespace_labels[option],
-    key="edge_whitespace_pills",
+_icon_labels = {"fire": "🔥 Fire ", "hot": "🔥- Hot", "ice": " Ice"}
+icon_label_pills = st.pills(
+    "Icon label pills",
+    ["fire", "hot", "ice"],
+    format_func=lambda option: _icon_labels[option],
+    key="icon_label_pills",
 )
-st.text(f"edge_whitespace_pills: {edge_whitespace}")
+st.text(f"icon_label_pills: {icon_label_pills}")
