@@ -29,7 +29,7 @@ from typing import (
 )
 
 from streamlit.dataframe_util import convert_anything_to_list
-from streamlit.elements.lib import agent_spec, browser_text
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
     ButtonLikeSize,
@@ -100,40 +100,36 @@ V = TypeVar("V")
 SelectionMode: TypeAlias = Literal["single", "multi"]
 
 
-def _split_leading_icon(label: str) -> tuple[str, str]:
-    """Split a leading icon, which the frontend shows separately, from a label.
+def _option_proto(label: str) -> ButtonGroupProto.Option:
+    """Build an option, moving a leading Material icon or emoji into its own field.
 
-    The icon is extracted only if it's followed by a space or is the entire
-    label (icon-only). Without one, the icon is empty and the rest is the label.
+    Extracts a leading icon only when it occupies the entire first
+    space-delimited token after stripping (or an icon-only label), and
+    drops a trailing ``-`` or ``_`` on an emoji token.
     """
     parts = label.split(" ", 1)
     icon, remaining = extract_leading_icon(parts[0].strip())
     if icon and not remaining:
-        return icon, parts[1] if len(parts) > 1 else ""
-    return "", label
+        return ButtonGroupProto.Option(
+            content=parts[1] if len(parts) > 1 else "", content_icon=icon
+        )
+    return ButtonGroupProto.Option(content=label)
 
 
-def _browser_label(label: str) -> str:
-    """The label the browser sends for an option whose ``format_func`` returns ``label``.
+def _sent_label(option: ButtonGroupProto.Option) -> str:
+    """The label the browser sends for an option, as ``getOptionBaseContent`` builds it.
 
-    The frontend joins an extracted icon and the rest with a space and trims
-    the result, so ``"🔥 Fire "`` arrives as ``"🔥 Fire"``. A label without an
-    icon arrives as it is.
+    The server matches what the client sends against this label, not the raw
+    ``format_func`` output: the two differ when the icon split drops a
+    separator (``"🔥- Hot"`` arrives as ``"🔥 Hot"``) or edge whitespace
+    (``"🔥 Fire "`` arrives as ``"🔥 Fire"``).
     """
-    first = label.split(" ", 1)[0]
-    if (
-        first == first.strip()
-        and not first.endswith(("_", "-"))
-        and browser_text.browser_trim(label) == label
-    ):
-        # Skip the icon lookup (slow for emoji) when rebuilding the label cannot
-        # change it. A first word ending in `_` or `-` can: extraction drops
-        # that separator, so "🔥- Hot" arrives as "🔥 Hot".
-        return label
-    icon, rest = _split_leading_icon(label)
-    if not icon:
-        return label
-    return browser_text.browser_trim(f"{icon} {rest}")
+    if not option.content_icon:
+        return option.content
+    # The label starts with the icon, so the browser's trim() can only remove
+    # trailing whitespace. rstrip() matches it except for U+FEFF and the
+    # U+001C-U+001F/U+0085 controls, which labels don't end with in practice.
+    return f"{option.content_icon} {option.content}".rstrip()
 
 
 class _SingleSelectButtonGroupSerde(Generic[T]):
@@ -1373,33 +1369,28 @@ class ButtonGroupMixin:
         # Use str as default format_func
         actual_format_func: Callable[[Any], str] = format_func or str
 
-        def _transformed_format_func(option: V) -> ButtonGroupProto.Option:
-            """If option starts with a material icon or an emoji, we extract it to send
-            it parsed to the frontend.
-
-            Note: The icon is only extracted if it's followed by a space or is the
-            entire content (icon-only).
-            """
-            icon, content = _split_leading_icon(actual_format_func(option))
-            return ButtonGroupProto.Option(content=content, content_icon=icon or None)
-
-        def wire_format_func(option: Any) -> str:
-            # The browser trims the label it shows and sends back, so the serde
-            # uses that label: a correct browser's value always matches an option.
-            return _browser_label(actual_format_func(option))
-
         indexable_options = convert_to_sequence_and_check_comparable(options)
         default_values = get_default_indices(indexable_options, default)
 
-        # Create string-based mappings for the serde
-        formatted_options: list[str] = []
-        formatted_option_to_option_index: dict[str, int] = {}
-        for index, option in enumerate(indexable_options):
-            formatted = wire_format_func(option)
-            formatted_options.append(formatted)
-            # If formatted labels are duplicated, the last one wins. We keep this
-            # behavior to mirror radio/selectbox/multiselect.
-            formatted_option_to_option_index[formatted] = index
+        # Build each option's proto once and derive the label the browser sends
+        # back for it (see _sent_label). The element ID and proto use the protos;
+        # the serde, URL binding, AppTest, and the agent API match the sent labels.
+        # Duplicate sent labels resolve to the last option, mirroring
+        # radio/selectbox/multiselect and the frontend's findOptionIndex.
+        raw_labels = [actual_format_func(option) for option in indexable_options]
+        option_protos = [_option_proto(label) for label in raw_labels]
+        formatted_options = [_sent_label(option) for option in option_protos]
+        formatted_option_to_option_index = {
+            label: index for index, label in enumerate(formatted_options)
+        }
+        # A value that isn't a current option keeps its format_func label, so
+        # AppTest rejects it instead of trimming it into a valid option.
+        sent_label_by_raw_label = dict(zip(raw_labels, formatted_options, strict=True))
+
+        def sent_format_func(option: Any) -> str:
+            """Format a value as the label the browser sends for it."""
+            label = actual_format_func(option)
+            return sent_label_by_raw_label.get(label, label)
 
         # Look up the currently-stored session-state value to use as a stale-wire
         # fallback in the serde. When format_func changes dynamically, deserialize
@@ -1440,7 +1431,7 @@ class ButtonGroupMixin:
                 formatted_options=formatted_options,
                 formatted_option_to_option_index=formatted_option_to_option_index,
                 default_option_indices=default_values,
-                format_func=wire_format_func,
+                format_func=sent_format_func,
                 session_state_fallback=_ss_fallback_multi,
             )
             serializer = multi_serde.serialize
@@ -1452,7 +1443,7 @@ class ButtonGroupMixin:
                 formatted_options=formatted_options,
                 formatted_option_to_option_index=formatted_option_to_option_index,
                 default_option_index=default_values[0] if default_values else None,
-                format_func=wire_format_func,
+                format_func=sent_format_func,
                 session_state_fallback=_ss_fallback_single,
             )
             serializer = single_serde.serialize
@@ -1466,7 +1457,7 @@ class ButtonGroupMixin:
             selection_mode=selection_mode,
             required=required,
             disabled=disabled,
-            format_func=_transformed_format_func,
+            option_protos=option_protos,
             key=key,
             help=help,
             style=style,
@@ -1481,7 +1472,8 @@ class ButtonGroupMixin:
             width=width,
             wrap=wrap,
             size=size,
-            options_format_func=wire_format_func,
+            options_format_func=actual_format_func,
+            sent_format_func=sent_format_func,
             bind=bind,
             persist_state=persist_state,
             string_formatted_options=formatted_options,
@@ -1509,7 +1501,7 @@ class ButtonGroupMixin:
         required: bool = False,
         disabled: bool = False,
         style: Literal["pills", "segmented_control"] = "segmented_control",
-        format_func: Callable[[V], ButtonGroupProto.Option] | None = None,
+        option_protos: Sequence[ButtonGroupProto.Option],
         deserializer: WidgetDeserializer[T],
         serializer: WidgetSerializer[T],
         validator: WidgetValidator,
@@ -1523,6 +1515,7 @@ class ButtonGroupMixin:
         wrap: bool | None = None,
         size: ButtonLikeSize | None = None,
         options_format_func: Callable[[Any], str] | None = None,
+        sent_format_func: Callable[[Any], str],
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         string_formatted_options: list[str] | None = None,
@@ -1570,21 +1563,12 @@ class ButtonGroupMixin:
 
         ctx = get_script_run_ctx()
         form_id = current_form_id(self.dg)
-        formatted_options = (
-            indexable_options
-            if format_func is None
-            else [
-                format_func(indexable_options[index])
-                for index, _ in enumerate(indexable_options)
-            ]
-        )
-
         element_id = compute_and_register_element_id(
             style,
             user_key=key,
             key_as_main_identity={"click_mode"},
             dg=self.dg,
-            options=formatted_options,
+            options=option_protos,
             default=default,
             click_mode=parsed_selection_mode,
             style=style,
@@ -1595,7 +1579,7 @@ class ButtonGroupMixin:
 
         proto = _build_proto(
             element_id,
-            formatted_options,
+            option_protos,
             default or [],
             disabled,
             form_id,
@@ -1687,8 +1671,9 @@ class ButtonGroupMixin:
             proto.set_value = True
 
         if ctx:
-            # Save format function for AppTest to serialize values as strings
-            save_for_app_testing(ctx, element_id, options_format_func or str)
+            # Give AppTest the function that formats a value as the browser's
+            # label, so the widget state it builds matches what the browser sends.
+            save_for_app_testing(ctx, element_id, sent_format_func)
 
         self.dg._enqueue(
             "button_group",
