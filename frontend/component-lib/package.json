@@ -63,5 +63,5 @@
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
-  "packageManager": "yarn@4.13.0"
+  "packageManager": "yarn@4.19.0"
 }
