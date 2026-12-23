@@ -44,64 +44,36 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
   return {}
 }
 
-/**
- * Length of a `<b>` / `<b ...>` open tag at `i`, or 0 if there isn't one.
- * Rejects lookalikes such as `<br>` and `<button>`.
- */
-function boldOpenTagLength(titleText: string, i: number): number {
-  if (!titleText.startsWith("<b", i)) {
-    return 0
-  }
-  const afterB = titleText[i + 2]
-  if (afterB === ">") {
-    return 3
-  }
-  if (
-    afterB !== " " &&
-    afterB !== "\t" &&
-    afterB !== "\n" &&
-    afterB !== "\r"
-  ) {
-    return 0
-  }
-  const gt = titleText.indexOf(">", i + 3)
-  return gt === -1 ? 0 : gt - i + 1
-}
+/** Opening `<b>` / `<b ...>` at the start of a title. Rejects `<br>` / `<button>`. */
+const BOLD_OPEN_AT_START = /^<b(?:\s[^<>]*)?>/
+/** Opening or closing bold tags anywhere in a title string. */
+const BOLD_TAG = /<b(?:\s[^<>]*)?>|<\/b>/g
 
 /**
- * True when `titleText` is a single outer `<b>...</b>` whose matching close is
- * the end of the string. Separate sections like `<b>A</b> B <b>C</b>` are not.
+ * True when a single `<b>` or `<b ...>` tag encloses all of `titleText`,
+ * meaning its matching `</b>` ends the string. Titles with separate bold
+ * sections like `<b>A</b> B <b>C</b>` return false so text between them
+ * still receives the theme's outer bold wrapper.
  */
 function isFullyWrappedInBold(titleText: string): boolean {
-  if (boldOpenTagLength(titleText, 0) === 0 || !titleText.endsWith("</b>")) {
+  if (!BOLD_OPEN_AT_START.test(titleText) || !titleText.endsWith("</b>")) {
     return false
   }
   let depth = 0
-  for (let i = 0; i < titleText.length;) {
-    const openLen = boldOpenTagLength(titleText, i)
-    if (openLen > 0) {
-      depth += 1
-      i += openLen
-      continue
+  for (const match of titleText.matchAll(BOLD_TAG)) {
+    depth += match[0] === "</b>" ? -1 : 1
+    if (depth === 0) {
+      return match.index + match[0].length === titleText.length
     }
-    if (titleText.startsWith("</b>", i)) {
-      depth -= 1
-      i += 4
-      if (depth === 0) {
-        return i === titleText.length
-      }
-      continue
-    }
-    i += 1
   }
   return false
 }
 
 /**
- * Wraps a Plotly title in `<b>...</b>` for the Streamlit theme, without nesting
- * when `applyStreamlitTheme` runs again (theme switches, remount restores).
+ * Ensures a Plotly title has a single outer `<b>...</b>` for the Streamlit
+ * theme. Safe to call again on theme switches and remount restores.
  */
-function withStreamlitBoldTitle(titleText: string): string {
+function ensureBoldTitle(titleText: string): string {
   if (isFullyWrappedInBold(titleText)) {
     return titleText
   }
@@ -652,7 +624,7 @@ export function applyStreamlitTheme(
     const title = plotlyTitleObject(layout.title)
     const titleText = typeof title.text === "string" ? title.text : ""
     layout.title = merge({}, title, {
-      text: withStreamlitBoldTitle(titleText),
+      text: ensureBoldTitle(titleText),
     })
   }
 }
