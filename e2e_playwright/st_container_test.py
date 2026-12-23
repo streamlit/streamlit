@@ -195,7 +195,9 @@ def test_nested_containers(app: Page, assert_snapshot: ImageCompareFunction):
 def test_containers_in_columns(app: Page, assert_snapshot: ImageCompareFunction):
     """Test that containers render correctly within columns."""
     # Get the columns container and snapshot the entire columns layout
-    columns_container = app.get_by_test_id("stHorizontalBlock").last
+    columns_container = app.get_by_test_id("stHorizontalBlock").filter(
+        has_text="Inside container 5"
+    )
     columns_container.scroll_into_view_if_needed()
     assert_snapshot(columns_container, name="st_container-columns")
 
@@ -219,3 +221,62 @@ def test_autoscroll_parameter(app: Page):
     expect(container_without_autoscroll).to_have_attribute(
         "data-test-scroll-behavior", "normal"
     )
+
+
+def test_theme_paints_only_scopes_that_set_a_surface(app: Page):
+    """Scopes that set surface colors paint them; primary-only scopes don't."""
+    dark = get_element_by_key(app, "container_theme_dark")
+    expect(dark).to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(dark).to_have_css("color", "rgb(237, 235, 232)")
+
+    custom = get_element_by_key(app, "container_theme_custom")
+    expect(custom).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(custom).to_have_css("color", "rgb(59, 47, 30)")
+
+    # A primary-only scope leaves the surrounding surface showing through.
+    primary_only = get_element_by_key(app, "container_theme_primary")
+    expect(primary_only).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    nested = get_element_by_key(app, "container_theme_nested_primary")
+    expect(nested).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
+def test_theme_applies_to_popovers_opened_inside_the_scope(app: Page):
+    """A popover body renders in a portal and still uses the scope's text color."""
+    custom = get_element_by_key(app, "container_theme_custom")
+    custom.get_by_test_id("stPopover").get_by_role("button").click()
+
+    popover_body = app.get_by_test_id("stPopoverBody")
+    expect(popover_body).to_be_visible()
+    expect(popover_body).to_have_css("color", "rgb(59, 47, 30)")
+
+
+def test_theme_toggle_keeps_contents_mounted(app: Page):
+    """Adding or removing a theme keeps the container's DOM and widget value."""
+    text_input = app.get_by_role("textbox", name="Toggled input")
+    text_input.fill("kept")
+    text_input.press("Enter")
+    wait_for_app_run(app)
+    # A remount would replace this element and drop the attribute.
+    text_input.evaluate("element => element.setAttribute('data-mounted', 'yes')")
+
+    toggled = get_element_by_key(app, "container_theme_toggled")
+    expect(toggled).not_to_have_css("background-color", "rgb(23, 22, 20)")
+
+    click_checkbox(app, "Apply dark theme")
+    expect(toggled).to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(text_input).to_have_value("kept")
+    expect(text_input).to_have_attribute("data-mounted", "yes")
+
+    click_checkbox(app, "Apply dark theme")
+    expect(toggled).not_to_have_css("background-color", "rgb(23, 22, 20)")
+    expect(text_input).to_have_value("kept")
+    expect(text_input).to_have_attribute("data-mounted", "yes")
+
+
+def test_scoped_and_unscoped_containers_render_side_by_side(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """A scoped theme renders next to the unthemed default in light and dark."""
+    compare = get_element_by_key(themed_app, "container_theme_compare")
+    expect(compare.get_by_role("textbox", name="Text")).to_have_count(2)
+    assert_snapshot(compare, name="st_container-scoped_theme_side_by_side")

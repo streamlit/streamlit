@@ -808,7 +808,7 @@ const setFontWeights = (
  * @param colors: the colors config passed in (array of strings)
  * @returns the valid colors from the config
  */
-const validateChartColors = (
+export const validateChartColors = (
   configName: string,
   colors: string[]
 ): string[] => {

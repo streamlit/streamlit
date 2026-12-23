@@ -47,6 +47,7 @@ from streamlit.elements.lib.layout_utils import (
     validate_wrap,
 )
 from streamlit.elements.lib.policies import check_widget_policies
+from streamlit.elements.lib.theme_utils import ThemeConfig, serialize_theme_override
 from streamlit.elements.lib.utils import Key, compute_and_register_element_id, to_key
 from streamlit.errors import (
     StreamlitIncompatibleParametersError,
@@ -156,6 +157,7 @@ class LayoutsMixin:
         vertical_alignment: VerticalAlignment = "top",
         gap: Gap | None = "small",
         autoscroll: bool | None = None,
+        theme: ThemeConfig | None = None,
     ) -> DeltaGenerator:
         """Insert a multi-element container.
 
@@ -314,6 +316,52 @@ class LayoutsMixin:
             .. |st.chat_message| replace:: ``st.chat_message``
             .. _st.chat_message: https://docs.streamlit.io/develop/api-reference/chat/st.chat_message
 
+        theme : dict or None
+            A partial theme for this container and everything inside it. Keys
+            you omit come from the enclosing theme. If this is ``None``
+            (default) or ``{}``, the container inherits the enclosing theme.
+            This differs from the ``theme`` parameter of charts, where
+            ``None`` turns off Streamlit's theme. A chart with
+            ``theme="streamlit"`` inside a themed container uses the
+            container's theme.
+
+            Keys are the ``snake_case`` equivalents of the ``[theme]`` options
+            in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
+            such as ``primary_color``, ``background_color``,
+            ``secondary_background_color``, and ``text_color``;
+            ``base_radius`` and ``button_radius``; link, code,
+            border, and dataframe colors; ``show_widget_border``; and the
+            ``chart_categorical_colors``, ``chart_sequential_colors``, and
+            ``chart_diverging_colors`` palettes. Fonts, font sizes, and
+            ``sidebar`` aren't supported and raise an error. See
+            ``streamlit.typing.ThemeConfig`` for the full list.
+
+            Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
+            theme for that mode instead of the enclosing theme. In the
+            sidebar, this is the page's sidebar theme for that mode. If the
+            app sets only a single ``[theme]``, ``base`` applies its settings
+            to the other mode too, unless they give that mode the wrong
+            appearance (such as a light background with ``base="dark"``).
+            Then the built-in theme for that mode is used. The container keeps
+            the enclosing theme's fonts. The ``light`` and ``dark`` keys hold values that apply only
+            in that mode and override the top-level values. Without ``base``,
+            the enclosing theme's surface selects the mode.
+
+            Colors are hex strings, or ``rgb()``, ``rgba()``, ``hsl()``, or
+            ``hsla()`` with comma-separated values. Radii are ``"none"``,
+            ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a number
+            with a ``px`` or ``rem`` unit, such as ``"8px"``. The categorical
+            palette needs at least one color, and the sequential and diverging
+            palettes need exactly 10.
+
+            Setting a background, secondary background, or primary color also
+            recalculates borders and the code-block and dataframe-header fills,
+            unless you set those colors too. Make sure the colors you choose
+            have enough contrast. A background doesn't add padding, so use
+            ``border=True`` for an inset card. Dialogs and toasts aren't scoped.
+            A Plotly chart that's already displayed keeps its palette when the
+            container's theme changes on a rerun.
+
         Examples
         --------
         **Example 1: Inserting elements using ``with`` notation**
@@ -420,6 +468,22 @@ class LayoutsMixin:
             https://doc-container6.streamlit.app/
             height: 200px
 
+        **Example 7: Container with its own theme**
+
+        Use ``theme`` to change the colors of a container and everything
+        inside it. The rest of the app keeps the page theme.
+
+        >>> import streamlit as st
+        >>>
+        >>> with st.container(
+        ...     border=True,
+        ...     theme={"base": "dark", "primary_color": "#16A34A"},
+        ... ):
+        ...     st.write("This container is dark.")
+        ...     st.button("Primary", type="primary")
+        >>>
+        >>> st.button("Outside", type="primary")
+
         """
         key = to_key(key)
         block_proto = BlockProto()
@@ -473,6 +537,11 @@ class LayoutsMixin:
         validate_height(height, allow_content=True)
         block_proto.height_config.CopyFrom(get_height_config(height))
 
+        # Serialize before registering the key, so an invalid theme doesn't leave the
+        # key registered. Always set, even when empty, so adding or removing a theme
+        # on a rerun doesn't remount the container's contents.
+        block_proto.theme.CopyFrom(serialize_theme_override(theme))
+
         if key:
             # At the moment, the ID is only used for extracting the
             # key on the frontend and setting it as CSS class.
@@ -489,8 +558,8 @@ class LayoutsMixin:
         return self.dg._block(
             block_proto,
             agent_props=agent_spec.block(
-                # `border` and `horizontal` are surface styling and layout
-                # direction, neither of which a non-visual client can use.
+                # `border`, `horizontal`, and `theme` are surface styling and layout
+                # direction, none of which a non-visual client can use.
                 "container",
                 key=key,
             ),

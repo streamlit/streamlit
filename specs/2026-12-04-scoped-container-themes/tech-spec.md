@@ -98,7 +98,8 @@ of the layer above, which is light when its resolved `bgColor` is light. This is
 `App.getThemeColorScheme()` and `createSidebarTheme` already use.
 
 An explicit `base` also changes where unspecified tokens come from: it starts from the page's
-theme for that mode (a matching configured or host-pushed theme, falling back to the preset),
+theme for that mode (a configured or host-pushed theme of matching appearance, falling back
+to the preset),
 not from the enclosing scope. The implementation must not inherit unspecified tokens from the
 parent scope on this path.
 
@@ -232,8 +233,8 @@ Add `ScopedThemeProvider` to `frontend/lib`. It wraps Emotion's `ThemeProvider`.
 the nearest Emotion theme from `useEmotionTheme` (the page theme at the top, the sidebar's
 theme inside the sidebar, and the enclosing scope's theme inside a nested scope) and the
 themes available to the page, which the explicit-`base` path and the light and dark flip need.
-Those are `availableThemes` plus the active theme when it is a host-pushed one, which is not
-in `availableThemes`. No resolution context is needed.
+Those are `availableThemes` and the active theme, which is not in `availableThemes` when a
+host pushed it. No resolution context is needed.
 
 ```tsx
 function ScopedThemeProvider({ override, children }): ReactElement {
@@ -286,11 +287,16 @@ sets. It never mutates the parent. In order:
      flip test, derived colors, and `color-scheme` read what the user sees (product decision
      10). Other colors keep their alpha.
 3. Choose the theme to patch: the parent when `base` is absent; otherwise the
-   page's theme for that mode, with no parent tokens. That is the configured Custom Theme
-   Light or Dark if the page has one, else the single custom theme if its appearance matches
-   the mode, else Streamlit's preset. A host-pushed theme counts as a custom theme: it is not in
-   `availableThemes`, so `ScopedThemeProvider` adds the active theme to the list it passes when
-   that theme is not a preset (a config theme of the same name is replaced). Inside
+   page's theme for that mode, with no parent tokens. That is the first theme with the mode's
+   appearance among the Custom Theme Light or Dark, the single custom theme, that single
+   theme's `themeInput` rebuilt for the mode (`handleSectionInheritance` then `createTheme`,
+   the path `createCustomThemes` uses for sections, cached per theme and mode), and the preset
+   (`getMergedLightTheme` or `getMergedDarkTheme`, so a host-injected palette applies). Keep
+   the parent's `fonts`, `genericFonts`, `fontSizes`, `fontWeights`, and `lineHeights`,
+   because font faces load page-wide. A
+   host-pushed theme is the active theme but not in `availableThemes`, so
+   `ScopedThemeProvider` passes both, and the active theme replaces a config theme of the same
+   name. Inside
    the sidebar, run `createSidebarTheme` on that theme, so a `[theme.sidebar]` configured for
    the mode applies, but only if the result has the requested appearance. A dark configured
    sidebar on a light page cannot serve `base="light"`, so the main theme is used. Keep
@@ -534,8 +540,8 @@ appearance decided Auto, and `embed_options=light_theme` forced light.
 
 | Check | Result |
 |---|---|
-| Flip, a scope with only `background_color` on the opposite appearance | **Holds.** Background, text, secondary background, link, and chrome follow the matching theme on the stock presets and on the named themes. On the single custom theme (light), a dark background takes the dark preset. Markdown text needs the container to paint text with the background: see "Text paints with the background" below. |
-| Explicit `base`, single custom theme | **Holds.** `base="light"` gives the custom theme (its background, text, and primary). `base="dark"` gives the dark preset, because the single custom theme is light. |
+| Flip, a scope with only `background_color` on the opposite appearance | **Holds.** Background, text, secondary background, link, and chrome follow the matching theme on the stock presets and on the named themes. On the single custom theme (light), a dark background takes the dark preset, because the theme's configured light background keeps its rebuilt dark variant light. Markdown text needs the container to paint text with the background: see "Text paints with the background" below. |
+| Explicit `base`, single custom theme | **Holds.** `base="light"` gives the custom theme (its background, text, and primary). `base="dark"` gives the dark preset, because the theme's configured light background keeps its rebuilt dark variant light. A `[theme]` without surface colors gives its rebuilt dark variant instead. |
 | Explicit `base`, named themes | **Holds.** Each mode resolves to Custom Theme Light or Dark, on a light page and on a dark page. |
 | Explicit `base` in the sidebar | **Holds.** With stock themes, `base="dark"` gives the stock dark sidebar surface. With a dark `[theme.sidebar]` on a light single custom theme, `createSidebarTheme` of the light theme is dark, so using it for `base="light"` would paint a dark surface with light text. Falling back to the main theme when the sidebar's appearance does not match gives a light surface with dark text. |
 | Modern color formats | **Holds for the v1 grammar; `oklch()` was spike-only.** Numeric `hsl()` primaries applied. A scoped `hsl()` chart palette rendered in Vega-Lite. `oklch()` also worked in the spike but is rejected by Python in v1. Forms outside the grammar raise on the call. |
@@ -699,8 +705,8 @@ The spike is a scratch branch and is not meant to be merged.
   `text_color` paints text, including from only the active `light` or `dark` section. A
   primary-only scope does not paint. An explicit `base` always paints both.
 - Nested scopes inherit unspecified tokens. An explicit `base` does not inherit from the
-  enclosing scope, and resolves to the named custom themes, then a single custom theme or
-  host-pushed theme of matching appearance, then the preset.
+  enclosing scope, and resolves to the first theme of matching appearance among the named
+  custom themes, the single custom theme or host-pushed theme, and the merged preset.
 - Light and dark sections follow the enclosing surface's appearance and switch when it
   changes. An explicit `base` stays fixed. A scope that paints a light background without
   `base` selects the `light` section for scopes nested inside it.
@@ -711,8 +717,8 @@ The spike is a scratch branch and is not meant to be merged.
 - Entering a Vega-Lite chart re-inserts its tooltip rule last, for `ArrowVegaLiteChart`,
   `Metric`, and the statistics chart, and leaving does not remove any rule.
 - Transitioning a block between no override and an override does not remount descendants.
-- A host-pushed (active, non-preset) theme is used for explicit `base` and flips, with presets
-  as the fallback when the configured themes are absent.
+- A host-pushed (active, non-preset) theme is used for explicit `base` and flips when the app
+  has no named theme of that appearance, with the merged presets as the fallback.
 - A nested scope without `show_widget_border` keeps the parent's widget-border state, and one
   that sets it wins.
 - A painted surface sets `color-scheme` and, in portals, its own text color.
