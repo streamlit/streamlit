@@ -296,7 +296,7 @@ def _update_script_finished_message(
       nothing from that run, or only output of some of the run's own fragments.
       Those fragments are listed in ``metadata.delivery``.
     - A fragment clear keeps ``FINISHED_IN_CALLBACKS`` and its ``delivery`` if
-      it dropped nothing from that run.
+      it dropped no output of the fragments that ran in the callbacks.
     - Every other finish is downgraded and loses ``delivery``.
 
     ``metadata.run`` is never rewritten, so it still matches the run's
@@ -312,10 +312,15 @@ def _update_script_finished_message(
     if (
         is_fragment_run
         and status == ForwardMsg.FINISHED_IN_CALLBACKS
-        and not dropped_fragment_ids
+        and dropped_fragment_ids.isdisjoint(
+            msg.metadata.delivery.fragment_ids_run_in_callbacks
+        )
     ):
-        # The callbacks' output, such as a reopened dialog, is still queued,
-        # so the browser must still clean up the fragments that drew it.
+        # The output of the fragments that ran in the callbacks, such as a
+        # reopened dialog, is still queued, so the browser must still clean
+        # them up. The browser cleans up no other fragment for this finish, so
+        # other dropped writes, such as those a fragment widget's callback
+        # stamps with that fragment's ID, don't matter here.
         return
 
     if is_fragment_run and status == ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY:
