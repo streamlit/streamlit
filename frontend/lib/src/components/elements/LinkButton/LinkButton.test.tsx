@@ -74,7 +74,7 @@ describe("LinkButton widget", () => {
         />
       )
 
-      expect(screen.getByRole("link")).toHaveStyle("min-height: 1.75rem")
+      expect(screen.getByRole("link")).toHaveStyle("min-height: 1.5rem")
     })
   })
 

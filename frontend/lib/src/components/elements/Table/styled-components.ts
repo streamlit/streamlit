@@ -335,7 +335,7 @@ export const StyledTableCellHeader = styled.th<{
 export const StyledEmptyTableCell = styled(StyledTableCell)<{
   borderMode: Table.BorderMode
 }>(({ theme }) => ({
-  color: theme.colors.gray70,
+  color: theme.colors.fadedText70,
   fontStyle: "italic",
   fontSize: theme.fontSizes.sm,
   textAlign: "center",

@@ -20,6 +20,7 @@ import datetime as dt
 import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, get_args
+from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -29,9 +30,12 @@ import streamlit as st
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.elements.lib import agent_spec
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import widget_writes
 from streamlit.runtime.agent.errors import AgentRequestError
-from streamlit.runtime.state.session_state import WStates
+from streamlit.runtime.state.common import WidgetMetadata
+from streamlit.runtime.state.session_state import SessionState, WStates
+from streamlit.runtime.state.widget_checks import Violation, ViolationKind
 from tests.streamlit.runtime.agent.snapshot_test_case import (
     SnapshotCase,
     _one,
@@ -42,7 +46,7 @@ from tests.streamlit.runtime.agent.snapshot_test_case import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
+    from streamlit.proto.WidgetStates_pb2 import WidgetStates
     from streamlit.runtime.agent.snapshot import Snapshot
 
 _BERLIN: Final = ZoneInfo("Europe/Berlin")
@@ -503,6 +507,76 @@ class WidgetWritesTest(SnapshotCase):
         error = self._refusal({"code": "abc"})
         assert error.code == "invalid_value"
         assert "not one it accepts" in error.message
+
+    def test_a_trigger_the_widget_cannot_read_is_refused(self) -> None:
+        """A fired trigger passes the same checks as a value."""
+        st.button("Go", key="go")
+
+        def _unreadable(_value: Any) -> bool:
+            raise ValueError("cannot read")
+
+        self._patch_metadata("go", deserializer=_unreadable)
+
+        error = self._refusal(trigger={"key": "go"})
+        assert error.code == "invalid_value"
+        assert "not one it accepts" in error.message
+
+    def test_the_widget_validator_sees_only_changed_wire_values(self) -> None:
+        """A write equal to the stored value on the wire never reaches the validator."""
+        st.text_input("Name", value="Ada", key="name")
+        validator = MagicMock(return_value=None)
+        self._patch_metadata("name", validator=validator)
+
+        (unchanged,) = self._write({"name": "Ada"}).widgets
+        assert unchanged.string_value == "Ada"
+        validator.assert_not_called()
+        (changed,) = self._write({"name": "Bob"}).widgets
+
+        validator.assert_called_once()
+        assert changed.string_value == "Bob"
+
+    def test_a_value_the_widget_validator_refuses_is_refused(self) -> None:
+        """A violation from the widget's own validator refuses the request."""
+        st.text_input("Name", key="name")
+        self._patch_metadata(
+            "name", validator=lambda _ui, **_kwargs: Violation("wrong_type")
+        )
+
+        error = self._refusal({"name": "Bob"})
+        assert error.code == "invalid_value"
+        assert "not one it accepts" in error.message
+        assert "Bob" not in error.message
+
+    def test_checking_a_write_never_edits_the_stored_value(self) -> None:
+        """The serializer, which calls the app's ``format_func``, gets a copy."""
+        st.multiselect("Tags", ["a", "b"], default=["a"], key="tags")
+        element_id = self._element_id("tags")
+        metadata = self._session_state().get_widget_metadata(element_id)
+        assert metadata is not None
+        serialize = metadata.serializer
+
+        def _editing(value: list[str]) -> Any:
+            labels = serialize(value)
+            value.append("edited")
+            return labels
+
+        self._patch_metadata("tags", serializer=_editing)
+
+        self._write({"tags": ["b"]})
+        assert self._session_state().get_widget_value(element_id) == ["a"]
+
+    def test_every_violation_kind_maps_to_an_agent_error(self) -> None:
+        """Each kind the shared check reports has an agent error, so none escapes."""
+        assert set(widget_writes._VIOLATION_ERRORS) == set(get_args(ViolationKind))
+
+    def test_a_widget_registered_as_disabled_is_refused(self) -> None:
+        """The shared check refuses a disabled widget the snapshot missed."""
+        st.checkbox("Agree", key="agree")
+        snapshot = self._build()
+        self._patch_metadata("agree", disabled=True)
+
+        error = self._refusal({"agree": True}, snapshot=snapshot)
+        assert error.code == "disabled_widget"
 
     @parameterized.expand(
         [
@@ -1000,3 +1074,62 @@ class WidgetWritesTest(SnapshotCase):
             assert error.code == "invalid_value"
             for text in (error.message, str(error.__cause__)):
                 assert not any(secret in text for secret in secrets), text
+
+    def test_temporal_slider_serializer_failure_raises_invalid_value(self) -> None:
+        """A temporal slider whose serializer fails raises ``invalid_value``."""
+        st.slider("Day", value=dt.date(2026, 1, 2), key="day_slider")
+        element_id = self._element_id("day_slider")
+        metadata = self._session_state()._new_widget_state.widget_metadata[element_id]
+
+        def failing_serializer(_val: Any) -> Any:
+            raise OverflowError("out of range")
+
+        broken_metadata = replace(metadata, serializer=failing_serializer)
+
+        with pytest.raises(AgentRequestError) as raised:
+            widget_writes._temporal_to_wire("day_slider", broken_metadata, "2026-01-03")
+
+        assert raised.value.code == "invalid_value"
+        assert "day_slider" in raised.value.message
+
+
+def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
+    """``_check_with_widget`` passes ``previous=None`` when no stored value exists yet."""
+    session_state = SessionState()
+    observed_previous: list[Any] = []
+    serializer = MagicMock(side_effect=lambda v: v)
+
+    def validator(
+        _ui_value: Any, *, previous: Any = None, value: Any = None
+    ) -> Violation | None:
+        observed_previous.append(previous)
+        return Violation("unreadable") if value == "bad" else None
+
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-missing",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+    sent = widget_writes._Sent(key="my_input")
+
+    widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-missing", string_value="good"),
+        sent,
+    )
+    assert observed_previous == [None]
+
+    with pytest.raises(AgentRequestError) as raised:
+        widget_writes._check_with_widget(
+            session_state,
+            metadata,
+            WidgetState(id="w-missing", string_value="bad"),
+            sent,
+        )
+    assert raised.value.code == "invalid_value"
+    assert "'my_input'" in raised.value.message
+    assert observed_previous == [None, None]
+    serializer.assert_not_called()

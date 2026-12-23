@@ -252,3 +252,22 @@ def test_process_subtitle_data_without_runtime_returns_empty_string() -> None:
         )
 
     assert result == ""
+
+
+@pytest.mark.parametrize(
+    "subtitles",
+    [r"\\host\share\subs.vtt", Path("//host/share/subs.vtt")],
+    ids=["str", "path"],
+)
+def test_handle_string_or_path_data_rejects_windows_network_paths(
+    subtitles: str | Path,
+) -> None:
+    """On Windows, subtitles reject network paths before any file access."""
+    with (
+        patch("streamlit.env_util.IS_WINDOWS", True),
+        patch("streamlit.elements.lib.subtitle_utils.os.path.isfile") as mock_isfile,
+        pytest.raises(StreamlitAPIException, match="Network paths"),
+    ):
+        _handle_string_or_path_data(subtitles)
+
+    mock_isfile.assert_not_called()

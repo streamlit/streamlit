@@ -36,6 +36,8 @@ from streamlit.elements.echarts_chart import (
     EChartsMixin,
     EChartsSelectionState,
     EChartsState,
+    _author_aria_label_description,
+    _extract_chart_dimension,
     _normalize_spec,
     _resolve_content_height,
     _resolve_content_width,
@@ -1836,3 +1838,65 @@ def test_echarts_version_mentions_match_bundled_version() -> None:
             "Update the version there, and check the ECharts release notes for "
             "features worth adding to the developing-with-streamlit skill."
         )
+
+
+def test_echarts_state_wraps_plain_selection_dict_and_other_keys() -> None:
+    """``EChartsState`` wraps a plain ``selection`` dict once and delegates other keys to the base getter."""
+    state = EChartsState(
+        {
+            "selection": {"selected": [], "areas": []},
+            "other": 3,
+        }
+    )
+    selection = state["selection"]
+    assert isinstance(selection, EChartsSelectionState)
+    assert state["selection"] is selection
+    assert state["other"] == 3
+    with pytest.raises(KeyError):
+        _ = state["missing"]
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        pytest.param({"aria": {"enabled": True}}, None, id="aria-without-label"),
+        pytest.param({"aria": {"label": "not-a-dict"}}, None, id="non-dict-label"),
+        pytest.param(
+            {
+                "aria": {"enabled": True},
+                "options": [{"aria": {"label": {"description": "Sales trend"}}}],
+            },
+            "Sales trend",
+            id="falls-through-to-timeline-variant",
+        ),
+        pytest.param(
+            {"aria": {"label": {"description": "   "}}},
+            None,
+            id="whitespace-description-ignored",
+        ),
+    ],
+)
+def test_author_aria_label_description(
+    option: dict[str, Any], expected: str | None
+) -> None:
+    """``_author_aria_label_description`` skips non-dict ``aria.label`` entries and ignores blank descriptions."""
+    assert _author_aria_label_description(option) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(True, None, id="bool-true"),
+        pytest.param(False, None, id="bool-false"),
+        pytest.param(480, 480, id="positive-int"),
+        pytest.param(480.9, 480, id="positive-float"),
+        pytest.param(0, None, id="zero"),
+        pytest.param(-50, None, id="negative-int"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+def test_extract_chart_dimension_numeric_and_bool_values(
+    value: Any, expected: int | None
+) -> None:
+    """Positive numbers convert to int pixels; booleans and non-positive values return None."""
+    assert _extract_chart_dimension(value, "900px", "width") == expected

@@ -492,6 +492,32 @@ def are_skills_installed() -> bool:
     return _install_completeness() in {"complete", "unknown"}
 
 
+def should_recommend_skills_in_console() -> bool:
+    """Whether console output should recommend installing the skills.
+
+    Unlike the in-app nudge, this covers headless mode too: coding agents start
+    apps headless to skip the browser, and they read the console. It returns
+    False:
+
+    - In browser hosts such as stlite.
+    - In headless mode on Linux or BSD, where deployed apps run (Community
+      Cloud, Docker, Snowflake).
+    - When the welcome message is hidden.
+    - Once the skills are installed, or when none of their install locations
+      can be read.
+    """
+    from streamlit import config
+
+    if env_util.IS_EMSCRIPTEN:
+        # Pyodide has no terminal to run ``streamlit skills`` in.
+        return False
+    if env_util.IS_LINUX_OR_BSD and config.get_option("server.headless"):
+        return False
+    if config.get_option("logger.hideWelcomeMessage"):
+        return False
+    return not are_skills_installed()
+
+
 def _skill_present_in(target_dir: Path) -> bool | None:
     """Whether the bundled skill path exists in ``target_dir``.
 
@@ -1417,6 +1443,9 @@ _HARNESSES: Final = (
     ("copilot", ".github/skills", ".copilot/skills", ".copilot"),
     ("cortex", ".cortex/skills", ".snowflake/cortex/skills", ".snowflake/cortex"),
     ("cursor", ".cursor/skills", ".cursor/skills", ".cursor"),
+    # Devin Desktop (formerly Windsurf) still creates ~/.codeium/windsurf, but
+    # reads global skills from ~/.config/devin/skills.
+    ("devin", ".devin/skills", ".config/devin/skills", ".codeium/windsurf"),
     ("gemini", ".gemini/skills", ".gemini/skills", ".gemini"),
     ("opencode", ".opencode/skills", ".config/opencode/skills", ".config/opencode"),
 )
@@ -1452,9 +1481,9 @@ def detect_installed_skills(app_dir: str | None) -> list[str]:
     tokens. ``location`` is ``home``, ``app``, ``repo``, or ``project`` (the
     in-app installer's resolved root, when distinct from ``app``/``repo``);
     ``harness`` is one of ``agents``, ``claude``, ``codex``, ``copilot``,
-    ``cortex``, ``cursor``, ``gemini``, or ``opencode``; ``skill`` is one of
-    ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are swallowed
-    and produce an empty list.
+    ``cortex``, ``cursor``, ``devin``, ``gemini``, or ``opencode``; ``skill``
+    is one of ``_STREAMLIT_SKILL_NAMES``. Never raises: filesystem errors are
+    swallowed and produce an empty list.
 
     The result is cached per ``app_dir`` for the lifetime of the process.
     """
@@ -1520,9 +1549,10 @@ def detect_installed_agents() -> list[str]:
     """Detect agent harnesses installed under the user's home directory.
 
     Returns a sorted, deduplicated list of harness name tokens (``agents``,
-    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``gemini``, ``opencode``)
-    for each harness whose home-level config directory exists. Independent
-    of whether Streamlit-specific skills are installed for that harness.
+    ``claude``, ``codex``, ``copilot``, ``cortex``, ``cursor``, ``devin``,
+    ``gemini``, ``opencode``) for each harness whose home-level config directory
+    exists. Independent of whether Streamlit-specific skills are installed for
+    that harness.
 
     The result is cached for the lifetime of the process. Never raises:
     filesystem errors are swallowed and produce an empty list.
@@ -1779,6 +1809,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "e6a7880da2778ac4f86cea79c333fd5b0798fa8a03cf6a9939cd1945c6d7b5e2",
             # Streamlit 1.69.
             "e92ac0972d71fed2cef47a12c7074ae95764373c7d5c3efa04de26a93ee87028",
+            # Streamlit 1.70.
+            "0f19b9cf5ba2c1aa156d0ecff06a05303c6e9a86931283dd9098ed0273c4c7fa",
         }
     ),
     "scripts/discover.py": frozenset(
@@ -1793,6 +1825,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "a6959d8d38e30ab5cbf7f3582a2b56e46504abe9505f685db77f2cc3d73d252f",
             # Streamlit 1.69.
             "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
+            # Streamlit 1.70.
+            "9cd07b58dbe45161200760bd63707679328d9d0ea5e3cd6d5bdd362fe4d0962c",
         }
     ),
 }

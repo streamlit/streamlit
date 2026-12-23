@@ -347,6 +347,7 @@ class Multiselectbox(DeltaGeneratorTestCase):
             ("a", 1),
             (None, 0),
             (("a", "b", "c"), 3),
+            (42, 1),
         ]
     )
     def test_get_default_count(self, default, expected_count):

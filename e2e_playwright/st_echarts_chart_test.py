@@ -20,7 +20,7 @@ import itertools
 import re
 
 import pytest
-from playwright.sync_api import Dialog, Locator, Page, expect
+from playwright.sync_api import Dialog, Locator, Page, Position, expect
 
 from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run, wait_until
 from e2e_playwright.shared.app_utils import (
@@ -32,7 +32,7 @@ from e2e_playwright.shared.app_utils import (
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 42
+_EXPECTED_CHART_COUNT = 46
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -50,8 +50,8 @@ def test_echarts_charts_render_without_errors(app: Page):
     """Charts render without errors, and shared display checks pass on one load.
 
     Aggregates read-only checks that share the same untouched page: renderer
-    output, top-level class, ``st-key-*`` targeting, toolbar overflow, and the
-    stretch-height content floor.
+    output, top-level class, ``st-key-*`` targeting, toolbar overflow, the
+    stretch-height content floor, and stretch height in a bounded parent.
     """
     charts = app.get_by_test_id("stEChartsChart")
     expect(charts).to_have_count(_EXPECTED_CHART_COUNT)
@@ -107,6 +107,27 @@ def test_echarts_charts_render_without_errors(app: Page):
     assert box is not None
     # Must NOT collapse to a blank zero-height chart.
     assert box["height"] >= 300
+
+    # In a card that fills a two-row pixel grid cell, the stretch chart fits
+    # the card body instead of keeping the 350px floor.
+    bounded = get_element_by_key(app, "c_stretch_bounded")
+    bounded_card = bounded.get_by_test_id("stCard")
+    bounded_chart = bounded.get_by_test_id("stEChartsChart")
+    expect(bounded_chart.locator("canvas")).to_be_visible()
+
+    def _fits_bounded_card() -> bool:
+        chart_box = bounded_chart.bounding_box()
+        card_box = bounded_card.bounding_box()
+        return (
+            chart_box is not None
+            and card_box is not None
+            and chart_box["y"] + chart_box["height"]
+            <= card_box["y"] + card_box["height"] + 1
+            # Must NOT keep the 350px floor, which overflows the card.
+            and 100 < chart_box["height"] < 300
+        )
+
+    wait_until(app, _fits_bounded_card)
 
 
 def test_unrelated_rerun_does_not_reset_display_chart(app: Page):
@@ -553,6 +574,10 @@ def test_themed_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunctio
         # Marks on a data series are neutral, an explicit series color carries
         # over to its marks, and an unstacked area gets a soft fill.
         "c_marks_and_area": "st_echarts_chart-marks_and_area",
+        # Selected treemap tiles and sunburst segments are outlined in the text
+        # color, a selected pie slice moves out, and the app background
+        # separates pie slices.
+        "c_selected_outlines": "st_echarts_chart-selected_outlines",
     }
     for key, name in snapshots.items():
         chart = _get_chart(themed_app, key)
@@ -670,3 +695,42 @@ def test_wheel_over_treemap_scrolls_page(app: Page):
         app.mouse.wheel(0, -200)
 
     wait_until(app, lambda: main.evaluate("el => el.scrollTop") < scroll_before)
+
+
+def test_zero_centered_visual_map_uses_diverging_palette(app: Page):
+    """A visualMap from -1 to 1 without colors maps the diverging palette."""
+    chart = _get_chart(app, "c_diverging_visual_map")
+    chart.scroll_into_view_if_needed()
+    expect(chart).to_have_attribute("aria-busy", "false")
+    # Default chartDivergingColors: red100 at -1, the red30/blue30 blend at 0.
+    expect(chart.locator('path[fill="rgb(125,53,59)"]')).to_have_count(1)
+    expect(chart.locator('path[fill="rgb(211,210,227)"]')).to_have_count(1)
+    # Must NOT happen: the light sequential palette's low end (blue10) at -1.
+    expect(chart.locator('path[fill="rgb(228,245,255)"]')).to_have_count(0)
+
+
+def test_treemap_selection_addresses_series_data(app: Page):
+    """A treemap selection returns the clicked item's index and toggles off."""
+    expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()
+    chart = _get_chart(app, "treemap_selection_chart")
+    chart.scroll_into_view_if_needed()
+    expect(chart).to_have_attribute("aria-busy", "false")
+    box = chart.bounding_box()
+    assert box is not None
+    # The larger item fills the left 60%, so this lands on the last item.
+    small_item: Position = {"x": box["width"] * 0.8, "y": box["height"] / 2}
+
+    chart.click(position=small_item)
+    wait_for_app_run(app)
+    expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
+
+    # Re-theming drops ECharts' own selection, so the chart restores the stored one.
+    _select_theme(app, "Dark")
+    wait_for_app_run(app)
+    expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
+
+    # Toggling off only works if the same item was restored.
+    chart.click(position=small_item)
+    wait_for_app_run(app)
+    expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()
+    expect(app.get_by_test_id("stException")).to_have_count(0)

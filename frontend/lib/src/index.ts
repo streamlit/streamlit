@@ -66,6 +66,7 @@ export { toastQueue } from "./components/elements/Toast/toastQueue"
 export type { StreamlitToastContent } from "./components/elements/Toast/toastQueue"
 export { StreamlitToastItem } from "./components/elements/Toast/StreamlitToastItem"
 export {
+  getToastCardBrightness,
   getToastCardStyle,
   StyledMessageWrapper,
   StyledToastRegion,
@@ -220,6 +221,7 @@ export {
   extractPageNameFromPathName,
   generateUID,
   getElementId,
+  getEmbedOptions,
   getEmbeddingIdClassName,
   getIFrameEnclosingApp,
   getLocaleLanguage,
@@ -233,6 +235,7 @@ export {
   isEmbed,
   isInChildFrame,
   isLightThemeInQueryParams,
+  isOembed,
   isPaddingDisplayed,
   isScrollingHidden,
   isToolbarDisplayed,

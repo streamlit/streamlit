@@ -202,6 +202,15 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
             self._log_logged_out_reconnect(session_id_override)
             session_id_override = None
 
+        if (
+            session_id_override is not None
+            and self._session_storage.get(session_id_override) is not None
+        ):
+            # Shut down a stored session with this ID before reusing the ID. An
+            # override never resumes a stored session, and shutting it down later
+            # would clear the uploads and caches the new session keeps under the ID.
+            self.close_session(session_id_override)
+
         session = AppSession(
             script_data=script_data,
             uploaded_file_manager=self._uploaded_file_mgr,
@@ -280,18 +289,36 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
                 and self._session_storage.get(existing_session_id)
             )
 
+            if not isinstance(session_info, SessionInfo):
+                if existing_session_id:
+                    # Leave out the id: it is unverified client input. The mismatch
+                    # warning below includes it because it matched a stored session.
+                    _LOGGER.info(
+                        "A browser reconnected, but its previous session is no "
+                        "longer available, so it gets a new session with empty "
+                        "session state. This is expected after a server restart. "
+                        "Otherwise, the browser may have been offline for longer "
+                        "than server.disconnectedSessionTTL, a load balancer without "
+                        "sticky sessions may have sent it to a different replica, or "
+                        "this server may have removed the session because too many "
+                        "sessions were disconnected at once."
+                    )
+                return None
+
             # Only reconnect to a stored session when the reconnecting identity
             # matches the identity that originally owned it. A mismatch is treated
-            # like an invalid reconnect id: fall through to create a fresh session
-            # and leave the stored session untouched. This is the defense for
+            # like an invalid reconnect id: the caller creates a fresh session, and
+            # the stored session stays untouched. This is the defense for
             # normally-disconnected sessions (the active-session path handles the
             # not-yet-disconnected case).
-            if isinstance(
-                session_info, SessionInfo
-            ) and not session_info.session.matches_user_info(user_info):
-                session_info = None
-
-            if not isinstance(session_info, SessionInfo):
+            if not session_info.session.matches_user_info(user_info):
+                _LOGGER.warning(
+                    "Ignoring reconnect to stored session id %s: user identity "
+                    "mismatch, for example because a login expired or a "
+                    "server.trustedUserHeaders value changed. Connecting to a new "
+                    "session instead.",
+                    existing_session_id,
+                )
                 return None
 
             existing_session = session_info.session
@@ -319,7 +346,8 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
 
             session.request_script_stop()
             session.disconnect_file_watchers()
-            session.clear_session_caches()
+            # Keep session-scoped caches for a reconnect. session.shutdown() clears
+            # them when the session ends.
 
             # A logged-out session is shut down instead of stored for reconnect.
             # Logout can run on the script thread while this method runs, so:

@@ -17,20 +17,23 @@
 from __future__ import annotations
 
 import json
+import logging
 import unittest
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as hst
+from parameterized import parameterized
 
 import streamlit as st
 import tests.streamlit.runtime.state.strategies as stst
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
+from streamlit.components.v2.presentation import make_bidi_component_presenter
 from streamlit.elements.widgets.chat import ChatInputSerde, ChatInputValue
 from streamlit.errors import (
     StreamlitWidgetAlreadyInstantiatedError,
@@ -62,14 +65,17 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
-from streamlit.runtime.state import SessionState, get_session_state
+from streamlit.runtime.state import SessionState, get_session_state, widget_checks
 from streamlit.runtime.state.common import (
     GENERATED_ELEMENT_ID_PREFIX,
+    TESTING_KEY,
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
+    MISSING_SESSION_STATE_VALUE,
     KeyIdMapper,
     Serialized,
     SessionStateStatProvider,
@@ -86,11 +92,26 @@ from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+
+    from streamlit.runtime.state.common import ValueFieldName
 
 
 def identity(x):
     return x
+
+
+def _changed_ids(ss: SessionState) -> list[str]:
+    """The staged widget values that differ from the previous run's.
+
+    Tests that stage values directly and call ``_call_callbacks`` bypass the
+    boundary check, which is what reports the changed IDs.
+    """
+    return [
+        widget_id
+        for widget_id in ss._new_widget_state
+        if ss._new_widget_state.get(widget_id) != ss._old_state.get(widget_id)
+    ]
 
 
 def _raw_session_state() -> SessionState:
@@ -108,6 +129,7 @@ def _create_test_widget_metadata(
     formatted_options: list[str] | None = None,
     clearable: bool = False,
     max_array_length: int | None = None,
+    validator: WidgetValidator | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(
@@ -119,6 +141,7 @@ def _create_test_widget_metadata(
         formatted_options=formatted_options,
         clearable=clearable,
         max_array_length=max_array_length,
+        validator=validator,
     )
 
 
@@ -201,7 +224,43 @@ class WStateTests(unittest.TestCase):
     def test_getitem_serialized(self):
         assert isinstance(self.wstates.states["widget_id_1"], Serialized)
         assert self.wstates["widget_id_1"] == "5"
-        assert self.wstates.states["widget_id_1"] == Value("5")
+        assert self.wstates.states["widget_id_1"] == Value("5", "int_value")
+
+    def test_getitem_keeps_the_registered_value_type(self) -> None:
+        """Reading a value that arrived in another field leaves value_type alone."""
+        widget_state = WidgetStateProto(id="widget_id_1", double_value=5.0)
+        self.wstates.set_widget_from_proto(widget_state)
+
+        assert self.wstates["widget_id_1"] == "5.0"
+        assert self.wstates.widget_metadata["widget_id_1"].value_type == "int_value"
+        assert self.wstates.states["widget_id_1"] == Value("5.0", "double_value")
+
+    def test_get_serialized_component_bytes(self) -> None:
+        """A Components v1 value that arrived as bytes is serialized as bytes."""
+        self.wstates.set_widget_metadata(
+            WidgetMetadata(
+                id="component",
+                deserializer=lambda x: x,
+                serializer=identity,
+                value_type="json_value",
+            )
+        )
+        self.wstates.set_widget_from_proto(
+            WidgetStateProto(id="component", bytes_value=b"\x00\x01")
+        )
+        assert self.wstates["component"] == b"\x00\x01"
+
+        serialized = self.wstates.get_serialized("component")
+
+        assert serialized.bytes_value == b"\x00\x01"
+
+    def test_drop(self) -> None:
+        """drop forgets a value and ignores an unknown ID."""
+        self.wstates.drop("widget_id_2")
+        self.wstates.drop("unknown")
+
+        assert "widget_id_2" not in self.wstates.states
+        assert "widget_id_2" in self.wstates.widget_metadata
 
     def test_getitem_value(self):
         assert self.wstates["widget_id_2"] == 5
@@ -1091,7 +1150,7 @@ def test_rerun_exception_requeues_and_restores_run_location() -> None:
 
     ss._set_widget_metadata(meta)
     ss._old_state[wid] = 1
-    ss._new_widget_state.set_from_value(wid, 2)  # ensure _widget_changed is True
+    ss._new_widget_state.set_from_value(wid, 2)  # a changed value
 
     mock_ctx = MagicMock()
     # Self-contained: initialize ThreadState so this test doesn't depend on
@@ -1102,7 +1161,7 @@ def test_rerun_exception_requeues_and_restores_run_location() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert ThreadState.get().in_fragment_callback is False
     # Rerun is re-queued rather than swallowed.
@@ -1140,7 +1199,7 @@ def test_on_change_callback_rerun_is_requeued() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 1
 
@@ -1167,7 +1226,7 @@ def test_normal_callback_return_queues_no_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     mock_ctx.script_requests.request_rerun_batch.assert_not_called()
 
@@ -1204,7 +1263,7 @@ def test_plain_rerun_plus_normal_callback_queues_one_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the re-queued rerun from the explicit st.rerun() call. No extra forced
     # rerun because neither callback requested a targeted rerun — no conflict.
@@ -1243,7 +1302,7 @@ def test_fragment_widget_callback_rerun_is_requeued() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 1
 
@@ -1256,13 +1315,9 @@ _CURRENT_PAGE_HASH = "current-page-hash"
 
 
 def _state_with_changed_widgets(
-    widgets: list[tuple[str, Callable[[], None] | None]], *, disabled: bool = False
+    widgets: list[tuple[str, Callable[[], None] | None]],
 ) -> SessionState:
-    """Build a SessionState where every listed widget changed, with the given callbacks.
-
-    ``disabled`` applies to the callback-less widgets only, so a test can
-    verify that disabled widgets are filtered from processing.
-    """
+    """Build a SessionState where every listed widget changed, with the given callbacks."""
     ss = SessionState()
     for wid, cb in widgets:
         ss._set_widget_metadata(
@@ -1272,7 +1327,6 @@ def _state_with_changed_widgets(
                 serializer=lambda v: v,
                 value_type="int_value",
                 callback=cb,
-                disabled=disabled and cb is None,
             )
         )
         ss._old_state[wid] = 0
@@ -1299,7 +1353,7 @@ def _call_callbacks_in_main_script(ss: SessionState) -> list[RerunData]:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     return requeue_calls
 
@@ -1346,7 +1400,7 @@ def test_contextless_callback_dispatch_does_not_raise() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=None,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     normal_callback.assert_called_once_with()
 
@@ -1396,7 +1450,7 @@ def test_fragment_origin_target_with_callback_less_change_does_not_escalate() ->
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the composing targeted re-queue; no full-app escalation.
     assert len(requeue_calls) == 1
@@ -1481,7 +1535,7 @@ def test_forced_full_app_rerun_carries_only_replay_trigger_states() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     assert len(requeue_calls) == 2
     forced = requeue_calls[-1]
@@ -1561,7 +1615,7 @@ def test_callback_session_state_mutation_survives_escalation_replay() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # The escalated rerun must NOT include the text_input's string_value.
     assert len(requeue_calls) == 2
@@ -1794,7 +1848,7 @@ def test_preempting_callback_batch_carries_incoming_replay_state() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks(incoming_replay_trigger_states=replay)
+        ss._call_callbacks(_changed_ids(ss), incoming_replay_trigger_states=replay)
 
     mock_ctx.script_requests.request_rerun.assert_not_called()
     mock_ctx.script_requests.request_rerun_batch.assert_called_once()
@@ -1818,6 +1872,7 @@ def test_preempting_callback_batch_carries_hydrated_chat_replay() -> None:
         return_value=mock_ctx,
     ):
         ss._call_callbacks(
+            _changed_ids(ss),
             incoming_replay_trigger_states=replay,
             incoming_replay_trigger_values={"chat": hydrated_chat},
         )
@@ -1842,7 +1897,7 @@ def test_targeted_callback_batch_replays_current_interaction_trigger() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     assert batch[0].replay_trigger_states == interaction
@@ -1897,7 +1952,7 @@ def test_targeted_chat_replay_preserves_hydrated_uploaded_files() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     rerun_data = batch[0]
@@ -2048,7 +2103,7 @@ def test_app_wide_escalation_preserves_hydrated_chat_through_request_queue() -> 
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     request = script_requests.on_scriptrunner_yield()
     assert request is not None
@@ -2073,7 +2128,9 @@ def test_targeted_preemption_combines_incoming_and_current_replay_triggers() -> 
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks(incoming_replay_trigger_states=incoming_replay)
+        ss._call_callbacks(
+            _changed_ids(ss), incoming_replay_trigger_states=incoming_replay
+        )
 
     batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
     replay = batch[0].replay_trigger_states
@@ -2087,14 +2144,46 @@ def test_targeted_preemption_combines_incoming_and_current_replay_triggers() -> 
 def test_disabled_widget_change_does_not_force_app_wide_rerun() -> None:
     """A disabled widget's reported change is forged or stale, so it is ignored.
 
-    The disabled check prevents stale or forged widget values from being processed.
+    The boundary check refuses it, so its callback cannot vote for the
+    interaction's default rerun and escalate the targeted one.
     """
-
-    ss = _state_with_changed_widgets(
-        [("field", None), ("submit", _raise_targeted_rerun)], disabled=True
+    requeue_calls: list[RerunData] = []
+    ss = SessionState()
+    for wid, callback, disabled in [
+        ("field", lambda: None, True),
+        ("submit", _raise_targeted_rerun, False),
+    ]:
+        ss._set_widget_metadata(
+            WidgetMetadata(
+                id=wid,
+                deserializer=lambda v: v,
+                serializer=lambda v: v,
+                value_type="int_value",
+                callback=callback,
+                disabled=disabled,
+            )
+        )
+        ss._old_state[wid] = 0
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = None
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    mock_ctx.script_requests.request_rerun_batch.side_effect = lambda batch: (
+        requeue_calls.extend(batch)
     )
+    ThreadState.initialize(run_location=RunLocation.MAIN_SCRIPT)
 
-    requeue_calls = _call_callbacks_in_main_script(ss)
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            WidgetStatesProto(
+                widgets=[
+                    WidgetStateProto(id="field", int_value=1),
+                    WidgetStateProto(id="submit", int_value=1),
+                ]
+            )
+        )
 
     assert len(requeue_calls) == 1
     assert requeue_calls[0].fragment_id_queue == ["other-frag"]
@@ -2146,7 +2235,7 @@ def test_main_script_interaction_escalates_targeted_rerun_to_full_app() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # The targeted re-queue plus one forced full-app rerun.
     assert len(requeue_calls) == 2
@@ -2198,7 +2287,7 @@ def test_fragment_interaction_does_not_escalate_targeted_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the targeted re-queue: the fragment-scoped default was not escalated.
     assert len(requeue_calls) == 1
@@ -2251,7 +2340,7 @@ def test_callbacks_all_targeted_do_not_force_full_app_rerun() -> None:
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     # Only the two targeted re-queues; no forced full-app rerun was added.
     assert len(requeue_calls) == 2
@@ -2340,7 +2429,7 @@ def _coalesce_callback_requests(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=mock_ctx,
     ):
-        ss._call_callbacks()
+        ss._call_callbacks(_changed_ids(ss))
 
     request = script_requests.on_scriptrunner_ready()
     assert request.type is ScriptRequestType.RERUN
@@ -2774,6 +2863,18 @@ class SessionStateMethodTests(unittest.TestCase):
         with pytest.raises(KeyError):
             wstates["baz"]
 
+    def test_compact_state_drops_values_without_metadata(self) -> None:
+        """Compaction drops every widget value, including ones it cannot read."""
+        wstates = WStates()
+        wstates.set_widget_from_proto(WidgetStateProto(id="no_metadata", int_value=1))
+        wstates.set_from_value("readable", 2)
+        session_state = SessionState({}, {}, wstates)
+
+        session_state._compact_state()
+
+        assert wstates.states == {}
+        assert session_state._old_state == {"readable": 2}
+
     def test_set_widgets_from_proto_rejects_oversized_widget_state(self):
         widget_state = WidgetStateProto()
         widget_state.id = "large_widget"
@@ -2948,11 +3049,6 @@ class SessionStateMethodTests(unittest.TestCase):
 
         with pytest.raises(KeyError):
             del self.session_state["nonexistent"]
-
-    def test_widget_changed(self):
-        assert self.session_state._widget_changed("foo")
-        self.session_state._new_widget_state.set_from_value("foo", "bar")
-        assert not self.session_state._widget_changed("foo")
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -3173,8 +3269,9 @@ class SessionStateStatProviderTests(DeltaGeneratorTestCase):
             assert stat.category_name == "st_session_state"
 
             # The expected size of the session state in bytes.
-            # It composes of the session_state's fields.
-            expected_session_state_size_bytes = 3000
+            # It composes of the session_state's fields, including the empty
+            # sets the client value checks keep per session.
+            expected_session_state_size_bytes = 3500
 
             init_size = stat.byte_length
             assert init_size < expected_session_state_size_bytes
@@ -3305,6 +3402,43 @@ class KeyIdMapperTest(unittest.TestCase):
         assert key_id_mapper.get_key_from_id("wid") == "key"
 
 
+def test_key_id_mapper_tracks_previous_ids_after_retarget_and_delete() -> None:
+    """Track the IDs that still map back after a key changes or disappears."""
+    mapper = KeyIdMapper()
+    mapper["first"] = "old"
+    mapper["first"] = "current"
+    assert mapper.get_previous_ids("first") == {"old"}
+
+    mapper["second"] = "old"
+    assert not mapper.get_previous_ids("first")
+    mapper["second"] = "other"
+    mapper["second"] = "old"
+    assert mapper.get_previous_ids("second") == {"other"}
+
+    del mapper["second"]
+    assert mapper.get_previous_ids("second") == {"other"}
+
+
+def test_key_id_mapper_rebuilds_previous_ids_after_bulk_changes() -> None:
+    """Include both sets of previous IDs after an update and remove them on reset."""
+    mapper = KeyIdMapper()
+    mapper["key"] = "first"
+    mapper["key"] = "second"
+    incoming = KeyIdMapper()
+    incoming["key"] = "third"
+    incoming["key"] = "fourth"
+
+    mapper.update(incoming)
+    assert mapper.get_previous_ids("key") == {"first", "second", "third"}
+
+    mapper.set_key_id_mapping({"key": "fifth"})
+    assert not mapper.get_previous_ids("key")
+
+    mapper["key"] = "sixth"
+    mapper.clear()
+    assert not mapper.get_previous_ids("key")
+
+
 # region Multiple callbacks
 
 
@@ -3318,7 +3452,6 @@ def test_per_key_callbacks_only_fire_for_changed_keys() -> None:
     def cb_b() -> None:
         calls.append("b")
 
-    ss = SessionState()
     wid = "w-json"
     meta = WidgetMetadata(
         id=wid,
@@ -3328,15 +3461,12 @@ def test_per_key_callbacks_only_fire_for_changed_keys() -> None:
         callbacks={"a": cb_a, "b": cb_b},
     )
 
-    # Register metadata
-    ss._set_widget_metadata(meta)
-
     # Old state: {value: {a:1, b:2}}
-    ss._old_state[wid] = {"value": {"a": 1, "b": 2}}
+    ss = _session_with(meta, old_state={wid: {"value": {"a": 1, "b": 2}}})
     # New state: {value: {a:1, b:3}}
     ss._new_widget_state.set_from_value(wid, {"value": {"a": 1, "b": 3}})
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
     assert calls == ["b"]
 
 
@@ -3352,9 +3482,8 @@ def test_json_change_callbacks_treat_non_dict_values_as_empty(
 ) -> None:
     """A non-dict JSON value counts as empty, so every key on the other side fires."""
     calls: list[str] = []
-    ss = SessionState()
     wid = "w-json"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=lambda v: v,
@@ -3365,12 +3494,12 @@ def test_json_change_callbacks_treat_non_dict_values_as_empty(
                 "b": lambda: calls.append("b"),
                 "c": lambda: calls.append("c"),
             },
-        )
+        ),
+        old_state={wid: old_value},
     )
-    ss._old_state[wid] = old_value
     ss._new_widget_state.set_from_value(wid, new_value)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
 
     assert sorted(calls) == expected_calls
 
@@ -3390,7 +3519,6 @@ def test_json_trigger_aggregator_routes_to_named_callback() -> None:
     def cb_submit() -> None:
         called.append("submit")
 
-    ss = SessionState()
     wid = "w-trig"
     meta = WidgetMetadata(
         id=wid,
@@ -3400,24 +3528,22 @@ def test_json_trigger_aggregator_routes_to_named_callback() -> None:
         value_type="json_trigger_value",
         callbacks={"click": cb_click, "submit": cb_submit},
     )
-
-    ss._set_widget_metadata(meta)
+    ss = _session_with(meta)
 
     # Emulate serialized proto received from frontend
     ws = WidgetStateProto(id=wid)
     ws.json_trigger_value = json.dumps({"event": "submit"})
     ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
     assert called == ["submit"]
 
 
 def test_json_trigger_aggregator_dispatches_each_event_in_a_list() -> None:
     """A list payload runs each named callback in order and skips other entries."""
     called: list[str] = []
-    ss = SessionState()
     wid = "w-trig"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=lambda s: json.loads(s) if s else None,
@@ -3435,13 +3561,17 @@ def test_json_trigger_aggregator_dispatches_each_event_in_a_list() -> None:
     )
     ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss._call_callbacks(_changed_ids(ss))
 
     assert called == ["submit", "click"]
 
 
 def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> None:
-    """A trigger payload that fails to deserialize with KeyError runs no callback."""
+    """A trigger payload that fails to deserialize with KeyError runs no callback.
+
+    The boundary check refuses the payload as unreadable, so it never reaches
+    callback dispatch.
+    """
     called: list[str] = []
 
     def failing_deserializer(value: str | None) -> Any:
@@ -3449,9 +3579,8 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
             return None
         raise KeyError("event")
 
-    ss = SessionState()
     wid = "w-trig"
-    ss._set_widget_metadata(
+    ss = _session_with(
         WidgetMetadata(
             id=wid,
             deserializer=failing_deserializer,
@@ -3462,11 +3591,11 @@ def test_json_trigger_ignores_payload_whose_deserializer_raises_key_error() -> N
     )
     ws = WidgetStateProto(id=wid)
     ws.json_trigger_value = json.dumps({"event": "submit"})
-    ss._new_widget_state.set_widget_from_proto(ws)
 
-    ss._call_callbacks()
+    ss.on_script_will_rerun(_message(ws))
 
     assert called == []
+    assert wid not in ss._new_widget_state.states
 
 
 def test_trigger_dispatch_ignores_widget_without_state() -> None:
@@ -3528,6 +3657,28 @@ def test_json_trigger_value_gets_reset():
     assert isinstance(new_value, Value)
     assert new_value.value is None
     assert ss._old_state[widget_id] is None
+
+
+def test_reset_triggers_resets_a_button_read_from_another_field() -> None:
+    """A button stays a trigger after reading a value sent in another field."""
+    ss = SessionState()
+    ss._set_widget_metadata(
+        WidgetMetadata(
+            id="button",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="trigger_value",
+        )
+    )
+    ss._new_widget_state.set_widget_from_proto(
+        WidgetStateProto(id="button", string_value="x")
+    )
+    assert ss._new_widget_state["button"] == "x"
+
+    ss._reset_triggers()
+
+    assert ss._new_widget_state["button"] is False
+    assert ss._get_widget_metadata("button").value_type == "trigger_value"
 
 
 # endregion Multiple callbacks
@@ -3662,6 +3813,176 @@ def test_filtered_state_excludes_internal_keyed_widgets() -> None:
     assert trigger_id not in filtered
 
 
+def test_get_filtered_value_distinguishes_empty_and_hidden_values() -> None:
+    """Return stored None for visible keys and the sentinel for other keys."""
+    state = SessionState()
+    state["empty"] = None
+    state[TESTING_KEY] = True
+    raw_id_key = f"{GENERATED_ELEMENT_ID_PREFIX}-raw"
+    state[raw_id_key] = True
+    unkeyed_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-None"
+    state._new_widget_state[unkeyed_id] = Value(None)
+    state._key_id_mapper["None"] = unkeyed_id
+
+    assert state.get_filtered_value("empty") is None
+    assert state.get_filtered_value("missing") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(TESTING_KEY) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value(raw_id_key) is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("None") is MISSING_SESSION_STATE_VALUE
+
+
+@pytest.mark.parametrize("current_value_exists", [False, True])
+@pytest.mark.parametrize("previous_value_is_new", [False, True])
+def test_get_filtered_value_matches_snapshot_for_remapped_key(
+    current_value_exists: bool,
+    previous_value_is_new: bool,
+) -> None:
+    """Read the same value as the snapshot when a previous ID still has state."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
+    if previous_value_is_new:
+        state._new_widget_state[old_id] = Value("old")
+    else:
+        state._old_state[old_id] = "old"
+    state._key_id_mapper["entry"] = current_id
+    if current_value_exists:
+        state._new_widget_state[current_id] = Value("current")
+
+    assert state.get_filtered_value("entry") == state.filtered_state["entry"]
+
+
+def test_get_filtered_value_uses_presenter_when_previous_id_has_no_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read the current value without taking a snapshot after old state is gone."""
+    state = SessionState()
+    old_id = f"{GENERATED_ELEMENT_ID_PREFIX}-old-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = old_id
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+    state._set_widget_metadata(
+        WidgetMetadata(
+            id=current_id,
+            deserializer=identity,
+            serializer=identity,
+            value_type="string_value",
+            presenter=lambda value, _state: value.upper(),
+        )
+    )
+
+    def unexpected_snapshot(_state: SessionState) -> dict[str, Any]:
+        pytest.fail("A previous ID without state must not cause a snapshot")
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(unexpected_snapshot))
+
+    assert state.get_filtered_value("entry") == "CURRENT"
+    assert state.get_filtered_value(current_id) is MISSING_SESSION_STATE_VALUE
+
+
+def test_get_filtered_value_bounds_previous_id_checks() -> None:
+    """Take a snapshot when there are more older IDs than stored entries."""
+    state = SessionState()
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-first-entry"
+    state._key_id_mapper["entry"] = f"{GENERATED_ELEMENT_ID_PREFIX}-second-entry"
+    current_id = f"{GENERATED_ELEMENT_ID_PREFIX}-current-entry"
+    state._key_id_mapper["entry"] = current_id
+    state._new_widget_state[current_id] = Value("current")
+
+    with patch.object(
+        SessionState,
+        "filtered_state",
+        new_callable=PropertyMock,
+        return_value=state.filtered_state,
+    ) as snapshot:
+        assert state.get_filtered_value("entry") == "current"
+    snapshot.assert_called_once()
+
+
+def test_date_input_preserves_previous_range_after_key_deletion() -> None:
+    """Restore a range when its older widget ID still has state on rerun."""
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        if not st.toggle("Change format"):
+            st.date_input("Dates", (date(2025, 1, 1), date(2025, 1, 2)), key="dates")
+        elif not st.session_state.get("new_format"):
+            st.date_input("Dates", date(2025, 2, 1), format="DD/MM/YYYY", key="dates")
+            del st.session_state["dates"]
+            st.session_state.new_format = True
+            st.rerun()
+        else:
+            st.date_input("Dates", format="DD/MM/YYYY", key="dates")
+
+    at = AppTest.from_function(app).run()
+    at.toggle[0].set_value(True).run()
+
+    assert not at.exception
+    widget = at.date_input[0]
+    assert widget.proto.is_range
+    assert widget.value == (date(2025, 1, 1), date(2025, 1, 2))
+
+
+def test_get_filtered_value_hides_id_retargeted_to_another_key() -> None:
+    """Show a retargeted widget ID only under the key in its reverse mapping."""
+    state = SessionState()
+    widget_id = f"{GENERATED_ELEMENT_ID_PREFIX}-widget-entry"
+    state._key_id_mapper["entry"] = widget_id
+    state._key_id_mapper["other"] = widget_id
+    state._old_state[widget_id] = "old"
+
+    assert state.get_filtered_value("entry") is MISSING_SESSION_STATE_VALUE
+    assert state.get_filtered_value("other") == "old"
+
+
+def test_widget_defaults_do_not_scan_session_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read widget defaults and shapes without building the full state snapshot."""
+    scans = 0
+    snapshot = SessionState.__dict__["filtered_state"]
+
+    def count_snapshot(state: SessionState) -> dict[str, Any]:
+        nonlocal scans
+        scans += 1
+        return snapshot.__get__(state)
+
+    monkeypatch.setattr(SessionState, "filtered_state", property(count_snapshot))
+
+    def app() -> None:
+        from datetime import date
+
+        import streamlit as st
+
+        for key in ("text", "area", "number", "radio", "select", "time", "datetime"):
+            st.session_state.setdefault(key, None)
+        date_range = (date(2025, 1, 1), date(2025, 1, 2))
+        st.session_state.setdefault("date", date_range)
+        st.session_state.setdefault("slider", (1, 2))
+
+        assert st.text_input("Text", key="text") is None
+        assert st.text_area("Text area", key="area") is None
+        assert st.number_input("Number", key="number") is None
+        assert st.radio("Radio", ["A", "B"], key="radio") is None
+        assert st.selectbox("Select", ["A", "B"], key="select") is None
+        assert st.time_input("Time", key="time") is None
+        assert st.datetime_input("Date and time", key="datetime") is None
+        assert st.date_input("Date", key="date") == date_range
+        assert st.slider("Slider", key="slider") == (1, 2)
+        assert st.text_input("No key", value="default") == "default"
+
+    at = AppTest.from_function(app).run()
+    assert not at.exception
+    at.run()
+    assert not at.exception
+    assert scans == 0
+
+
 def test_session_state_iteration_excludes_trigger_widgets() -> None:
     """Test that iterating over session state excludes trigger widgets.
 
@@ -3706,6 +4027,8 @@ class MockScriptRunCtx:
     fragment_ids_this_run: list[str] | None = None
     page_script_hash: str = "page_1_hash"
     is_history_navigation: bool = False
+    # No script requests, so a callback's rerun request is not queued.
+    script_requests: None = None
 
 
 class OmitQueryBoundWidgetStatesTest(DeltaGeneratorTestCase):
@@ -6017,14 +6340,20 @@ def _create_disabled_test_metadata(
 class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     """Server-side enforcement of the ``disabled`` widget parameter.
 
-    A disabled widget cannot be interacted with in the browser, so any value
-    arriving from the frontend (e.g. from a stale UI or a forged BackMsg) must
-    be ignored while resolving the widget's value during registration.
+    A disabled widget cannot be interacted with in the browser, so a client
+    value sent while it was disabled (e.g. from a stale UI or a forged BackMsg)
+    is refused at the boundary, before the widget registers again.
     """
 
     def setUp(self) -> None:
         super().setUp()
         self.session_state = SessionState()
+
+    def _send(self, widget_id: str, **field: Any) -> None:
+        """Deliver a client message holding one widget state."""
+        self.session_state.on_script_will_rerun(
+            WidgetStatesProto(widgets=[WidgetStateProto(id=widget_id, **field)])
+        )
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6033,18 +6362,18 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     def test_discards_incoming_value_for_disabled_widget(
         self, mock_ctx: MagicMock
     ) -> None:
-        """A frontend value for a disabled widget is dropped, keeping the
-        widget's previous value, and the frontend is flagged for re-sync."""
+        """A client value for a disabled widget is dropped, keeping the
+        widget's previous value, and the frontend is flagged for re-sync.
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
 
         # Run 1: register (seeds default), then a legit user value is stored.
         self.session_state.register_widget(metadata, user_key="cb")
         self.session_state._new_widget_state.set_from_value(widget_id, "user_value")
-        self.session_state._compact_state()
 
-        # Run 2: the frontend sends a (forged) value while the widget is disabled.
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
+        # Run 2: the client sends a (forged) value while the widget is disabled.
+        self._send(widget_id, string_value="forged_value")
         result = self.session_state.register_widget(metadata, user_key="cb")
 
         assert result.value == "user_value"
@@ -6059,18 +6388,18 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     def test_accepts_incoming_value_for_enabled_widget(
         self, mock_ctx: MagicMock
     ) -> None:
-        """An enabled widget still accepts frontend values (anti-regression)."""
+        """An enabled widget still accepts client values (anti-regression)."""
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=False)
 
         self.session_state.register_widget(metadata, user_key="cb")
         self.session_state._new_widget_state.set_from_value(widget_id, "user_value")
-        self.session_state._compact_state()
 
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
+        self._send(widget_id, string_value="sent_value")
         result = self.session_state.register_widget(metadata, user_key="cb")
 
-        assert result.value == "forged_value"
+        assert result.value == "sent_value"
+        assert result.value_changed is False
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6078,14 +6407,17 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     )
     def test_disabled_widget_first_run_uses_default(self, mock_ctx: MagicMock) -> None:
         """On first registration a disabled widget falls back to its default,
-        even if a value is already present (e.g. from a reconnecting client)."""
+        even if a client sent a value (e.g. a browser reconnecting to a new
+        session). The value is checked against this run's metadata.
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
 
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
+        self._send(widget_id, string_value="forged_value")
         result = self.session_state.register_widget(metadata, user_key="cb")
 
         assert result.value == "default"
+        assert result.value_changed is True
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6095,19 +6427,19 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
         self, mock_ctx: MagicMock
     ) -> None:
         """A programmatic st.session_state assignment is honored for a disabled
-        widget; only frontend-provided values are discarded."""
+        widget; only client values are refused.
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
-
         self.session_state.register_widget(metadata, user_key="cb")
-        self.session_state._compact_state()
 
-        # App sets the value programmatically, and the frontend also sends one.
+        # The client sends a value, then the app sets one programmatically.
+        self._send(widget_id, string_value="forged_value")
         self.session_state._new_session_state["cb"] = "programmatic"
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
         result = self.session_state.register_widget(metadata, user_key="cb")
 
         assert result.value == "programmatic"
+        assert result.value_changed is True
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6116,29 +6448,19 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     def test_disabled_widget_drops_forged_value_alongside_programmatic_set(
         self, mock_ctx: MagicMock
     ) -> None:
-        """A forged frontend value must not linger in widget state (or expose its
-        wire label) when a programmatic st.session_state assignment coexists. The
-        programmatic value still wins resolution, but the discarded frontend value
-        is removed from ``_new_widget_state`` rather than lingering until the next
-        compaction."""
+        """A forged client value must not linger in widget state (or expose its
+        wire label) when a programmatic st.session_state assignment coexists.
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
-
         self.session_state.register_widget(metadata, user_key="cb")
-        self.session_state._compact_state()
 
-        # App sets the value programmatically; the frontend also submits a forged
-        # value (delivered as a proto so its wire label is captured).
+        self._send(widget_id, string_value="forged_value")
         self.session_state._new_session_state["cb"] = "programmatic"
-        forged_proto = WidgetStateProto()
-        forged_proto.id = widget_id
-        forged_proto.string_value = "forged_value"
-        self.session_state._new_widget_state.set_widget_from_proto(forged_proto)
         result = self.session_state.register_widget(metadata, user_key="cb")
 
         assert result.value == "programmatic"
         assert result.incoming_serialized_value is None
-        # The forged frontend value must not linger in the current widget state.
         assert widget_id not in self.session_state._new_widget_state.states
 
     @patch(
@@ -6148,33 +6470,41 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     def test_disabled_keyless_widget_discards_incoming_value(
         self, mock_ctx: MagicMock
     ) -> None:
-        """Keyless disabled widgets also drop frontend values."""
+        """Keyless disabled widgets also refuse client values."""
         widget_id = "$$ID-hash-None"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
-
         self.session_state.register_widget(metadata, user_key=None)
-        self.session_state._compact_state()
 
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
+        self._send(widget_id, string_value="forged_value")
         result = self.session_state.register_widget(metadata, user_key=None)
 
         assert result.value == "default"
+        assert result.value_changed is True
+
+    def _page_info_queries(self) -> list[str]:
+        """The query strings of the page_info_changed messages sent so far."""
+        return [
+            msg.page_info_changed.query_string
+            for msg in self.forward_msg_queue._queue
+            if msg.HasField("page_info_changed")
+        ]
+
+    def _load_url(self, query_string: str) -> None:
+        """Set the URL the client reports, as a rerun request does."""
+        ThreadState.update(active_script_hash="main_hash")
+        self.session_state.query_params.populate_from_query_string(query_string)
+        self.session_state.query_params.set_initial_query_params(query_string)
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=MockScriptRunCtx(),
     )
-    def test_disabled_url_bound_widget_keeps_seeded_value(
+    def test_disabled_url_bound_widget_ignores_its_param_on_initial_load(
         self, mock_ctx: MagicMock
     ) -> None:
-        """A URL-seeded value for a disabled ``bind='query-params'`` widget is
-        preserved, not discarded. URL seeding writes into both widget state and
-        session state, so it counts as a programmatic (app-driven) assignment
-        rather than a frontend interaction — the enforcement guard must not fire
-        (and must not raise) in this case."""
-        ThreadState.update(active_script_hash="main_hash")
-        self.session_state.query_params.set_initial_query_params("cb=url_value")
-
+        """A link cannot set a widget the app shows as disabled. The widget keeps
+        its default, and the parameter is removed from the browser's URL."""
+        self._load_url("cb=url_value&other=1")
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(
             widget_id, disabled=True, bind="query-params"
@@ -6182,33 +6512,216 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
 
         result = self.session_state.register_widget(metadata, user_key="cb")
 
-        assert result.value == "url_value"
+        assert result.value == "default"
+        assert not self.session_state.query_params.has_param("cb")
+        assert self._page_info_queries() == ["other=1"]
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
         return_value=MockScriptRunCtx(),
     )
-    def test_disabled_url_bound_widget_url_wins_over_forged_value(
+    def test_disabled_url_bound_widget_ignores_url_and_forged_value(
         self, mock_ctx: MagicMock
     ) -> None:
-        """A disabled ``bind='query-params'`` widget seeds from the URL even when
-        the frontend also submits a (forged) value on first registration. URL
-        seeding normally yields to a frontend value, but a disabled widget can't
-        be interacted with, so the URL must win instead of the widget falling back
-        to its default."""
-        ThreadState.update(active_script_hash="main_hash")
-        self.session_state.query_params.set_initial_query_params("cb=url_value")
-
+        """Neither the URL nor a client value sets a disabled bound widget that
+        registers for the first time."""
+        self._load_url("cb=url_value")
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(
             widget_id, disabled=True, bind="query-params"
         )
-        # The frontend also submits a value for the disabled, URL-bound widget.
-        self.session_state._new_widget_state.set_from_value(widget_id, "forged_value")
+        self._send(widget_id, string_value="forged_value")
+
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "default"
+        assert result.value_changed is True
+        assert not self.session_state.query_params.has_param("cb")
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_disabled_url_bound_widget_ignores_its_param_on_history_navigation(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Back/forward keeps a disabled widget's value and rewrites the URL to it."""
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=True, bind="query-params"
+        )
+        self.session_state._old_state[widget_id] = "previous"
+        self.session_state._query_param_bound_widget_ids.add(widget_id)
+        self._load_url("cb=from_history")
+
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "previous"
+        assert self.session_state.query_params.get("cb") == "previous"
+        assert self._page_info_queries() == ["cb=previous"]
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(is_history_navigation=True),
+    )
+    def test_disabled_url_bound_widget_restores_a_param_history_dropped(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """Back/forward to a URL without the param writes the kept value back."""
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=True, bind="query-params"
+        )
+        self.session_state._old_state[widget_id] = "previous"
+        self.session_state._query_param_bound_widget_ids.add(widget_id)
+        self._load_url("other=1")
+
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "previous"
+        assert self._page_info_queries() == ["other=1&cb=previous"]
+
+    @parameterized.expand(
+        [
+            ("at_default", None, ["other=1"]),
+            ("at_a_kept_value", "kept", ["cb=kept&other=1"]),
+        ]
+    )
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_url_bound_widget_corrects_a_param_sent_with_an_unchanged_value(
+        self,
+        _name: str,
+        kept: str | None,
+        expected_queries: list[str],
+        mock_ctx: MagicMock,
+    ) -> None:
+        """A same-page link naming a disabled widget is corrected in the URL.
+
+        The browser resends the widget's unchanged value with the link, so the
+        URL never has priority, and the param must still be corrected.
+        """
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=True, bind="query-params"
+        )
+        self.session_state.register_widget(metadata, user_key="cb")
+        if kept is not None:
+            self.session_state._new_widget_state.set_from_value(widget_id, kept)
+        held = kept or "default"
+
+        self._load_url("cb=link_value&other=1")
+        self._send(widget_id, string_value=held)
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == held
+        assert self._page_info_queries() == expected_queries
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_url_bound_widget_leaves_a_matching_single_value_param(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A one-item array param that reads as the held value is not rewritten.
+
+        The URL stores ``?s=50`` as a string, while the widget serializes to a
+        one-item list, so they must be compared as values.
+        """
+        widget_id = "$$ID-hash-s"
+        metadata = WidgetMetadata(
+            id=widget_id,
+            deserializer=lambda x: 10 if x is None else int(x[0]),
+            serializer=lambda x: [x],
+            value_type="double_array_value",
+            disabled=True,
+            bind="query-params",
+        )
+        self.session_state.register_widget(metadata, user_key="s")
+        self.session_state._new_widget_state.set_from_value(widget_id, 50)
+
+        self._load_url("s=50")
+        held = WidgetStateProto(id=widget_id)
+        held.double_array_value.data.append(50)
+        self.session_state.on_script_will_rerun(WidgetStatesProto(widgets=[held]))
+        result = self.session_state.register_widget(metadata, user_key="s")
+
+        assert result.value == 50
+        assert self.session_state.query_params.get("s") == "50"
+        assert self._page_info_queries() == []
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_widget_keeps_a_value_set_before_it_first_registers(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A forged default cannot replace a value an earlier run set by key."""
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(widget_id, disabled=True)
+        # An earlier run set the key while the widget was not shown.
+        self.session_state._new_session_state["cb"] = "programmatic"
+
+        self._send(widget_id, string_value="default")
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "programmatic"
+        assert result.value_changed is True
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_disabled_widget_keeps_a_value_preserved_under_its_key(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """A forged unset value cannot reset a widget whose value moved to its key.
+
+        A keyed widget that unmounts with ``persist_state`` or ``bind`` keeps its
+        value under its user key, while its metadata stays. Compaction copies
+        it back under the widget ID before the boundary check reads it.
+        """
+        widget_id = "$$ID-hash-cb"
+        metadata = WidgetMetadata(
+            id=widget_id,
+            deserializer=lambda x: x,
+            serializer=lambda x: x,
+            value_type="string_value",
+            disabled=True,
+        )
+        self.session_state._new_widget_state.set_widget_metadata(metadata)
+        self.session_state._set_key_widget_mapping(widget_id, "cb")
+        self.session_state._old_state["cb"] = "kept"
+
+        self._send(widget_id)
+        result = self.session_state.register_widget(metadata, user_key="cb")
+
+        assert result.value == "kept"
+        assert result.value_changed is True
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_enabled_url_bound_widget_seeds_from_its_param(
+        self, mock_ctx: MagicMock
+    ) -> None:
+        """An enabled bound widget still takes its value from the link (control)."""
+        self._load_url("cb=url_value")
+        widget_id = "$$ID-hash-cb"
+        metadata = _create_disabled_test_metadata(
+            widget_id, disabled=False, bind="query-params"
+        )
 
         result = self.session_state.register_widget(metadata, user_key="cb")
 
         assert result.value == "url_value"
+        assert self.session_state.query_params.get("cb") == "url_value"
+        assert self._page_info_queries() == []
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6217,30 +6730,37 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     def test_disabled_widget_clears_incoming_serialized_value(
         self, mock_ctx: MagicMock
     ) -> None:
-        """When a disabled widget's forged frontend value is discarded, the
+        """When a disabled widget's forged client value is refused, the
         captured wire label must not leak to the caller. Otherwise an
         option-based widget (e.g. st.selectbox) could reconcile options against
         the attacker-controlled label via ``resolve_value_against_options``,
-        handing back an option that differs from the preserved value."""
+        handing back an option that differs from the preserved value.
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=True)
 
-        # Run 1: register (seeds default), then a legit user value is stored.
+        # The boundary refuses a value for a widget an earlier run registered.
         self.session_state.register_widget(metadata, user_key="cb")
         self.session_state._new_widget_state.set_from_value(widget_id, "user_value")
-        self.session_state._compact_state()
+        self._send(widget_id, string_value="forged_value")
+        refused_at_boundary = self.session_state.register_widget(
+            metadata, user_key="cb"
+        )
 
-        # Run 2: the frontend sends a (forged) value while the widget is
-        # disabled. Deliver it as a serialized proto, mirroring the real
-        # frontend flow so the wire label is actually captured.
-        forged_proto = WidgetStateProto()
-        forged_proto.id = widget_id
-        forged_proto.string_value = "forged_value"
-        self.session_state._new_widget_state.set_widget_from_proto(forged_proto)
-        result = self.session_state.register_widget(metadata, user_key="cb")
+        # Registration refuses a value for a widget this session never
+        # registered, which is still in its wire form when the label is read.
+        fresh_state = SessionState()
+        fresh_state.on_script_will_rerun(
+            WidgetStatesProto(
+                widgets=[WidgetStateProto(id=widget_id, string_value="forged_value")]
+            )
+        )
+        refused_at_registration = fresh_state.register_widget(metadata, user_key="cb")
 
-        assert result.value == "user_value"
-        assert result.incoming_serialized_value is None
+        assert refused_at_boundary.value == "user_value"
+        assert refused_at_boundary.incoming_serialized_value is None
+        assert refused_at_registration.value == "default"
+        assert refused_at_registration.incoming_serialized_value is None
 
     @patch(
         "streamlit.runtime.state.session_state.get_script_run_ctx",
@@ -6251,7 +6771,8 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
     ) -> None:
         """An enabled widget still exposes the incoming wire label so callers
         can reconcile options against it (anti-regression for the disabled
-        wire-label fix, which must not affect the enabled path)."""
+        wire-label fix, which must not affect the enabled path).
+        """
         widget_id = "$$ID-hash-cb"
         metadata = _create_disabled_test_metadata(widget_id, disabled=False)
 
@@ -6264,38 +6785,82 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
         assert result.incoming_serialized_value == "incoming_value"
 
 
+def _locked_selector_app(kind: str) -> None:
+    import streamlit as st
+
+    labels = st.session_state.get("labels", {"a": "A", "b": "B", "c": "C"})
+    getattr(st, kind)(
+        "Pick",
+        list(labels),
+        key="pick",
+        bind="query-params",
+        format_func=lambda option: labels[option],
+        disabled=st.session_state.get("locked", False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "held", "param", "expected_params"),
+    [
+        ("selectbox", "b", "B", {}),
+        ("select_slider", "b", "B", {}),
+        ("multiselect", ["b", "c"], ["B", "C"], {"pick": "C"}),
+    ],
+)
+def test_a_disabled_bound_widget_corrects_its_param_after_options_drop_its_value(
+    kind: str, held: Any, param: Any, expected_params: dict[str, Any]
+) -> None:
+    """A cascading filter that locks a selector and drops its value in one run
+    corrects the URL to the value the widget falls back to, even when the
+    ``format_func`` cannot label the dropped option."""
+    at = AppTest.from_function(_locked_selector_app, args=(kind,)).run()
+    getattr(at, kind)[0].set_value(held)
+    at.query_params["pick"] = param
+    at.run()
+
+    at.session_state["labels"] = {"a": "A", "c": "C"}
+    at.session_state["locked"] = True
+    at.run()
+
+    assert not at.exception
+    assert at.query_params == expected_params
+
+
 class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
-    """A disabled widget's on-change callback must not fire for frontend
-    changes, guarding against forged values triggering side effects."""
+    """A disabled widget's on-change callback must not fire for client
+    changes, guarding against forged values triggering side effects.
+    """
 
     def setUp(self) -> None:
         super().setUp()
+        ThreadState.initialize(run_location=RunLocation.MAIN_SCRIPT)
         self.session_state = SessionState()
 
-    def _stage_changed_widget(self, *, disabled: bool, callback: Any) -> None:
+    def _send_change(self, *, disabled: bool, callback: Any) -> None:
         widget_id = "$$ID-hash-w"
         metadata = _create_disabled_test_metadata(
             widget_id, disabled=disabled, callback=callback
         )
         self.session_state._old_state[widget_id] = "old"
-        self.session_state._new_widget_state.set_from_value(widget_id, "new")
         self.session_state._new_widget_state.set_widget_metadata(metadata)
+        self.session_state.on_script_will_rerun(
+            WidgetStatesProto(
+                widgets=[WidgetStateProto(id=widget_id, string_value="new")]
+            )
+        )
 
     def test_disabled_widget_callback_is_suppressed(self) -> None:
         """The callback of a changed but disabled widget is not invoked."""
         callback = MagicMock()
-        self._stage_changed_widget(disabled=True, callback=callback)
-
-        self.session_state._call_callbacks()
+        self._send_change(disabled=True, callback=callback)
 
         callback.assert_not_called()
+        assert self.session_state["$$ID-hash-w"] == "old"
 
     def test_enabled_widget_callback_is_called(self) -> None:
         """A changed enabled widget still invokes its callback (control)."""
         callback = MagicMock()
-        self._stage_changed_widget(disabled=False, callback=callback)
-
-        self.session_state._call_callbacks()
+        self._send_change(disabled=False, callback=callback)
 
         callback.assert_called_once()
 
@@ -6316,11 +6881,16 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
         )
         self.session_state._set_widget_metadata(metadata)
         self.session_state._old_state[widget_id] = {"value": {"a": 1, "b": 2}}
-        self.session_state._new_widget_state.set_from_value(
-            widget_id, {"value": {"a": 1, "b": 3}}
-        )
 
-        self.session_state._call_callbacks()
+        self.session_state.on_script_will_rerun(
+            WidgetStatesProto(
+                widgets=[
+                    WidgetStateProto(
+                        id=widget_id, json_value='{"value": {"a": 1, "b": 3}}'
+                    )
+                ]
+            )
+        )
 
         assert calls == []
 
@@ -6408,3 +6978,787 @@ class DisabledWidgetAppTest(unittest.TestCase):
         at.button[0].click().run()
 
         assert at.session_state["clicked"] is True
+
+    def test_locking_a_cleared_bound_widget_keeps_its_empty_param(self) -> None:
+        """Disabling a cleared bound widget keeps ``?key=`` in the URL, and a
+        link naming another value is corrected to it, so reopening the URL
+        restores the cleared state rather than the default."""
+
+        def script() -> None:
+            import streamlit as st
+
+            locked = st.session_state.get("locked", False)
+            options = ["a", "b", "c"]
+            st.multiselect(
+                "m",
+                options,
+                default=["a"],
+                key="m",
+                bind="query-params",
+                disabled=locked,
+            )
+            st.pills(
+                "p", options, default="a", key="p", bind="query-params", disabled=locked
+            )
+            st.segmented_control(
+                "sc",
+                options,
+                default="a",
+                key="sc",
+                bind="query-params",
+                disabled=locked,
+            )
+
+        cleared = {"m": "", "p": "", "sc": ""}
+        at = AppTest.from_function(script)
+        at.query_params.update(cleared)
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+        assert at.query_params == cleared
+
+        at.query_params.update({"m": "b", "p": "b", "sc": "b"})
+        at.run()
+        assert at.query_params == cleared
+
+        reopened = AppTest.from_function(script)
+        reopened.query_params.update(at.query_params)
+        reopened.run()
+        assert reopened.multiselect[0].value == []
+        assert reopened.session_state["p"] is None
+        assert reopened.session_state["sc"] is None
+
+    def test_disabled_bound_widget_rewrites_a_link_its_deserializer_maps_back(
+        self,
+    ) -> None:
+        """A link the deserializer would map onto the held value is still
+        corrected: an unknown option falls back to the held selection, and an
+        overlong text is truncated to it."""
+
+        def script() -> None:
+            import streamlit as st
+
+            locked = st.session_state.get("locked", False)
+            st.pills("p", ["a", "b"], key="p", bind="query-params", disabled=locked)
+            st.text_input(
+                "t", key="t", max_chars=3, bind="query-params", disabled=locked
+            )
+
+        at = AppTest.from_function(script)
+        at.query_params.update({"p": "b", "t": "abc"})
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+
+        at.query_params.update({"p": "zzz", "t": "abcdef"})
+        at.run()
+
+        assert at.session_state["p"] == "b"
+        assert at.query_params == {"p": "b", "t": "abc"}
+
+    def test_locking_a_bound_date_slider_keeps_its_iso_param(self) -> None:
+        """Disabling a bound date slider leaves its ISO date param as written."""
+
+        def script() -> None:
+            from datetime import date
+
+            import streamlit as st
+
+            st.slider(
+                "d",
+                min_value=date(2025, 1, 1),
+                max_value=date(2025, 12, 31),
+                value=date(2025, 1, 1),
+                key="d",
+                bind="query-params",
+                disabled=st.session_state.get("locked", False),
+            )
+
+        at = AppTest.from_function(script)
+        at.query_params["d"] = "2025-06-15"
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+
+        assert at.slider[0].value == date(2025, 6, 15)
+        assert at.query_params == {"d": "2025-06-15"}
+
+
+# region Client value boundary
+
+
+def _boundary_metadata(
+    widget_id: str,
+    *,
+    value_type: str = "string_value",
+    callback: Callable[[], None] | None = None,
+    callbacks: dict[str, Callable[[], None]] | None = None,
+) -> WidgetMetadata:
+    """String-widget metadata whose default is "default"."""
+    return WidgetMetadata(
+        id=widget_id,
+        deserializer=lambda value: "default" if value is None else value,
+        serializer=lambda value: value,
+        value_type=value_type,
+        callback=callback,
+        callbacks=callbacks,
+    )
+
+
+def _session_with(
+    *metadata: WidgetMetadata, old_state: dict[str, Any] | None = None
+) -> SessionState:
+    """A SessionState that registered ``metadata`` and holds ``old_state``."""
+    ThreadState.initialize(run_location=RunLocation.MAIN_SCRIPT)
+    ss = SessionState()
+    for widget_metadata in metadata:
+        ss._set_widget_metadata(widget_metadata)
+    ss._old_state.update(old_state or {})
+    return ss
+
+
+def _message(*states: WidgetStateProto) -> WidgetStatesProto:
+    return WidgetStatesProto(widgets=list(states))
+
+
+def _finish_run(ss: SessionState, *registered: str) -> None:
+    """End a full run that registered the widgets ``registered``."""
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    ):
+        ss.on_script_finished(frozenset(registered))
+
+
+@pytest.fixture
+def refusal_logs() -> Iterator[list[str]]:
+    """Collect the refusal messages widget_checks logs at warning level."""
+    collected: list[str] = []
+
+    class _Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.WARNING:
+                collected.append(record.getMessage())
+
+    logger = logging.getLogger(widget_checks.__name__)
+    handler = _Collector()
+    logger.addHandler(handler)
+    try:
+        yield collected
+    finally:
+        logger.removeHandler(handler)
+
+
+def test_boundary_reports_only_changed_values() -> None:
+    """An unchanged value is cached without a callback; a changed one runs it."""
+    calls: list[str] = []
+    ss = _session_with(
+        _boundary_metadata("a", callback=lambda: calls.append("a")),
+        _boundary_metadata("b", callback=lambda: calls.append("b")),
+        old_state={"a": "old", "b": "same"},
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="b", string_value="same"),
+            WidgetStateProto(id="a", string_value="new"),
+        )
+    )
+
+    assert calls == ["a"]
+    assert ss._new_widget_state.states == {
+        "b": Value("same", "string_value"),
+        "a": Value("new", "string_value"),
+    }
+
+
+def test_boundary_drops_a_value_in_the_wrong_field(
+    refusal_logs: list[str],
+) -> None:
+    """A wrong wire field keeps the previous value, runs no callback, and never raises."""
+    callback = MagicMock()
+    ss = _session_with(
+        _boundary_metadata("w", callback=callback), old_state={"w": "previous"}
+    )
+    forged = _message(WidgetStateProto(id="w", bool_value=True))
+
+    ss.on_script_will_rerun(forged)
+    ss.on_script_will_rerun(forged)
+
+    callback.assert_not_called()
+    assert "w" not in ss._new_widget_state.states
+    assert ss["w"] == "previous"
+    assert ss._pending_resync == {"w"}
+    # Logged once per widget, without the value.
+    assert len(refusal_logs) == 1
+    assert "w (wrong_type, received=bool_value" in refusal_logs[0]
+    assert "True" not in refusal_logs[0]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "accepted"),
+    [
+        (
+            WidgetStateProto(id="w", bool_value=True),
+            WidgetStateProto(id="w", string_value="new"),
+            True,
+        ),
+        (
+            WidgetStateProto(id="w", string_value="new"),
+            WidgetStateProto(id="w", bool_value=True),
+            False,
+        ),
+    ],
+    ids=["legal_last", "forged_last"],
+)
+def test_boundary_judges_a_repeated_id_on_its_last_entry(
+    first: WidgetStateProto, last: WidgetStateProto, accepted: bool
+) -> None:
+    """Only the last entry of a repeated ID is checked, and its callback runs once."""
+    callback = MagicMock()
+    ss = _session_with(
+        _boundary_metadata("w", callback=callback), old_state={"w": "previous"}
+    )
+
+    ss.on_script_will_rerun(_message(first, last))
+
+    assert callback.call_count == (1 if accepted else 0)
+    assert ss["w"] == ("new" if accepted else "previous")
+
+
+def test_boundary_leaves_unknown_triggers_and_values_for_registration(
+    refusal_logs: list[str],
+) -> None:
+    """With no metadata, a trigger waits for registration, like a value."""
+    ss = _session_with()
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="button", trigger_value=True),
+            WidgetStateProto(id="text", string_value="restored"),
+        )
+    )
+
+    assert isinstance(ss._new_widget_state.states["button"], Serialized)
+    assert isinstance(ss._new_widget_state.states["text"], Serialized)
+    assert ss._unregistered_client_ids == {"button", "text"}
+    assert refusal_logs == []
+
+
+def _button_metadata(
+    widget_id: str,
+    *,
+    callback: Callable[[], None] | None = None,
+    disabled: bool = False,
+    validator: Any = None,
+) -> WidgetMetadata:
+    """Metadata of a button, whose unfired state is False."""
+    return WidgetMetadata(
+        id=widget_id,
+        deserializer=bool,
+        serializer=bool,
+        value_type="trigger_value",
+        callback=callback,
+        disabled=disabled,
+        validator=validator,
+    )
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_a_new_session_counts_a_click_when_its_widget_registers(
+    _mock_ctx: MagicMock,
+) -> None:
+    """A click that is the first interaction after a reconnect is returned.
+
+    No widget had metadata when callbacks ran, so the click's callback does
+    not run, and the trigger resets at the end of the run.
+    """
+    callback = MagicMock()
+    ss = _session_with()
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+    result = ss.register_widget(_button_metadata("button", callback=callback), None)
+
+    assert result.value is True
+    # A trigger resets anyway, so the browser needs no re-sync.
+    assert result.value_changed is False
+    callback.assert_not_called()
+    _finish_run(ss, "button")
+    assert ss["button"] is False
+
+
+@pytest.mark.parametrize(
+    ("metadata", "kind"),
+    [
+        (_button_metadata("button", disabled=True), "disabled"),
+        (
+            _button_metadata(
+                "button",
+                validator=lambda *_args, **_kwargs: widget_checks.Violation(
+                    "wrong_type"
+                ),
+            ),
+            "wrong_type",
+        ),
+    ],
+)
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_a_new_session_refuses_a_click_its_widget_does_not_accept(
+    _mock_ctx: MagicMock,
+    metadata: WidgetMetadata,
+    kind: str,
+    refusal_logs: list[str],
+) -> None:
+    """The check at registration still applies `disabled` and the validator."""
+    ss = _session_with()
+
+    with patch_config_options({"global.e2eTest": True}):
+        ss.on_script_will_rerun(
+            _message(WidgetStateProto(id="button", trigger_value=True))
+        )
+        result = ss.register_widget(metadata, None)
+
+    assert result.value is False
+    assert result.value_changed is False
+    assert len(refusal_logs) == 1
+    assert f"button ({kind}" in refusal_logs[0]
+
+
+def test_a_new_session_drops_a_click_whose_widget_never_registers() -> None:
+    """A trigger for a widget the run does not render is gone after the run."""
+    ss = _session_with()
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+    _finish_run(ss, "other")
+
+    assert "button" not in ss._new_widget_state.states
+
+
+def test_replay_capture_skips_a_trigger_for_an_unregistered_widget() -> None:
+    """A trigger that waits for registration is not replayed past that check."""
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=_raise_targeted_rerun
+        ),
+        old_state={"target": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(
+                WidgetStateProto(id="unregistered", trigger_value=True),
+                WidgetStateProto(id="target", trigger_value=True),
+            )
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [state.id for state in replay.widgets] == ["target"]
+
+
+def test_single_callbacks_run_in_message_order() -> None:
+    """Accepted changes run their callbacks in the order the message lists them."""
+    calls: list[str] = []
+    ss = _session_with(
+        *(
+            _boundary_metadata(name, callback=lambda name=name: calls.append(name))
+            for name in ("x", "y", "z")
+        ),
+        old_state={"x": "old", "y": "old", "z": "old"},
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="z", string_value="new"),
+            WidgetStateProto(id="x", string_value="new"),
+            WidgetStateProto(id="y", string_value="new"),
+        )
+    )
+
+    assert calls == ["z", "x", "y"]
+
+
+def test_a_refused_components_v2_value_runs_no_key_callback() -> None:
+    """A dropped JSON state is not diffed against the old map as every key changing."""
+    calls: list[str] = []
+    ss = _session_with(
+        _boundary_metadata(
+            "component",
+            value_type="json_value",
+            callbacks={"a": lambda: calls.append("a"), "b": lambda: calls.append("b")},
+        ),
+        old_state={"component": {"value": {"a": 1, "b": 2}}},
+    )
+
+    ss.on_script_will_rerun(
+        _message(WidgetStateProto(id="component", bytes_value=b"forged"))
+    )
+
+    assert calls == []
+    assert ss["component"] == {"value": {"a": 1, "b": 2}}
+
+
+def test_a_single_callback_setting_components_v2_state_runs_its_key_callback() -> None:
+    """A Components v2 state set by an earlier callback runs that key's callback.
+
+    A reset button's callback sets the state through ``st.session_state``,
+    which the presenter writes straight into the new widget states.
+    """
+    calls: list[str] = []
+    ss: SessionState
+
+    def reset_component() -> None:
+        ss["component_key"]["value"] = 0
+
+    ss = _session_with(
+        _boundary_metadata(
+            "button", value_type="trigger_value", callback=reset_component
+        ),
+        WidgetMetadata(
+            id="component",
+            deserializer=lambda value: value,
+            serializer=lambda value: value,
+            value_type="json_value",
+            callbacks={"value": lambda: calls.append("value")},
+            presenter=make_bidi_component_presenter("events", "component", {"value"}),
+        ),
+        _boundary_metadata("events", value_type="json_trigger_value"),
+        old_state={"button": False, "component": {"value": 5}},
+    )
+    ss._key_id_mapper["component_key"] = "component"
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="button", trigger_value=True)))
+
+    assert calls == ["value"]
+    assert ss["component_key"] == {"value": 0}
+
+
+def test_replay_capture_skips_a_refused_trigger() -> None:
+    """A trigger refused beside a targeted rerun is not replayed in the next run."""
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=_raise_targeted_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+    refused_target = WidgetStateProto(id="target")
+    refused_target.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(
+                # A refused entry for the target comes first, the legal click last.
+                refused_target,
+                forged,
+                WidgetStateProto(id="target", trigger_value=True),
+            )
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [(state.id, state.trigger_value) for state in replay.widgets] == [
+        ("target", True)
+    ]
+
+
+def test_replay_capture_skips_a_refused_trigger_after_a_clear() -> None:
+    """A session state clear during a callback does not let a refused trigger replay.
+
+    A clear cache request clears session state on the event loop thread, so
+    it can land while the script thread runs a callback.
+    """
+    ss: SessionState
+
+    def clear_then_rerun() -> None:
+        ss.clear()
+        _raise_targeted_rerun()
+
+    ss = _session_with(
+        _boundary_metadata(
+            "target", value_type="trigger_value", callback=clear_then_rerun
+        ),
+        _boundary_metadata("forged", value_type="trigger_value"),
+        old_state={"target": False, "forged": False},
+    )
+    mock_ctx = MagicMock()
+    mock_ctx.fragment_ids_this_run = ["source"]
+    mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
+    forged = WidgetStateProto(id="forged")
+    forged.string_trigger_value.data = "x"
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=mock_ctx,
+    ):
+        ss.on_script_will_rerun(
+            _message(forged, WidgetStateProto(id="target", trigger_value=True))
+        )
+
+    batch = mock_ctx.script_requests.request_rerun_batch.call_args.args[0]
+    replay = batch[0].replay_trigger_states
+    assert [state.id for state in replay.widgets] == ["target"]
+
+
+def test_a_refused_fresh_trigger_does_not_block_a_replayed_one() -> None:
+    """A replayed trigger is overlaid when the fresh trigger for it was refused."""
+    ss = _session_with(
+        _boundary_metadata("button", value_type="trigger_value"),
+        old_state={"button": False},
+    )
+    forged = WidgetStateProto(id="button")
+    forged.string_trigger_value.data = "x"
+
+    ss.on_script_will_rerun(
+        _message(forged),
+        replay_trigger_states=_message(
+            WidgetStateProto(id="button", trigger_value=True)
+        ),
+    )
+
+    assert ss["button"] is True
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_registration_checks_a_value_for_a_widget_never_registered(
+    _mock_ctx: MagicMock,
+) -> None:
+    """A browser's map sent to a new session keeps its values and runs no callback."""
+    callback = MagicMock()
+    ss = _session_with()
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", string_value="kept")))
+
+    result = ss.register_widget(_boundary_metadata("w", callback=callback), None)
+
+    assert result.value == "kept"
+    assert result.value_changed is False
+    assert ss._new_widget_state.states["w"] == Value("kept", "string_value")
+    assert ss._unregistered_client_ids == set()
+    callback.assert_not_called()
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_registration_drops_a_refused_value_for_a_widget_never_registered(
+    _mock_ctx: MagicMock, refusal_logs: list[str]
+) -> None:
+    """A violating value in a new session falls back to the default and re-syncs."""
+    ss = _session_with()
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", bool_value=True)))
+
+    result = ss.register_widget(_boundary_metadata("w"), "w")
+
+    assert result.value == "default"
+    assert result.value_changed is True
+    assert result.incoming_serialized_value is None
+    assert len(refusal_logs) == 1
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_a_refused_value_keeps_the_previous_value_and_resyncs_once(
+    _mock_ctx: MagicMock,
+) -> None:
+    """Registration reports the previous value as changed once, so the browser adopts it."""
+    metadata = _boundary_metadata("w")
+    ss = _session_with(metadata, old_state={"w": "previous"})
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", bool_value=True)))
+
+    first = ss.register_widget(metadata, None)
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", string_value="previous")))
+    second = ss.register_widget(metadata, None)
+
+    assert (first.value, first.value_changed) == ("previous", True)
+    assert (second.value, second.value_changed) == ("previous", False)
+
+
+def test_clear_resets_the_pending_client_value_sets() -> None:
+    """Clearing session state forgets refusals, warnings, and unchecked values."""
+    ss = _session_with(_boundary_metadata("w"), old_state={"w": "previous"})
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="w", bool_value=True),
+            WidgetStateProto(id="new", string_value="x"),
+        )
+    )
+    assert ss._warned_widget_ids == {"w"}
+
+    ss.clear()
+
+    assert ss._pending_resync == set()
+    assert ss._unregistered_client_ids == set()
+    # A widget that registers again after a cache clear warns again.
+    assert ss._warned_widget_ids == set()
+
+
+# endregion Client value boundary
+
+
+def test_dispatch_trigger_callbacks_handles_missing_metadata_key_error() -> None:
+    """Missing widget metadata during JSON trigger deserialization skips callbacks cleanly."""
+    called: list[str] = []
+    ss = SessionState()
+    wid = "w-trig-no-meta"
+    ws = WidgetStateProto(id=wid)
+    ws.json_trigger_value = json.dumps({"event": "submit"})
+    ss._new_widget_state.set_widget_from_proto(ws)
+    metadata = WidgetMetadata(
+        id=wid,
+        deserializer=lambda s: json.loads(s) if s else None,
+        serializer=lambda v: v,
+        value_type="json_trigger_value",
+        callbacks={"submit": lambda: called.append("submit")},
+    )
+
+    ss._dispatch_trigger_callbacks(_CallbackRerunVotes(), wid, metadata, (), {})
+
+    assert called == []
+
+
+def test_dispatch_json_change_callbacks_noops_without_callbacks() -> None:
+    """``_dispatch_json_change_callbacks`` returns immediately when no callbacks exist."""
+    ss = SessionState()
+    ss._old_state["w-json-no-cb"] = {"removed_key": 1}
+    metadata = WidgetMetadata(
+        id="w-json-no-cb",
+        deserializer=lambda s: s,
+        serializer=lambda v: v,
+        value_type="json_value",
+        callbacks=None,
+    )
+    votes = _CallbackRerunVotes()
+
+    ss._dispatch_json_change_callbacks(votes, "w-json-no-cb", metadata, (), {})
+
+    assert votes.pending_reruns == []
+    assert votes.wants_interaction_default is False
+
+
+def test_call_callbacks_skips_changed_widget_id_without_metadata() -> None:
+    """``_call_callbacks`` skips changed widget IDs that have no ``widget_metadata`` entry."""
+    called: list[str] = []
+    ss = _session_with(
+        _boundary_metadata("known", callback=lambda: called.append("known")),
+        old_state={"known": "old"},
+    )
+    ss._new_widget_state.set_from_value("known", "new")
+
+    ss._call_callbacks(["missing_metadata", "known"])
+
+    assert called == ["known"]
+
+
+@pytest.mark.parametrize(
+    "preexisting_value",
+    [None, "already_deserialized"],
+    ids=["absent", "already_value"],
+)
+def test_check_unregistered_client_value_returns_false_when_not_serialized(
+    preexisting_value: str | None,
+) -> None:
+    """``_check_unregistered_client_value`` returns False unless state is Serialized."""
+    deserializer = MagicMock(side_effect=lambda v: "default" if v is None else v)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-unreg",
+        deserializer=deserializer,
+        serializer=lambda v: v,
+        value_type="string_value",
+    )
+    ss = SessionState()
+    if preexisting_value is not None:
+        ss._new_widget_state.set_from_value(metadata.id, preexisting_value)
+
+    refused = ss._check_unregistered_client_value(metadata, user_key=None)
+
+    assert refused is False
+    deserializer.assert_not_called()
+    if preexisting_value is None:
+        assert metadata.id not in ss._new_widget_state.states
+    else:
+        assert ss._new_widget_state.states[metadata.id] == Value(preexisting_value)
+
+
+def test_url_param_matches_rejects_empty_param_for_non_clearable_widget() -> None:
+    """Non-clearable disabled bound widgets reject empty URL params and rewrite them."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string("k=")
+    non_clearable: WidgetMetadata[str] = WidgetMetadata(
+        id="w-non-clearable",
+        deserializer=lambda v: "default" if v is None else v,
+        serializer=lambda v: v,
+        value_type="string_value",
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+    clearable = replace(non_clearable, id="w-clearable", clearable=True)
+
+    # Non-clearable widgets reject an empty URL param even when their serialized value is "".
+    assert ss._url_param_matches(non_clearable, "k", "") is False
+    assert ss._url_param_matches(clearable, "k", "") is True
+
+    ss._correct_disabled_param(non_clearable, "k", "kept")
+
+    assert ss.query_params.get("k") == "kept"
+
+
+@pytest.mark.parametrize(
+    ("query_string", "value_type", "default", "held", "expected_param"),
+    [
+        ("k=notanumber", "double_value", 0.0, 3.5, "3.5"),
+        ("k=notabool", "bool_value", False, True, "true"),
+    ],
+    ids=["unparseable_double", "unparseable_bool"],
+)
+def test_correct_disabled_param_rewrites_unparseable_url_param(
+    query_string: str,
+    value_type: ValueFieldName,
+    default: Any,
+    held: Any,
+    expected_param: str,
+) -> None:
+    """``_correct_disabled_param`` rewrites unparseable URL params to the held value."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string(query_string)
+    metadata: WidgetMetadata[Any] = WidgetMetadata(
+        id="w-disabled-parse",
+        deserializer=lambda v: default if v is None else v,
+        serializer=lambda v: v,
+        value_type=value_type,
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+
+    assert ss._url_param_matches(metadata, "k", held) is False
+
+    ss._correct_disabled_param(metadata, "k", held)
+
+    assert ss.query_params.get("k") == expected_param

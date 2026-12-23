@@ -621,11 +621,14 @@ def _maybe_reset_index(
             # Reuse index's name for the new column.
             x_column = str(df.index.name)
 
+        # Rename a shallow copy of the index: a frame built from a dict of Series
+        # reuses the caller's Index object, even when the data is copied.
+        df.index = df.index.copy()
         df.index.name = x_column
         if dataframe_util.is_pandas_version_less_than("3.0.0"):
-            # The caller passes a private copy, so mutating df is safe. Without
-            # Copy-on-Write (pandas < 3), only the in-place call avoids copying
-            # all data.
+            # The caller passes a copy of the data and the index was replaced
+            # above, so mutating df is safe. Without Copy-on-Write (pandas < 3),
+            # only the in-place call avoids copying all data.
             df.reset_index(inplace=True)  # noqa: PD002
         else:
             # Copy-on-Write avoids the data copy, and pandas 3.1 deprecates

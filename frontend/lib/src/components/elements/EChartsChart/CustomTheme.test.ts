@@ -39,6 +39,7 @@ import {
   optionHasWheelRoam,
   STREAMLIT_THEME,
   themeRadiusToPx,
+  usesDivergingColorScale,
   wheelRoamSkipsSettle,
   withDefaultSeriesCursor,
 } from "./CustomTheme"
@@ -145,16 +146,24 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(legend.pageIconInactiveColor).toBe(colors.fadedText20)
   })
 
-  it("seeds the default visualMap color scale from the sequential palette", () => {
-    const echartsTheme = buildStreamlitEChartsTheme(theme)
+  it.each([
+    ["sequential", undefined, theme.colors.chartSequentialColors],
+    [
+      "diverging",
+      { divergingColorScale: true },
+      theme.colors.chartDivergingColors,
+    ],
+  ] as const)(
+    "seeds the default visualMap color scale from the %s palette",
+    (_name, themeOptions, palette) => {
+      const echartsTheme = buildStreamlitEChartsTheme(theme, themeOptions)
 
-    expect(echartsTheme.gradientColor).toEqual([
-      ...theme.colors.chartSequentialColors,
-    ])
-    // Must NOT happen: the theme sets an inRange, which ECharts would merge
-    // into every visualMap, including size-only ones.
-    expect(echartsTheme.visualMap).not.toHaveProperty("inRange")
-  })
+      expect(echartsTheme.gradientColor).toEqual([...palette])
+      // Must NOT happen: the theme sets an inRange, which ECharts would merge
+      // into every visualMap, including size-only ones.
+      expect(echartsTheme.visualMap).not.toHaveProperty("inRange")
+    }
+  )
 
   it("themes the non-cartesian axes (polar, parallel, single)", () => {
     const echartsTheme = buildStreamlitEChartsTheme(theme)
@@ -298,11 +307,11 @@ describe("buildStreamlitEChartsTheme", () => {
     expect(boxplot.itemStyle.color).toBe(theme.colors.bgColor)
   })
 
-  it("separates funnel stages and sunburst segments with the app background", () => {
+  it("separates funnel stages, sunburst segments, and pie slices with the app background", () => {
     const { colors } = darkTheme.emotion
     const echartsTheme = buildStreamlitEChartsTheme(darkTheme.emotion)
 
-    for (const seriesType of ["funnel", "sunburst"]) {
+    for (const seriesType of ["funnel", "sunburst", "pie"]) {
       const series = echartsTheme[seriesType] as {
         itemStyle: { borderColor: string }
       }
@@ -320,6 +329,7 @@ describe("buildStreamlitEChartsTheme", () => {
     "funnel",
     "sankey",
     "graph",
+    "sunburst",
   ])("outlines a selected %s item in the body text color", seriesType => {
     // ECharts' fixed near-black outline barely shows in dark mode.
     for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
@@ -329,6 +339,50 @@ describe("buildStreamlitEChartsTheme", () => {
       expect(series.select.itemStyle.borderColor).toBe(
         emotionTheme.colors.bodyText
       )
+    }
+  })
+
+  it("keeps ECharts' select style on pies, whose selected slice moves out", () => {
+    const pie = buildStreamlitEChartsTheme(theme).pie as Record<
+      string,
+      unknown
+    >
+    expect(pie).not.toHaveProperty("select")
+  })
+
+  it.each(["heatmap", "funnel", "sunburst"])(
+    "outlines a selected %s item 2px wide over its 1px background separator",
+    seriesType => {
+      for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
+        const series = buildStreamlitEChartsTheme(emotionTheme)[
+          seriesType
+        ] as { select: { itemStyle: { borderWidth: number } } }
+        expect(series.select.itemStyle.borderWidth).toBe(2)
+      }
+    }
+  )
+
+  it.each(["bar", "scatter"])(
+    "keeps ECharts' own select outline width on %s items",
+    seriesType => {
+      const series = buildStreamlitEChartsTheme(theme)[seriesType] as {
+        select: { itemStyle: Record<string, unknown> }
+      }
+      expect(series.select.itemStyle).not.toHaveProperty("borderWidth")
+    }
+  )
+
+  it("outlines a selected treemap tile with the tile's own stroke", () => {
+    for (const emotionTheme of [lightTheme.emotion, darkTheme.emotion]) {
+      const treemap = buildStreamlitEChartsTheme(emotionTheme).treemap as {
+        select: { itemStyle: Record<string, unknown> }
+      }
+      // No select `borderColor`: it only fills the rect behind the tile,
+      // which the tile covers, so it would draw nothing.
+      expect(treemap.select.itemStyle).toEqual({
+        strokeColor: emotionTheme.colors.bodyText,
+        strokeWidth: 2,
+      })
     }
   })
 
@@ -377,6 +431,22 @@ describe("buildStreamlitEChartsTheme", () => {
       })
     }
   )
+
+  it("colors candles with the theme's configured greenColor and redColor", () => {
+    const customColorsTheme = {
+      ...theme,
+      colors: { ...theme.colors, greenColor: "#1a7f37", redColor: "#cf222e" },
+    }
+    const candlestick = buildStreamlitEChartsTheme(customColorsTheme)
+      .candlestick as { itemStyle: Record<string, unknown> }
+
+    expect(candlestick.itemStyle).toEqual({
+      color: "#1a7f37",
+      borderColor: "#1a7f37",
+      color0: "#cf222e",
+      borderColor0: "#cf222e",
+    })
+  })
 
   it("fills line markers on a dark background only", () => {
     // ECharts fills its hollow default marker with white, which reads as a
@@ -548,6 +618,139 @@ describe("buildStreamlitEChartsTheme", () => {
   })
 })
 
+describe("usesDivergingColorScale", () => {
+  const symmetric = { min: -1, max: 1 }
+
+  it.each<[string, EChartsOptionObject]>([
+    ["a symmetric continuous map", { visualMap: symmetric }],
+    [
+      "a symmetric piecewise map",
+      { visualMap: { type: "piecewise", min: -2, max: 2 } },
+    ],
+    [
+      "a hidden map on another dimension",
+      { visualMap: { ...symmetric, show: false, dimension: 2 } },
+    ],
+    [
+      "a map with only outOfRange",
+      { visualMap: { ...symmetric, outOfRange: { color: "#999999" } } },
+    ],
+    [
+      "a map with only controller.inRange",
+      {
+        visualMap: {
+          ...symmetric,
+          controller: { inRange: { color: ["red"] } },
+        },
+      },
+    ],
+    [
+      "a symmetric map beside a size-only map",
+      {
+        visualMap: [
+          symmetric,
+          { min: 0, max: 1, inRange: { symbolSize: [6, 30] } },
+        ],
+      },
+    ],
+    [
+      "a symmetric map beside an asymmetric map with its own colors",
+      {
+        visualMap: [
+          symmetric,
+          { min: -0.2, max: 1, inRange: { color: ["#000000", "#ffffff"] } },
+        ],
+      },
+    ],
+    [
+      "a symmetric timeline baseOption map",
+      { baseOption: { visualMap: symmetric }, options: [{ series: [] }] },
+    ],
+  ])("is true for %s", (_name, option) => {
+    expect(usesDivergingColorScale(option)).toBe(true)
+  })
+
+  it.each<[string, EChartsOptionObject]>([
+    ["no visualMap", { series: [] }],
+    ["a non-object visualMap", { visualMap: true }],
+    ["an asymmetric signed range", { visualMap: { min: -0.2, max: 1 } }],
+    ["an unsigned range", { visualMap: { min: 0, max: 1 } }],
+    ["ECharts' default 0 to 200 range", { visualMap: {} }],
+    ["numeric strings", { visualMap: { min: "-1", max: "1" } }],
+    [
+      "a map with its own inRange colors",
+      { visualMap: { ...symmetric, inRange: { color: ["#000000"] } } },
+    ],
+    [
+      "a map with only inRange.colorLightness",
+      { visualMap: { ...symmetric, inRange: { colorLightness: [0.2, 0.8] } } },
+    ],
+    [
+      "a map with a legacy color list",
+      { visualMap: { ...symmetric, color: ["#ffffff", "#000000"] } },
+    ],
+    [
+      "a map with only target.inRange",
+      {
+        visualMap: {
+          ...symmetric,
+          target: { inRange: { symbolSize: [6, 30] } },
+        },
+      },
+    ],
+    [
+      "pieces that straddle zero",
+      {
+        visualMap: {
+          ...symmetric,
+          pieces: [
+            { min: -1, max: 0 },
+            { min: 0, max: 1 },
+          ],
+        },
+      },
+    ],
+    ["categories", { visualMap: { ...symmetric, categories: ["a", "b"] } }],
+    [
+      "a symmetric and an asymmetric map that both take the theme colors",
+      { visualMap: [symmetric, { min: -0.2, max: 1 }] },
+    ],
+    [
+      "a spec gradientColor",
+      { gradientColor: ["#ffffff", "#ff0000"], visualMap: symmetric },
+    ],
+    [
+      "a spec gradientColor on baseOption",
+      { baseOption: { gradientColor: ["#ffffff"], visualMap: symmetric } },
+    ],
+    [
+      "a timeline tick that redefines the map",
+      {
+        baseOption: { visualMap: symmetric },
+        options: [{ series: [] }, { visualMap: { min: 0, max: 1 } }],
+      },
+    ],
+    [
+      "a root media override that redefines the map",
+      {
+        visualMap: symmetric,
+        media: [{ query: {}, option: { visualMap: { min: 0, max: 1 } } }],
+      },
+    ],
+    [
+      "a baseOption media override that redefines the map",
+      {
+        baseOption: {
+          visualMap: symmetric,
+          media: [{ query: {}, option: { visualMap: { min: 0, max: 1 } } }],
+        },
+      },
+    ],
+  ])("is false for %s", (_name, option) => {
+    expect(usesDivergingColorScale(option)).toBe(false)
+  })
+})
+
 /**
  * These render through real ECharts to pin how its theme merge applies the
  * Streamlit theme: which keys reach which model, and which beat ECharts' own
@@ -566,11 +769,12 @@ describe("Streamlit theme resolved by ECharts", () => {
 
   /**
    * Render ``option`` with a Streamlit theme (dark by default) and option
-   * defaults.
+   * defaults. ``themeOptions`` are passed to the theme builder.
    */
   function renderThemed(
     option: EChartsOptionObject,
-    emotionTheme = darkTheme.emotion
+    emotionTheme = darkTheme.emotion,
+    themeOptions: Parameters<typeof buildStreamlitEChartsTheme>[1] = {}
   ): {
     chart: EChartsType
     component: (mainType: string, index?: number) => ResolvedModel
@@ -578,7 +782,7 @@ describe("Streamlit theme resolved by ECharts", () => {
   } {
     const chart = echarts.init(
       null,
-      buildStreamlitEChartsTheme(emotionTheme),
+      buildStreamlitEChartsTheme(emotionTheme, themeOptions),
       { renderer: "svg", ssr: true, width: 400, height: 300 }
     )
     charts.push(chart)
@@ -673,6 +877,66 @@ describe("Streamlit theme resolved by ECharts", () => {
     )
     // ECharts' own 2px outline width is kept.
     expect(series(0).get(["select", "itemStyle", "borderWidth"])).toBe(2)
+  })
+
+  it.each([
+    ["light", lightTheme.emotion],
+    ["dark", darkTheme.emotion],
+  ] as const)(
+    "draws a 2px body text outline around a selected treemap tile (%s)",
+    (_name, emotionTheme) => {
+      const treemapSvg = (selected: boolean): string =>
+        renderThemed(
+          {
+            animation: false,
+            series: [
+              {
+                type: "treemap",
+                selectedMode: "single",
+                data: [
+                  { name: "A", value: 3 },
+                  { name: "B", value: 2, selected },
+                ],
+              },
+            ],
+          },
+          emotionTheme
+        )
+          .chart.renderToSVGString()
+          .toLowerCase()
+      const outline = new RegExp(
+        `<path[^>]*stroke="${emotionTheme.colors.bodyText.toLowerCase()}"[^>]*stroke-width="2"`
+      )
+
+      // The treemap stroke keys aren't in ECharts' docs or typings, so this
+      // render catches an ECharts upgrade that stops reading them.
+      expect(treemapSvg(true)).toMatch(outline)
+      expect(treemapSvg(false)).not.toMatch(outline)
+    }
+  )
+
+  it("separates pie slices with the app background unless the spec sets a border color", () => {
+    const { colors } = darkTheme.emotion
+    const data = [
+      { name: "A", value: 3 },
+      { name: "B", value: 2, selected: true },
+    ]
+    const { series } = renderThemed({
+      series: [
+        { type: "pie", selectedMode: "single", data },
+        { type: "pie", itemStyle: { borderColor: "#e45756" }, data },
+      ],
+    })
+
+    expect(series(0).get(["itemStyle", "borderColor"])).toBe(colors.bgColor)
+    // ECharts' own 1px pie border width is kept.
+    expect(series(0).get(["itemStyle", "borderWidth"])).toBe(1)
+    // A selected slice keeps ECharts' offset and gets no outline.
+    expect(series(0).get("selectedOffset")).toBe(10)
+    expect(
+      series(0).get(["select", "itemStyle", "borderWidth"])
+    ).toBeUndefined()
+    expect(series(1).get(["itemStyle", "borderColor"])).toBe("#e45756")
   })
 
   it.each(["funnel", "pie"])(
@@ -956,6 +1220,104 @@ describe("Streamlit theme resolved by ECharts", () => {
     expect(inRangeColor()).toEqual([
       ...darkTheme.emotion.colors.chartSequentialColors,
     ])
+  })
+
+  it("maps a zero-centered visualMap through the diverging palette", () => {
+    const emotionTheme = darkTheme.emotion
+    const { component, series } = renderThemed(
+      {
+        visualMap: [
+          { min: -1, max: 1, seriesIndex: 0 },
+          {
+            min: 0,
+            max: 1,
+            seriesIndex: 1,
+            inRange: { symbolSize: [6, 30] },
+          },
+        ],
+        xAxis: { type: "category", data: ["A", "B"] },
+        yAxis: { type: "category", data: ["r"] },
+        series: [
+          {
+            type: "heatmap",
+            data: [
+              [0, 0, -1],
+              [1, 0, 1],
+            ],
+          },
+          { type: "scatter", data: [[0, 0, 0.5]] },
+        ],
+      },
+      emotionTheme,
+      { divergingColorScale: true }
+    )
+    interface SeriesWithData {
+      getData: () => {
+        getItemVisual: (index: number, key: "style") => { fill: string }
+      }
+    }
+    // ECharts writes mapped colors as `rgba(...)`, so compare channels.
+    const fillOf = (seriesIndex: number, dataIndex: number): number[] =>
+      parseToRgba(
+        (series(seriesIndex) as unknown as SeriesWithData)
+          .getData()
+          .getItemVisual(dataIndex, "style").fill
+      )
+
+    const diverging = [...emotionTheme.colors.chartDivergingColors]
+    expect(
+      component("visualMap", 0).get(["target", "inRange", "color"])
+    ).toEqual(diverging)
+    // The first entry maps to `min` and the last to `max`.
+    expect(fillOf(0, 0)).toEqual(parseToRgba(diverging[0]))
+    expect(fillOf(0, 1)).toEqual(parseToRgba(diverging[9]))
+    // Must NOT happen: the size-only visualMap also maps color.
+    expect(
+      component("visualMap", 1).get(["target", "inRange", "color"])
+    ).toBeUndefined()
+    expect(fillOf(1, 0)).toEqual(
+      parseToRgba(emotionTheme.colors.chartCategoricalColors[1])
+    )
+  })
+
+  it("keeps the diverging scale on a light/dark theme switch", () => {
+    const customDiverging = [
+      "#000001",
+      "#000002",
+      "#000003",
+      "#000004",
+      "#000005",
+      "#000006",
+      "#000007",
+      "#000008",
+      "#000009",
+      "#00000a",
+    ]
+    const { chart, component } = renderThemed(
+      { visualMap: { min: -1, max: 1 }, series: [] },
+      lightTheme.emotion,
+      { divergingColorScale: true }
+    )
+    const inRangeColor = (): unknown =>
+      component("visualMap").get(["target", "inRange", "color"])
+    expect(inRangeColor()).toEqual([
+      ...lightTheme.emotion.colors.chartDivergingColors,
+    ])
+
+    // The default diverging palette is the same in both modes, so a custom
+    // dark palette makes the retint observable.
+    const customDark = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        chartDivergingColors: customDiverging,
+      },
+    }
+    chart.setTheme(
+      buildStreamlitEChartsTheme(customDark, { divergingColorScale: true })
+    )
+
+    expect(inRangeColor()).toEqual(customDiverging)
   })
 
   it("uses a spec gradientColor as is, without the theme palette", () => {

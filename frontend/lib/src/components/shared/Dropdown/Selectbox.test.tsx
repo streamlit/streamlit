@@ -373,6 +373,14 @@ describe("Selectbox widget", () => {
       expect(screen.getByRole("option", { name: "apple-0" })).toBeVisible()
     })
     await expectActiveOption(input, /Add: a/i)
+    expect(screen.getByRole("option", { name: "Add: a" })).toHaveAttribute(
+      "data-selectbox-option",
+      "creatable"
+    )
+    expect(screen.getByRole("option", { name: "apple-0" })).toHaveAttribute(
+      "data-selectbox-option",
+      ""
+    )
     await user.keyboard("{ArrowDown}")
     await expectActiveOption(input, "apple-0")
     await user.keyboard("{Enter}")

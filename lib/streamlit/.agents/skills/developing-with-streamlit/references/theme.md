@@ -199,16 +199,16 @@ borderColor = "#d0d7de"
 
 Built-in themes use fixed border, code, and dataframe colors; changing only textColor, fonts, or radii keeps borders/fills (code text still follows body text). If backgroundColor, secondaryBackgroundColor, or primaryColor differs, unset border, code, and dataframe colors derive from your palette, and unset codeTextColor follows greenTextColor.
 
-Choose a `primaryColor` dark enough for white primary-button text.
+`primaryColor` is a fill behind white text (primary buttons) and a text color on the background (active tabs, slider values), so check its contrast for both, in each mode. For a light brand color such as amber or lime, set a darker `primaryColor` and use the bright color in `chartCategoricalColors`.
 
 ### Color palette
 
 ```toml
 [theme]
-redColor = "#cf222e"
+redColor = "#cf222e"               # Also falling candles and waterfall steps
 orangeColor = "#bf8700"
 yellowColor = "#dbab09"
-greenColor = "#1a7f37"
+greenColor = "#1a7f37"             # Also rising candles and waterfall steps
 blueColor = "#0969da"
 violetColor = "#8250df"
 grayColor = "#57606a"
@@ -219,13 +219,13 @@ greenTextColor = "#116329"
 
 ### Chart colors
 
-Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly, Altair, and Vega-Lite (ECharts does not read `chartDivergingColors`). Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins.
+Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly and Altair/Vega-Lite color scales with a midpoint, and to ECharts `visualMap`s whose `min` and `max` are centered on zero (for example `-1` and `1`) and that set no colors of their own. Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins.
 
 ```toml
 [theme]
 chartCategoricalColors = ["#0969da", "#1a7f37", "#bf3989", "#8250df", "#cf222e", "#bf8700", "#57606a"]
 chartSequentialColors = ["#f0f6fc", "#c8e1ff", "#79c0ff", "#58a6ff", "#388bfd", "#1f6feb", "#1158c7", "#0d419d", "#0a3069", "#04244a"]  # exactly 10
-chartDivergingColors = ["#67001f", "#b2182b", "#d6604d", "#f4a582", "#fddbc7", "#d1e5f0", "#92c5de", "#4393c3", "#2166ac", "#053061"]  # exactly 10; not used by ECharts
+chartDivergingColors = ["#67001f", "#b2182b", "#d6604d", "#f4a582", "#fddbc7", "#d1e5f0", "#92c5de", "#4393c3", "#2166ac", "#053061"]  # exactly 10
 
 [theme.dark]
 chartCategoricalColors = ["#58a6ff", "#3fb950", "#db61a2", "#a371f7", "#f85149", "#d29922", "#8b949e"]

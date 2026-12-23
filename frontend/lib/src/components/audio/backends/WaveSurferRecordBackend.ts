@@ -48,7 +48,6 @@ interface RecordBackendEvents {
  * Manages mic permissions, recording state, and cleanup.
  */
 export class WaveSurferRecordBackend {
-  private wavesurfer: WaveSurfer | null = null
   private recordPlugin: RecordPlugin | null = null
   private isRecording = false
   private recordEndResolve: ((blob: Blob) => void) | null = null
@@ -64,8 +63,6 @@ export class WaveSurferRecordBackend {
     wavesurfer: WaveSurfer,
     RecordPluginClass: typeof RecordPlugin
   ): void {
-    this.wavesurfer = wavesurfer
-
     try {
       const recordOptions: Record<string, unknown> = {
         renderRecordedAudio: false,
@@ -228,7 +225,6 @@ export class WaveSurferRecordBackend {
       this.recordPlugin = null
     }
 
-    this.wavesurfer = null
     this.events = {}
   }
 }

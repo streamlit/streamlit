@@ -28,7 +28,7 @@ import pytest
 from parameterized import parameterized
 
 import streamlit as st
-from streamlit.elements.widgets.button import marshall_file
+from streamlit.elements.widgets.button import _normalize_icon_position, marshall_file
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDuplicateElementId,
@@ -604,7 +604,6 @@ class ButtonTest(DeltaGeneratorTestCase):
             for name, command in get_button_command_matrix()
             if name != "page_link"
             for size, proto_value in [
-                ("xsmall", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_XSMALL),
                 ("small", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_SMALL),
                 ("medium", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_MEDIUM),
                 ("large", ButtonLikeSizeProto.BUTTON_LIKE_SIZE_LARGE),
@@ -629,13 +628,15 @@ class ButtonTest(DeltaGeneratorTestCase):
     def test_button_invalid_size_error_lists_all_options(
         self, name: str, command: Callable[..., Any]
     ):
-        """An unknown size raises a StreamlitValueError that lists every option."""
-        with pytest.raises(StreamlitValueError) as exc_info:
-            command(size="huge")
-        message = str(exc_info.value)
-        assert "size" in message
-        for option in ("'xsmall'", "'small'", "'medium'", "'large'"):
-            assert option in message
+        """Unsupported sizes (such as "huge" and "xsmall") raise a StreamlitValueError listing every valid option."""
+        for invalid_size in ("huge", "xsmall"):
+            with pytest.raises(StreamlitValueError) as exc_info:
+                command(size=invalid_size)
+            assert "size" in str(exc_info.value)
+            assert (
+                exc_info.value.exec_kwargs["valid_values"]
+                == "'small', 'medium', 'large'"
+            )
 
     @parameterized.expand(
         [
@@ -858,6 +859,7 @@ class ButtonTest(DeltaGeneratorTestCase):
         # Create a Page manually without going through the constructor
         # that checks for file existence
         page = MagicMock(spec=Page)
+        page._created_outside_run = False
         page._page = Path("/app/page.py")
         page._title = "Test Page"
         page._icon = "🏠"
@@ -1064,8 +1066,8 @@ def test_size_is_available_on_apptest_elements() -> None:
     def script() -> None:
         import streamlit as st
 
-        st.button("Button", size="xsmall")
-        st.download_button("Download", "data", size="small")
+        st.button("Button", size="small")
+        st.download_button("Download", "data", size="medium")
         st.link_button("Link", "https://example.com", size="large")
         with st.form("form"):
             st.form_submit_button("Submit", size="medium")
@@ -1075,7 +1077,12 @@ def test_size_is_available_on_apptest_elements() -> None:
     assert not at.exception
     sizes = ButtonLikeSizeProto
     # st.form_submit_button renders as a button element, after st.button.
-    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_XSMALL
-    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.button[0].proto.size == sizes.BUTTON_LIKE_SIZE_SMALL
+    assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM
     assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
     assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM
+
+
+def test_normalize_icon_position_none_defaults_to_left() -> None:
+    """Passing ``None`` to ``_normalize_icon_position`` returns ``'left'``."""
+    assert _normalize_icon_position(None) == "left"

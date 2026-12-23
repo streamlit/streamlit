@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -22,10 +23,19 @@ from streamlit.errors import (
     StreamlitAPIException,
     StreamlitInvalidParameterTypeError,
     StreamlitMissingRequiredParameterError,
+    StreamlitPageNotFoundError,
     StreamlitValueError,
 )
 from streamlit.navigation.page import Page, StreamlitPage
 from streamlit.proto.Navigation_pb2 import Navigation as NavigationProto
+from streamlit.runtime.pages_manager import PagesManager
+from streamlit.runtime.scriptrunner_utils.script_run_context import (
+    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+    ScriptRunContext,
+    add_script_run_ctx,
+    get_script_run_ctx,
+)
+from streamlit.runtime.state import SafeSessionState, SessionState
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.testutil import patch_config_options
 
@@ -783,3 +793,131 @@ class NavigationTest(DeltaGeneratorTestCase):
                     st.Page("https://other.com", title="Other Page", url_path="shared"),
                 ]
             )
+
+
+def _make_callable_app_script_run_ctx(main_script_path: str) -> ScriptRunContext:
+    """Build a ScriptRunContext with legacy pages/ directory detection disabled."""
+    return ScriptRunContext(
+        session_id="test",
+        _enqueue=MagicMock(),
+        query_string="",
+        session_state=SafeSessionState(SessionState(), lambda: None),
+        uploaded_file_mgr=MagicMock(),
+        main_script_path=main_script_path,
+        user_info={},
+        fragment_storage=MagicMock(),
+        pages_manager=PagesManager(main_script_path, disable_pages_directory=True),
+        script_requests=MagicMock(),
+    )
+
+
+def _restore_script_run_ctx(original_ctx: ScriptRunContext | None) -> None:
+    """Restore or clear the current thread's ScriptRunContext."""
+    thread = threading.current_thread()
+    if original_ctx is None:
+        if hasattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME):
+            delattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME)
+    else:
+        add_script_run_ctx(ctx=original_ctx)
+
+
+def test_import_time_page_raises_helpful_error_in_script_run() -> None:
+    """st.Page created outside a script run raises page-created-outside-script-run."""
+
+    def page_fn() -> None:
+        return None
+
+    # Create Page outside any ScriptRunContext (simulates module import time).
+    original_ctx = get_script_run_ctx(suppress_warning=True)
+    try:
+        with (
+            patch("streamlit.navigation.page.get_script_run_ctx", return_value=None),
+            patch(
+                "streamlit.commands.navigation.get_script_run_ctx", return_value=None
+            ),
+        ):
+            import_time_page = st.Page(page_fn, title="Overview")
+            import_time_default_page = st.Page(page_fn, title="Home", default=True)
+
+            # Bare-mode metadata properties that were never initialized raise immediately.
+            for prop_name in ("title", "icon", "url_path"):
+                with pytest.raises(StreamlitAPIException) as exc_info:
+                    getattr(import_time_page, prop_name)
+                assert exc_info.value.error_id == "page-created-outside-script-run"
+
+            with pytest.raises(StreamlitAPIException) as exc_info:
+                _ = import_time_default_page.url_path
+            assert exc_info.value.error_id == "page-created-outside-script-run"
+
+            # Calling .run() directly without st.navigation raises the specific guard.
+            with pytest.raises(StreamlitAPIException) as exc_info:
+                import_time_page.run()
+            assert exc_info.value.error_id == "page-created-outside-script-run"
+
+            # Bare-mode st.navigation([st.Page(...)]).run() remains a no-op outside a run.
+            bare_page = st.Page(page_fn, title="Bare")
+            selected = st.navigation([bare_page])
+            selected.run()
+            selected_for_run_ctx = st.navigation([st.Page(page_fn, title="Bare2")])
+
+        # Inside an active ScriptRunContext, all navigation entrypoints and
+        # external metadata checks reject the import-time Page.
+        add_script_run_ctx(ctx=_make_callable_app_script_run_ctx("/tmp/app.py"))
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            selected_for_run_ctx.run()
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            st.navigation([import_time_page])
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            st.switch_page(import_time_page)
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            st.page_link(import_time_page)
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            import_time_page.run()
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            _ = import_time_page.is_external
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+
+        with pytest.raises(StreamlitAPIException) as exc_info:
+            _ = import_time_page.external_url
+        assert exc_info.value.error_id == "page-created-outside-script-run"
+    finally:
+        _restore_script_run_ctx(original_ctx)
+
+
+def test_switch_page_and_page_link_use_navigation_hint_when_pages_dir_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing page errors mention st.navigation when disable_pages_directory=True."""
+    script_file = tmp_path / "app.py"
+    script_file.write_text("")
+    (tmp_path / "pages").mkdir()
+
+    original_ctx = get_script_run_ctx(suppress_warning=True)
+    monkeypatch.setattr(PagesManager, "uses_pages_directory", True)
+    try:
+        add_script_run_ctx(ctx=_make_callable_app_script_run_ctx(str(script_file)))
+
+        with pytest.raises(StreamlitPageNotFoundError) as switch_exc:
+            st.switch_page("missing.py")
+        assert "st.navigation" in str(switch_exc.value)
+        assert "pages/" not in str(switch_exc.value)
+
+        with pytest.raises(StreamlitPageNotFoundError) as link_exc:
+            st.page_link("missing.py", label="Missing")
+        assert "st.navigation" in str(link_exc.value)
+        assert "pages/" not in str(link_exc.value)
+        assert PagesManager.uses_pages_directory is True
+    finally:
+        _restore_script_run_ctx(original_ctx)

@@ -70,6 +70,7 @@ register_widget = functools.partial(
 
 
 class RunWarningTest(unittest.TestCase):
+    @patch("streamlit.env_util.is_repl", MagicMock(return_value=False))
     @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=False))
     def test_run_warning_presence(self):
         """Using Streamlit without `streamlit run` produces a warning."""
@@ -80,6 +81,7 @@ class RunWarningTest(unittest.TestCase):
             # Warning produced exactly once
             assert len(re.findall(r"streamlit run", output)) == 1
 
+    @patch("streamlit.env_util.is_repl", MagicMock(return_value=False))
     @patch("streamlit.runtime.Runtime.exists", MagicMock(return_value=True))
     def test_run_warning_absence(self):
         """Using Streamlit through the CLI results in a Runtime being instantiated,
@@ -1920,3 +1922,92 @@ class NonFragmentBlockPathWrapperFreeTest(DeltaGeneratorTestCase):
         assert right_msg.metadata.delta_path == make_delta_path(
             RootContainer.MAIN, (0, 1), 0
         )
+
+
+def test_maybe_print_use_warning_in_repl(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_maybe_print_use_warning`` logs the REPL usage warning at most once."""
+    mock_logger = MagicMock()
+    monkeypatch.setattr(delta_generator, "_use_warning_has_been_displayed", False)
+    with (
+        patch("streamlit.delta_generator.env_util.is_repl", return_value=True),
+        patch("streamlit.delta_generator.logger.get_logger", return_value=mock_logger),
+    ):
+        delta_generator._maybe_print_use_warning()
+        delta_generator._maybe_print_use_warning()
+
+    mock_logger.warning.assert_called_once()
+    assert (
+        "streamlit run [FILE_NAME] [ARGUMENTS]" in mock_logger.warning.call_args[0][0]
+    )
+
+
+def test_delta_generator_mismatched_root_container_and_cursor_raises() -> None:
+    """Passing a cursor from a different root container raises ``RuntimeError``."""
+    sidebar_cursor = LockedCursor(root_container=RootContainer.SIDEBAR)
+    with pytest.raises(
+        RuntimeError,
+        match=r"root_container and cursor\.root_container must be the same",
+    ):
+        DeltaGenerator(
+            root_container=RootContainer.MAIN,
+            cursor=sidebar_cursor,
+        )
+
+
+@pytest.mark.parametrize(
+    ("root_container", "command_name", "expected_error_id"),
+    [
+        pytest.param(
+            RootContainer.MAIN,
+            "set_page_config",
+            "delta-generator-method-does-not-exist",
+            id="st_command_on_main_dg",
+        ),
+        pytest.param(
+            RootContainer.SIDEBAR,
+            "set_page_config",
+            "sidebar-method-does-not-exist",
+            id="st_command_on_sidebar_dg",
+        ),
+        pytest.param(
+            RootContainer.MAIN,
+            "not_a_real_streamlit_command",
+            "invalid-streamlit-command",
+            id="unknown_command",
+        ),
+    ],
+)
+def test_unknown_command_raises_appropriate_api_exception(
+    root_container: int,
+    command_name: str,
+    expected_error_id: str,
+) -> None:
+    """Calling a missing method on a ``DeltaGenerator`` raises a targeted error."""
+    dg = DeltaGenerator(root_container=root_container)
+    with pytest.raises(StreamlitAPIException) as exc_info:
+        getattr(dg, command_name)()
+
+    assert exc_info.value.error_id == expected_error_id
+
+
+@pytest.mark.parametrize(
+    ("ancestor_block_types", "expected_count"),
+    [
+        pytest.param(["column", "vertical", "column"], 2, id="nested_columns"),
+        pytest.param(["vertical", "expandable"], 0, id="no_columns"),
+        pytest.param([], 0, id="empty"),
+    ],
+)
+def test_count_num_of_parent_columns(
+    ancestor_block_types: list[str],
+    expected_count: int,
+) -> None:
+    """``_count_num_of_parent_columns`` counts only ``"column"`` entries."""
+    dg = DeltaGenerator()
+    assert dg._count_num_of_parent_columns(ancestor_block_types) == expected_count
+
+
+def test_block_without_cursor_returns_self_when_no_dg_type() -> None:
+    """``_block`` without a cursor or ``dg_type`` returns ``self`` even when ``block_proto`` is ``None``."""
+    dg = DeltaGenerator(root_container=None, cursor=None)
+    assert dg._block() is dg

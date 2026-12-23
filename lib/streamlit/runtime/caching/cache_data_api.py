@@ -32,11 +32,12 @@ from typing import (
 from typing_extensions import ParamSpec
 
 import streamlit as st
-from streamlit import byte_util, runtime
+from streamlit import byte_util, runtime, util
 from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValueError
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -65,6 +66,9 @@ from streamlit.runtime.caching.storage.cache_storage_protocol import (
 )
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
+)
+from streamlit.runtime.caching.storage.in_memory_cache_storage_wrapper import (
+    InMemoryCacheStorageWrapper,
 )
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.stats import (
@@ -262,8 +266,14 @@ class DataCaches(StatsProvider):
                 refresh_mode, fresh_ttl_seconds
             )
 
+            # Persistent storage, such as the disk cache, keys its entries by the
+            # function key. Give each session's cache a key of its own, so that
+            # sessions can't read or clear each other's persisted entries.
+            storage_function_key = (
+                key if session_id is None else util.calc_hash(f"{key}:{session_id}")
+            )
             cache_context = self.create_cache_storage_context(
-                function_key=key,
+                function_key=storage_function_key,
                 function_name=display_name,
                 ttl_seconds=hard_ttl_seconds,
                 max_entries=max_entries,
@@ -549,7 +559,7 @@ class CacheDataAPI:
         Cached objects can be global or session-scoped. Global cached data is
         available across all users, sessions, and reruns. Session-scoped cached
         data is only available in the current session and removed when the
-        session disconnects.
+        session ends.
 
         Cached objects are stored in "pickled" form, which means that the return
         value of a cached function must be pickleable. Each caller of the cached
@@ -672,13 +682,16 @@ class CacheDataAPI:
         scope : "global" or "session"
             The scope for the data cache. If this is ``"global"`` (default),
             the data is cached globally. If this is ``"session"``, the data is
-            removed from the cache when the session disconnects.
+            removed from the cache when the session ends.
 
-            Because a session-scoped cache is cleared when a session disconnects,
-            an unstable network connection can cause the cache to populate
-            multiple times in a single session. If this is a problem, you might
-            consider adjusting the ``server.websocketPingInterval``
-            configuration option.
+            A session ends once its browser connection has stayed closed for
+            ``server.disconnectedSessionTTL`` seconds (120 by default), or
+            sooner if the user logs out or the server holds too many
+            disconnected sessions. If the browser reconnects before the session
+            ends, the cache is kept. Reloading the page starts a new session, so
+            session-scoped data can outlive a closed or reloaded browser tab by
+            up to ``server.disconnectedSessionTTL``. With ``persist="disk"``,
+            each session reads and writes only its own files.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cache entry once its ``ttl`` expires. This can be one of
@@ -958,6 +971,18 @@ class DataCache(Cache[R]):
         except pickle.UnpicklingError as exc:
             raise CacheError(f"Failed to unpickle {value_key}") from exc
 
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the in-memory storage's removal log. Hits do not
+        call this.
+
+        Disk persistence and custom storages keep no removal log, so their
+        misses are new.
+        """
+        storage = self.storage
+        if not isinstance(storage, InMemoryCacheStorageWrapper):
+            return CacheMissClassification("new")
+        return storage.classify_miss(value_key, fresh_ttl=self.fresh_ttl_seconds)
+
     def _is_stale(self, result: CachedResult[R]) -> bool:
         """Whether a present entry is past its freshness TTL.
 
@@ -980,7 +1005,13 @@ class DataCache(Cache[R]):
         The value must be pickleable.
         """
         pickled_entry = self._pickle_result(value_key, value, messages)
-        self.storage.set(value_key, pickled_entry)
+        with self._write_lock:
+            # A detached cache's storage is no longer cleared, for example after
+            # its session ended, so a write that finishes later would leave its
+            # entry behind, such as a file on disk.
+            if not self.is_active:
+                return
+            self.storage.set(value_key, pickled_entry)
 
     def _pickle_result(
         self, value_key: str, value: R, messages: list[MsgData]

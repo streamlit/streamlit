@@ -191,6 +191,23 @@ def test_expired_entries_are_absent_on_read_but_not_reaped() -> None:
     assert "a" not in cache._data
 
 
+def test_next_expiration_includes_expired_entries_without_reaping() -> None:
+    """next_expiration returns the soonest expiry, even an expired one, and keeps
+    the entry stored.
+    """
+    clock = _FakeClock()
+    cache: TTLCache[str, int] = TTLCache(maxsize=10, ttl=10, timer=clock)
+    assert cache.next_expiration() is None
+
+    cache["a"] = 1  # expires at t=10
+    clock.now = 5
+    cache["b"] = 2  # expires at t=15
+
+    clock.now = 11
+    assert cache.next_expiration() == 10
+    assert "a" in cache._data
+
+
 def test_expire_reaps_in_write_order_and_returns_pairs() -> None:
     """``expire`` removes entries whose TTL has passed and returns the pairs."""
     clock = _FakeClock()
@@ -692,3 +709,48 @@ def test_on_evict_ignores_explicit_removals() -> None:
 
     assert evictions == []
     assert len(cache) == 0
+
+
+def test_on_automatic_removal_reports_ttl_and_capacity_but_not_explicit_deletes() -> (
+    None
+):
+    """Automatic removals report the key, reason, and expiry. Explicit ones do not."""
+    clock = _FakeClock()
+    removed: list[tuple[str, str, float]] = []
+    cache: TTLCache[str, bytes] = TTLCache(
+        maxsize=2,
+        ttl=10,
+        timer=clock,
+        on_automatic_removal=lambda key, reason, expiry: removed.append(
+            (key, reason, expiry)
+        ),
+    )
+    cache["a"] = b"a"
+    assert cache.expiration("a") == 10
+
+    clock.now = 11
+    cache["b"] = b"b"
+    cache["c"] = b"c"
+    cache["d"] = b"d"
+    del cache["d"]
+
+    assert removed == [("a", "ttl", 10.0), ("b", "max_entries", 21.0)]
+
+
+def test_on_automatic_removal_reports_max_size_evictions() -> None:
+    """Entries dropped for max_total_size are reported as max_size."""
+    removed: list[tuple[str, str]] = []
+    cache: TTLCache[str, bytes] = TTLCache(
+        maxsize=math.inf,
+        ttl=100,
+        timer=_FakeClock(),
+        max_total_size=4,
+        getsizeof=len,
+        on_automatic_removal=lambda key, reason, _expiry: removed.append((key, reason)),
+    )
+    cache["a"] = b"aa"
+    cache["b"] = b"bb"
+    # Four bytes does not fit beside either existing entry, so both are evicted.
+    cache["c"] = b"cccc"
+
+    assert removed == [("a", "max_size"), ("b", "max_size")]

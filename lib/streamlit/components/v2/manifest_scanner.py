@@ -35,6 +35,7 @@ from typing import Any, Final
 
 from packaging import utils as packaging_utils
 
+from streamlit import env_util
 from streamlit.components.v2.component_path_utils import ComponentPathUtils
 from streamlit.errors import StreamlitComponentRegistryError
 from streamlit.logger import get_logger
@@ -485,9 +486,7 @@ def _derive_project_metadata(
 def _process_single_package(
     dist: importlib.metadata.Distribution,
 ) -> tuple[ComponentManifest, Path] | None:
-    """Process a single package to extract component manifest.
-
-    This function is designed to be called from a thread pool for parallel processing.
+    """Read a component manifest and locate its package root.
 
     Parameters
     ----------
@@ -543,6 +542,51 @@ def _process_single_package(
         return None
 
 
+def find_component_assets(component_name: str) -> tuple[ComponentManifest, Path] | None:
+    """Find the manifest and validate the asset root for a qualified component name.
+
+    Parameters
+    ----------
+    component_name : str
+        Component name in ``"<project_name>.<component_name>"`` form.
+
+    Returns
+    -------
+    tuple[ComponentManifest, Path] or None
+        The manifest and validated asset root, or ``None`` if no matching
+        component declares an asset directory.
+
+    Raises
+    ------
+    StreamlitComponentRegistryError
+        If a matching component declares an invalid asset directory.
+    """
+    project_name, _, name = component_name.rpartition(".")
+    while project_name:
+        for dist in importlib.metadata.distributions(name=project_name):
+            result = _process_single_package(dist)
+            if result is None:
+                continue
+
+            manifest, package_root = result
+            # Distribution lookup normalizes names. Component keys use the
+            # exact manifest name.
+            if manifest.name != project_name:
+                continue
+
+            for config in manifest.components:
+                if config.name == name:
+                    asset_root = config.resolve_asset_root(package_root)
+                    if asset_root is not None:
+                        return manifest, asset_root
+
+        # Try a shorter project name because both names can contain dots.
+        project_name = project_name.rpartition(".")[0]
+        name = component_name[len(project_name) + 1 :]
+
+    return None
+
+
 def scan_component_manifests(
     max_workers: int | None = None,
 ) -> list[tuple[ComponentManifest, Path]]:
@@ -550,7 +594,8 @@ def scan_component_manifests(
 
     Uses parallel processing to improve performance in environments with many
     installed packages. Applies early filtering to only check packages likely to
-    contain streamlit components.
+    contain streamlit components. On Emscripten, which can't start threads, it
+    scans sequentially and ignores ``max_workers``.
 
     Parameters
     ----------
@@ -585,6 +630,15 @@ def scan_component_manifests(
     )
 
     if not candidate_distributions:
+        return manifests
+
+    if env_util.IS_EMSCRIPTEN:
+        # Emscripten (Pyodide) can't start threads, so scan sequentially.
+        for dist in candidate_distributions:
+            result = _process_single_package(dist)
+            if result:
+                manifests.append(result)
+        _LOGGER.debug("Found %d component manifests total", len(manifests))
         return manifests
 
     # Default max_workers follows ThreadPoolExecutor's default logic

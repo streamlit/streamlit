@@ -16,17 +16,18 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import inspect
 import sys
 import threading
 import types
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from enum import Enum
 from timeit import default_timer as timer
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from streamlit import config, runtime, util
+from streamlit import config, env_util, runtime, util
 from streamlit.connections import query_telemetry
-from streamlit.errors import FragmentStorageKeyError
+from streamlit.errors import FragmentStorageKeyError, StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ClientState_pb2 import ClientState
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
@@ -36,7 +37,6 @@ from streamlit.runtime.metrics_util import (
     read_cpu_clocks,
     to_microseconds,
 )
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner.exec_code import (
     exec_func_with_error_handling,
     modified_sys_path,
@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from streamlit.runtime.fragment import FragmentStorage
+    from streamlit.runtime.pages_manager import PagesManager
     from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
     from streamlit.runtime.scriptrunner.script_cache import ScriptCache
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -78,6 +79,34 @@ if TYPE_CHECKING:
     from streamlit.watcher.local_sources_watcher import LocalSourcesWatcher
 
 _LOGGER: Final = get_logger(__name__)
+
+
+def _invoke_script_entrypoint(entrypoint: Callable[[], Any]) -> None:
+    """Invoke a callable entrypoint and reject awaitable or generator results."""
+    result = entrypoint()
+    if not (
+        inspect.isawaitable(result)
+        or inspect.isgenerator(result)
+        or inspect.isasyncgen(result)
+    ):
+        return
+
+    # Best-effort synchronous cleanup so rejected coroutines, generators, and
+    # futures don't leak or emit unawaited-coroutine warnings (async generators
+    # cannot be closed synchronously without an event loop).
+    try:
+        if callable(close_fn := getattr(result, "close", None)):
+            close_fn()
+        elif callable(cancel_fn := getattr(result, "cancel", None)):
+            cancel_fn()
+    except Exception:
+        _LOGGER.debug("Failed to close rejected entrypoint result.", exc_info=True)
+
+    raise StreamlitAPIException(
+        "st.App callable entrypoints must not return an awaitable or generator. "
+        "Run that work synchronously and return a normal value instead.",
+        error_id="app-callable-returns-awaitable-or-generator",
+    )
 
 
 class ScriptRunnerEvent(Enum):
@@ -198,6 +227,7 @@ class ScriptRunner:
         event_loop: asyncio.AbstractEventLoop,
         on_script_error: OnScriptErrorHandler | None = None,
         local_sources_watcher: LocalSourcesWatcher | None = None,
+        script_entrypoint: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the ScriptRunner.
 
@@ -253,6 +283,10 @@ class ScriptRunner:
             never closes it. After this runner emits ``SHUTDOWN``, it no longer
             uses the loop. The caller determines when no other runner is using
             the loop and it is safe to close.
+
+        script_entrypoint
+            Zero-argument callable invoked on each full rerun. If ``None``,
+            the runner executes the script file.
         """
         self._session_id = session_id
         self._main_script_path = main_script_path
@@ -267,6 +301,7 @@ class ScriptRunner:
 
         self._pages_manager = pages_manager
         self._local_sources_watcher = local_sources_watcher
+        self._script_entrypoint = script_entrypoint
         self._requests = ScriptRequests()
         self._requests.request_rerun(initial_rerun_data)
 
@@ -282,7 +317,7 @@ class ScriptRunner:
         # - SCRIPT_STOPPED_WITH_SUCCESS: run_descriptor
         # - FRAGMENT_STOPPED_WITH_SUCCESS: run_descriptor
         # - SCRIPT_STOPPED_FOR_RERUN: run_descriptor
-        # - SHUTDOWN: client_state (None if setup failed before context creation)
+        # - SHUTDOWN: client_state (None if no run set up the script context)
         # Each run creates one RunDescriptor and sends the same one on its start
         # and finish events, so AppSession can tag both messages with that run.
         self.on_event = Signal()
@@ -290,6 +325,10 @@ class ScriptRunner:
         # Set to true while we're executing. Used by
         # _maybe_handle_execution_control_request.
         self._execing = False
+
+        # Set once a run fills the script context with its client state. Until
+        # then, SHUTDOWN has no client state to report.
+        self._has_reset_context = False
 
         # This is initialized in the start() method
         self._script_thread: threading.Thread | None = None
@@ -457,14 +496,21 @@ class ScriptRunner:
                 try:
                     # Detach the loop before notifying AppSession, which may
                     # later close its session-owned loop when handling SHUTDOWN.
-                    asyncio.set_event_loop(None)
+                    # On Emscripten, clearing would make Pyodide build a new loop
+                    # on the next get_event_loop(), which takes over from the
+                    # host's running loop.
+                    if not env_util.IS_EMSCRIPTEN:
+                        asyncio.set_event_loop(None)
                 finally:
                     self._event_loop = None
             finally:
-                # Save state for a future script run when enough context was
-                # created to provide an authoritative snapshot.
+                # Save state for a future script run when a run filled the
+                # context. A runner stopped before its first run, for example
+                # while the source watcher waited, holds only placeholder
+                # values that would wipe the session's query string and
+                # browser context.
                 client_state: ClientState | None = None
-                if ctx is not None:
+                if ctx is not None and self._has_reset_context:
                     try:
                         final_client_state = ClientState()
                         final_client_state.query_string = ctx.query_string
@@ -510,6 +556,10 @@ class ScriptRunner:
             raise RuntimeError("ScriptRunner event loop is no longer available")
         if loop.is_closed():
             raise RuntimeError("ScriptRunner event loop is closed")
+        if env_util.IS_EMSCRIPTEN:
+            # On Emscripten, the session loop is already the host's default
+            # loop (see AppSession), so there is nothing to install.
+            return
         asyncio.set_event_loop(loop)
 
     def _enqueue_forward_msg(self, msg: ForwardMsg) -> None:
@@ -625,6 +675,13 @@ class ScriptRunner:
 
             if self._local_sources_watcher is not None:
                 self._local_sources_watcher.on_script_run()
+                # Exit before clearing media references or applying widget
+                # states if this runner was stopped while on_script_run()
+                # waited for another thread's import (for example, after
+                # runner.fastReruns replaced it). Its replacement may already
+                # have set them.
+                if self._requests.is_stop_requested():
+                    return
 
             _LOGGER.debug("Running script")
             start_time: float = timer()
@@ -732,6 +789,7 @@ class ScriptRunner:
                 is_history_navigation=rerun_data.is_history_navigation,
                 yield_check=self._maybe_handle_execution_control_request,
             )
+            self._has_reset_context = True
             with self._join_wake_lock:
                 self._join_wake_coordinator = ctx.parallel_coordinator
 
@@ -747,9 +805,11 @@ class ScriptRunner:
                 run_descriptor=run_descriptor,
             )
 
-            # Compile the script. Any errors thrown here will be surfaced
-            # to the user via a modal dialog in the frontend, and won't result
-            # in their previous script elements disappearing.
+            # Resolve the requested page and, for file-based runs, compile the
+            # script. Any errors thrown here will be surfaced to the user via a
+            # modal dialog in the frontend, and won't result in their previous
+            # script elements disappearing.
+            code: Any = None
             try:
                 if active_script is not None:
                     script_path = active_script["script_path"]
@@ -768,7 +828,8 @@ class ScriptRunner:
                     msg.page_not_found.page_name = rerun_data.page_name
                     ctx.enqueue(msg)
 
-                code = self._script_cache.get_bytecode(script_path)
+                if self._script_entrypoint is None:
+                    code = self._script_cache.get_bytecode(script_path)
 
             except Exception as ex:
                 # We got a compile error. Send an error event and bail immediately.
@@ -784,37 +845,47 @@ class ScriptRunner:
                 )
                 return
 
-            # If we get here, we've successfully compiled our script. The next step
-            # is to run it. Errors thrown during execution will be shown to the
-            # user as ExceptionElements.
+            # If we get here, we've successfully compiled our script (or are
+            # running a callable entrypoint directly). The next step is to run
+            # it. Errors thrown during execution will be shown to the user as
+            # ExceptionElements.
+            module: types.ModuleType | None = None
+            if self._script_entrypoint is None:
+                # Create fake module. This gives us a name global namespace to
+                # execute the code in.
+                module = self._new_module("__main__")
 
-            # Create fake module. This gives us a name global namespace to
-            # execute the code in.
-            module = self._new_module("__main__")
+                # Install the fake module as the __main__ module. This allows
+                # the pickle module to work inside the user's code, since it now
+                # can know the module where the pickled objects stem from.
+                # IMPORTANT: This means we can't use "if __name__ == '__main__'" in
+                # our code, as it will point to the wrong module!!!
+                sys.modules["__main__"] = module
 
-            # Install the fake module as the __main__ module. This allows
-            # the pickle module to work inside the user's code, since it now
-            # can know the module where the pickled objects stem from.
-            # IMPORTANT: This means we can't use "if __name__ == '__main__'" in
-            # our code, as it will point to the wrong module!!!
-            sys.modules["__main__"] = module
-
-            # Add special variables to the module's globals dict.
-            # Note: The following is a requirement for the CodeHasher to
-            # work correctly. The CodeHasher is scoped to
-            # files contained in the directory of __main__.__file__, which we
-            # assume is the main script directory.
-            module.__dict__["__file__"] = script_path
+                # Add special variables to the module's globals dict.
+                # Note: The following is a requirement for the CodeHasher to
+                # work correctly. The CodeHasher is scoped to
+                # files contained in the directory of __main__.__file__, which we
+                # assume is the main script directory.
+                module.__dict__["__file__"] = script_path
 
             def code_to_exec(
-                code: str = code,
-                module: types.ModuleType = module,
+                code: Any = code,
+                module: types.ModuleType | None = module,
                 ctx: ScriptRunContext = ctx,
                 rerun_data: RerunData = rerun_data,
                 fragment_ids_this_run: list[str] | None = fragment_ids_this_run,
             ) -> None:
+                # Skip modified_sys_path for callable entrypoints: their module
+                # is already imported, and prepending its directory can
+                # double-import package submodules.
+                path_context = (
+                    nullcontext()
+                    if self._script_entrypoint is not None
+                    else modified_sys_path(self._main_script_path)
+                )
                 with (
-                    modified_sys_path(self._main_script_path),
+                    path_context,
                     self._set_execing_flag(),
                 ):
                     # Run callbacks for widgets whose values have changed.
@@ -947,10 +1018,12 @@ class ScriptRunner:
                             ctx.parallel_coordinator,
                         )
                         try:
-                            if PagesManager.uses_pages_directory:
+                            if self._script_entrypoint is not None:
+                                _invoke_script_entrypoint(self._script_entrypoint)
+                            elif self._pages_manager.is_pages_directory_enabled:
                                 _mpa_v1(self._main_script_path)
                             else:
-                                exec(code, module.__dict__)  # noqa: S102
+                                exec(code, cast("types.ModuleType", module).__dict__)  # noqa: S102
                             with _recording_parallel_fragment_wait(ctx):
                                 coordinator.join()
                         except BaseException:

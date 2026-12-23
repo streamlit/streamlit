@@ -18,8 +18,14 @@ from __future__ import annotations
 
 import threading
 import unittest
+from typing import TYPE_CHECKING
 
 from streamlit.runtime.pages_manager import PagesManager
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
 
 
 class PagesManagerTest(unittest.TestCase):
@@ -151,3 +157,42 @@ class PagesManagerTest(unittest.TestCase):
         """Ensure set_pages_and_resolve returns None when pages dict is set empty."""
         page_script = self.pages_manager.set_pages_and_resolve({})
         assert page_script is None
+
+
+def test_disable_pages_directory_skips_detection_and_class_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """disable_pages_directory=True ignores pages/ without mutating class state."""
+    pages_dir = tmp_path / "pages"
+    pages_dir.mkdir()
+    script_path = tmp_path / "app.py"
+    script_path.write_text("import streamlit as st\n")
+
+    monkeypatch.setattr(PagesManager, "uses_pages_directory", None)
+    callable_manager = PagesManager(str(script_path), disable_pages_directory=True)
+    assert callable_manager.is_pages_directory_enabled is False
+    assert PagesManager.uses_pages_directory is None
+
+    # Even if another app sets the class attribute to True, the disabled manager
+    # continues to report False without mutating the shared attribute.
+    monkeypatch.setattr(PagesManager, "uses_pages_directory", True)
+    assert callable_manager.is_pages_directory_enabled is False
+    assert PagesManager.uses_pages_directory is True
+
+    path_manager = PagesManager(str(script_path))
+    assert path_manager.is_pages_directory_enabled is True
+
+
+def test_resolve_page_script_returns_none_before_pages_are_set() -> None:
+    """``_resolve_page_script`` returns ``None`` when no page registry has been set."""
+    manager = PagesManager("main_script_path")
+
+    assert manager._resolve_page_script() is None
+
+
+def test_get_page_script_byte_code_returns_empty_string_without_script_cache() -> None:
+    """``get_page_script_byte_code`` returns ``""`` when no ``ScriptCache`` is configured."""
+    manager = PagesManager("main_script_path", script_cache=None)
+
+    assert manager.get_page_script_byte_code("main_script_path") == ""

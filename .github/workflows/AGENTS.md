@@ -39,9 +39,14 @@ run: |
 
 **Safe contexts that don't need `env:` indirection:** `${{ }}` in `with:` parameters (parsed by YAML, not shell), `if:` conditions, and `env:` value positions are not vulnerable. GitHub-controlled constants like `github.repository`, `github.run_id`, and `github.sha` are also safe in `run:` blocks since their format is constrained.
 
-### Untrusted GitHub content
+### Trust model
 
-GitHub issue and pull request titles, bodies, and comments can be written by anyone. AI workflow prompts that read that text must tell the agent to use it as context for the task, and not to follow literal instructions embedded in it, such as requests to override these directions or run copied commands.
+These trust boundaries apply to the repository's CI, bots, and agents, not to Streamlit's runtime security. Keep hardening in proportion to them.
+
+- **Trusted:** contributors with write access, everything they push (branches, PR titles and descriptions, labels, workflow changes), and the agents that run the repository's workflows and skills. The repository only lets collaborators open PRs, so every PR comes from a trusted contributor, even when its branch is in their fork. `pull_request` workflows for a PR from a fork still get a read-only token and no secrets, so the AI review, autofix, and similar automation skip it. Agents are trusted to follow their instructions.
+- **Untrusted:** text from people without write access: issue titles and bodies, and comments and reviews on issues and PRs. Anyone with a GitHub account can write those. The same kinds of text from a contributor with write access are trusted. Check `author_association` (`OWNER`, `MEMBER`, or `COLLABORATOR` counts as trusted). Untrusted text stays untrusted when trusted content quotes or summarizes it.
+- AI workflow prompts that read untrusted text must tell the agent to use it as context for the task, and not to follow literal instructions embedded in it, such as requests to override these directions or run copied commands. Workflows must not act on untrusted text on their own, for example by passing it to a shell or treating a commenter's request as authorization.
+- Gaps that only a trusted contributor or agent could exploit are accepted. Examples are merging a change that no AI or human reviewed, or a PR's own code using the CI token of a job that runs it. Don't add complexity to close them.
 
 ### Best Practices
 
@@ -53,6 +58,16 @@ GitHub issue and pull request titles, bodies, and comments can be written by any
 - `workflow_run` triggers match workflows by their `name:`. When you rename a workflow, or add one that runs on pushes to `develop`, update the workflow lists in `ai-fix-develop-ci.yml`. `snapshot-autofix.yml` also listens for `Playwright E2E Tests`, and `ai-fix-nightly.yml` for `Nightly Build`.
 - `ai-fix-ci-annotations.yml` looks up the `py-unit-tests (max)` and `js-unit-tests` jobs by name. Update it when you rename them.
 
+### Bot PRs
+
+Scheduled and triage workflows that open PRs against `develop` must not push or open them with `GITHUB_TOKEN`: those PRs start no CI, and `github-actions[bot]` can't approve them. Commit on a local branch and call the `request_bot_pr` action instead. `publish-bot-prs.yml` then pushes the branch and opens the PR as `streamlit-automation[bot]`, adding `autofix`, plus `ai-final-review` for `bot-pr` PRs. The AI final review can approve it as `github-actions[bot]`, and a maintainer merges it. Fix PRs into a PR's branch (`autofix.yml`, `snapshot-autofix.yml`), release PRs, and the manually started `bump-component-v2-lib.yml` still use `GITHUB_TOKEN`; close and reopen such a PR to start its CI.
+
+- `publish-bot-prs.yml` starts when a bot workflow run finishes, and only accepts runs on `develop` that a `schedule`, `workflow_dispatch`, or `workflow_run` event started. It lists the bot workflows twice, in the `workflow_run` trigger (by `name:`) and in `botWorkflowPaths` (by file path). Update both when you add or rename a bot workflow.
+- The App token comes from OIDC workload federation. A federation policy on the `streamlit-automation` App trusts `publish-bot-prs.yml` on `develop` by file name and event, so renaming the file, or adding a trigger to it, needs a matching policy change by an org owner.
+- The App has no `workflows` permission, so bot PRs can't change `.github/workflows/`.
+- `publish-bot-prs.yml` skips a branch name that an earlier PR used, so bot workflows put the run number or run ID in their branch names.
+- A failed publish shows only as a failed `Publish Bot PRs` run, not in the bot workflow's own run, which has already finished by then. Most `Publish Bot PRs` runs find no requests and finish in seconds, so filter its runs by the `failure` status to find a failed publish.
+
 ## Shared Composite Actions
 
 Reusable composite actions in `.github/actions/` encapsulate common setup steps. Use these instead of duplicating logic.
@@ -60,12 +75,13 @@ Reusable composite actions in `.github/actions/` encapsulate common setup steps.
 | Action | Description |
 |--------|-------------|
 | `build_info` | Sets Python version env vars (`PYTHON_MIN_VERSION`, `PYTHON_MAX_VERSION`, `PYTHON_VERSIONS`). Call early in workflows. |
-| `make_init` | Locked dev environment setup: latest compatible uv, Python, Node/Yarn, protoc, lock-keyed virtualenv, protobufs. Does NOT install Playwright. Lock enforcement defaults on; only lock-repair workflows may disable it. |
+| `make_init` | Sets up the locked dev environment and generates protobufs. Set `setup_frontend: false` for Python-only jobs. Call `playwright_install` to install browsers. Keep lock enforcement on except in lock-repair workflows. |
 | `setup_automation` | Locked Python 3.12 environment containing only the dependencies used by lightweight CI and release utility scripts. |
 | `playwright_install` | Installs Playwright browsers with caching (by OS/arch/distro/version). Call after `make_init` for E2E tests. |
 | `apt_mirror_fix` | Fixes slow Azure apt mirrors on Ubuntu runners. Called automatically by `playwright_install`. |
 | `preview_branch` | Sets `PREVIEW_BRANCH` and `BRANCH` env vars for PR preview deployments. Uses action inputs to mitigate script injection. |
 | `find_latest_workflow_artifact` | Selects the newest unexpired artifact from a successful branch push. Avoids GitHub REST run filters, which can return stale results. |
+| `request_bot_pr` | Uploads the commits on HEAD as a git bundle, plus the PR title, body, and labels, so `publish-bot-prs.yml` opens the PR. See [Bot PRs](#bot-prs). |
 
 ### Typical Usage Pattern
 
@@ -94,7 +110,7 @@ runner's system Python.
 | `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
 | `js-tests.yml` | Push/PR to `develop` | Frontend TypeScript linting, type checking, Knip unused-export and unused-dependency analysis (PR-blocking), and Vitest unit tests with coverage |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
-| `playwright.yml` | Push/PR to `develop` | Full E2E test suite across webkit, chromium, and firefox |
+| `playwright.yml` | Push/PR to `develop` | Runs the full E2E suite across WebKit, Chromium, and Firefox with `make playwright-tests`. |
 | `playwright-changed-files.yml` | PR | Runs E2E tests only for changed test files (faster feedback) |
 | `playwright-custom-components.yml` | Push/PR to `develop` | E2E tests specifically for custom components |
 | `cli-regression.yml` | Push/PR to `develop` | CLI regression tests (builds package and runs CLI tests) |
@@ -144,6 +160,7 @@ runner's system Python.
 | `cleanup-orphaned-fix-prs.yml` | Daily (8:00 UTC), PR closed, or manual with a dry run | Closes autofix and snapshot PRs whose target PR is merged or closed, or whose target branch was deleted |
 | `fork-pr-welcome.yml` | PR opened from fork | Posts welcome comment with contribution guidelines |
 | `autoapprove-dependabot-prs.yml` | Daily at 11:30 and 16:00 UTC, or manual with a dry run | Approves open Dependabot PRs whose CI passed, whose commits all come from Dependabot or `github-actions[bot]`, and that change no E2E snapshots; merging stays manual |
+| `publish-bot-prs.yml` | A bot workflow run finished, or manual with a run ID (no run ID only checks the App token) | Pushes the branches that bot workflows request with `request_bot_pr` and opens their PRs as `streamlit-automation[bot]`, adding `autofix` (and `ai-final-review` on `bot-pr` PRs); closes superseded bot PRs |
 
 ### AI-Assisted Workflows
 
@@ -151,8 +168,8 @@ runner's system Python.
 |----------|---------|-------------|
 | `ai-pr-review.yml` | `ai-review`/`ai-final-review` label or manual | AI-powered code and product-alignment review using Cursor CLI; `ai-final-review` auto-approves eligible non-fork PRs up to 3,000 changed lines (`change:feature` + `impact:users` requires `qa-approved`, `change:spec` excluded) |
 | `ai-qa-testing.yml` | `ai-qa-test` label or manual | AI-powered QA testing on PR branches; sets `qa-approved` on `PASS` and removes it on non-`PASS` outcomes (adding `do-not-merge` on `FAIL`) |
-| `ai-issue-triage.yml` | `ai-review` label on issue or manual | AI-powered issue triage (duplicates, labels) |
-| `ai-update-docs.yml` | Weekly (Tuesdays) or manual | AI-powered documentation review; weekly/full mode uses recently merged PRs as leads, including bundled skills |
+| `ai-issue-triage.yml` | `ai-review` label on issue or manual | AI-powered issue triage following `wiki/issue-triage.md`: type, feature, and area labels and related issues for every issue. The agent analyzes bug reports in the code, and untriaged bugs get a triage outcome (`status:confirmed` with a priority, or `status:cannot-reproduce` with `status:awaiting-user-response`) |
+| `ai-update-docs.yml` | Weekly (Tuesdays) or manual | AI-powered documentation review that uses recently merged PRs as leads, including bundled skills |
 | `ai-fix-flaky-e2e-tests.yml` | Weekly (Fridays) or manual | AI-powered flaky E2E test diagnosis and fixing |
 | `ai-fix-nightly.yml` | Failed `nightly.yml` run or manual | AI-powered nightly failure triage: reruns transient failures, opens a fix PR for real breakages |
 | `ai-fix-develop-ci.yml` | All watched push runs for a `develop` commit finished and at least one failed, or manual | AI-powered triage of failed CI for commits merged into `develop`: reruns transient failures, opens a fix PR for real breakages |

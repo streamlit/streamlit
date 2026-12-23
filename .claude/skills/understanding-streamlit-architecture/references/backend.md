@@ -50,13 +50,13 @@ Represents a single browser tab or agent API session.
 2. Creates `AppSession` (ScriptRunner starts when the first `rerun_script` BackMsg arrives)
 3. Widget interaction -> `handle_backmsg()` -> `request_rerun()`
 4. Script produces ForwardMsgs -> queued -> flushed to browser
-5. WebSocket disconnects -> cleanup
+5. WebSocket disconnects -> script run stopped, session stored for reconnect and shut down if the browser doesn't return in time (see [Session reconnection](#session-reconnection))
 
-An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` validates against the session's last snapshot. When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
+An agent API session uses the same `AppSession`. Its client buffers messages instead of sending them, and `POST /_stcore/agent/interact` calls `request_rerun()` directly and waits for the settle signal below. The rerun's client state carries the request's widget states, which `runtime/agent/widget_writes.py` checks first: what a request may address, each value's JSON type, and its options come from the session's last snapshot, and each encoded value then passes the boundary check a browser value passes (see SessionState below). When every widget the request sets is in one fragment, it reruns only that fragment, as the browser would. The session's copies of its table and chart data live in media storage beside its images, so they are released the same way: at the end of a full run that no longer renders them, and on shutdown.
 
-**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes.
+**File watchers**: Monitors script, config.toml, secrets.toml, pages/ for changes. For callable entrypoints (`st.App(main)`), `AppSession` registers only the config.toml and secrets.toml listeners. It skips `LocalSourcesWatcher` because the session holds the callable for the process lifetime, so reloading its module on edit would rerun the stale function. It also disables `allow_run_on_save` in session config and legacy `pages/` detection on `PagesManager`.
 
-**Script event loop**: Owns one non-running asyncio loop for the script thread, reused across `ScriptRunner` instances and closed on session shutdown.
+**Script event loop**: Owns one non-running asyncio loop for the script thread, reused across `ScriptRunner` instances and closed on session shutdown. On Emscripten (Pyodide), it reuses the host's running loop instead and never closes it.
 
 **Settle signal**: `is_settled` is true when no `ScriptRunner` exists or is queued and every message of the last run chain has been sent to the client. A run chain is one `ScriptRunner`'s work: callback reruns, `st.rerun()`, `st.switch_page`, and queued fragment runs. Only sessions that call `track_settling()` (agent sessions) keep it.
 
@@ -86,6 +86,8 @@ Executes user scripts in isolated thread.
 4. Execute with `exec()` in modified sys.path
 5. Process widget callbacks before execution
 6. Handle fragments for partial reruns
+
+For `st.App(callable)` entrypoints (`script_entrypoint` on `ScriptData` / `ScriptRunner`), full runs skip compiling the script, creating the fake `__main__` module, and `modified_sys_path`, invoking the callable directly via `_invoke_script_entrypoint` (rejecting awaitable/generator return values). Fragment reruns still invoke only the fragment without re-entering the top-level callable.
 
 **Script events**:
 - `SCRIPT_STARTED`
@@ -161,10 +163,22 @@ register_widget(
 ```
 
 **Lifecycle hooks**:
-- `on_script_will_rerun()`: Process widget states from browser, run callbacks
+- `on_script_will_rerun()`: Store the widget states a client sent, check them (see the boundary check below), and run the callbacks of the accepted changes
 - `on_script_finished()`: Reset trigger widgets. Drop stale widgets not seen this run, except on `SCRIPT_STOPPED_FOR_RERUN`: `st.rerun()` can interrupt before later widgets register, so stale cleanup is deferred until the next completed run.
 
-**Disabled widget enforcement**: `WidgetMetadata` carries a `disabled` flag (set via `register_widget(..., disabled=...)`). Because a disabled widget cannot be interacted with in the browser, this is enforced server-side to guard against a stale UI or a forged `BackMsg`: `SessionState.register_widget()` discards any incoming frontend value for a disabled widget (falling back to its previous value, or its default on first registration), and `_call_callbacks()` suppresses its `on_change`/`on_click` callback. Programmatic `st.session_state` assignments are still honored.
+**Client value boundary check** (`runtime/state/widget_checks.py`): `on_script_will_rerun()` checks the last `WidgetState` a client sent for each widget ID with registered metadata before any callback runs, against the metadata of the run that rendered the widget. A refused value is dropped and logged without the value.
+
+- **Check order.** `check_client_value` applies these in order and reports the first violation without acting on it:
+  1. The wire field is one the widget accepts (`wrong_type`). That is the registered `value_type`, apart from Components v1, which also accepts bytes and Arrow.
+  2. The deserializer can read it (`unreadable`).
+  3. An unchanged value passes.
+  4. The widget is not `disabled` (`disabled`), judged by its latest registration, even if the client still shows an older run, so a widget that disables itself in its own callback keeps the change, and a self-disabling button returns `True`. A `st.dialog` with `dismissible=False` registers its dismiss trigger as disabled.
+  5. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method. Components v1 uses one to read a changed Arrow table, which its deserializer leaves as a proto.
+- **Refusals.** The widget keeps its previous value and no callback runs. Its next registration sets `value_changed`, so a widget that can receive a value from the server shows the server's value in the browser. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
+- **Logging and the parity gate.** Protocol errors are logged at warning level once per widget per session, and race kinds such as `disabled` at debug level. Under `global.e2eTest` every refusal is logged at warning level, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
+- **Reconnects.** A value or trigger for a widget this session never registered (a browser's map resent to a new session, with the trigger of its first interaction) is not checked before callbacks. It is checked when the widget registers, against that run's metadata. An accepted trigger is returned without its callback, and an entry whose widget never registers is dropped at the end of the run without a log line.
+- **URL seeding.** A disabled bound widget ignores its URL parameter, and the server removes or rewrites the parameter, again if the widget then resets its value (`reset_state_value`), such as when its options drop it.
+- **Other sources.** Programmatic `st.session_state` assignments are trusted and still honored. The agent API runs the same check on its encoded writes (`runtime/agent/widget_writes.py`), comparing wire values.
 
 ## Caching (`lib/streamlit/runtime/caching/`)
 
@@ -205,6 +219,8 @@ Browser connects -> Runtime.connect_session()
                  -> Browser disconnects -> Runtime.disconnect_session()
 ```
 
+When the browser or network closes the connection with a code other than 1001 (page left) or 1012 (server restart) while a script run is in progress, the handler logs a warning, because `disconnect_session()` stops that run.
+
 **Agent sessions** (`runtime/agent/interaction.py`, `starlette/starlette_agent_routes.py`): `POST /_stcore/agent/interact` drives the app without a browser. An agent session is an ordinary `AppSession` whose `AgentSessionClient` buffers ForwardMsgs instead of sending them. Each request becomes a `request_rerun()` call, made directly rather than through `handle_backmsg()` so a failure to start the run surfaces as `internal_error`; the route then waits for `wait_until_settled()` up to `server.agentWaitTimeout` and builds the snapshot JSON off the event loop. A run past the timeout answers 202 `wait_timed_out` and keeps going, so a retry with only `session_id` collects it. `AgentSessionRegistry` hands out opaque `s_<hex>` handles, allows one interaction in flight per session, caps sessions at `server.agentMaxSessions`, and reclaims them after `server.agentSessionTTL` idle. The route applies the WebSocket's Host allow-list and trusted identity headers, refuses any `Origin` not in `server.corsAllowedOrigins`, and never reads cookies. `GET /_stcore/agent/openapi.json` serves the OpenAPI document `runtime/agent/protocol.py` builds from the error catalog and the request validator; with the API off, it only reports that.
 
 `POST /_stcore/agent/mcp` (`runtime/agent/mcp.py`) serves the same protocol over MCP's Streamable HTTP transport, with no MCP session. Its `interact` tool runs the interact route's code path and returns that route's response body as the tool result's text. Its `get_data` tool reads stored media files (table pages as JSON rows) through `MediaFileManager.read_file` after the registry's identity check, and does not take the in-flight lock. `protocol.py` holds both tool descriptions and the inlined input schema. While `browser.gatherUsageStats` is on, `runtime/agent/usage.py` counts each `interact()` call on the counter of the route it came from, HTTP or MCP, each session created, and, with the API off, each POST to either route that passes the Host, Origin, and content-type checks. The next page profile a browser session reports carries the counts. Every response from any of the three routes carries `Link: <openapi.json>; rel="service-desc"`, and the app's `index.html` links the document too.
@@ -218,6 +234,8 @@ Browser connects -> Runtime.connect_session()
 | UploadedFileManager | File uploads | MemoryUploadedFileManager |
 | MediaFileStorage | Media files | MemoryMediaFileStorage |
 | CacheStorageManager | Cache backend | LocalDiskCacheStorageManager |
+
+`MemoryUploadedFileManager` keeps uploads in memory. Its `get_file_path`, which backs `UploadedFile.path`, also writes a copy of an upload into a private directory under a temporary root on first read. `remove_file`, a re-upload under the same file ID in `add_file`, and `remove_session_files` (called from `AppSession.shutdown()`) delete the copy, and an `atexit` handler removes the root at interpreter exit. `UploadedFile.path` raises unless the runtime's manager is a `MemoryUploadedFileManager`, so host-provided managers don't support it.
 
 ## Fragment system (`@st.fragment`)
 
@@ -321,7 +339,8 @@ sequenceDiagram
 
     Note over Browser,Session: TTL expiration
     Note over Storage: After 2 min without reconnect
-    Storage-->>SM: Session entry expires (next connect creates a new AppSession)
+    Storage->>Session: shutdown()
+    Note over Browser,Session: A later connect creates a new AppSession
 ```
 
 **Reconnecting to a still-active session**:
@@ -350,15 +369,16 @@ disrupt the newly reconnected client.
 - `FragmentStorage` (registered fragments)
 - Uploaded files (via `UploadedFileManager`)
 - Media files (via `MediaFileManager`)
+- Session-scoped caches (`st.cache_data` / `st.cache_resource` with `scope="session"`)
 
 **What's NOT preserved**:
 - WebSocket connection state
 - Transport-level delivery guarantees during the disconnect window
-- Script execution state (script restarts from beginning)
+- Script execution state: `disconnect_session()` asks a run in progress to stop. After reconnecting, the browser reruns the script from the beginning, without any trigger value (such as a button click) that started the run
 
 **Configuration**:
-- TTL is controlled by `MemorySessionStorage` (default 120 seconds)
-- `MemorySessionStorage` uses `cachetools.TTLCache`; expiry removes stored `SessionInfo` entries and does not invoke an explicit `AppSession.shutdown()` callback path
+- TTL is set by `server.disconnectedSessionTTL` (default 120 seconds), which the server passes to `MemorySessionStorage`
+- `MemorySessionStorage` wraps `TTLCleanupCache` (`runtime/caching/ttl_cleanup_cache.py`), a `TTLCache` subclass whose release hook collects each session the cache drops on its own. `TTLCache` reads skip expired entries without removing them, so the storage schedules an event-loop `call_later` timer for the earliest expiration, and `MemorySessionStorage.get()` removes expired sessions when a lookup misses. `MemorySessionStorage` calls `AppSession.shutdown()` on each session it drops, on TTL expiry or least-recently-used eviction once it holds 128 sessions. The shutdown releases the session's uploaded files, media references, and session-scoped caches.
 - Custom `SessionStorage` implementations can use alternative storage strategies
 
 ## Media file management (`lib/streamlit/runtime/media_file_manager.py`)
@@ -384,13 +404,13 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 
 ## Custom components (`lib/streamlit/components/`)
 
-Custom components extend Streamlit via iframe-isolated React apps.
+Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM, inside a Shadow DOM root by default (`isolate_styles=True`) for style isolation only.
 
 **Two API versions**:
 - **v1 (legacy)** (`lib/streamlit/components/v1/`): Original `declare_component()` API, assets served via `/component/*`
 - **v2 (current)** (`lib/streamlit/components/v2/`): Bidirectional components with improved state management, assets via `/_stcore/bidi-components/*`
 
-**Communication flow**:
+**Communication flow (v1)**:
 ```mermaid
 sequenceDiagram
     participant Script as User Script
@@ -413,4 +433,5 @@ sequenceDiagram
 **Key files**:
 - `lib/streamlit/components/v1/custom_component.py`: v1 component registration
 - `lib/streamlit/components/v2/bidi_component/`: v2 bidirectional implementation
-- `component-lib/`: NPM package for building components (`streamlit-component-lib`)
+- `frontend/component-lib/`: NPM package for v1 components (`streamlit-component-lib`)
+- `frontend/component-v2-lib/`: NPM package for v2 components (`@streamlit/component-v2-lib`)

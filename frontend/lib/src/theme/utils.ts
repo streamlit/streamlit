@@ -821,6 +821,166 @@ const validateChartColors = (
   )
 }
 
+type ChromeColorKey =
+  | "borderColor"
+  | "borderColorLight"
+  | "dataframeBorderColor"
+  | "codeBackgroundColor"
+  | "dataframeHeaderBackgroundColor"
+  | "dataframeHeaderTextColor"
+
+/**
+ * Border, code-block, and dataframe-header colors that custom themes re-derive
+ * when their surfaces or primary color change.
+ */
+type ChromeColors = Pick<EmotionTheme["colors"], ChromeColorKey>
+
+/**
+ * Returns true when a theme's surfaces or primary color differ from the base
+ * palette, so callers should derive unset border and fill chrome from the new
+ * colors instead of keeping the base values.
+ *
+ * Compares values rather than presence because createTheme fills every theme
+ * input with the base primary and background colors. textColor alone does not
+ * trigger derivation. Callers pass validated colors and omit blank or invalid
+ * values, which would otherwise count as a difference.
+ */
+export const shouldDeriveChrome = (
+  configured: {
+    bgColor?: string
+    secondaryBg?: string
+    primary?: string
+  },
+  base: Pick<EmotionTheme["colors"], "bgColor" | "secondaryBg" | "primary">
+): boolean =>
+  (notNullOrUndefined(configured.bgColor) &&
+    !colorsMatchAsHex(configured.bgColor, base.bgColor)) ||
+  (notNullOrUndefined(configured.secondaryBg) &&
+    !colorsMatchAsHex(configured.secondaryBg, base.secondaryBg)) ||
+  (notNullOrUndefined(configured.primary) &&
+    !colorsMatchAsHex(configured.primary, base.primary))
+
+/**
+ * Resolves border, code, and dataframe-header colors. A configured value
+ * always wins. For unset values:
+ * - `deriveUnset` true: borders come from `fadedText10`/`fadedText05`, and
+ *   code and header fills come from `bgMix`.
+ * - `deriveUnset` false: values keep their current value in `colors`.
+ * - A configured `borderColor` also sets `borderColorLight` and an unset
+ *   `dataframeBorderColor`, regardless of `deriveUnset`.
+ * - An unset `dataframeHeaderTextColor` always keeps its current value.
+ *
+ * Callers pass validated colors with `fadedText10`, `fadedText05`, and `bgMix`
+ * already computed from the effective palette.
+ */
+export const resolveChromeColors = (
+  colors: ChromeColors &
+    Pick<EmotionTheme["colors"], "fadedText10" | "fadedText05" | "bgMix">,
+  configured: Partial<
+    Record<
+      Exclude<ChromeColorKey, "borderColorLight">,
+      string | null | undefined
+    >
+  >,
+  deriveUnset: boolean
+): ChromeColors => {
+  const chrome: ChromeColors = {
+    borderColor: colors.borderColor,
+    borderColorLight: colors.borderColorLight,
+    dataframeBorderColor: colors.dataframeBorderColor,
+    codeBackgroundColor: colors.codeBackgroundColor,
+    dataframeHeaderBackgroundColor: colors.dataframeHeaderBackgroundColor,
+    dataframeHeaderTextColor: colors.dataframeHeaderTextColor,
+  }
+
+  if (deriveUnset) {
+    if (!notNullOrUndefined(configured.borderColor)) {
+      chrome.borderColor = colors.fadedText10
+      chrome.borderColorLight = colors.fadedText05
+      if (!notNullOrUndefined(configured.dataframeBorderColor)) {
+        chrome.dataframeBorderColor = colors.fadedText05
+      }
+    }
+    chrome.codeBackgroundColor = colors.bgMix
+    chrome.dataframeHeaderBackgroundColor = colors.bgMix
+  }
+
+  // Configured code/header chrome wins over both stock and derived defaults.
+  chrome.codeBackgroundColor =
+    configured.codeBackgroundColor ?? chrome.codeBackgroundColor
+  chrome.dataframeHeaderBackgroundColor =
+    configured.dataframeHeaderBackgroundColor ??
+    chrome.dataframeHeaderBackgroundColor
+  chrome.dataframeHeaderTextColor =
+    configured.dataframeHeaderTextColor ?? chrome.dataframeHeaderTextColor
+
+  if (notNullOrUndefined(configured.borderColor)) {
+    chrome.borderColor = configured.borderColor
+    // Used for tabs border and expander when stale
+    chrome.borderColorLight = transparentize(configured.borderColor, 0.55)
+    // An author-set borderColor drives an unset dataframeBorderColor via the
+    // lighter variant; stock themes keep their own opaque dataframe border.
+    if (!notNullOrUndefined(configured.dataframeBorderColor)) {
+      chrome.dataframeBorderColor = chrome.borderColorLight
+    }
+  }
+
+  if (notNullOrUndefined(configured.dataframeBorderColor)) {
+    chrome.dataframeBorderColor = configured.dataframeBorderColor
+  }
+
+  return chrome
+}
+
+/**
+ * Applies `baseRadius` and `buttonRadius` to a copy of `radii`. `baseRadius`
+ * sets `default`, scales `sm`, `md2`, `xl`, and `xxl`, and is the fallback for
+ * `button`. Fixed tokens such as `full` keep their current values. Invalid
+ * values keep the current radii and log a warning.
+ */
+export const applyRadiiOverrides = (
+  radii: EmotionTheme["radii"],
+  baseRadius: string | null | undefined,
+  buttonRadius: string | null | undefined
+): EmotionTheme["radii"] => {
+  const result = { ...radii }
+
+  if (notNullOrUndefined(baseRadius)) {
+    const [radiusValue, cssUnit] = parseRadius(baseRadius)
+
+    if (notNullOrUndefined(radiusValue) && !Number.isNaN(radiusValue)) {
+      const radiusWithCssUnit = addCssUnit(radiusValue, cssUnit)
+      result.default = radiusWithCssUnit
+
+      result.button = radiusWithCssUnit
+
+      // Round to 2 decimal places to avoid floating-point precision issues.
+      result.sm = addCssUnit(roundToTwoDecimals(radiusValue * 0.5), cssUnit)
+      result.md2 = addCssUnit(roundToTwoDecimals(radiusValue * 0.75), cssUnit)
+      result.xl = addCssUnit(roundToTwoDecimals(radiusValue * 1.5), cssUnit)
+      result.xxl = addCssUnit(roundToTwoDecimals(radiusValue * 2), cssUnit)
+    } else {
+      LOG.warn(
+        `Invalid base radius: ${baseRadius}. Falling back to default base radius.`
+      )
+    }
+  }
+
+  if (notNullOrUndefined(buttonRadius)) {
+    const [radiusValue, cssUnit] = parseRadius(buttonRadius)
+
+    if (notNullOrUndefined(radiusValue) && !Number.isNaN(radiusValue)) {
+      result.button = addCssUnit(radiusValue, cssUnit)
+    } else {
+      LOG.warn(
+        `Invalid button radius: ${buttonRadius}. Falling back to default button radius.`
+      )
+    }
+  }
+
+  return result
+}
+
 export const createEmotionTheme = (
   themeInput: Partial<CustomThemeConfig.$Properties>,
   baseThemeConfig = baseTheme
@@ -929,8 +1089,9 @@ export const createEmotionTheme = (
     showSidebarBorder:
       showSidebarBorder ?? baseThemeConfig.emotion.showSidebarBorder,
     linkUnderline: linkUnderline ?? baseThemeConfig.emotion.linkUnderline,
+    // applyRadiiOverrides copies radii below
+    radii: baseThemeConfig.emotion.radii,
     // Copy over the default values for the other configurable theme properties
-    radii: { ...baseThemeConfig.emotion.radii },
     fontSizes: { ...baseThemeConfig.emotion.fontSizes },
     fontWeights: { ...baseThemeConfig.emotion.fontWeights },
     // Page content padding: parsed below. Undefined keeps the built-in spacing.
@@ -943,70 +1104,25 @@ export const createEmotionTheme = (
   // Built-in themes keep the opaque chrome from themeColors.ts. A custom theme
   // whose backgroundColor, secondaryBackgroundColor, or primaryColor differs
   // from the base palette derives unset chrome from its own surfaces instead.
-  //
-  // Compare values, not presence: createTheme fills every theme input with the
-  // base primary/background colors, so presence alone is always true.
-  // textColor alone does not trigger derivation.
-  const shouldDeriveUnsetChrome =
-    (notNullOrUndefined(bgColor) &&
-      !colorsMatchAsHex(bgColor, colors.bgColor)) ||
-    (notNullOrUndefined(secondaryBg) &&
-      !colorsMatchAsHex(secondaryBg, colors.secondaryBg)) ||
-    (notNullOrUndefined(primary) && !colorsMatchAsHex(primary, colors.primary))
+  const shouldDeriveUnsetChrome = shouldDeriveChrome(
+    { bgColor, secondaryBg, primary },
+    colors
+  )
 
-  if (shouldDeriveUnsetChrome) {
-    if (!notNullOrUndefined(borderColor)) {
-      conditionalOverrides.colors.borderColor =
-        conditionalOverrides.colors.fadedText10
-      conditionalOverrides.colors.borderColorLight =
-        conditionalOverrides.colors.fadedText05
-      if (!notNullOrUndefined(dataframeBorderColor)) {
-        conditionalOverrides.colors.dataframeBorderColor =
-          conditionalOverrides.colors.fadedText05
-      }
-    }
-    if (!notNullOrUndefined(codeBackgroundColor)) {
-      conditionalOverrides.colors.codeBackgroundColor =
-        conditionalOverrides.colors.bgMix
-    }
-    if (!notNullOrUndefined(dataframeHeaderBackgroundColor)) {
-      conditionalOverrides.colors.dataframeHeaderBackgroundColor =
-        conditionalOverrides.colors.bgMix
-    }
-  }
-
-  // Configured code/header chrome wins over both stock and derived defaults.
-  conditionalOverrides.colors.codeBackgroundColor =
-    codeBackgroundColor ?? conditionalOverrides.colors.codeBackgroundColor
-
-  conditionalOverrides.colors.dataframeHeaderBackgroundColor =
-    dataframeHeaderBackgroundColor ??
-    conditionalOverrides.colors.dataframeHeaderBackgroundColor
-
-  // Use the configured header text color when set. Otherwise keep the
-  // fadedText70 default from createEmotionColors (which already tracks
-  // textColor).
-  conditionalOverrides.colors.dataframeHeaderTextColor =
-    dataframeHeaderTextColor ??
-    conditionalOverrides.colors.dataframeHeaderTextColor
-
-  if (notNullOrUndefined(borderColor)) {
-    conditionalOverrides.colors.borderColor = borderColor
-
-    const borderColorLight = transparentize(borderColor, 0.55)
-    // Used for tabs border and expander when stale
-    conditionalOverrides.colors.borderColorLight = borderColorLight
-    // An author-set borderColor drives an unset dataframeBorderColor via the
-    // lighter variant; stock themes keep their own opaque dataframe border.
-    if (!notNullOrUndefined(dataframeBorderColor)) {
-      conditionalOverrides.colors.dataframeBorderColor = borderColorLight
-    }
-  }
-
-  if (notNullOrUndefined(dataframeBorderColor)) {
-    // If dataframeBorderColor explicitly set, override borderColor fallback
-    conditionalOverrides.colors.dataframeBorderColor = dataframeBorderColor
-  }
+  Object.assign(
+    conditionalOverrides.colors,
+    resolveChromeColors(
+      conditionalOverrides.colors,
+      {
+        borderColor,
+        dataframeBorderColor,
+        codeBackgroundColor,
+        dataframeHeaderBackgroundColor,
+        dataframeHeaderTextColor,
+      },
+      shouldDeriveUnsetChrome
+    )
+  )
 
   if (showWidgetBorder === false) {
     // Explicit off clears stock widgetBorderColor inherited from the base theme.
@@ -1105,54 +1221,11 @@ export const createEmotionTheme = (
 
   // Conditional Overrides - Radii
 
-  if (notNullOrUndefined(baseRadius)) {
-    const [radiusValue, cssUnit] = parseRadius(baseRadius)
-
-    if (notNullOrUndefined(radiusValue) && !Number.isNaN(radiusValue)) {
-      const radiusWithCssUnit = addCssUnit(radiusValue, cssUnit)
-      conditionalOverrides.radii.default = radiusWithCssUnit
-
-      // Set the fallback button radius if baseRadius is set
-      conditionalOverrides.radii.button = radiusWithCssUnit
-
-      // Adapt all the other radii sizes based on the base radii:
-      // We make sure that the value is rounded to 2 decimal places to avoid
-      // floating point precision issues.
-      conditionalOverrides.radii.sm = addCssUnit(
-        roundToTwoDecimals(radiusValue * 0.5),
-        cssUnit
-      )
-      conditionalOverrides.radii.md2 = addCssUnit(
-        roundToTwoDecimals(radiusValue * 0.75),
-        cssUnit
-      )
-      conditionalOverrides.radii.xl = addCssUnit(
-        roundToTwoDecimals(radiusValue * 1.5),
-        cssUnit
-      )
-      conditionalOverrides.radii.xxl = addCssUnit(
-        roundToTwoDecimals(radiusValue * 2),
-        cssUnit
-      )
-    } else {
-      LOG.warn(
-        `Invalid base radius: ${baseRadius}. Falling back to default base radius.`
-      )
-    }
-  }
-
-  if (notNullOrUndefined(buttonRadius)) {
-    const [radiusValue, cssUnit] = parseRadius(buttonRadius)
-
-    if (notNullOrUndefined(radiusValue) && !Number.isNaN(radiusValue)) {
-      // If valid buttonRadius set, override baseRadius fallback
-      conditionalOverrides.radii.button = addCssUnit(radiusValue, cssUnit)
-    } else {
-      LOG.warn(
-        `Invalid button radius: ${buttonRadius}. Falling back to default button radius.`
-      )
-    }
-  }
+  conditionalOverrides.radii = applyRadiiOverrides(
+    conditionalOverrides.radii,
+    baseRadius,
+    buttonRadius
+  )
 
   // Conditional Overrides - Font Sizes
 

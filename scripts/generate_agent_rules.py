@@ -21,6 +21,8 @@ from typing import Final, TypedDict
 MAKE_COMMANDS_SKILL_TEMPLATE: Final[str] = """---
 name: discovering-make-commands
 description: Lists available make commands for Streamlit development. Use for build, test, lint, or format tasks.
+metadata:
+  internal: "true"
 ---
 
 # Available `make` commands

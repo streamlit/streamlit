@@ -315,12 +315,7 @@ with st.form("wrap_submit_form"):
     )
 
 # Render all sizes in one row so a single snapshot compares their dimensions.
-SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-]
+SIZES: list[Literal["small", "medium", "large"]] = ["small", "medium", "large"]
 with (
     st.form("size_form"),
     st.container(horizontal=True, key="form_submit_button_sizes"),

@@ -225,12 +225,7 @@ with hidden_label_tab:
     )
 
 # Render all sizes in one row so a single snapshot compares their dimensions.
-SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-]
+SIZES: list[Literal["small", "medium", "large"]] = ["small", "medium", "large"]
 with st.container(horizontal=True, key="button_sizes"):
     for size in SIZES:
         st.button(size, size=size, key=f"button_size_{size}")
@@ -238,12 +233,28 @@ with st.container(horizontal=True, key="button_sizes"):
 # Compact buttons with and without an icon or help text share one centered row,
 # so any difference in their wrapper heights shows up as misalignment.
 with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
-    st.button("plain", size="xsmall", key="compact_plain")
-    st.button("icon", icon=":material/refresh:", size="xsmall", key="compact_icon")
-    st.button("help", help="Help text", size="xsmall", key="compact_help")
+    st.button("plain", size="small", key="compact_plain")
+    st.button("icon", icon=":material/refresh:", size="small", key="compact_icon")
+    st.button("help", help="Help text", size="small", key="compact_help")
 
 # A fixed-width compact button whose label wraps onto several lines.
 COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
 st.button(
-    COMPACT_WRAPPED_LABEL, size="xsmall", width=150, wrap=True, key="compact_wrapped"
+    COMPACT_WRAPPED_LABEL, size="small", width=150, wrap=True, key="compact_wrapped"
 )
+
+
+# A button that disables itself in its own on_click. The click was legal when it
+# was made, so the button still returns True in the run the click caused.
+if runtime.exists():
+
+    def _lock_self_disabling_button() -> None:
+        st.session_state.self_disabling_locked = True
+
+    self_disabling_clicked = st.button(
+        "Self-disabling button",
+        key="self_disabling_button",
+        on_click=_lock_self_disabling_button,
+        disabled=st.session_state.get("self_disabling_locked", False),
+    )
+    st.write("self-disabling returned:", self_disabling_clicked)

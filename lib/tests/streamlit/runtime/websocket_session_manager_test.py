@@ -23,7 +23,7 @@ import pytest
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.runtime.app_session import AppSession, AppSessionState
 from streamlit.runtime.script_data import ScriptData
-from streamlit.runtime.session_manager import SessionStorage
+from streamlit.runtime.session_manager import SessionInfo, SessionStorage
 from streamlit.runtime.stats import CounterStat, GaugeStat, Stat
 from streamlit.runtime.websocket_session_manager import WebsocketSessionManager
 from streamlit.testing.v1.util import patch_config_options
@@ -109,6 +109,21 @@ class WebsocketSessionManagerTests(unittest.TestCase):
 
         assert session_info.session.id == "my_session_id"
 
+    def test_session_id_override_closes_stored_session_with_same_id(self) -> None:
+        """Reusing a stored session's ID shuts that session down before the new one."""
+        self.connect_session(session_id_override="my_session_id")
+        old_session = self.session_mgr.get_session_info("my_session_id").session
+        self.session_mgr.disconnect_session("my_session_id")
+        assert self.session_mgr._session_storage.get("my_session_id") is not None
+
+        self.connect_session(session_id_override="my_session_id")
+
+        new_session = self.session_mgr.get_session_info("my_session_id").session
+        assert new_session is not old_session
+        assert old_session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert new_session._state != AppSessionState.SHUTDOWN_REQUESTED
+        assert self.session_mgr._session_storage.get("my_session_id") is None
+
     def test_connect_session_on_invalid_session_id(self):
         """Test that connect_session gives us a new session if existing_session_id is invalid."""
         session_id = self.connect_session(existing_session_id="not a valid session")
@@ -116,6 +131,24 @@ class WebsocketSessionManagerTests(unittest.TestCase):
 
         assert session_info.session.id == session_id
         assert session_info.session.id != "not a valid session"
+
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER")
+    def test_logs_when_reconnect_cannot_find_its_session(
+        self, mock_logger: MagicMock
+    ) -> None:
+        """Log a reconnect to a missing session, but not a first connect or a resume."""
+        session_id = self.connect_session()
+        self.session_mgr.disconnect_session(session_id)
+        assert self.connect_session(existing_session_id=session_id) == session_id
+        mock_logger.info.assert_not_called()
+
+        self.connect_session(existing_session_id="unknown-id")
+
+        mock_logger.info.assert_called_once()
+        assert "no longer available" in mock_logger.info.call_args.args[0]
+        # The id is unverified client input, so it must stay out of the log.
+        assert "unknown-id" not in str(mock_logger.info.call_args)
+        mock_logger.warning.assert_not_called()
 
     @patch(
         "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
@@ -443,6 +476,32 @@ class WebsocketSessionManagerTests(unittest.TestCase):
 
         assert new_session_id != session_id
         assert self.session_mgr._session_storage.get(session_id) is not None
+
+    @patch(
+        "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.request_script_stop",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.register_file_watchers",
+        new=MagicMock(),
+    )
+    def test_disconnect_keeps_session_caches_for_reconnect(self) -> None:
+        """disconnect_session leaves session-scoped caches to the session's shutdown."""
+        session_id = self.connect_session()
+        session_info = self.session_mgr.get_session_info(session_id)
+        assert session_info is not None
+
+        with patch.object(session_info.session, "clear_session_caches") as clear:
+            self.session_mgr.disconnect_session(session_id)
+
+        stored_session_info = self.session_mgr._session_storage.get(session_id)
+        assert stored_session_info is not None
+        assert stored_session_info.session is session_info.session
+        clear.assert_not_called()
 
     @patch(
         "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
@@ -1212,7 +1271,10 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
         assert frozenset({email, ("type", "disconnect")}) not in series
         assert frozenset({email, ("type", "close")}) not in series
 
-    def test_identity_mismatch_on_stored_reconnect_creates_new_session(self) -> None:
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER")
+    def test_identity_mismatch_on_stored_reconnect_creates_new_session(
+        self, mock_logger: MagicMock
+    ) -> None:
         """A reconnect id whose identity differs from the stored session is ignored.
 
         Reconnects are bound to the identity that originally owned the session,
@@ -1230,6 +1292,10 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
 
         # Bob did not reconnect to Alice's session; he got a brand-new one.
         assert new_session_id != session_id
+        # The log names the mismatch, not a missing session.
+        mock_logger.warning.assert_called_once()
+        assert "user identity mismatch" in mock_logger.warning.call_args.args[0]
+        mock_logger.info.assert_not_called()
 
         series = self._user_event_series(stats)
         alice = ("email", "alice@example.com")
@@ -1385,3 +1451,30 @@ def test_per_user_event_failure_on_session_end_is_logged_and_swallowed(
     debug.assert_any_call(
         "Failed to record per-user %s event", event_type, exc_info=True
     )
+
+
+def test_session_info_to_active_raises_without_client() -> None:
+    """``SessionInfo.to_active`` raises ``RuntimeError`` when ``client`` is ``None``."""
+    info = SessionInfo(client=None, session=MagicMock(spec=AppSession))
+
+    with pytest.raises(RuntimeError, match="no client cannot be active"):
+        info.to_active()
+
+
+def test_session_manager_num_sessions_counts_all_tracked_sessions(
+    session_mgr: WebsocketSessionManager,
+) -> None:
+    """``SessionManager.num_sessions`` reflects active and disconnected sessions."""
+    assert session_mgr.num_sessions() == 0
+
+    first = _connect(session_mgr)
+    second = _connect(session_mgr)
+    try:
+        session_mgr.disconnect_session(first)
+
+        assert session_mgr.num_sessions() == 2
+        session_mgr.close_session(second)
+        assert session_mgr.num_sessions() == 1
+    finally:
+        session_mgr.close_session(first)
+        session_mgr.close_session(second)

@@ -20,22 +20,21 @@ def load_data(path):
     return pd.read_csv(path)
 ```
 
-### @st.cache_resource for connections
+### conn.query for databases, @st.cache_resource for clients and models
 
-Use for connections, API clients, ML models—objects that can't be serialized.
+For SQL databases and Snowflake, use `st.connection` and `conn.query` instead of a raw connector. `st.connection` is already cached, so don't wrap it in `@st.cache_resource`. `conn.query` caches results by SQL and parameters, like `@st.cache_data`. Without `ttl`, results never expire; for changing data, pass `ttl` as seconds or a `timedelta` (`0` disables caching).
+
+Use `@st.cache_resource` for API clients and ML models—objects that can't be serialized and that `st.connection` doesn't cover.
 
 ```python
+conn = st.connection("snowflake")
+df = conn.query("SELECT * FROM orders", ttl=600)  # Cached for up to 10 minutes
+
+
 @st.cache_resource
 def get_client():
     return OpenAI(api_key=st.secrets["openai_key"])
-
-
-@st.cache_resource
-def load_model():
-    return torch.load("model.pt")
 ```
-
-Note: `st.connection()` already handles caching internally — don't wrap it in `@st.cache_resource`.
 
 ### TTL for fresh data
 
@@ -164,7 +163,7 @@ def auto_refresh_metrics():
 auto_refresh_metrics()
 ```
 
-Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state.
+Use for: live metrics, refresh buttons, live search, interactive charts that don't affect global state, and buttons that only open a dialog from their callback (see [Dialogs for focused interactions](layouts.md#dialogs-for-focused-interactions)).
 
 ### Keyed reruns — target a fragment from a callback
 

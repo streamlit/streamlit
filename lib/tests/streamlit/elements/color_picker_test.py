@@ -274,6 +274,26 @@ class ColorPickerTest(DeltaGeneratorTestCase):
         ):
             st.color_picker("the label", key="")
 
+    def test_session_state_update_sets_proto_value(self) -> None:
+        """Updating ``st.color_picker`` via ``st.session_state`` sets proto ``value`` and ``set_value``."""
+        st.session_state["updated_color"] = "#ff0000"
+        val = st.color_picker("the label", key="updated_color")
+
+        c = self.get_delta_from_queue().new_element.color_picker
+        assert val == "#ff0000"
+        assert c.value == "#ff0000"
+        assert c.set_value is True
+        assert c.default == "#000000"
+
+    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+        """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is empty."""
+        val = st.color_picker("the label", key="unchanged_color")
+
+        c = self.get_delta_from_queue().new_element.color_picker
+        assert val == "#000000"
+        assert c.value == ""
+        assert c.set_value is False
+
 
 class TestColorPickerSerde:
     """Tests for the ColorPickerSerde serializer/deserializer."""

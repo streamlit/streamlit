@@ -4110,7 +4110,7 @@ class Card(Block):
     caption_text: str
     help_text: str
     border: bool
-    background: bool
+    elevated: bool
     width: GridSizeValue
     height: GridSizeValue
 
@@ -4129,7 +4129,7 @@ class Card(Block):
         self.caption_text = proto.caption
         self.help_text = proto.help
         self.border = bool(proto.border)
-        self.background = bool(proto.background)
+        self.elevated = bool(proto.elevated)
         # Width and height live on the parent block, same as the block id.
         self.width = _public_width(None if block is None else block.width_config)
         self.height = _public_height(None if block is None else block.height_config)

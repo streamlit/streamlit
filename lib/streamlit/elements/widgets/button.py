@@ -59,6 +59,7 @@ from streamlit.errors import (
 from streamlit.file_util import get_main_script_directory, normalize_path_join
 from streamlit.navigation.page import (
     Page,
+    _raise_if_page_created_outside_run,
     _raise_if_unsafe_page_path,
     _validate_registered_page,
 )
@@ -71,7 +72,6 @@ from streamlit.proto.LinkButton_pb2 import LinkButton as LinkButtonProto
 from streamlit.proto.PageLink_pb2 import PageLink as PageLinkProto
 from streamlit.runtime.download_data_util import convert_data_to_bytes_and_infer_mime
 from streamlit.runtime.metrics_util import gather_metrics
-from streamlit.runtime.pages_manager import PagesManager
 from streamlit.runtime.scriptrunner import ScriptRunContext, get_script_run_ctx
 from streamlit.runtime.state import (
     WidgetArgs,
@@ -356,22 +356,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------
@@ -722,22 +722,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------
@@ -1177,22 +1177,22 @@ class ButtonMixin:
             ``help`` is set, hovering reveals the full label. Icons and
             keyboard shortcuts remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the button. This can be one of the following:
 
             - ``None`` (default): The button uses the standard height, which
-              looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              looks the same as ``"large"``, or ``"small"`` inside a card's
+              ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the button
             taller. ``size`` doesn't change what ``width`` means, but with
-            ``width="content"`` smaller sizes make the button narrower. Use
-            ``"xsmall"`` and ``"small"`` for dense desktop toolbars, because
-            touch screens need larger targets.
+            ``width="content"`` ``"small"`` makes the button narrower. Use
+            ``"small"`` for dense desktop toolbars, because touch screens need
+            larger targets.
 
         Returns
         -------
@@ -1777,6 +1777,7 @@ class ButtonMixin:
             page_link_proto.help = to_help_str(help)
 
         if isinstance(page, Page):
+            _raise_if_page_created_outside_run(page)
             if label is None:
                 page_link_proto.label = page.title
             if icon is None:
@@ -1857,7 +1858,7 @@ class ButtonMixin:
                 raise StreamlitPageNotFoundError(
                     page=page,
                     main_script_directory=main_script_directory,
-                    uses_pages_directory=bool(PagesManager.uses_pages_directory),
+                    uses_pages_directory=ctx.pages_manager.is_pages_directory_enabled,
                 )
 
         return self.dg._enqueue(

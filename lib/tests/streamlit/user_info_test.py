@@ -444,19 +444,18 @@ def test_get_user_info_marks_logged_out_when_auth_configured() -> None:
         assert _get_user_info()["is_logged_in"] is False
 
 
+_DEFAULT_AUTH_SECTION = {
+    "redirect_uri": "http://localhost:8501/oauth2callback",
+    "cookie_secret": "test_cookie_secret",
+    "client_id": "CLIENT_ID",
+    "client_secret": "CLIENT_SECRET",
+    "server_metadata_url": (
+        "https://accounts.google.com/.well-known/openid-configuration"
+    ),
+}
 _DEFAULT_AUTH_SECRETS = MagicMock(
     load_if_toml_exists=MagicMock(return_value=True),
-    get=MagicMock(
-        return_value={
-            "redirect_uri": "http://localhost:8501/oauth2callback",
-            "cookie_secret": "test_cookie_secret",
-            "client_id": "CLIENT_ID",
-            "client_secret": "CLIENT_SECRET",
-            "server_metadata_url": (
-                "https://accounts.google.com/.well-known/openid-configuration"
-            ),
-        }
-    ),
+    get=MagicMock(return_value=_DEFAULT_AUTH_SECTION),
 )
 
 
@@ -469,6 +468,23 @@ class UserInfoLoginDefaultsTest(DeltaGeneratorTestCase):
         st.login()
         url = self.get_message_from_queue().auth_redirect.url
         assert url.startswith("/auth/login?provider=")
+
+    def test_login_raises_for_invalid_logout_params(self) -> None:
+        """``st.login`` raises for an invalid ``logout_params`` before redirecting."""
+        secrets_mock = MagicMock(
+            load_if_toml_exists=MagicMock(return_value=True),
+            get=MagicMock(
+                return_value={**_DEFAULT_AUTH_SECTION, "logout_params": "not-a-table"}
+            ),
+        )
+        with (
+            patch("streamlit.auth_util.secrets_singleton", secrets_mock),
+            pytest.raises(StreamlitAuthError) as ex,
+        ):
+            st.login()
+
+        assert '"logout_params" in the [auth] section' in str(ex.value)
+        assert self.forward_msg_queue.is_empty()
 
     def test_login_raises_when_authlib_missing(self) -> None:
         """``st.login`` raises ``StreamlitMissingAuthlibError`` when authlib is missing."""

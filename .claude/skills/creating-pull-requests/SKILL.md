@@ -1,6 +1,8 @@
 ---
 name: creating-pull-requests
 description: Creates or updates a pull request on GitHub with proper labels, branch naming, and description formatting. Use when changes are ready to be submitted as a PR to the streamlit/streamlit repository.
+metadata:
+  internal: "true"
 ---
 
 # Create pull request

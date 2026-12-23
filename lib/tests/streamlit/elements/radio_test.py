@@ -890,3 +890,21 @@ def test_radio_serde_serialize_returns_formatted_value(
         format_func=str.upper,
     )
     assert serde.serialize(value) == expected
+
+
+def test_radio_invalid_caption_type_raises_error() -> None:
+    """Passing a non-string, non-``None`` caption raises ``StreamlitInvalidParameterTypeError``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.radio("the label", ("a", "b"), captions=[123, "valid"])  # type: ignore[list-item]
+
+    at = AppTest.from_function(script).run()
+
+    assert len(at.exception) == 1
+    assert (
+        at.exception[0].proto.type
+        == "streamlit.errors.StreamlitInvalidParameterTypeError"
+    )
+    assert "captions" in at.exception[0].message

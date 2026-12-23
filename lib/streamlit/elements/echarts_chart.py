@@ -81,11 +81,11 @@ _LOGGER: Final = get_logger(__name__)
 # ``defaultChartWidth`` token is a Vega *view* dimension and does not correspond
 # to any rendered content width, so this is a plain fallback.
 #
-# ``defaultChartHeight`` is ``21.875rem`` and therefore scales with
-# ``theme.baseFontSize``. ``height="content"`` still sends this hard 350px,
-# while ``height="stretch"`` uses the rem-based token as its CSS floor, so the
-# two disagree under a non-default base font size. Moving content-height
-# resolution to the frontend is out of scope for v1.
+# ``defaultChartHeight`` is ``21.875rem``, so it scales with
+# ``theme.baseFontSize``. The ``height="content"`` fallback is a fixed 350px,
+# while a ``height="stretch"`` chart in a parent without a definite height uses
+# the rem-based token as its minimum height. Under a non-default base font
+# size, the two heights differ.
 _DEFAULT_CONTENT_WIDTH: Final = 700
 _DEFAULT_CONTENT_HEIGHT: Final = 350
 
@@ -213,7 +213,9 @@ class EChartsSelectionState(ReadOnlyAttributeDictionary):
         ``data_indices`` is sorted and series-local. For a dataset without
         transforms, it addresses ``dataset.source`` rows. With a ``filter``
         transform, it gives positions among the filtered rows, which keep their
-        source order. For inline series, it addresses ``series.data``. For
+        source order. For inline series, it addresses ``series.data``. In
+        tree, treemap, and sunburst series with nested ``children``, items are
+        numbered depth-first from zero, each parent before its children. For
         graph series, ``data_type="node"`` addresses ``data`` and
         ``data_type="edge"`` addresses ``links``.
 
@@ -1355,10 +1357,16 @@ class EChartsMixin:
               ``pyecharts`` chart sets its own height through ``InitOpts``
               (``pyecharts``' library default is ignored, and ``"100%"`` is
               treated as ``"stretch"``).
-            - ``"stretch"``: The height of the element matches the height of
-              its content or the height of the parent container, whichever is
-              larger. If the element is not in a parent container, the height
-              of the element matches the height of its content.
+            - ``"stretch"``: The height of the element expands to fill the
+              available vertical space in its parent container. When multiple
+              elements with stretch height are in the same vertical container,
+              they share the available vertical space evenly. In a fixed-height
+              container, or a stretch container that fills one, the chart keeps
+              no minimum height and can shrink to zero when the other elements
+              fill the container. Use an integer height to keep the chart
+              visible there. Otherwise, the chart uses its default height
+              (350 pixels at the default font size) and still grows to match
+              a taller sibling.
             - An integer specifying the height in pixels: The element has a
               fixed height.
 
@@ -1373,16 +1381,23 @@ class EChartsMixin:
             ``"default"`` cursor so it doesn't look clickable.
 
             The ``"streamlit"`` theme can be partially customized through the
-            configuration options ``theme.chartCategoricalColors`` and
-            ``theme.chartSequentialColors``. Font configuration options are
-            also applied, and long tooltip numbers are shortened unless you set
-            ``tooltip.valueFormatter`` or ``tooltip.formatter`` (see the
-            formatting note above). Time, value, and log axes hide tick labels
-            that would overlap. To show every label on an axis, add
-            ``"hideOverlap": False`` to its ``axisLabel``. Unstacked bars
-            without negative values get rounded outer corners that scale with
-            the ``theme.baseRadius`` configuration option. To keep square bars,
-            add ``"borderRadius": 0`` to the series' ``itemStyle``.
+            configuration options ``theme.chartCategoricalColors``,
+            ``theme.chartSequentialColors``, and
+            ``theme.chartDivergingColors``. A ``visualMap`` without ``inRange``
+            or ``color`` uses ``theme.chartSequentialColors``, or
+            ``theme.chartDivergingColors`` when every such ``visualMap`` in
+            the chart has a ``min`` and ``max`` centered on zero (for example
+            ``-1`` and ``1``). Selected items are outlined in the theme's text
+            color, except pie slices, which move out of the pie. Font
+            configuration options are also applied, and long tooltip numbers
+            are shortened unless you set ``tooltip.valueFormatter`` or
+            ``tooltip.formatter`` (see the formatting note above). Time, value,
+            and log axes hide tick labels that would overlap. To show every
+            label on an axis, add ``"hideOverlap": False`` to its
+            ``axisLabel``. Unstacked bars without negative values get rounded
+            outer corners that scale with the ``theme.baseRadius``
+            configuration option. To keep square bars, add
+            ``"borderRadius": 0`` to the series' ``itemStyle``.
 
             On a time ``xAxis`` or ``yAxis``, the axis tooltip header and axis
             pointer label show a midnight value as a date (for example
@@ -1455,6 +1470,16 @@ class EChartsMixin:
             reported in ``areas`` and survive resizes. A brush without an
             axis, grid, or geo target only has pixel geometry, so its regions
             are omitted from ``areas`` and dropped when the chart resizes.
+
+            In a heatmap or a scatter plot on a category axis, a click selects
+            every item in that category, for example a whole column of a
+            heatmap, because ECharts selects points by item name and names
+            category-axis items after their category. To select single items,
+            add a column with a unique name per row and point
+            ``encode.itemName`` at it. If the chart has a ``visualMap``, also
+            set ``visualMap.dimension`` to your value column, since a
+            ``visualMap`` maps the last column by default.
+
             Selected data is grouped by series in ``EChartsState.selection.selected``,
             and brush geometry is returned in ``EChartsState.selection.areas``.
             Selections are re-applied visually after reruns. Double-click the

@@ -39,12 +39,18 @@ def run_chart_colors_test_app():
     def page2():
         pass
 
-    st.navigation(
+    page = st.navigation(
         [
             st.Page(page1, title="Page 1", icon=":material/home:"),
             st.Page(page2, title="Page 2", icon=":material/settings:"),
         ]
     )
+
+    # Render the sparklines only on Page 2 so Page 1 snapshots stay unchanged.
+    if page.title == "Page 2":
+        sparkline_data = [3, 7, 4, 9, 6, 8, 5]
+        st.metric("Main sparkline", 5, chart_data=sparkline_data)
+        st.sidebar.metric("Sidebar sparkline", 5, chart_data=sparkline_data)
 
     col1, col2, col3 = st.columns(3)
 

@@ -1,6 +1,8 @@
 ---
 name: sharing-pr-agent-artifacts
 description: Uploads agent-generated artifacts (specs, plans, learnings) to the streamlit.wiki for sharing via PR comments. Use when you have agent artifacts to share with reviewers.
+metadata:
+  internal: "true"
 ---
 
 # Sharing PR agent artifacts

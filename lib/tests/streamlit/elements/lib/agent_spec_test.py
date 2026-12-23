@@ -196,3 +196,9 @@ def test_decode_returns_an_object_and_ignores_malformed_input() -> None:
     assert agent_spec.decode("[]") == {}
     assert agent_spec.decode("null") == {}
     assert agent_spec.decode(None) == {}
+
+
+def test_drops_unset_parameters_inside_tuples() -> None:
+    """Tuples keep positional ``None`` items while dropping unset keys in nested dicts."""
+    decoded = _recorded("widget", items=({"a": 1, "b": None}, None, "x"))
+    assert decoded["props"] == {"items": [{"a": 1}, None, "x"]}

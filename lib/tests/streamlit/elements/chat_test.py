@@ -14,6 +14,9 @@
 
 """chat input and message unit tests."""
 
+import os
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1104,6 +1107,27 @@ class PopUploadFilesTest(DeltaGeneratorTestCase):
             session_id=self.script_run_ctx.session_id, file_ids=["file42"]
         )
         assert remaining == []
+
+    def test_pop_upload_files_path_works_after_record_is_removed(self) -> None:
+        """Test popped chat files still get a path, which is deleted at session end."""
+        temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(tempfile, "tempdir", temp_dir))
+        file_mgr = self.script_run_ctx.uploaded_file_mgr
+        session_id = self.script_run_ctx.session_id
+        file_mgr.add_file(
+            session_id=session_id,
+            file=UploadedFileRec("file42", "notes.txt", "text/plain", b"hello"),
+        )
+        proto = FileUploaderStateProto()
+        proto.uploaded_file_info.add(file_id="file42")
+
+        [uploaded_file] = _pop_upload_files(proto)
+        path = uploaded_file.path
+
+        assert os.path.basename(path) == "notes.txt"
+        assert Path(path).read_bytes() == b"hello"
+        file_mgr.remove_session_files(session_id)
+        assert not os.path.exists(path)
 
     def test_pop_upload_files_skips_missing_records(self) -> None:
         """Test _pop_upload_files skips file infos with no matching record."""

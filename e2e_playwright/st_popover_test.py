@@ -31,6 +31,7 @@ from e2e_playwright.shared.app_utils import (
     expect_markdown,
     get_element_by_key,
     get_popover,
+    get_text_input,
     open_popover,
     reset_hovering,
 )
@@ -658,13 +659,12 @@ def test_selectbox_selection_does_not_dismiss_popover(app: Page):
     """Selecting an option in a React Aria selectbox opened inside a popover must
     not dismiss the popover.
 
-    The selectbox dropdown (migrated to React Aria Components) portals to
-    document.body and is not tagged as a Streamlit overlay root, so it is not
-    matched by the popover's outside-click exclusions. It still does not dismiss
-    the popover because React Aria commits the selection via press events and
-    closes its own dropdown without an outside `click` reaching the popover's
-    document-level handler. This guards that contract for
-    https://github.com/streamlit/streamlit/issues/15959.
+    The selectbox dropdown (React Aria Components) portals to document.body and
+    is not tagged as a Streamlit overlay root, so the popover's DOM-based
+    outside-click exclusions don't match it. It still does not dismiss the
+    popover because the dropdown stays in the popover body's React subtree,
+    and the body marks presses from that subtree as inside. This guards that
+    contract for https://github.com/streamlit/streamlit/issues/15959.
     """
     popover_container = open_popover(app, "popover 3 (with widgets)")
     selectbox = popover_container.get_by_test_id("stSelectbox")
@@ -680,6 +680,31 @@ def test_selectbox_selection_does_not_dismiss_popover(app: Page):
     # The popover must still be open, with the selection committed.
     expect(popover_container).to_be_visible()
     expect(selectbox.locator("input")).to_have_value("b")
+
+
+def test_popover_in_tab_closes_on_tab_switch(app: Page):
+    """Clicking another tab closes a popover opened in the current tab and
+    commits a pending text input value from inside it.
+
+    Regression test for https://github.com/streamlit/streamlit/issues/17901:
+    React Aria stops the tab click's propagation, which must not leave the
+    popover open and pinned to the page corner once its trigger is hidden.
+    """
+    popover_container = open_popover(app, "popover in tab")
+    # Type without pressing Enter, so the value commits only on blur.
+    get_text_input(popover_container, "Tab popover text").locator("input").fill("typed")
+
+    app.get_by_role("tab", name="Other tab").click()
+    wait_for_app_run(app)
+
+    expect(app.get_by_text("Other tab content")).to_be_visible()
+    expect(popover_container).not_to_be_attached()
+    expect_markdown(app, "Tab popover text value: typed")
+
+    # Returning to the tab must not bring the popover back.
+    app.get_by_role("tab", name="Popover tab").click()
+    expect(get_popover(app, "popover in tab")).to_be_visible()
+    expect(popover_container).not_to_be_attached()
 
 
 def test_programmatic_close_does_not_reopen_other_popover(app: Page):
@@ -741,9 +766,9 @@ def test_wrap_false_truncates_sets_title_and_keeps_chevron(app: Page):
 def test_popover_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """Capture all four presets together so relative-height regressions are visible."""
+    """Capture all size presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "popover_sizes")
-    expect(size_row.get_by_test_id("stPopover")).to_have_count(4)
+    expect(size_row.get_by_test_id("stPopover")).to_have_count(3)
     assert_snapshot(size_row, name="st_popover-sizes")
 
 

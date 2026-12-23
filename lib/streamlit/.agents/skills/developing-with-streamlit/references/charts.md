@@ -57,7 +57,7 @@ Prefer one charting library per page, and ideally across the app. Libraries diff
 - The built-in charts and `st.altair_chart` are both Vega-based and share one look, so mixing those two is fine.
 - In an existing app with Vega-based charts, a small change can stay in that engine. Move the page to `st.echarts_chart` when you rework its charts.
 - Sparklines in `st.metric` and dataframe chart columns are fine next to either engine.
-- Keep the default `theme="streamlit"` so every chart uses the app's fonts and chart colors. Set the palette with `theme.chartCategoricalColors` and `theme.chartSequentialColors` in `config.toml` (see [theme.md](theme.md)), not per chart.
+- Keep the default `theme="streamlit"` so every chart uses the app's fonts and chart colors. Set the palette with `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and `theme.chartDivergingColors` in `config.toml` (see [theme.md](theme.md)), not per chart.
 
 ## Accessible names (`alt`)
 
@@ -113,9 +113,13 @@ Streamlit does not send the dataframe index, so call `df.reset_index()` to plot 
 - **Numbers on a category axis are positions.** A marker at `{"xAxis": 2023}` means category index 2023 (0-based), not the label `2023`, so a year axis drops it. Pass labels as strings, and cast numeric category columns such as years with `.astype(str)`.
 - **Text in the option is plain text.** Markdown doesn't render in `title.text` or labels. Put formatted copy in `st.markdown` next to the chart.
 - **Leave bar corners to the theme.** Unstacked bars without negative values get rounded outer corners that follow `theme.baseRadius`, so don't copy a fixed `itemStyle.borderRadius` from ECharts examples. For square bars, set `"borderRadius": 0`.
+- **Center signed color scales on zero.** For correlations, returns, or deltas, give the `visualMap` a symmetric range (`"min": -1, "max": 1`, or `-m` and `m` from the data) and no `inRange` colors. The theme then uses `theme.chartDivergingColors`, from negative to positive, if every such `visualMap` in the chart is centered on zero; otherwise they all use the sequential palette. Don't copy palette hex codes into `inRange.color`, because they won't follow the app theme.
+- **Separate stacked bars only when they're wide.** Pie slices, sunburst segments, funnel stages, and heatmap cells get background gaps from the theme; stacked bars don't. For gaps between stacked segments, set `"itemStyle": {"borderColor": "transparent", "borderWidth": 1}` on each stacked series. It works in light and dark mode, unlike a background hex color. Skip it on dense charts: ECharts insets every side of a bar by the border width, so narrow bars disappear.
+- **Color sankey nodes by identity to match other charts.** Nodes take the sequential palette by value, so the smallest can be pale. Set `itemStyle.color` on each node in `series.data`; `"lineStyle": {"color": "source"}` then tints each link like its source node.
 - **Annotate with mark components.** `markLine` draws a milestone at an x-axis value (on a category axis, the category label), and `markArea` shades a range such as forecast months. Add them to a data series: the theme draws a dashed line in a faded `textColor` and a faint neutral band in both light and dark mode. For a colored mark, set `itemStyle.color` on the `markLine` or `markArea` (a series' own `color` or `itemStyle.color` also carries over to its marks), for example for per-series averages in a multi-series chart. Leave the mark labels' `color` unset so their text contrasts with the light and dark theme, and place a `markArea` label at `"position": "top"`, because ECharts draws light text inside a translucent area. `itemStyle.decal` hatches projected or estimated bars.
 - **Updates animate.** When a rerun changes the data, values move from the old to the new state, and `universalTransition` on a series morphs between chart types. Give an `on_select` chart a `key`; without one, each data change remounts it and replays the entry animation.
 - **Size horizontal bars by category count.** `height="content"` is a fixed 350 pixels, which squeezes many bars and hides labels. Use about `height=60 + 22 * df["category"].nunique()`.
+- **Adjust narrow charts with `media`.** When labels or margins that fit a desktop overlap on a phone, pass `{"baseOption": option, "media": [{"query": {"maxWidth": 520}, "option": {"series": [{"label": {"fontSize": 10}}]}}, {"option": {"series": [{"label": {"fontSize": 12}}]}}]}`. The query compares the chart's width, not the viewport's. The last entry has no query and restores the wide layout when the chart grows again, so repeat every changed option there.
 
 ECharts has no Vega-style `color=` field, so pivot long-format data (one row per group and x value) to one wide dataframe and draw a series per column. In a selection, `series_name` is the column and `data_indices` are rows of the wide dataframe.
 
@@ -144,6 +148,29 @@ event = st.echarts_chart(
 )
 for s in event.selection.selected:
     st.dataframe(wide.iloc[s["data_indices"]][["quarter", s["series_name"]]])
+```
+
+ECharts assigns palette colors by series position, so a filter that removes a series recolors the ones after it. To keep each category's color, draw one series per known category in a fixed order and hide the filtered-out ones through the legend, which also removes them from the tooltip:
+
+```python
+wide = (
+    df[df["app"].isin(selected_apps)]
+    .pivot(index="quarter", columns="app", values="sessions")
+    .reindex(columns=ALL_APPS)  # Filtered-out apps become empty columns
+    .reset_index()
+)
+shown = [app for app in ALL_APPS if app in selected_apps]
+option = {
+    "legend": {"data": shown, "selected": {app: app in shown for app in ALL_APPS}},
+    "tooltip": {"trigger": "axis"},
+    "dataset": {"source": wide},
+    "xAxis": {"type": "category"},
+    "yAxis": {},
+    "series": [
+        {"type": "line", "name": app, "encode": {"x": "quarter", "y": app}}
+        for app in ALL_APPS
+    ],
+}
 ```
 
 When groups don't share x values (for example, scatter points), keep the one dataset and add a dataset per group with `{"transform": {"type": "filter", "config": {"dimension": "app", "=": app}}}`, pointing each series at it with `datasetIndex` and setting `"name": app`. Map a selection back with the same filter in pandas: `df[df["app"] == s["series_name"]].iloc[s["data_indices"]]`.
@@ -305,8 +332,12 @@ date_range = event.selection.brush  # {"month": [start, end]} once the user brus
 ```
 
 - **ECharts needs the selection keys in the spec.** `st.echarts_chart` has no `selection_mode` parameter. With `on_select` alone, the chart never returns a selection, and Streamlit logs a warning.
-- ECharts `data_indices` are series-local and address `dataset.source` rows (without transforms) or `series.data`. With a dataset `filter` transform, they are positions among the filtered rows, so apply the same filter in pandas before indexing (see [Apache ECharts](#apache-echarts)). Graph and sankey series report nodes and edges as separate groups (`data_type` `"node"` / `"edge"`), which makes ECharts the choice for click-through on network and flow charts.
-- Target an axis on an ECharts brush (`"brush": {"xAxisIndex": "all"}`) so its regions appear in `areas`.
+- The theme outlines a selected ECharts item in the text color, 2px on heatmap cells, funnel stages, sunburst segments, and treemap tiles; a selected pie slice moves out instead. Don't copy a fixed `select.itemStyle.borderColor` from examples. On treemaps and sunbursts, set `"nodeClick": False` so a click selects the node instead of zooming into it.
+- ECharts `data_indices` are series-local and address `dataset.source` rows (without transforms) or `series.data`. With a dataset `filter` transform, they are positions among the filtered rows, so apply the same filter in pandas before indexing (see [Apache ECharts](#apache-echarts)). In tree, treemap, and sunburst series with nested `children`, items are numbered depth-first from zero, each parent before its children. Graph and sankey series report nodes and edges as separate groups (`data_type` `"node"` / `"edge"`), which makes ECharts the choice for click-through on network and flow charts.
+- ECharts selects points by name, and items on a category axis are named after their category, so a click on a heatmap cell or a category-axis scatter point selects the whole category. Add a unique name column (`df["cell"] = df["day"] + ", " + df["slot"]`), set `"itemName": "cell"` in the series `encode`, and set the `visualMap` `dimension` to the value column (`"dimension": "visits"`), since a `visualMap` maps the last column by default.
+- Target an axis on an ECharts brush so its regions appear in `areas`, and limit its tools to the ones you handle: `"brush": {"xAxisIndex": "all", "toolbox": ["lineX", "clear"]}`. Dragging selects only after the user picks a brush tool in the chart's top-right corner, so mention it in the card caption.
+- Brushed line series appear only in `areas`, never in `selected`; bar and scatter series appear in both. With `lineX` on a time axis, `coord_range` is a start and end in epoch milliseconds: `pd.to_datetime(area["coord_range"], unit="ms")`.
+- Clicking a selected ECharts item again deselects it, and double-clicking the chart clears all selections and brushes. Python can't set or clear a chart selection; to clear one, for example from a **Reset** button, change the chart's `key`, which redraws the chart.
 - Set `key` on Altair, Vega-Lite, ECharts, and pydeck charts to keep a selection when the data changes. Without a key, any change to the chart resets it. Plotly selections reset whenever the figure changes, even with a key.
 - Import `VegaLiteState`, `EChartsState`, `PlotlyState`, and `PydeckState` from `streamlit.typing` to annotate the returned event.
 
@@ -343,6 +374,7 @@ Don't reach for Plotly or Matplotlib for ordinary 2D charts. `st.echarts_chart` 
 ## Maps and diagrams
 
 - **`st.map`** draws points on a basemap that follows the app theme, with no token needed. `size=` is a radius in meters (default 100), not pixels, so scale a quantity such as population to a sensible radius first. It auto-detects only `lat`/`latitude` and `lon`/`longitude` columns (or their uppercase forms); for other names, pass the matching `latitude=` or `longitude=`, such as `longitude="lng"`. Move to **`st.pydeck_chart`** for polygons, arcs, hexagons, heatmaps, 3D, tooltips, multiple layers, or selections.
+- **`st.pydeck_chart`**: pass `map_style=None` to `pdk.Deck` so the basemap follows the app theme; pydeck's default is always dark. pydeck sends string layer arguments as expressions, so wrap constants: `width_units=pdk.types.String("pixels")`. With plain `"pixels"`, deck.gl ignores the unit and draws far too wide lines.
 - **`st.mermaid_chart`** draws flowcharts, sequence diagrams, ER models, and other Mermaid diagrams, themed for light and dark. A ```` ```mermaid ```` fence in `st.markdown` works too (see [markdown.md](markdown.md)).
 - **`st.graphviz_chart`** is for diagrams that need Graphviz layout engines or clusters. It doesn't theme colors, so set node, edge, and font colors explicitly for dark themes. Prefer `st.mermaid_chart` otherwise.
 

@@ -147,6 +147,16 @@ def test_click_calls_callback(app: Page):
     expect_markdown(app, "kwarg value: 2")
 
 
+def test_self_disabling_button_returns_true(app: Page):
+    """A button that disables itself in on_click still reports its click."""
+    expect_markdown(app, "self-disabling returned: False")
+
+    click_button(app, "Self-disabling button")
+
+    expect_markdown(app, "self-disabling returned: True")
+    expect(get_button(app, "Self-disabling button")).to_be_disabled()
+
+
 def test_click_increment_count(app: Page):
     click_button(app, "button 1")
     expect_markdown(app, "times clicked: 1")
@@ -449,9 +459,9 @@ def test_wrap_false_keeps_icon_and_shortcut_visible(app: Page):
 def test_button_size_presets_match_snapshot(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):
-    """Capture all four presets together so relative-height regressions are visible."""
+    """Capture all size presets together so relative-height regressions are visible."""
     size_row = get_element_by_key(themed_app, "button_sizes")
-    expect(size_row.get_by_test_id("stButton")).to_have_count(4)
+    expect(size_row.get_by_test_id("stButton")).to_have_count(3)
     assert_snapshot(size_row, name="st_button-sizes")
 
 

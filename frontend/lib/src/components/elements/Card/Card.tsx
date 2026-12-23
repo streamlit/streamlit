@@ -24,6 +24,8 @@ import {
   useState,
 } from "react"
 
+import { getContrast, getLuminance, lighten } from "color2k"
+
 import type { Block as BlockProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 
@@ -44,7 +46,10 @@ import TooltipIcon, {
 } from "~lib/components/shared/TooltipIcon/TooltipIcon"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
-import { computeDerivedColors } from "~lib/theme/getColors"
+import {
+  computeDerivedColors,
+  hasLightBackgroundColor,
+} from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 
 import {
@@ -81,32 +86,41 @@ export interface CardProps {
   body: ReactNode
 }
 
+/** How much lighter an elevated card is than its surroundings in dark themes. */
+const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
+
 /**
- * Theme for the contents of a filled card.
+ * Dark-theme surface colors for an elevated card and its contents.
  *
- * The card paints the secondary background of its immediate theme context.
- * Its children swap the background and secondary background, so elements that
- * normally sit on the background stay distinguishable on the card. A nested
- * filled card swaps again.
- *
- * The dataframe header and code block backgrounds are close to the secondary
- * background, which is the card's fill. They use the swapped secondary
- * background so they stay visible on the card, even when a theme sets them.
+ * `StyledCard` paints the lightened `bgColor`, and charts inside adapt to it.
+ * A nested elevated card lightens again. Other surfaces keep their contrast:
+ * - `secondaryBg` (input fills and other secondary surfaces) takes the
+ *   surrounding background, so the focus border keeps 3:1 against inputs.
+ * - Code blocks take the darker of their own and the surrounding background,
+ *   so they stay visible and syntax comments keep 4.5:1. A code background
+ *   that is lighter than its surroundings stays if the surrounding background
+ *   would leave the code text below 4.5:1.
+ * - The dataframe header background is unchanged.
  */
-function createCardBackgroundTheme(theme: EmotionTheme): EmotionTheme {
-  const colors = {
-    ...theme.colors,
-    bgColor: theme.colors.secondaryBg,
-    secondaryBg: theme.colors.bgColor,
+function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
+  const { colors } = theme
+  const isCodeBackgroundDarker =
+    getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
+  const canUseSurroundingForCode =
+    getContrast(colors.codeTextColor, colors.bgColor) >= 4.5
+  const codeBackgroundColor =
+    isCodeBackgroundDarker || !canUseSurroundingForCode
+      ? colors.codeBackgroundColor
+      : colors.bgColor
+  const surfaceColors = {
+    ...colors,
+    bgColor: lighten(colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
+    secondaryBg: colors.bgColor,
+    codeBackgroundColor,
   }
   return {
     ...theme,
-    colors: {
-      ...colors,
-      ...computeDerivedColors(colors),
-      dataframeHeaderBackgroundColor: colors.secondaryBg,
-      codeBackgroundColor: colors.secondaryBg,
-    },
+    colors: { ...surfaceColors, ...computeDerivedColors(surfaceColors) },
   }
 }
 
@@ -121,8 +135,15 @@ const Card = ({
   headerExtras,
   body,
 }: CardProps): ReactElement => {
-  const { label, icon, caption, help, border, background } = element
+  const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
+  const cardTheme = useMemo(
+    () =>
+      elevated && !hasLightBackgroundColor(theme)
+        ? createElevatedDarkCardTheme(theme)
+        : theme,
+    [elevated, theme]
+  )
   const parentContext = useContext(FlexContext)
   const baseId = useId()
   const labelId = `${baseId}-label`
@@ -135,11 +156,6 @@ const Card = ({
   )
   const { titleRef: captionRef, labelTextRef: captionTextRef } =
     useLabelTitleTooltip(hasCaption, caption)
-
-  const contentTheme = useMemo(
-    () => (background ? createCardBackgroundTheme(theme) : theme),
-    [background, theme]
-  )
 
   // Body toolbars sit beside their element so they can't cover the header. A
   // fixed-height card limits them to its scroll body, so a bar hides once its
@@ -232,7 +248,7 @@ const Card = ({
         </StyledCardTitleCluster>
         {notNullOrUndefined(headerExtras) && (
           <StyledCardHeaderExtras data-testid="stCardHeaderExtras">
-            <DefaultButtonSizeContext.Provider value="xsmall">
+            <DefaultButtonSizeContext.Provider value="small">
               {headerExtras}
             </DefaultButtonSizeContext.Provider>
           </StyledCardHeaderExtras>
@@ -242,17 +258,17 @@ const Card = ({
   )
 
   return (
-    <StyledCard
-      role="group"
-      aria-labelledby={labelId}
-      aria-describedby={hasCaption ? captionId : undefined}
-      className="stCard"
-      data-testid="stCard"
-      hasBorder={border}
-      hasBackground={background}
-      isStale={isStale}
-    >
-      <ThemeProvider theme={contentTheme}>
+    <ThemeProvider theme={cardTheme}>
+      <StyledCard
+        role="group"
+        aria-labelledby={labelId}
+        aria-describedby={hasCaption ? captionId : undefined}
+        className="stCard"
+        data-testid="stCard"
+        hasBorder={border}
+        isElevated={elevated}
+        isStale={isStale}
+      >
         {headerContent}
         {hasFixedHeight ? (
           <StyledCardScrollBody
@@ -264,8 +280,8 @@ const Card = ({
         ) : (
           bodyContent
         )}
-      </ThemeProvider>
-    </StyledCard>
+      </StyledCard>
+    </ThemeProvider>
   )
 }
 

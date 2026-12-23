@@ -23,6 +23,8 @@ import type { TopLevelSpec } from "vega-lite"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
+import { useVegaTooltipRule } from "~lib/components/elements/ArrowVegaLiteChart/useVegaTooltipRule"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import type { EmotionTheme } from "~lib/theme/types"
 
@@ -221,6 +223,12 @@ function StatisticsChart({
     () => createPopoverTooltipStyles(theme),
     [theme]
   )
+  useHideVegaTooltipOnTouchScroll()
+  const hasHistogram =
+    (statistics.type === "numeric" || statistics.type === "datetime") &&
+    statistics.histogram.length > 0
+  const { tooltipRuleKey, onPointerEnter: handleTooltipPointerEnter } =
+    useVegaTooltipRule(hasHistogram)
 
   useEffect(() => {
     if (!chartRef.current) return
@@ -342,14 +350,15 @@ function StatisticsChart({
   return (
     <>
       {/*
-       * Global styles raise the z-index of #vg-tooltip-element for all Vega charts
-       * while this component is mounted. This is a global side effect, but only one
-       * tooltip is visible at a time, and the elevated z-index is required for tooltips
-       * to appear above the column menu portal. See createPopoverTooltipStyles() for details.
+       * Styles the shared Vega tooltip with this chart's theme and raises it
+       * above the column menu portal (see createPopoverTooltipStyles()). The
+       * rule applies on mount and whenever the pointer enters the histogram;
+       * other Vega charts reclaim it on hover.
        */}
-      <Global styles={tooltipStyles} />
+      <Global key={tooltipRuleKey} styles={tooltipStyles} />
       <StyledStatisticsChart
         ref={chartRef}
+        onPointerEnter={handleTooltipPointerEnter}
         data-testid="stDataFrameStatisticsChart"
         aria-label={chartLabel}
         role="img"

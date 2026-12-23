@@ -22,8 +22,6 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-import click
-
 from streamlit import (
     cli_util,
     config,
@@ -256,7 +254,17 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
     # variable names.
     try:
         config._validate_env_vars()
-    except click.ClickException as exc:
+    except Exception as exc:
+        # Import click only after a failure: the ASGI lifespan of `st.App` calls
+        # this function and must not need the CLI library. Config imports click
+        # before it raises a Click error, so if click isn't loaded, `exc` isn't
+        # a Click error and is re-raised unchanged.
+        if "click" not in sys.modules:
+            raise
+        import click
+
+        if not isinstance(exc, click.ClickException):
+            raise
         raise RuntimeError(exc.format_message()) from None
 
     _initialize_mimetypes()
@@ -395,23 +403,13 @@ def _print_url(is_running_hello: bool) -> None:
 
 
 def _maybe_print_skills_recommendation() -> None:
-    """Recommend installing Streamlit agent skills when starting an app.
+    """Print a tip to run ``streamlit skills`` when an app starts.
 
-    The message is only shown for interactive (non-headless) sessions where the
-    skills are not already installed. It points users to ``streamlit skills`` so
-    AI coding assistants can build and debug their apps more effectively.
+    ``skills.should_recommend_skills_in_console`` decides whether it prints.
     """
-    if config.get_option("server.headless"):
-        # Don't advertise in headless mode (e.g. deployments, CI).
-        return
-
-    if config.get_option("logger.hideWelcomeMessage"):
-        return
-
     from streamlit.web import skills
 
-    if skills.are_skills_installed():
-        # Skills are already installed - nothing to recommend.
+    if not skills.should_recommend_skills_in_console():
         return
 
     skills_command = cli_util.style_for_cli("streamlit skills", fg="cyan", bold=True)

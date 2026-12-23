@@ -47,6 +47,7 @@ from streamlit.runtime.caching.cache_data_api import (
     get_data_cache_stats_provider,
 )
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import CacheMissClassification
 from streamlit.runtime.caching.cached_message_replay import (
     CachedResult,
     ElementMsgData,
@@ -85,6 +86,7 @@ from tests.testutil import create_mock_script_run_ctx, patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 def as_cached_result(value: Any) -> CachedResult:
@@ -1593,6 +1595,20 @@ def test_data_cache_get_stats_is_empty_without_stats_provider_storage() -> None:
     assert cache.get_stats() == {}
 
 
+def test_data_cache_classify_miss_returns_new_for_non_memory_storage() -> None:
+    """A ``DataCache`` backed by non-wrapper storage classifies misses as ``"new"``."""
+    cache: DataCache[Any] = DataCache(
+        key="custom_storage",
+        storage=DummyCacheStorage(),
+        persist=None,
+        max_entries=None,
+        ttl_seconds=None,
+        display_name="custom_storage",
+    )
+
+    assert cache.classify_miss("vk") == CacheMissClassification("new")
+
+
 @pytest.mark.usefixtures("memory_runtime")
 @pytest.mark.parametrize(
     "clear_key",
@@ -1622,3 +1638,51 @@ def test_write_result_if_current_discards_result_cleared_during_pickle(
         )
 
     mock_set.assert_not_called()
+
+
+def test_session_scoped_disk_cache_keeps_sessions_apart(tmp_path: Path) -> None:
+    """Session-scoped caches persisted to disk keep each session's files apart: a
+    session neither reads nor clears another session's persisted entries."""
+    add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
+    original_runtime = Runtime._instance
+    mock_runtime = MagicMock(spec=Runtime)
+    mock_runtime.cache_storage_manager = LocalDiskCacheStorageManager()
+    Runtime._instance = mock_runtime
+    params = {**_COMMON_CACHE_PARAMS, "persist": "disk"}
+
+    def get_session_cache(session_id: str) -> DataCache[Any]:
+        with patch(
+            "streamlit.runtime.caching.cache_data_api.get_session_id_or_throw",
+            return_value=session_id,
+        ):
+            return _data_caches.get_cache(key="report", scope="session", **params)
+
+    try:
+        with patch(
+            "streamlit.runtime.caching.storage.local_disk_cache_storage."
+            "get_cache_folder_path",
+            return_value=str(tmp_path),
+        ):
+            try:
+                first = get_session_cache("first")
+                first.write_result("vk", "first's data", [])
+                second = get_session_cache("second")
+                with pytest.raises(CacheKeyNotFoundError):
+                    second.read_result("vk")
+                second.write_result("vk", "second's data", [])
+                assert len(list(tmp_path.glob("*.memo"))) == 2
+
+                clear_session_cache("first")
+                # A miss that finishes after its session ended writes no file
+                # that nothing would clear.
+                first.write_result("late", "first's late data", [])
+
+                assert len(list(tmp_path.glob("*.memo"))) == 1
+                assert second.read_result("vk").value == "second's data"
+                clear_session_cache("second")
+                assert not list(tmp_path.glob("*.memo"))
+            finally:
+                clear_session_cache("first")
+                clear_session_cache("second")
+    finally:
+        Runtime._instance = original_runtime

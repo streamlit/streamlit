@@ -198,14 +198,16 @@ export const getStep = ({
 }
 
 // State management callbacks for useBasicWidgetState
+
+/**
+ * Read widget state from `double_value`, the field the server registers for
+ * both INT and FLOAT inputs. Server safe-integer bounds keep integers exact.
+ */
 export function getStateFromWidgetMgr(
   widgetMgr: WidgetStateManager,
   element: NumberInputProto
 ): number | null | undefined {
-  const isIntData = element.dataType === NumberInputProto.DataType.INT
-  return isIntData
-    ? widgetMgr.getIntValue(element)
-    : widgetMgr.getDoubleValue(element)
+  return widgetMgr.getDoubleValue(element)
 }
 
 export function getDefaultStateFromProto(
@@ -236,14 +238,5 @@ export function updateWidgetMgrState(
     ...(element.ignoreRerun ? { triggerRerun: false } : {}),
   }
 
-  switch (element.dataType) {
-    case NumberInputProto.DataType.INT:
-      widgetMgr.setIntValue(element.id, vws.value, update)
-      break
-    case NumberInputProto.DataType.FLOAT:
-      widgetMgr.setDoubleValue(element.id, vws.value, update)
-      break
-    default:
-      throw new Error("Invalid data type")
-  }
+  widgetMgr.setDoubleValue(element.id, vws.value, update)
 }

@@ -1318,6 +1318,15 @@ _create_option(
         The interval (in seconds) at which the server pings the client to keep
         the websocket connection alive.
 
+        If this is not set, the server pings every 30 seconds. The pings keep
+        proxies and load balancers from closing an idle connection, so the
+        interval must be shorter than their idle timeouts. Pings don't extend
+        a limit on the total duration of a request or connection.
+
+        This option applies to Streamlit's built-in server. An `st.App` served
+        by another ASGI server, such as `uvicorn`, uses that server's ping
+        setting.
+
         The default value should work for most deployments. However, if you're
         experiencing frequent disconnections in certain proxy setups (e.g.,
         "Connection error" messages), you may want to try adjusting this value.
@@ -1344,12 +1353,21 @@ _create_option(
     description="""
         TTL in seconds for sessions whose websockets have been disconnected.
 
-        The server may choose to clean up session state, uploaded files, etc
-        for a given session with no active websocket connection at any point
-        after this time has passed. If you are using load balancing or
-        replication in your deployment, you must enable session stickiness
-        in your proxy to guarantee reconnection to the existing session. For
-        more information, see https://docs.streamlit.io/replication.
+        A browser that reconnects within this time keeps its session state,
+        uploaded files, and session-scoped caches. The server asks a script run
+        that was in progress when the connection closed to stop, which takes
+        effect at its next Streamlit command, and the script reruns after the
+        browser reconnects.
+
+        Once this time has passed, the server shuts the session down and
+        releases its session state, uploaded files, and session-scoped caches.
+        The server keeps at most 128 disconnected sessions. When it's full, it
+        shuts down the least recently used one before its time is up.
+
+        If you are using load balancing or replication in your deployment, you
+        must enable session stickiness in your proxy to guarantee reconnection
+        to the existing session. For more information, see
+        https://docs.streamlit.io/replication.
     """,
     default_val=120,
     type_=int,
@@ -1787,7 +1805,10 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Red color used in the basic color palette.
+        Red color used in the basic color palette. Charts with the default
+        Streamlit theme also use it for falling candlesticks in
+        `st.echarts_chart` and `st.plotly_chart` and for decreasing steps in
+        Plotly waterfall charts.
 
         By default, this is #d94a57 for the light theme and #f2919a for the
         dark theme.
@@ -1879,7 +1900,10 @@ _create_theme_options(
         CustomThemeCategories.DARK_SIDEBAR,
     ],
     description="""
-        Green color used in the basic color palette.
+        Green color used in the basic color palette. Charts with the default
+        Streamlit theme also use it for rising candlesticks in
+        `st.echarts_chart` and `st.plotly_chart` and for increasing steps in
+        Plotly waterfall charts.
 
         By default, this is #079464 for the light theme and #7ed5b0 for the
         dark theme.
@@ -2994,7 +3018,8 @@ _create_theme_options(
 
         The ten colors create a diverging color scale, typically used for data
         with a meaningful midpoint. These colors apply to Plotly, Altair, and
-        Vega-Lite charts.
+        Vega-Lite charts. ECharts charts with the Streamlit theme use them for
+        visual maps whose range is centered on zero.
 
         Invalid color strings are skipped. If there are not exactly ten
         valid colors specified, Streamlit uses a default set of colors.
@@ -3192,8 +3217,6 @@ def _update_config_with_env_vars(
     reload, an option keeps the value it previously loaded from the same
     variable, if any. Otherwise it keeps its config file or default value.
     """
-    import click
-
     for opt_name, opt_val in config_options.items():
         env_var_value = os.environ.get(opt_val.env_var)
         if opt_val.sensitive:
@@ -3203,6 +3226,10 @@ def _update_config_with_env_vars(
 
         if not env_var_value or opt_name in overridden_keys:
             continue
+        # Import click only once a value needs converting, so a config parse
+        # without STREAMLIT_* variables does not depend on the CLI library.
+        import click
+
         try:
             converted_value = _convert_env_var_value(opt_val, env_var_value)
         except click.BadParameter as exc:

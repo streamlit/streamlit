@@ -1343,6 +1343,33 @@ describe("useEChartsSelections", () => {
     expect(widgetMgr.setStringValue).toHaveBeenCalledTimes(1)
   })
 
+  it("persists raw treemap indices but reports data positions", () => {
+    const element = createElement()
+    element.spec = JSON.stringify({ series: [{ type: "treemap" }] })
+    const { result } = renderHook(() =>
+      useEChartsSelections(element, widgetMgr)
+    )
+    const chart = createFakeChart()
+    const selected = [{ seriesIndex: 0, dataIndex: [2] }]
+    act(() => {
+      result.current.bindSelections(chart)
+      chart.trigger("selectchanged", { selected })
+    })
+    flush()
+
+    // Restoring dispatches the persisted indices back to ECharts.
+    expect(widgetMgr.setElementState).toHaveBeenCalledWith(
+      "chart-id",
+      "selectedPoints",
+      selected
+    )
+    expect(widgetMgr.setStringValue).toHaveBeenCalledWith(
+      "chart-id",
+      expect.stringContaining('"data_indices":[1]'),
+      expect.anything()
+    )
+  })
+
   it("emits the deduplicated union of native and brush selections", () => {
     const { result } = renderHook(() =>
       useEChartsSelections(createElement(), widgetMgr)
@@ -1992,6 +2019,99 @@ describe("useEChartsSelections", () => {
           vi.advanceTimersByTime(10_000 + DEBOUNCE_TIME_MS)
         })
         expect(widgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+      } finally {
+        chart.dispose()
+      }
+    }
+  )
+
+  // The last column counts the empty snapshots ECharts delivers: `setTheme`
+  // fires one at once with the default throttle, and the restore cancels the
+  // one a debounced brush schedules.
+  it.each([
+    ["ECharts' default brush throttle", {}, 1],
+    ["a debounced brush", { throttleType: "debounce", throttleDelay: 300 }, 0],
+  ])(
+    "keeps an active brush through setTheme with %s",
+    (_label, throttle, expectedEmptySnapshots) => {
+      const chart = echarts.init(null, null, {
+        renderer: "svg",
+        ssr: true,
+        width: 600,
+        height: 400,
+      })
+      try {
+        chart.setOption({
+          animation: false,
+          xAxis: { type: "value", min: 0, max: 10 },
+          yAxis: { type: "value", min: 0, max: 10 },
+          brush: { xAxisIndex: "all", yAxisIndex: "all", ...throttle },
+          series: {
+            type: "scatter",
+            data: [
+              [1, 1],
+              [2, 2],
+              [8, 8],
+            ],
+          },
+        })
+        const brush = createBrushSelection({
+          areas: [
+            {
+              brushType: "rect",
+              coordRange: [
+                [0, 3],
+                [0, 3],
+              ],
+              xAxisIndex: 0,
+              yAxisIndex: 0,
+            },
+          ],
+          selected: [{ seriesIndex: 0, dataIndex: [0, 1] }],
+        })
+        widgetMgr.getElementState.mockImplementation(
+          (_id: string, key: string) =>
+            key === "brushSelection" ? [brush] : undefined
+        )
+        // Seed a non-empty committed value so clearing the brush would call
+        // setStringValue.
+        widgetMgr.getStringValue.mockReturnValue("committed brush selection")
+        const emptyBrushSnapshots: unknown[] = []
+        chart.on("brushSelected", (raw: unknown) => {
+          const { batch } = raw as { batch?: Array<{ areas?: unknown[] }> }
+          if (batch?.every(item => (item.areas ?? []).length === 0) === true) {
+            emptyBrushSnapshots.push(raw)
+          }
+        })
+        const { result } = renderHook(() =>
+          useEChartsSelections(createElement(), widgetMgr)
+        )
+        act(() => {
+          result.current.bindSelections(chart)
+          result.current.restoreSelection(chart)
+        })
+        flush()
+        widgetMgr.setElementState.mockClear()
+
+        act(() => {
+          result.current.runWithoutSelectionEvents(() => {
+            chart.setTheme({ color: ["#ff0000"] })
+          })
+          result.current.restoreSelection(chart)
+        })
+        act(() => {
+          vi.advanceTimersByTime(1_000)
+        })
+
+        expect(emptyBrushSnapshots).toHaveLength(expectedEmptySnapshots)
+        // Neither the widget value nor the persisted brush is cleared, and the
+        // brush is drawn again.
+        expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+        expect(widgetMgr.setElementState).not.toHaveBeenCalled()
+        const brushModel = readBrushModel(chart) as unknown as {
+          areas: unknown[]
+        }
+        expect(brushModel.areas).toHaveLength(1)
       } finally {
         chart.dispose()
       }

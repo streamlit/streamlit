@@ -86,8 +86,7 @@ describe("Button element", () => {
 
   describe("controlSize", () => {
     const expectedMinHeights = {
-      xsmall: lightTheme.emotion.sizes.buttonHeightXSmall,
-      small: lightTheme.emotion.sizes.buttonHeightSmall,
+      small: lightTheme.emotion.sizes.smallElementHeight,
       medium: lightTheme.emotion.sizes.buttonHeightMedium,
       large: lightTheme.emotion.sizes.minElementHeight,
     } as const
@@ -113,8 +112,7 @@ describe("Button element", () => {
 
     it("matches the public rem height for each control size", () => {
       expect(expectedMinHeights).toEqual({
-        xsmall: "1.5rem",
-        small: "1.75rem",
+        small: "1.5rem",
         medium: "2rem",
         large: "2.5rem",
       })
@@ -138,50 +136,45 @@ describe("Button element", () => {
       )
     })
 
-    it.each(["xsmall", "small"] as const)(
-      "removes vertical padding for %s",
-      controlSize => {
-        const { spacing } = lightTheme.emotion
-        render(
-          <BaseButton
-            {...getProps({
-              size: BaseButtonSize.SMALL,
-              controlSize,
-            })}
-          >
-            Hello
-          </BaseButton>
-        )
+    it("removes vertical padding for small", () => {
+      const { spacing } = lightTheme.emotion
+      render(
+        <BaseButton
+          {...getProps({
+            size: BaseButtonSize.SMALL,
+            controlSize: "small",
+          })}
+        >
+          Hello
+        </BaseButton>
+      )
 
-        const button = screen.getByRole("button")
-        expect(button).toHaveStyle(`padding-block: ${spacing.none}`)
-        expect(button).toHaveStyle(`padding-inline: ${spacing.sm}`)
-      }
-    )
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle(`padding-block: ${spacing.none}`)
+      expect(button).toHaveStyle(`padding-inline: ${spacing.sm}`)
+    })
 
-    it.each(["xsmall", "small"] as const)(
-      "uses block-level flex for %s to avoid extra wrapper height",
-      controlSize => {
-        render(<BaseButton {...getProps({ controlSize })}>Hello</BaseButton>)
+    it("uses block-level flex for small to avoid extra wrapper height", () => {
+      render(
+        <BaseButton {...getProps({ controlSize: "small" })}>Hello</BaseButton>
+      )
 
-        const button = screen.getByRole("button")
-        expect(button).toHaveStyle("display: flex")
-        expect(button).toHaveStyle("width: fit-content")
-      }
-    )
+      const button = screen.getByRole("button")
+      expect(button).toHaveStyle("display: flex")
+      expect(button).toHaveStyle("width: fit-content")
+    })
 
-    it.each(["xsmall", "small"] as const)(
-      "keeps the full container width for %s",
-      controlSize => {
-        render(
-          <BaseButton {...getProps({ controlSize, containerWidth: true })}>
-            Hello
-          </BaseButton>
-        )
+    it("keeps the full container width for small", () => {
+      render(
+        <BaseButton
+          {...getProps({ controlSize: "small", containerWidth: true })}
+        >
+          Hello
+        </BaseButton>
+      )
 
-        expect(screen.getByRole("button")).toHaveStyle("width: 100%")
-      }
-    )
+      expect(screen.getByRole("button")).toHaveStyle("width: 100%")
+    })
 
     it.each(["medium", "large"] as const)(
       "keeps the inline-flex display for %s",

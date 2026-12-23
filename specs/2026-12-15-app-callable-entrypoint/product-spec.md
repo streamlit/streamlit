@@ -15,8 +15,7 @@ combined with `App.run()`, single-file Python-executable Streamlit apps (`python
 
 > [!NOTE]
 > This is a follow-up to [`st.App`](../2025-12-23-st-app/product-spec.md) and
-> [`App.run()`](../2026-06-14-app-run-method/product-spec.md). See the companion
-> [tech spec](./tech-spec.md) for internal architecture and implementation details.
+> [`App.run()`](../2026-06-14-app-run-method/product-spec.md).
 
 ## Problem
 

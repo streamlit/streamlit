@@ -1,6 +1,8 @@
 ---
 name: fixing-nightly
 description: Triages a failed Nightly Build run and resolves it. Reruns the failed jobs when the failure is transient (flaky test, network or runner hiccup), fixes a real breakage on develop and opens a PR, or reports failures that need a maintainer, such as PyPI publishing errors. Use when the nightly build fails, when asked to investigate or fix the nightly, or when the ai-fix-nightly workflow runs.
+metadata:
+  internal: "true"
 ---
 
 # Fixing nightly builds
@@ -80,7 +82,7 @@ Keep it short and factual:
 
 ## Running in CI
 
-The `ai-fix-nightly` workflow (`.github/workflows/ai-fix-nightly.yml`) runs this skill with a read-only token. Later workflow jobs rerun the nightly and open the PR. In that mode, do not run `gh run rerun`, commit, push, or create PRs. Leave the fix as uncommitted changes and write the decision and summary files the workflow prompt asks for. `GITHUB_TOKEN` lacks the `workflows` permission, so later jobs cannot push changes under `.github/workflows/`. If the fix needs one, choose **report** and put the proposed diff in the summary.
+The `ai-fix-nightly` workflow (`.github/workflows/ai-fix-nightly.yml`) runs this skill with a read-only token. Later workflow jobs rerun the nightly and open the PR. In that mode, do not run `gh run rerun`, commit, push, or create PRs. Leave the fix as uncommitted changes and write the decision and summary files the workflow prompt asks for. The bot that opens the PR lacks the `workflows` permission, so the PR cannot include changes under `.github/workflows/`. If the fix needs one, choose **report** and put the proposed diff in the summary.
 
 ## Rules
 

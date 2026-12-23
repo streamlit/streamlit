@@ -78,6 +78,7 @@ from streamlit.runtime.state import (
     register_widget,
     validate_on_change_mode,
 )
+from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
 from streamlit.time_util import adjust_years
 
@@ -1472,6 +1473,10 @@ class TimeWidgetsMixin:
             - ``None``: The widget initializes with no time and returns
               ``None`` until the user selects a time.
 
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
+
             Any seconds in the initial value are only preserved in the returned
             ``datetime.time`` when ``step`` is not a whole number of minutes
             (``step % 60 != 0``). With the default step, seconds are stripped
@@ -1778,8 +1783,7 @@ class TimeWidgetsMixin:
         )
         del value
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             parsed_time = None
 
         time_input_proto = TimeInputProto()
@@ -1986,6 +1990,10 @@ class TimeWidgetsMixin:
               string: The widget initializes with the parsed value.
             - ``None``: The widget initializes with no value and returns ``None``
               until the user selects a datetime.
+
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
             Any seconds in the initial value are only preserved in the returned
             ``datetime`` when ``step`` is not a whole number of minutes
@@ -2342,9 +2350,8 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
         del value, min_value, max_value
 
-        session_state = get_session_state().filtered_state
         default_value_for_proto = default_value
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             default_value_for_proto = None
 
         date_time_input_proto = DateTimeInputProto()
@@ -2619,6 +2626,12 @@ class TimeWidgetsMixin:
               initialize only the beginning date of the iterval.
             - ``None``: The widget initializes with no date and returns
               ``None`` until the user selects a date.
+
+            For a single date, users can only clear the widget if you pass
+            ``value=None``. An interval can be cleared by deleting both dates,
+            but it only shows a clear button if you pass ``[]``. To prefill a
+            clearable widget, set its value through Session State using
+            ``key``.
 
         min_value : "today", datetime.date, datetime.datetime, str, or None
             The minimum selectable date. This can be any of the date types
@@ -3028,7 +3041,9 @@ class TimeWidgetsMixin:
             self.dg,
             key,
             on_change_callback,
-            default_value=value if value != "today" else None,
+            # An empty interval is the range-mode counterpart of `value=None`,
+            # so prefilling it through Session State is not a duplicate default.
+            default_value=None if value == "today" or value in ([], ()) else value,
         )
         label = maybe_raise_label_warnings(label, label_visibility)
 
@@ -3127,15 +3142,10 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
 
         if value == "today":
-            # We need to know if this is a single or range date_input, but don't have
-            # a default value, so we check if session_state can tell us.
-            # We already calculated the id, so there is no risk of this causing
-            # the id to change.
-
-            session_state = get_session_state().filtered_state
-
-            if key is not None and key in session_state:
-                state_value = session_state[key]
+            # The stored value determines whether the widget accepts a range.
+            # The widget ID is already fixed.
+            state_value = get_session_state().get_filtered_value(key)
+            if state_value is not MISSING_SESSION_STATE_VALUE:
                 # Read only the stored value's single/range shape here. Parsing
                 # it as the default can raise when the bounds changed since it
                 # was stored, so the branches below either keep the "today"

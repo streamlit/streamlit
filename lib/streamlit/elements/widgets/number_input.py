@@ -84,18 +84,17 @@ class NumberInputSerde:
         val: Number | None = ui_value if ui_value is not None else self.value
 
         if val is not None:
+            # Reset non-finite or out-of-range values to the default (the UI
+            # enforces bounds itself). Check finiteness before int(), which
+            # raises on NaN and infinity from URL query params (e.g. ?key=inf)
+            # or Session State values echoed back by the browser. Returning the
+            # default triggers _seed_widget_from_url's "deserialized == default"
+            # check, which clears the URL param.
+            if not math.isfinite(val):
+                return self.value
             if self.data_type == NumberInputProto.INT:
                 val = int(val)
-            # Reset to default if outside [min_value, max_value]. This
-            # rejects out-of-range values seeded from URL query params;
-            # a no-op for frontend values since the UI enforces bounds.
-            # Returning the default triggers _seed_widget_from_url's
-            # "deserialized == default" check, which clears the URL param.
-            if (
-                (self.data_type == NumberInputProto.FLOAT and not math.isfinite(val))
-                or val < self.min_value
-                or val > self.max_value
-            ):
+            if val < self.min_value or val > self.max_value:
                 return self.value
 
         return val
@@ -422,7 +421,13 @@ class NumberInputMixin:
             initializes with a value of ``0.0`` or ``0``.
 
             If ``value`` is ``None``, the widget will initialize with no value
-            and return ``None`` until the user provides input.
+            and return ``None`` until the user provides input. In that case,
+            the widget uses floats unless ``min_value``, ``max_value``, or
+            ``step`` is an integer.
+
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
         step : int, float, or None
             The stepping interval.
@@ -605,7 +610,10 @@ class NumberInputMixin:
         -------
         int or float or None
             The current value of the numeric input widget or ``None`` if the widget
-            is empty. The return type will match the data type of the value parameter.
+            is empty. The return type is ``int`` if you pass integers to
+            ``value``, ``min_value``, ``max_value``, or ``step``, and ``float``
+            if you pass floats or omit all numeric arguments. Those numeric
+            arguments must be all integers or all floats.
 
         Examples
         --------
@@ -732,8 +740,7 @@ class NumberInputMixin:
                 value=value, min_value=min_value, max_value=max_value, step=step
             )
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             value = None
 
         if value == "min":

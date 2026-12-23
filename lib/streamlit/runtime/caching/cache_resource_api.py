@@ -38,6 +38,10 @@ from streamlit.errors import StreamlitAPIException, StreamlitValueError
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_metrics, cache_utils
 from streamlit.runtime.caching.cache_errors import CacheKeyNotFoundError
+from streamlit.runtime.caching.cache_miss_reason import (
+    CacheMissClassification,
+    RemovedKeyLog,
+)
 from streamlit.runtime.caching.cache_type import CacheType
 from streamlit.runtime.caching.cache_utils import (
     Cache,
@@ -421,7 +425,7 @@ class CacheResourceAPI:
 
         Cached objects can be global or session-scoped. Global resources are
         shared across all users, sessions, and reruns. Session-scoped resources are
-        scoped to the current session and are removed when the session disconnects.
+        scoped to the current session and are removed when the session ends.
         Global resources must be thread-safe. If thread safety is an issue,
         consider using a session-scoped cache or storing the resource in
         ``st.session_state`` instead.
@@ -561,13 +565,15 @@ class CacheResourceAPI:
         scope : "global" or "session"
             The scope for the resource cache. If this is ``"global"`` (default),
             the resource is cached globally. If this is ``"session"``, the
-            resource is removed from the cache when the session disconnects.
+            resource is removed from the cache when the session ends.
 
-            Because a session-scoped cache is cleared when a session disconnects,
-            an unstable network connection can cause the cache to populate
-            multiple times in a single session. If this is a problem, you might
-            consider adjusting the ``server.websocketPingInterval``
-            configuration option.
+            A session ends once its browser connection has stayed closed for
+            ``server.disconnectedSessionTTL`` seconds (120 by default), or
+            sooner if the user logs out or the server holds too many
+            disconnected sessions. If the browser reconnects before the session
+            ends, the cache is kept. Reloading the page starts a new session, so
+            a session-scoped resource can outlive a closed or reloaded browser
+            tab by up to ``server.disconnectedSessionTTL``.
 
         refresh_mode : "foreground" or "background"
             How to refresh a cached resource once its ``ttl`` expires. This can be
@@ -797,6 +803,7 @@ class ResourceCache(Cache[R]):
         self._metrics = cache_metrics.get_cache_metrics().get_function_metrics(
             CacheType.RESOURCE, display_name
         )
+        self._removal_log = RemovedKeyLog(storage_ttl=ttl_seconds)
         self._mem_cache: TTLCleanupCache[str, CachedResult[R]] = TTLCleanupCache(
             maxsize=max_entries,
             # In background mode this is the configured hard-expiration bound; freshness
@@ -805,6 +812,9 @@ class ResourceCache(Cache[R]):
             timer=cache_utils.TTLCACHE_TIMER,
             on_release=wrapped_on_release,
             on_evict=self._metrics.record_evictions,
+            # Bound to the log, which holds no reference back to this cache, so
+            # the TTL cache doesn't keep the resources alive until cyclic GC.
+            on_automatic_removal=self._removal_log.record_automatic_removal,
         )
         self._mem_cache_lock = threading.Lock()
         self.validate = validate
@@ -842,6 +852,16 @@ class ResourceCache(Cache[R]):
             cache_utils.TTLCACHE_TIMER() - result.stored_at
         ) >= self.fresh_ttl_seconds
 
+    def classify_miss(self, value_key: str) -> CacheMissClassification:
+        """Classify a miss from the removal log. Hits do not call this."""
+        with self._mem_cache_lock:
+            return self._removal_log.classify(
+                value_key,
+                now=cache_utils.TTLCACHE_TIMER(),
+                fresh_ttl=self.fresh_ttl_seconds,
+                stored_expiry=self._mem_cache.expiration(value_key),
+            )
+
     def read_result(self, value_key: str) -> CachedResult[R]:
         """Read a value and associated messages from the cache.
         Raise `CacheKeyNotFoundError` if the value doesn't exist.
@@ -854,9 +874,13 @@ class ResourceCache(Cache[R]):
             result = self._mem_cache[value_key]
 
             if self.validate is not None and not self.validate(result.value):
-                # Validate failed: delete the entry and raise an error.
+                # Validate failed: delete the entry and raise an error. The
+                # deletion is an eviction, so the miss that follows is evicted.
+                expiry = self._mem_cache.expiration(value_key)
                 del self._mem_cache[value_key]
                 self._metrics.record_evictions("validate")
+                if expiry is not None:
+                    self._removal_log.record(value_key, "evicted", expiry)
                 raise CacheKeyNotFoundError()
 
             return result
@@ -875,6 +899,9 @@ class ResourceCache(Cache[R]):
             self._mem_cache[value_key] = CachedResult(
                 value, messages, main_id, sidebar_id, stored_at=stored_at
             )
+            # The write may have reaped this key. Drop that record now that it
+            # is stored again.
+            self._removal_log.forget(value_key)
 
     @gather_metrics("_cache_resource_object")
     def write_result_if_current(
@@ -895,6 +922,7 @@ class ResourceCache(Cache[R]):
             self._mem_cache[value_key] = CachedResult(
                 value, messages, main_id, sidebar_id
             )
+            self._removal_log.forget(value_key)
             return True
 
     def write_background_refresh_result(
@@ -950,6 +978,7 @@ class ResourceCache(Cache[R]):
                     sidebar_id,
                     stored_at=cache_utils.TTLCACHE_TIMER(),
                 )
+                self._removal_log.forget(value_key)
 
         if discard:
             # Release the orphaned resource outside the lock (user code may block). The
@@ -990,22 +1019,28 @@ class ResourceCache(Cache[R]):
                 # the cache and calls all cleanup functions, we clear each item
                 # individually. We also collect exceptions for logging.
                 errors: list[Exception] = []
-                while len(self._mem_cache) > 0:
-                    try:
-                        # TTLCleanupCache only reliably calls on_release for popitem -
-                        # so just use that.
-                        self._mem_cache.popitem()
-                    except Exception as e:
-                        errors.append(e)
+                try:
+                    while len(self._mem_cache) > 0:
+                        try:
+                            # TTLCleanupCache only reliably calls on_release for popitem -
+                            # so just use that.
+                            self._mem_cache.popitem()
+                        except Exception as e:
+                            errors.append(e)
+                finally:
+                    # len() reaps expired entries and may raise from on_release
+                    # before the loop body runs. Invalidate the removal log
+                    # anyway, so a later miss is new.
+                    self._removal_log.clear()
 
                 # Log all errors encountered at warning. This could potentially result in a
                 # lot of log spam in the worst case - but for resources, a huge cache is very
                 # unlikely.
                 for error in errors:
                     _LOGGER.warning("Error clearing resource cache: %s", error)
-            elif key in self._mem_cache:
-                # Note: This code path does not seem to be reachable through public APIs.
+            else:
                 self._mem_cache.safe_del(key)
+                self._removal_log.forget(key)
 
     def get_stats(
         self, _family_names: Sequence[str] | None = None

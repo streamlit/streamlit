@@ -228,6 +228,12 @@ def test_miss_then_hit(
         1,
         0,
     )
+    # The first call had never been cached. The hit adds no miss reason.
+    assert (totals.misses, totals.expired_misses, totals.evicted_misses) == (
+        1,
+        0,
+        0,
+    )
     assert totals.compute_time == pytest.approx(2.0)
     assert totals.longest_compute_time == pytest.approx(2.0)
     assert totals.wait_time == pytest.approx(0.0)
@@ -1171,3 +1177,33 @@ def test_previous_and_new_run_record_into_their_own_totals_at_the_same_time(
     new_data = _cache_totals_for(ctx, "cache_data")
     assert (new_data.calls, new_data.misses) == (1, 1)
     assert new_data.compute_time == pytest.approx(1.0)
+
+
+def test_end_wait_and_end_compute_are_noops_when_not_started(
+    clock: FakeClock,
+) -> None:
+    """Calling ``end_wait`` or ``end_compute`` without a matching ``begin_*`` does nothing."""
+    metrics = MagicMock()
+    timer = cache_call_timer.CacheCallTimer(metrics)
+
+    clock.advance(2.0)
+    timer.end_wait()
+    timer.end_compute()
+
+    assert timer._wait_time == 0.0
+    assert timer._compute_time == 0.0
+    metrics.record_compute_duration.assert_not_called()
+
+
+def test_finish_closes_unended_compute_phase(clock: FakeClock) -> None:
+    """``finish`` closes an open compute phase and records its compute duration."""
+    metrics = MagicMock()
+    timer = cache_call_timer.CacheCallTimer(metrics)
+
+    timer.begin_compute()
+    clock.advance(1.5)
+    timer.finish()
+
+    metrics.record_miss.assert_called_once_with()
+    metrics.record_compute_duration.assert_called_once_with(pytest.approx(1.5))
+    assert timer._compute_start is None

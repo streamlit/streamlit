@@ -165,9 +165,9 @@ Python, and the plumbing is our job. See
   in [Streamlit for agents](https://streamlit.io/agents).
 - **Enterprise-ready.** Sign-in is built in (`st.login`), and security scans run on every
   change, with fixes in regular releases. Streamlit targets WCAG 2.2 Level A and AA for its
-  commands and default themes, and publishes an
-  [ongoing audit](https://github.com/streamlit/streamlit/blob/develop/wiki/accessibility-wcag.md),
-  known gaps included. Run it in your own cloud, on
+  commands and default themes, and tracks its progress in an
+  [open accessibility audit](https://github.com/streamlit/streamlit/blob/develop/wiki/accessibility-wcag.md).
+  Run it in your own cloud, on
   [Community Cloud](https://streamlit.io/cloud), or natively
   [inside Snowflake](https://docs.streamlit.io/deploy/snowflake). More in
   [Streamlit for the enterprise](https://streamlit.io/enterprise).

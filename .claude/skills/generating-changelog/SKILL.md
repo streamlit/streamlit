@@ -1,6 +1,8 @@
 ---
 name: generating-changelog
 description: Generates polished website release notes between two git tags for docs.streamlit.io. Use when preparing a new Streamlit release or reviewing changes between versions.
+metadata:
+  internal: "true"
 ---
 
 # Generating changelog

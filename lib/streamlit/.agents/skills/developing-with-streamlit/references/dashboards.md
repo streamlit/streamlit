@@ -35,13 +35,13 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
 - Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
-- Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 - A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
 
-Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 with st.card(
@@ -72,7 +72,7 @@ with st.card(
   - `:material/more_vert:` or `:material/more_horiz:`: "More options"
   - `:material/menu:`: "Menu"
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
-- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
+- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer from the trigger's callback, or only on the rerun a click triggers as the menu above does. Calling the dialog function while the full-app run executes the fragment in parallel raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
 
 ## KPI rows
@@ -99,17 +99,17 @@ with st.grid(4, row_height=160, gap="medium"):
     st.metric("Conversion", "3.2%", "+0.1%", border=True, height="stretch")
 ```
 
+The default `min_column_width` (about 200px) fits most metrics. A metric that's too narrow cuts off its value, not only its label, so raise the width for long values, or shorten them and put units in the label or `help`.
+
 For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal containers, see "Side by side: columns vs grid vs horizontal container" in `layouts.md`.
 
 ## Zero deltas
 
-Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`:
+By default, Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string that contains a `0` and no other digits, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because a nonzero digit anywhere in the delta string, like the 3 in `"Q3"`, gives the delta a color and an arrow:
 
 ```python
-st.metric("Orders", "1.4k", 0, delta_description="vs. last month", border=True)
+st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
 ```
-
-Streamlit shows that delta in gray with no arrow.
 
 ## Metrics with sparklines
 
@@ -232,11 +232,22 @@ with st.card("Live orders"):
 
 Each block covers the runs that enter it, and the inner skeleton doesn't end the outer one. The inner block needs no height when it's the body's first element: on a full-app run, the outer skeleton covers it, and on the fragment's own rerun, the previous content keeps its size under the skeleton.
 
+To let users pause a live section, draw a toggle before the fragment's definition and set `run_every=None` while paused. The toggle is outside the fragment, so changing it reruns the app and updates the timer:
+
+```python
+live = st.toggle("Live", value=True)
+
+
+@st.fragment(parallel=True, run_every="15s" if live else None)
+def live_orders(): ...
+```
+
 A card with its own controls must draw them inside the fragment, so it draws its frame, title, and controls there, followed by `with st.skeleton(height=...)` around the slow part. A skeleton around the call can't hold this card's slot, because the visible controls end it at once. The card paints when its fragment runs, and the inner block also shows on the first load, so it needs the content's height, as in the `dashboard-metrics` chart cards.
 
 To keep the layout stable:
 
 - Give each skeleton the content's height: pass the same `height` to the skeleton and the chart, table, or metric, or use `height="stretch"` in a parent with a bounded height. If the element has no `height` parameter, give the skeleton the height the element renders at. An inner block that is the fragment body's first element needs none.
+- To size a dataframe and its skeleton to `n` rows, use `height=35 * (max(n, 1) + 1) + 2`; an empty table still takes one row. Rows and the header are 35px each at the default 16px `baseFontSize` and scale with it (31px at 14px). `row_height` changes only the rows, not the header.
 - Put the content inside the `with st.skeleton()` block, not after it, and draw the slow element first: any visible element, even a caption, ends the skeleton.
 - Give stateful elements a `key`, so a rerun updates them in place and they keep their scroll and selection.
 - Inside a skeleton, Streamlit hides a cached function's default spinner, so `show_spinner=False` isn't needed. Pass `show_spinner="..."` to label the skeleton during slow loads.
@@ -297,6 +308,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
 - Standard buttons and popovers are 2.5rem tall; segmented controls and pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the whole row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
+- If that caption is a placeholder above the filters, fill it before any slow work. Every rerun clears `st.empty()`, so the content below jumps up until the caption returns. If the caption needs loaded data, use `st.skeleton(height=...)` instead, which keeps the previous caption until the new one arrives.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 
 ## Theme and polish

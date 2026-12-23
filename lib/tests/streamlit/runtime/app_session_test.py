@@ -404,6 +404,7 @@ class AppSessionTest(unittest.TestCase):
             on_script_error=None,
             local_sources_watcher=session._local_sources_watcher,
             event_loop=session._script_event_loop,
+            script_entrypoint=None,
         )
 
         assert session._scriptrunner is not None
@@ -486,6 +487,27 @@ class AppSessionTest(unittest.TestCase):
 
         session.shutdown()
 
+        assert loop.is_closed()
+
+    @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
+    def test_shutdown_completes_when_clearing_caches_fails(
+        self, mock_stop: MagicMock
+    ) -> None:
+        """A failing cache clear, such as an on_release hook that raises, is logged
+        and doesn't skip the rest of the shutdown."""
+        session = _create_test_session()
+        loop = session._script_event_loop
+
+        with (
+            patch.object(
+                session, "clear_session_caches", side_effect=RuntimeError("boom")
+            ),
+            patch("streamlit.runtime.app_session._LOGGER") as mock_logger,
+        ):
+            session.shutdown()
+
+        mock_logger.exception.assert_called_once()
+        assert session._state == AppSessionState.SHUTDOWN_REQUESTED
         assert loop.is_closed()
 
     @patch("streamlit.runtime.app_session.AppSession.request_script_stop")
@@ -3546,6 +3568,24 @@ def test_set_run_on_save_decides_whether_a_file_change_reruns(enabled: bool) -> 
 
 
 @pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (AppSessionState.APP_IS_RUNNING, True),
+        (AppSessionState.APP_NOT_RUNNING, False),
+        (AppSessionState.SHUTDOWN_REQUESTED, False),
+    ],
+)
+def test_is_script_running_only_while_a_run_is_in_progress(
+    state: AppSessionState, expected: bool
+) -> None:
+    """is_script_running is true only while a script run is in progress."""
+    session = _create_test_session()
+    session._state = state
+
+    assert session.is_script_running is expected
+
+
+@pytest.mark.parametrize(
     ("show_sidebar_navigation", "expected_hide_sidebar_nav"),
     [(False, True), (True, False)],
     ids=["hidden", "visible"],
@@ -3771,6 +3811,36 @@ def test_close_script_event_loop_ignores_an_already_closed_loop() -> None:
     assert script_loop.is_closed()
 
 
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_close_script_event_loop_leaves_the_host_loop_alone_on_emscripten() -> None:
+    """On Emscripten (Pyodide), session teardown neither drains nor closes the loop.
+
+    The session reuses the host's loop there, so it is not the session's to close.
+    """
+    script_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    script_loop.is_closed.return_value = False
+    script_loop.is_running.return_value = False
+
+    _close_script_event_loop(script_loop)
+
+    script_loop.run_until_complete.assert_not_called()
+    script_loop.close.assert_not_called()
+
+
+@patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+def test_session_reuses_the_running_loop_on_emscripten() -> None:
+    """On Emscripten (Pyodide), the session runs scripts on the host's running loop."""
+    running_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+
+    with patch(
+        "streamlit.runtime.app_session.asyncio.new_event_loop"
+    ) as mock_new_event_loop:
+        session = _create_test_session(event_loop=running_loop)
+
+    assert session._script_event_loop is running_loop
+    mock_new_event_loop.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("is_running_results", "close_error"),
     [
@@ -3822,6 +3892,33 @@ def test_handle_backmsg_rerun_script_requests_rerun_with_client_state() -> None:
         session.handle_backmsg(msg)
 
     request_rerun.assert_called_once_with(msg.rerun_script)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_heartbeat_reply_survives_full_rerun() -> None:
+    """Deliver a queued heartbeat reply once after a full rerun starts."""
+    session = _create_test_session(asyncio.get_running_loop())
+    session.handle_backmsg(BackMsg(app_heartbeat=True))
+    runner = _start_runner(session)
+
+    try:
+        session._handle_scriptrunner_event_on_event_loop(
+            sender=runner,
+            event=ScriptRunnerEvent.SCRIPT_STARTED,
+            page_script_hash=session.page_script_hash,
+            run_descriptor=RunDescriptor.create(),
+        )
+
+        assert [
+            msg.heartbeat_ack
+            for msg in session.flush_browser_queue()
+            if msg.HasField("heartbeat_ack")
+        ] == [True]
+        assert not session.flush_browser_queue()
+    finally:
+        _handle_shutdown(session, runner)
+        session.shutdown()
 
 
 def test_enqueue_forward_msg_notifies_message_enqueued_callback() -> None:
@@ -3990,6 +4087,48 @@ async def test_shutdown_from_replaced_runner_is_ignored() -> None:
     _flush_and_send(session)
 
     assert not session.is_settled
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("state_before_shutdown", "expected_status_msgs"),
+    [
+        # The replaced runner's run was still going, and its replacement was
+        # stopped before its own run started, so no stop event reset the state.
+        (AppSessionState.APP_IS_RUNNING, 1),
+        # A run that finished already reported it, so no extra message is sent.
+        (AppSessionState.APP_NOT_RUNNING, 0),
+    ],
+)
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_shutdown_of_current_runner_reports_not_running(
+    state_before_shutdown: AppSessionState, expected_status_msgs: int
+) -> None:
+    """Handling the current runner's SHUTDOWN marks the session as not running.
+
+    A runner stopped before its first run sends no stop event, so this ends the
+    browser's "Stopping..." state. That runner reports no client state, so the
+    session keeps the one later run_on_save reruns start from.
+    """
+    session = _create_test_session(asyncio.get_running_loop())
+    session._client_state.query_string = "a=1"
+    with patch_config_options({"runner.fastReruns": True}):
+        _start_runner(session)
+        session._state = state_before_shutdown
+        runner = _start_runner(session)
+    session.request_script_stop()
+
+    _handle_shutdown(session, runner)
+
+    assert session._state == AppSessionState.APP_NOT_RUNNING
+    assert session._client_state.query_string == "a=1"
+    status_msgs = [
+        msg.session_status_changed
+        for msg in session.flush_browser_queue()
+        if msg.HasField("session_status_changed")
+    ]
+    assert len(status_msgs) == expected_status_msgs
+    assert not any(status.script_is_running for status in status_msgs)
 
 
 @pytest.mark.anyio
@@ -4203,3 +4342,93 @@ def test_create_detached_script_run_ctx_shares_state_and_drops_messages() -> Non
 
     contextvars.copy_context().run(enqueue_with_thread_state)
     assert session.flush_browser_queue() == []
+
+
+def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> None:
+    """Callable entrypoints disable LocalSourcesWatcher and pages/ while keeping config/secrets watchers."""
+
+    def main() -> None:
+        return None
+
+    with (
+        patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=MagicMock(),
+        ),
+        patch("streamlit.runtime.app_session.LocalSourcesWatcher") as mock_watcher,
+        patch(
+            "streamlit.runtime.app_session.config.on_config_parsed",
+            return_value=MagicMock(),
+        ) as mock_on_config_parsed,
+        patch(
+            "streamlit.runtime.app_session.secrets_singleton.file_change_listener.connect"
+        ) as mock_secrets_connect,
+        patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner,
+    ):
+        session = AppSession(
+            script_data=ScriptData("/fake/script_path.py", script_entrypoint=main),
+            uploaded_file_manager=MagicMock(spec=UploadedFileManager),
+            script_cache=MagicMock(),
+            message_enqueued_callback=None,
+            user_info={"email": "test@example.com"},
+        )
+        try:
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert session._pages_manager._disable_pages_directory is True
+            mock_on_config_parsed.assert_called_once()
+            mock_secrets_connect.assert_called_once()
+
+            # Reconnecting (disconnect + register_file_watchers) still does not
+            # create LocalSourcesWatcher.
+            session.disconnect_file_watchers()
+            session.register_file_watchers()
+            mock_watcher.assert_not_called()
+            assert session._local_sources_watcher is None
+            assert mock_on_config_parsed.call_count == 2
+            assert mock_secrets_connect.call_count == 2
+
+            session._create_scriptrunner(initial_rerun_data=RerunData())
+            assert mock_scriptrunner.call_args.kwargs["script_entrypoint"] is main
+            assert mock_scriptrunner.call_args.kwargs["local_sources_watcher"] is None
+
+            # Callable sessions disable allow_run_on_save so the developer menu
+            # does not advertise a non-functional Auto rerun toggle.
+            with patch_config_options({"server.allowRunOnSave": True}):
+                new_session_msg = session._create_new_session_message(
+                    page_script_hash="",
+                    run_descriptor=RunDescriptor.create(),
+                )
+            assert new_session_msg.new_session.config.allow_run_on_save is False
+        finally:
+            session.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("config_value", "expected"),
+    [
+        ("auto", Config.ToolbarMode.AUTO),
+        ("developer", Config.ToolbarMode.DEVELOPER),
+        ("viewer", Config.ToolbarMode.VIEWER),
+        ("minimal", Config.ToolbarMode.MINIMAL),
+    ],
+    ids=["auto", "developer", "viewer", "minimal"],
+)
+def test_get_toolbar_mode_valid_values(
+    config_value: str, expected: Config.ToolbarMode.ValueType
+) -> None:
+    """Valid ``client.toolbarMode`` values resolve to their protobuf enum."""
+    with patch_config_options({"client.toolbarMode": config_value}):
+        assert app_session._get_toolbar_mode() == expected
+
+
+def test_get_toolbar_mode_invalid_value_raises() -> None:
+    """An invalid ``client.toolbarMode`` raises ValueError listing allowed values."""
+    with (
+        patch_config_options({"client.toolbarMode": "invalid"}),
+        pytest.raises(
+            ValueError,
+            match=r"client\.toolbarMode.*auto, developer, viewer, minimal.*invalid",
+        ),
+    ):
+        app_session._get_toolbar_mode()

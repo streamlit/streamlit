@@ -818,6 +818,103 @@ describe("App", () => {
     )
   })
 
+  describe("URL and embed state in the pageProfile event", () => {
+    const originalUrl = window.location.href
+    const originalParent = window.parent
+
+    const sendPageProfile = (): MetricsManager => {
+      const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
+      // Avoid fetching the metrics config and delivering test events.
+      metricsManager.setMetricsConfig("off")
+      sendForwardMessage(
+        "newSession",
+        {
+          ...NEW_SESSION_JSON,
+          config: { ...NEW_SESSION_JSON.config, gatherUsageStats: true },
+        },
+        { run: RUN_IDENTITY_JSON }
+      )
+      sendForwardMessage("pageProfile", {}, null)
+      return metricsManager
+    }
+
+    afterEach(() => {
+      window.parent = originalParent
+      Reflect.deleteProperty(window, "iFrameResizer")
+      window.history.replaceState(null, "", originalUrl)
+    })
+
+    it("reports a top-level app as not embedded", () => {
+      // `?embed=true` alone does not set the `isEmbed` metric, which tracks
+      // whether the app runs in an iframe.
+      window.history.replaceState(
+        null,
+        "",
+        "/?embed=true&embed_options=dark_theme&utm_medium=oembed&token=secret"
+      )
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({
+          isEmbed: false,
+          embedOptions: ["dark_theme"],
+          isOembed: true,
+        })
+      )
+    })
+
+    it("reports an app in an iframe as embedded, without query params", () => {
+      // @ts-expect-error - parent is typed as Window, not a partial
+      window.parent = { postMessage: vi.fn() }
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({
+          isEmbed: true,
+          embedOptions: [],
+          isOembed: false,
+        })
+      )
+    })
+
+    it("reports the length of the full URL before it is stripped", () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/page?token=${"a".repeat(100)}#section`
+      )
+      renderApp(getProps())
+
+      const metricsManager = sendPageProfile()
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({ pageUrlLength: window.location.href.length })
+      )
+      expect(window.location.href.length).toBeGreaterThan(100)
+    })
+
+    it("keeps the oEmbed state after the URL changes", () => {
+      window.history.replaceState(null, "", "/?utm_medium=oembed")
+      renderApp(getProps())
+      const metricsManager = sendPageProfile()
+
+      window.history.replaceState(null, "", "/")
+      sendForwardMessage("pageProfile", {}, null)
+
+      expect(metricsManager.enqueue).toHaveBeenLastCalledWith(
+        "pageProfile",
+        expect.objectContaining({ isOembed: true })
+      )
+    })
+  })
+
   it("reruns when the user presses 'r'", async () => {
     const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
     renderApp(getProps())
@@ -10045,6 +10142,98 @@ describe("App", () => {
       )
     })
 
+    const mainPageAndPage2 = [
+      {
+        pageScriptHash: "page_script_hash",
+        pageName: "streamlit app",
+        urlPathname: "streamlit_app",
+        isDefault: true,
+      },
+      {
+        pageScriptHash: "hash2",
+        pageName: "page2",
+        urlPathname: "page2",
+      },
+    ]
+
+    /** Runs the given page of an app with a main page and "page2". */
+    const navigateTo = (pageScriptHash: string): void => {
+      sendNewSession({ ...NEW_SESSION_JSON, appPages: [], pageScriptHash })
+      sendForwardMessage("navigation", {
+        appPages: mainPageAndPage2,
+        pageScriptHash,
+        position: Navigation.Position.SIDEBAR,
+        sections: [],
+      })
+    }
+
+    describe("with a base path", () => {
+      /** Renders the app with the given base path. */
+      const renderAppAtBasePath = (pathname: string): void => {
+        renderApp(getProps())
+        vi.spyOn(
+          getMockConnectionManager(),
+          "getBaseUriParts"
+        ).mockReturnValue({
+          pathname,
+          hostname: "",
+          port: "",
+        } as URL)
+      }
+
+      it.each([
+        // A regular base path keeps its trailing slash for the main page.
+        { basePath: "/foo", mainPageUrl: "/foo/" },
+        // A base path that ends in an HTML file keeps the main page at the file.
+        { basePath: "/app.html", mainPageUrl: "/app.html" },
+      ])(
+        "pushes $mainPageUrl for the main page at $basePath",
+        ({ basePath, mainPageUrl }) => {
+          renderAppAtBasePath(basePath)
+          window.history.replaceState({}, "", `${basePath}/page2`)
+
+          navigateTo("page_script_hash")
+
+          expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
+        }
+      )
+
+      it("puts other pages below a base path that ends in an HTML file", () => {
+        renderAppAtBasePath("/app.html")
+        window.history.replaceState({}, "", "/app.html")
+
+        navigateTo("hash2")
+
+        expect(pushStateSpy).toHaveBeenLastCalledWith(
+          {},
+          "",
+          "/app.html/page2"
+        )
+      })
+    })
+
+    it("doesn't push history on a file: page", () => {
+      renderApp(getProps())
+      const prevWindowLocation = window.location
+      Object.defineProperty(window, "location", {
+        value: { ...prevWindowLocation, protocol: "file:" },
+        writable: true,
+        configurable: true,
+      })
+
+      try {
+        navigateTo("hash2")
+
+        expect(pushStateSpy).not.toHaveBeenCalled()
+      } finally {
+        Object.defineProperty(window, "location", {
+          value: prevWindowLocation,
+          writable: true,
+          configurable: true,
+        })
+      }
+    })
+
     it("works with StreamlitConfig.MAIN_PAGE_BASE_URL", () => {
       renderApp(getProps())
 
@@ -11731,7 +11920,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
 
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstall",
@@ -11748,10 +11937,10 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
-    expect(screen.getByText("Skills installed")).toBeVisible()
+    expect(screen.getByText("Skills enabled")).toBeVisible()
     expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstallSucceeded",
@@ -11775,13 +11964,13 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     expect(screen.getByText("install blew up")).toBeVisible()
     // Failure is a distinct retry state; no success confirmation shows.
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
-    expect(screen.queryByText("Skills installed")).not.toBeInTheDocument()
+    expect(screen.queryByText("Skills enabled")).not.toBeInTheDocument()
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstallFailed",
       surface: "toast",
@@ -11809,7 +11998,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // The reason is a label suffix (mirroring skillsNudgeSuppressedNonLocal:<locality>)
@@ -11840,7 +12029,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
@@ -11874,7 +12063,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // The prefix is stripped, so the gate name stays readable in the label.
@@ -11903,7 +12092,7 @@ describe("Skills install nudge", () => {
     const metricsManager = getStoredValue<MetricsManager>(MetricsManager)
     sendRecommendingNewSession()
 
-    await user.click(screen.getByRole("button", { name: "Install" }))
+    await user.click(screen.getByRole("button", { name: "Enable skills" }))
     await flushInstall()
 
     // A dropped connection may mean the install actually completed, so it is
@@ -12133,7 +12322,7 @@ describe("Skills install nudge", () => {
 
     // Installing from the callout is likewise attributed to errorCallout.
     await user.click(
-      within(callout).getByRole("button", { name: "Install skills" })
+      within(callout).getByRole("button", { name: "Enable skills" })
     )
     expect(metricsManager.enqueue).toHaveBeenCalledWith("menuClick", {
       label: "skillsNudgeInstall",
@@ -12237,7 +12426,7 @@ describe("Skills install nudge", () => {
     // Install from the callout (the toast is snoozed, so it's the live surface).
     const callout = await screen.findByTestId("stSkillsInstallCallout")
     await user.click(
-      within(callout).getByRole("button", { name: "Install skills" })
+      within(callout).getByRole("button", { name: "Enable skills" })
     )
     await act(async () => {
       await Promise.resolve()
