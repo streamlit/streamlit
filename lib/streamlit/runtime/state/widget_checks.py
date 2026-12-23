@@ -99,9 +99,9 @@ class CheckResult(NamedTuple):
     violation: Violation | None
     # The deserialized value, once the deserializer has read it.
     value: Any = None
-    # Whether the value is kept and differs from the stored one, so its
-    # callback runs. False for every refused value except a shared label
-    # (`ambiguous_option`), which a browser session keeps.
+    # Whether a browser session keeps the value and it differs from the stored
+    # one, so its callback runs. True for a shared label (`ambiguous_option`),
+    # which only the agent API refuses.
     changed: bool = False
 
 
@@ -113,7 +113,7 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
 # disables a widget or changes its options just before the user's change
-# arrives. They are logged at debug level, because a forged value of these kinds
+# arrives. Log these at debug level, because a forged value of these kinds
 # looks the same as a race.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
     {"disabled", "not_an_option", "too_many_items"}

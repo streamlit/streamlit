@@ -660,7 +660,7 @@ def _repeated_default_app() -> None:
         (("a", "a", "b", "b"), False),
     ],
 )
-def test_a_repeat_the_held_value_has_is_accepted(
+def test_multiselect_limits_repeats_to_held_count(
     labels: tuple[str, ...], accepted: bool, refusal_logs: list[str]
 ) -> None:
     """An author's default may repeat an option, and the browser keeps the repeat."""

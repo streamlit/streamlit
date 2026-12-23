@@ -124,9 +124,9 @@ class MenuButtonSerde(Generic[T]):
         if ui_value is None or len(self.options) == 0:
             return None
 
-        # An unknown label reads as no click. A trigger resets anyway, so there
-        # is nothing to re-sync, and the agent API, which compares wire values,
-        # still has validate refuse it.
+        # An unknown label reads as no click. The trigger resets after every
+        # run, so there is nothing to re-sync. The agent API still refuses the
+        # label, because it runs validate on the raw wire value.
         option_index = self.formatted_option_to_option_index.get(ui_value)
         return self.options[option_index] if option_index is not None else None
 

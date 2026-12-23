@@ -2332,9 +2332,9 @@ class SessionState:
                         self._clear_url_param(user_key)
                         return False
 
-            # The widget's own rules, after the array repairs above. A value
-            # they cannot repair clears the param, and so does a repaired value
-            # that equals the default.
+            # Check the value against the widget's own rules, after the array
+            # repairs above. Clear the param when the value can't be repaired
+            # or equals the default.
             deserialized_value, is_valid = _validate_url_value(
                 metadata, deserialized_value
             )
@@ -2354,8 +2354,8 @@ class SessionState:
 
         except Exception as e:
             # Any widget code may raise for a hand-edited URL: the parser, the
-            # deserializer, the serializer, or the validator. The message is
-            # left out because it may quote the value.
+            # deserializer, the serializer, or the validator. Omit the message
+            # because it may quote the value.
             _LOGGER.debug(
                 "Invalid URL value for bound widget '%s', clearing param (%s).",
                 user_key,

@@ -87,7 +87,7 @@ def _is_range_value(value: T | Sequence[T]) -> TypeGuard[Sequence[T]]:
 
 
 class _UnknownLabel(str):  # noqa: FURB189 - must stay a str
-    """A label that names no option, which ``serialize`` returns unformatted."""
+    """An unknown label ``serialize`` keeps verbatim, not formatted into an option's."""
 
     __slots__ = ()
 
@@ -130,7 +130,7 @@ class SelectSliderSerde(Generic[T]):
 
         A single slider sends one label. A range sends two, and may repeat a
         label, as both ends of an empty range do. Each label is checked even
-        when their number is wrong, which reads as the default.
+        when the count is wrong, a count ``deserialize`` reads as the default.
         """
         if not ui_value:
             return None
