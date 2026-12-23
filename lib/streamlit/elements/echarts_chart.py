@@ -1825,16 +1825,28 @@ class EChartsMixin:
               ``brush_index`` defaults to ``0``. On a category axis, a range
               such as ``[0.5, 1.5]`` covers the whole second category.
 
+            A selection set from Python doesn't call an ``on_select`` callback.
             Streamlit ignores entries that don't fit the chart and logs a
-            warning. The browser also ignores items that the chart doesn't
-            show, such as rows outside a zoom window.
+            warning if it can detect them on the server.
 
-            Only the browser knows which items an area covers. If ``selected``
-            doesn't already list them, Streamlit reruns the app once to report
-            them, or waits for the next rerun inside a form. Set areas in a
-            callback instead of on every run, which would replace the reported
-            items again. A selection set from Python doesn't call an
-            ``on_select`` callback.
+            Setting a selection from Python has the following limitations:
+
+            - If a ``brush`` covers several grids, such as a price chart above
+              a volume chart, its areas can't be set because they don't record
+              their grid. The same applies to a ``brush`` without an axis,
+              grid, or geo target.
+            - Only the browser knows which items an area covers. The run that
+              sets an area returns ``selected`` as you set it. Streamlit then
+              reruns the app once to report the items, or waits for the next
+              rerun inside a form. To filter data right away, use
+              ``coord_range``.
+            - If you set an area on every run, your app never receives the
+              items it covers. Set areas in a callback instead.
+            - Items that the chart doesn't show, such as rows outside a zoom
+              window or in a series hidden through the legend, can't be
+              selected.
+            - Clearing the selection doesn't deselect items that set
+              ``"selected": True`` in your ``spec``.
 
         renderer : "canvas" or "svg"
             The renderer passed to ECharts. This can be one of the following:
