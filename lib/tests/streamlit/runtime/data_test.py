@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import threading
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -30,22 +29,20 @@ from streamlit.runtime import freshness as freshness_runtime
 from streamlit.runtime.caching.storage.dummy_cache_storage import (
     MemoryCacheStorageManager,
 )
-from streamlit.runtime.scriptrunner import add_script_run_ctx
-from tests.testutil import create_mock_script_run_ctx
+from tests.testutil import script_run_ctx_and_cleared_cache
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
 @pytest.fixture(autouse=True)
-def cache_runtime() -> Iterator[None]:
+def cache_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Provide a session context and in-memory cache storage."""
-    add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
     mock_runtime = MagicMock(spec=Runtime)
     mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
-    Runtime._instance = mock_runtime
-    yield
-    st.cache_data.clear()
+    monkeypatch.setattr(Runtime, "_instance", mock_runtime)
+    with script_run_ctx_and_cleared_cache():
+        yield
 
 
 @pytest.fixture
@@ -157,6 +154,18 @@ def test_data_rejects_cache_resource() -> None:
 
         @st.data
         @st.cache_resource
+        def load() -> str:
+            return "data"
+
+
+def test_cache_resource_rejects_data() -> None:
+    """A resource cache can't wrap a data node."""
+    with pytest.raises(
+        StreamlitAPIException, match=r"`st.cache_resource` cannot wrap `st.data`"
+    ):
+
+        @st.cache_resource
+        @st.data
         def load() -> str:
             return "data"
 

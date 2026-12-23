@@ -738,8 +738,14 @@ class CacheResourceAPI:
 
         # Support passing the params via function decorator, e.g.
         # @st.cache_resource(show_spinner=False)
-        if func is None:
-            return lambda f: make_cached_func_wrapper(
+        def wrapper(f: Callable[P, R]) -> CachedFunc[P, R]:
+            if getattr(f, "_streamlit_data_node", False):
+                raise StreamlitAPIException(
+                    "`st.cache_resource` cannot wrap `st.data`. Remove "
+                    "`st.cache_resource` or use `st.cache_data` inside `st.data`.",
+                    error_id="data-inside-cache-resource",
+                )
+            return make_cached_func_wrapper(
                 CachedResourceFuncInfo(
                     func=f,
                     show_spinner=show_spinner,
@@ -754,20 +760,10 @@ class CacheResourceAPI:
                 )
             )
 
-        return make_cached_func_wrapper(
-            CachedResourceFuncInfo(
-                func=func,
-                show_spinner=show_spinner,
-                show_time=show_time,
-                max_entries=max_entries,
-                ttl=ttl,
-                validate=validate,
-                hash_funcs=hash_funcs,
-                on_release=on_release,
-                scope=scope,
-                refresh_mode=refresh_mode,
-            )
-        )
+        if func is None:
+            return wrapper
+
+        return wrapper(func)
 
     @gather_metrics("clear_resource_caches")
     def clear(self) -> None:

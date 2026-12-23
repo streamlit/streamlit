@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from streamlit import env_util
-from streamlit.errors import StreamlitAPIException
+from streamlit.errors import StreamlitAPIException, StreamlitValueError
 from streamlit.runtime import freshness
 from streamlit.runtime.caching import cache_data
 from streamlit.runtime.caching.cache_type import CacheType
@@ -90,6 +90,17 @@ def test_lookup_signal_requires_zero_arguments() -> None:
         StreamlitAPIException, match="freshness lookup must take no arguments"
     ):
         freshness.create_lookup_signal(lookup)
+
+
+@pytest.mark.parametrize("poll", [None, float("nan"), float("inf"), float("-inf")])
+def test_poll_interval_must_be_finite(poll: float | None) -> None:
+    """Polling requires a positive, finite duration."""
+    with pytest.raises(StreamlitValueError, match="poll"):
+        freshness.configure_cached_function(
+            _FakeCachedFunc("function"),  # type: ignore[arg-type]
+            signal=freshness.create_signal("signal", lambda: "current"),
+            poll=poll,
+        )
 
 
 def test_additional_cache_key_data_changes_value_key() -> None:
