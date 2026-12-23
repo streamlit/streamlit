@@ -734,8 +734,18 @@ class SelectSliderMixin:
             # deserialize() always returns a default value, never None.
             current_value = cast("T", validated_single)
 
-        if value_needs_reset or widget_state.value_changed:
+        serialized_value: list[str] | None = None
+        # A format_func change, such as a language switch, leaves the browser
+        # showing the held value's old labels, which the server would refuse on
+        # the next run.
+        labels_changed = False
+        if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
+            labels_changed = widget_state.incoming_serialized_values != serialized_value
+
+        if value_needs_reset or widget_state.value_changed or labels_changed:
+            if serialized_value is None:
+                serialized_value = serde.serialize(current_value)
             slider_proto.raw_value[:] = serialized_value
             slider_proto.set_value = True
 
@@ -746,7 +756,9 @@ class SelectSliderMixin:
             "slider",
             slider_proto,
             layout_config=layout_config,
-            has_one_shot_effect=value_needs_reset or widget_state.value_changed,
+            has_one_shot_effect=value_needs_reset
+            or widget_state.value_changed
+            or labels_changed,
             agent_props=agent_spec.element(
                 # st.slider and st.select_slider share this proto.
                 "select_slider",
