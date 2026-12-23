@@ -53,8 +53,8 @@ message TextInput {
 ```
 
 Phase 1 (v1): `TextInput`, `NumberInput`, `Selectbox`. Phase 2: `DateInput`, `TimeInput`,
-`DateTimeInput`. Phase 3: `MultiSelect`, `ColorPicker`, `Pagination`. Phase 4: `TextArea`,
-`ChatInput`, `FileUploader`, `AudioInput`. Sliders are a design-blocked follow-up.
+`DateTimeInput`. Phase 3: `MultiSelect`, `ColorPicker`, `Pagination`. Design-blocked
+follow-ups: `TextArea`, `ChatInput`, `FileUploader`, `AudioInput`, and sliders.
 
 `0` (`BUTTON_LIKE_SIZE_UNSPECIFIED`) stays reserved for "not set", so an explicit `"large"`
 is distinguishable on the wire, as the button spec requires. Older frontends ignore the
@@ -164,14 +164,13 @@ At least one PR per phase, each with its own E2E snapshot (see [Testing](#testin
 3. **Phase 3:** multiselect (chip sizing and wrapping), color picker (C2: swatch + hex
    heights only), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
    pagination can land as thin PRs; multiselect can be its own PR in the same phase.
-4. **Phase 4:** text area, chat input, file uploader, and audio input, with the `bulky` and
-   `fileChip` tokens, the Python text area height adjustment, and the waveform height
-   option. The text area and the other three can be separate PRs.
-5. **Follow-up:** sliders, once design decides how the thumb value label and track should
-   scale. Not scheduled in phases 1–4.
+4. **Follow-up (design-blocked):** text area, chat input, file uploader, and audio input
+   (`bulky` / `fileChip` tokens, Python text area height adjustment, waveform), once design
+   signs off on the taller scale. Sliders once design decides how the thumb value label and
+   track should scale. Not scheduled in phases 1–3.
 
-Each phase adds only the token groups it uses (`calendar` in phase 2, `bulky` and `fileChip`
-in phase 4), which keeps unused exports out of `knip`.
+Each phase adds only the token groups it uses (`calendar` in phase 2), which keeps unused
+exports out of `knip`. The `bulky` and `fileChip` groups wait for the multi-part follow-up.
 
 ### Related work
 

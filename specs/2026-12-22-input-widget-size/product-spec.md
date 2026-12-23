@@ -13,8 +13,9 @@ bars, dashboards, and sidebars. The values set the height of the control itself.
 and font size stay the same. `"large"` is today's height, and omitting `size` renders exactly
 as today. Delivery is phased for a fast v1 (see [Scope and phases](#scope-and-phases)):
 `st.text_input`, `st.number_input`, and `st.selectbox` first, then date and time inputs
-(calendar / time-segment work), then multiselect and color picker, then the taller-scale
-widgets, with sliders as a design-blocked follow-up.
+(calendar / time-segment work), then multiselect, color picker, and pagination. The
+taller-scale widgets (`st.text_area`, `st.chat_input`, `st.file_uploader`,
+`st.audio_input`) and sliders are design-blocked follow-ups, not numbered phases.
 
 ## Problem
 
@@ -55,7 +56,8 @@ Buttons, popovers, menu buttons, pills, and segmented controls already have `siz
 - A theme option or app-wide default size. That is a separate project and needs its own
   spec (see [Theme default (separate project)](#theme-default-separate-project)). This
   work only keeps `None` meaning "not set" so a later default can compose with `size`.
-- `st.slider` and `st.select_slider`, which are a planned follow-up (see
+- `st.text_area`, `st.chat_input`, `st.file_uploader`, `st.audio_input`, `st.slider`, and
+  `st.select_slider`, which are design-blocked follow-ups (see
   [Scope and phases](#scope-and-phases)).
 - `st.checkbox`, `st.toggle`, `st.radio`, and `st.camera_input`, which are not planned.
 
@@ -79,13 +81,11 @@ st.multiselect(label, options, *, size=..., ...)
 st.color_picker(label, *, size=..., ...)
 st.pagination(num_pages, *, size=..., ...)
 
-# Phase 4 — taller scale
+# Follow-up (design-blocked) — not in phases 1–3
 st.text_area(label, *, size=..., ...)
 st.chat_input(placeholder, *, size=..., ...)
 st.file_uploader(label, *, size=..., ...)
 st.audio_input(label, *, size=..., ...)
-
-# Follow-up (design-blocked)
 st.slider(label, *, size=..., ...)
 st.select_slider(label, *, size=..., ...)
 ```
@@ -156,10 +156,10 @@ use a separate scale that ends at today's height:
 
 | Widget                                     | `"small"` | `"medium"` | `"large"` (today) |
 | ------------------------------------------ | --------- | ---------- | ----------------- |
-| `st.text_area` minimum height (phase 4)    | 40px      | 48px       | 68px              |
-| `st.chat_input` (phase 4)                  | 40px      | 48px       | 58px              |
-| `st.file_uploader` drop zone (phase 4)     | 40px      | 48px       | 68px              |
-| `st.audio_input` (phase 4)                 | 40px      | 48px       | 68px              |
+| `st.text_area` minimum height (follow-up)  | 40px      | 48px       | 68px              |
+| `st.chat_input` (follow-up)                | 40px      | 48px       | 58px              |
+| `st.file_uploader` drop zone (follow-up)   | 40px      | 48px       | 68px              |
+| `st.audio_input` (follow-up)               | 40px      | 48px       | 68px              |
 
 `"small"` matches a large text input (40px), so a small chat input or file uploader lines up
 with the regular inputs around it. Built-in buttons (chat send, file upload, record) and the
@@ -307,8 +307,8 @@ time segments is new work beyond the issue.
 | **1 (v1)**  | `st.text_input`, `st.number_input`, `st.selectbox` | Core of #18478. Shared single-line tokens, hit-area helper, and dropdown-row scaling. Smallest ship that unblocks compact filter rows with buttons. |
 | 2           | `st.date_input`, `st.time_input`, `st.datetime_input` | Rest of #18478. New `calendar` tokens, quick-select, and time segments. |
 | 3           | `st.multiselect`, `st.color_picker`, `st.pagination` | Remaining single-line after #18478. Multiselect is the hard part (chips wrap; see [Behavior](#behavior)). Color picker is C2 and a small PR in the same phase. Pagination is button heights with unset → `"medium"`. |
-| 4           | `st.text_area`, `st.chat_input`, `st.file_uploader`, `st.audio_input` | The taller scale: padding-based text area height, the chat input, file chips, the waveform, and built-in buttons. |
-| Follow-up   | `st.slider`, `st.select_slider`                                                                              | **Not in phases 1–4.** Needs a design decision on the thumb value label and track before implementation (see [Out of scope](#out-of-scope-future-work)). |
+| Follow-up   | `st.text_area`, `st.chat_input`, `st.file_uploader`, `st.audio_input` | **Not in phases 1–3.** Separate taller scale; needs design sign-off on heights, padding, chips, waveform, and how `size` interacts with `height` on text area / chat (see [Out of scope](#out-of-scope-future-work)). |
+| Follow-up   | `st.slider`, `st.select_slider`                                                                              | **Not in phases 1–3.** Needs a design decision on the thumb value label and track (see [Out of scope](#out-of-scope-future-work)). |
 | Button spec follow-up | `st.page_link`, `st.feedback` | Already deferred in the [button size spec](../2026-11-22-button-size/product-spec.md), which owns them. |
 | Not planned | `st.checkbox`, `st.toggle`, `st.radio`, `st.camera_input` | Checkbox, toggle, and radio are already 24px tall. Camera input is a video preview sized by the camera, not a control. |
 | Not planned | `st.data_editor`, `st.dataframe`, and custom components | Cell and row sizing follows the grid and column configuration, and custom components own their rendering. |
@@ -416,8 +416,12 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 ## Out of scope (future work)
 
-- `st.slider` and `st.select_slider` (planned follow-up). Their height comes from the thumb and the value label
-  above it, not from a control box, so a smaller size saves little space. Revisit with design.
+- `st.text_area`, `st.chat_input`, `st.file_uploader`, and `st.audio_input` (design-blocked
+  follow-up). They use a separate taller scale, and `height` already means element height on
+  text area and chat. Prototype heights are a draft; don't schedule until design signs off.
+- `st.slider` and `st.select_slider` (design-blocked follow-up). Their height comes from the
+  thumb and the value label above it, not from a control box, so a smaller size saves little
+  space. Revisit with design.
 - A theme option or app-wide default size (separate project; see
   [Theme default (separate project)](#theme-default-separate-project)).
 - Container defaults beyond what `st.card` defines for buttons.
@@ -426,15 +430,17 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 ## Open questions
 
-- **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
-  calendar cell sizes, and on scaling dropdowns and calendars with the field.
+- **Design sign-off** on the single-line heights (phases 1–3), including the chip, dropdown
+  row, and calendar cell sizes, and on scaling dropdowns and calendars with the field.
 - ~~**Color picker popover**~~ Decided: **C2** (225px panel, today's saturation, sized
   hex/RGB inputs). C4 remains a design escape hatch only. See
   [Color picker popover](#color-picker-popover).
 - ~~**Accessibility review**~~ Done as a target-size audit in
   [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
   still happen later; nothing in the audit changes the `"small"` docstring stance.
-- **Sliders:** how the thumb value label should scale (follow-up, needs design).
+- **Multi-part widgets** (follow-up): taller-scale heights, file chips, waveform, and
+  `size` vs `height` on text area / chat.
+- **Sliders** (follow-up): how the thumb value label and track should scale.
 - **Enum name:** whether to rename `ButtonLikeSize` now that inputs use it. This doesn't
   change the API or the wire format.
 
