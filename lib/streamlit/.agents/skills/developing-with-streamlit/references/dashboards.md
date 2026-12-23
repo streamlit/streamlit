@@ -99,16 +99,15 @@ with st.grid(4, row_height=160, gap="medium"):
     st.metric("Conversion", "3.2%", "+0.1%", border=True, height="stretch")
 ```
 
-Set `min_column_width` to the narrowest width at which every label, value, and delta still fits. A metric cuts off its value, not only its label, when it's too narrow, so keep values short and put long units in the label or `help`.
+The default `min_column_width` (about 200px) fits most metrics. A metric that's too narrow cuts off its value, not only its label, so raise the width for long values, or shorten them and put units in the label or `help`.
 
 A grid drops one column at a time, so at medium widths, such as in `layout="centered"`, four tiles wrap as three plus one. To go from four across to two by two to one per row, nest two-column grids:
 
 ```python
-TILE, GAP = 220, 16  # Pixels
 # kpis: four dicts of st.metric arguments
-with st.grid(2, gap=GAP, min_column_width=2 * TILE + GAP):
+with st.grid(2, min_column_width=420):  # Fits two default-width tiles
     for pair in (kpis[:2], kpis[2:]):
-        with st.grid(2, gap=GAP, min_column_width=TILE):
+        with st.grid(2):
             for kpi in pair:
                 st.metric(**kpi, border=True)
 ```
