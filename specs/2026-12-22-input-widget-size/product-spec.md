@@ -128,23 +128,37 @@ fixed **225px** wide panel today. Its saturation area is `55%` of that width tal
 precision) and how usable the text fields are. Scaling it like a menu is not an automatic
 win.
 
+**The palette is the real decision.** Height of the saturation field is not free: ChromePicker
+sets it as a percentage of width (`paddingBottom`), so changing height without width
+flattens the canvas. The prototype's C3 draft already does that (`40%` / `48%` / `55%`) —
+at `"small"` the field is a short, wide strip instead of today's near-square. That loses
+vertical picking precision and looks stubby, without reclaiming horizontal space. So the
+coherent fork is:
+
+1. **Leave the palette alone** (C1 / C2): keep 225px and today's `55%` aspect. Only the
+   swatch (and optionally the hex inputs) follow `size`.
+2. **Scale the whole tool** (C4): shrink width and height together so the aspect stays the
+   same. Design picks the widths.
+
+C3 sits between those and inherits both downsides. Prefer dropping it once design has
+reacted to the draft.
+
 | Option | Swatch | Popover width | Saturation | Hex / RGB inputs | Verdict |
 | ------ | ------ | ------------- | ---------- | ---------------- | ------- |
-| **C1: Swatch only** | Scales | 225px (today) | Today | Today (40px) | Simplest. Compact trigger, full tool. Matches "menus scale, tools don't". A small swatch opening a 225px panel is a real mismatch, but the panel stays usable. |
-| **C2: Inputs only** | Scales | 225px | Today | Match control height (24 / 32 / 40) | Softens the mismatch without touching the canvas. Hex fields line up with the rest of the dense UI. Width stays 225 so three RGB fields still fit. |
-| **C3: Height only** (current prototype draft) | Scales | 225px | Slightly shorter (`40%` / `48%` / `55%`) | Match control height | Shorter panel, same width. Looks a bit stubby; saves little horizontal space. Easy to try, weak as a final policy. |
-| **C4: Scale width and height** | Scales | e.g. 180 / 200 / 225 | Scales with width | Match control height | Visually matches the swatch best. Costs picking precision and cramped RGB fields at `"small"`. Needs design to pick the widths. |
+| **C1: Swatch only** | Scales | 225px (today) | Today (`55%`) | Today (40px) | Simplest. Compact trigger, full tool. Matches "menus scale, tools don't". A small swatch opening a 225px panel is a real mismatch, but the panel stays usable. |
+| **C2: Inputs only** | Scales | 225px | Today (`55%`) | Match control height (24 / 32 / 40) | Softens the mismatch without touching the canvas. Hex fields line up with the rest of the dense UI. Width stays 225 so three RGB fields still fit. |
+| **C3: Height only** (current prototype draft) | Scales | 225px | Shorter (`40%` / `48%` / `55%`) | Match control height | Flattens the canvas; looks stubby; saves no width. Sketch for design review — not a proposed default. |
+| **C4: Scale width and height** | Scales | e.g. 180 / 200 / 225 | Same aspect as today (scales with width) | Match control height | The coherent way to make the panel feel smaller. Costs picking precision and cramped RGB fields at `"small"`. Needs design to pick the widths. |
 | **C5: Leave `size` off color picker** | — | — | — | — | Avoids the question. Breaks alignment in a filter row that includes a swatch. Not preferred. |
 
-**Width recommendation.** Prefer keeping **225px** unless design is willing to tune a second
-scale (C4). The saturation canvas and the three numeric fields are width-bound; shrinking
-width hurts more than shrinking height. Between C1 and C2, C2 is a small consistency win
-with little downside. C3 is only a prototype sketch for design to react to, not a proposed
-default.
+**Recommendation.** Prefer **C2** (or C1): keep **225px** and today's palette aspect. Only move
+to **C4** if design wants the open panel to visibly match `"small"` / `"medium"` — and then
+scale width with height, don't shorten the palette alone. Reject C3 as a product choice
+once the draft has been seen.
 
-**Prototype.** The prototype currently drafts C3 (fixed width, shorter saturation, sized
-inputs) so design can open small / medium / large swatches and compare. Switching the draft
-to C1 or C2 is a small change once a preference is clear.
+**Prototype.** The prototype currently drafts C3 so design can open small / medium / large
+swatches and see the stubby palette. Switching the draft to C2 (or C4) is a small change
+once a preference is clear.
 
 #### Pagination
 

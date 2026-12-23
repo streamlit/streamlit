@@ -105,8 +105,9 @@ smaller size fits more pages.
 
 **Color picker popover.** The swatch uses the single-line `height` token. What the
 ChromePicker panel does with `size` is an open product choice (see the product spec). The
-prototype drafts fixed 225px width, sized hex inputs, and a slightly shorter saturation
-area (option C3) for design review.
+prototype drafts option C3 (fixed 225px width, sized hex inputs, shorter saturation
+`paddingBottom`) only so design can see the stubby canvas; the product recommendation is
+C2 (leave palette aspect alone) or C4 (scale width with height), not C3.
 
 **Hooks and context.**
 
