@@ -207,10 +207,17 @@ class SelectSliderSerde(Generic[T]):
         return [self._format(v)]
 
     def _format(self, v: Any) -> str:
-        # A label the deserializer passed through, such as a URL value that
-        # names no option, stays as it arrived: format_func may not read it,
-        # or may turn it into another option's label.
-        return str(v) if isinstance(v, _UnknownLabel) else self.format_func(v)
+        if isinstance(v, _UnknownLabel):
+            # A label the deserializer passed through, such as a URL value
+            # that names no option. format_func may turn it into another
+            # option's label, so it stays as it arrived.
+            return str(v)
+        try:
+            return self.format_func(v)
+        except Exception:
+            # A value format_func cannot read, such as one AppTest sets, is
+            # sent as its text, which names no option.
+            return str(v)
 
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
         """Convert formatted string list back to option value(s).
