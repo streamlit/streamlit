@@ -20,7 +20,7 @@ import itertools
 import re
 
 import pytest
-from playwright.sync_api import Dialog, Locator, Page, expect
+from playwright.sync_api import Dialog, Locator, Page, Position, expect
 
 from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run, wait_until
 from e2e_playwright.shared.app_utils import (
@@ -32,7 +32,7 @@ from e2e_playwright.shared.app_utils import (
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 45
+_EXPECTED_CHART_COUNT = 46
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -707,3 +707,28 @@ def test_zero_centered_visual_map_uses_diverging_palette(app: Page):
     expect(chart.locator('path[fill="rgb(211,210,227)"]')).to_have_count(1)
     # Must NOT happen: the light sequential palette's low end (blue10) at -1.
     expect(chart.locator('path[fill="rgb(228,245,255)"]')).to_have_count(0)
+
+
+def test_treemap_selection_addresses_series_data(app: Page):
+    """A treemap selection returns the clicked item's index and toggles off."""
+    expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()
+    chart = _get_chart(app, "treemap_selection_chart")
+    chart.scroll_into_view_if_needed()
+    expect(chart).to_have_attribute("aria-busy", "false")
+    box = chart.bounding_box()
+    assert box is not None
+    # The larger item fills the left 60%, so this lands on the last item.
+    small_item: Position = {"x": box["width"] * 0.8, "y": box["height"] / 2}
+
+    chart.click(position=small_item)
+    wait_for_app_run(app)
+    expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
+
+    click_button(app, "rerun helper")
+    expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
+
+    # Toggling off only works if the rerun restored the item ECharts selected.
+    chart.click(position=small_item)
+    wait_for_app_run(app)
+    expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()
+    expect(app.get_by_test_id("stException")).to_have_count(0)

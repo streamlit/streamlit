@@ -252,4 +252,27 @@ describe("buildSelectionState", () => {
     ])
     expect(state.areas).toEqual([])
   })
+
+  it.each(["tree", "treemap", "sunburst"])(
+    "excludes the virtual root from %s indices only",
+    type => {
+      const state = buildSelectionState(
+        { series: [{ type }, { type: "pie" }, { type }] },
+        [
+          { seriesIndex: 0, dataIndex: [3, 0, 1] },
+          { seriesIndex: 1, dataIndex: [3, 0, 1] },
+          // Only the virtual root, so there is no item to report.
+          { seriesIndex: 2, dataIndex: [0] },
+        ],
+        []
+      )
+
+      expect(
+        state.selected.map(group => [group.series_index, group.data_indices])
+      ).toEqual([
+        [0, [0, 2]],
+        [1, [0, 1, 3]],
+      ])
+    }
+  )
 })

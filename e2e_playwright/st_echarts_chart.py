@@ -1083,3 +1083,33 @@ with st.container(key="c_selected_outlines"):
         },
         height=_HEIGHT,
     )
+
+# Point selection on a treemap: data_indices address series.data.
+_treemap_items = [{"name": "Large", "value": 60}, {"name": "Small", "value": 40}]
+treemap_event = st.echarts_chart(
+    {
+        "series": [
+            {
+                "type": "treemap",
+                "selectedMode": "single",
+                "nodeClick": False,
+                "breadcrumb": {"show": False},
+                "left": 0,
+                "right": 0,
+                "top": 0,
+                "bottom": 0,
+                "data": _treemap_items,
+            }
+        ],
+        **_NO_ANIM,
+    },
+    key="treemap_selection_chart",
+    on_select="rerun",
+    height=_HEIGHT,
+)
+_treemap_names = [
+    _treemap_items[index]["name"]
+    for group in treemap_event.selection.selected
+    for index in group["data_indices"]
+]
+st.write(f"echarts treemap selection: {_treemap_names}")

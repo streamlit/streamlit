@@ -194,6 +194,16 @@ const DATA_TYPE_RANK: Readonly<Record<string, number>> = {
   edge: 2,
 }
 
+/**
+ * Series whose data ECharts numbers depth-first under a virtual root at index
+ * 0, so each item's raw index is one higher than its position in the data.
+ */
+const TREE_SERIES_TYPES: ReadonlySet<unknown> = new Set([
+  "tree",
+  "treemap",
+  "sunburst",
+])
+
 interface SelectionGroup {
   seriesIndex: number
   dataType: string
@@ -445,6 +455,23 @@ function compareDataTypes(left: string, right: string): number {
     : leftRank - rightRank
 }
 
+/**
+ * Convert raw ECharts indices, which restoring a selection needs, to sorted
+ * public ``data_indices``.
+ */
+function getPublicDataIndices(
+  resolvedOption: Record<string, unknown> | null,
+  group: SelectionGroup
+): number[] {
+  const rawIndices = Array.from(group.dataIndices).toSorted(
+    (left, right) => left - right
+  )
+  const seriesType = getSeriesOption(resolvedOption, group.seriesIndex)?.type
+  return TREE_SERIES_TYPES.has(seriesType)
+    ? rawIndices.filter(index => index > 0).map(index => index - 1)
+    : rawIndices
+}
+
 function buildSelectedGroups(
   resolvedOption: Record<string, unknown> | null,
   nativeSelection: SelectedEntry[],
@@ -457,7 +484,6 @@ function buildSelectedGroups(
   }
 
   return Array.from(groups.values())
-    .filter(group => group.dataIndices.size > 0)
     .toSorted(
       (left, right) =>
         left.seriesIndex - right.seriesIndex ||
@@ -473,11 +499,10 @@ function buildSelectedGroups(
         series_id: seriesId,
         series_name: seriesName,
         data_type: group.dataType,
-        data_indices: Array.from(group.dataIndices).toSorted(
-          (left, right) => left - right
-        ),
+        data_indices: getPublicDataIndices(resolvedOption, group),
       }
     })
+    .filter(group => group.data_indices.length > 0)
 }
 
 /**
