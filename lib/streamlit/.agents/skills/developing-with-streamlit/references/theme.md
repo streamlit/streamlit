@@ -450,7 +450,7 @@ Also avoid:
 
 ## IMPORTANT: No custom CSS unless explicitly requested
 
-Do **not** use `st.markdown(..., unsafe_allow_html=True)` or `st.html()` with `<style>` for colors, fonts, branding, or page spacing (including `.block-container` padding) unless the user explicitly asks for CSS. Use `config.toml`, or `st.container(theme={...})` to restyle one region (`snake_case` keys such as `primary_color`, `base`, and `light`/`dark` sections; hex or comma-form `rgb()`/`hsl()` colors; no fonts).
+Do **not** use `st.markdown(..., unsafe_allow_html=True)` or `st.html()` with `<style>` for colors, fonts, branding, or page spacing (including `.block-container` padding) unless the user explicitly asks for CSS. Use `config.toml`, or `st.container(theme={...})` to restyle one region (`snake_case` keys such as `primary_color`, `base`, and `light`/`dark` sections; hex or comma-form `rgb()`/`hsl()` colors; no fonts or chart palettes).
 
 If they ask for CSS, give the widget a `key=` and target the `.st-key-<key>` class it generates from `st.html`, never private Streamlit class names. Elements without a `key` parameter, such as `st.markdown` or `st.metric`, raise a `TypeError` when given one; wrap them in `st.container(key=...)` and target its class. For a widget:
 

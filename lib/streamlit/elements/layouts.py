@@ -330,14 +330,16 @@ class LayoutsMixin:
             such as ``primary_color``, ``background_color``,
             ``secondary_background_color``, and ``text_color``;
             ``base_radius`` and ``button_radius``; link, code,
-            border, and dataframe colors; and ``show_widget_border``. Fonts,
+            border, and dataframe colors; ``link_underline``; and
+            ``show_widget_border``. Fonts,
             font sizes, chart palettes, and ``sidebar`` aren't supported and
             raise an error. See
             ``streamlit.typing.ThemeConfig`` for the full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
             theme for that mode instead of the enclosing theme. In the
-            sidebar, this is the page's sidebar theme for that mode. If the
+            sidebar, this is the page's sidebar theme for that mode when it
+            has that mode's appearance. If the
             app sets only a single ``[theme]``, ``base`` applies its settings
             to the other mode too, unless they give that mode the wrong
             appearance (such as a light background with ``base="dark"``).
