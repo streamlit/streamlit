@@ -147,9 +147,10 @@ Other changes in the docs repo:
   builds noticeably, switch to alternative B, which keeps the same pin rules.
 - Dependabot's `gitsubmodule` updates stay off, because they would move the pin to
   `develop`.
-- The README's contributing section points content changes to `streamlit/streamlit`, and its
-  Windows setup notes that symlinks require `core.symlinks=true` (Developer Mode) or WSL,
-  verified during the cutover prototype.
+- The README's contributing section points maintainers' content changes to
+  `streamlit/streamlit` and asks everyone else to open an issue there. Its Windows setup
+  notes that symlinks require `core.symlinks=true` (Developer Mode) or WSL, verified during
+  the cutover prototype.
 
 ### 3. What the pin points at
 
@@ -169,7 +170,8 @@ wrong install command. They merge to `develop` first in a PR that only touches `
 release manager then runs `cherry-pick-to-release-branch.yml` to put them on the branch of
 the latest release, and dispatches the §4 workflow with that commit. Docs for a dated
 Community Cloud or Streamlit in Snowflake launch take the same path. Everything else, typo
-fixes included, waits for the next release, about two weeks at most.
+fixes included, waits for the next release by default, usually about two weeks. Maintainers
+decide case by case whether another fix is worth cherry-picking sooner.
 
 A new check in `release-tag-and-pr-creation.yml` keeps a release from dropping those
 cherry-picks. Without it, both branch-creation workflows lose them:
@@ -325,7 +327,8 @@ still fail the PR that introduces them.
 - Automatic Markdown formatting (`prettier` via `lint-staged` in `streamlit/docs`) is
   intentionally dropped unless an `oxfmt` hook for `docs/**/*.md` formats without noisy
   diffs across the imported pages.
-- `CODEOWNERS` assigns `docs/` to an owner (open question 2).
+- `docs/` gets no `CODEOWNERS` entry, like most of the repo. Docs changes follow the normal
+  PR review.
 - PRs that only touch `docs/` skip the Python, frontend, and E2E suites on `pull_request`
   events only (never `push` or `workflow_call`, so `release.yml` always runs the full suite
   even when a minor release tag's tip commit only adds release notes). The skip happens
@@ -347,7 +350,7 @@ still fail the PR that introduces them.
      out of this commit lets `cherry-pick-to-release-branch.yml` push it with `GITHUB_TOKEN`,
      keeps `release.yml`'s lint job green, and preserves the patch-id for the §3 check that
      carries the import into the next patch release.
-   - Second, land the validator, CI workflow changes, and `CODEOWNERS` on `develop` only.
+   - Second, land the validator and CI workflow changes on `develop` only.
 3. In `streamlit/docs`, pin the submodule to the import cherry-pick on the shipped release
    branch, replace the folders with symlinks, update
    `.github/workflows/postbuild-scripts.yml` to initialize the submodule, and add the release
@@ -366,8 +369,9 @@ still fail the PR that introduces them.
 - Docs changes reach the site at the next release instead of on merge, except urgent fixes
   (§3).
 - Content changes need a PR in `streamlit/streamlit`, which has paused PRs from outside the
-  maintainer team (`fork-pr-welcome.yml`). The roughly 15 community docs PRs a year stop
-  unless `docs/` is exempt.
+  maintainer team (`fork-pr-welcome.yml`). `docs/` follows the same policy, so the roughly
+  15 community docs PRs a year stop. Community members can suggest fixes through the
+  existing docs issue template (`docs_improvement.yml`) instead.
 - PRs in `streamlit/docs` become site changes and release PRs.
 
 ## Alternatives considered
@@ -421,10 +425,3 @@ in `streamlit/docs`.
   them).
 - Formatting Python samples in docs pages with `ruff`.
 - Moving the "What's new" tiles from `pages/index.js` into the content.
-
-## Open questions
-
-1. Should `docs/` accept PRs from outside the maintainer team?
-2. Who owns `docs/` in `CODEOWNERS`, and is their review required?
-3. Is a delay of up to two weeks acceptable for non-urgent fixes, or should every docs fix
-   be cherry-picked onto the release branch?
