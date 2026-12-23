@@ -307,6 +307,22 @@ describe("PlotlyChart CustomTheme", () => {
       )
     })
 
+    it("does not nest <b> around an attributed bold title", () => {
+      const spec = {
+        layout: {
+          title: { text: '<b style="color:red">Attributed</b>' },
+          template: { layout: {} },
+        },
+      }
+
+      applyStreamlitTheme(spec, theme)
+      applyStreamlitTheme(spec, theme)
+
+      expect(spec.layout.title.text).toBe(
+        '<b style="color:red">Attributed</b>'
+      )
+    })
+
     it("creates a template when missing so Streamlit colors still apply", () => {
       const errorSpy = vi
         .spyOn(getLogger("PlotlyChart:CustomTheme"), "error")

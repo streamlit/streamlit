@@ -45,27 +45,54 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
 }
 
 /**
+ * Length of a `<b>` / `<b ...>` open tag at `i`, or 0 if there isn't one.
+ * Rejects lookalikes such as `<br>` and `<button>`.
+ */
+function boldOpenTagLength(titleText: string, i: number): number {
+  if (!titleText.startsWith("<b", i)) {
+    return 0
+  }
+  const afterB = titleText[i + 2]
+  if (afterB === ">") {
+    return 3
+  }
+  if (
+    afterB !== " " &&
+    afterB !== "\t" &&
+    afterB !== "\n" &&
+    afterB !== "\r"
+  ) {
+    return 0
+  }
+  const gt = titleText.indexOf(">", i + 3)
+  return gt === -1 ? 0 : gt - i + 1
+}
+
+/**
  * True when `titleText` is a single outer `<b>...</b>` whose matching close is
  * the end of the string. Separate sections like `<b>A</b> B <b>C</b>` are not.
  */
 function isFullyWrappedInBold(titleText: string): boolean {
-  if (!titleText.startsWith("<b>") || !titleText.endsWith("</b>")) {
+  if (boldOpenTagLength(titleText, 0) === 0 || !titleText.endsWith("</b>")) {
     return false
   }
   let depth = 0
   for (let i = 0; i < titleText.length;) {
-    if (titleText.startsWith("<b>", i)) {
+    const openLen = boldOpenTagLength(titleText, i)
+    if (openLen > 0) {
       depth += 1
-      i += 3
-    } else if (titleText.startsWith("</b>", i)) {
+      i += openLen
+      continue
+    }
+    if (titleText.startsWith("</b>", i)) {
       depth -= 1
       i += 4
       if (depth === 0) {
         return i === titleText.length
       }
-    } else {
-      i += 1
+      continue
     }
+    i += 1
   }
   return false
 }
