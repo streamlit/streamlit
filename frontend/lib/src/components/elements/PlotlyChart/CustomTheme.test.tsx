@@ -260,6 +260,34 @@ describe("PlotlyChart CustomTheme", () => {
       )
     })
 
+    it("does not nest <b> when applyStreamlitTheme runs again", () => {
+      const spec = {
+        layout: {
+          title: { text: "My Chart" },
+          template: { layout: {} },
+        },
+      }
+
+      applyStreamlitTheme(spec, theme)
+      applyStreamlitTheme(spec, theme)
+      applyStreamlitTheme(spec, theme)
+
+      expect(spec.layout.title.text).toBe("<b>My Chart</b>")
+    })
+
+    it("leaves an already-bold title unchanged", () => {
+      const spec = {
+        layout: {
+          title: { text: "<b>Already Bold</b>" },
+          template: { layout: {} },
+        },
+      }
+
+      applyStreamlitTheme(spec, theme)
+
+      expect(spec.layout.title.text).toBe("<b>Already Bold</b>")
+    })
+
     it("creates a template when missing so Streamlit colors still apply", () => {
       const errorSpy = vi
         .spyOn(getLogger("PlotlyChart:CustomTheme"), "error")

@@ -45,6 +45,17 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
 }
 
 /**
+ * Wraps a Plotly title in `<b>...</b>` for the Streamlit theme, without nesting
+ * when `applyStreamlitTheme` runs again (theme switches, remount restores).
+ */
+function withStreamlitBoldTitle(titleText: string): string {
+  if (titleText.startsWith("<b>") && titleText.endsWith("</b>")) {
+    return titleText
+  }
+  return `<b>${titleText}</b>`
+}
+
+/**
  * This applies general layout changes to things such as x axis,
  * y axis, legends, titles, grid changes, background, etc.
  * @param layout - spec.layout.template.layout
@@ -588,7 +599,7 @@ export function applyStreamlitTheme(
     const title = plotlyTitleObject(layout.title)
     const titleText = typeof title.text === "string" ? title.text : ""
     layout.title = merge({}, title, {
-      text: `<b>${titleText}</b>`,
+      text: withStreamlitBoldTitle(titleText),
     })
   }
 }
