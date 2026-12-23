@@ -27,7 +27,7 @@ import {
   serializeForDisplay,
 } from "./utils"
 
-// Mock StreamlitConfig using global mock state (see vitest.setup.ts)
+// Read the current mock config after each reset or test override.
 vi.mock("@streamlit/utils", async importOriginal => {
   const actual = await importOriginal<typeof StreamlitUtils>()
   return {
@@ -41,6 +41,7 @@ vi.mock("@streamlit/utils", async importOriginal => {
 const { location: originalLocation } = window
 
 beforeEach(() => {
+  globalThis.__mockStreamlitConfig = {}
   // Replace window.location with a mutable object to avoid jsdom navigation
   // side effects when tests assign href.
   Object.defineProperty(window, "location", {

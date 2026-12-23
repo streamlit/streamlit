@@ -25,6 +25,7 @@ import {
   extractPlugin,
   isLoadedPlugin,
   LOAD_FAILED,
+  loadKatexPlugin,
   type PluginState,
   useLazyPlugin,
   wrapRehypePlugin,
@@ -340,6 +341,24 @@ describe("wrapRemarkPlugin", () => {
   })
 })
 
+describe("loadKatexPlugin", () => {
+  it("rejects when the KaTeX stylesheet fails to load", async () => {
+    const stylesheetError = new Error("Failed to load the KaTeX stylesheet")
+    vi.doMock("katex/dist/katex.min.css", () => {
+      throw stylesheetError
+    })
+
+    try {
+      await expect(loadKatexPlugin()).rejects.toHaveProperty(
+        "cause",
+        stylesheetError
+      )
+    } finally {
+      vi.doUnmock("katex/dist/katex.min.css")
+    }
+  })
+})
+
 describe("useLazyPlugin", () => {
   it("returns null initially when plugin is not needed", () => {
     const { result } = renderHook(() =>
@@ -376,29 +395,6 @@ describe("useLazyPlugin", () => {
     })
 
     expect(loadFn).toHaveBeenCalledTimes(1)
-  })
-
-  it("calls onBeforeLoad before loading", async () => {
-    const mockPlugin = vi.fn()
-    const loadFn = vi.fn().mockResolvedValue({ default: mockPlugin })
-    const onBeforeLoad = vi.fn()
-
-    renderHook(() =>
-      useLazyPlugin({
-        key: "raw",
-        needed: true,
-        load: loadFn,
-        pluginName: "test-plugin",
-        onBeforeLoad,
-      })
-    )
-
-    await waitFor(() => {
-      expect(onBeforeLoad).toHaveBeenCalled()
-    })
-
-    // onBeforeLoad should be called before load completes
-    expect(onBeforeLoad).toHaveBeenCalled()
   })
 
   it("returns LOAD_FAILED when load fails", async () => {

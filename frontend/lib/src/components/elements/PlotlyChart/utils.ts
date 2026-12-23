@@ -24,7 +24,12 @@ import type { Figure as PlotlyFigureType } from "~lib/util/reactPlotlyCompat"
 import { keysToSnakeCase, notNullOrUndefined } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
-import { applyStreamlitTheme, replaceTemporaryColors } from "./CustomTheme"
+import {
+  applyStreamlitTheme,
+  applyTemporaryColorLocations,
+  replaceTemporaryColors,
+  type TemporaryColorLocation,
+} from "./CustomTheme"
 
 // Copied and Pasted from Plotly type def
 interface SelectionRange {
@@ -207,16 +212,30 @@ export function parseBoxSelection(
  *   value, including `""` (`theme=None`), leaves layout fonts and backgrounds
  *   as authored. Both paths still resolve template color stand-ins.
  * @param theme The current theme of the app
+ * @param temporaryColorLocations Stand-in color locations from the original
+ *   spec, used to recolor a live figure whose stand-ins are already gone.
+ * @param previousTheme The theme that last colored `plotlyFigure`. When set,
+ *   a location keeps its live value if it differs from the color this theme
+ *   produced, for example after an `updatemenus` restyle.
  * @returns The Plotly figure with theming applied
  */
 export function applyTheming(
   plotlyFigure: PlotlyFigureType,
   chartTheme: string,
-  theme: EmotionTheme
+  theme: EmotionTheme,
+  temporaryColorLocations: readonly TemporaryColorLocation[] = [],
+  previousTheme?: EmotionTheme
 ): PlotlyFigureType {
   const spec = JSON.parse(
     replaceTemporaryColors(JSON.stringify(plotlyFigure), theme, chartTheme)
   ) as Record<string, unknown>
+  applyTemporaryColorLocations(
+    spec,
+    temporaryColorLocations,
+    theme,
+    chartTheme,
+    previousTheme
+  )
   if (chartTheme === "streamlit") {
     applyStreamlitTheme(spec, theme)
   }

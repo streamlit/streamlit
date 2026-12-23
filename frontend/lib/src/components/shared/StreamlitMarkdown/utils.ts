@@ -17,7 +17,6 @@
 import { useEffect, useState } from "react"
 
 import type { Root as HastRoot } from "hast"
-import { once } from "lodash-es"
 import type { Root as MdastRoot } from "mdast"
 import type * as RehypeKatex from "rehype-katex"
 import type * as RehypeRaw from "rehype-raw"
@@ -74,15 +73,13 @@ export type RemarkPluginFactory<Options = unknown> = (
 /**
  * Configuration for the useLazyPlugin hook.
  *
- * Note: `load` and `onBeforeLoad` should be stable references (e.g., module-level
- * functions or wrapped in useCallback) to avoid unnecessary effect re-runs.
+ * Use a stable function for `load` to avoid unnecessary effect reruns.
  */
 interface PluginLoaderConfig {
   key: PluginKey
   needed: boolean
   load: () => Promise<Record<string, unknown>>
   pluginName: string
-  onBeforeLoad?: () => void
 }
 
 /**
@@ -108,14 +105,14 @@ const loadingPromises: Record<
   emoji: null,
 }
 
-/** Lazy load rehype-katex for math rendering */
-export const loadKatexPlugin = (): Promise<typeof RehypeKatex> =>
-  import("rehype-katex")
-
-/** Load KaTeX CSS styles (only once per app lifecycle) */
-export const loadKatexStyles = once((): void => {
-  void import("katex/dist/katex.min.css")
-})
+/** Load the KaTeX renderer and stylesheet in parallel so formulas appear with styles. */
+export async function loadKatexPlugin(): Promise<typeof RehypeKatex> {
+  const [plugin] = await Promise.all([
+    import("rehype-katex"),
+    import("katex/dist/katex.min.css"),
+  ])
+  return plugin
+}
 
 /** Lazy load rehype-raw for HTML parsing (pulls in parse5) */
 export const loadRehypeRaw = (): Promise<typeof RehypeRaw> =>
@@ -254,7 +251,7 @@ export function wrapRemarkPlugin<Options = unknown>(
  * @typeParam T - The plugin type, used for return type inference
  */
 export function useLazyPlugin<T>(config: PluginLoaderConfig): PluginState<T> {
-  const { key, needed, load, pluginName, onBeforeLoad } = config
+  const { key, needed, load, pluginName } = config
 
   // Read from module-level cache during render - this is the source of truth.
   // This avoids the anti-pattern of syncing external state into local state via useEffect.
@@ -287,8 +284,6 @@ export function useLazyPlugin<T>(config: PluginLoaderConfig): PluginState<T> {
       }
     }
 
-    onBeforeLoad?.()
-
     let isCancelled = false
     const loadPromise = load()
       .then(module => extractPlugin<T>(module, pluginName))
@@ -317,15 +312,7 @@ export function useLazyPlugin<T>(config: PluginLoaderConfig): PluginState<T> {
     return () => {
       isCancelled = true
     }
-  }, [
-    needed,
-    cachedPlugin,
-    loadingResult,
-    key,
-    load,
-    pluginName,
-    onBeforeLoad,
-  ])
+  }, [needed, cachedPlugin, loadingResult, key, load, pluginName])
 
   if (!needed) {
     return null
