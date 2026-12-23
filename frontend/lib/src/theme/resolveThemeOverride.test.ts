@@ -14,18 +14,21 @@
  * limitations under the License.
  */
 
-import { getLuminance } from "color2k"
+import { getLuminance, parseToRgba, transparentize } from "color2k"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { CustomThemeConfig, type ThemeOverride } from "@streamlit/protobuf"
 
+import { hasLightBackgroundColor } from "./getColors"
 import { createShadows } from "./getShadows"
+import { colors as primitiveColors } from "./primitives/colors"
 import {
   isEmptyThemeOverride,
   type PageThemes,
   resolveThemeOverride,
   type ScopedTheme,
 } from "./resolveThemeOverride"
+import themeApiColors from "./themeApiColors.fixture.json"
 import { darkTheme, lightTheme } from "./themeConfigs"
 import type { EmotionTheme, ThemeConfig } from "./types"
 import {
@@ -33,6 +36,7 @@ import {
   createSidebarTheme,
   createTheme,
   CUSTOM_THEME_NAME,
+  mapCachedThemeSelectionToAvailableTheme,
 } from "./utils"
 
 const { LIGHT, DARK } = CustomThemeConfig.BaseTheme
@@ -253,6 +257,17 @@ describe("resolveThemeOverride", () => {
     warn.mockRestore()
   })
 
+  // Python validates with the same fixture, so color2k can read every color it
+  // sends. jsdom's CSS parser rejects some forms browsers accept, so `isColor`
+  // isn't checked here.
+  it.each(themeApiColors.accepted)("reads the accepted color %j", color => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    expect(() => parseToRgba(color)).not.toThrow()
+    expect(() => patch({ values: { backgroundColor: color } })).not.toThrow()
+    warn.mockRestore()
+  })
+
   it("keeps the parent's sidebar flag and patches nested scopes", () => {
     const sidebar = { ...lightTheme.emotion, inSidebar: true }
     expect(patch({ base: DARK }, sidebar).inSidebar).toBe(true)
@@ -298,118 +313,223 @@ describe("resolveThemeOverride", () => {
   })
 
   describe("the page's theme for a mode", () => {
-    it("uses a configured custom theme for the mode", () => {
-      const [customLight, customDark] = createCustomThemes(
-        CustomThemeConfig.create({ dark: { primaryColor: "#00ffaa" } })
-      )
-      const theme = patch({ base: DARK }, undefined, {
-        activeTheme: customLight,
-        availableThemes: [customLight, customDark],
-      })
-
-      expect(theme.colors.primary).toBe("#00ffaa")
+    const appThemes = (config: CustomThemeConfig.$Properties): ThemeConfig[] =>
+      createCustomThemes(CustomThemeConfig.create(config))
+    // The page shows Custom Theme Auto when light or dark sections exist, and
+    // the single Custom Theme otherwise.
+    const appPage = (themes: ThemeConfig[]): PageThemes => ({
+      activeTheme: themes.at(-1) as ThemeConfig,
+      availableThemes: themes,
+    })
+    // A full dark theme a host pushes through `themeInfo`, replacing the app's.
+    const host = createTheme(CUSTOM_THEME_NAME, {
+      base: DARK,
+      primaryColor: "#00ffaa",
+      backgroundColor: "#121212",
+      textColor: "#fafafa",
+    })
+    const withHost = (themes: ThemeConfig[]): PageThemes => ({
+      activeTheme: host,
+      availableThemes: themes,
     })
 
-    it("prefers the app's theme for the mode over a host-pushed theme", () => {
-      // Like the page, the app's Custom Theme Dark applies even when only
-      // `[theme.light]` is configured.
-      const configured = createCustomThemes(
-        CustomThemeConfig.create({ light: { primaryColor: "#ff0000" } })
-      )
-      const host = createTheme(CUSTOM_THEME_NAME, {
-        base: DARK,
-        primaryColor: "#00ffaa",
-        backgroundColor: "#121212",
-      })
-      const theme = patch({ base: DARK }, host.emotion, {
-        activeTheme: host,
-        availableThemes: configured,
-      })
-
-      expect(theme.colors.bgColor).toBe(configured[1].emotion.colors.bgColor)
-      expect(theme.colors.primary).not.toBe("#00ffaa")
+    const primaryOnly = appThemes({ primaryColor: "#ff0000" })
+    const lightSingle = appThemes({
+      backgroundColor: "#fffbe6",
+      textColor: "#1e252f",
+    })
+    const darkSingle = appThemes({ base: DARK, backgroundColor: "#111111" })
+    const bothSections = appThemes({
+      light: { backgroundColor: "#fffbe6" },
+      dark: { backgroundColor: "#0b1a2a" },
+    })
+    // Shared light colors make Custom Theme Dark look light.
+    const lightLookingDark = appThemes({
+      backgroundColor: "#ffffff",
+      textColor: "#1e252f",
+      dark: { primaryColor: "#ff0000" },
     })
 
-    it("uses a host-pushed theme when the app has no theme for the mode", () => {
-      const host = createTheme(CUSTOM_THEME_NAME, {
-        base: DARK,
-        primaryColor: "#00ffaa",
-      })
-      const theme = patch({ base: DARK }, host.emotion, {
-        activeTheme: host,
-        availableThemes: [lightTheme, darkTheme],
-      })
+    type Expected = Pick<
+      EmotionTheme["colors"],
+      "bgColor" | "bodyText" | "primary"
+    >
+    const of = ({ colors }: EmotionTheme): Expected => ({
+      bgColor: colors.bgColor,
+      bodyText: colors.bodyText,
+      primary: colors.primary,
+    })
+    // The page's own mapping from a Light or Dark selection to a theme.
+    const ORACLE = "oracle"
+    const oracle = (page: PageThemes, isLight: boolean): Expected => {
+      const theme = mapCachedThemeSelectionToAvailableTheme(
+        isLight ? "Light" : "Dark",
+        page.availableThemes
+      )
+      if (theme === null) {
+        throw new Error("The page has no theme for the mode")
+      }
+      return of(theme.emotion)
+    }
 
-      expect(theme.colors.primary).toBe("#00ffaa")
+    type Row = [
+      string,
+      PageThemes,
+      Expected | typeof ORACLE,
+      Expected | typeof ORACLE,
+    ]
+    const rows: Row[] = [
+      ["no config", presetPage, ORACLE, ORACLE],
+      [
+        "a host theme",
+        withHost([lightTheme, darkTheme]),
+        of(lightTheme.emotion),
+        of(host.emotion),
+      ],
+      [
+        "a primary-only [theme]",
+        appPage(primaryOnly),
+        of(primaryOnly[0].emotion),
+        { ...of(darkTheme.emotion), primary: "#ff0000" },
+      ],
+      [
+        "a light [theme]",
+        appPage(lightSingle),
+        of(lightSingle[0].emotion),
+        of(darkTheme.emotion),
+      ],
+      [
+        "a dark [theme]",
+        appPage(darkSingle),
+        of(lightTheme.emotion),
+        of(darkSingle[0].emotion),
+      ],
+      [
+        "a primary-only [theme] a host theme replaced",
+        withHost(primaryOnly),
+        of(lightTheme.emotion),
+        of(host.emotion),
+      ],
+      [
+        "a light [theme] a host theme replaced",
+        withHost(lightSingle),
+        of(lightTheme.emotion),
+        of(host.emotion),
+      ],
+      [
+        "only [theme.light]",
+        appPage(appThemes({ light: { primaryColor: "#ff0000" } })),
+        ORACLE,
+        ORACLE,
+      ],
+      [
+        "only [theme.dark]",
+        appPage(appThemes({ dark: { primaryColor: "#ff0000" } })),
+        ORACLE,
+        ORACLE,
+      ],
+      ["both sections", appPage(bothSections), ORACLE, ORACLE],
+      [
+        "both sections and a host theme",
+        withHost(bothSections),
+        of(bothSections[0].emotion),
+        of(bothSections[1].emotion),
+      ],
+      [
+        "a light-looking Custom Theme Dark",
+        appPage(lightLookingDark),
+        of(lightLookingDark[0].emotion),
+        of(darkTheme.emotion),
+      ],
+    ]
+    const expectedFor = (row: Row, isLight: boolean): Expected => {
+      const [, page, light, dark] = row
+      const expected = isLight ? light : dark
+      return expected === ORACLE ? oracle(page, isLight) : expected
+    }
+
+    it.each(rows)("resolves an explicit base with %s", (...row) => {
+      const page = row[1]
+      const parent = page.activeTheme.emotion
+
+      expect(of(patch({ base: LIGHT }, parent, page))).toEqual(
+        expectedFor(row, true)
+      )
+      expect(of(patch({ base: DARK }, parent, page))).toEqual(
+        expectedFor(row, false)
+      )
     })
 
-    it("uses a host-pushed theme over the app's single custom theme", () => {
-      const [configured] = createCustomThemes(
-        CustomThemeConfig.create({ base: DARK, primaryColor: "#ff0000" })
-      )
-      const host = createTheme(CUSTOM_THEME_NAME, {
-        base: DARK,
-        primaryColor: "#00ffaa",
-      })
-      const theme = patch({ base: DARK }, undefined, {
-        activeTheme: host,
-        availableThemes: [configured],
-      })
+    const rowNamed = (name: string): Row => {
+      const row = rows.find(([rowName]) => rowName === name)
+      if (row === undefined) {
+        throw new Error(`No row named ${name}`)
+      }
+      return row
+    }
 
-      expect(theme.colors.primary).toBe("#00ffaa")
+    it.each(
+      [
+        "no config",
+        "a primary-only [theme]",
+        "only [theme.light]",
+        "both sections and a host theme",
+      ].map(rowNamed)
+    )("takes text for the new mode on a flip with %s", (...row) => {
+      const page = row[1]
+      const parent = page.activeTheme.emotion
+      const toLight = !hasLightBackgroundColor(parent)
+      const theme = patch(
+        { values: { backgroundColor: toLight ? "#fafafa" : "#101010" } },
+        parent,
+        page
+      )
+
+      expect(theme.colors.bodyText).toBe(expectedFor(row, toLight).bodyText)
     })
 
-    it("doesn't fall back to the app theme a host-pushed theme replaced", () => {
-      const [app] = createCustomThemes(
-        CustomThemeConfig.create({ backgroundColor: "#fffbe6" })
-      )
-      const host = createTheme(CUSTOM_THEME_NAME, {
-        base: DARK,
-        backgroundColor: "#121212",
-      })
-      const theme = patch({ base: LIGHT }, host.emotion, {
-        activeTheme: host,
-        availableThemes: [app],
-      })
+    it.each([
+      [
+        "the dark preset's sidebar",
+        presetPage,
+        { bgColor: createSidebarTheme(darkTheme).emotion.colors.bgColor },
+        DARK,
+      ],
+      [
+        "a dark sidebar, with the primary kept",
+        appPage(
+          appThemes({
+            primaryColor: "#ff0000",
+            sidebar: { backgroundColor: "#222222" },
+          })
+        ),
+        { bgColor: "#222222", primary: "#ff0000" },
+        DARK,
+      ],
+      [
+        "the main theme when the sidebar's appearance doesn't match",
+        appPage(appThemes({ sidebar: { backgroundColor: "#111111" } })),
+        { bgColor: lightTheme.emotion.colors.bgColor },
+        LIGHT,
+      ],
+    ])("uses %s in the sidebar", (_, page, expected, base) => {
+      const sidebar = {
+        ...createSidebarTheme(page.activeTheme).emotion,
+        inSidebar: true,
+      }
+      const theme = patch({ base }, sidebar, page)
 
-      expect(theme.colors.bgColor).toBe(lightTheme.emotion.colors.bgColor)
-    })
-
-    it("applies a single [theme] to the other mode, like the page's sections do", () => {
-      const [app] = createCustomThemes(
-        CustomThemeConfig.create({
-          bodyFont: "serif",
-          primaryColor: "#ff0000",
-        })
-      )
-      const theme = patch({ base: DARK }, app.emotion, {
-        activeTheme: app,
-        availableThemes: [app],
-      })
-
-      expect(isLightText(theme)).toBe(true)
-      expect(theme.colors.primary).toBe("#ff0000")
-      expect(app.emotion.genericFonts.bodyFont).not.toBe(
-        darkTheme.emotion.genericFonts.bodyFont
-      )
-      expect(theme.genericFonts.bodyFont).toBe(
-        app.emotion.genericFonts.bodyFont
-      )
+      expect(theme.colors).toMatchObject(expected)
+      expect(theme.inSidebar).toBe(true)
     })
 
     it("keeps the parent's typography when an explicit base falls back to the preset", () => {
-      // Shared light surfaces make the rebuilt dark theme light, so it is skipped.
-      const [app] = createCustomThemes(
-        CustomThemeConfig.create({
-          bodyFont: "serif",
-          baseFontSize: 18,
-          backgroundColor: "#ffffff",
-        })
-      )
-      const theme = patch({ base: DARK }, app.emotion, {
-        activeTheme: app,
-        availableThemes: [app],
+      const [app] = appThemes({
+        bodyFont: "serif",
+        baseFontSize: 18,
+        backgroundColor: "#ffffff",
       })
+      const theme = patch({ base: DARK }, app.emotion, appPage([app]))
 
       expect(theme.colors.bgColor).toBe(darkTheme.emotion.colors.bgColor)
       expect(app.emotion.genericFonts).not.toEqual(
@@ -419,58 +539,209 @@ describe("resolveThemeOverride", () => {
       expect(app.emotion.fontSizes).not.toEqual(darkTheme.emotion.fontSizes)
       expect(theme.fontSizes).toEqual(app.emotion.fontSizes)
     })
+  })
 
-    it("uses the sidebar theme for the mode when its appearance matches", () => {
-      const [app] = createCustomThemes(
-        CustomThemeConfig.create({
-          primaryColor: "#ff0000",
-          sidebar: { backgroundColor: "#222222" },
-        })
+  describe("field inventory", () => {
+    // Every theme field, by how a scope sets it. A new field fails the
+    // completeness checks until it is classified here.
+    const FIELDS = {
+      token: ["radii", "linkUnderline"],
+      recomputed: ["shadows"],
+      fromParent: [
+        "fonts",
+        "genericFonts",
+        "fontSizes",
+        "fontWeights",
+        "lineHeights",
+        "inSidebar",
+      ],
+      fromBase: [
+        "spacing",
+        "sizes",
+        "breakpoints",
+        "iconSizes",
+        "opacities",
+        "zIndices",
+        "paddingTop",
+        "paddingBottom",
+        "showSidebarBorder",
+      ],
+      colors: ["colors"],
+    } as const
+    const COLOR_TOKENS = {
+      primary: "primaryColor",
+      bgColor: "backgroundColor",
+      secondaryBg: "secondaryBackgroundColor",
+      bodyText: "textColor",
+      link: "linkColor",
+      codeTextColor: "codeTextColor",
+      codeBackgroundColor: "codeBackgroundColor",
+      borderColor: "borderColor",
+      dataframeBorderColor: "dataframeBorderColor",
+      dataframeHeaderBackgroundColor: "dataframeHeaderBackgroundColor",
+      dataframeHeaderTextColor: "dataframeHeaderTextColor",
+    } as const
+    const DERIVED_COLORS = [
+      "fadedText05",
+      "fadedText10",
+      "fadedText20",
+      "fadedText40",
+      "fadedText60",
+      "fadedText70",
+      "bgMix",
+      "darkenedBgMix100",
+      "darkenedBgMix40",
+      "darkenedBgMix25",
+      "darkenedBgMix15",
+      "lightenedBg05",
+      "headingColor",
+    ] as const
+    const RULE_COLORS = [
+      "secondary",
+      "widgetBorderColor",
+      "borderColorLight",
+    ] as const
+    const ACCENT_COLORS = [
+      "red",
+      "orange",
+      "yellow",
+      "blue",
+      "green",
+      "violet",
+      "gray",
+    ].flatMap(hue =>
+      ["Color", "TextColor", "BackgroundColor"].map(
+        suffix => `${hue}${suffix}` as keyof EmotionTheme["colors"]
       )
-      const sidebar = { ...createSidebarTheme(app).emotion, inSidebar: true }
-      const theme = patch({ base: DARK }, sidebar, {
-        activeTheme: app,
-        availableThemes: [app],
-      })
+    )
+    const PALETTES = [
+      "chartCategoricalColors",
+      "chartSequentialColors",
+      "chartDivergingColors",
+    ] as const
 
-      expect(theme.colors.bgColor).toBe("#222222")
-      expect(theme.colors.primary).toBe("#ff0000")
-      expect(theme.inSidebar).toBe(true)
+    const flip = { values: { backgroundColor: "#101010" } }
+
+    it("classifies every top-level field", () => {
+      expect(Object.values(FIELDS).flat().toSorted()).toEqual(
+        Object.keys(lightTheme.emotion).toSorted()
+      )
     })
 
-    it("uses the main theme in the sidebar when the sidebar's appearance doesn't match", () => {
-      const [app] = createCustomThemes(
-        CustomThemeConfig.create({ sidebar: { backgroundColor: "#111111" } })
-      )
-      const sidebar = { ...createSidebarTheme(app).emotion, inSidebar: true }
-      const theme = patch({ base: LIGHT }, sidebar, {
-        activeTheme: app,
-        availableThemes: [app],
-      })
-
-      expect(theme.colors.bgColor).toBe(app.emotion.colors.bgColor)
-      expect(theme.inSidebar).toBe(true)
-    })
-
-    it("skips a named theme whose appearance doesn't match the mode", () => {
-      // Shared light colors with dark-only accents make Custom Theme Dark light.
-      const configured = createCustomThemes(
-        CustomThemeConfig.create({
-          backgroundColor: "#ffffff",
-          textColor: "#1e252f",
-          dark: { primaryColor: "#ff0000" },
-        })
-      )
-      const page = { activeTheme: configured[0], availableThemes: configured }
-
-      expect(patch({ base: DARK }, undefined, page).colors.bgColor).toBe(
-        darkTheme.emotion.colors.bgColor
-      )
+    it("classifies every color outside the primitive palette", () => {
+      const primitives = new Set(Object.keys(primitiveColors))
       expect(
-        isLightText(
-          patch({ values: { backgroundColor: "#111111" } }, undefined, page)
+        [
+          ...Object.keys(COLOR_TOKENS),
+          ...DERIVED_COLORS,
+          ...RULE_COLORS,
+          ...ACCENT_COLORS,
+          ...PALETTES,
+        ].toSorted()
+      ).toEqual(
+        Object.keys(lightTheme.emotion.colors)
+          .filter(key => !primitives.has(key))
+          .toSorted()
+      )
+    })
+
+    it("sets token fields only when the scope sets the token", () => {
+      const parent = lightTheme.emotion
+      const set = patch({
+        values: { baseRadius: "3px", linkUnderline: false },
+      })
+      const unset = patch({ values: { primaryColor: "#ff0000" } })
+
+      expect(set.radii).not.toEqual(parent.radii)
+      expect(set.linkUnderline).toBe(false)
+      expect(unset.radii).toEqual(parent.radii)
+      expect(unset.linkUnderline).toBe(parent.linkUnderline)
+    })
+
+    it("recomputes shadows from the scope's colors", () => {
+      const theme = patch({ values: { primaryColor: "#ff0000" } })
+
+      expect(theme.shadows).toEqual(createShadows(theme.colors))
+      expect(theme.shadows).not.toEqual(lightTheme.emotion.shadows)
+    })
+
+    it.each(FIELDS.fromParent)(
+      "keeps %s from the parent under a base",
+      key => {
+        const [app] = createCustomThemes(
+          CustomThemeConfig.create({ bodyFont: "serif", baseFontSize: 18 })
         )
-      ).toBe(true)
+        const parent = { ...app.emotion, inSidebar: true }
+        const theme = patch({ base: DARK }, parent, {
+          activeTheme: app,
+          availableThemes: [app],
+        })
+
+        expect(theme[key]).toEqual(parent[key])
+      }
+    )
+
+    it.each(FIELDS.fromBase)("keeps %s from the base", key => {
+      expect(patch({ base: DARK })[key]).toEqual(darkTheme.emotion[key])
+    })
+
+    it.each(Object.entries(COLOR_TOKENS))(
+      "sets %s from %s over every derivation rule",
+      (colorKey, token) => {
+        const theme = patch({
+          values: {
+            ...flip.values,
+            primaryColor: "#ff0000",
+            [token]: "#0a0b0c",
+          },
+        })
+
+        expect(theme.colors[colorKey as keyof typeof COLOR_TOKENS]).toBe(
+          "#0a0b0c"
+        )
+      }
+    )
+
+    it.each(DERIVED_COLORS)(
+      "derives %s from the new surface unless the base customized it",
+      key => {
+        const customized = withColors(lightTheme.emotion, { [key]: "#123456" })
+
+        expect(patch(flip).colors[key]).not.toBe(
+          lightTheme.emotion.colors[key]
+        )
+        expect(patch(flip, customized).colors[key]).toBe("#123456")
+      }
+    )
+
+    it("follows the primary for secondary, and the border for the other border colors", () => {
+      const theme = patch({
+        values: {
+          primaryColor: "#ff0000",
+          borderColor: "#00ff00",
+          showWidgetBorder: true,
+        },
+      })
+
+      expect(theme.colors.secondary).toBe("#ff0000")
+      expect(theme.colors.widgetBorderColor).toBe("#00ff00")
+      expect(theme.colors.borderColorLight).toBe(
+        transparentize("#00ff00", 0.55)
+      )
+      expect(patch(flip).colors.borderColorLight).toBe(
+        patch(flip).colors.fadedText05
+      )
+    })
+
+    it.each(ACCENT_COLORS)("takes %s from the new mode on a flip", key => {
+      expect(patch(flip).colors[key]).toBe(darkTheme.emotion.colors[key])
+      expect(patch({ values: { primaryColor: "#ff0000" } }).colors[key]).toBe(
+        lightTheme.emotion.colors[key]
+      )
+    })
+
+    it.each(PALETTES)("takes %s from the new mode on a flip", key => {
+      expect(patch(flip).colors[key]).toEqual(darkTheme.emotion.colors[key])
     })
   })
 
