@@ -188,12 +188,10 @@ class MultiSelectSerde(Generic[T]):
 
     def _allowed_repeats(self, previous: Any) -> Counter[str] | None:
         """The repeats a client may send: the held value's and the default's."""
-        held = self._held_repeats(previous)
-        if held is None:
-            return self._default_repeats
-        if self._default_repeats is None:
-            return held
-        return held | self._default_repeats
+        held, default = self._held_repeats(previous), self._default_repeats
+        if held is None or default is None:
+            return held or default
+        return held | default
 
     def _held_repeats(self, previous: Any) -> Counter[str] | None:
         """How often the held value lists each label, if it repeats one."""

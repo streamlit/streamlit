@@ -53,8 +53,8 @@ covers:
 
 What a request may address, and the JSON type of each value, come from the
 last snapshot's ``ElementState``, because the snapshot is the document the
-client wrote against. The widget registry supplies the codec, each widget's
-wire type, serializer, and deserializer, and the widget's own checks, which
+client wrote against. The widget registry supplies the codec (each widget's
+wire type, serializer, and deserializer) and the widget's own checks, which
 decide which values it accepts. A refusal names the constraint, such as the
 options, the bounds, or ``max_chars``. #16203 tracks the constraints still
 enforced only in the browser.
@@ -567,9 +567,9 @@ def build_widget_states(
     Only the addressed widgets whose value changes are included, and the
     trigger. The runtime merges them into the session's current widget state
     and works out what changed, exactly as it does for a browser. A value equal
-    to the stored one on the wire is left out: sent, a label that several
-    options share would resolve to one of them, which need not be the option
-    the widget holds, and flip it.
+    to the stored one on the wire is left out, because a resent label that
+    several options share could resolve to another option than the one the
+    widget holds.
 
     Session state is read without the lock ``SafeSessionState`` takes, so call
     this while no run can start. Validation runs each addressed widget's
@@ -653,8 +653,6 @@ def build_widget_states(
         )
         addressed.add(element_id)
         touched_forms.add(state.form_id or "")
-        # Only a changed value is sent: resent, a label several options share
-        # could resolve to another option than the one the widget holds.
         if _check_with_widget(
             session_state,
             metadata,
