@@ -28,7 +28,7 @@ import pytest
 from parameterized import parameterized
 
 import streamlit as st
-from streamlit.elements.widgets.button import marshall_file
+from streamlit.elements.widgets.button import _normalize_icon_position, marshall_file
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDuplicateElementId,
@@ -1081,3 +1081,8 @@ def test_size_is_available_on_apptest_elements() -> None:
     assert at.download_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM
     assert at.link_button[0].proto.size == sizes.BUTTON_LIKE_SIZE_LARGE
     assert at.button[1].proto.size == sizes.BUTTON_LIKE_SIZE_MEDIUM
+
+
+def test_normalize_icon_position_none_defaults_to_left() -> None:
+    """Passing ``None`` to ``_normalize_icon_position`` returns ``'left'``."""
+    assert _normalize_icon_position(None) == "left"

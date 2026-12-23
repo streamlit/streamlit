@@ -5,7 +5,7 @@
 - Linter: Ruff 0.x (config in root `pyproject.toml`)
 - Formatter: Ruff 0.x (config in root `pyproject.toml`)
 - Type Checker: mypy 2.x + ty 1.x (config in root `pyproject.toml`)
-- Testing: pytest 9.x (config in root `pyproject.toml`)
+- Testing: pytest 9.x (unit tests: `lib/pyproject.toml`; e2e: `e2e_playwright/pytest.ini`)
 
 ## Key Principles
 

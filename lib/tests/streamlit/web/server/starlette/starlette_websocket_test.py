@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from streamlit.errors import StreamlitAuthError
+from streamlit.proto.BackMsg_pb2 import BackMsg
 from streamlit.runtime import runtime_util
 from streamlit.web.server.starlette import starlette_app_utils
 from streamlit.web.server.starlette.starlette_websocket import (
@@ -40,6 +43,9 @@ from streamlit.web.server.starlette.starlette_websocket import (
     is_host_allowed,
 )
 from tests.testutil import patch_config_options
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 
 class TestParseSubprotocols:
@@ -1229,3 +1235,130 @@ class TestStarletteSessionClientClientContext:
 
         # Cleanup
         await client.aclose()
+
+
+def _make_mock_websocket() -> MagicMock:
+    """Build a mock WebSocket with minimal headers and async lifecycle methods."""
+    mock_websocket = MagicMock()
+    mock_websocket.headers = MagicMock()
+    mock_websocket.headers.get.return_value = None
+    mock_websocket.headers.getlist.return_value = []
+    mock_websocket.cookies = {}
+    mock_websocket.accept = AsyncMock()
+    mock_websocket.close = AsyncMock()
+    return mock_websocket
+
+
+@contextmanager
+def _mock_session_client() -> Generator[MagicMock, None, None]:
+    """Patch ``StarletteSessionClient`` with an async-closeable mock client."""
+    mock_client = MagicMock()
+    mock_client.aclose = AsyncMock()
+    with patch(
+        "streamlit.web.server.starlette.starlette_websocket.StarletteSessionClient",
+        return_value=mock_client,
+    ):
+        yield mock_client
+
+
+@patch_config_options(
+    {"server.enableCORS": False, "server.enableXsrfProtection": False}
+)
+def test_websocket_handler_closes_when_receive_bytes_raises_runtime_error() -> None:
+    """A ``RuntimeError`` from ``receive_bytes`` closes the socket, raises ``TypeError``, and disconnects."""
+    mock_websocket = _make_mock_websocket()
+    mock_websocket.receive_bytes = AsyncMock(
+        side_effect=RuntimeError("Expected binary frame")
+    )
+
+    mock_runtime = MagicMock()
+    mock_runtime.connect_session.return_value = "test-session-id"
+
+    handler = create_websocket_handler(mock_runtime)
+    with (
+        _mock_session_client() as mock_client,
+        pytest.raises(TypeError, match="WebSocket text frames are not supported"),
+    ):
+        asyncio.run(handler(mock_websocket))
+
+    mock_websocket.close.assert_awaited_once_with()
+    mock_runtime.handle_backmsg.assert_not_called()
+    mock_runtime.disconnect_session.assert_called_once_with(
+        "test-session-id", client=mock_client
+    )
+    mock_client.aclose.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "config_key",
+    ["global.developmentMode", "global.e2eTest"],
+    ids=["development-mode", "e2e-test"],
+)
+def test_websocket_handler_debug_disconnect_closes_when_enabled(
+    config_key: str,
+) -> None:
+    """A ``debug_disconnect_websocket`` BackMsg closes the socket in dev or e2e mode."""
+    back_msg = BackMsg()
+    back_msg.debug_disconnect_websocket = True
+
+    mock_websocket = _make_mock_websocket()
+    mock_websocket.receive_bytes = AsyncMock(side_effect=[back_msg.SerializeToString()])
+
+    mock_runtime = MagicMock()
+    mock_runtime.connect_session.return_value = "test-session-id"
+
+    handler = create_websocket_handler(mock_runtime)
+    with (
+        patch_config_options(
+            {
+                "server.enableCORS": False,
+                "server.enableXsrfProtection": False,
+                "global.developmentMode": config_key == "global.developmentMode",
+                "global.e2eTest": config_key == "global.e2eTest",
+            }
+        ),
+        _mock_session_client() as mock_client,
+    ):
+        asyncio.run(handler(mock_websocket))
+
+    mock_websocket.receive_bytes.assert_awaited_once()
+    mock_websocket.close.assert_awaited_once_with()
+    mock_runtime.handle_backmsg.assert_not_called()
+    mock_runtime.disconnect_session.assert_called_once_with(
+        "test-session-id", client=mock_client
+    )
+    mock_client.aclose.assert_awaited_once()
+
+
+@patch_config_options(
+    {"server.enableCORS": False, "server.enableXsrfProtection": False}
+)
+def test_websocket_handler_disconnect_outside_receive_records_close_code() -> None:
+    """A ``WebSocketDisconnect`` raised outside ``receive_bytes`` still records ``close_code``."""
+    back_msg = BackMsg()
+    back_msg.rerun_script.query_string = ""
+
+    mock_websocket = _make_mock_websocket()
+    mock_websocket.receive_bytes = AsyncMock(side_effect=[back_msg.SerializeToString()])
+
+    mock_runtime = MagicMock()
+    mock_runtime.connect_session.return_value = "test-session-id"
+    mock_runtime.handle_backmsg.side_effect = WebSocketDisconnect(code=1006)
+    mock_runtime.get_app_session.return_value.is_script_running = True
+
+    handler = create_websocket_handler(mock_runtime)
+    with (
+        _mock_session_client() as mock_client,
+        patch(
+            "streamlit.web.server.starlette.starlette_websocket._LOGGER"
+        ) as mock_logger,
+    ):
+        mock_runtime.get_client.return_value = mock_client
+        asyncio.run(handler(mock_websocket))
+
+    mock_logger.warning.assert_called_once()
+    assert mock_logger.warning.call_args.args[1] == 1006
+    mock_runtime.disconnect_session.assert_called_once_with(
+        "test-session-id", client=mock_client
+    )
+    mock_client.aclose.assert_awaited_once()

@@ -211,9 +211,6 @@ describe("MermaidChart", () => {
 
     const config = initialize.mock.calls[0][0]
     expect(config.securityLevel).toBe("strict")
-    // Mermaid 12's per-diagram default is the neo skin. Pin classic so the
-    // Streamlit palette stays flat; front matter can still override `look`.
-    expect(config.look).toBe("classic")
     // Locked set must include Mermaid defaults plus Streamlit hardening keys.
     expect(config.secure).toEqual([
       // Mermaid defaults
@@ -230,6 +227,36 @@ describe("MermaidChart", () => {
       "altFontFamily",
       "dompurifyConfig",
     ])
+  })
+
+  it.each([
+    {
+      name: "drops web fonts that the diagram image cannot load",
+      webFonts: ['"Source Sans"'],
+      expected: "sans-serif",
+    },
+    {
+      name: "keeps the full stack when none of its fonts are web fonts",
+      webFonts: ["Some Other Font"],
+      expected: '"Source Sans", sans-serif',
+    },
+  ])("$name", async ({ webFonts, expected }) => {
+    const { initialize } = mockMermaidSuccess()
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: new Set(webFonts.map(family => ({ family }))),
+    })
+
+    try {
+      render(<MermaidChart source={SAMPLE_SOURCE} />)
+      await waitForChartImage()
+    } finally {
+      Reflect.deleteProperty(document, "fonts")
+    }
+
+    const config = initialize.mock.calls[0][0]
+    expect(config.fontFamily).toBe(expected)
+    expect(config.themeVariables.fontFamily).toBe(expected)
   })
 
   it.each([

@@ -16,7 +16,7 @@ from __future__ import annotations
 import unittest
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -39,6 +39,7 @@ from streamlit.elements.lib.column_config_utils import (
     _determine_data_kind_via_pandas_dtype,
     apply_data_specific_configs,
     described_column_config,
+    described_hide_index,
     determine_dataframe_schema,
     extract_button_column_configs,
     is_type_compatible,
@@ -650,3 +651,45 @@ def test_described_column_config_drops_presentation_and_keeps_index_meaning() ->
         is None
     )
     assert described_column_config("unchanged") == "unchanged"
+
+
+def test_described_column_config_preserves_non_dict_column_entries() -> None:
+    """``described_column_config`` forwards non-dict column entries verbatim and drops layout-only dicts."""
+    described = described_column_config(
+        {
+            "col_label": "Display Name",
+            "col_hidden": None,
+            "col_layout_only": {"width": 100},
+        }
+    )
+
+    assert described == {"col_label": "Display Name", "col_hidden": None}
+
+
+@pytest.mark.parametrize(
+    ("mapping", "expected"),
+    [
+        (None, None),
+        ("not-a-dict", None),
+        ({INDEX_IDENTIFIER: None}, None),
+        ({INDEX_IDENTIFIER: {"label": "Index"}}, None),
+        ({INDEX_IDENTIFIER: {"hidden": "yes"}}, None),
+        ({INDEX_IDENTIFIER: {"hidden": True}}, True),
+        ({INDEX_IDENTIFIER: {"hidden": False}}, False),
+    ],
+    ids=[
+        "none_mapping",
+        "non_dict_mapping",
+        "non_dict_index_config",
+        "missing_hidden_key",
+        "non_bool_hidden_value",
+        "hidden_true",
+        "hidden_false",
+    ],
+)
+def test_described_hide_index_edge_cases(
+    mapping: Any,
+    expected: bool | None,
+) -> None:
+    """``described_hide_index`` returns the boolean hidden flag or ``None``."""
+    assert described_hide_index(mapping) is expected

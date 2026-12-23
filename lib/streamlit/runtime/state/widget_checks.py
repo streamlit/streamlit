@@ -16,10 +16,11 @@
 
 A browser and the agent API both send ``WidgetState`` protos. Before any
 callback runs, ``SessionState`` checks the last entry a message holds for
-each widget, once, against the metadata of the run that rendered the
-widget. ``check_client_value`` reports a violation and never acts on it: a
-browser session drops the value (``SessionState``), and the agent API
-refuses the request.
+each widget, once, against the widget's latest registration, which can be
+newer than the run the client shows. A value for a widget the session has no
+metadata for is checked when that widget registers. ``check_client_value``
+reports a violation and never acts on it: a browser session drops the value
+(``SessionState``), and the agent API refuses the request.
 
 The checks run in this order, and the first violation wins:
 
@@ -77,7 +78,7 @@ ViolationKind: TypeAlias = Literal[
     # The latest run that covered the widget did not render it, such as a
     # button behind a condition that is now false, or on another page.
     "not_rendered",
-    # The widget was disabled in the run the client was shown.
+    # The widget was disabled at its latest registration.
     "disabled",
     # The value is not one of the widget's options.
     "not_an_option",
@@ -158,6 +159,10 @@ _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
 # A single label needs no position, so `one_of`'s reports share one Violation.
 _AMBIGUOUS: Final = Violation("ambiguous_option")
 
+# A refusal log names at most this many items of a sequence fact, such as the
+# options of a widget with thousands of them.
+_MAX_LOGGED_ITEMS: Final = 5
+
 
 def _malformed(expected: str) -> Violation:
     return Violation("malformed", MappingProxyType({"expected": expected}))
@@ -200,8 +205,8 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         "hide a widget just before a user's change arrives."
     ),
     "disabled": (
-        "The widget was disabled in the run the client was shown. A rerun can "
-        "disable a widget just before a user's change arrives."
+        "The widget was disabled at its latest registration. A change from an "
+        "older view can arrive after the widget becomes disabled."
     ),
     "not_an_option": (
         "It is not one of the widget's options. A rerun can change the options "
@@ -510,7 +515,7 @@ def check_client_value(
     state : WidgetState
         The state the client sent.
     metadata : WidgetMetadata
-        The metadata of the run that rendered the widget.
+        The widget's latest registration.
     previous : Any
         The widget's stored value, deserialized.
     is_rendered : bool
@@ -532,8 +537,9 @@ def check_client_value(
         A ``state`` with no value field reads as the default without a
         conversion, so it is compared deserialized either way.
     stored_state : WidgetState or None
-        The stored value in its wire form, for ``compare_wire``. ``None`` means
-        there is none, so a value with a field always counts as changed.
+        The serialized stored value, used when ``compare_wire`` is true. Pass
+        ``None`` when no serialized stored value is available, in which case
+        any state carrying a value field counts as changed.
 
     Returns
     -------
@@ -578,9 +584,9 @@ def check_client_value(
     if not is_rendered:
         return CheckResult(_NOT_RENDERED, value)
 
-    # A disabled widget accepts no client input. The metadata is from the run
-    # the client was shown, so a widget that disables itself in the callback
-    # its own click runs keeps the click.
+    # A disabled widget accepts no client input. `metadata` is the widget's
+    # latest registration, so a widget whose own callback disables it still
+    # keeps the interaction that ran the callback.
     if metadata.disabled:
         return CheckResult(_DISABLED, value)
 
@@ -637,7 +643,9 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         warned.add(widget_id)
         log = _LOGGER.warning
     # The detail holds wire field names and other facts, never the sent value.
-    detail = "".join(f", {name}={fact}" for name, fact in violation.detail.items())
+    detail = "".join(
+        f", {name}={_loggable(fact)}" for name, fact in violation.detail.items()
+    )
     log(
         "%s %s (%s%s). %s The value was dropped.",
         REFUSAL_LOG_MARKER,
@@ -646,6 +654,14 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         detail,
         _EXPLANATIONS[violation.kind],
     )
+
+
+def _loggable(fact: object) -> str:
+    """A violation fact as logged, with a long sequence, such as options, cut short."""
+    if isinstance(fact, (tuple, list)) and len(fact) > _MAX_LOGGED_ITEMS:
+        shown = ", ".join(repr(item) for item in fact[:_MAX_LOGGED_ITEMS])
+        return f"({shown}, ... {len(fact) - _MAX_LOGGED_ITEMS} more)"
+    return str(fact)
 
 
 def _unchanged(value: Any, previous: Any) -> bool:

@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 import json
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -20,7 +23,7 @@ import pytest
 from parameterized import parameterized
 
 import streamlit as st
-from streamlit.elements.json import _LOGGER
+from streamlit.elements.json import _LOGGER, _described_body
 from streamlit.errors import (
     StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
@@ -239,3 +242,18 @@ class StJsonAPITest(DeltaGeneratorTestCase):
 
         el = self.get_delta_from_queue().new_element
         assert json.loads(el.json.body) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("raw_body", "expected"),
+    [
+        pytest.param('{"a": 1, "b": NaN}', {"a": 1, "b": None}, id="valid_with_nan"),
+        pytest.param("not valid json {", "not valid json {", id="invalid_json"),
+    ],
+)
+def test_described_body_parses_json_or_returns_raw_string(
+    raw_body: str,
+    expected: Any,
+) -> None:
+    """``_described_body`` decodes valid JSON (turning NaN into None) and preserves invalid strings."""
+    assert _described_body(raw_body) == expected

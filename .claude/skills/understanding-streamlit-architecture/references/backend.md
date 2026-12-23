@@ -174,7 +174,7 @@ register_widget(
   2. The deserializer can read it (`unreadable`).
   3. An unchanged value passes.
   4. The widget is in `rendered_ids` (`not_rendered`). A trigger for a button behind a condition that is now false, in a closed dialog, after `st.stop()`, or on another page runs nothing. A widget removed later in the run it registered in still counts.
-  5. The widget is not `disabled` (`disabled`).
+  5. The widget is not `disabled` (`disabled`), judged by its latest registration, even if the client still shows an older run, so a widget that disables itself in its own callback keeps the change, and a self-disabling button returns `True`. A `st.dialog` with `dismissible=False` registers its dismiss trigger as disabled.
   6. The widget's own `WidgetMetadata.validator`, usually the serde's `validate` method. Components v1 uses one to read a changed Arrow table, which its deserializer leaves as a proto.
 - **What validators check.**
   - Option widgets check membership, `max_selections`, and repeats with `widget_checks.one_of` / `items_of`. A label several options share (`ambiguous_option`) is accepted for a browser and refused by the agent API.
@@ -182,10 +182,10 @@ register_widget(
   - A widget with `required` refuses a change to empty with `filled`. An unset value reads as the default, so an untouched empty default passes. Text inputs trim whitespace first, as the browser's `trim()` does. Inside a form, a required `st.pills` or `st.segmented_control` may return to an empty default, which a `clear_on_submit` form restores.
   - A deserializer converts, as `int()` does, but never replaces a refused value with the default.
   - A float `st.slider` mirrors React Aria's rounding to the step's precision, which can commit a bound just past it (`min_value=0.123`, `step=0.1` commits `0.12`). It accepts the browser's extremes and reads them as the bounds, except for the agent API, whose wire mode passes `exact=True` to the validator.
-- **Refusals.** The widget keeps its previous value and no callback runs. For a rendered widget that can receive a value from the server, its next registration sets `value_changed`, so the browser shows the server's value. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
-- **Logging and the parity gate.** Protocol errors are logged at warning level once per widget, and race kinds such as `not_rendered` and `disabled` at debug level. Under `global.e2eTest` every refusal is logged at warning level, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
-- **Reconnects.** A value or trigger for a widget this session never registered (a browser's map resent to a new session, with the trigger of its first interaction) skips the boundary. It is checked when the widget registers, against that run's metadata, as rendered. An accepted trigger is returned without its callback, and an entry whose widget never registers is dropped at the end of the run without a log line.
-- **URL seeding.** A disabled bound widget ignores its URL parameter, and the server removes or rewrites the parameter. An enabled one checks a seeded URL value with its validator. The widget's own `url_repairer`, the serde's `repair`, can fix a refused value (an unknown `st.select_slider` label falls back to that end's default, a reversed `st.slider` range is sorted, and text past `max_chars` is truncated); otherwise the parameter is cleared, as for a reversed `st.date_input` range.
+- **Refusals.** The widget keeps its previous value and no callback runs. For a rendered widget, its next registration sets `value_changed`, so a widget that can receive a value from the server shows the server's value in the browser. `_call_callbacks()` runs single callbacks for the changed IDs from the check, in the order each ID first appears in the message. Components v2 per-key callbacks diff every stored value after those, so a state a single callback set through `st.session_state` still runs its key's callback. Replay capture leaves refused triggers out.
+- **Logging and the parity gate.** Protocol errors are logged at warning level once per widget per session, and race kinds such as `not_rendered` and `disabled` at debug level. Under `global.e2eTest` every refusal is logged at warning level, and the e2e conftest fails the test (the browser parity gate); a test that provokes one on purpose carries `@pytest.mark.allow_refused_widget_values`.
+- **Reconnects.** A value or trigger for a widget this session never registered (a browser's map resent to a new session, with the trigger of its first interaction) is not checked before callbacks. It is checked when the widget registers, against that run's metadata, as rendered. An accepted trigger is returned without its callback, and an entry whose widget never registers is dropped at the end of the run without a log line.
+- **URL seeding.** A disabled bound widget ignores its URL parameter, and the server removes or rewrites the parameter, again if the widget then resets its value (`reset_state_value`), such as when its options drop it. An enabled one checks a seeded URL value with its validator. The widget's own `url_repairer`, the serde's `repair`, can fix a refused value (an unknown `st.select_slider` label falls back to that end's default, a reversed `st.slider` range is sorted, and text past `max_chars` is truncated); otherwise the parameter is cleared, as for a reversed `st.date_input` range.
 - **Other sources.** Programmatic `st.session_state` assignments are trusted and still honored. The agent API runs the same check on its encoded writes (`runtime/agent/widget_writes.py`), comparing wire values.
 
 ## Caching (`lib/streamlit/runtime/caching/`)
@@ -412,13 +412,13 @@ Media files (images, audio, video, and an agent session's Arrow data copies from
 
 ## Custom components (`lib/streamlit/components/`)
 
-Custom components extend Streamlit via iframe-isolated React apps.
+Custom components extend Streamlit with custom frontend UI. v1 components run inside isolated iframes (`postMessage`), while v2 components mount directly in the DOM, inside a Shadow DOM root by default (`isolate_styles=True`) for style isolation only.
 
 **Two API versions**:
 - **v1 (legacy)** (`lib/streamlit/components/v1/`): Original `declare_component()` API, assets served via `/component/*`
 - **v2 (current)** (`lib/streamlit/components/v2/`): Bidirectional components with improved state management, assets via `/_stcore/bidi-components/*`
 
-**Communication flow**:
+**Communication flow (v1)**:
 ```mermaid
 sequenceDiagram
     participant Script as User Script
@@ -441,4 +441,5 @@ sequenceDiagram
 **Key files**:
 - `lib/streamlit/components/v1/custom_component.py`: v1 component registration
 - `lib/streamlit/components/v2/bidi_component/`: v2 bidirectional implementation
-- `component-lib/`: NPM package for building components (`streamlit-component-lib`)
+- `frontend/component-lib/`: NPM package for v1 components (`streamlit-component-lib`)
+- `frontend/component-v2-lib/`: NPM package for v2 components (`@streamlit/component-v2-lib`)

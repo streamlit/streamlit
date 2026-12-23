@@ -22,6 +22,7 @@ import logging
 import math
 from collections import Counter
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, get_args
 from unittest.mock import MagicMock
 
@@ -77,6 +78,10 @@ def _state(**field: Any) -> WidgetStateProto:
         else:
             setattr(state, name, value)
     return state
+
+
+# An empty array value. Extending with no items would leave the field unset.
+_EMPTY_ARRAY = WidgetStateProto(id=_ID, string_array_value={})
 
 
 @pytest.fixture
@@ -392,8 +397,9 @@ def test_a_validator_that_raises_is_logged_without_the_value(
         # A form that only converts onto the stored value still reaches it.
         (_state(int_value=2), _state(double_value=2.0), True),
         # A missing field and an empty array both mean empty.
-        (_state(), WidgetStateProto(id=_ID, string_array_value={}), False),
-        (_state(), _state(), False),
+        (_EMPTY_ARRAY, _state(), False),
+        (_EMPTY_ARRAY, _EMPTY_ARRAY, False),
+        (_EMPTY_ARRAY, _state(string_array_value=["a"]), True),
         # No stored wire form: the value counts as changed.
         (_state(string_value="a"), None, True),
     ],
@@ -405,10 +411,16 @@ def test_wire_comparison(
 ) -> None:
     """The agent API compares wire values, which is stricter than comparing values."""
     validator = MagicMock(return_value=None)
+    field = sent.WhichOneof("value")
     # A widget that accepts either numeric field.
-    is_number = sent.WhichOneof("value") == "int_value"
+    is_number = field == "int_value"
+    value_type: ValueFieldName = "string_value"
+    if is_number:
+        value_type = "double_value"
+    elif field == "string_array_value":
+        value_type = "string_array_value"
     metadata = _metadata(
-        "double_value" if is_number else "string_value",
+        value_type,
         deserializer=lambda _value: "same",
         validator=validator,
         accepted_value_fields=(
@@ -509,6 +521,26 @@ def test_a_refusal_log_names_the_detail_but_not_the_value(
         "(wrong_type, received=int_value, expected=['double_value'])."
     )
     assert "12345" not in message
+
+
+def test_a_refusal_log_cuts_a_long_option_list_short(
+    records: list[logging.LogRecord],
+) -> None:
+    """A widget with thousands of options logs only the first few of them."""
+    options = tuple(f"option {i}" for i in range(1000))
+
+    log_violation(
+        _ID,
+        Violation("not_an_option", MappingProxyType({"options": options})),
+        warned=set(),
+    )
+
+    message = records[0].getMessage()
+    assert (
+        "(not_an_option, options=('option 0', 'option 1', 'option 2', "
+        "'option 3', 'option 4', ... 995 more))."
+    ) in message
+    assert "'option 5'" not in message
 
 
 def test_e2e_tests_log_every_refusal_at_warning(

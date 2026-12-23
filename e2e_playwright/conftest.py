@@ -630,11 +630,11 @@ def wait_for_app_server_to_start(port: int, timeout: int = 5) -> bool:
     """
 
     print(f"Waiting for app to start... {port}")
-    start_time = time.time()
+    deadline = time.monotonic() + 60 * timeout
     while not is_app_server_running(port):
-        time.sleep(3)
-        if time.time() - start_time > 60 * timeout:
+        if time.monotonic() >= deadline:
             return False
+        time.sleep(0.1)
     return True
 
 

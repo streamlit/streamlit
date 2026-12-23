@@ -579,6 +579,7 @@ async def test_a_client_leaving_during_the_build_hands_its_result_to_the_retry(
     """
     async with _running_app(tmp_path, options, _COUNTER_SCRIPT) as app:
         handle = (await app.call())["session_id"]
+        session = app.registry._sessions[handle]
         build_started = threading.Event()
         build_may_finish = threading.Event()
         real_build = snapshot.build_snapshot
@@ -599,6 +600,10 @@ async def test_a_client_leaving_during_the_build_hands_its_result_to_the_retry(
                 )
                 assert await asyncio.to_thread(build_started.wait, 5)
                 left.cancel()
+                # Wait until cancellation marks the unfinished build for retry.
+                async with asyncio.timeout(5):
+                    while session.timed_out is None:  # noqa: ASYNC110
+                        await asyncio.sleep(0.01)
                 early = await app.refused(
                     {"session_id": handle}, run_timeout=_SHORT_TIMEOUT
                 )
@@ -634,16 +639,17 @@ async def test_two_requests_on_one_session_run_once(
     """Of two concurrent requests on a session, one runs and one is refused."""
     async with _running_app(tmp_path, options, _COUNTER_SCRIPT) as app:
         handle = (await app.call())["session_id"]
-        results = await asyncio.gather(
-            app.call({"session_id": handle}),
-            app.call({"session_id": handle}),
-            return_exceptions=True,
-        )
+        run_gate.close()
+        first = asyncio.create_task(app.call({"session_id": handle}))
+        try:
+            assert await asyncio.to_thread(run_gate.reached.wait, 5)
+            busy = await app.refused({"session_id": handle})
+        finally:
+            run_gate.opened.set()
+            response = await first
 
-    documents = [result for result in results if isinstance(result, dict)]
-    errors = [result for result in results if isinstance(result, AgentRequestError)]
-    assert [error.code for error in errors] == ["session_busy"]
-    assert len(documents) == 1
+    assert busy.code == "session_busy"
+    assert response["session_id"] == handle
     assert run_gate.value("starts") == 2
 
 

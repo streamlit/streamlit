@@ -182,3 +182,17 @@ def test_disable_pages_directory_skips_detection_and_class_mutation(
 
     path_manager = PagesManager(str(script_path))
     assert path_manager.is_pages_directory_enabled is True
+
+
+def test_resolve_page_script_returns_none_before_pages_are_set() -> None:
+    """``_resolve_page_script`` returns ``None`` when no page registry has been set."""
+    manager = PagesManager("main_script_path")
+
+    assert manager._resolve_page_script() is None
+
+
+def test_get_page_script_byte_code_returns_empty_string_without_script_cache() -> None:
+    """``get_page_script_byte_code`` returns ``""`` when no ``ScriptCache`` is configured."""
+    manager = PagesManager("main_script_path", script_cache=None)
+
+    assert manager.get_page_script_byte_code("main_script_path") == ""

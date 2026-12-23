@@ -1363,3 +1363,17 @@ class SelectboxOnChangeModeTest(DeltaGeneratorTestCase):
         c = self.get_delta_from_queue().new_element.selectbox
         assert c.ignore_rerun is True
         assert c.required is True
+
+
+def test_selectbox_empty_string_placeholder_converted_to_space() -> None:
+    """``st.selectbox`` encodes an empty-string placeholder as a single space to distinguish it from ``None``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.selectbox("the label", ["a", "b"], placeholder="")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    assert at.selectbox[0].proto.placeholder == " "

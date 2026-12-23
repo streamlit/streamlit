@@ -15,8 +15,8 @@
 """Check an agent's widget writes and turn them into the rerun a browser sends.
 
 A request's ``widget_state`` and ``trigger`` pass through here before anything
-runs. Nothing from the request reaches a protobuf until it has been checked,
-and the whole request is refused if any part of it is not legal. This covers:
+runs, and the whole request is refused if any part of it is not legal. This
+covers:
 
 - Addressing (``resolve_element_id``): a key is an authored key or an element
   ID the snapshot reported. An element that is gone, disabled, unsupported, or
@@ -65,6 +65,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
@@ -422,8 +423,11 @@ def _check_with_widget(
         stored = None
     else:
         try:
+            # The serializer calls the author's `format_func`. Copy the value
+            # first so a formatter that edits its argument cannot change the
+            # stored value of a request that is then refused.
             stored_state = pack_widget_state_value(
-                encoded.id, metadata.value_type, metadata.serializer(stored)
+                encoded.id, metadata.value_type, metadata.serializer(deepcopy(stored))
             )
         except Exception:
             # With no stored wire form, the value counts as changed.

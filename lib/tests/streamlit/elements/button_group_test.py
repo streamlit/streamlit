@@ -2631,3 +2631,22 @@ class SegmentedControlOnChangeModeTest(DeltaGeneratorTestCase):
         st.segmented_control("same label", ["a", "b"], on_change="rerun")
         with pytest.raises(StreamlitDuplicateElementId):
             st.segmented_control("same label", ["a", "b"], on_change="ignore")
+
+
+def test_pills_resets_invalid_session_state_value_to_default() -> None:
+    """``st.pills`` resets a session-state value not present in ``options`` back to ``default``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        if "pills_key" not in st.session_state:
+            st.session_state["pills_key"] = "stale_option"
+
+        result = st.pills("Choose", ["a", "b"], default="b", key="pills_key")
+        st.write(f"result={result}")
+
+    at = AppTest.from_function(script).run()
+
+    assert not at.exception
+    assert at.session_state["pills_key"] == "b"
+    assert at.markdown[0].value == "result=b"

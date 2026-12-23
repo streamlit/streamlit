@@ -892,6 +892,24 @@ class WidgetWritesTest(SnapshotCase):
         assert "not one it accepts" in error.message
         assert "Bob" not in error.message
 
+    def test_checking_a_write_never_edits_the_stored_value(self) -> None:
+        """The serializer, which calls the app's ``format_func``, gets a copy."""
+        st.multiselect("Tags", ["a", "b"], default=["a"], key="tags")
+        element_id = self._element_id("tags")
+        metadata = self._session_state().get_widget_metadata(element_id)
+        assert metadata is not None
+        serialize = metadata.serializer
+
+        def _editing(value: list[str]) -> Any:
+            labels = serialize(value)
+            value.append("edited")
+            return labels
+
+        self._patch_metadata("tags", serializer=_editing)
+
+        self._write({"tags": ["b"]})
+        assert self._session_state().get_widget_value(element_id) == ["a"]
+
     def test_every_violation_kind_maps_to_an_agent_error(self) -> None:
         """Each kind the shared check reports has an agent error, so none escapes."""
         assert set(widget_writes._VIOLATION_ERRORS) == set(get_args(ViolationKind))
@@ -1416,3 +1434,20 @@ class WidgetWritesTest(SnapshotCase):
             assert error.code == "invalid_value"
             for text in (error.message, str(error.__cause__)):
                 assert not any(secret in text for secret in secrets), text
+
+    def test_temporal_slider_serializer_failure_raises_invalid_value(self) -> None:
+        """A temporal slider whose serializer fails raises ``invalid_value``."""
+        st.slider("Day", value=dt.date(2026, 1, 2), key="day_slider")
+        element_id = self._element_id("day_slider")
+        metadata = self._session_state()._new_widget_state.widget_metadata[element_id]
+
+        def failing_serializer(_val: Any) -> Any:
+            raise OverflowError("out of range")
+
+        broken_metadata = replace(metadata, serializer=failing_serializer)
+
+        with pytest.raises(AgentRequestError) as raised:
+            widget_writes._temporal_to_wire("day_slider", broken_metadata, "2026-01-03")
+
+        assert raised.value.code == "invalid_value"
+        assert "day_slider" in raised.value.message

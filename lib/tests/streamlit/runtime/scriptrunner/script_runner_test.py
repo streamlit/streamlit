@@ -1863,6 +1863,9 @@ class ScriptRunnerTest(unittest.TestCase):
         _create_widget(widget_id, states).string_value = "streamlit"
         scriptrunner.request_rerun(RerunData(widget_states=states))
         scriptrunner.start()
+        scriptrunner.join()
+        self._assert_no_exceptions(scriptrunner)
+        self._assert_text_deltas(scriptrunner, [text_utf])
 
         # At this point, scriptrunner should have finished running, detected
         # that our widget_id wasn't in the list of widgets found this run, and
@@ -3310,3 +3313,27 @@ def test_callable_entrypoint_takes_precedence_over_pages_directory(
 
     assert runner.text_deltas() == ["from callable"]
     assert PagesManager.uses_pages_directory is None
+
+
+def test_invoke_script_entrypoint_logs_cleanup_error_and_still_rejects() -> None:
+    """``_invoke_script_entrypoint`` logs generator cleanup errors and still raises the API error."""
+
+    def failing_close_gen() -> Iterator[int]:
+        try:
+            yield 1
+        finally:
+            raise RuntimeError("cleanup boom")
+
+    gen = failing_close_gen()
+    next(gen)
+
+    with (
+        patch.object(script_runner_module._LOGGER, "debug") as mock_debug,
+        pytest.raises(st.errors.StreamlitAPIException) as exc_info,
+    ):
+        script_runner_module._invoke_script_entrypoint(lambda: gen)
+
+    assert exc_info.value.error_id == "app-callable-returns-awaitable-or-generator"
+    mock_debug.assert_called_once_with(
+        "Failed to close rejected entrypoint result.", exc_info=True
+    )

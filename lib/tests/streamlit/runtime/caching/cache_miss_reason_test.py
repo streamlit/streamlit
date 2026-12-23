@@ -964,3 +964,22 @@ def test_failed_record_still_releases_the_expired_resource(
         assert load(2) == 2
 
     assert released == [1]
+
+
+def test_failed_forget_is_logged_and_swallowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``forget`` logs removal-record errors at debug level without raising to callers."""
+
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("pop failed")
+
+    monkeypatch.setattr(RemovalRecords, "pop", fail)
+    log = _log(records=RemovalRecords())
+
+    with patch.object(cache_miss_reason._LOGGER, "debug") as mock_debug:
+        log.forget("key")
+
+    mock_debug.assert_called_once()
+    assert mock_debug.call_args.args == ("Failed to forget a cache removal",)
+    assert isinstance(mock_debug.call_args.kwargs["exc_info"], RuntimeError)

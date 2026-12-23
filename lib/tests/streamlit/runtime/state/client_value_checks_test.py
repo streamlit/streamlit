@@ -223,6 +223,28 @@ def test_a_new_session_keeps_the_browser_values_it_is_sent() -> None:
     assert "callbacks" not in fresh.session_state
 
 
+def _preset_locked_app() -> None:
+    import streamlit as st
+
+    st.session_state.setdefault("region", "US")
+    st.radio("Region", ["All", "EU", "US"], key="region", disabled=True)
+
+
+def test_a_new_session_accepts_a_disabled_value_the_app_set(
+    refusal_logs: list[str],
+) -> None:
+    """A disabled widget's value that code set is echoed back without a refusal."""
+    first = AppTest.from_function(_preset_locked_app).run()
+    restored = first._tree.get_widget_states()
+
+    fresh = AppTest.from_function(_preset_locked_app)
+    with patch_config_options({"global.e2eTest": True}):
+        fresh._run(widget_state=restored)
+
+    assert fresh.radio[0].value == "US"
+    assert not refusal_logs
+
+
 def _first_trigger_app() -> None:
     import streamlit as st
 
@@ -287,7 +309,7 @@ def _menu(element_id: str, label: str) -> WidgetState:
         ("too_long", "submitted=False name= choice=None message=None locked=False"),
     ],
 )
-def test_a_trigger_counts_as_the_first_interaction_in_a_new_session(
+def test_first_trigger_in_new_session_follows_registered_constraints(
     trigger: str, expected: str
 ) -> None:
     """After a reconnect to a new session, the first trigger is not lost.
@@ -367,7 +389,7 @@ def _unlockable_app() -> None:
 
 
 def test_a_widget_disabled_when_shown_is_refused_after_it_is_enabled() -> None:
-    """The check uses the run the client saw, even if this run enables the widget."""
+    """The check uses the latest registration, even if this run enables the widget."""
     at = AppTest.from_function(_unlockable_app).run()
 
     at._run(

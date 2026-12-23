@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import pathlib
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -310,3 +311,14 @@ class LogoTest(DeltaGeneratorTestCase):
 
         assert "icon_image passed to st.logo is invalid" in str(exc.value)
         assert "documentation" in str(exc.value)
+
+
+def test_logo_returns_early_without_script_run_ctx() -> None:
+    """``st.logo`` is a no-op when called outside a ``ScriptRunContext``."""
+    with (
+        patch("streamlit.commands.logo.get_script_run_ctx", return_value=None),
+        patch("streamlit.commands.logo._process_logo_image") as mock_process,
+    ):
+        st.logo(":material/home:")
+
+    mock_process.assert_not_called()
