@@ -731,13 +731,6 @@ class MultiSelectMixin:
            height: 350px
 
         """
-        # Convert empty string to single space to distinguish from None:
-        # - None (default) → "" → Frontend shows contextual placeholders
-        # - "" (explicit empty) → " " → Frontend shows empty placeholder
-        # - "Custom" → "Custom" → Frontend shows custom placeholder
-        if placeholder == "":
-            placeholder = " "
-
         ctx = get_script_run_ctx()
         return self._multiselect(
             label=label,

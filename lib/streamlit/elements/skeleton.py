@@ -112,9 +112,13 @@ class SkeletonMixin:
             - ``None`` (default): The skeleton uses the standard element
               height (the same height as most input widgets).
             - An integer specifying the height in pixels.
-            - ``"stretch"``: The height of the skeleton matches the height of
-              the parent container. This requires a parent container with a
-              bounded height.
+            - ``"stretch"``: The skeleton expands to fill the available
+              vertical space in its parent container. In a fixed-height
+              container, or a stretch container that fills one, the skeleton
+              shrinks to the space that the other elements leave. Without such
+              a container, the skeleton uses the standard element height and
+              still grows to match a taller sibling. In context manager mode,
+              the skeleton is never shorter than the standard element height.
 
         width : int or "stretch"
             The width of the skeleton. This can be one of the following:

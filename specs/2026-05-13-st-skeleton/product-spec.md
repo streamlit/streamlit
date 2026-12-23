@@ -199,7 +199,7 @@ that were weighed.
 |-----------|-------|----------|
 | `height` | `None` (default) | Uses the standard widget height, resolved on the frontend as a `rem` value (`theme.sizes.minElementHeight`, currently `2.5rem`) |
 | `height` | `int` | Fixed height in pixels |
-| `height` | `"stretch"` | Fills available vertical space (requires bounded container) |
+| `height` | `"stretch"` | Fills available vertical space. Without a bounded container, keeps the standard widget height as a minimum and still grows to match a taller sibling |
 | `width` | `int` | Fixed width in pixels |
 | `width` | `"stretch"` (default) | Fills available horizontal space |
 
