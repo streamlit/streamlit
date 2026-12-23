@@ -544,3 +544,15 @@ st.pills(
     label_visibility="collapsed",
     key="compact_long_label",
 )
+
+
+# --- Labels the browser sends differently from format_func ---
+
+_icon_labels = {"fire": "🔥 Fire ", "hot": "🔥- Hot", "ice": " Ice"}
+icon_label_pills = st.pills(
+    "Icon label pills",
+    ["fire", "hot", "ice"],
+    format_func=lambda option: _icon_labels[option],
+    key="icon_label_pills",
+)
+st.text(f"icon_label_pills: {icon_label_pills}")
