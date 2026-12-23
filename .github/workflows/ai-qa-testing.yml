@@ -283,7 +283,7 @@ jobs:
           You can retry by adding the 'ai-qa-test' label again or manually triggering the workflow." --repo "$REPOSITORY"
           gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
 
-      - name: Apply label based on verdict
+      - name: Record QA verdict and update labels
         id: verdict-label
         if: needs.check-secrets.outputs.has_key == 'true' && steps.download.outcome == 'success'
         env:

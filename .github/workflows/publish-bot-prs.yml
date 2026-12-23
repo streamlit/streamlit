@@ -154,8 +154,8 @@ jobs:
               }
               requireDevelopAncestry = true;
             } else {
-              // PR autofix runs on same-repo pull_request events (trusted collaborators only)
-              // or manual workflow_dispatch runs on develop.
+              // A pull_request run executes the PR's own copy of ai-autofix.yml, so publishPrPush
+              // only lets it push to that PR's branch. A manual run must come from develop.
               if (!prPushWorkflowPaths.includes(run.path)) {
                 problems.push(`${run.path} is not a PR push workflow`);
               }
@@ -303,9 +303,8 @@ jobs:
             }
 
             async function fetchAndVerifyBundle(dir, baseSha, headSha) {
-              // Fetch baseSha and the commits the bundle builds on (its `-<sha>` header
-              // lines), so this shallow checkout can apply it. When the branch merged its
-              // base, those include commits older than baseSha.
+              // Fetch baseSha and the bundle's prerequisite commits (-<sha> headers). A shallow
+              // checkout can lack a parent from either side of a merge.
               const bundle = path.join(dir, 'changes.bundle');
               if (!fs.existsSync(bundle)) {
                 throw new Error('changes.bundle is missing');
@@ -705,7 +704,7 @@ jobs:
               return { threadsResolved, failedResolutions };
             }
 
-            async function publishPrPush(dir, targetState) {
+            async function publishPrPush(dir, failureNotice) {
               const request = readValidatedPrPushRequest(dir);
               const {
                 pr_number: prNumber,
@@ -741,7 +740,9 @@ jobs:
                   `workflow_dispatch run "${SOURCE_DISPLAY_TITLE}" cannot publish to PR #${prNumber}`
                 );
               }
-              targetState.verifiedPrNumber = prNumber;
+              // Record the PR number only after all source, branch, and title checks pass so the
+              // caller's catch block never posts a failure notice on an unverified PR.
+              failureNotice.verifiedPrNumber = prNumber;
 
               // Skip if a previous attempt already published this run (e.g., on manual retry).
               if (await hasRunMarkerComment(prNumber, marker)) {
@@ -869,22 +870,22 @@ jobs:
             const rows = [];
             let errors = 0;
             for (const dir of requestDirs) {
-              const targetState = { verifiedPrNumber: null };
+              const failureNotice = { verifiedPrNumber: null };
               try {
                 const outcome =
-                  REQUEST_TYPE === 'pr-push' ? await publishPrPush(dir, targetState) : await publishBotPr(dir);
+                  REQUEST_TYPE === 'pr-push' ? await publishPrPush(dir, failureNotice) : await publishBotPr(dir);
                 rows.push([outcome.target, outcome.result]);
               } catch (error) {
                 errors += 1;
                 rows.push([path.basename(dir), `Error: ${error.message}`]);
                 core.error(`${path.basename(dir)}: ${error.message}`);
-                if (REQUEST_TYPE === 'pr-push' && targetState.verifiedPrNumber) {
+                if (REQUEST_TYPE === 'pr-push' && failureNotice.verifiedPrNumber) {
                   const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
                   try {
                     await github.rest.issues.createComment({
                       owner,
                       repo,
-                      issue_number: targetState.verifiedPrNumber,
+                      issue_number: failureNotice.verifiedPrNumber,
                       body: [
                         '⚠️ **AI Autofix Publish Failed**',
                         '',
@@ -894,7 +895,7 @@ jobs:
                       ].join('\n'),
                     });
                   } catch (commentError) {
-                    core.warning(`Failed to post publish failure notice on PR #${targetState.verifiedPrNumber}: ${commentError.message}`);
+                    core.warning(`Failed to post publish failure notice on PR #${failureNotice.verifiedPrNumber}: ${commentError.message}`);
                   }
                 }
               }

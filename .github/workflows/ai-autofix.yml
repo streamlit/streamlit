@@ -13,7 +13,7 @@
 # label-triggered workflows start automatically.
 name: AI Autofix
 # publish-bot-prs.yml matches workflow_dispatch run.display_title against request.pr_number.
-run-name: AI Autofix PR #${{ inputs.pr_number || github.event.pull_request.number }}
+run-name: "AI Autofix PR #${{ inputs.pr_number || github.event.pull_request.number }}"
 
 on:
   pull_request:
@@ -157,9 +157,14 @@ jobs:
             ]);
             // fixing-pr ignores these policy checks, so they don't count against an otherwise clean PR.
             const policyOnlyWorkflowPaths = new Set(['.github/workflows/require-labels.yml']);
-            // Labels whose AI workflows should start and finish before autofix inspects
-            // comments and verdicts (closes the startup race when applied alongside ai-autofix).
+            // AI review/QA runs started by these labels post the comments and verdicts this run
+            // fixes, so wait for them. A label that still has no run after maxLabelOnlyPolls
+            // checks is treated as stale.
             const pendingTriggerLabels = new Set(['ai-review', 'ai-final-review', 'ai-qa-test']);
+            const aiReviewOrQaWorkflowPaths = new Set([
+              '.github/workflows/ai-pr-review.yml',
+              '.github/workflows/ai-qa-testing.yml',
+            ]);
             const maxLabelOnlyPolls = 2;
             const pollIntervalMs = 60 * 1000;
             const maxWaitMs = 55 * 60 * 1000;
@@ -352,8 +357,18 @@ jobs:
               }
 
               if (Date.now() >= deadline) {
+                const aiWaitStillActive =
+                  pendingLabels.length > 0 || activeRuns.some((run) => aiReviewOrQaWorkflowPaths.has(run.path));
+                if (aiWaitStillActive) {
+                  core.warning(
+                    `Timed out after 55 minutes while AI review/QA is still pending (${reasons.join('; ')}); skipping AI Autofix to avoid pushing mid-review.`
+                  );
+                  core.setOutput('skip_reason', 'ai_wait_timeout');
+                  core.setOutput('timed_out', 'true');
+                  return;
+                }
                 core.warning(
-                  `Timed out after 55 minutes waiting for CI/AI runs (${reasons.join('; ')}). Proceeding with completed checks.`
+                  `Timed out after 55 minutes waiting for CI runs (${reasons.join('; ')}). Proceeding with completed checks.`
                 );
                 core.setOutput('proceed', 'true');
                 core.setOutput('timed_out', 'true');
@@ -378,6 +393,7 @@ jobs:
       issues: read
       actions: read
       checks: read
+      statuses: read
     concurrency:
       group: ${{ github.workflow }}-pr-${{ inputs.pr_number || github.event.pull_request.number }}${{ inputs.dry_run && '-dry-run' || '' }}
       cancel-in-progress: true
@@ -404,6 +420,8 @@ jobs:
           BASE_REF: ${{ needs.prepare.outputs.base_ref }}
         run: |
           set -euo pipefail
+          git config user.name "Streamlit Bot"
+          git config user.email "core+streamlitbot-github@streamlit.io"
           git checkout -B "$HEAD_REF" "$HEAD_SHA"
           git fetch --no-tags --quiet origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
 
@@ -523,8 +541,8 @@ jobs:
           set -euo pipefail
           mkdir -p work-tmp
 
-          # Guard against unfinished merges/rebases (e.g. if the agent timed out mid-conflict)
-          # so conflict markers are never staged and committed.
+          # Guard against unfinished merges/rebases (e.g., if the agent timed out mid-conflict)
+          # so packaging never stages or commits conflict markers.
           UNFINISHED_GIT_OP=false
           if [[ -f .git/MERGE_HEAD || -d .git/rebase-merge || -d .git/rebase-apply || -n "$(git ls-files --unmerged)" ]]; then
             echo "::warning::Unfinished merge or rebase detected; discarding code changes."
@@ -553,9 +571,6 @@ jobs:
             } catch {}
             console.log(msg || "Apply AI autofix changes");
           ')"
-
-          git config user.name "Streamlit Bot"
-          git config user.email "core+streamlitbot-github@streamlit.io"
 
           if [[ "$AGENT_OUTCOME" != "success" ]]; then
             echo "::warning::AI autofix agent outcome was '$AGENT_OUTCOME'; discarding any partial edits."
@@ -780,12 +795,14 @@ jobs:
           gh pr edit "$PR_NUMBER_ENV" --remove-label "ai-autofix" --repo "$REPOSITORY" || true
 
       - name: Post skip notice
-        if: inputs.dry_run != true && needs.prepare.outputs.proceed != 'true'
+        if: >-
+          inputs.dry_run != true &&
+          (needs.prepare.outputs.proceed != 'true' || needs.wait-for-ci.outputs.skip_reason != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
           REPOSITORY: ${{ github.repository }}
-          SKIP_REASON: ${{ needs.prepare.outputs.skip_reason }}
+          SKIP_REASON: ${{ needs.prepare.outputs.skip_reason || needs.wait-for-ci.outputs.skip_reason }}
         run: |
           case "$SKIP_REASON" in
             fork)
@@ -810,6 +827,21 @@ jobs:
               gh pr comment "$PR_NUMBER_ENV" --body "⚠️ **AI Autofix Skipped**
 
           AI Autofix refuses to push directly to a protected branch." --repo "$REPOSITORY" || true
+              ;;
+            already_clean)
+              gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Autofix Skipped**
+
+          All checks are passing, the PR is mergeable with no blocking review, and there are no unresolved inline review threads." --repo "$REPOSITORY" || true
+              ;;
+            branch_changed)
+              gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Autofix Skipped**
+
+          The PR's head branch changed while waiting for CI. Re-apply \`ai-autofix\` if you still want it to run." --repo "$REPOSITORY" || true
+              ;;
+            ai_wait_timeout)
+              gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Autofix Skipped**
+
+          Timed out waiting for an active AI review or AI QA run to finish. Re-apply \`ai-autofix\` once that run completes." --repo "$REPOSITORY" || true
               ;;
           esac
 
@@ -845,7 +877,7 @@ jobs:
           WAIT_SKIP: ${{ needs.wait-for-ci.outputs.skip_reason }}
           WAIT_RESULT: ${{ needs.wait-for-ci.result }}
           AUTOFIX_RESULT: ${{ needs.ai-autofix.result }}
-          PUBLISHED: ${{ needs.ai-autofix.outputs.publish_request_uploaded }}
+          PUBLISH_REQUEST_UPLOADED: ${{ needs.ai-autofix.outputs.publish_request_uploaded }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
@@ -860,6 +892,6 @@ jobs:
               echo "- Wait result: \`${WAIT_RESULT}\`"
               echo "- Agent result: \`${AUTOFIX_RESULT}\`"
               echo "- Dry run: \`${DRY_RUN:-false}\`"
-              echo "- Publish request uploaded: \`${PUBLISHED:-false}\`"
+              echo "- Publish request uploaded: \`${PUBLISH_REQUEST_UPLOADED:-false}\`"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

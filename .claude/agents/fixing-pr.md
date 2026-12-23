@@ -131,9 +131,9 @@ Before a successful exit, refetch mergeability even when this iteration pushed n
 
 ## Running in CI
 
-The `ai-autofix` workflow (`.github/workflows/ai-autofix.yml`) waits for in-progress CI runs on the PR to finish, then runs this agent for a **single pass** with a read-only token when the `ai-autofix` label is applied to a same-repo PR (or via `workflow_dispatch`, which is required when the PR has merge conflicts because GitHub skips `pull_request` workflows on conflicting PRs). `publish-bot-prs.yml` then pushes the commit and applies replies, bot-only thread resolutions, and allowlisted labels as `streamlit-automation[bot]`.
+`.github/workflows/ai-autofix.yml` runs this agent once with a read-only token after in-progress CI finishes. Apply the `ai-autofix` label on a same-repo PR, or use `workflow_dispatch` when the PR has merge conflicts (GitHub skips `pull_request` workflows on conflicting PRs). `publish-bot-prs.yml` then pushes the commit and applies replies, bot-only thread resolutions, and allowlisted labels as `streamlit-automation[bot]`.
 
-In CI mode:
+In CI mode, these rules override the interactive workflow and general rules below:
 
 - **One pass only:** The workflow handles waiting for CI before starting the agent. Do not sleep, poll CI, or repeat inside the agent (skip steps 3 and 10). Fix whatever conflicts, CI failures, and review comments are present.
 - **No write API calls:** Do not push, post comments or replies, resolve threads, merge snapshot PRs, or edit labels directly. Record replies, bot-only thread IDs to resolve, and allowlisted labels (`update-snapshots`, `ai-final-review`) in the action manifest requested by the workflow prompt, and mention any open snapshot PRs in the summary.
@@ -158,7 +158,7 @@ In CI mode:
 |-------|----------|
 | No PR for branch | Stop and inform user to create PR first |
 | Auth failed | Stop and report to user — interactive auth not available in autonomous mode |
-| CI stuck | If CI hasn't completed after 30 minutes, stop and report to user |
+| CI stuck | If CI hasn't completed after 30 minutes, stop and report to user (AI QA and `ai-final-review` runs can legitimately take longer, up to ~90 minutes when AI QA runs first) |
 | Unfixable failure | Report to user and stop |
 | Merge conflicts with the base branch | Merge the base into this branch, resolve every conflict, run `make check`, then push. Recheck mergeability before a green-CI exit. Stop only when a conflict has no clear resolution |
 | Conflicting snapshot PR | Skip that snapshot PR and continue |

@@ -149,6 +149,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/ai-qa-testing.yml
     with:
+      # Convert the string job output to type: number; default to 0 because fromJson()
+      # errors on empty input when check-qa is skipped.
       pr_number: ${{ fromJson(needs.parse-models.outputs.pr_number || '0') }}
     secrets: inherit
 
@@ -647,7 +649,7 @@ jobs:
           else
             BODY="ℹ️ **AI Final Review Skipped**
 
-          AI QA testing ran first for this user-facing feature PR and returned \`$QA_VERDICT\`. Address the QA findings above and re-apply \`ai-final-review\` once ready."
+          AI QA testing ran first for this user-facing feature PR and returned \`$QA_VERDICT\`. Check the QA report or workflow logs, then re-apply \`ai-final-review\` once resolved (or add \`qa-approved\` after manual QA if automated QA is \`BLOCKED\`)."
           fi
           gh pr comment "$PR_NUMBER_ENV" --body "$BODY" --repo "$REPOSITORY"
 

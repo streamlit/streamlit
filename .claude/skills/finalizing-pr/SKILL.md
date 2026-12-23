@@ -123,4 +123,4 @@ gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml 
 gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml --status in_progress
 ```
 
-Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI (and AI QA / final review) and address any comments or QA findings. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
+Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI (and AI QA / final review) and address any comments or QA findings. Do not request a second final review while one is pending; if AI QA stopped the final review, address the QA findings or failure before re-applying `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
