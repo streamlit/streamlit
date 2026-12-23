@@ -104,11 +104,11 @@ Set `min_column_width` to the narrowest width at which every label, value, and d
 A grid drops one column at a time, so at medium widths, such as in `layout="centered"`, four tiles wrap as three plus one. To go from four across to two by two to one per row, nest two-column grids:
 
 ```python
-TILE, GAP = 220, 16  # Pixels; gap="small" is 1rem
+TILE, GAP = 220, 16  # Pixels
 # kpis: four dicts of st.metric arguments
-with st.grid(2, gap="small", min_column_width=2 * TILE + GAP):
+with st.grid(2, gap=GAP, min_column_width=2 * TILE + GAP):
     for pair in (kpis[:2], kpis[2:]):
-        with st.grid(2, gap="small", min_column_width=TILE):
+        with st.grid(2, gap=GAP, min_column_width=TILE):
             for kpi in pair:
                 st.metric(**kpi, border=True)
 ```
@@ -256,7 +256,7 @@ A card with its own controls must draw them inside the fragment, so it draws its
 To keep the layout stable:
 
 - Give each skeleton the content's height: pass the same `height` to the skeleton and the chart, table, or metric, or use `height="stretch"` in a parent with a bounded height. If the element has no `height` parameter, give the skeleton the height the element renders at. An inner block that is the fragment body's first element needs none.
-- To size a dataframe and its skeleton to `n` rows, use `height=35 * (n + 1) + 2`. Rows and the header are 35px each at the default 16px `baseFontSize` and scale with it (31px at 14px). `row_height` changes only the rows, not the header.
+- To size a dataframe and its skeleton to `n` rows, use `height=35 * (max(n, 1) + 1) + 2`; an empty table still takes one row. Rows and the header are 35px each at the default 16px `baseFontSize` and scale with it (31px at 14px). `row_height` changes only the rows, not the header.
 - Put the content inside the `with st.skeleton()` block, not after it, and draw the slow element first: any visible element, even a caption, ends the skeleton.
 - Give stateful elements a `key`, so a rerun updates them in place and they keep their scroll and selection.
 - Inside a skeleton, Streamlit hides a cached function's default spinner, so `show_spinner=False` isn't needed. Pass `show_spinner="..."` to label the skeleton during slow loads.
@@ -317,7 +317,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
 - Standard buttons and popovers are 2.5rem tall; segmented controls and pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the whole row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
-- When that caption goes into a placeholder above the filters, fill it before any slow work: on every rerun, `st.empty()` clears its slot, so the content below jumps up until the caption returns. If the caption needs loaded data, use `st.skeleton(height=...)` instead, which keeps the previous caption until the new one arrives.
+- If that caption is a placeholder above the filters, fill it before any slow work. Every rerun clears `st.empty()`, so the content below jumps up until the caption returns. If the caption needs loaded data, use `st.skeleton(height=...)` instead, which keeps the previous caption until the new one arrives.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 
 ## Theme and polish

@@ -100,8 +100,9 @@ def mrr_growth(
         values = values.div(values.sum(axis=1).replace(0, 1), axis=0)
     else:
         values /= 1_000
-    # A plan removed by the filter keeps its column and series, so the other
-    # plans keep their colors. The legend hides it from the chart and tooltip.
+    # A plan removed by the filter keeps an empty series, so the other plans
+    # keep their colors. In the legend below, `data` leaves out its label and
+    # `selected` hides it from the tooltip.
     source = (
         values.reindex(columns=data.PLANS)
         .round(3 if share else 1)

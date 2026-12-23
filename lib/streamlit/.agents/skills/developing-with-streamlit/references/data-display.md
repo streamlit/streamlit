@@ -224,8 +224,7 @@ st.dataframe(
     df,
     column_config={
         "revenue": st.column_config.NumberColumn(format="$%.2f"),
-        # Two decimals by default; step=0.001 shows one (73.1%).
-        "growth": st.column_config.NumberColumn(format="percent", step=0.001),
+        "growth": st.column_config.NumberColumn(format="percent"),
         "created": st.column_config.DatetimeColumn(format="MMM DD, YYYY"),
     },
 )
