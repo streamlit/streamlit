@@ -376,7 +376,7 @@ def _unlockable_app() -> None:
 
 
 def test_a_widget_disabled_when_shown_is_refused_after_it_is_enabled() -> None:
-    """The check uses the run the client saw, even if this run enables the widget."""
+    """The check uses the latest registration, even if this run enables the widget."""
     at = AppTest.from_function(_unlockable_app).run()
 
     at._run(

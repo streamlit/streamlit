@@ -15,8 +15,8 @@
 """Check an agent's widget writes and turn them into the rerun a browser sends.
 
 A request's ``widget_state`` and ``trigger`` pass through here before anything
-runs. Nothing from the request reaches a protobuf until it has been checked,
-and the whole request is refused if any part of it is not legal. This covers:
+runs, and the whole request is refused if any part of it is not legal. This
+covers:
 
 - Addressing (``resolve_element_id``): a key is an authored key or an element
   ID the snapshot reported. An element that is gone, disabled, unsupported, or

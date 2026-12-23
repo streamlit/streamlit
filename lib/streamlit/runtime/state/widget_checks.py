@@ -16,11 +16,11 @@
 
 A browser and the agent API both send ``WidgetState`` protos. Before any
 callback runs, ``SessionState`` checks the last entry a message holds for
-each widget, once, against the metadata of the run that rendered the
-widget. A value for a widget the session has no metadata for is checked when
-that widget registers. ``check_client_value`` reports a violation and never
-acts on it: a browser session drops the value (``SessionState``), and the
-agent API refuses the request.
+each widget, once, against the widget's latest registration, which can be
+newer than the run the client shows. A value for a widget the session has no
+metadata for is checked when that widget registers. ``check_client_value``
+reports a violation and never acts on it: a browser session drops the value
+(``SessionState``), and the agent API refuses the request.
 
 The checks run in this order, and the first violation wins:
 
@@ -161,7 +161,7 @@ def check_client_value(
     state : WidgetState
         The state the client sent.
     metadata : WidgetMetadata
-        The metadata of the run that rendered the widget.
+        The widget's latest registration.
     previous : Any
         The widget's stored value, deserialized.
     compare_wire : bool

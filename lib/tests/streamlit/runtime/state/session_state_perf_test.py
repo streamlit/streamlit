@@ -36,13 +36,21 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
 )
 from streamlit.runtime.state import SessionState
 from streamlit.runtime.state.common import WidgetMetadata
+from tests.testutil import script_run_ctx_and_cleared_cache
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from pytest_benchmark.fixture import BenchmarkFixture
 
     from streamlit.runtime.state.common import ValueFieldName
+
+
+@pytest.fixture(autouse=True)
+def _script_run_ctx() -> Iterator[None]:
+    """Attach a context, or every measured rerun logs a missing-context warning."""
+    with script_run_ctx_and_cleared_cache():
+        yield
 
 
 def _register(

@@ -301,8 +301,9 @@ def _coerce_value_for_query_url(value: Any, value_type: str) -> str | list[str]:
     }:
         if isinstance(value, (list, tuple)):
             if not value:
-                # An empty array is written as ``?key=``, the cleared state.
-                # An empty list would drop the parameter from the URL.
+                # `urlencode(doseq=True)` omits a key mapped to an empty list,
+                # so an empty array is written as ``?key=``, the cleared state,
+                # as the frontend writes it.
                 return ""
             return [
                 _format_number_for_query_url(v)

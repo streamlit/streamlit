@@ -129,9 +129,10 @@ def register_widget(
         with in the browser, so Streamlit enforces it on the server against the
         widget's latest registration:
 
-        - A client value sent while the widget was disabled is dropped, so the
-          widget keeps its default or previous value, and its callback does
-          not run.
+        - A changed client value is dropped when the widget's latest
+          registration is disabled, even if the browser still showed it
+          enabled. The widget keeps its default or previous value, and its
+          callback does not run.
         - A bound widget ignores its URL parameter.
 
         This guards against forged widget values. Defaults to False.

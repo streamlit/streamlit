@@ -6783,6 +6783,47 @@ class DisabledWidgetEnforcementTest(DeltaGeneratorTestCase):
         assert result.incoming_serialized_value == "incoming_value"
 
 
+def _locked_selector_app(kind: str) -> None:
+    import streamlit as st
+
+    labels = st.session_state.get("labels", {"a": "A", "b": "B", "c": "C"})
+    getattr(st, kind)(
+        "Pick",
+        list(labels),
+        key="pick",
+        bind="query-params",
+        format_func=lambda option: labels[option],
+        disabled=st.session_state.get("locked", False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "held", "param", "expected_params"),
+    [
+        ("selectbox", "b", "B", {}),
+        ("select_slider", "b", "B", {}),
+        ("multiselect", ["b", "c"], ["B", "C"], {"pick": "C"}),
+    ],
+)
+def test_a_disabled_bound_widget_corrects_its_param_after_options_drop_its_value(
+    kind: str, held: Any, param: Any, expected_params: dict[str, Any]
+) -> None:
+    """A cascading filter that locks a selector and drops its value in one run
+    corrects the URL to the value the widget falls back to, even when the
+    ``format_func`` cannot label the dropped option."""
+    at = AppTest.from_function(_locked_selector_app, args=(kind,)).run()
+    getattr(at, kind)[0].set_value(held)
+    at.query_params["pick"] = param
+    at.run()
+
+    at.session_state["labels"] = {"a": "A", "c": "C"}
+    at.session_state["locked"] = True
+    at.run()
+
+    assert not at.exception
+    assert at.query_params == expected_params
+
+
 class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
     """A disabled widget's on-change callback must not fire for client
     changes, guarding against forged values triggering side effects.

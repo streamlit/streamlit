@@ -856,8 +856,26 @@ class SessionState:
     def reset_state_value(self, user_key: str, value: Any | None) -> None:
         """Reset a new session state value to a given value
         without triggering the "state value cannot be modified" error.
+
+        Widgets call this after registration, for example when this run's
+        options no longer hold their value. A disabled bound widget's parameter
+        was corrected to the value held before the reset, so it is corrected
+        again to ``value``.
         """
         self._new_session_state[user_key] = value
+        widget_id = self._key_id_mapper.get_id_from_key(user_key)
+        metadata = (
+            self._new_widget_state.widget_metadata.get(widget_id)
+            if widget_id is not None
+            else None
+        )
+        if (
+            metadata is not None
+            and metadata.disabled
+            and metadata.bind == "query-params"
+            and self.query_params.has_param(user_key)
+        ):
+            self._correct_disabled_param(metadata, user_key, value)
 
     def __iter__(self) -> Iterator[Any]:
         """Return an iterator over the keys of the SessionState.
@@ -1842,9 +1860,9 @@ class SessionState:
 
         # Handle query param binding
         url_binding_resolved = False
-        # A disabled widget ignores its parameter, so a parameter in the URL, or
-        # one missing after history navigation, is corrected to what the widget
-        # holds.
+        # A disabled widget ignores its parameter, so the server corrects the
+        # parameter to what the widget holds whenever it is present or history
+        # navigation may have dropped it.
         correct_disabled_param = False
         if metadata.bind == "query-params" and user_key is not None:
             self._query_param_bound_widget_ids.add(widget_id)
@@ -1925,19 +1943,7 @@ class SessionState:
         if metadata.bind == "query-params" and user_key is not None:
             default_value = metadata.deserializer(None)
             if correct_disabled_param:
-                # The address bar must not claim a value the widget ignored. The
-                # frontend still shows the parameter, so unlike the sync below,
-                # both corrections send a forward message. A parameter that
-                # already reads as the widget's value is left as written, such
-                # as an ISO date or the empty parameter of a cleared widget.
-                if widget_value == default_value:
-                    self.query_params.remove_param(user_key)
-                else:
-                    serialized = metadata.serializer(widget_value)
-                    if not self._url_param_matches(metadata, user_key, serialized):
-                        self.query_params.set_corrected_value(
-                            user_key, serialized, metadata.value_type
-                        )
+                self._correct_disabled_param(metadata, user_key, widget_value)
             elif widget_value != default_value:
                 if (
                     user_key in self._old_state
@@ -2081,6 +2087,31 @@ class SessionState:
             widget_id, result.value, state.WhichOneof("value")
         )
         return False
+
+    def _correct_disabled_param(
+        self, metadata: WidgetMetadata[Any], user_key: str, value: Any
+    ) -> None:
+        """Rewrite or remove a disabled bound widget's parameter to match ``value``.
+
+        The address bar must not claim a value the widget ignored, so the
+        server rewrites or removes the parameter and tells the browser. A
+        parameter that already parses to the widget's serialized value, such as
+        an ISO date or a cleared widget's ``?key=``, is left as written.
+        """
+        if value == metadata.deserializer(None):
+            self.query_params.remove_param(user_key)
+            return
+        try:
+            serialized = metadata.serializer(value)
+        except Exception:
+            # A `format_func` can raise for a held option that this run's
+            # options dropped. The widget then resets to a current option, and
+            # `reset_state_value` corrects the parameter.
+            return
+        if not self._url_param_matches(metadata, user_key, serialized):
+            self.query_params.set_corrected_value(
+                user_key, serialized, metadata.value_type
+            )
 
     def _url_param_matches(
         self, metadata: WidgetMetadata[Any], user_key: str, serialized: Any
