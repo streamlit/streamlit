@@ -288,6 +288,25 @@ describe("PlotlyChart CustomTheme", () => {
       expect(spec.layout.title.text).toBe("<b>Already Bold</b>")
     })
 
+    it("wraps titles that have separate bold sections", () => {
+      const spec = {
+        layout: {
+          title: { text: "<b>First</b> middle <b>Last</b>" },
+          template: { layout: {} },
+        },
+      }
+
+      applyStreamlitTheme(spec, theme)
+      expect(spec.layout.title.text).toBe(
+        "<b><b>First</b> middle <b>Last</b></b>"
+      )
+
+      applyStreamlitTheme(spec, theme)
+      expect(spec.layout.title.text).toBe(
+        "<b><b>First</b> middle <b>Last</b></b>"
+      )
+    })
+
     it("creates a template when missing so Streamlit colors still apply", () => {
       const errorSpy = vi
         .spyOn(getLogger("PlotlyChart:CustomTheme"), "error")

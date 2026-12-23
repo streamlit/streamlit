@@ -45,11 +45,37 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
 }
 
 /**
+ * True when `titleText` is a single outer `<b>...</b>` whose matching close is
+ * the end of the string. Separate sections like `<b>A</b> B <b>C</b>` are not.
+ */
+function isFullyWrappedInBold(titleText: string): boolean {
+  if (!titleText.startsWith("<b>") || !titleText.endsWith("</b>")) {
+    return false
+  }
+  let depth = 0
+  for (let i = 0; i < titleText.length;) {
+    if (titleText.startsWith("<b>", i)) {
+      depth += 1
+      i += 3
+    } else if (titleText.startsWith("</b>", i)) {
+      depth -= 1
+      i += 4
+      if (depth === 0) {
+        return i === titleText.length
+      }
+    } else {
+      i += 1
+    }
+  }
+  return false
+}
+
+/**
  * Wraps a Plotly title in `<b>...</b>` for the Streamlit theme, without nesting
  * when `applyStreamlitTheme` runs again (theme switches, remount restores).
  */
 function withStreamlitBoldTitle(titleText: string): string {
-  if (titleText.startsWith("<b>") && titleText.endsWith("</b>")) {
+  if (isFullyWrappedInBold(titleText)) {
     return titleText
   }
   return `<b>${titleText}</b>`
