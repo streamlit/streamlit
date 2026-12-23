@@ -390,10 +390,7 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
 
         """
         from snowflake.snowpark.context import get_active_session  # type:ignore[import]
-        from snowflake.snowpark.session import (  # type:ignore[import]
-            Session,
-            _remove_session,
-        )
+        from snowflake.snowpark.session import Session  # type:ignore[import]
 
         if running_in_sis():
             session = get_active_session()
@@ -425,6 +422,10 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                 Session.builder.configs({"connection": connection}).create(),
             )
             if self.scope() == "session":
+                from snowflake.snowpark.session import (  # type:ignore[import]
+                    _remove_session,
+                )
+
                 # Snowpark registers every session for process-wide lookups such as
                 # get_active_session(), which return the only registered session
                 # without checking who it belongs to. Unregister a session bound to
