@@ -11,10 +11,10 @@ Add the button `size` preset (`"small"`, `"medium"`, `"large"`) to input widgets
 inputs, selects, and date and time pickers can be compact in dense layouts such as filter
 bars, dashboards, and sidebars. The values set the height of the control itself. The label
 and font size stay the same. `"large"` is today's height, and omitting `size` renders exactly
-as today. Delivery is phased for a fast v1 (see [Scope and phases](#scope-and-phases)): the
-shared single-line field widgets plus color picker and pagination first, then date and time
-inputs (calendar / time-segment work), then multiselect, then the taller-scale widgets
-(`st.text_area`, `st.chat_input`, `st.file_uploader`, and `st.audio_input`).
+as today. Delivery is phased for a fast v1 (see [Scope and phases](#scope-and-phases)):
+`st.text_input`, `st.number_input`, and `st.selectbox` first, then date and time inputs
+(calendar / time-segment work), then multiselect and color picker, then the taller-scale
+widgets, with sliders as a design-blocked follow-up.
 
 ## Problem
 
@@ -64,26 +64,30 @@ Buttons, popovers, menu buttons, pills, and segmented controls already have `siz
 ### API
 
 ```python
-# Phase 1 (v1) — closes most of #18478 plus cheap alignment wins
+# Phase 1 (v1) — core of #18478
 st.text_input(label, *, size: Literal["small", "medium", "large"] | None = None, ...)
 st.number_input(label, *, size=..., ...)
 st.selectbox(label, options, *, size=..., ...)
-st.color_picker(label, *, size=..., ...)
-st.pagination(num_pages, *, size=..., ...)
 
 # Phase 2 — rest of #18478; calendar / time-segment scaling
 st.date_input(label, *, size=..., ...)
 st.time_input(label, *, size=..., ...)
 st.datetime_input(label, *, size=..., ...)
 
-# Phase 3 — #18478 optional follow-up
+# Phase 3 — remaining single-line + pagination
 st.multiselect(label, options, *, size=..., ...)
+st.color_picker(label, *, size=..., ...)
+st.pagination(num_pages, *, size=..., ...)
 
 # Phase 4 — taller scale
 st.text_area(label, *, size=..., ...)
 st.chat_input(placeholder, *, size=..., ...)
 st.file_uploader(label, *, size=..., ...)
 st.audio_input(label, *, size=..., ...)
+
+# Follow-up (design-blocked)
+st.slider(label, *, size=..., ...)
+st.select_slider(label, *, size=..., ...)
 ```
 
 `None` (default) means "not set" and renders as `"large"`, today's look. An explicit value,
@@ -296,30 +300,26 @@ contract for `st.selectbox`, `st.text_input`, `st.number_input`, `st.date_input`
 `None` → `"large"`). It left popovers at today's size and called out `st.multiselect` as an
 optional follow-up. This spec keeps that field contract, scales select dropdowns with the
 field in phase 1, and **defers date/time into phase 2** because scaling the calendar and
-time segments is new work beyond the issue. Color picker is **not** in that popover bucket:
-with C2 the panel stays at today's size, so it ships in v1 with the other single-line
-fields.
+time segments is new work beyond the issue.
 
 | Phase       | Widgets                                                                                                      | Why this group                                                                 |
 | ----------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| **1 (v1)**  | `st.text_input`, `st.number_input`, `st.selectbox`, `st.color_picker`, `st.pagination` | Shared single-line tokens + hit-area helper. Closes the core filter-row story from #18478. Color picker is C2 (swatch + hex heights only). Pagination is button heights with unset → `"medium"`. No calendar or chip work. |
-| 2           | `st.date_input`, `st.time_input`, `st.datetime_input` | Rest of #18478. New `calendar` tokens, quick-select, and time segments — the reason these are not in v1. |
-| 3           | `st.multiselect` | #18478's optional follow-up. Chips wrap and grow the field (see [Behavior](#behavior)). |
+| **1 (v1)**  | `st.text_input`, `st.number_input`, `st.selectbox` | Core of #18478. Shared single-line tokens, hit-area helper, and dropdown-row scaling. Smallest ship that unblocks compact filter rows with buttons. |
+| 2           | `st.date_input`, `st.time_input`, `st.datetime_input` | Rest of #18478. New `calendar` tokens, quick-select, and time segments. |
+| 3           | `st.multiselect`, `st.color_picker`, `st.pagination` | Remaining single-line after #18478. Multiselect is the hard part (chips wrap; see [Behavior](#behavior)). Color picker is C2 and a small PR in the same phase. Pagination is button heights with unset → `"medium"`. |
 | 4           | `st.text_area`, `st.chat_input`, `st.file_uploader`, `st.audio_input` | The taller scale: padding-based text area height, the chat input, file chips, the waveform, and built-in buttons. |
-| Follow-up   | `st.slider`, `st.select_slider`                                                                              | Needs a design decision first (see [Out of scope](#out-of-scope-future-work)). |
+| Follow-up   | `st.slider`, `st.select_slider`                                                                              | **Not in phases 1–4.** Needs a design decision on the thumb value label and track before implementation (see [Out of scope](#out-of-scope-future-work)). |
 | Button spec follow-up | `st.page_link`, `st.feedback` | Already deferred in the [button size spec](../2026-11-22-button-size/product-spec.md), which owns them. |
 | Not planned | `st.checkbox`, `st.toggle`, `st.radio`, `st.camera_input` | Checkbox, toggle, and radio are already 24px tall. Camera input is a video preview sized by the camera, not a control. |
 | Not planned | `st.data_editor`, `st.dataframe`, and custom components | Cell and row sizing follows the grid and column configuration, and custom components own their rendering. |
 
-**Why color picker is not with date/time.** Date/time are held back for calendar and
-segment scaling. Color picker's open panel does not scale (C2). Grouping them would delay a
-cheap widget behind unrelated design/token work.
+**Phase 3 grouping.** Color picker is easy (C2) and multiselect is hard; they share a phase
+as the leftover single-line set, not because they share complexity. Ship color picker (and
+pagination) as thin PRs alongside or ahead of multiselect so chips don't gate them.
 
-**Why not put all six #18478 widgets in v1.** Shipping date/time with field-only sizing and
-today's calendar (as #18478 wrote) would close the issue in one shot, but a compact field
-opening a full-size calendar is the same class of mismatch we already rejected for select
-dropdowns. Prefer one consistent story: menus and calendars that open from a sized field
-follow that size. That costs a phase, not a redesign later.
+**Why not all six #18478 widgets in v1.** A compact date field opening a full-size calendar
+is the same mismatch we rejected for select dropdowns. Prefer menus and calendars that
+follow the field size — that costs a phase, not a redesign later.
 
 This spec covers the widgets outside the button spec's family. Together with that spec,
 every widget is either covered, planned, or listed above with the reason it isn't. Phases 1
