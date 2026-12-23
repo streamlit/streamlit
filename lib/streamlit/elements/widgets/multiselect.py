@@ -951,8 +951,17 @@ class MultiSelectMixin:
                 )
             )
 
-        if value_needs_reset or widget_state.value_changed:
-            proto.raw_values[:] = serde.serialize(current_values)
+        correct_serialization = serde.serialize(current_values)
+        # A format_func change, such as a language switch, leaves the browser
+        # showing the held value's old labels, and the server would refuse its
+        # next edit as outside the options. An entered option is kept as typed.
+        labels_changed = (
+            not accept_new_options
+            and widget_state.incoming_serialized_values is not None
+            and widget_state.incoming_serialized_values != correct_serialization
+        )
+        if value_needs_reset or widget_state.value_changed or labels_changed:
+            proto.raw_values[:] = correct_serialization
             proto.set_value = True
 
         layout_config = create_layout_config(width=width)
@@ -964,7 +973,9 @@ class MultiSelectMixin:
             widget_name,
             proto,
             layout_config=layout_config,
-            has_one_shot_effect=value_needs_reset or widget_state.value_changed,
+            has_one_shot_effect=value_needs_reset
+            or widget_state.value_changed
+            or labels_changed,
             agent_props=agent_spec.element(
                 widget_name,
                 key=element_id,

@@ -1197,3 +1197,41 @@ class MultiselectOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.multiselect
         assert c.ignore_rerun is True
+
+
+def test_a_format_func_change_resends_the_held_labels() -> None:
+    """A language switch resends the held value's labels to the browser.
+
+    Without it, the browser keeps the old labels, and the server refuses its
+    next edit as outside the options.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {
+            "en": {"A": "apple", "B": "banana"},
+            "de": {"A": "Apfel", "B": "Banane"},
+        }[st.session_state.get("lang", "en")]
+        st.multiselect(
+            "Fruits",
+            ["A", "B"],
+            format_func=lambda option: labels[option],
+            default=["A"],
+            key="fruits",
+        )
+
+    at = AppTest.from_function(script).run()
+    assert not at.multiselect[0].proto.set_value
+
+    at.session_state["lang"] = "de"
+    at.run()
+
+    proto = at.multiselect[0].proto
+    assert proto.set_value
+    assert list(proto.raw_values) == ["Apfel"]
+    assert at.multiselect[0].value == ["A"]
+
+    # Labels that already match are not resent.
+    at.run()
+    assert not at.multiselect[0].proto.set_value

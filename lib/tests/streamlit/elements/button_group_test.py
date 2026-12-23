@@ -2435,6 +2435,9 @@ class RequiredParameterTest(DeltaGeneratorTestCase):
         (":material/home: Home\u3000", ":material/home: Home"),
         # A label that is not an icon followed by a space keeps its icon inline.
         ("🔥Fire ", "🔥Fire "),
+        # The icon extraction drops a `_` or `-` right after the icon.
+        ("🔥- Hot", "🔥 Hot"),
+        ("🔥_", "🔥"),
     ],
 )
 def test_browser_label_is_what_the_frontend_sends(label: str, expected: str) -> None:

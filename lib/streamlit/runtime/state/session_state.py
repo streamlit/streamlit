@@ -146,9 +146,9 @@ def _sanitize_url_array(
 def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]:
     """Check a value seeded from the URL against the widget's validator.
 
-    A label several options share is valid, as at the boundary. A value the
-    widget's ``url_repairer`` can repair, such as text past ``max_chars``, is
-    repaired and checked again.
+    A label several options share is valid, as it is for a browser value at the
+    boundary. A value the widget's ``url_repairer`` can repair, such as text
+    past ``max_chars``, is repaired and checked again.
 
     Returns
     -------
