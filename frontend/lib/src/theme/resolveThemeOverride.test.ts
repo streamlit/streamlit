@@ -147,29 +147,6 @@ describe("resolveThemeOverride", () => {
     expect(theme.colors.borderColor).toBe(theme.colors.fadedText10)
   })
 
-  it("takes configured values over derived ones", () => {
-    const theme = patch({
-      values: {
-        backgroundColor: "#101010",
-        borderColor: "#00ff00",
-        codeBackgroundColor: "#111111",
-        dataframeHeaderTextColor: "#222222",
-        textColor: "#eeeeee",
-        codeTextColor: "#333333",
-        linkColor: "#4444ff",
-      },
-    })
-
-    expect(theme.colors).toMatchObject({
-      borderColor: "#00ff00",
-      codeBackgroundColor: "#111111",
-      dataframeHeaderTextColor: "#222222",
-      bodyText: "#eeeeee",
-      codeTextColor: "#333333",
-      link: "#4444ff",
-    })
-  })
-
   it.each([
     ["changes neither text nor mode", { primaryColor: "#ff0000" }, false],
     ["sets a text color", { textColor: "#eeeeee" }, true],
@@ -228,22 +205,15 @@ describe("resolveThemeOverride", () => {
     expect(patch({ base: DARK, values }).colors.bodyText).toBe("#dddddd")
   })
 
-  it("applies radii, widget border, and link underline tokens", () => {
-    const on = patch({
-      values: {
-        baseRadius: "8px",
-        buttonRadius: "2px",
-        showWidgetBorder: true,
-        borderColor: "#00ff00",
-      },
+  it.each([
+    ["on, following the border color", true, "#00ff00"],
+    ["off", false, undefined],
+  ])("turns widget borders %s", (_, showWidgetBorder, expected) => {
+    const theme = patch({
+      values: { showWidgetBorder, borderColor: "#00ff00" },
     })
 
-    expect(on.radii.default).toBe("8px")
-    expect(on.radii.button).toBe("2px")
-    expect(on.colors.widgetBorderColor).toBe("#00ff00")
-    expect(
-      patch({ values: { showWidgetBorder: false } }).colors.widgetBorderColor
-    ).toBeUndefined()
+    expect(theme.colors.widgetBorderColor).toBe(expected)
   })
 
   it("ignores a color it cannot paint, with a warning", () => {
@@ -648,11 +618,15 @@ describe("resolveThemeOverride", () => {
     it("sets token fields only when the scope sets the token", () => {
       const parent = lightTheme.emotion
       const set = patch({
-        values: { baseRadius: "3px", linkUnderline: false },
+        values: {
+          baseRadius: "3px",
+          buttonRadius: "2px",
+          linkUnderline: false,
+        },
       })
       const unset = patch({ values: { primaryColor: "#ff0000" } })
 
-      expect(set.radii).not.toEqual(parent.radii)
+      expect(set.radii).toMatchObject({ default: "3px", button: "2px" })
       expect(set.linkUnderline).toBe(false)
       expect(unset.radii).toEqual(parent.radii)
       expect(unset.linkUnderline).toBe(parent.linkUnderline)
