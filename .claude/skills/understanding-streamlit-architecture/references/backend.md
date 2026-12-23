@@ -374,7 +374,7 @@ disrupt the newly reconnected client.
 **What's NOT preserved**:
 - WebSocket connection state
 - Transport-level delivery guarantees during the disconnect window
-- Script execution state (`disconnect_session()` stops a run in progress; the browser reruns the script from the beginning after reconnecting)
+- Script execution state: `disconnect_session()` asks a run in progress to stop. After reconnecting, the browser reruns the script from the beginning, without any trigger value (such as a button click) that started the run
 
 **Configuration**:
 - TTL is set by `server.disconnectedSessionTTL` (default 120 seconds), which the server passes to `MemorySessionStorage`
