@@ -500,18 +500,37 @@ describe("resolveThemeOverride", () => {
         DARK,
       ],
       [
-        "the dark preset's sidebar, not a single [theme]'s colors,",
+        "a dark [theme.sidebar] on a light [theme]",
         appPage(
           appThemes({
             primaryColor: "#ff0000",
             sidebar: { backgroundColor: "#222222" },
           })
         ),
-        {
-          bgColor: createSidebarTheme(darkTheme).emotion.colors.bgColor,
-          primary: darkTheme.emotion.colors.primary,
-        },
+        { bgColor: "#222222" },
         DARK,
+      ],
+      [
+        "Custom Theme Dark's dark [theme.sidebar]",
+        appPage(
+          appThemes({
+            light: { primaryColor: "#ff0000" },
+            sidebar: { backgroundColor: "#222222" },
+          })
+        ),
+        { bgColor: "#222222" },
+        DARK,
+      ],
+      [
+        "Custom Theme Light's main theme under a dark [theme.sidebar]",
+        appPage(
+          appThemes({
+            light: { primaryColor: "#ff0000" },
+            sidebar: { backgroundColor: "#222222" },
+          })
+        ),
+        { bgColor: lightTheme.emotion.colors.bgColor, primary: "#ff0000" },
+        LIGHT,
       ],
       [
         "the main theme when the sidebar's appearance doesn't match",

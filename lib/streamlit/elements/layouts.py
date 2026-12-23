@@ -317,10 +317,11 @@ class LayoutsMixin:
             .. _st.chat_message: https://docs.streamlit.io/develop/api-reference/chat/st.chat_message
 
         theme : dict or None
-            A partial theme for this container and everything inside it. Keys
-            you omit come from the enclosing theme. If this is ``None``
-            (default) or ``{}``, the container inherits the enclosing theme.
-            This differs from the ``theme`` parameter of charts, where
+            A partial theme for this container and everything inside it.
+            Without ``base``, keys you omit inherit from the enclosing theme,
+            except for colors recalculated as described below. ``None``
+            (default) and ``{}`` leave the enclosing theme unchanged. This
+            differs from the ``theme`` parameter of charts, where
             ``None`` turns off Streamlit's theme. A chart with
             ``theme="streamlit"`` inside a themed container uses the
             container's theme.
@@ -549,8 +550,8 @@ class LayoutsMixin:
         return self.dg._block(
             block_proto,
             agent_props=agent_spec.block(
-                # `border`, `horizontal`, and `theme` are surface styling and layout
-                # direction, none of which a non-visual client can use.
+                # `border` and `theme` are styling and `horizontal` is layout
+                # direction; a non-visual client can use none of them.
                 "container",
                 key=key,
             ),

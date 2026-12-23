@@ -58,9 +58,8 @@ def _load_html_and_get_locators(
 
     page.route("**/_stcore/host-config", fulfill_host_config_request)
 
-    # The custom HTML sets its own iframe `src`, so add the query params there too.
-    # Passing `src_query_params` keeps the fixture's routing and load wait on that
-    # same URL.
+    # The test HTML hard-codes the iframe `src`, so append the query params to it.
+    # `src_query_params` makes the fixture route and wait for that same URL.
     iframe_src = "$APP_URL"
     if src_query_params:
         iframe_src += f"?{parse.urlencode(src_query_params)}"

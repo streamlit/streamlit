@@ -83,7 +83,7 @@ const SOURCE_TOKENS = {
 const ACCENT_TOKEN =
   /^(red|orange|yellow|blue|green|violet|gray)(Color|TextColor|BackgroundColor)$/
 
-/** Chart palettes, which a flip takes from the variant unless the base customized them. */
+/** Chart palettes, which a flip takes from the variant unless the enclosing theme customized them. */
 const CHART_PALETTE_KEYS: ReadonlySet<string> = new Set([
   "chartCategoricalColors",
   "chartSequentialColors",
@@ -117,9 +117,9 @@ const NO_SURFACE: ThemeOverrideSurfaceFlags = {
 }
 
 /**
- * Whether both the browser and color2k, which derived colors need, can read a
- * color. The server already validates, so this only guards against a malformed
- * message.
+ * Whether the browser and color2k (which computes derived colors) can both
+ * parse a color. The server already validates colors, so this only guards
+ * against a malformed message.
  */
 const isUsableColor = (value: string): boolean => {
   if (!isColor(value)) {
@@ -253,40 +253,43 @@ function rebuildForMode(theme: ThemeConfig, isLight: boolean): ThemeConfig {
 
 /**
  * The page's theme for a mode, resolved the way the page resolves its own:
- * 1. The app's Custom Theme Light or Dark, or the single custom theme (or a
- *    host-pushed active theme that replaces it), whichever has the mode's
- *    appearance first. A theme built from shared light `[theme]` colors is
+ * 1. The app's Custom Theme Light or Dark, then the single custom theme (or a
+ *    host-pushed active theme that replaces it). The first with the mode's
+ *    appearance wins. A theme built from shared light `[theme]` colors is
  *    light even when named Dark.
  * 2. Otherwise, the mode's preset, including colors a host such as SiS injects,
  *    with the single theme's radii, widget border, and link settings but none
  *    of its colors.
  *
- * Inside the sidebar, this returns that theme's sidebar theme when its
- * appearance matches the mode, and the main theme otherwise.
+ * Inside the sidebar, each theme is checked through its sidebar theme first,
+ * so a dark `[theme.sidebar]` on a light `[theme]` serves the dark mode.
  */
 function resolvePageTheme(
   isLight: boolean,
   { activeTheme, availableThemes }: PageThemes,
   inSidebar: boolean
 ): ThemeConfig {
-  const matchesMode = (theme: ThemeConfig | undefined): theme is ThemeConfig =>
-    theme !== undefined && hasLightBackgroundColor(theme.emotion) === isLight
   const named = (name: string): ThemeConfig | undefined =>
     [activeTheme, ...availableThemes].find(theme => theme.name === name)
+  const inMode = (theme: ThemeConfig | undefined): ThemeConfig | undefined =>
+    theme &&
+    [inSidebar ? createSidebarTheme(theme) : undefined, theme].find(
+      candidate =>
+        candidate !== undefined &&
+        hasLightBackgroundColor(candidate.emotion) === isLight
+    )
   const single = named(CUSTOM_THEME_NAME)
-  const resolved =
-    [
-      named(isLight ? CUSTOM_THEME_LIGHT_NAME : CUSTOM_THEME_DARK_NAME),
-      single,
-    ].find(matchesMode) ??
-    (single ? rebuildForMode(single, isLight) : mergedPreset(isLight))
-  if (!inSidebar) {
-    return resolved
+  const configured =
+    inMode(
+      named(isLight ? CUSTOM_THEME_LIGHT_NAME : CUSTOM_THEME_DARK_NAME)
+    ) ?? inMode(single)
+  if (configured) {
+    return configured
   }
-  const sidebar = createSidebarTheme(resolved)
-  return hasLightBackgroundColor(sidebar.emotion) === isLight
-    ? sidebar
-    : resolved
+  const fallback = single
+    ? rebuildForMode(single, isLight)
+    : mergedPreset(isLight)
+  return inMode(fallback) ?? fallback
 }
 
 /**
@@ -319,8 +322,8 @@ function compositeOver(color: string, under: string): string {
  * Applies a scope's tokens on top of `startTheme` and keeps every token the scope
  * doesn't affect.
  *
- * This recomputes a derived color only while the base still holds its default,
- * so it keeps a customized link color. Borders and fills follow the
+ * This recomputes a derived color only while `startTheme` still holds its
+ * derived default, so it keeps a customized link color. Borders and fills follow the
  * `config.toml` rules through the shared helpers in `utils.ts`.
  *
  * `variantColors` returns the page's colors for a light or dark mode. A scope
@@ -335,6 +338,7 @@ function patchEmotionTheme(
   backdrop: string
 ): EmotionTheme {
   const colors: EmotionThemeColors = { ...startTheme.colors }
+  const startDefaults = derivedDefaults(startTheme.colors)
 
   // Composite translucent surface colors over what they render on, so
   // luminance, derived colors, and color-scheme match the rendered color. The
@@ -373,7 +377,6 @@ function patchEmotionTheme(
   if (Object.keys(sources).length > 0) {
     // Take a derived token only when the new sources change it and the start
     // theme still holds the derived default, so tokens it customized are kept.
-    const baseDerivedDefaults = derivedDefaults(startTheme.colors)
     const nextDerivedDefaults = createEmotionColors({
       ...startTheme.colors,
       ...sources,
@@ -382,8 +385,8 @@ function patchEmotionTheme(
       Object.keys(nextDerivedDefaults) as (keyof EmotionThemeColors)[]
     ).forEach(key => {
       if (
-        !isEqual(baseDerivedDefaults[key], nextDerivedDefaults[key]) &&
-        isEqual(startTheme.colors[key], baseDerivedDefaults[key])
+        !isEqual(startDefaults[key], nextDerivedDefaults[key]) &&
+        isEqual(startTheme.colors[key], startDefaults[key])
       ) {
         Object.assign(colors, { [key]: nextDerivedDefaults[key] })
       }
@@ -393,17 +396,16 @@ function patchEmotionTheme(
     colors.secondary = tokens.primaryColor
   }
 
-  // A flip also takes accent colors, the link while it follows blue, and
-  // uncustomized chart palettes from the variant.
+  // When the surface flips, take semantic accents from the new mode. Update the
+  // link and chart palettes only if they still use the starting theme's defaults.
   if (variant !== undefined) {
     const linkFollowsBlue =
       startTheme.colors.link === startTheme.colors.blueTextColor
-    const baseDefaults = derivedDefaults(startTheme.colors)
     ;(Object.keys(variant) as (keyof EmotionThemeColors)[]).forEach(key => {
       if (
         ACCENT_TOKEN.test(key) ||
         (CHART_PALETTE_KEYS.has(key) &&
-          isEqual(startTheme.colors[key], baseDefaults[key]))
+          isEqual(startTheme.colors[key], startDefaults[key]))
       ) {
         Object.assign(colors, { [key]: variant[key] })
       }

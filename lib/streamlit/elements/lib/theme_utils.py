@@ -189,10 +189,9 @@ def serialize_theme_override(mapping: object) -> ThemeOverride:
 
 
 def theme_override_to_mapping(override: ThemeOverride) -> ThemeConfig | None:
-    """Rebuild the serialized theme for AppTest.
+    """Return the theme tokens for AppTest, or ``None`` if the override sets no fields.
 
-    Return ``None`` for an empty override, which is what ``theme=None`` and
-    ``theme={}`` both produce.
+    ``theme=None`` and ``theme={}`` both produce an empty override.
     """
     result: dict[str, object] = {}
     if override.HasField("base"):

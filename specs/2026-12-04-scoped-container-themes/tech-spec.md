@@ -298,9 +298,10 @@ sets. It never mutates the parent. In order:
    host-pushed theme is the active theme but not in `availableThemes`, so
    `ScopedThemeProvider` passes both, and the active theme replaces a config theme of the same
    name. Inside
-   the sidebar, run `createSidebarTheme` on that theme, so a `[theme.sidebar]` configured for
-   the mode applies, but only if the result has the requested appearance. A dark configured
-   sidebar on a light page cannot serve `base="light"`, so the main theme is used. Keep
+   the sidebar, check each theme through `createSidebarTheme` before its main theme, so a
+   `[theme.sidebar]` with the requested appearance applies even when its main area has the
+   other one. A dark configured sidebar on a light page cannot serve `base="light"`, so the
+   main theme is used. Keep
    `parent.inSidebar` either way.
 4. Flip. If the scope's `bgColor` (from `background_color`, composited in step 2) has the
    opposite appearance of the theme being patched, find the matching light or dark variant (as

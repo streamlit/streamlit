@@ -146,7 +146,7 @@ with st.container(theme={"base": "dark"}, border=True, key="container_theme_dark
         st.write("Nested primary-only scope")
 
 with st.container(
-    theme={"background_color": "#fff7e6", "text_color": "#3b2f1e"},
+    theme={"background_color": "#fff7e6", "text_color": "rgb(59, 47, 30)"},
     border=True,
     key="container_theme_custom",
 ):

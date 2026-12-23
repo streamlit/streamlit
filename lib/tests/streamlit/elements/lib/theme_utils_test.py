@@ -70,7 +70,7 @@ def test_shared_values_populate_values() -> None:
     [("light", CustomThemeConfig.LIGHT), ("dark", CustomThemeConfig.DARK)],
 )
 def test_base_is_set_on_override_not_on_values(base: str, expected: int) -> None:
-    """``base`` is stored on the override, not on ``values``."""
+    """Stores ``base`` on the override, not on ``values``."""
     override = serialize_theme_override({"base": base})
 
     assert override.HasField("base")
@@ -157,7 +157,7 @@ def test_wrong_type_raises(theme: Any) -> None:
 
 @pytest.mark.parametrize("value", ["8px", "0.5rem", ".5rem", "0px", "none", "Large"])
 def test_valid_radius(value: str) -> None:
-    """Radius literals and sizes with a unit are accepted."""
+    """Accepts radius literals and sizes with a unit."""
     assert serialize_theme_override({"base_radius": value}).values.base_radius == value
 
 
