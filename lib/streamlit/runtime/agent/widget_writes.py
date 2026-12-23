@@ -272,9 +272,10 @@ def _ambiguous_option(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _too_many_items(violation: Violation, sent: _Sent) -> AgentRequestError:
+    max_items = violation.detail.get("max_items")
     return AgentRequestError(
         "invalid_value",
-        f"{sent.key!r} takes at most {violation.detail.get('max_items')} items, "
+        f"{sent.key!r} takes at most {max_items} item{'' if max_items == 1 else 's'}, "
         "as its `max_selections` says.",
     )
 
@@ -399,6 +400,7 @@ def _check_with_widget(
     metadata: WidgetMetadata[Any],
     encoded: WidgetState,
     sent: _Sent,
+    echoes_snapshot: bool = True,
 ) -> bool:
     """Refuse an encoded state that the widget's own checks refuse.
 
@@ -438,7 +440,9 @@ def _check_with_widget(
         previous=stored,
         is_rendered=session_state.is_widget_rendered(encoded.id),
         compare_wire=True,
-        stored_state=stored_state,
+        # Text typed into an open selector can format to an option's label, so
+        # only the value the snapshot reported can be unchanged on the wire.
+        stored_state=stored_state if echoes_snapshot else None,
     )
     if result.violation is not None:
         raise _VIOLATION_ERRORS[result.violation.kind](result.violation, sent)
@@ -566,10 +570,10 @@ def build_widget_states(
 
     Only the addressed widgets whose value changes are included, and the
     trigger. The runtime merges them into the session's current widget state
-    and works out what changed, exactly as it does for a browser. A value equal
-    to the stored one on the wire is left out, because a resent label that
-    several options share could resolve to another option than the one the
-    widget holds.
+    and works out what changed, exactly as it does for a browser. The value the
+    snapshot reported is left out when it equals the stored one on the wire,
+    because a resent label that several options share could resolve to another
+    option than the one the widget holds.
 
     Session state is read without the lock ``SafeSessionState`` takes, so call
     this while no run can start. Validation runs each addressed widget's
@@ -658,6 +662,7 @@ def build_widget_states(
             metadata,
             encoded,
             _Sent(key, checked, as_numbers=state.schema_type in {"integer", "number"}),
+            echoes_snapshot=checked == state.value,
         ):
             values[element_id] = encoded
 

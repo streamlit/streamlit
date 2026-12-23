@@ -87,7 +87,7 @@ def _is_range_value(value: T | Sequence[T]) -> TypeGuard[Sequence[T]]:
 
 
 class _UnknownLabel(str):  # noqa: FURB189 - must stay a str
-    """A label that names no option, which ``serialize`` returns unformatted."""
+    """An unknown label ``serialize`` keeps verbatim, not formatted into an option's."""
 
     __slots__ = ()
 

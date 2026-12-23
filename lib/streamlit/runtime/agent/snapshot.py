@@ -115,6 +115,8 @@ class ElementState(NamedTuple):
     # earlier run when the script failed to compile. Enabling it would not
     # help.
     blocked_by: BlockedReason | None = None
+    # The value it reported, so a request sending that back changes nothing.
+    value: Any = None
 
 
 @dataclass
@@ -272,6 +274,8 @@ class _SnapshotBuilder:
                 value_schema=description.get("value_schema"),
             )
             _attach_value(result, action, value, description.get("value_schema"))
+            if state := self.element_states.get(element_id):
+                self.element_states[element_id] = state._replace(value=value)
 
         result["children"] = children
         return [result]
@@ -323,6 +327,7 @@ class _SnapshotBuilder:
         self._note_bind(element_id, result)
 
         action = description.get("action")
+        value: Any = None
         if element_id and action and not _is_write_only(description):
             props = description.get("props") or {}
             options = props.get("options")
@@ -346,7 +351,7 @@ class _SnapshotBuilder:
             result["form_id"] = form_id
 
         self._record_element_state(
-            description, inherited_support, form_id or None, node.fragment_id
+            description, inherited_support, form_id or None, node.fragment_id, value
         )
         return result
 
@@ -356,6 +361,7 @@ class _SnapshotBuilder:
         inherited_support: str | None,
         form_id: str | None,
         fragment_id: str | None = None,
+        value: Any = None,
         *,
         unusable: bool = False,
     ) -> None:
@@ -375,8 +381,8 @@ class _SnapshotBuilder:
         support = description.get("support") or inherited_support
         disabled = bool(props.get("disabled"))
         # The closed list of options, for encoding and error messages. A
-        # widget that accepts new text has no such list: any value of the
-        # right schema is legal, and its options stay on the description.
+        # widget that accepts new text has no such list: its options stay on
+        # the description, and its validator still checks writes.
         # Otherwise a command publishes `choices` when the list is not its
         # `options` parameter.
         options: list[Any] | None
@@ -412,6 +418,7 @@ class _SnapshotBuilder:
             clearable=description.get("clearable") is True,
             action=action if action in {"value", "trigger"} else None,
             blocked_by="closed_dialog" if in_closed_dialog else None,
+            value=value,
         )
         if actionable:
             # The type and label name the entry, so a client can tell generated

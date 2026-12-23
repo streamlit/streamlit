@@ -126,9 +126,9 @@ class CheckResult(NamedTuple):
     violation: Violation | None
     # The deserialized value, once the deserializer has read it.
     value: Any = None
-    # Whether the value is kept and differs from the stored one, so its
-    # callback runs. False for every refused value except a shared label
-    # (`ambiguous_option`), which a browser session keeps.
+    # Whether a browser session keeps the value and it differs from the stored
+    # one, so its callback runs. True for a shared label (`ambiguous_option`),
+    # which only the agent API refuses.
     changed: bool = False
 
 

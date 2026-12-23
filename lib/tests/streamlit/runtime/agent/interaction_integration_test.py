@@ -1262,42 +1262,33 @@ async def test_sending_every_reported_value_back_changes_nothing(
 
 
 @pytest.mark.anyio
-async def test_sending_back_a_shared_label_keeps_the_held_option(
+async def test_sending_back_a_reported_option_changes_nothing(
     tmp_path: Path, options: dict[str, Any]
 ) -> None:
-    """Each widget holds "a", which it shows as "A", as it shows the option "A".
+    """Sending back what the snapshot reports runs no `on_change`.
 
-    Sending that label back runs no `on_change`, and the widget keeps "a"
-    instead of the last option with the label.
+    Each widget but "typed" holds "a", which it shows as "A", as it shows the
+    option "A", and keeps "a". "typed" holds the text "US ", which shows as its
+    option "US", so choosing "US" is a change.
     """
     script = """
     import streamlit as st
 
-    st.session_state.setdefault("changed", [])
-
-    def changed(key):
-        st.session_state.changed.append(key)
-
-    def widget(command, *args, key, **kwargs):
-        command(
-            key,
-            ["a", "A", "b"],
-            *args,
-            format_func=str.upper,
-            key=key,
-            on_change=changed,
-            args=(key,),
-            **kwargs,
-        )
-
-    widget(st.selectbox, key="select")
-    widget(st.radio, key="radio")
-    widget(st.pills, key="pills", default="a")
-    widget(st.select_slider, key="size", value="a")
-    widget(st.multiselect, key="many", default=["a"])
-    held = {key: st.session_state[key] for key in ("select", "radio", "pills", "size", "many")}
+    changed = st.session_state.setdefault("changed", []).append
+    st.session_state.setdefault("typed", "US ")
+    for command, key, held in (
+        (st.selectbox, "select", {}),
+        (st.radio, "radio", {}),
+        (st.pills, "pills", {"default": "a"}),
+        (st.select_slider, "size", {"value": "a"}),
+        (st.multiselect, "many", {"default": ["a"]}),
+    ):
+        command(key, ["a", "A", "b"], format_func=str.upper, key=key, on_change=changed, args=(key,), **held)
+    open_options = {"format_func": str.strip, "accept_new_options": True}
+    st.selectbox("typed", ["US"], key="typed", on_change=changed, args=("typed",), **open_options)
+    keys = ("select", "radio", "pills", "size", "many", "typed")
     st.text(f"changed={st.session_state.changed}")
-    st.text(f"held={held}")
+    st.text(f"held={[st.session_state[key] for key in keys]}")
     """
     async with _running_app(tmp_path, options, script) as app:
         first = await app.call()
@@ -1306,21 +1297,19 @@ async def test_sending_back_a_shared_label_keeps_the_held_option(
             for action in first["actions"]
             if action["kind"] == "value"
         }
-        echoed = await app.call(
-            {"session_id": first["session_id"], "widget_state": reported}
-        )
+        session = {"session_id": first["session_id"]}
+        echoed = await app.call({**session, "widget_state": reported})
+        chosen = await app.call({**session, "widget_state": {"typed": "US"}})
 
     assert reported == {
-        "select": "A",
-        "radio": "A",
-        "pills": "A",
-        "size": "A",
+        **dict.fromkeys(("select", "radio", "pills", "size"), "A"),
         "many": ["A"],
+        "typed": "US ",
     }
     assert _line(echoed, "changed") == "[]"
-    assert _line(echoed, "held") == (
-        "{'select': 'a', 'radio': 'a', 'pills': 'a', 'size': 'a', 'many': ['a']}"
-    )
+    assert _line(echoed, "held") == "['a', 'a', 'a', 'a', ['a'], 'US ']"
+    assert _line(chosen, "changed") == "['typed']"
+    assert _line(chosen, "held") == "['a', 'a', 'a', 'a', ['a'], 'US']"
 
 
 @pytest.mark.anyio

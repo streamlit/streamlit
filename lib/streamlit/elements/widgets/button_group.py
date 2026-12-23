@@ -1418,8 +1418,8 @@ class ButtonGroupMixin:
             return ButtonGroupProto.Option(content=content, content_icon=icon or None)
 
         def wire_format_func(option: Any) -> str:
-            # The label the browser shows and sends back, which can differ from
-            # format_func's by edge whitespace, so the serde reads and writes it.
+            # The browser trims the label it shows and sends back, so the serde
+            # uses that label: a correct browser's value always matches an option.
             return _browser_label(actual_format_func(option))
 
         indexable_options = convert_to_sequence_and_check_comparable(options)
