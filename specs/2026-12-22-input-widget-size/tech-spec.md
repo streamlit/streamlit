@@ -170,16 +170,17 @@ in phase 4), which keeps unused exports out of `knip`.
 
 - [#16485](https://github.com/streamlit/streamlit/pull/16485) (theme spacing scale) scales
   `minElementHeight`, which the `"large"` tokens read, but not the tokens behind `"small"`
-  and `"medium"`. The two don't compose cleanly yet (see the product spec's
-  [Theme default](product-spec.md#theme-default-open-question)), so the tokens would need a
-  rule for whether presets scale with the theme.
-- A theme-level default size (see the product spec's
-  [Theme default](product-spec.md#theme-default-open-question)) would resolve in
-  `useInputSize`: unset proto, then theme value, then `"large"`. `st.text_area`'s default
-  height is computed in Python from `size`, which can't see the theme, so a theme default
-  requires moving that default to the frontend (for example, a minimum of three lines of
-  padding-aware height in CSS). The Python adjustment is only correct while `size` is the
-  sole input.
+  and `"medium"`. The two don't compose cleanly yet. A separate theme-default project would
+  need a rule for whether presets scale with the theme (see the product spec's
+  [Theme default (separate project)](product-spec.md#theme-default-separate-project)).
+- A theme-level default size is out of scope here. If that project lands later, it would
+  resolve in `useInputSize`: unset proto, then theme value, then `"large"`. `st.text_area`'s
+  default height is computed in Python from `size`, which can't see the theme, so a theme
+  default requires moving that default to the frontend (for example, a minimum of three
+  lines of padding-aware height in CSS). The Python adjustment is only correct while `size`
+  is the sole input.
+- This spec owns `size` on `st.pagination`. Its unset default is `"medium"`, implemented with
+  `mapProtoButtonSize(size, "medium")` in `Pagination/paginationSize.ts`.
 - Open specs [#17007](https://github.com/streamlit/streamlit/pull/17007) (text input
   autocomplete) and [#16575](https://github.com/streamlit/streamlit/pull/16575) (Markdown in
   select options) touch the same components. Whichever lands second should size its new

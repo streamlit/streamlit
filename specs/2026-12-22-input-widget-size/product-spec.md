@@ -67,8 +67,9 @@ This spec starts from #18478 and extends it in three places:
 ### Non-goals
 
 - Changing the label or the input's font size.
-- Shipping a theme option or app-wide default size in this work. The options are open for
-  discussion in [Theme default](#theme-default-open-question).
+- A theme option or app-wide default size. That is a separate project and needs its own
+  spec (see [Theme default (separate project)](#theme-default-separate-project)). This
+  work only keeps `None` meaning "not set" so a later default can compose with `size`.
 - `st.slider` and `st.select_slider`, which are a planned follow-up (see
   [Scope and phases](#scope-and-phases)).
 - `st.checkbox`, `st.toggle`, `st.radio`, and `st.camera_input`, which are not planned.
@@ -192,7 +193,8 @@ st.text_area("Notes", size="small")
   changes the padding and the minimum height inside it. Python computes the default pixel
   height today, which departs from $37 (the frontend resolves layout). It is kept because
   the existing default is already a Python-computed pixel value, and moves to the frontend
-  if a theme default is added (see [Theme default](#theme-default-open-question)).
+  if a theme default is added (see
+  [Theme default (separate project)](#theme-default-separate-project)).
 - **In-field hints.** The "Press Enter to apply" hint and the character counter in
   `st.text_input`, and the similar hints in `st.number_input` and `st.time_input`, stay inside
   the field at every size. In the prototype the hint is 19px tall inside the 24px field at
@@ -286,22 +288,26 @@ Every phase ships the same values and behavior contract, so a widget added later
 change the ones before it. Until a widget's phase lands, it rejects `size` with the usual
 `TypeError`.
 
-### Theme default (open question)
+### Theme default (separate project)
 
-This spec ships no theme option, but the contract leaves room for one: `None` means "not
-set", so a default can be derived without overriding an explicit value. Precedence would be
+A theme or app-wide default size is **out of scope for this work**. It is a separate project
+and needs its own product and tech specs. This section only records why, what that project
+would decide, and what this work leaves ready for it.
+
+`None` means "not set" ($3), so a later default can compose without changing `size`:
 explicit `size`, then container default, then theme default, then `"large"`. A theme default
-belongs in `config.toml` ($38) because it varies by deployment, and it changes only the
-default presentation, never what a line of code means.
+belongs in `config.toml` ($38): it varies by deployment and changes only the default
+presentation, never what a line of code means.
 
-Two different ideas are easy to conflate, and the open question is whether to build one,
-both, or neither:
+Two ideas are easy to conflate and should be decided in that separate project:
 
 - **`theme.widgetSize`**: the default `size` of widgets. It answers "how tall are controls
   when the author doesn't say?" and nothing else. It uses the same three values as `size`.
 - **`theme.density`** (or a numeric scale): how tightly the app is laid out. It would adjust
   spacing, such as the padding inside containers, the gaps between widgets, and vertical
   padding, and could also set the widget size default.
+
+Candidate shapes for that later project (not decisions for this PR):
 
 | Option | Shape | Pros | Cons |
 | ------ | ----- | ---- | ---- |
@@ -311,7 +317,7 @@ both, or neither:
 | **T4: Both, with `density` as a preset** | `density = "compact"` sets spacing and implies `widgetSize = "small"` or `"medium"`. An explicit `widgetSize` overrides the implied value. | Simple for most apps, and still lets authors adjust. | More rules for precedence, and "compact" has to be defined for every widget. |
 | **T5: None** | Authors set `size` per widget, or later per container. | Smallest surface ($4). | Dense apps repeat `size` on every widget. |
 
-Constraints to settle before choosing:
+Constraints that project would also need to settle:
 
 - **Overlap with [#16485](https://github.com/streamlit/streamlit/pull/16485).** That
   prototype's `theme.spacingScale` already scales rem spacing tokens and `minElementHeight`,
@@ -327,7 +333,7 @@ Constraints to settle before choosing:
 - **Text area default height.** It is computed in Python from `size`, which can't see the
   theme. A theme default requires moving that default to the frontend (see the tech spec).
 
-The decision doesn't block phase 1, and none of the options change what `size` means.
+None of those options changes what `size` means in this spec.
 
 ### Why `size`, and why these values
 
@@ -354,7 +360,8 @@ docstring lists each widget's heights so the values aren't read as the single-li
 - Pros: One setting for a whole dense app.
 - Cons: Can't mix sizes in one app, and changes every widget for apps that set it. As the
   only mechanism it forces dense apps to take the whole app or nothing. It can be layered on
-  top of `size` later. See [Theme default](#theme-default-open-question).
+  top of `size` later, as a separate project. See
+  [Theme default (separate project)](#theme-default-separate-project).
 
 ### Option C: Container-level default on `st.container`
 
@@ -372,7 +379,8 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 - `st.slider` and `st.select_slider` (planned follow-up). Their height comes from the thumb and the value label
   above it, not from a control box, so a smaller size saves little space. Revisit with design.
-- A theme option or app-wide default size (see [Theme default](#theme-default-open-question)).
+- A theme option or app-wide default size (separate project; see
+  [Theme default (separate project)](#theme-default-separate-project)).
 - Container defaults beyond what `st.card` defines for buttons.
 - Fixing the pre-existing undersized targets at `"large"`.
 - Sizes larger than today's height.
@@ -380,14 +388,22 @@ docstring lists each widget's heights so the values aren't read as the single-li
 ## Open questions
 
 - **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
-  calendar cell sizes.
+  calendar cell sizes, and on scaling dropdowns and calendars with the field (a difference
+  from #18478).
 - **Accessibility review** of `"small"` and `"medium"`, including the 22px inner-height
-  targets and the 20 and 22px calendar cells.
-- **Theme default** (`widgetSize`, `density`, or neither). See
-  [Theme default](#theme-default-open-question).
-- **Sliders:** how the thumb value label should scale.
+  targets and the 20 and 22px calendar cells. Target-size measurements can proceed without
+  design; the review decides whether the docstring stance and best-effort hit areas are
+  enough.
+- **Sliders:** how the thumb value label should scale (follow-up, needs design).
 - **Enum name:** whether to rename `ButtonLikeSize` now that inputs use it. This doesn't
   change the API or the wire format.
+
+Decided for this PR:
+
+- **`st.pagination`.** This spec owns `size` on `st.pagination`. The button size spec does
+  not cover it. Unset renders as `"medium"` (today's height).
+- **Theme default.** Out of scope. Separate project and spec; see
+  [Theme default (separate project)](#theme-default-separate-project).
 
 ## Checklist
 
