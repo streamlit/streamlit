@@ -155,19 +155,23 @@ the tokens module and the hit-area helper.
 ### Rollout
 
 At least one PR per phase, each with its own E2E snapshot (see [Testing](#testing)).
+**Finalized design approval is gathered on each implementation PR**, not on the spec PR;
+the product heights are a working draft from the prototype.
 
 1. **Phase 1 (v1):** text input, number input, and selectbox, with the shared tokens
    module, hooks, context, and `getMinHitAreaStyles`. Settles dropdown-row scaling with the
-   field. Smallest ship for the #18478 filter-row story.
+   field. Smallest ship for the #18478 filter-row story. Design reviews heights and
+   dropdowns on this PR.
 2. **Phase 2:** date, time, and datetime inputs, with the `calendar` tokens, quick-select,
-   and time segments. Completes #18478.
+   and time segments. Completes #18478. Design reviews the calendar and segments on this
+   PR.
 3. **Phase 3:** multiselect (chip sizing and wrapping), color picker (C2: swatch + hex
    heights only), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
-   pagination can land as thin PRs; multiselect can be its own PR in the same phase.
-4. **Follow-up (design-blocked):** text area, chat input, file uploader, and audio input
-   (`bulky` / `fileChip` tokens, Python text area height adjustment, waveform), once design
-   signs off on the taller scale. Sliders once design decides how the thumb value label and
-   track should scale. Not scheduled in phases 1–3.
+   pagination can land as thin PRs; multiselect can be its own PR in the same phase. Design
+   reviews chips on the multiselect PR.
+4. **Follow-up:** text area, chat input, file uploader, and audio input (`bulky` /
+   `fileChip` tokens, Python text area height adjustment, waveform), and sliders, when
+   scheduled. Design approval on those PRs. Not in phases 1–3.
 
 Each phase adds only the token groups it uses (`calendar` in phase 2), which keeps unused
 exports out of `knip`. The `bulky` and `fileChip` groups wait for the multi-part follow-up.

@@ -168,8 +168,8 @@ uploaded-file chips scale with the widget. File chips are 24, 32, and 40px tall,
 
 ![Text area, chat input, file uploader, and audio input at small, medium, and large](multi-part-widgets.png)
 
-These heights are a draft and need design sign-off. Exact padding stays a theme token and can
-change without an API change.
+These heights are a draft for a later follow-up PR; design approval lands there, not on this
+spec. Exact padding stays a theme token and can change without an API change.
 
 ### Examples
 
@@ -430,29 +430,29 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 ## Open questions
 
-- **Design sign-off** on the single-line heights (phases 1–3), including the chip, dropdown
-  row, and calendar cell sizes, and on scaling dropdowns and calendars with the field.
-- ~~**Color picker popover**~~ Decided: **C2** (225px panel, today's saturation, sized
-  hex/RGB inputs). C4 remains a design escape hatch only. See
-  [Color picker popover](#color-picker-popover).
-- ~~**Accessibility review**~~ Done as a target-size audit in
-  [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
-  still happen later; nothing in the audit changes the `"small"` docstring stance.
-- **Multi-part widgets** (follow-up): taller-scale heights, file chips, waveform, and
-  `size` vs `height` on text area / chat.
-- **Sliders** (follow-up): how the thumb value label and track should scale.
 - **Enum name:** whether to rename `ButtonLikeSize` now that inputs use it. This doesn't
   change the API or the wire format.
+- **Multi-part widgets** and **sliders** (follow-ups): taller-scale heights, chips,
+  waveform, `size` vs `height`, and thumb/track scaling — design when those PRs are
+  scheduled, not on this spec.
 
 Decided for this PR:
 
+- **Design approval process.** This spec PR locks the API, phases, and behavior contract.
+  Heights and visuals in the prototype are a working draft. **Finalized design approval
+  happens on each implementation PR** (phase 1 heights + dropdowns, phase 2 calendar /
+  segments, phase 3 chips, and later follow-ups), not upfront here.
+- **Color picker popover:** **C2** (225px panel, today's saturation, sized hex/RGB
+  inputs). C4 remains a design escape hatch only. See
+  [Color picker popover](#color-picker-popover).
 - **`st.pagination`.** This spec owns `size` on `st.pagination`. The button size spec does
   not cover it. Unset renders as `"medium"` (today's height).
 - **Theme default.** Out of scope. Separate project and spec; see
   [Theme default (separate project)](#theme-default-separate-project).
 - **Target-size audit.** Completed on the prototype. `"small"` stays a dense-layout
   opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for the covered
-  targets. Pre-existing undersized targets at `"large"` stay a separate issue.
+  targets. Pre-existing undersized targets at `"large"` stay a separate issue. Formal a11y
+  sign-off can still happen on implementation PRs.
 
 ## Checklist
 
