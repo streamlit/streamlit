@@ -15,15 +15,23 @@
  */
 
 import { transparentize } from "color2k"
+import { get } from "lodash-es"
 import { getLogger } from "loglevel"
 import { vi } from "vitest"
 
 import { mockTheme } from "~lib/mocks/mockTheme"
-import { createEmotionColors } from "~lib/theme/getColors"
+import {
+  createEmotionColors,
+  getDecreasingRed,
+  getIncreasingGreen,
+} from "~lib/theme/getColors"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
+import type { Figure as PlotlyFigureType } from "~lib/util/reactPlotlyCompat"
 
 import {
   applyStreamlitTheme,
   applyStreamlitThemeTemplateLayout,
+  findTemporaryColorLocations,
   replaceTemporaryColors,
 } from "./CustomTheme"
 import { applyTheming } from "./utils"
@@ -87,6 +95,38 @@ describe("PlotlyChart CustomTheme", () => {
 
       expect(result).toContain(theme.colors.chartCategoricalColors[0])
       expect(result).not.toContain("#000001")
+    })
+
+    it("cycles a short categorical palette instead of writing undefined", () => {
+      const shortPaletteTheme = {
+        ...theme,
+        colors: {
+          ...theme.colors,
+          chartCategoricalColors: ["#aa0000", "#00aa00"],
+        },
+      }
+      // Mirror the ten colorway placeholders (#000001 to #000010) in
+      // streamlit_plotly_theme.py.
+      const colorway = Array.from(
+        { length: 10 },
+        (_, index) => `#0000${String(index + 1).padStart(2, "0")}`
+      )
+      // Plotly Express sets placeholders on traces, so cover those too.
+      const spec = JSON.stringify({
+        data: [{ marker: { color: "#000003" } }],
+        layout: { template: { layout: { colorway } } },
+      })
+      const result = replaceTemporaryColors(
+        spec,
+        shortPaletteTheme,
+        "streamlit"
+      )
+
+      const figure = JSON.parse(result)
+      expect(figure.layout.template.layout.colorway).toEqual(
+        Array.from({ length: 5 }, () => ["#aa0000", "#00aa00"]).flat()
+      )
+      expect(figure.data[0].marker.color).toBe("#aa0000")
     })
 
     it("replaces categorical colors for default theme", () => {
@@ -498,6 +538,218 @@ describe("PlotlyChart CustomTheme", () => {
       expect(font).toEqual({ color: "#111111", family: "Courier" })
       expect(layout.paper_bgcolor).toBe("white")
       expect(layout.plot_bgcolor).toBe("white")
+    })
+  })
+
+  describe("temporary color locations", () => {
+    const lightEmotion = lightTheme.emotion
+    const darkEmotion = darkTheme.emotion
+
+    const createSpec = (): PlotlyFigureType =>
+      ({
+        data: [
+          { type: "bar", name: "a", marker: { color: "#000001" } },
+          { type: "bar", name: "b", marker: { color: "#000002" } },
+          {
+            type: "scatter",
+            marker: {
+              colorscale: [
+                [0, "#000011"],
+                [1, "#000020"],
+              ],
+            },
+          },
+        ],
+        layout: {
+          xaxis: { title: { text: "#000001 is not a color here" } },
+          template: {
+            data: {
+              candlestick: [
+                {
+                  increasing: { line: { color: "#000032" } },
+                  decreasing: { line: { color: "#000033" } },
+                },
+              ],
+            },
+            layout: { colorway: ["#000001", "#000002", "#123456"] },
+          },
+        },
+        frames: null,
+      }) as unknown as PlotlyFigureType
+
+    it("records the path and original value of each stand-in color", () => {
+      const locations = findTemporaryColorLocations(createSpec())
+
+      expect(locations).toEqual([
+        { path: ["data", 0, "marker", "color"], originalValue: "#000001" },
+        { path: ["data", 1, "marker", "color"], originalValue: "#000002" },
+        {
+          path: ["data", 2, "marker", "colorscale", 0, 1],
+          originalValue: "#000011",
+        },
+        {
+          path: ["data", 2, "marker", "colorscale", 1, 1],
+          originalValue: "#000020",
+        },
+        {
+          path: ["layout", "xaxis", "title", "text"],
+          originalValue: "#000001 is not a color here",
+        },
+        {
+          path: [
+            "layout",
+            "template",
+            "data",
+            "candlestick",
+            0,
+            "increasing",
+            "line",
+            "color",
+          ],
+          originalValue: "#000032",
+        },
+        {
+          path: [
+            "layout",
+            "template",
+            "data",
+            "candlestick",
+            0,
+            "decreasing",
+            "line",
+            "color",
+          ],
+          originalValue: "#000033",
+        },
+        {
+          path: ["layout", "template", "layout", "colorway", 0],
+          originalValue: "#000001",
+        },
+        {
+          path: ["layout", "template", "layout", "colorway", 1],
+          originalValue: "#000002",
+        },
+      ])
+    })
+
+    it("ignores colors outside the stand-in range", () => {
+      expect(
+        findTemporaryColorLocations({ a: "#000000", b: "#000041", c: 1 })
+      ).toEqual([])
+    })
+
+    it("recolors a themed figure for a new theme without touching user state", () => {
+      const spec = createSpec()
+      const locations = findTemporaryColorLocations(spec)
+      const lightFigure = applyTheming(spec, "streamlit", lightEmotion)
+
+      // Simulate user interaction recorded in Plotly's live figure.
+      const liveFigure = structuredClone(lightFigure) as unknown as {
+        data: Array<Record<string, unknown>>
+        layout: Record<string, unknown>
+      }
+      liveFigure.data[0].selectedpoints = [1, 3]
+      liveFigure.data[1].visible = "legendonly"
+      liveFigure.layout.xaxis = {
+        ...(liveFigure.layout.xaxis as object),
+        range: [2, 5],
+        autorange: false,
+      }
+      liveFigure.layout.selections = [{ type: "rect", x0: 1, x1: 2 }]
+
+      const darkFigure = applyTheming(
+        liveFigure as unknown as PlotlyFigureType,
+        "streamlit",
+        darkEmotion,
+        locations,
+        lightEmotion
+      )
+
+      const lightCategorical = lightEmotion.colors.chartCategoricalColors
+      const darkCategorical = darkEmotion.colors.chartCategoricalColors
+      expect(lightCategorical[0]).not.toBe(darkCategorical[0])
+      expect(get(darkFigure, "data[0].marker.color")).toBe(darkCategorical[0])
+      expect(get(darkFigure, "data[1].marker.color")).toBe(darkCategorical[1])
+      expect(get(darkFigure, "data[2].marker.colorscale[0][1]")).toBe(
+        darkEmotion.colors.chartSequentialColors[0]
+      )
+      const template = darkFigure.layout.template
+      expect(get(template, "data.candlestick[0].increasing.line.color")).toBe(
+        getIncreasingGreen(darkEmotion)
+      )
+      expect(get(template, "data.candlestick[0].decreasing.line.color")).toBe(
+        getDecreasingRed(darkEmotion)
+      )
+      expect(get(template, "layout.colorway")).toEqual([
+        darkCategorical[0],
+        darkCategorical[1],
+        "#123456",
+      ])
+      expect(get(template, "layout.paper_bgcolor")).toBe(
+        darkEmotion.colors.bgColor
+      )
+
+      // User interaction state is untouched.
+      expect(get(darkFigure, "data[0].selectedpoints")).toEqual([1, 3])
+      expect(get(darkFigure, "data[1].visible")).toBe("legendonly")
+      expect(darkFigure.layout.xaxis?.range).toEqual([2, 5])
+      expect(darkFigure.layout.xaxis?.autorange).toBe(false)
+      expect(darkFigure.layout.selections).toEqual([
+        { type: "rect", x0: 1, x1: 2 },
+      ])
+    })
+
+    it("keeps values that chart controls changed since the previous theme", () => {
+      const spec = createSpec()
+      const locations = findTemporaryColorLocations(spec)
+      const liveFigure = applyTheming(spec, "streamlit", lightEmotion)
+      liveFigure.data[0] = {
+        ...liveFigure.data[0],
+        marker: { color: [1, 2, 3] },
+      } as PlotlyFigureType["data"][number]
+
+      const darkFigure = applyTheming(
+        liveFigure,
+        "streamlit",
+        darkEmotion,
+        locations,
+        lightEmotion
+      )
+
+      expect(get(darkFigure, "data[0].marker.color")).toEqual([1, 2, 3])
+      expect(get(darkFigure, "data[1].marker.color")).toBe(
+        darkEmotion.colors.chartCategoricalColors[1]
+      )
+    })
+
+    it("skips locations that no longer exist in the live figure", () => {
+      const spec = createSpec()
+      const locations = findTemporaryColorLocations(spec)
+      const liveFigure = applyTheming(spec, "streamlit", lightEmotion)
+      liveFigure.data = liveFigure.data.slice(0, 1)
+
+      const darkFigure = applyTheming(
+        liveFigure,
+        "streamlit",
+        darkEmotion,
+        locations
+      )
+
+      expect(darkFigure.data).toHaveLength(1)
+      expect(get(darkFigure, "data[0].marker.color")).toBe(
+        darkEmotion.colors.chartCategoricalColors[0]
+      )
+    })
+
+    it("keeps Plotly default colors with theme=None", () => {
+      const spec = createSpec()
+      const locations = findTemporaryColorLocations(spec)
+      const lightFigure = applyTheming(spec, "", lightEmotion)
+
+      const darkFigure = applyTheming(lightFigure, "", darkEmotion, locations)
+
+      expect(get(darkFigure, "data[0].marker.color")).toBe("#636efa")
+      expect(darkFigure).toEqual(lightFigure)
     })
   })
 })

@@ -1577,7 +1577,7 @@ def _get_toolbar_mode() -> Config.ToolbarMode.ValueType:
     config_key = "client.toolbarMode"
     config_value = config.get_option(config_key)
     enum_value: Config.ToolbarMode.ValueType | None = getattr(
-        Config.ToolbarMode, config_value.upper()
+        Config.ToolbarMode, config_value.upper(), None
     )
     if enum_value is None:
         allowed_values = ", ".join(k.lower() for k in Config.ToolbarMode.keys())  # noqa: SIM118

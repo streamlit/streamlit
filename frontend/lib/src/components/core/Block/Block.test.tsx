@@ -1837,6 +1837,12 @@ describe("GridContainer Component", () => {
     )
   }
 
+  // ElementNodeRenderer lazy-loads TextInput. Load it up front so tests that
+  // render a text input don't depend on how fast a cold dynamic import resolves.
+  beforeAll(async () => {
+    await import("~lib/components/widgets/TextInput/TextInput")
+  }, 30_000)
+
   it("reuses one justify object per alignment", () => {
     const { VerticalAlignment } = BlockProto.GridContainer
     expect(gridCellJustifyContent(VerticalAlignment.CENTER)).toBe(
@@ -2614,7 +2620,7 @@ describe("GridContainer Component", () => {
     return () => spy.mockRestore()
   }
 
-  it("reflows the column count when the grid resizes, keeping cells mounted", () => {
+  it("reflows the column count when the grid resizes, keeping cells mounted", async () => {
     const size = { width: 704, height: 40 }
     const restoreBoxes = mockBoxes("stGrid", size)
     const observers = captureResizeObservers()
@@ -2627,6 +2633,7 @@ describe("GridContainer Component", () => {
           ])
         )
       )
+      await screen.findByRole("textbox", { name: "Name" })
       const grid = screen.getByTestId("stGrid")
       expect(grid).toHaveAttribute("data-test-column-count", "3")
       const [inputCell] = screen.getAllByTestId("stGridCell")
@@ -2960,12 +2967,13 @@ describe("GridContainer Component", () => {
     expect(gridContainer).toHaveClass("st-key-my_grid")
   })
 
-  it("renders element children as cells with a public stGridCell class", () => {
+  it("renders element children as cells with a public stGridCell class", async () => {
     const block = makeGridBlock({}, [
       textInput("First", "grid-cell-a"),
       textInput("Second", "grid-cell-b"),
     ])
     renderWithContexts(makeGridNodeRendererComponent(block))
+    await screen.findByRole("textbox", { name: "First" })
 
     const cells = screen.getAllByTestId("stGridCell")
     expect(cells).toHaveLength(2)
@@ -2974,12 +2982,13 @@ describe("GridContainer Component", () => {
     expect(cells[0]).not.toBe(cells[1])
   })
 
-  it("does not create a cell for a duplicate widget id", () => {
+  it("does not create a cell for a duplicate widget id", async () => {
     const block = makeGridBlock({}, [
       textInput("First", "same-id"),
       textInput("Second", "same-id"),
     ])
     renderWithContexts(makeGridNodeRendererComponent(block))
+    await screen.findByRole("textbox", { name: "First" })
 
     expect(screen.getAllByTestId("stGridCell")).toHaveLength(1)
     expect(screen.getAllByTestId("stElementContainer")).toHaveLength(1)
@@ -2990,7 +2999,7 @@ describe("GridContainer Component", () => {
     ["before", true],
   ])(
     "gives a kept widget's skeleton its own cell when this run's copy renders %s it",
-    (_, currentFirst) => {
+    async (_, currentFirst) => {
       const consoleErrorSpy = vi.spyOn(console, "error")
       const skeleton = new ElementNode(
         makeProto(Element, { skeleton: {} }),
@@ -3009,6 +3018,7 @@ describe("GridContainer Component", () => {
           makeGridBlock({}, currentFirst ? [current, kept] : [kept, current])
         )
       )
+      await screen.findByRole("textbox", { name: "New" })
 
       // One cell shows the skeleton, and the other renders this run's copy.
       const cells = screen.getAllByTestId("stGridCell")
@@ -3140,7 +3150,7 @@ describe("GridContainer Component", () => {
     expect(cells[1]).toHaveTextContent("Kept")
   })
 
-  it("keeps a later cell's controls mounted when an earlier empty container fills in", () => {
+  it("keeps a later cell's controls mounted when an earlier empty container fills in", async () => {
     // `placeholder = grid.container()`, a text input in the next
     // `grid.cell()`, then a write into `placeholder`.
     const placeholder = (children: AppNode[]): BlockNode =>
@@ -3159,6 +3169,7 @@ describe("GridContainer Component", () => {
         makeGridBlock({}, [placeholder([]), queryCell])
       )
     )
+    await screen.findByRole("textbox", { name: "Query" })
     // The input container is a new node whenever the input remounts.
     const inputContainer = within(
       screen.getByTestId("stGridCell")
@@ -3178,21 +3189,23 @@ describe("GridContainer Component", () => {
     )
   })
 
-  it("does not create a cell for an empty transient child", () => {
+  it("does not create a cell for an empty transient child", async () => {
     const block = makeGridBlock({}, [
       new TransientNode(FAKE_SCRIPT_HASH),
       textInput("Kept", "grid-cell-kept"),
     ])
     renderWithContexts(makeGridNodeRendererComponent(block))
+    await screen.findByRole("textbox", { name: "Kept" })
 
     expect(screen.getAllByTestId("stGridCell")).toHaveLength(1)
   })
 
-  it("keeps a direct widget cell mounted when a spinner wraps it", () => {
+  it("keeps a direct widget cell mounted when a spinner wraps it", async () => {
     const widget = textInput("Name", "grid-spinner-widget")
     const { rerenderWithContexts } = renderWithContexts(
       makeGridNodeRendererComponent(makeGridBlock({}, [widget]))
     )
+    const input = await screen.findByRole("textbox", { name: "Name" })
     const cell = screen.getByTestId("stGridCell")
 
     rerenderWithContexts(
@@ -3205,10 +3218,10 @@ describe("GridContainer Component", () => {
 
     expect(screen.getByTestId("stGridCell")).toBe(cell)
     expect(screen.getByText("Loading")).toBeVisible()
-    expect(within(cell).getByTestId("stSkeleton")).toBeVisible()
+    expect(within(cell).getByRole("textbox", { name: "Name" })).toBe(input)
   })
 
-  it("keeps fragment cells separate and mounted when a spinner wraps their wrapper", () => {
+  it("keeps fragment cells separate and mounted when a spinner wraps their wrapper", async () => {
     const fragment = new BlockNode(
       FAKE_SCRIPT_HASH,
       [
@@ -3220,6 +3233,7 @@ describe("GridContainer Component", () => {
     const { rerenderWithContexts } = renderWithContexts(
       makeGridNodeRendererComponent(makeGridBlock({}, [fragment]))
     )
+    await screen.findByRole("textbox", { name: "First" })
     const [firstCell, secondCell] = screen.getAllByTestId("stGridCell")
 
     rerenderWithContexts(

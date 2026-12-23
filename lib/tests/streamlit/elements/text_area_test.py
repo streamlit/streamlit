@@ -443,6 +443,39 @@ class TextAreaTest(DeltaGeneratorTestCase):
         assert c.query_param_key == "my_text"
         assert c.max_chars == 5
 
+    @parameterized.expand(
+        [
+            ("non_none_string", "updated text"),
+            ("none_value", None),
+        ]
+    )
+    def test_session_state_update_sets_proto_value(
+        self,
+        _name: str,
+        session_value: str | None,
+    ) -> None:
+        """Updating ``st.text_area`` via ``st.session_state`` sets proto ``value`` and ``set_value``."""
+        st.session_state["updated_text_area"] = session_value
+        val = st.text_area("the label", key="updated_text_area")
+
+        c = self.get_delta_from_queue().new_element.text_area
+        assert val == session_value
+        assert c.set_value is True
+        if session_value is None:
+            assert not c.HasField("value")
+        else:
+            assert c.HasField("value")
+            assert c.value == session_value
+
+    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+        """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is unset."""
+        val = st.text_area("the label", key="unchanged_text_area")
+
+        c = self.get_delta_from_queue().new_element.text_area
+        assert val == ""
+        assert c.set_value is False
+        assert not c.HasField("value")
+
 
 class TextAreaOnChangeModeTest(DeltaGeneratorTestCase):
     """Test on_change mode functionality (rerun, ignore, callable)."""

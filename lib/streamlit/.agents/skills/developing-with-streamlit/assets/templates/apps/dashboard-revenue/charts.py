@@ -100,8 +100,9 @@ def mrr_growth(
         values = values.div(values.sum(axis=1).replace(0, 1), axis=0)
     else:
         values /= 1_000
-    # A plan removed by the filter keeps its column (and color slot) but has no
-    # values, so it draws nothing.
+    # A plan removed by the filter keeps an empty series, so the other plans
+    # keep their colors. In the legend below, `data` leaves out its label and
+    # `selected` hides it from the tooltip.
     source = (
         values.reindex(columns=data.PLANS)
         .round(3 if share else 1)
@@ -134,7 +135,11 @@ def mrr_growth(
             "valueFormatter": "percent" if share else "$%,.1fK",
         },
         # The markers series stays out of the legend.
-        "legend": {**_LEGEND, "data": data.PLANS},
+        "legend": {
+            **_LEGEND,
+            "data": [plan for plan in data.PLANS if plan in active_plans],
+            "selected": {plan: plan in active_plans for plan in data.PLANS},
+        },
         "grid": _GRID,
         "xAxis": {
             "type": "category",

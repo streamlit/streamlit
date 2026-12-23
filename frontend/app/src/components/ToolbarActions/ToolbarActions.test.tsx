@@ -191,6 +191,29 @@ describe("ToolbarActions", () => {
     expect(buttons).toHaveLength(2)
   })
 
+  it("gives distinct React keys to host keys that only differ by whitespace or match an index fallback", () => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {})
+
+    render(
+      <ToolbarActions
+        {...getProps({
+          hostToolbarItems: [
+            { icon: "star.svg" } as IToolbarItem,
+            { key: "index:0", icon: "star.svg" },
+            { key: "share", icon: "share.svg" },
+            { key: " share ", icon: "share.svg" },
+          ],
+        })}
+      />
+    )
+
+    expect(screen.getAllByTestId("stToolbarActionButton")).toHaveLength(4)
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    consoleErrorSpy.mockRestore()
+  })
+
   it("does not set aria-label when a visible label is present", () => {
     render(<ToolbarActions {...getProps()} />)
 

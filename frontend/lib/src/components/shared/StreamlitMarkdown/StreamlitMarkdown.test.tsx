@@ -39,6 +39,7 @@ import StreamlitMarkdown, {
   LinkWithTargetBlank,
 } from "./StreamlitMarkdown"
 import { StyledStreamlitMarkdown } from "./styled-components"
+import { loadKatexPlugin } from "./utils"
 
 // Mock StreamlitConfig using global mock state (see vitest.setup.ts)
 vi.mock("@streamlit/utils", async () => {
@@ -658,7 +659,7 @@ describe("StreamlitMarkdown", () => {
   let bgColors: ReturnType<typeof getThemeBackgroundColors>
   let backgroundColorMapping: Map<string, string>
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // Use the actual implementation to get background colors
     bgColors = getThemeBackgroundColors(mockTheme.emotion)
 
@@ -672,6 +673,10 @@ describe("StreamlitMarkdown", () => {
       ["gray", bgColors.graybg],
       ["grey", bgColors.graybg],
     ])
+
+    // Warm the KaTeX imports so module transformation does not use the
+    // rendering tests' time limit.
+    await loadKatexPlugin()
   })
 
   it("renders header anchors when isInSidebar is false", () => {
@@ -1087,6 +1092,7 @@ describe("StreamlitMarkdown", () => {
       />
     )
     expect(await screen.findByTestId("stMarkdownPre")).toBeVisible()
+    expect(await screen.findByTestId("stCode")).toBeVisible()
   })
 
   it("keeps truncated label markdown on one line when the source has blocks", () => {
@@ -1843,7 +1849,12 @@ describe("mermaid code blocks", () => {
     render(<StreamlitMarkdown source={mermaidSource} allowHTML={false} />)
 
     // The lazy-loaded MermaidChart renders with the stMermaidChart test id.
-    expect(await screen.findByTestId("stMermaidChart")).toBeVisible()
+    // MermaidChart replaces its loading stMermaidChart container once
+    // rendering finishes, which can detach a node returned by findByTestId
+    // before toBeVisible runs, so query and assert together in waitFor.
+    await waitFor(() => {
+      expect(screen.getByTestId("stMermaidChart")).toBeVisible()
+    })
     // It must not fall back to a syntax-highlighted code block.
     expect(screen.queryByTestId("stCode")).not.toBeInTheDocument()
   })

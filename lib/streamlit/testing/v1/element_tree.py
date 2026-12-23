@@ -44,6 +44,7 @@ from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
 from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
+from streamlit.elements.widgets.button_group import _sent_label
 from streamlit.elements.widgets.select_slider import SelectSliderSerde
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
@@ -402,18 +403,6 @@ def _format_value_for_widget(format_func: Callable[[Any], str], value: Any) -> s
         if isinstance(value, str):
             return value
         raise
-
-
-def _button_group_option_label(option: ButtonGroupProto.Option) -> str:
-    """Rebuild the full ``format_func`` label that the frontend sends as the value.
-
-    The backend stores a leading icon in ``content_icon`` and still matches the
-    submitted value against this unsplit label. Keep this in step with
-    ``getOptionBaseContent`` in the frontend's ``ButtonGroup.tsx``.
-    """
-    if option.content_icon:
-        return f"{option.content_icon} {option.content}".strip()
-    return option.content
 
 
 @dataclass
@@ -1717,7 +1706,7 @@ class ButtonGroup(Widget, Generic[T]):
         super().__init__(proto, root)
         self._value = InitialValue()
         self.type = "button_group"
-        self.options = [_button_group_option_label(opt) for opt in proto.options]
+        self.options = [_sent_label(opt) for opt in proto.options]
 
     @property
     def _is_single_select(self) -> bool:
@@ -1768,7 +1757,7 @@ class ButtonGroup(Widget, Generic[T]):
 
     @property
     def format_func(self) -> Callable[[Any], Any]:
-        """The widget's formatting function for displaying options. (callable)"""  # noqa: D400
+        """The function that converts an option to the label the widget sends. (callable)"""  # noqa: D400
         ss = self.root.session_state
         return cast("Callable[[Any], Any]", ss[TESTING_KEY][self.id])
 

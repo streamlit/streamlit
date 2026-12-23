@@ -717,6 +717,11 @@ class SessionState:
     # The widget's next registration tells the browser the server's value.
     _pending_resync: set[str] = field(default_factory=set)
 
+    # Client values and triggers for widgets this session never registered,
+    # such as the widget map a browser resends to a new session. Each is
+    # checked when its widget registers in this run.
+    _unregistered_client_ids: set[str] = field(default_factory=set)
+
     # Widgets whose refused value was already logged at warning level, so each
     # one is logged once per session. Only IDs with metadata are checked, so a
     # client cannot grow it with made-up IDs.
@@ -756,6 +761,7 @@ class SessionState:
         self._query_param_bound_widget_ids.clear()
         self._persist_tracker.clear()
         self._pending_resync.clear()
+        self._unregistered_client_ids.clear()
         self._warned_widget_ids.clear()
 
     @property
@@ -850,8 +856,26 @@ class SessionState:
     def reset_state_value(self, user_key: str, value: Any | None) -> None:
         """Reset a new session state value to a given value
         without triggering the "state value cannot be modified" error.
+
+        Widgets call this after registration, for example when this run's
+        options no longer hold their value. A disabled bound widget's parameter
+        was corrected to the value held before the reset, so it is corrected
+        again to ``value``.
         """
         self._new_session_state[user_key] = value
+        widget_id = self._key_id_mapper.get_id_from_key(user_key)
+        metadata = (
+            self._new_widget_state.widget_metadata.get(widget_id)
+            if widget_id is not None
+            else None
+        )
+        if (
+            metadata is not None
+            and metadata.disabled
+            and metadata.bind == "query-params"
+            and self.query_params.has_param(user_key)
+        ):
+            self._correct_disabled_param(metadata, user_key, value)
 
     def __iter__(self) -> Iterator[Any]:
         """Return an iterator over the keys of the SessionState.
@@ -1007,6 +1031,7 @@ class SessionState:
         """
         self._reset_triggers()
         self._compact_state()
+        self._unregistered_client_ids.clear()
         self._keys_set_by_callbacks = frozenset()
         # Kept local, not on the session, so a session state clear while a
         # callback runs cannot let a refused trigger into the replay.
@@ -1053,9 +1078,10 @@ class SessionState:
         previous value, and is logged without the value.
 
         A value or trigger for a widget this session never registered, as a
-        browser sends to a new session after a reconnect, has no metadata to
-        check against. It is left as it is: it fires no callback, and the
-        widget's registration reads it with this run's deserializer.
+        browser sends to a new session after a reconnect, is left for
+        ``register_widget`` to check against this run's metadata. It fires no
+        callback, and it is dropped at the end of a run that does not register
+        its widget.
 
         Returns
         -------
@@ -1078,6 +1104,7 @@ class SessionState:
             state = wstate.value
             metadata = metadata_by_id.get(widget_id)
             if metadata is None:
+                self._unregistered_client_ids.add(widget_id)
                 continue
 
             result = widget_checks.check_client_value(
@@ -1117,24 +1144,17 @@ class SessionState:
         replay capture leaves out.
         """
         votes = _CallbackRerunVotes()
-
-        # Skip callbacks for disabled widgets: a reported change can only come
-        # from a stale UI or a forged message. Callbacks run before widgets
-        # re-register, so the metadata read here is from the previous run. That
-        # is safe regardless of whether `disabled` is part of the widget id:
-        # for most widgets the id excludes `disabled` (so the id is stable and
-        # only the enabled<->disabled edges are ambiguous, an intentional
-        # trade-off), while for widgets that encode `disabled` in the id (e.g.
-        # st.popover) each id has a fixed `disabled` and is thus stable by
-        # construction. Either way, a disabled widget's forged change is
-        # suppressed.
+        # Copied before any callback runs, because a session state clear or a
+        # widget registering in a callback removes IDs from the set.
+        unregistered_widget_ids = frozenset(self._unregistered_client_ids)
 
         # Changed widgets, split by which dispatch path (if any) will handle them.
+        # A disabled widget's value never gets here: the boundary check refused it.
         changed_widget_ids_for_single_callback: list[str] = []
 
         for wid in changed_widget_ids:
             metadata = self._new_widget_state.widget_metadata.get(wid)
-            if metadata is None or metadata.disabled:
+            if metadata is None:
                 continue
             if metadata.callback is not None:
                 changed_widget_ids_for_single_callback.append(wid)
@@ -1156,7 +1176,7 @@ class SessionState:
         # dropped, so it is not here.
         for wid in list(self._new_widget_state.states.keys()):
             metadata = self._new_widget_state.widget_metadata.get(wid)
-            if metadata is None or metadata.callbacks is None or metadata.disabled:
+            if metadata is None or metadata.callbacks is None:
                 continue
 
             args = metadata.callback_args or ()
@@ -1219,11 +1239,13 @@ class SessionState:
             # it while folding the batch.
             if votes.requested_targeted:
                 # A refused trigger is left out, or it would come back unchecked
-                # in the next run.
+                # in the next run. So is a trigger for a widget this session never
+                # registered: it is checked when its widget registers, and a
+                # replay skips that check.
                 current_replay_trigger_states = (
                     self._filter_active_trigger_widget_states(
                         self._current_interaction_widget_states,
-                        exclude=refused_widget_ids,
+                        exclude=refused_widget_ids | unregistered_widget_ids,
                     )
                 )
                 current_replay_trigger_values = self._capture_replay_trigger_values(
@@ -1810,10 +1832,26 @@ class SessionState:
             ):
                 incoming_serialized_values = list(stored_proto.string_array_value.data)
 
-        # Whether the boundary check refused a client value for this widget, so
-        # the browser still shows it and must be told the server's value.
-        client_value_refused = widget_id in self._pending_resync
-        self._pending_resync.discard(widget_id)
+        # Whether the browser must be told the server's value because a client
+        # value was refused, by either check:
+        # - The boundary check, before callbacks, for a widget this session
+        #   already registered (`_pending_resync`).
+        # - The check below, for a widget this session never registered, such
+        #   as after a reconnect. It runs before URL binding, so the URL can
+        #   still seed the widget on initial load after a refusal.
+        client_value_refused = False
+        if widget_id in self._unregistered_client_ids:
+            self._unregistered_client_ids.discard(widget_id)
+            if self._check_unregistered_client_value(metadata, user_key):
+                # A trigger resets anyway, so only a value is re-synced.
+                client_value_refused = metadata.value_type not in _TRIGGER_PROTO_FIELDS
+                # The captured wire labels belong to the refused value, so
+                # option reconciliation must not fall back to them.
+                incoming_serialized_value = None
+                incoming_serialized_values = None
+        if widget_id in self._pending_resync:
+            self._pending_resync.discard(widget_id)
+            client_value_refused = True
 
         self._set_widget_metadata(metadata)
         if user_key is not None:
@@ -1822,10 +1860,18 @@ class SessionState:
 
         # Handle query param binding
         url_binding_resolved = False
+        # A disabled widget ignores its parameter, so the server corrects the
+        # parameter to what the widget holds whenever it is present or history
+        # navigation may have dropped it.
+        correct_disabled_param = False
         if metadata.bind == "query-params" and user_key is not None:
             self._query_param_bound_widget_ids.add(widget_id)
             url_binding_resolved = self._handle_query_param_binding(
                 metadata, user_key, widget_id
+            )
+            correct_disabled_param = metadata.disabled and (
+                self.query_params.has_param(user_key)
+                or (ctx is not None and ctx.is_history_navigation)
             )
             # Whenever the URL (or its absence) decided this widget's value, the
             # wire labels captured above belong to a discarded frontend value.
@@ -1857,34 +1903,6 @@ class SessionState:
         elif metadata.persist_state is None and user_key is not None:
             # Widget stopped persisting — drop any stale tracking.
             self._persist_tracker.untrack(widget_id, user_key)
-
-        # Enforce `disabled` server-side. A disabled widget cannot be interacted
-        # with in the browser, so any value in widget state is a stale/forged
-        # frontend value and must be dropped, so resolution falls back to the
-        # widget's previous value (or its default on first registration).
-        # URL-seeded values are exempt: they populate widget state legitimately
-        # for bound widgets (url_binding_resolved). A programmatic st.session_state
-        # assignment lives in _new_session_state and still wins during
-        # resolution, so dropping the forged widget-state entry never affects it
-        # while preventing the forged value from lingering there until compaction.
-        disabled_value_discarded = False
-        if (
-            metadata.disabled
-            and widget_id in self._new_widget_state
-            and not url_binding_resolved
-        ):
-            del self._new_widget_state[widget_id]
-            # The captured wire labels belong to the dropped frontend value, so
-            # they must not leak to callers. Otherwise a caller like st.selectbox
-            # or st.multiselect could reconcile options against this attacker-
-            # controlled label (see resolve_value_against_options) and hand back
-            # an option that differs from the value we resolve below.
-            incoming_serialized_value = None
-            incoming_serialized_values = None
-            if user_key is None or user_key not in self._new_session_state:
-                # No programmatic value is taking over resolution, so the discard
-                # itself changes the resolved value; flag the frontend to re-sync.
-                disabled_value_discarded = True
 
         if (
             widget_id not in self
@@ -1924,7 +1942,9 @@ class SessionState:
         restored_bound_value = False
         if metadata.bind == "query-params" and user_key is not None:
             default_value = metadata.deserializer(None)
-            if widget_value != default_value:
+            if correct_disabled_param:
+                self._correct_disabled_param(metadata, user_key, widget_value)
+            elif widget_value != default_value:
                 if (
                     user_key in self._old_state
                     and not self.query_params.has_param(user_key)
@@ -2002,14 +2022,13 @@ class SessionState:
         #   session state on (re)mount, for the same reason;
         # - a "page"-scoped value was dropped on a page switch, so the frontend
         #   must fall back to the default for the reused widget id;
-        # - a client value was refused or discarded, so the browser still shows
-        #   it. A programmatic value covers this already, through the first case.
+        # - a client value was refused, so the browser still shows it. A
+        #   programmatic value covers this already, through the first case.
         widget_value_changed = (
             (user_key is not None and self.is_new_state_value(user_key))
             or restored_bound_value
             or restored_session_state_value
             or dropped_page_scoped_value
-            or disabled_value_discarded
             or client_value_refused
         )
 
@@ -2018,6 +2037,117 @@ class SessionState:
             widget_value_changed,
             incoming_serialized_value=incoming_serialized_value,
             incoming_serialized_values=incoming_serialized_values,
+        )
+
+    def _check_unregistered_client_value(
+        self, metadata: WidgetMetadata[Any], user_key: str | None
+    ) -> bool:
+        """Check a client value for a widget registering for the first time.
+
+        The value gets the same checks as a value for a registered widget,
+        against this run's metadata. It counts as unchanged if it equals the
+        value the widget would hold had the client sent nothing: a value under
+        its user key, such as one set through ``st.session_state``, or else its
+        default. An accepted value is cached deserialized, and a refused one is
+        dropped as if never sent.
+
+        A trigger is checked the same way, so a click that is the first
+        interaction after a reconnect to a new session counts: the widget
+        returns it in this run. Its callback does not run, because callbacks run
+        before the script body, while the widget has no metadata yet.
+
+        Returns
+        -------
+        bool
+            Whether the value was refused.
+        """
+        widget_id = metadata.id
+        wstate = self._new_widget_state.states.get(widget_id)
+        if not isinstance(wstate, Serialized):
+            return False
+        state = wstate.value
+        previous = metadata.deserializer(None)
+        if user_key is not None:
+            try:
+                # Looked up by key only: the widget ID holds the client value.
+                previous = self._getitem(None, user_key)
+            except KeyError:
+                pass
+        result = widget_checks.check_client_value(
+            state, metadata=metadata, previous=previous
+        )
+        violation = result.violation
+        if violation is not None:
+            self._new_widget_state.drop(widget_id)
+            widget_checks.log_violation(
+                widget_id, violation, warned=self._warned_widget_ids
+            )
+            return True
+        self._new_widget_state.cache_value(
+            widget_id, result.value, state.WhichOneof("value")
+        )
+        return False
+
+    def _correct_disabled_param(
+        self, metadata: WidgetMetadata[Any], user_key: str, value: Any
+    ) -> None:
+        """Rewrite or remove a disabled bound widget's parameter to match ``value``.
+
+        The address bar must not claim a value the widget ignored, so the
+        server rewrites or removes the parameter and tells the browser. A
+        parameter that already parses to the widget's serialized value, such as
+        an ISO date or a cleared widget's ``?key=``, is left as written.
+        """
+        if value == metadata.deserializer(None):
+            self.query_params.remove_param(user_key)
+            return
+        try:
+            serialized = metadata.serializer(value)
+        except Exception:
+            # A `format_func` can raise for a held option that this run's
+            # options dropped. The widget then resets to a current option, and
+            # `reset_state_value` corrects the parameter.
+            return
+        if not self._url_param_matches(metadata, user_key, serialized):
+            self.query_params.set_corrected_value(
+                user_key, serialized, metadata.value_type
+            )
+
+    def _url_param_matches(
+        self, metadata: WidgetMetadata[Any], user_key: str, serialized: Any
+    ) -> bool:
+        """Whether the widget's URL parameter parses to ``serialized``.
+
+        The parameter is parsed as seeding parses it, so equivalent text, such
+        as an ISO date for a date slider or ``?key=`` for a cleared widget,
+        matches. It is compared before deserializing, because a deserializer
+        can map an unknown option or an overlong text onto the held value.
+        """
+        if not self.query_params.has_param(user_key):
+            return False
+        url_value = self.query_params.get_all(user_key)
+        if is_empty_url_value(url_value) and not metadata.clearable:
+            return False
+        try:
+            return bool(parse_url_param(url_value, metadata.value_type) == serialized)
+        except (ValueError, TypeError, IndexError):
+            return False
+
+    def _url_has_priority(
+        self, widget_id: str, user_key: str, *, is_history_navigation: bool
+    ) -> bool:
+        """Whether binding's priority rules let the URL decide a widget's value.
+
+        On history navigation the URL always does. Otherwise a client value for
+        the widget wins, and after the widget's first run so does a value that
+        code set in ``st.session_state``.
+        """
+        if is_history_navigation:
+            return True
+        if widget_id in self._new_widget_state:
+            return False
+        return (
+            widget_id not in self._old_state or user_key not in self._new_session_state
         )
 
     def _handle_query_param_binding(
@@ -2041,6 +2171,10 @@ class SessionState:
           leaves that assignment in place; on history navigation the restored
           entry had no param, so the default is what the URL asks for.
 
+        A disabled widget accepts no client input, and the URL is client input,
+        so it is never seeded: it keeps its default or previous value, and
+        ``register_widget`` corrects the parameter.
+
         Returns True if the widget's value was resolved here (seeded from the URL,
         or reset to the default on history navigation), False otherwise.
         """
@@ -2054,26 +2188,20 @@ class SessionState:
             value_type=metadata.value_type,
             script_hash=script_hash,
         )
+        if metadata.disabled:
+            return False
 
         # Check priority rules - skip seeding if user/code has already set a value.
-        # A disabled widget is exempt: it cannot be interacted with, so any value in
-        # _new_widget_state is a stale/forged frontend value. Let URL seeding proceed;
-        # disabled enforcement in register_widget then discards the forged value.
-        if widget_id in self._new_widget_state and not metadata.disabled:
-            if not is_history_navigation:
-                return False
+        if not self._url_has_priority(
+            widget_id, user_key, is_history_navigation=is_history_navigation
+        ):
+            return False
+        if widget_id in self._new_widget_state:
             # History navigation must discard preserved widget state so the URL
             # can seed. Omit only strips the incoming proto; this also drops
             # values copied into _new_widget_state on MPA page change and
             # first-time binds.
             del self._new_widget_state[widget_id]
-        is_initial_load = widget_id not in self._old_state
-        if (
-            not is_initial_load
-            and user_key in self._new_session_state
-            and not is_history_navigation
-        ):
-            return False  # Code set value after first run
 
         url_value = self.query_params.get_initial_value(user_key)
         if url_value is not None and self._seed_widget_from_url(

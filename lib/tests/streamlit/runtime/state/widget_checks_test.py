@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
@@ -73,6 +74,10 @@ def _state(**field: Any) -> WidgetStateProto:
         else:
             setattr(state, name, value)
     return state
+
+
+# An empty array value. Extending with no items would leave the field unset.
+_EMPTY_ARRAY = WidgetStateProto(id=_ID, string_array_value={})
 
 
 @pytest.fixture
@@ -308,6 +313,32 @@ def test_the_first_violation_wins() -> None:
     validator.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("state", "previous", "expected_kind"),
+    [
+        # A browser resends every value, also for a disabled widget.
+        (_state(string_value="same"), "same", None),
+        # Refused before the widget's own rules.
+        (_state(string_value="new"), "old", "disabled"),
+        # A wire field the widget never reads is reported first.
+        (_state(bool_value=True), "old", "wrong_type"),
+    ],
+)
+def test_a_disabled_widget_takes_no_change(
+    state: WidgetStateProto, previous: str, expected_kind: ViolationKind | None
+) -> None:
+    """A disabled widget refuses a change before its validator runs."""
+    validator = MagicMock(return_value=None)
+    metadata = dataclasses.replace(_metadata(validator=validator), disabled=True)
+
+    result = check_client_value(state, metadata=metadata, previous=previous)
+
+    kind = None if result.violation is None else result.violation.kind
+    assert kind == expected_kind
+    assert result.changed is False
+    validator.assert_not_called()
+
+
 def test_a_validator_that_raises_is_logged_without_the_value(
     records: list[logging.LogRecord],
 ) -> None:
@@ -329,6 +360,84 @@ def test_a_validator_that_raises_is_logged_without_the_value(
     assert "secret-password" not in record.getMessage()
 
 
+@pytest.mark.parametrize(
+    ("sent", "stored", "reaches_validator"),
+    [
+        (_state(string_value="a"), _state(string_value="a"), False),
+        (_state(string_value="b"), _state(string_value="a"), True),
+        # A form that only converts onto the stored value still reaches it.
+        (_state(int_value=2), _state(double_value=2.0), True),
+        # A missing field and an empty array both mean empty.
+        (_EMPTY_ARRAY, _state(), False),
+        (_EMPTY_ARRAY, _EMPTY_ARRAY, False),
+        (_EMPTY_ARRAY, _state(string_array_value=["a"]), True),
+        # No stored wire form: the value counts as changed.
+        (_state(string_value="a"), None, True),
+    ],
+)
+def test_wire_comparison(
+    sent: WidgetStateProto,
+    stored: WidgetStateProto | None,
+    reaches_validator: bool,
+) -> None:
+    """The agent API compares wire values, which is stricter than comparing values."""
+    validator = MagicMock(return_value=None)
+    field = sent.WhichOneof("value")
+    # A widget that accepts either numeric field.
+    is_number = field == "int_value"
+    value_type: ValueFieldName = "string_value"
+    if is_number:
+        value_type = "double_value"
+    elif field == "string_array_value":
+        value_type = "string_array_value"
+    metadata = _metadata(
+        value_type,
+        deserializer=lambda _value: "same",
+        validator=validator,
+        accepted_value_fields=(
+            frozenset({"double_value", "int_value"}) if is_number else None
+        ),
+    )
+
+    result = check_client_value(
+        sent,
+        metadata=metadata,
+        previous="same",
+        compare_wire=True,
+        stored_state=stored,
+    )
+
+    assert result.violation is None
+    assert validator.called is reaches_validator
+
+
+def test_the_unset_form_is_compared_after_deserializing() -> None:
+    """A state with no field reads as the default, so the wire comparison skips it.
+
+    `null` to an empty required text input is then a no-op, though the stored
+    `""` has a field on the wire.
+    """
+    validator = MagicMock(return_value=None)
+    metadata = _metadata(
+        deserializer=lambda value: "" if value is None else value,
+        validator=validator,
+    )
+
+    def check(previous: str) -> None:
+        check_client_value(
+            _state(),
+            metadata=metadata,
+            previous=previous,
+            compare_wire=True,
+            stored_state=_state(string_value=previous),
+        )
+
+    check("")
+    validator.assert_not_called()
+    check("Ada")
+    validator.assert_called_once()
+
+
 def test_a_refusal_is_logged_once_per_widget_at_warning(
     records: list[logging.LogRecord],
 ) -> None:
@@ -347,12 +456,28 @@ def test_a_refusal_is_logged_once_per_widget_at_warning(
     assert warned == {_ID, "$$ID-other-None"}
 
 
+@pytest.mark.parametrize("kind", ["disabled"])
+def test_a_race_kind_is_logged_at_debug_and_not_deduplicated(
+    records: list[logging.LogRecord], kind: ViolationKind
+) -> None:
+    """A violation a correct browser can cause is logged at debug level each time."""
+    warned: set[str] = set()
+
+    log_violation(_ID, Violation(kind), warned=warned)
+    log_violation(_ID, Violation(kind), warned=warned)
+
+    assert [r.levelno for r in records] == [logging.DEBUG, logging.DEBUG]
+    assert warned == set()
+
+
 def test_a_refusal_log_names_the_detail_but_not_the_value(
     records: list[logging.LogRecord],
 ) -> None:
     """A wrong_type log names the received and expected fields, never the value."""
     result = check_client_value(
-        _state(int_value=12345), metadata=_metadata("double_value"), previous=None
+        _state(int_value=12345),
+        metadata=_metadata("double_value"),
+        previous=None,
     )
     assert result.violation is not None
 
@@ -373,7 +498,7 @@ def test_e2e_tests_log_every_refusal_at_warning(
     warned: set[str] = set()
 
     with patch_config_options({"global.e2eTest": True}):
-        log_violation(_ID, Violation("unreadable"), warned=warned)
+        log_violation(_ID, Violation("disabled"), warned=warned)
         log_violation(_ID, Violation("wrong_type"), warned=warned)
         log_violation(_ID, Violation("wrong_type"), warned=warned)
 
